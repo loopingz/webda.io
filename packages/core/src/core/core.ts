@@ -118,6 +118,10 @@ export class Core implements ICore {
    */
   applicationConfiguration: Configuration;
   /**
+   * Application parameters with the latest dynamic updates (see updateConfiguration)
+   */
+  protected applicationParameters?: Configuration["parameters"];
+  /**
    * Last error of the services that could not be created, by service name
    */
   protected serviceErrors: Record<string, any> = {};
@@ -324,7 +328,18 @@ export class Core implements ICore {
     if (subpath.length > 0 && !subpath.startsWith("/")) {
       subpath = "/" + subpath;
     }
-    return this.configuration.parameters.apiUrl + subpath;
+    return this.getParameters().apiUrl + subpath;
+  }
+
+  /**
+   * Application parameters, with the updates of the configuration service
+   *
+   * The configuration (getConfiguration) is the configuration of each service: the application parameters are merged
+   * into every one of them, they are not a key of it.
+   * @returns the application parameters
+   */
+  getParameters(): Configuration["parameters"] {
+    return this.applicationParameters ?? this.applicationConfiguration?.parameters ?? {};
   }
 
   /**
@@ -449,10 +464,7 @@ export class Core implements ICore {
    * @returns the list of results
    */
   getLocales(): string[] {
-    if (!this.configuration?.parameters?.locales) {
-      return ["en-GB"];
-    }
-    return this.configuration.parameters.locales;
+    return this.getParameters().locales ?? ["en-GB"];
   }
 
   /**
@@ -534,6 +546,8 @@ export class Core implements ICore {
       newConfiguration[key].type = this.configuration[key].type;
     }
     Object.freeze(newConfiguration);
+    // Kept even when no service changes: an application without services still reads them
+    this.applicationParameters = deepmerge(configuration.parameters || {}, updates.parameters || {});
     // Secrets are compared through a fingerprint: their value is not enumerable
     const delta = jsondiffpatch.diff(fingerprintSecrets(this.configuration), fingerprintSecrets(newConfiguration));
     if (!delta) {

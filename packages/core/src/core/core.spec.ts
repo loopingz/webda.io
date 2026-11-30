@@ -507,15 +507,28 @@ class AdditionalCoreDirectoryCoverageTest extends WebdaInternalTest {
       app.getImplementations = origGetImpl;
     }
 
-    (this.webda as any).configuration = {
-      ...this.webda.getConfiguration(),
-      parameters: { apiUrl: "http://localhost:18080" }
+    // The application parameters, not a key of the services configuration
+    const applicationConfiguration = this.webda.applicationConfiguration;
+    this.webda.applicationConfiguration = {
+      ...applicationConfiguration,
+      parameters: { ...applicationConfiguration.parameters, apiUrl: "http://localhost:18080" }
     };
+    (this.webda as any).applicationParameters = undefined;
+    assert.strictEqual(this.webda.getConfiguration().parameters, undefined);
     assert.strictEqual(this.webda.getApiUrl("v1/users"), "http://localhost:18080/v1/users");
     assert.strictEqual(this.webda.getApiUrl("/v1/users"), "http://localhost:18080/v1/users");
+    // The locales of the test application, en-GB without any
+    assert.deepStrictEqual(this.webda.getLocales(), ["es-ES", "en", "fr-FR"]);
+    delete this.webda.applicationConfiguration.parameters.locales;
     assert.deepStrictEqual(this.webda.getLocales(), ["en-GB"]);
-    this.webda.getConfiguration().parameters.locales = ["fr-FR"];
+    this.webda.applicationConfiguration.parameters.locales = ["fr-FR"];
     assert.deepStrictEqual(this.webda.getLocales(), ["fr-FR"]);
+    // The configuration service updates the parameters too
+    this.webda.updateConfiguration({ parameters: { apiUrl: "https://api.example.com" } });
+    assert.strictEqual(this.webda.getApiUrl("/v1"), "https://api.example.com/v1");
+    assert.deepStrictEqual(this.webda.getLocales(), ["fr-FR"]);
+    this.webda.applicationConfiguration = applicationConfiguration;
+    (this.webda as any).applicationParameters = undefined;
 
     // initService > 1000ms warning
     this.webda.getServices()["__slow"] = {

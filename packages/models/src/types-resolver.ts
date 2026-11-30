@@ -67,6 +67,12 @@ function addTo(index: Map<string, Set<ModelClass>>, key: string, clazz: ModelCla
 }
 
 /**
+ * Identifier of the base model of Webda 3: every Webda 3 model extended it, and rows written as a bare `CoreModel`
+ * (the Registry entries) carry it. Webda 4 models can extend `Model` without it.
+ */
+export const WEBDA3_ROOT_IDENTIFIER = "Webda/CoreModel";
+
+/**
  * Resolve the `__type` stored in a row (Webda 3 short, lower-case or renamed forms included) to a model
  *
  * Resolution order, first match wins:
@@ -78,12 +84,6 @@ function addTo(index: Map<string, Set<ModelClass>>, key: string, clazz: ModelCla
  *
  * Two different models matching at the same step make the value ambiguous: it resolves to nothing.
  */
-/**
- * Identifier of the base model of Webda 3: every Webda 3 model extended it, and rows written as a bare `CoreModel`
- * (the Registry entries) carry it. Webda 4 models can extend `Model` without it.
- */
-export const WEBDA3_ROOT_IDENTIFIER = "Webda/CoreModel";
-
 export class ModelTypeResolver {
   /** Application namespace */
   readonly namespace: string;

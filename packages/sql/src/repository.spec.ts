@@ -275,6 +275,20 @@ describe("SQLRepository", () => {
       expect(condition).toContain("'webda/coremodel'");
       // Written back as the table model
       expect((repo as any).legacyTypeMap()["coremodel"]).toBe("Webda/RegistryEntry");
+
+      // A subclass of V3CoreModel is in acceptedTypes(V3CoreModel) without resolving to V3CoreModel
+      class V3SubModel extends V3CoreModel {
+        static Metadata = { Identifier: "Webda/V3Sub", Subclasses: [], PrimaryKey: ["uuid"] };
+      }
+      setTypeResolver(
+        new ModelTypeResolver(
+          { "Webda/RegistryEntry": Entry, "Webda/CoreModel": V3CoreModel, "Webda/V3Sub": V3SubModel } as any,
+          { namespace: "Webda" }
+        )
+      );
+      const subMap = (repo as any).legacyTypeMap();
+      expect(subMap["webda/coremodel"]).toBe("Webda/RegistryEntry");
+      expect(subMap["webda/v3sub"]).toBeUndefined();
     } finally {
       setTypeResolver(previous);
     }

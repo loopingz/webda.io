@@ -330,9 +330,12 @@ class TypeResolverRegistryTest {
 
   @test
   webda3CoreModelRowsBelongToAnyTableRoot() {
-    const r = new ModelTypeResolver({ "MyApp/Keyed": Keyed, "Webda/Ident": FwIdent, "Webda/CoreModel": V3CoreModel }, {
-      namespace: "MyApp"
-    });
+    const r = new ModelTypeResolver(
+      { "MyApp/Keyed": Keyed, "Webda/Ident": FwIdent, "Webda/CoreModel": V3CoreModel },
+      {
+        namespace: "MyApp"
+      }
+    );
     // `CoreModel` (Webda 3) resolves to Webda/CoreModel: its rows belong to the table root like untyped rows
     assert.strictEqual(r.isTableRootAncestor(Keyed, V3CoreModel), true);
     assert.strictEqual(r.isTableRootAncestor(Keyed, Keyed), false);
@@ -342,5 +345,11 @@ class TypeResolverRegistryTest {
     assert.strictEqual(r.belongsToModel(FwIdent, "CoreModel", Keyed), false);
     // Without a known table root, the type alone decides
     assert.strictEqual(r.belongsToModel(Keyed, "CoreModel"), false);
+    // Unregistered models fall back to their own Metadata.Identifier
+    class UnregisteredV3CoreModel extends Base {}
+    stamp(UnregisteredV3CoreModel, "Webda/CoreModel");
+    class UnregisteredBare extends Base {}
+    assert.strictEqual(r.isTableRootAncestor(Keyed, UnregisteredV3CoreModel), true);
+    assert.strictEqual(r.isTableRootAncestor(Keyed, UnregisteredBare), false);
   }
 }

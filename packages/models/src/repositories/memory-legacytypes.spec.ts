@@ -336,10 +336,7 @@ class MemoryRepositoryLegacyTypesTest {
     assert.strictEqual(keys.constructor, Plant);
     assert.strictEqual(keys.__type, "Zoo/Plant");
     assert.strictEqual(((await plants.get("tiny-url")) as any).name, "tiny-url");
-    assert.deepStrictEqual(
-      (await plants.query("")).results.map((item: any) => item.uuid).sort(),
-      ["keys", "tiny-url"]
-    );
+    assert.deepStrictEqual((await plants.query("")).results.map((item: any) => item.uuid).sort(), ["keys", "tiny-url"]);
     // A row of another Webda 4 model is still refused
     await assert.rejects(() => plants.get("other"), /does not belong/);
     // The document stores filter on these types, and a write stamps the root

@@ -243,12 +243,14 @@
             "output": {
               "type": "string"
             }
-          }
+          },
+          "phase": "packaging"
         },
         "container push": {
           "description": "Build the OCI image of the application and push it",
           "method": "push",
-          "args": {}
+          "args": {},
+          "phase": "packaging"
         },
         "deploy": {
           "description": "Build and push the OCI image of the application",

@@ -387,6 +387,52 @@ class CoreServiceTypeFromNameTest extends WebdaInternalSimpleTest {
   }
 }
 
+/** Configuration service whose source only exists at runtime (a secret mounted in the pod) */
+class RuntimeSourceConfiguration extends Service {
+  static createConfiguration = (params: any) => new ServiceParameters().load(params);
+  static filterParameters = (params: any) => params;
+  static bootstraps = 0;
+  async bootstrap(): Promise<void> {
+    RuntimeSourceConfiguration.bootstraps++;
+    throw new Error("Kubernetes configuration source not found: /secret");
+  }
+}
+
+@suite
+class CoreResolveWithoutConfigurationSourcesTest extends WebdaInternalSimpleTest {
+  async tweakApp(app: TestApplication): Promise<void> {
+    await super.tweakApp(app);
+    app.addModda(app.completeNamespace("RuntimeSource"), RuntimeSourceConfiguration as any);
+    app.addModda(app.completeNamespace("Typeless"), TypelessService);
+  }
+
+  getTestConfiguration(): string | Partial<UnpackedConfiguration> | undefined {
+    return {
+      application: { configurationService: "RuntimeSource" },
+      parameters: { ignoreBeans: true },
+      services: { RuntimeSource: {}, Typeless: {} } as any
+    };
+  }
+
+  async beforeAll(): Promise<void> {
+    // The tests drive the resolution
+    await super.beforeAll(false);
+  }
+
+  @test
+  async packagingResolvesWithoutBootstrappingTheConfigurationService() {
+    RuntimeSourceConfiguration.bootstraps = 0;
+    await this.webda.resolve({ configurationSources: false });
+    assert.strictEqual(RuntimeSourceConfiguration.bootstraps, 0);
+    // The services are created, the configuration service like any other one
+    assert.ok(this.webda.getService("Typeless") instanceof TypelessService);
+    assert.ok(this.webda.getService("RuntimeSource") instanceof RuntimeSourceConfiguration);
+    // A regular resolution bootstraps it, and fails without its source
+    await assert.rejects(() => (this.webda as any).resolve(), /source not found: \/secret/);
+    assert.strictEqual(RuntimeSourceConfiguration.bootstraps, 1);
+  }
+}
+
 @suite
 class BeanDecoratorTest {
   @test

@@ -284,7 +284,11 @@ export class ContainerDeployer<T extends ContainerDeployerParameters = Container
    * @param output - Output folder, or tar archive when ending with `.tar`
    * @returns the output path
    */
-  @Command("container build", { description: "Build the OCI image of the application into a layout or archive" })
+  @Command("container build", {
+    description: "Build the OCI image of the application into a layout or archive",
+    // Neither the services nor the configuration sources (runtime ones) are needed to build the image
+    phase: "packaging"
+  })
   async build(output?: string): Promise<string> {
     const parameters = this.getResolvedParameters();
     const path = this.resolveOutput(output ?? parameters.output);
@@ -305,7 +309,7 @@ export class ContainerDeployer<T extends ContainerDeployerParameters = Container
    *
    * @returns the pushed digest
    */
-  @Command("container push", { description: "Build the OCI image of the application and push it" })
+  @Command("container push", { description: "Build the OCI image of the application and push it", phase: "packaging" })
   async push(): Promise<string> {
     const parameters = this.getResolvedParameters();
     if (!parameters.image) {

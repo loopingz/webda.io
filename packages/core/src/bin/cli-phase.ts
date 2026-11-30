@@ -1,6 +1,7 @@
 import type { Core } from "../core/core.js";
 import type { Application } from "../application/application.js";
 import { executeServiceCommand, type ServiceCommandInfo } from "../services/servicecommands.js";
+import type { CommandPhase } from "../services/command.js";
 
 /**
  * Decide which Core lifecycle phase a CLI command should run at, based on the
@@ -9,6 +10,7 @@ import { executeServiceCommand, type ServiceCommandInfo } from "../services/serv
  * Rule:
  * - All declared phases `"application"` → no Core, see {@link executeApplicationCommand}.
  * - All declared phases `"resolved"` → run `Core.resolve()` only (no service.init()).
+ * - All declared phases `"packaging"` → run `Core.resolve()` only, without the configuration service bootstrap.
  * - All `undefined` or `"initialized"` → run `Core.init()` (full initialization).
  * - Mixed → throw with an error naming the command and conflicting phases.
  * - Empty array → `"initialized"` (no providers = safest fallback).
@@ -19,10 +21,7 @@ import { executeServiceCommand, type ServiceCommandInfo } from "../services/serv
  * @param cmdName - name of the command, included in the mixed-phase error for diagnosability.
  * @returns the lifecycle phase Core should run at for this command.
  */
-export function selectPhase(
-  phases: Array<"application" | "resolved" | "initialized" | undefined>,
-  cmdName: string = "<unknown>"
-): "application" | "resolved" | "initialized" {
+export function selectPhase(phases: Array<CommandPhase | undefined>, cmdName: string = "<unknown>"): CommandPhase {
   if (phases.length === 0) return "initialized";
   const normalized = phases.map(p => p ?? "initialized");
   const unique = new Set(normalized);
@@ -49,6 +48,9 @@ export async function bootCoreForCommand(core: Core, cmdName: string, cmdInfo: S
   }
   if (phase === "resolved") {
     await core.resolve();
+  } else if (phase === "packaging") {
+    // The configuration sources are the runtime ones (e.g. a secret mounted in the pod): not read to build
+    await core.resolve({ configurationSources: false });
   } else {
     await core.init();
   }

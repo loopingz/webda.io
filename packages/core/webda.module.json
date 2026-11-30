@@ -45,7 +45,7 @@
               "description": "Allow --config-only to overwrite the configuration file of the application"
             }
           },
-          "phase": "resolved"
+          "phase": "packaging"
         }
       }
     },

@@ -109,7 +109,7 @@ export interface CommandDefinition {
   /**
    * Phase
    */
-  phase?: "application" | "resolved" | "initialized";
+  phase?: "application" | "packaging" | "resolved" | "initialized";
 }
 
 /** A modda, bean or deployer entry. */
@@ -1210,7 +1210,8 @@ export function buildCommands(ctx: AnalysisContext, cls: ClassDeclaration): Reco
           requires = (initializer as any).elements.filter((e: Node) => is.isStringLiteral(e)).map((e: any) => e.text);
         } else if (!isBuild && key === "phase" && is.isStringLiteral(initializer)) {
           const value = (initializer as any).text;
-          if (value === "application" || value === "resolved" || value === "initialized") phase = value;
+          if (value === "application" || value === "packaging" || value === "resolved" || value === "initialized")
+            phase = value;
         }
       }
     }

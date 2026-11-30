@@ -362,10 +362,16 @@ export class Core implements ICore {
    *
    * No non-configuration service.init() calls — no DB/network I/O is performed.
    * Build-time hooks (`@BuildCommand`) run after this phase.
+   *
+   * With `configurationSources: false` the configuration service is created like any service but not bootstrapped
+   * nor initialized: the configuration stays the one of the application and its deployment. The packaging commands
+   * use it, their configuration sources only exist where the application runs.
+   * @param options - resolution options
+   * @param options.configurationSources - bootstrap the configuration service (default true)
    */
   @CoreState({ start: "resolving", end: "resolved" })
   @InstanceCache()
-  async resolve() {
+  async resolve(options: { configurationSources?: boolean } = {}) {
     // Decrypt the configuration secrets before any service reads them
     await this.decryptConfiguration();
     // Declare application beans before the configuration service bootstraps,
@@ -374,7 +380,7 @@ export class Core implements ICore {
     // Create services
     // First create the configuration service if defined
     const initOrders = [];
-    if (this.configurationService) {
+    if (this.configurationService && options.configurationSources !== false) {
       const service = this.createService(this.configurationService) as ConfigurationService;
       if (!service) {
         const cause = this.serviceErrors[this.configurationService];

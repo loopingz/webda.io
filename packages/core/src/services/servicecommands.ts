@@ -1,3 +1,4 @@
+import type { CommandPhase } from "./command.js";
 import type { CommandArgDefinition, CommandDefinition, WebdaCliDescriptor } from "@webda/compiler";
 import type { Application } from "../application/application.js";
 import type { AbstractService } from "./iservice.js";
@@ -32,6 +33,7 @@ export interface ServiceCommandInfo {
    * same order as `services`. Values are one of:
    * - `"application"`: service declared phase "application", a static method called without Core.
    * - `"resolved"`: service declared phase "resolved" (e.g. via `@BuildCommand`).
+   * - `"packaging"`: service declared phase "packaging": resolve-only, without the configuration service bootstrap.
    * - `"initialized"`: service declared phase "initialized".
    * - `undefined`: service did not declare a phase (treat as "initialized").
    *
@@ -39,7 +41,7 @@ export interface ServiceCommandInfo {
    * all-"application" → no Core; all-"resolved" → resolve-only; all-"initialized"/undefined → full init;
    * mixed → error.
    */
-  phases: Array<"application" | "resolved" | "initialized" | undefined>;
+  phases: Array<CommandPhase | undefined>;
 }
 
 /**

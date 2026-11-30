@@ -61,6 +61,11 @@ first model is `MyApp/User extends Webda/User`, a row stored as `webda/user` or 
 the queries of `MyApp/User` and its ancestors see it, and `webda migrate` rewrites it to `MyApp/User`
 (`webda/user → MyApp/User`). The startup check counts it as a legacy type.
 
+Every Webda 3 model extended `CoreModel`, and Webda 3 wrote some rows as a bare `CoreModel` (the `Registry` entries:
+the crypto `keys`, application counters). A Webda 4 model can extend `Model` without `CoreModel`, as `RegistryEntry`
+does: `CoreModel` (`Webda/CoreModel`) still counts as an ancestor of every table root, so these rows load as the root
+of their table and `webda migrate` rewrites them to it (`CoreModel → Webda/RegistryEntry`).
+
 ## MongoDB and DynamoDB
 
 A `MongoStore` keeps every model of the store in its `collection`. A `DynamoStore` keeps them in its `table`, unless

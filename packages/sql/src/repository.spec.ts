@@ -244,6 +244,42 @@ describe("SQLRepository", () => {
     expect((typed as any).getClassCondition()).toContain("TYPE IS NULL");
   });
 
+  it("keeps the Webda 3 CoreModel rows in a table whose model does not extend CoreModel", async () => {
+    // Webda 3 wrote the Registry entries as a bare `CoreModel`; RegistryEntry extends Model in Webda 4
+    const { ModelTypeResolver, setTypeResolver, useTypeResolver } = await import("@webda/models");
+    class Entry {
+      static Metadata = { Identifier: "Webda/RegistryEntry", Subclasses: [], PrimaryKey: ["uuid"] };
+    }
+    class V3CoreModel {
+      static Metadata = { Identifier: "Webda/CoreModel", Subclasses: [], PrimaryKey: ["uuid"] };
+    }
+    const previous = useTypeResolver();
+    setTypeResolver(
+      new ModelTypeResolver({ "Webda/RegistryEntry": Entry, "Webda/CoreModel": V3CoreModel } as any, {
+        namespace: "Webda"
+      })
+    );
+    try {
+      const repo = new SQLRepository(
+        Entry as any,
+        ["uuid"],
+        { query: async () => ({ rows: [], rowCount: 0 }) },
+        "registry",
+        undefined,
+        undefined,
+        "Webda/RegistryEntry",
+        new TagDialect()
+      );
+      const condition = (repo as any).getClassCondition();
+      expect(condition).toContain("'coremodel'");
+      expect(condition).toContain("'webda/coremodel'");
+      // Written back as the table model
+      expect((repo as any).legacyTypeMap()["coremodel"]).toBe("Webda/RegistryEntry");
+    } finally {
+      setTypeResolver(previous);
+    }
+  });
+
   it("iterates query results and cleans the table", async () => {
     const { repo, last } = make();
     const items = [];

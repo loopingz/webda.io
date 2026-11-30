@@ -353,8 +353,9 @@ export class MemoryRepository<
     // the exact-only fallback (model unknown to the application) keeps refusing what it cannot resolve
     if (!resolved) return resolver.exactOnly ? undefined : root;
     if (resolver.family(root).includes(resolved)) return resolved;
-    // An ancestor-typed row (e.g. written before an application subclassed the model) is read as this model
-    if (root.prototype instanceof resolved) return root;
+    // An ancestor-typed row (e.g. written before an application subclassed the model, or a Webda 3 `CoreModel` row)
+    // is read as this model
+    if (resolver.isTableRootAncestor(root, resolved)) return root;
     return undefined;
   }
 

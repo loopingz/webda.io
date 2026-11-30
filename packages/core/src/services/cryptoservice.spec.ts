@@ -281,6 +281,32 @@ class CryptoServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async keysWrittenByWebda3() {
+    // Webda 3 stored the keys as a bare `CoreModel` row of the registry: Webda 4 must still load them
+    const crypto = useCrypto();
+    const { keys, current, age } = crypto;
+    let repo: any = (useRegistry() as any).getRepository();
+    while (repo && !repo.storage && repo.repository) repo = repo.repository;
+    const storage: Map<string, string> = repo.storage;
+    const previous = storage.get("keys");
+    const key = { ...crypto.generateAsymetricKeys(), symetric: crypto.generateSymetricKey() };
+    storage.set(
+      "keys",
+      JSON.stringify({ uuid: "keys", __type: "CoreModel", __types: [], current: "tbq0cm", key_tbq0cm: key })
+    );
+    try {
+      assert.strictEqual(await crypto.load(), true);
+      assert.strictEqual(crypto.current, "tbq0cm");
+      assert.deepStrictEqual(Object.keys(crypto.keys), ["tbq0cm"]);
+      assert.strictEqual((await useRegistry().get("keys")).constructor.name, "RegistryEntry");
+    } finally {
+      if (previous === undefined) storage.delete("keys");
+      else storage.set("keys", previous);
+      Object.assign(crypto, { keys, current, age });
+    }
+  }
+
+  @test
   async cov() {
     useCrypto().keys = undefined;
     await assert.rejects(() => useCrypto().getCurrentKeys(), /not initialized/);

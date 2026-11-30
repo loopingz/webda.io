@@ -527,6 +527,12 @@ class AdditionalCoreDirectoryCoverageTest extends WebdaInternalTest {
     this.webda.updateConfiguration({ parameters: { apiUrl: "https://api.example.com" } });
     assert.strictEqual(this.webda.getApiUrl("/v1"), "https://api.example.com/v1");
     assert.deepStrictEqual(this.webda.getLocales(), ["fr-FR"]);
+    // Missing parameters fall back to empty objects
+    this.webda.applicationConfiguration = { ...applicationConfiguration, parameters: undefined };
+    (this.webda as any).applicationParameters = undefined;
+    assert.deepStrictEqual(this.webda.getParameters(), {});
+    this.webda.updateConfiguration({});
+    assert.deepStrictEqual(this.webda.getParameters(), {});
     this.webda.applicationConfiguration = applicationConfiguration;
     (this.webda as any).applicationParameters = undefined;
 

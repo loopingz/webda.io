@@ -35,6 +35,8 @@ class ItemB extends Base {}
 class Gadget extends Base {}
 class Gizmo extends Base {}
 class Keyed extends Base {}
+// The Webda 3 base model, outside the Base hierarchy
+class V3CoreModel extends UuidModel {}
 stamp(FwUser, "Webda/User", [AppUser]);
 stamp(AppUser, "MyApp/User");
 stamp(FwIdent, "Webda/Ident");
@@ -48,6 +50,7 @@ stamp(ItemB, "MyApp/ITEM");
 stamp(Gadget, "MyApp/Gadget", [], ["Shared/Widget"]);
 stamp(Gizmo, "MyApp/Gizmo", [], ["Shared/Widget"]);
 stamp(Keyed, "MyApp/Keyed");
+stamp(V3CoreModel, "Webda/CoreModel");
 
 const MODELS: Record<string, any> = {
   "Webda/User": FwUser,
@@ -323,5 +326,21 @@ class TypeResolverRegistryTest {
     assert.strictEqual(resolver.exactOnly, true);
     assert.strictEqual(getTypeResolver(), resolver);
     assert.strictEqual(resolveStoredType("MyApp/User"), undefined);
+  }
+
+  @test
+  webda3CoreModelRowsBelongToAnyTableRoot() {
+    const r = new ModelTypeResolver({ "MyApp/Keyed": Keyed, "Webda/Ident": FwIdent, "Webda/CoreModel": V3CoreModel }, {
+      namespace: "MyApp"
+    });
+    // `CoreModel` (Webda 3) resolves to Webda/CoreModel: its rows belong to the table root like untyped rows
+    assert.strictEqual(r.isTableRootAncestor(Keyed, V3CoreModel), true);
+    assert.strictEqual(r.isTableRootAncestor(Keyed, Keyed), false);
+    assert.strictEqual(r.isTableRootAncestor(Keyed, FwIdent), false);
+    assert.strictEqual(r.belongsToModel(Keyed, "CoreModel", Keyed), true);
+    assert.strictEqual(r.belongsToModel(Keyed, "webda/coremodel", Keyed), true);
+    assert.strictEqual(r.belongsToModel(FwIdent, "CoreModel", Keyed), false);
+    // Without a known table root, the type alone decides
+    assert.strictEqual(r.belongsToModel(Keyed, "CoreModel"), false);
   }
 }

@@ -22,7 +22,7 @@ import type {
   CountResult,
   MetricSpec
 } from "../aggregation.js";
-import { ModelTypeResolver, useTypeResolver } from "../types-resolver.js";
+import { ModelTypeResolver, useTypeResolver, WEBDA3_ROOT_IDENTIFIER } from "../types-resolver.js";
 import type { QueryExecutionInfo, QueryMonitorOptions, QueryOperation } from "./monitoring.js";
 
 /**
@@ -152,6 +152,12 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
         types.push(...names.filter(name => !types.includes(name)));
       }
       clazz = Object.getPrototypeOf(clazz);
+    }
+    // Webda 3 rows typed as its base model belong to the root even when it does not extend it
+    const webda3Root = resolver.resolveStoredType(WEBDA3_ROOT_IDENTIFIER);
+    if (webda3Root && resolver.isTableRootAncestor(root, webda3Root) && !(root.prototype instanceof webda3Root)) {
+      const names = resolver.acceptedTypes(webda3Root).filter(name => resolver.resolveStoredType(name) === webda3Root);
+      types.push(...names.filter(name => !types.includes(name)));
     }
     return types;
   }

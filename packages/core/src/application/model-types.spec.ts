@@ -14,6 +14,9 @@ class ItemA extends UuidModel {}
 class ItemB extends UuidModel {}
 (ItemA as any).Metadata = { Identifier: "Zoo/Item", Subclasses: [] };
 (ItemB as any).Metadata = { Identifier: "Zoo/ITEM", Subclasses: [] };
+// The Webda 3 base model; Animal does not extend it
+class V3CoreModel extends UuidModel {}
+(V3CoreModel as any).Metadata = { Identifier: "Webda/CoreModel", Subclasses: [], PrimaryKey: ["uuid"] };
 
 @suite
 class ClassifyStoredTypeTest {
@@ -67,6 +70,25 @@ class ClassifyStoredTypeTest {
       kind: "current",
       from: "Zoo/Animal",
       to: "Zoo/Animal"
+    });
+  }
+
+  @test
+  webda3CoreModelIsLegacyOfAnyTableRoot() {
+    // Webda 3 Registry entries are typed `CoreModel`: `webda migrate` stamps the table root, not Webda/CoreModel
+    const r = buildModelTypeResolver({
+      getModels: () => ({ "Zoo/Animal": Animal, "Webda/CoreModel": V3CoreModel }),
+      getNamespace: () => "Zoo"
+    });
+    assert.deepStrictEqual(classifyStoredType("CoreModel", Animal, r), {
+      kind: "legacy",
+      from: "CoreModel",
+      to: "Zoo/Animal"
+    });
+    assert.deepStrictEqual(classifyStoredType("CoreModel", undefined, r), {
+      kind: "legacy",
+      from: "CoreModel",
+      to: "Webda/CoreModel"
     });
   }
 

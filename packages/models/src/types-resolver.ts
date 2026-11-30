@@ -78,6 +78,12 @@ function addTo(index: Map<string, Set<ModelClass>>, key: string, clazz: ModelCla
  *
  * Two different models matching at the same step make the value ambiguous: it resolves to nothing.
  */
+/**
+ * Identifier of the base model of Webda 3: every Webda 3 model extended it, and rows written as a bare `CoreModel`
+ * (the Registry entries) carry it. Webda 4 models can extend `Model` without it.
+ */
+export const WEBDA3_ROOT_IDENTIFIER = "Webda/CoreModel";
+
 export class ModelTypeResolver {
   /** Application namespace */
   readonly namespace: string;
@@ -346,6 +352,19 @@ export class ModelTypeResolver {
   }
 
   /**
+   * Whether rows typed `model` belong to the table root, like untyped rows: `model` is a strict ancestor of the table
+   * root, or the Webda 3 base model, which every Webda 3 row extended (a Webda 4 root may not extend it)
+   * @param tableRoot - the model owning the untyped rows of the table
+   * @param model - the model a stored type resolves to
+   * @returns true when the rows belong to the table root
+   */
+  isTableRootAncestor(tableRoot: ModelClass, model: ModelClass): boolean {
+    if (tableRoot === model) return false;
+    if ((tableRoot as any).prototype instanceof (model as any)) return true;
+    return (this.getIdentifier(model) ?? (model as any)?.Metadata?.Identifier) === WEBDA3_ROOT_IDENTIFIER;
+  }
+
+  /**
    * Whether a stored row belongs to a model
    * @param model - the model queried
    * @param stored - the stored `__type`, undefined for an untyped row
@@ -362,7 +381,7 @@ export class ModelTypeResolver {
     }
     const resolved = this.resolveStoredType(stored);
     if (resolved === undefined) return false;
-    if (tableRoot && (tableRoot as any).prototype instanceof (resolved as any)) {
+    if (tableRoot && this.isTableRootAncestor(tableRoot, resolved)) {
       // Typed as an ancestor of the table root (e.g. written before the application subclassed the model)
       return ownedByRoot();
     }

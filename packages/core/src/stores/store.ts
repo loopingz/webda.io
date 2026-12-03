@@ -1249,9 +1249,7 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
   /**
    * Return if a model is handled by the store
    * @param model - the model to use
-   * @return distance from the managed class -1 means not managed, 0 manage exactly this model, >0 manage an ancestor model
-   *
-   * @returns the result number
+   * @returns distance from the managed class -1 means not managed, 0 manage exactly this model, >0 manage an ancestor model
    */
   handleModel(model: ModelClass | Model): number {
     const name = useModelId(model);

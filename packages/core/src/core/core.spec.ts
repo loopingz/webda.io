@@ -639,6 +639,8 @@ class AdditionalCoreDirectoryCoverageTest extends WebdaInternalTest {
           getConfiguration: () => ({ version: 4 })
         } as any);
         assert.ok((e as any).application);
+        (e as any).applicationConfiguration = undefined;
+        assert.deepStrictEqual(e.getParameters(), {});
       });
     } finally {
       process.chdir(prevCwd);

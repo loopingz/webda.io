@@ -451,8 +451,7 @@ export class Core implements ICore {
   /**
    * To define the locales just add a locales: ['en-GB', 'fr-FR'] in your host global configuration
    *
-   * @return The configured locales or "en-GB" if none are defined
-   * @returns the list of results
+   * @returns The configured locales or "en-GB" if none are defined
    */
   getLocales(): string[] {
     if (!this.configuration?.parameters?.locales) {

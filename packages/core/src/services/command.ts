@@ -1,6 +1,11 @@
 import { createMethodDecorator } from "@webda/decorators";
 
 /**
+ * Lifecycle phase at which a command runs, see {@link CommandOptions.phase}
+ */
+export type CommandPhase = "application" | "packaging" | "resolved" | "initialized";
+
+/**
  * Options for the @Command decorator
  *
  * @example
@@ -9,11 +14,6 @@ import { createMethodDecorator } from "@webda/decorators";
  * async serve(port: number = 18080): Promise<void> { ... }
  * ```
  */
-/**
- * Lifecycle phase at which a command runs, see {@link CommandOptions.phase}
- */
-export type CommandPhase = "application" | "packaging" | "resolved" | "initialized";
-
 export interface CommandOptions {
   /**
    * Human-readable description of the command, displayed in `--help` output

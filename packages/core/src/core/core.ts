@@ -546,7 +546,7 @@ export class Core implements ICore {
     }
     Object.freeze(newConfiguration);
     // Kept even when no service changes: an application without services still reads them
-    this.applicationParameters = deepmerge(configuration.parameters || {}, updates.parameters || {});
+    this.applicationParameters = deepmerge(configuration.parameters || {}, updates.parameters);
     // Secrets are compared through a fingerprint: their value is not enumerable
     const delta = jsondiffpatch.diff(fingerprintSecrets(this.configuration), fingerprintSecrets(newConfiguration));
     if (!delta) {

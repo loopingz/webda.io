@@ -1119,4 +1119,39 @@ class S3BinaryChallengeTest extends WebdaApplicationTest {
     assert.strictEqual(this.written.length, written, "nothing written");
     assert.strictEqual((await this.images(user.getUUID())).length, 1);
   }
+
+  /**
+   * The AWS SDK computes a request checksum for PutObject by default: on a presigned URL it would sign the CRC32 of
+   * the empty body, which S3 then checks against the bytes the client PUTs (BadDigest). The upload is bound to its
+   * content by the signed Content-MD5 instead
+   */
+  @test
+  async presignedPutCarriesContentMd5WithoutSdkChecksum() {
+    (this.binary.getSignedUrl as any).mockRestore();
+    const binary = this.registerService(
+      new S3Binary(
+        "presign",
+        new S3BinaryParameters().load({
+          bucket: Bucket,
+          region: "us-east-1",
+          credentials: { accessKeyId: "AKIDEXAMPLE", secretAccessKey: "secret" }
+        })
+      )
+    ).resolve();
+    await binary.init();
+    const md5 = crypto.createHash("md5").update("content").digest("base64");
+    const url = new URL(
+      await binary.getSignedUrl("key/data", "putObject", {
+        ContentMD5: md5,
+        ContentType: "application/octet-stream",
+        ContentLength: 7
+      })
+    );
+    assert.ok(url.searchParams.get("X-Amz-SignedHeaders")?.split(";").includes("content-md5"));
+    assert.deepStrictEqual(
+      [...url.searchParams.keys()].filter(k => /checksum/i.test(k)),
+      [],
+      `no SDK checksum in ${url.search}`
+    );
+  }
 }

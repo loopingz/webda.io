@@ -842,8 +842,10 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
     } else if (action === "putObject") {
       command = new PutObjectCommand(params);
     }
-    // Create new client as the implementation is an ugly middleware
-    return getSignedUrl(new S3(this._s3Config), command, params);
+    // Create new client as the implementation is an ugly middleware. A presigned request never carries a body the
+    // SDK can see: its default PutObject checksum would sign the CRC32 of an empty body, which S3 then checks against
+    // the uploaded bytes. The upload is bound to its content by the signed Content-MD5 instead
+    return getSignedUrl(new S3({ ...this._s3Config, requestChecksumCalculation: "WHEN_REQUIRED" }), command, params);
   }
 
   /**

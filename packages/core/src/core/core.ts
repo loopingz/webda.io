@@ -63,6 +63,18 @@ const CoreState = (options: StateOptions<CoreStates>) => State(options);
 const depsDetector = new AsyncLocalStorage<Set<string>>();
 
 /**
+ * Options of a {@link Core}
+ */
+export interface CoreOptions {
+  /**
+   * Run in debug mode: {@link Core.isDebug} returns true and services enable their development defaults
+   * (OpenAPI and GraphiQL exposed, templates reloaded on every render). Set by the CLI for the commands declared
+   * with `debug: true` (`webda debug`); it cannot be changed once the Core is created.
+   */
+  debug?: boolean;
+}
+
+/**
  * This is the main class of the framework, it handles the routing, the services initialization and resolution
  *
  * @class Core
@@ -125,12 +137,18 @@ export class Core implements ICore {
    * Last error of the services that could not be created, by service name
    */
   protected serviceErrors: Record<string, any> = {};
+  /**
+   * Debug mode, set at creation only: a private field without setter, so nothing can turn it on once the Core runs
+   */
+  readonly #debug: boolean;
 
   /**
    * Create a new Core
    * @param application - the application instance
+   * @param options - the Core options, fixed for its whole life
    */
-  constructor(application?: Application) {
+  constructor(application?: Application, options: CoreOptions = {}) {
+    this.#debug = options.debug === true;
     useInstanceStorage().core = this;
     this.application = application || new UnpackedApplication(".");
     this.logger = new Logger(this.application.getWorkerOutput(), { class: "@webda/core" });
@@ -499,11 +517,11 @@ export class Core implements ICore {
     return this.services;
   }
   /**
-   * Return if Webda is in debug mode
-   * @returns true if the condition is met
+   * Return if Webda is in debug mode, see {@link CoreOptions.debug}
+   * @returns true when the Core was created in debug mode
    */
   public isDebug(): boolean {
-    return false;
+    return this.#debug;
   }
 
   /**

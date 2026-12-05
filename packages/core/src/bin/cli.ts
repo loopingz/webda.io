@@ -20,7 +20,7 @@ import { PACKAGED_INLINE_KEY, PACKAGED_MARKER } from "../deployers/packager.js";
 import * as WebdaError from "../errors/errors.js";
 import { Core } from "../core/core.js";
 import { STORE_CAPABILITY } from "../stores/capability.js";
-import { bootCoreForCommand, executeApplicationCommand, selectPhase } from "./cli-phase.js";
+import { bootCoreForCommand, createCoreForCommand, executeApplicationCommand, selectPhase } from "./cli-phase.js";
 import { runDryRun } from "../contexts/dryrun.js";
 import { useSystem } from "../contexts/globaloperationcontext.js";
 import { callOperation, listOperations } from "../core/operations.js";
@@ -1062,7 +1062,7 @@ async function runWithWatch(
   const bootCore = async () => {
     // Reload application to pick up regenerated webda.module.json
     await app.load();
-    core = new Core(app);
+    core = createCoreForCommand(app, cmdInfo);
     await bootCoreForCommand(core, cmdName, cmdInfo);
     // Long-running commands (serve, worker) stay pending until a restart stops Core: do not wait for them
     reportServiceCommand(cmdName, executeServiceCommand(cmdName, cmdInfo, args, core.getServices(), serviceFilter));
@@ -1512,7 +1512,7 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
           await runWithWatch(appPath, app, matchedCommand.name, cmdInfo, matchedCommand.args, serviceFilter);
           /* v8 ignore stop */
         } else {
-          const core = new Core(app);
+          const core = createCoreForCommand(app, cmdInfo);
           const { shutdown, interrupt } = createCommandShutdown(core);
           onInterrupt(interrupt);
           await bootCoreForCommand(core, matchedCommand.name, cmdInfo);

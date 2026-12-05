@@ -305,6 +305,31 @@ class CollectServiceCommandsPhasesTest {
     assert.strictEqual(cmds.migrate.services.length, 2);
     // phases array is in lockstep with services array
     assert.deepStrictEqual(cmds.migrate.phases, ["resolved", "initialized"]);
+    assert.strictEqual(cmds.migrate.debug, undefined);
+  }
+
+  @test
+  debugCommandRunsTheCoreInDebugMode() {
+    const app = {
+      getModules: () => ({
+        moddas: {
+          "Webda/DebugService": {
+            Import: "lib/debug",
+            commands: { debug: { description: "Debug", method: "debug", args: {}, debug: true } }
+          },
+          "Webda/HttpServer": {
+            Import: "lib/http",
+            commands: { debug: { description: "Debug", method: "debug", args: {} } }
+          }
+        },
+        beans: {},
+        deployers: {},
+        models: {},
+        schemas: {}
+      })
+    } as any;
+    // One provider declaring it is enough
+    assert.strictEqual(collectServiceCommands(app).debug.debug, true);
   }
 
   @test

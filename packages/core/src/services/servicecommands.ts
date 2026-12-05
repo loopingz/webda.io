@@ -42,6 +42,10 @@ export interface ServiceCommandInfo {
    * mixed → error.
    */
   phases: Array<CommandPhase | undefined>;
+  /**
+   * Whether a service providing this command declared `debug: true`: the Core runs in debug mode
+   */
+  debug?: boolean;
 }
 
 /**
@@ -256,6 +260,7 @@ export function collectServiceCommands(
       type: typeName
     });
     commands[cmdName].phases.push(cmdDef.phase);
+    if (cmdDef.debug) commands[cmdName].debug = true;
     // Merge args from multiple services providing the same command
     for (const [argName, argDef] of Object.entries(cmdDef.args || {})) {
       commands[cmdName].args[argName] ??= argDef;

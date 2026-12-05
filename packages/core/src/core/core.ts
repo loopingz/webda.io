@@ -69,7 +69,7 @@ export interface CoreOptions {
   /**
    * Run in debug mode: {@link Core.isDebug} returns true and services enable their development defaults
    * (OpenAPI and GraphiQL exposed, templates reloaded on every render). Set by the CLI for the commands declared
-   * with `debug: true` (`webda debug`); it cannot be changed once the Core is created.
+   * with `debug: true` (`webda debug`) and with `--devMode`; it cannot be changed once the Core is created.
    */
   debug?: boolean;
 }

@@ -117,6 +117,10 @@ class CliPhaseTest {
       assert.strictEqual(createCoreForCommand(app, { debug: true }).isDebug(), true);
       assert.strictEqual(createCoreForCommand(app, {}).isDebug(), false);
       assert.strictEqual(createCoreForCommand(app, { debug: "true" as any }).isDebug(), false);
+      // `webda serve --devMode`
+      assert.strictEqual(createCoreForCommand(app, {}, { devMode: true }).isDebug(), true);
+      assert.strictEqual(createCoreForCommand(app, {}, { devMode: false }).isDebug(), false);
+      assert.strictEqual(createCoreForCommand(app, {}, { devMode: "true" }).isDebug(), false);
     });
   }
 }

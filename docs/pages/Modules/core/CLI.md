@@ -58,8 +58,9 @@ The debug server starts on port 18080 by default (configured in `HttpServer.port
 
 The application runs in debug mode: `useCore().isDebug()` returns `true`, so the REST transport serves its OpenAPI
 spec, GraphQL serves GraphiQL and the templates are re-read on every render (each unless configured otherwise).
-`webda serve` and every other command run with debug mode off. The mode is set when the CLI creates the Core and
-cannot change afterwards: no configuration, service or request can turn it on.
+Any other command runs in debug mode with `--devMode` (`webda serve --devMode`), off otherwise. The mode is set when
+the CLI creates the Core and cannot change afterwards: no configuration, service or request can turn it on. Do not
+pass `--devMode` to a production server: it exposes the OpenAPI spec and GraphiQL.
 
 ## `webda openapi`
 
@@ -201,6 +202,7 @@ The process exits when the command completes. Importing the module does not star
 | `--version` | Show version number |
 | `-w, --watch` | Watch for changes, recompile and restart |
 | `--service <names>` | Filter command to specific service(s), comma-separated |
+| `--devMode` | Run the application in debug mode (see [`webda debug`](#webda-debug)) |
 | `--help` | Show help |
 
 ## Compile cache

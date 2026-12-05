@@ -384,6 +384,12 @@ export function addServiceCommandsToCli(
     description: "Filter command to specific service(s), comma-separated",
     global: true
   });
+  // Add global --devMode: the Core runs in debug mode, as under `webda debug`
+  cli.option("devMode", {
+    type: "boolean",
+    description: "Run the application in debug mode (OpenAPI, GraphiQL, templates reloaded)",
+    global: true
+  });
 
   addCommandTree(
     cli,
@@ -1062,7 +1068,7 @@ async function runWithWatch(
   const bootCore = async () => {
     // Reload application to pick up regenerated webda.module.json
     await app.load();
-    core = createCoreForCommand(app, cmdInfo);
+    core = createCoreForCommand(app, cmdInfo, args);
     await bootCoreForCommand(core, cmdName, cmdInfo);
     // Long-running commands (serve, worker) stay pending until a restart stops Core: do not wait for them
     reportServiceCommand(cmdName, executeServiceCommand(cmdName, cmdInfo, args, core.getServices(), serviceFilter));
@@ -1512,7 +1518,7 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
           await runWithWatch(appPath, app, matchedCommand.name, cmdInfo, matchedCommand.args, serviceFilter);
           /* v8 ignore stop */
         } else {
-          const core = createCoreForCommand(app, cmdInfo);
+          const core = createCoreForCommand(app, cmdInfo, matchedCommand.args);
           const { shutdown, interrupt } = createCommandShutdown(core);
           onInterrupt(interrupt);
           await bootCoreForCommand(core, matchedCommand.name, cmdInfo);

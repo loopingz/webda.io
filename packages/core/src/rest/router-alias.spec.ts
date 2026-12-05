@@ -11,6 +11,7 @@ import { IWebContext } from "../contexts/icontext.js";
 import { useParameters } from "../application/hooks.js";
 import { useWorkerOutput } from "@webda/workout";
 
+import { ModelNotFoundError } from "@webda/models";
 /**
  * Route aliases in Router test suite (#684)
  */
@@ -677,6 +678,52 @@ class RouterAliasTest extends WebdaApplicationTest {
       alias: "/me",
       target: "/users/123?flag=1"
     });
+  }
+
+  /**
+   * A request filter looking a route up does not change the parameters of the route the request runs
+   */
+  @test
+  async testFilterLookupKeepsTheRouteParameters() {
+    let found: RouteInfo | undefined;
+    useRouter().registerRequestFilter({
+      checkRequest: async (c: IWebContext) => {
+        // The path alone: the `{?code}` route needs its query, the catch-all matches
+        found = useRouter().getRouteFromUrl(c, "GET", c.getHttpContext().getPathName());
+        return true;
+      }
+    });
+    useRouter().addRouteToRouter("/{+path}", {
+      methods: ["GET"],
+      executor: "Router",
+      _method: async (ctx: WebContext) => ctx.write({ route: "catch-all" })
+    } as RouteInfo);
+    useRouter().addRouteToRouter("/login/callback{?code}", {
+      methods: ["GET"],
+      executor: "Router",
+      _method: async (ctx: WebContext) => ctx.write({ route: "callback", parameters: ctx.getParameters() })
+    } as RouteInfo);
+
+    const res = await this.request("GET", "/login/callback?code=abc");
+    assert.strictEqual(res.statusCode, 200);
+    assert.ok(found, "the filter found the catch-all route");
+    assert.deepStrictEqual(res.body, { route: "callback", parameters: { code: "abc" } });
+  }
+
+  /**
+   * A route reading a missing model (`Model.ref(key).get()`) answers 404, not 500
+   */
+  @test
+  async testMissingModelIs404() {
+    useRouter().addRouteToRouter("/missing-model", {
+      methods: ["GET"],
+      executor: "Router",
+      _method: async () => {
+        throw new ModelNotFoundError("k1");
+      }
+    } as RouteInfo);
+    const res = await this.request("GET", "/missing-model");
+    assert.strictEqual(res.statusCode, 404);
   }
 
   @test

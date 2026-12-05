@@ -1,4 +1,10 @@
-import { StoreNotFoundError, UpdateConditionFailError, WebdaError, useApplication } from "@webda/core";
+import {
+  ModelNotFoundError,
+  StoreNotFoundError,
+  UpdateConditionFailError,
+  WebdaError,
+  useApplication
+} from "@webda/core";
 import type { ModelClass } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
 import { KEY_COLUMN, referenceIdentifier } from "@webda/sql-schema";
@@ -755,7 +761,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     const condition = this.pkCondition(primaryKey, args);
     const res = await this.execute(`SELECT ${this.selectList()} FROM ${this.q(this.table)} WHERE ${condition}`, args);
     if (res.rowCount === 0) {
-      throw new Error(`Not found: ${this.getPrimaryKey(primaryKey).toString()}`);
+      throw new ModelNotFoundError(this.getPrimaryKey(primaryKey).toString());
     }
     return (await this.toInstances(res.rows))[0];
   }

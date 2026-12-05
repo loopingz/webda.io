@@ -1,5 +1,23 @@
 # Changelog
 
+## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/oci-v4.0.0-rc.1...oci-v4.0.0-rc.2) (2026-12-05)
+
+
+### Features
+
+* **core:** packaging phase, commands that build artifacts skip the configuration sources ([#1226](https://github.com/loopingz/webda.io/issues/1226)) ([d7aa285](https://github.com/loopingz/webda.io/commit/d7aa285f397d1ed257d4466bf2d9224926f76876))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @webda/core bumped to 4.0.0-rc.2
+    * @webda/workout bumped to 4.0.0-rc.2
+  * devDependencies
+    * @webda/compiler bumped to 4.0.0-rc.2
+    * @webda/test bumped to 4.0.0-rc.2
+
 ## [4.0.0-rc.1](https://github.com/loopingz/webda.io/compare/oci-v4.0.0-beta.14...oci-v4.0.0-rc.1) (2026-11-14)
 
 

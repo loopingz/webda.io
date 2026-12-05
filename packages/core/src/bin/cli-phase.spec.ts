@@ -1,6 +1,8 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { bootCoreForCommand, executeApplicationCommand, selectPhase } from "./cli-phase.js";
+import { WorkerOutput } from "@webda/workout";
+import { bootCoreForCommand, createCoreForCommand, executeApplicationCommand, selectPhase } from "./cli-phase.js";
+import { runWithInstanceStorage } from "../core/instancestorage.js";
 
 @suite
 class CliPhaseTest {
@@ -101,5 +103,24 @@ class CliPhaseTest {
     assert.strictEqual(initCalled, 1);
     assert.strictEqual(selectPhase(["packaging", "packaging"]), "packaging");
     assert.throws(() => selectPhase(["packaging", "resolved"], "package"), /inconsistent phases/);
+  }
+
+  @test
+  commandCoreDebugMode() {
+    const app: any = {
+      getConfiguration: () => ({ version: 4, services: {} }),
+      getWorkerOutput: () => new WorkerOutput(),
+      getModda: () => undefined
+    };
+    runWithInstanceStorage({}, () => {
+      // `webda debug` declares debug: true, every other command runs without it
+      assert.strictEqual(createCoreForCommand(app, { debug: true }).isDebug(), true);
+      assert.strictEqual(createCoreForCommand(app, {}).isDebug(), false);
+      assert.strictEqual(createCoreForCommand(app, { debug: "true" as any }).isDebug(), false);
+      // `webda serve --devMode`
+      assert.strictEqual(createCoreForCommand(app, {}, { devMode: true }).isDebug(), true);
+      assert.strictEqual(createCoreForCommand(app, {}, { devMode: false }).isDebug(), false);
+      assert.strictEqual(createCoreForCommand(app, {}, { devMode: "true" }).isDebug(), false);
+    });
   }
 }

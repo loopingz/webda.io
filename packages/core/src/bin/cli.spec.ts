@@ -338,6 +338,31 @@ class CliAddServiceCommandsTest {
   }
 
   @test
+  async devModeOption() {
+    const { default: yargs } = await import("yargs");
+    const serviceCommands = {
+      serve: {
+        description: "Start the HTTP server",
+        services: [{ name: "Webda/HttpServer", method: "serve", type: "Webda/HttpServer" }],
+        args: {}
+      }
+    };
+    const parse = async (argv: string[]) => {
+      let parsed: Record<string, any> = {};
+      const cli = yargs([]).scriptName("webda");
+      addServiceCommandsToCli(cli, <any>serviceCommands, async (_name, args) => {
+        parsed = args;
+      });
+      await cli.parseAsync(argv);
+      return parsed;
+    };
+    // The v3 spelling and the kebab-case one, before or after the command
+    assert.strictEqual((await parse(["serve", "--devMode"])).devMode, true);
+    assert.strictEqual((await parse(["--dev-mode", "serve"])).devMode, true);
+    assert.notStrictEqual((await parse(["serve"])).devMode, true);
+  }
+
+  @test
   async addServiceCommandsSubcommands() {
     const { default: yargs } = await import("yargs");
     const cli = yargs([]).scriptName("webda");

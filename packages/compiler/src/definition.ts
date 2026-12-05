@@ -497,6 +497,10 @@ export type CommandDefinition = {
    * - `"packaging"`: after `Core.resolve()` without the configuration service bootstrap (`package`, `container build`).
    */
   phase?: "application" | "packaging" | "resolved" | "initialized";
+  /**
+   * Run the Core in debug mode for this command (`webda debug`): `Core.isDebug()` returns true.
+   */
+  debug?: boolean;
 };
 
 /**

@@ -9,6 +9,8 @@ import { ServiceParameters } from "../services/serviceparameters.js";
 import { JSONUtils } from "@webda/utils";
 import { MemoryRepository, Model } from "@webda/models";
 import { checkAuthorizer } from "./authorizer.js";
+import { Core } from "./core.js";
+import { useInstanceStorage } from "./instancestorage.js";
 
 class BadService {
   constructor() {
@@ -144,6 +146,23 @@ class CoreTest extends WebdaInternalTest {
   @test
   isDebug() {
     assert.strictEqual(this.webda.isDebug(), false);
+    // No setter and no public field: the flag cannot be turned on once the Core exists
+    assert.ok(!Object.keys(this.webda).some(key => /debug/i.test(key)));
+    assert.ok(!("setDebug" in this.webda));
+    (this.webda as any).debug = true;
+    assert.strictEqual(this.webda.isDebug(), false);
+    delete (this.webda as any).debug;
+  }
+
+  @test
+  isDebugFromOptions() {
+    const previous = useInstanceStorage().core;
+    try {
+      assert.strictEqual(new Core(useApplication(), { debug: true }).isDebug(), true);
+      assert.strictEqual(new Core(useApplication()).isDebug(), false);
+    } finally {
+      useInstanceStorage().core = previous;
+    }
   }
 
   @test

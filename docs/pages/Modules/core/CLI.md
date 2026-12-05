@@ -56,6 +56,12 @@ webda debug
 
 The debug server starts on port 18080 by default (configured in `HttpServer.port`).
 
+The application runs in debug mode: `useCore().isDebug()` returns `true`, so the REST transport serves its OpenAPI
+spec, GraphQL serves GraphiQL and the templates are re-read on every render (each unless configured otherwise).
+Any other command runs in debug mode with `--devMode` (`webda serve --devMode`), off otherwise. The mode is set when
+the CLI creates the Core and cannot change afterwards: no configuration, service or request can turn it on. Do not
+pass `--devMode` to a production server: it exposes the OpenAPI spec and GraphiQL.
+
 ## `webda openapi`
 
 Exports the generated OpenAPI 3.0 specification to stdout or a file.
@@ -107,6 +113,7 @@ These commands invoke the corresponding `@Operation()` static or instance method
   - `"resolved"`: runs after `Core.resolve()` — services are constructed and `resolve()`d, skipping `init()`. Used for build-time hooks such as `@BuildCommand`.
   - `"packaging"`: like `"resolved"`, without bootstrapping configuration sources (such as mounted secrets or remote parameter stores). Used by artifact-building commands (`package`, `container build`) that package the deployment as configured.
   - `"application"`: runs with the loaded application only — no `Core` or service instances, and configuration is not decrypted. The method must be `static` (used by config tooling such as `webda config encrypt`).
+- **Debug mode (`debug`)**: `@Command(name, { debug: true })` creates the `Core` in debug mode for the command (`new Core(app, { debug: true })`), as `webda debug` does. `Core.isDebug()` then returns `true` for the life of the process: the flag is a private field set by the constructor, without setter.
 
 ## Application command-line (`webda.cli`)
 
@@ -195,6 +202,7 @@ The process exits when the command completes. Importing the module does not star
 | `--version` | Show version number |
 | `-w, --watch` | Watch for changes, recompile and restart |
 | `--service <names>` | Filter command to specific service(s), comma-separated |
+| `--devMode` | Run the application in debug mode (see [`webda debug`](#webda-debug)) |
 | `--help` | Show help |
 
 ## Compile cache

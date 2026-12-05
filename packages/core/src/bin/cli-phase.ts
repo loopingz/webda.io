@@ -1,4 +1,4 @@
-import type { Core } from "../core/core.js";
+import { Core } from "../core/core.js";
 import type { Application } from "../application/application.js";
 import { executeServiceCommand, type ServiceCommandInfo } from "../services/servicecommands.js";
 import type { CommandPhase } from "../services/command.js";
@@ -32,6 +32,26 @@ export function selectPhase(phases: Array<CommandPhase | undefined>, cmdName: st
     `Command '${cmdName}' has inconsistent phases across services: ${[...unique].join(", ")}. ` +
       `All services declaring a command must agree on phase.`
   );
+}
+
+/**
+ * Create the Core running a command
+ *
+ * It runs in debug mode for a command declaring `debug: true` (`webda debug`) or with the `--devMode` option
+ * (`webda serve --devMode`). The mode is fixed for the life of the Core: nothing in the configuration or the
+ * services can turn it on.
+ * @param app - the loaded application
+ * @param cmdInfo - merged command info from `collectServiceCommands`
+ * @param args - the parsed CLI arguments
+ * @param args.devMode - `--devMode`: run in debug mode
+ * @returns the new Core, not yet resolved or initialized
+ */
+export function createCoreForCommand(
+  app: Application,
+  cmdInfo: Pick<ServiceCommandInfo, "debug">,
+  args: { devMode?: unknown } = {}
+): Core {
+  return new Core(app, { debug: cmdInfo.debug === true || args.devMode === true });
 }
 
 /**

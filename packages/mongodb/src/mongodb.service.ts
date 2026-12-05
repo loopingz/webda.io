@@ -3,6 +3,7 @@ import {
   EventRepository,
   InstanceCache,
   MemoryRepository,
+  ModelNotFoundError,
   SecretString,
   Store,
   StoreNotFoundError,
@@ -293,7 +294,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const doc = await (await this.getCollection()).findOne({ _id: <any>key });
     if (doc === null) {
-      throw new Error(`Not found: ${key}`);
+      throw new ModelNotFoundError(key);
     }
     return this.fromDocument(doc);
   }

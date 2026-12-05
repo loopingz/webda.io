@@ -618,9 +618,8 @@ class RESTOperationsTransportTest extends WebdaApplicationTest {
     );
     router.remapRoutes();
     const match = (url: string) => {
-      const ctx = new WebContext(new HttpContext("test.webda.io", "GET", url));
-      const info = router.getRouteFromUrl(ctx, "GET", url);
-      return { info, params: ctx.getParameters() };
+      const found = router.getRouteMatch("GET", url);
+      return { info: found?.route, params: found?.parameters ?? {} };
     };
     try {
       // No query template: the query string doesn't take part in matching

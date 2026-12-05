@@ -805,28 +805,45 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
   }
 
   /**
-   * Get the route from a method / url
-   * @param ctx - the operation context
+   * Get the route of a method / url, without changing the context
+   *
+   * A lookup: the parameters of the route found are not set on `ctx` (a request filter looking a route up would
+   * otherwise replace the parameters of the route the request runs). The router sets them when it executes the
+   * request.
+   * @param _ctx - the operation context, unused: kept for compatibility
    * @param method - the HTTP method
-   * @param url - the URL
-   * @returns the result
+   * @param url - the URL, with its query string for the routes declaring a query template (`{?q}`)
+   * @returns the route, undefined when none matches
    */
-  public getRouteFromUrl(ctx: IWebContext, method: HttpMethodType, url: string) {
-    return this.matchRoute(ctx, method, url)?.config;
+  public getRouteFromUrl(_ctx: IWebContext, method: HttpMethodType, url: string) {
+    return this.matchRoute(method, url)?.config;
+  }
+
+  /**
+   * Find the route of a method / url with the parameters it would get, without changing any context
+   * @param method - the HTTP method
+   * @param url - the URL, with its query string for the routes declaring a query template (`{?q}`)
+   * @returns the url template, the route and its parameters, undefined when none matches
+   */
+  public getRouteMatch(
+    method: HttpMethodType,
+    url: string
+  ): { url: string; route: RouteInfo; parameters: Record<string, any> } | undefined {
+    const match = this.matchRoute(method, url);
+    return match && { url: match.url, route: match.config, parameters: match.parameters ?? {} };
   }
 
   /**
    * Find the route of a method / url, with its url template
-   * @param ctx - the operation context
    * @param method - the HTTP method
    * @param url - the URL
-   * @returns the url template and the route, undefined when none matches
+   * @returns the url template, the route and the parameters of its template (undefined for a route without template
+   * variables), undefined when none matches
    */
   protected matchRoute(
-    ctx: IWebContext,
     method: HttpMethodType,
     url: string
-  ): { url: string; config: RouteInfo } | undefined {
+  ): { url: string; config: RouteInfo; parameters?: Record<string, any> } | undefined {
     this.ensureMapped();
     const finalUrl = this.getFinalUrl(url);
     // Search for the route
@@ -841,10 +858,8 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
 
       const params = this.matchTemplate(map, routeUrl, finalUrl);
       if (params !== undefined) {
-        if (map._uriTemplateParse !== undefined && routeUrl !== this.getMatchTarget(routeUrl, finalUrl)) {
-          ctx.setParameters(params);
-        }
-        return this.pathMap[i];
+        const templated = map._uriTemplateParse !== undefined && routeUrl !== this.getMatchTarget(routeUrl, finalUrl);
+        return { ...this.pathMap[i], ...(templated ? { parameters: params } : {}) };
       }
     }
   }
@@ -1158,7 +1173,11 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
       targetUrl = resolved.url;
     }
 
-    const match = this.matchRoute(ctx, method, targetUrl);
+    const match = this.matchRoute(method, targetUrl);
+    // The parameters of the route the request runs (a lookup through getRouteFromUrl never sets them)
+    if (match?.parameters) {
+      ctx.setParameters(match.parameters);
+    }
     if (!match) {
       this.writeNotFound(ctx, method, targetUrl);
       return;

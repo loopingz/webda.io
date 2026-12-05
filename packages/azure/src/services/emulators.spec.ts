@@ -4,6 +4,7 @@ import {
   SecretString,
   useDynamicService,
   useModel,
+  ModelNotFoundError,
   StoreNotFoundError,
   UpdateConditionFailError
 } from "@webda/core";
@@ -105,7 +106,7 @@ class AzureCosmosEmulatorTest extends AzureTest {
     expect(first.results).toHaveLength(1);
     await repository.delete("item", "count", 3);
     expect(await repository.exists("item")).toBe(false);
-    await expect(repository.get("missing")).rejects.toBeInstanceOf(StoreNotFoundError);
+    await expect(repository.get("missing")).rejects.toBeInstanceOf(ModelNotFoundError);
     await store["client"].database(store.parameters.database).container(store.parameters.container).delete();
   }
 }

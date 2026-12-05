@@ -4,6 +4,7 @@ import {
   InstanceCache,
   MemoryRepository,
   Store,
+  ModelNotFoundError,
   StoreNotFoundError,
   StoreParameters,
   WebdaError,
@@ -268,7 +269,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     const ref = this.getDocumentRef(primaryKey);
     const doc = (await ref.get()).data();
     if (!doc) {
-      throw new StoreNotFoundError(ref.id as any, this.collection);
+      throw new ModelNotFoundError(String(ref.id));
     }
     return this.fromFirestore(doc);
   }

@@ -1,9 +1,20 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import * as WebdaError from "./errors.js";
+import { ModelNotFoundError } from "@webda/models";
 
 @suite
 class ErrorsTest {
+  @test
+  isNotFound() {
+    assert.strictEqual(WebdaError.isNotFound(new WebdaError.NotFound("gone")), true);
+    // The error of a repository on a missing key
+    assert.strictEqual(WebdaError.isNotFound(new ModelNotFoundError("k1")), true);
+    assert.strictEqual(WebdaError.isNotFound(new WebdaError.Forbidden("no")), false);
+    assert.strictEqual(WebdaError.isNotFound(new Error("Not found: k1")), false);
+    assert.strictEqual(WebdaError.isNotFound(undefined), false);
+  }
+
   @test
   cov() {
     assert.strictEqual(new WebdaError.BadRequest("test").getResponseCode(), 400);

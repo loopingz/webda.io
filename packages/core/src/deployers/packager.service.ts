@@ -56,7 +56,7 @@ export class ApplicationPackager<T extends ServiceParameters = ServiceParameters
    * @returns the deployed configuration as JSON with configOnly
    * @throws CodeError PACKAGE_OVERWRITE_CONFIGURATION if configOnly targets the application configuration without force
    */
-  @Command("package", { description: "Package the application with its deployment applied", phase: "resolved" })
+  @Command("package", { description: "Package the application with its deployment applied", phase: "packaging" })
   async package(
     /**
      * Output

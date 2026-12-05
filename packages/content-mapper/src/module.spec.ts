@@ -94,7 +94,7 @@ describe("module metadata on a fixture", () => {
 
   it("extracts @Command and @BuildCommand definitions", () => {
     const commands = buildCommands(session.ctx, classOf(session, "commands.service.ts", "Tooling"));
-    expect(Object.keys(commands)).toEqual(["greet", "build", "nameless-phase"]);
+    expect(Object.keys(commands)).toEqual(["greet", "build", "nameless-phase", "pack"]);
     expect(commands.greet).toEqual({
       description: "Say hello",
       method: "greet",
@@ -111,6 +111,7 @@ describe("module metadata on a fixture", () => {
     // `phase` is pinned on @BuildCommand, and ignored when not a known value.
     expect(commands.build).toEqual({ description: "Build it", method: "build", args: {}, phase: "resolved" });
     expect(commands["nameless-phase"]).toEqual({ description: "", method: "other", args: {} });
+    expect(commands.pack).toEqual({ description: "Package it", method: "pack", args: {}, phase: "packaging" });
     // Key order of an argument follows the TypeScript 6 assignment order.
     expect(Object.keys(commands.greet.args.name)).toEqual(["type", "required", "alias", "description"]);
     expect(Object.keys(commands.greet)).toEqual(["description", "method", "args", "requires", "phase"]);

@@ -91,5 +91,15 @@ class CliPhaseTest {
     assert.strictEqual(resolvedCalled, 1);
     await bootCoreForCommand(fakeCore, "initCmd", { ...cmdInfo, phases: ["initialized"] });
     assert.strictEqual(initCalled, 1);
+    // A packaging command resolves without the configuration sources (runtime ones)
+    const resolveOptions: any[] = [];
+    fakeCore.resolve = async (options?: any) => {
+      resolveOptions.push(options);
+    };
+    await bootCoreForCommand(fakeCore, "package", { ...cmdInfo, phases: ["packaging"] });
+    assert.deepStrictEqual(resolveOptions, [{ configurationSources: false }]);
+    assert.strictEqual(initCalled, 1);
+    assert.strictEqual(selectPhase(["packaging", "packaging"]), "packaging");
+    assert.throws(() => selectPhase(["packaging", "resolved"], "package"), /inconsistent phases/);
   }
 }

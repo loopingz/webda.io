@@ -45,6 +45,9 @@ export class Tooling extends Base implements RequestFilter, Plain, Cache {
   @Command("nameless-phase", { phase: "bogus" })
   other() {}
 
+  @Command("pack", { description: "Package it", phase: "packaging" })
+  pack() {}
+
   // Not a string literal name: ignored.
   @Command(42 as any)
   ignored() {}

@@ -494,8 +494,9 @@ export type CommandDefinition = {
    * - `"resolved"`: after `Core.resolve()` only. No service.init() called.
    *   Used for build-time hooks (e.g. `@BuildCommand`).
    * - `"application"`: with the loaded application only, no Core. The method is static.
+   * - `"packaging"`: after `Core.resolve()` without the configuration service bootstrap (`package`, `container build`).
    */
-  phase?: "application" | "resolved" | "initialized";
+  phase?: "application" | "packaging" | "resolved" | "initialized";
 };
 
 /**

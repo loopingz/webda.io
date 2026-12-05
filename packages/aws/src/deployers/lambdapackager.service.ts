@@ -185,7 +185,7 @@ export class LambdaPackager<T extends LambdaPackagerParameters = LambdaPackagerP
    */
   @Command("aws package", {
     description: "Package the application as an AWS Lambda zip",
-    phase: "resolved"
+    phase: "packaging"
   })
   async package(): Promise<LambdaPackageResult> {
     const raw = JSON.parse(JSON.stringify(this.getParameters()));

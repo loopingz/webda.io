@@ -102,6 +102,11 @@ These commands invoke the corresponding `@Operation()` static or instance method
 
 - **Several providers**: every configured service declaring the command runs it (`--service=<type or instance name>` filters). The CLI accepts the union of their options and calls every handler with the same positional values, in the order of the merged options: providers must declare their shared parameters in the same order and with the same type. `webda` logs a warning when they do not.
 - **Inheritance**: a subclass inherits the commands of its parent class (an application `Authentication` subclass runs `auth migrate`). A subclass redeclaring the command is a second provider: exclude the parent one with `webda.cli.exclude` (below), or the instance runs both.
+- **Lifecycle phase (`phase`)**: `@Command(name, { phase })` controls how much of the application boots before the handler runs:
+  - `"initialized"` (default): runs after `Core.init()` — full runtime including `service.init()` (DB, network).
+  - `"resolved"`: runs after `Core.resolve()` — services are constructed and `resolve()`d, skipping `init()`. Used for build-time hooks such as `@BuildCommand`.
+  - `"packaging"`: like `"resolved"`, without bootstrapping configuration sources (such as mounted secrets or remote parameter stores). Used by artifact-building commands (`package`, `container build`) that package the deployment as configured.
+  - `"application"`: runs with the loaded application only — no `Core` or service instances, and configuration is not decrypted. The method must be `static` (used by config tooling such as `webda config encrypt`).
 
 ## Application command-line (`webda.cli`)
 

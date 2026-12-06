@@ -3,8 +3,6 @@ sidebar_label: "@webda/fs"
 ---
 # fs
 
-# @webda/fs
-
 > Filesystem-backed Store, Binary, and Queue implementations for Webda — ideal for local development, testing, or single-instance deployments where you want persistence without an external database.
 
 ## When to use it
@@ -26,13 +24,14 @@ pnpm add @webda/fs
   "services": {
     "postStore": {
       "type": "Webda/FileStore",
-      "model": "MyApp/Post",
+      "models": ["MyApp/Post"],
       "folder": "./data/posts"
     },
     "uploads": {
       "type": "Webda/FileBinary",
       "folder": "./data/uploads",
-      "maxSize": 10485760
+      "maxSize": 10485760,
+      "models": { "MyApp/Post": ["cover"] }
     },
     "fileQueue": {
       "type": "Webda/FileQueue",
@@ -65,17 +64,12 @@ types (dates, sets, binaries...) needed to load it back. Read and write the file
 ## Usage
 
 ```typescript
-import { CoreModel, Model, Expose, BinaryFile, BinaryMap } from "@webda/core";
-import { Bean, Inject } from "@webda/core";
-import { Store } from "@webda/core";
+import { Bean, Binary, CoreModel, Service } from "@webda/core";
 
-@Model()
 export class Post extends CoreModel {
-  @Expose()
   title: string;
 
-  @BinaryMap({ cardinality: "ONE" })
-  cover: BinaryFile;
+  cover: Binary;
 }
 
 // In webda.config.json: configure FileStore (model storage) and FileBinary (uploads)
@@ -84,13 +78,8 @@ export class Post extends CoreModel {
 // Programmatic usage
 @Bean
 export class PostService extends Service {
-  @Inject("postStore")
-  store: Store<Post>;
-
   async createPost(title: string): Promise<Post> {
-    const post = new Post();
-    post.title = title;
-    return post.save();
+    return Post.create({ title });
   }
 
   async listPosts(): Promise<Post[]> {
@@ -103,4 +92,4 @@ export class PostService extends Service {
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/fs/`.
 - Source: [`packages/fs`](https://github.com/loopingz/webda.io/tree/main/packages/fs)
-- Related: [`@webda/aws`](_media/aws) for `DynamoStore` and `S3Binary` as cloud-native replacements; [`@webda/mongodb`](_media/mongodb) for a MongoDB-backed store; [`@webda/core`](_media/core) for the `Store`, `Binary`, and `Queue` base classes.
+- Related: [`@webda/aws`](https://github.com/loopingz/webda.io/tree/main/packages/aws) for `DynamoStore` and `S3Binary` as cloud-native replacements; [`@webda/mongo`](https://github.com/loopingz/webda.io/tree/main/packages/mongodb) for a MongoDB-backed store; [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `Store`, `Binary`, and `Queue` base classes.

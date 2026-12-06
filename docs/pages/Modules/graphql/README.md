@@ -41,12 +41,12 @@ For every exposed model (e.g. `Post`) the service generates:
 | Operation | Type | Description |
 |-----------|------|-------------|
 | `Post(uuid)` | Query | Fetch one by primary key |
-| `Posts(query, limit, offset)` | Query | List / filter all |
+| `Posts(query)` | Query | List / filter with a WebdaQL query (`LIMIT`, `OFFSET` included) |
 | `createPost(Post: PostInput)` | Mutation | Create new instance |
 | `updatePost(uuid, Post: PostInput)` | Mutation | Replace by primary key |
 | `deletePost(uuid)` | Mutation | Delete by primary key |
-| `PostEvents` | Subscription | Stream events for all posts |
-| `PostEvent(uuid)` | Subscription | Stream events for a specific post |
+| `PostsEvents` | Subscription | Stream events for all posts |
+| `PostEvents(slug)` | Subscription | Stream events for a specific post (takes the primary key) |
 
 Custom `@Operation()` methods on the model become additional mutations or queries automatically.
 
@@ -75,10 +75,10 @@ mutation {
 
 ```graphql
 subscription {
-  PostEvents {
-    Created { object { slug title } }
-    Updated { object { slug title } }
-    Deleted { object_id }
+  PostsEvents {
+    Created
+    Updated
+    Deleted
   }
 }
 ```
@@ -115,22 +115,21 @@ The endpoint executes documents sent by `POST` (one per request, no batching) an
 
 ### GraphiQL
 
-Set `exposeGraphiQL: true` (the default) to enable the in-browser GraphiQL IDE at `/graphql`. Useful for development and introspection.
+`exposeGraphiQL` defaults to `useCore().isDebug()` (`true` in debug mode, `false` otherwise). Set `exposeGraphiQL: true` to always enable the in-browser GraphiQL IDE at `/graphql` for development and introspection.
 
 ### Parameters
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `url` | `/graphql` | HTTP endpoint path |
-| `exposeGraphiQL` | `true` | Serve the GraphiQL explorer UI |
+| `exposeGraphiQL` | `useCore().isDebug()` | Serve the GraphiQL explorer UI |
 | `exposeMe` | `true` | Expose `{ me { ... } }` query for current user |
 | `globalSubscription` | `true` | Expose aggregate `AggregateSubscriptions` subscription |
 | `userModel` | `User` | Short name of the User model for `me` query |
-| `exposeOperations` | `["*"]` | Operations exposed as Query, Mutation or Subscription fields (`!` excludes). `[]` exposes none |
 
 ### See also
 
-- [Schema Generation](Schema-Generation.md)
-- [Queries and Mutations](Queries-And-Mutations.md)
-- [Subscriptions](Subscriptions.md)
-- [@webda/core DomainService](../core/README.md) — base class for model-serving services
+- [Schema Generation](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/graphql/Schema-Generation.md)
+- [Queries and Mutations](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/graphql/Queries-And-Mutations.md)
+- [Subscriptions](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/graphql/Subscriptions.md)
+- [@webda/core DomainService](https://github.com/loopingz/webda.io/tree/main/packages/core/README.md) — base class for model-serving services

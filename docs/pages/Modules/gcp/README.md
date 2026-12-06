@@ -3,12 +3,59 @@ sidebar_label: "@webda/gcp"
 ---
 # gcp
 
-This project allows you to use Cloud Storage ... soon
+> Google Cloud Platform integration bundle for Webda — Firestore Store, Cloud Storage Binary, Cloud Pub/Sub, GCP Queue, and KMS encryption service in one package.
 
-## Run local tests
+## When to use it
 
-The test credentials need to be provided by the author
+- You are deploying a Webda application on GCP and need cloud-native backing services.
+- You want to replace `MemoryStore` / `FileBinary` / `MemoryQueue` with GCP-managed equivalents for production.
+- You need envelope encryption via Google Cloud KMS for stored model data.
 
+## Install
+
+```bash
+pnpm add @webda/gcp
 ```
-GOOGLE_APPLICATION_CREDENTIALS=`pwd`/webda-dev-750c62811e3b.json yarn test
+
+## What's inside
+
+- `GoogleCloudFireStore` — Firestore-backed Store for any Webda model ([source](https://github.com/loopingz/webda.io/tree/main/packages/gcp/src/services/firestore.service.ts))
+- `GoogleCloudStorage` — Cloud Storage-backed Binary service for file uploads/downloads ([source](https://github.com/loopingz/webda.io/tree/main/packages/gcp/src/services/storage.service.ts))
+- `GoogleCloudQueue` — Cloud Pub/Sub-backed Queue for reliable task delivery ([source](https://github.com/loopingz/webda.io/tree/main/packages/gcp/src/services/queue.service.ts))
+- `GoogleCloudPubSub` — Cloud Pub/Sub fan-out pub/sub messaging ([source](https://github.com/loopingz/webda.io/tree/main/packages/gcp/src/services/pubsub.service.ts))
+- `GoogleCloudKMS` — Cloud KMS-based encryption/decryption ([source](https://github.com/loopingz/webda.io/tree/main/packages/gcp/src/services/kms.service.ts)); also registers the `gcp` encrypter for [configuration secrets](https://docs.webda.io/Security/ConfigurationSecrets) (`encrypt:gcp:<value>`, key from `WEBDA_GCP_KMS_KEY`)
+
+## Quick config example
+
+```json
+{
+  "services": {
+    "userStore": {
+      "type": "GoogleCloudFireStore",
+      "models": ["MyApp/User"],
+      "collection": "users"
+    },
+    "uploads": {
+      "type": "GoogleCloudStorage",
+      "bucket": "my-app-uploads"
+    },
+    "taskQueue": {
+      "type": "GoogleCloudQueue",
+      "topic": "my-app-tasks",
+      "subscription": "my-app-tasks-sub"
+    }
+  }
+}
 ```
+
+Authentication uses Application Default Credentials. Set `GOOGLE_APPLICATION_CREDENTIALS` to a service account key file for local development:
+
+```bash
+GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json webda serve
+```
+
+## Reference
+
+- API reference: see the auto-generated typedoc at `docs/pages/Modules/gcp/`.
+- Source: [`packages/gcp`](https://github.com/loopingz/webda.io/tree/main/packages/gcp)
+- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `Store`, `Binary`, and `Queue` base classes; [`@webda/async`](https://github.com/loopingz/webda.io/tree/main/packages/async) for job orchestration on top of GCPQueue; [`@webda/aws`](https://github.com/loopingz/webda.io/tree/main/packages/aws) for the AWS equivalent.

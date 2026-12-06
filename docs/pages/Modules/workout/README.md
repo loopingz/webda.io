@@ -3,8 +3,6 @@ sidebar_label: "@webda/workout"
 ---
 # workout
 
-# @webda/workout
-
 > Structured logging and terminal interaction framework for Webda — `useLog()` for structured log emission, progress indicators, grouped output, `MemoryLogger` for test capture, and scoped log-level overrides via `AsyncLocalStorage`.
 
 ## When to use it
@@ -80,4 +78,4 @@ const lines = mem.getLogs(); // [{ level: "WARN", args: ["test warning"] }]
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/workout/`.
 - Source: [`packages/workout`](https://github.com/loopingz/webda.io/tree/main/packages/workout)
-- Related: [`@webda/otel`](_media/otel) which exports workout logs to an OTLP collector; [`@webda/debug`](_media/debug) which buffers workout logs for the debug dashboard; [`@webda/test`](_media/test) which uses `MemoryLogger` to capture logs on test failure.
+- Related: [`@webda/otel`](https://github.com/loopingz/webda.io/tree/main/packages/otel) which exports workout logs to an OTLP collector; [`@webda/debug`](https://github.com/loopingz/webda.io/tree/main/packages/debug) which buffers workout logs for the debug dashboard; [`@webda/test`](https://github.com/loopingz/webda.io/tree/main/packages/test) which uses `MemoryLogger` to capture logs on test failure.

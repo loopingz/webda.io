@@ -2,11 +2,6 @@
 sidebar_label: "@webda/auth"
 ---
 # auth
-**@webda/auth**
-
-***
-
-# @webda/auth
 
 Authentication for Webda: login providers, account linking, access/refresh tokens, email + password with verification
 and recovery, and v3 data compatibility.

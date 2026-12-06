@@ -3,8 +3,6 @@ sidebar_label: "@webda/cache"
 ---
 # cache
 
-# @webda/cache
-
 > Method-level caching decorator library for Webda — annotate any method with `@ProcessCache` or `@ObjectCache` to add TTL, LRU, and statistics-aware memoization with no boilerplate.
 
 ## When to use it
@@ -33,6 +31,12 @@ pnpm add @webda/cache
 | `shouldCache` | `(result) => boolean` | — | Predicate to skip caching specific results (e.g. nulls). |
 | `methodKeyGenerator` | function | — | Custom function to compute the per-call cache key. |
 | `classKeyGenerator` | function | — | Custom function to compute the per-instance cache key. |
+
+Options given to the decorator (`@ProcessCache({ ttl: 60000 })`) apply to that method for `ttl`, `shouldCache`,
+`methodKeyGenerator` and `classKeyGenerator`. The other options (`maxSize`, `gcInterval`, `enableStats`,
+`hashStrategy`, `cacheMap`, `cacheStorage`) come from `createCacheAnnotation(source, options)`.
+
+An annotation is typed `CacheAnnotation`, exported by `@webda/cache`.
 
 ## Usage
 
@@ -83,4 +87,4 @@ const stats = ObjectCache.getStats();
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/cache/`.
 - Source: [`packages/cache`](https://github.com/loopingz/webda.io/tree/main/packages/cache)
-- Related: [`@webda/core`](_media/core) for service-level caching patterns; [`@webda/decorators`](_media/decorators) for the underlying `createMethodDecorator` primitive used internally.
+- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for service-level caching patterns; [`@webda/decorators`](https://github.com/loopingz/webda.io/tree/main/packages/decorators) for the underlying `createMethodDecorator` primitive used internally.

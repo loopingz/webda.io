@@ -112,8 +112,8 @@ Instance operations become `PUT /<plural>/{key}/<method>` and static ones `PUT /
 
 ### See also
 
-- [Defining Models](Defining-Models.md)
-- [Relationships](Relationships.md)
-- [Lifecycle](Lifecycle.md)
-- [Actions](Actions.md)
-- [Permissions](Permissions.md)
+- [Defining Models](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/models/Defining-Models.md)
+- [Relationships](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/models/Relationships.md)
+- [Lifecycle](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/models/Lifecycle.md)
+- [Actions](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/models/Actions.md)
+- [Permissions](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/models/Permissions.md)

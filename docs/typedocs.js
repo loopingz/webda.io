@@ -42,16 +42,33 @@ function cleanDir(dir) {
   }
 }
 
+function resolveEntry(packageName) {
+  if (fs.existsSync(`../packages/${packageName}/src/index.ts`)) {
+    return `../packages/${packageName}/src/index.ts`;
+  }
+  const pkgPath = `../packages/${packageName}/package.json`;
+  if (!fs.existsSync(pkgPath)) return undefined;
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  if (typeof pkg.main === "string") {
+    const candidate = pkg.main.replace(/^(\.\/)?(lib|dist)\//, "src/").replace(/\.js$/, ".ts");
+    if (fs.existsSync(`../packages/${packageName}/${candidate}`)) {
+      return `../packages/${packageName}/${candidate}`;
+    }
+  }
+  return undefined;
+}
+
 fs.readdirSync("../packages")
   .filter(
     i =>
       !i.startsWith(".") &&
-      fs.existsSync(`../packages/${i}/src/index.ts`) &&
+      resolveEntry(i) &&
       fs.existsSync(`../packages/${i}/node_modules`) &&
       // private packages (the shared debug UI) are not published, so they have no API page
       !JSON.parse(fs.readFileSync(`../packages/${i}/package.json`, "utf8")).private
   )
   .map(packageName => {
+    const entry = resolveEntry(packageName);
     cleanDir(`typedoc/${packageName}`);
     console.log(`Building typedoc for ${packageName}`);
     try {
@@ -75,7 +92,7 @@ fs.readdirSync("../packages")
           ...(readme ? ["--readme", readme] : []),
           "--tsconfig",
           `../packages/${packageName}/tsconfig.json`,
-          `../packages/${packageName}/src/index.ts`
+          entry
         ],
         { stdio: "inherit" }
       );

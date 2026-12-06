@@ -21,6 +21,7 @@ import { AbstractRepository } from "./abstract.js";
 import { Repository, WEBDA_TEST } from "./repository.js";
 import { TypeIndexedMap } from "./typeindexedmap.js";
 
+import { ModelNotFoundError } from "../errors.js";
 export { TypeIndexedMap } from "./typeindexedmap.js";
 
 /**
@@ -82,7 +83,7 @@ export class MemoryRepository<
   ): Promise<Helpers<InstanceType<T>>> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const item = this.storage.get(key);
-    if (!item) throw new Error(`Not found: ${key}`);
+    if (!item) throw new ModelNotFoundError(key);
     return this.deserialize(item) as Helpers<InstanceType<T>>;
   }
 
@@ -96,7 +97,7 @@ export class MemoryRepository<
   ): InstanceType<T> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const item = this.storage.get(key);
-    if (!item) throw new Error(`Not found: ${key}`);
+    if (!item) throw new ModelNotFoundError(key);
     return this.deserialize(item) as InstanceType<T>;
   }
 
@@ -553,7 +554,7 @@ export class MemoryRepository<
         const storageKey = this.getPrimaryKey(key as any).toString();
         const raw = this.storage.get(storageKey);
         if (raw === undefined) {
-          throw new Error(`Not found: ${storageKey}`);
+          throw new ModelNotFoundError(storageKey);
         }
         obj = this.deserialize(raw);
       } else {
@@ -581,7 +582,7 @@ export class MemoryRepository<
         const storageKey = this.getPrimaryKey(key as any).toString();
         const itemRaw = storageKey === key ? raw : this.storage.get(storageKey);
         if (itemRaw === undefined) {
-          throw new Error(`Not found: ${storageKey}`);
+          throw new ModelNotFoundError(storageKey);
         }
         obj =
           storageKey === key && isValidJson ? this.deserializeParsed(parsedRaw, itemRaw) : this.deserialize(itemRaw);

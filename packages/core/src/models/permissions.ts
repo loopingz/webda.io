@@ -135,7 +135,7 @@ async function askPermission(
     }
     return allowed === false || allowed === undefined || allowed === null ? false : allowed;
   } catch (err) {
-    if (!(err instanceof WebdaError.HttpError)) {
+    if (!WebdaError.isHttpError(err)) {
       useLog("WARN", `canAct('${action}') failed on ${object?.constructor?.name ?? "model"}`, err);
     }
     return err?.message ?? false;

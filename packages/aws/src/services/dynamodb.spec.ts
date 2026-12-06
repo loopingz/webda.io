@@ -6,7 +6,7 @@ import {
   DynamoDBClient,
   ScanCommand
 } from "@aws-sdk/client-dynamodb";
-import { StoreNotFoundError, UpdateConditionFailError, User, useRepository } from "@webda/core";
+import { ModelNotFoundError, StoreNotFoundError, UpdateConditionFailError, User, useRepository } from "@webda/core";
 import { checkCreateWithoutPrimaryKey } from "@webda/core/lib/test/index.js";
 import * as WebdaQL from "@webda/ql";
 import { suite, test } from "@webda/test";
@@ -162,7 +162,7 @@ class DynamoDBTest extends WebdaAwsTest {
     assert.strictEqual(item.displayName, "User 1");
     // Empty strings are not stored
     assert.strictEqual(item.email, undefined);
-    await assert.rejects(() => this.repo.get("user2"), StoreNotFoundError);
+    await assert.rejects(() => this.repo.get("user2"), ModelNotFoundError);
 
     // Patch
     await this.repo.patch("user1", { displayName: "User 1 patched", locale: "fr" } as any);

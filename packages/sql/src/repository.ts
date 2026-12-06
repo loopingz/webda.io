@@ -1,6 +1,6 @@
 import { MemoryRepository, StoreNotFoundError, UpdateConditionFailError } from "@webda/core";
 import type { CountResult, ModelClass } from "@webda/core";
-import { WEBDA3_ROOT_IDENTIFIER } from "@webda/models";
+import { ModelNotFoundError, WEBDA3_ROOT_IDENTIFIER } from "@webda/models";
 import * as WebdaQL from "@webda/ql";
 import type { AggregationQuery, AggregationResult } from "@webda/ql";
 import { SQLComparisonExpression } from "./comparison.js";
@@ -409,7 +409,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const res = await this.sqlQuery(`SELECT data FROM ${this.table} WHERE uuid=${this.dialect.placeholder(1)}`, [key]);
     if (res.rowCount === 0) {
-      throw new Error(`Not found: ${key}`);
+      throw new ModelNotFoundError(key);
     }
     return this.fromJSON(this.dialect.decode(res.rows[0].data));
   }

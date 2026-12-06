@@ -851,7 +851,7 @@ export class SyncService extends Service<SyncServiceParameters> {
       const saved = await this.load(modelId, m.ref.key);
       return { mutationId, status: "ok", rev: saved?._rev ?? 0, object: saved && this.toSynced(modelId, saved).object };
     } catch (err) {
-      if (err instanceof WebdaError.NotFound) return this.rejected(mutationId, "NOT_FOUND", "Object not found");
+      if (WebdaError.isNotFound(err)) return this.rejected(mutationId, "NOT_FOUND", "Object not found");
       if (err instanceof WebdaError.Forbidden) return this.rejected(mutationId, "FORBIDDEN", err.message);
       this.log("ERROR", "Sync.Push mutation failed", err);
       return this.rejected(mutationId, "INTERNAL", "Internal error");

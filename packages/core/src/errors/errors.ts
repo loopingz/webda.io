@@ -1,3 +1,5 @@
+import { ModelNotFoundError } from "@webda/models";
+
 /**
  * Error with a code
  */
@@ -222,4 +224,25 @@ export class FatalInitError extends Error {
     super(message, options);
     this.name = "FatalInitError";
   }
+}
+
+/**
+ * Whether an error means "not found": a {@link NotFound} or the {@link ModelNotFoundError} a repository throws on a
+ * missing key (`Model.ref(key).get()`)
+ *
+ * The transports map it to their not found answer (GraphQL `NOT_FOUND`, MCP resource not found).
+ * @param err - the error
+ * @returns true for a not found error
+ */
+export function isNotFound(err: unknown): err is NotFound | ModelNotFoundError {
+  return err instanceof NotFound || err instanceof ModelNotFoundError;
+}
+
+/**
+ * Whether an error carries an HTTP status meant for the client (a {@link HttpError} or a {@link ModelNotFoundError})
+ * @param err - the error
+ * @returns true for an HTTP error
+ */
+export function isHttpError(err: unknown): err is HttpError | ModelNotFoundError {
+  return err instanceof HttpError || err instanceof ModelNotFoundError;
 }

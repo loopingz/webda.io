@@ -100,6 +100,22 @@ curl -sk https://localhost:18080/ | jq '.paths | keys'
 
 `webda openapi` also writes the spec to a file.
 
+## Looking a route up
+
+A request filter or a service can find the route of a URL without running it:
+
+```typescript
+const router = useRouter();
+// The route only
+const route = router.getRouteFromUrl(context, "GET", http.getRelativeUri());
+// The route, its url template and the parameters it would get
+const match = router.getRouteMatch("GET", "/items/abc-123"); // { url: "/items/{uuid}", route, parameters: { uuid: "abc-123" } }
+```
+
+Both are lookups: they never change the parameters of the context, which belong to the route the request runs. Pass
+the URL with its query string (`getRelativeUri()`) for the routes declaring a query template (`{?code}`): on the path
+alone, they do not match.
+
 ## OpenAPI spec generation
 
 The Router automatically builds an OpenAPI 3.0 spec from:

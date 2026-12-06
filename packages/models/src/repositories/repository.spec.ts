@@ -7,6 +7,7 @@ import { Model, UuidModel } from "../model.model.js";
 import { Repository, WEBDA_TEST } from "./repository";
 import { registerRepository, Repositories } from "./hooks";
 import { checkCreateWithoutPrimaryKey } from "./conformance";
+import { ModelNotFoundError } from "../errors.js";
 
 export class QueryDocument extends Model {
   [WEBDA_PRIMARY_KEY] = ["id"] as const;
@@ -71,6 +72,19 @@ export class RepositoryTest {
     // We clear the repositories except QueryDocument
     await SubClassModel.getRepository()[WEBDA_TEST]?.clear();
     await TestModel.getRepository()[WEBDA_TEST]?.clear();
+  }
+
+  @test
+  async getMissingKeyThrowsModelNotFound() {
+    const repo = SubClassModel.getRepository();
+    const err: any = await repo.get("missing-key" as any).catch(e => e);
+    assert.ok(err instanceof ModelNotFoundError, "a typed error");
+    assert.strictEqual(err.key, "missing-key");
+    assert.strictEqual(err.message, "Not found: missing-key");
+    assert.strictEqual(err.getCode(), "NOT_FOUND");
+    // A request reading it answers 404, not 500
+    assert.strictEqual(err.getResponseCode(), 404);
+    await assert.rejects(() => SubClassModel.ref("missing-key" as any).get(), ModelNotFoundError);
   }
 
   @test

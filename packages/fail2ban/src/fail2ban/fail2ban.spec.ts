@@ -1,0 +1,368 @@
+import { suite, test } from "@webda/test";
+import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
+import { HttpContext, OperationContext, WebdaError, emitCoreEvent } from "@webda/core";
+import * as assert from "node:assert";
+import { CaptchaService } from "../captcha/captcha.service.js";
+import { Fail2BanService } from "./fail2ban.service.js";
+
+@suite
+class Fail2BanTest extends WebdaApplicationTest {
+  @test
+  async banByIpOnRepeatedFailures() {
+    const f2b = new Fail2BanService("Fail2Ban", {
+      rules: [
+        {
+          id: "login-fail",
+          scope: "ip",
+          match: { methods: ["POST"], paths: ["^/auth/login$"], statusCodes: [401] },
+          maxAttempts: 3,
+          windowMs: 60_000,
+          banDurationMs: 30_000,
+          action: "ban"
+        }
+      ]
+    });
+    f2b.resolve();
+    await f2b.init();
+
+    const makeCtx = async (ip: string, statusCode = 401) => {
+      const http = new HttpContext("test.webda.io", "POST", "/auth/login");
+      http.setClientIp(ip);
+      const ctx = await this.newWebContext(http);
+      ctx.statusCode = statusCode;
+      return ctx;
+    };
+
+    // 2 failures: still allowed
+    for (let i = 0; i < 2; i++) {
+      const ctx = await makeCtx("203.0.113.5", 401);
+      assert.strictEqual(await f2b.guardOperation(ctx, "Auth.Login", {} as any, { probe: false }), true);
+      await emitCoreEvent("Webda.Result", { context: ctx });
+      await new Promise(r => setTimeout(r, 5));
+      assert.strictEqual(await f2b.isBanned("ip:203.0.113.5"), false);
+    }
+
+    // 3rd failure triggers ban
+    const third = await makeCtx("203.0.113.5", 401);
+    await emitCoreEvent("Webda.Result", { context: third });
+    await new Promise(r => setTimeout(r, 5));
+    assert.strictEqual(await f2b.isBanned("ip:203.0.113.5"), true);
+
+    // Subsequent operation from same IP is rejected with 429 + Retry-After
+    const blocked = await makeCtx("203.0.113.5", 200);
+    await assert.rejects(
+      () => f2b.guardOperation(blocked, "Auth.Login", {} as any, { probe: false }),
+      WebdaError.TooManyRequests
+    );
+    assert.ok(blocked.getResponseHeaders()["Retry-After"]);
+
+    // Different IP is unaffected
+    const otherIp = await makeCtx("203.0.113.99", 200);
+    assert.strictEqual(await f2b.guardOperation(otherIp, "Auth.Login", {} as any, { probe: false }), true);
+
+    // Unban restores access
+    await f2b.unban("ip:203.0.113.5");
+    const unbanned = await makeCtx("203.0.113.5", 200);
+    assert.strictEqual(await f2b.guardOperation(unbanned, "Auth.Login", {} as any, { probe: false }), true);
+    f2b.destroy();
+  }
+
+  @test
+  async banByUserAndRateLimitAllRequests() {
+    const f2b = new Fail2BanService("Fail2Ban", {
+      rules: [
+        {
+          id: "user-flood",
+          scope: "user",
+          match: { countAllRequests: true, paths: ["^/api/"] },
+          maxAttempts: 2,
+          windowMs: 60_000,
+          banDurationMs: 60_000
+        }
+      ]
+    });
+    f2b.resolve();
+
+    const makeUserCtx = async (userId: string, ip = "198.51.100.1") => {
+      const http = new HttpContext("test.webda.io", "GET", "/api/items");
+      http.setClientIp(ip);
+      const ctx = await this.newWebContext(http);
+      ctx.setSession({ isLogged: () => true, getUserId: () => userId } as any);
+      return ctx;
+    };
+
+    // 1st call: allowed (1/2)
+    assert.strictEqual(
+      await f2b.guardOperation(await makeUserCtx("alice"), "Api.Items", {} as any, { probe: false }),
+      true
+    );
+    // 2nd call: hits threshold (2/2) -> bans user:alice
+    assert.strictEqual(
+      await f2b.guardOperation(await makeUserCtx("alice"), "Api.Items", {} as any, { probe: false }),
+      true
+    );
+    assert.strictEqual(await f2b.isBanned("user:alice"), true);
+
+    // 3rd call from alice (even from a different IP) is blocked
+    const aliceBlocked = await makeUserCtx("alice", "198.51.100.2");
+    await assert.rejects(
+      () => f2b.guardOperation(aliceBlocked, "Api.Items", {} as any, { probe: false }),
+      WebdaError.TooManyRequests
+    );
+
+    // Bob is unaffected
+    assert.strictEqual(
+      await f2b.guardOperation(await makeUserCtx("bob"), "Api.Items", {} as any, { probe: false }),
+      true
+    );
+  }
+
+  @test
+  async customAnalyzerAndCustomKeyExtractor() {
+    const f2b = new Fail2BanService("Fail2Ban", { rules: [] });
+    f2b.resolve();
+
+    f2b.setKeyExtractor("apiKey", ctx => ctx.getHttpContext()?.getUniqueHeader("x-api-key"));
+    f2b.registerAnalyzer((ctx, phase) => {
+      if (phase === "operation" && ctx.getHttpContext()?.getUniqueHeader("user-agent")?.includes("BadBot")) {
+        return {
+          key: `apiKey:${ctx.getHttpContext()?.getUniqueHeader("x-api-key") ?? "none"}`,
+          reason: "bad-bot",
+          maxAttempts: 1,
+          banDurationMs: 60_000
+        };
+      }
+      return undefined;
+    });
+
+    const http1 = new HttpContext("test.webda.io", "GET", "/data", "http", 80, {
+      "x-api-key": "k-123",
+      "user-agent": "BadBot/1.0"
+    });
+    const ctx1 = await this.newWebContext(http1);
+    // First call triggers analyzer -> bans apiKey:k-123
+    assert.strictEqual(await f2b.guardOperation(ctx1, "Data.Get", {} as any, { probe: false }), true);
+    assert.strictEqual(await f2b.isBanned("apiKey:k-123"), true);
+
+    // Next call with same apiKey is blocked
+    const http2 = new HttpContext("test.webda.io", "GET", "/data", "http", 80, {
+      "x-api-key": "k-123"
+    });
+    const ctx2 = await this.newWebContext(http2);
+    await assert.rejects(
+      () => f2b.guardOperation(ctx2, "Data.Get", {} as any, { probe: false }),
+      WebdaError.TooManyRequests
+    );
+  }
+
+  @test
+  async allowlistCidrAndIgnorePaths() {
+    const f2b = new Fail2BanService("Fail2Ban", {
+      allowIps: ["10.0.0.0/8", "127.0.0.1"],
+      allowUsers: ["admin-1"],
+      ignorePaths: ["^/health$"],
+      rules: [
+        {
+          id: "strict",
+          scope: "ip",
+          match: { countAllRequests: true },
+          maxAttempts: 1,
+          windowMs: 60_000,
+          banDurationMs: 60_000
+        }
+      ]
+    });
+    f2b.resolve();
+
+    // CIDR allowlist
+    const internal = await this.newWebContext(new HttpContext("test.webda.io", "GET", "/api"));
+    internal.getHttpContext().setClientIp("10.24.1.5");
+    assert.strictEqual(await f2b.guardOperation(internal, "Api.Get", {} as any, { probe: false }), true);
+    assert.strictEqual(await f2b.isBanned("ip:10.24.1.5"), false);
+
+    // User allowlist
+    const admin = await this.newWebContext(new HttpContext("test.webda.io", "GET", "/api"));
+    admin.getHttpContext().setClientIp("203.0.113.50");
+    admin.setSession({ isLogged: () => true, getUserId: () => "admin-1" } as any);
+    assert.strictEqual(await f2b.guardOperation(admin, "Api.Get", {} as any, { probe: false }), true);
+    assert.strictEqual(await f2b.isBanned("ip:203.0.113.50"), false);
+
+    // Ignored path
+    const health = await this.newWebContext(new HttpContext("test.webda.io", "GET", "/health"));
+    health.getHttpContext().setClientIp("203.0.113.51");
+    assert.strictEqual(await f2b.guardOperation(health, "Health.Check", {} as any, { probe: false }), true);
+    assert.strictEqual(await f2b.isBanned("ip:203.0.113.51"), false);
+  }
+
+  @test
+  async captchaChallengeAndMandatoryCaptchaPath() {
+    const captcha = new CaptchaService("CaptchaService", { provider: "mock" });
+    captcha.resolve();
+    captcha.registerProvider("mock", {
+      name: "mock",
+      async verify(token) {
+        return { success: token === "good-captcha", provider: "mock" };
+      }
+    });
+
+    const f2b = new Fail2BanService("Fail2Ban", {
+      requireCaptchaPaths: ["^/auth/register$"],
+      rules: []
+    });
+    f2b.resolve();
+    f2b.setCaptchaService(captcha);
+
+    // 1. Mandatory captcha path without token -> 403
+    const regNoTok = await this.newWebContext(new HttpContext("test.webda.io", "POST", "/auth/register"));
+    regNoTok.getHttpContext().setClientIp("203.0.113.1");
+    await assert.rejects(
+      () => f2b.guardOperation(regNoTok, "Auth.Register", {} as any, { probe: false }),
+      WebdaError.Forbidden
+    );
+
+    // 2. Mandatory captcha path with valid token -> allowed
+    const regOk = await this.newWebContext(
+      new HttpContext("test.webda.io", "POST", "/auth/register", "http", 80, {
+        "x-captcha-token": "good-captcha"
+      })
+    );
+    regOk.getHttpContext().setClientIp("203.0.113.1");
+    assert.strictEqual(await f2b.guardOperation(regOk, "Auth.Register", {} as any, { probe: false }), true);
+
+    // 3. Ban with action="captcha" challenges, and solving it unbans
+    await f2b.ban("ip:203.0.113.7", 60_000, "suspicious-burst", "captcha", 5);
+    const challenged = await this.newWebContext(new HttpContext("test.webda.io", "GET", "/items"));
+    challenged.getHttpContext().setClientIp("203.0.113.7");
+    await assert.rejects(
+      () => f2b.guardOperation(challenged, "Items.List", {} as any, { probe: false }),
+      WebdaError.TooManyRequests
+    );
+
+    const solved = await this.newWebContext(
+      new HttpContext("test.webda.io", "GET", "/items", "http", 80, {
+        "x-captcha-token": "good-captcha"
+      })
+    );
+    solved.getHttpContext().setClientIp("203.0.113.7");
+    assert.strictEqual(await f2b.guardOperation(solved, "Items.List", {} as any, { probe: false }), true);
+    assert.strictEqual(await f2b.isBanned("ip:203.0.113.7"), false);
+  }
+
+  @test
+  async cliCommandsAndBanListing() {
+    const f2b = new Fail2BanService("Fail2Ban", { rules: [] });
+    f2b.resolve();
+
+    assert.strictEqual(await f2b.statusCommand(), 0);
+    await f2b.banCommand("ip:192.0.2.1", 0, "manual-test");
+    const bans = await f2b.listBans();
+    assert.strictEqual(bans.length, 1);
+    assert.strictEqual(bans[0].key, "ip:192.0.2.1");
+    assert.strictEqual(bans[0].expiresAt, undefined);
+    assert.strictEqual(await f2b.statusCommand(), 0);
+
+    await f2b.unbanCommand("ip:192.0.2.1");
+    assert.strictEqual((await f2b.listBans()).length, 0);
+  }
+
+  @test
+  async operationLevelGuardAndFailureTrackingWithoutHttp() {
+    const captcha = new CaptchaService("CaptchaService", { provider: "mock" });
+    captcha.resolve();
+    captcha.registerProvider("mock", {
+      name: "mock",
+      async verify(token) {
+        return { success: token === "op-captcha-ok", provider: "mock" };
+      }
+    });
+
+    const f2b = new Fail2BanService("Fail2Ban", {
+      requireCaptchaOperations: ["^User\\.Register$"],
+      ignoreOperations: ["^Health\\."],
+      rules: [
+        {
+          id: "op-auth-fail",
+          scope: "user",
+          match: { operations: ["^Auth\\."], statusCodes: [401] },
+          maxAttempts: 2,
+          windowMs: 60_000,
+          banDurationMs: 60_000
+        },
+        {
+          id: "op-flood",
+          scope: "user",
+          match: { operations: ["^Orders\\.Create$"], countAllRequests: true },
+          maxAttempts: 2,
+          windowMs: 60_000,
+          banDurationMs: 60_000
+        }
+      ]
+    });
+    f2b.resolve();
+    f2b.setCaptchaService(captcha);
+    await f2b.init();
+
+    const makeOpCtx = async (userId: string) => {
+      const ctx = new OperationContext();
+      ctx.setSession({ isLogged: () => true, getUserId: () => userId } as any);
+      return ctx;
+    };
+
+    try {
+      // 1. Probe mode never triggers rate-limit or CAPTCHA
+      assert.strictEqual(
+        await f2b.guardOperation(await makeOpCtx("alice"), "User.Register", {} as any, { probe: true }),
+        true
+      );
+
+      // 2. Mandatory CAPTCHA on operation with input payload (no HttpContext)
+      const aliceCtx = await makeOpCtx("alice");
+      await assert.rejects(
+        () => f2b.guardOperation(aliceCtx, "User.Register", {} as any, { probe: false, input: {} }),
+        WebdaError.Forbidden
+      );
+      assert.strictEqual(
+        await f2b.guardOperation(await makeOpCtx("alice"), "User.Register", {} as any, {
+          probe: false,
+          input: { captchaToken: "op-captcha-ok" }
+        }),
+        true
+      );
+
+      // 3. Operation failure tracking (e.g. 401 on Auth.Login across gRPC/MCP/CLI)
+      const opCtx = await makeOpCtx("mallory");
+      await emitCoreEvent("Webda.OperationFailure", {
+        context: opCtx,
+        operationId: "Auth.Login",
+        error: new WebdaError.Unauthorized("Bad credentials")
+      });
+      await new Promise(r => setTimeout(r, 5));
+      assert.strictEqual(await f2b.isBanned("user:mallory"), false);
+
+      await emitCoreEvent("Webda.OperationFailure", {
+        context: opCtx,
+        operationId: "Auth.Login",
+        error: new WebdaError.Unauthorized("Bad credentials")
+      });
+      await new Promise(r => setTimeout(r, 5));
+      assert.strictEqual(await f2b.isBanned("user:mallory"), true);
+
+      // Banned user is blocked on any operation
+      await assert.rejects(
+        () => f2b.guardOperation(opCtx, "Orders.List", {} as any, { probe: false }),
+        WebdaError.TooManyRequests
+      );
+
+      // Ignored operation is exempt
+      assert.strictEqual(await f2b.guardOperation(opCtx, "Health.Check", {} as any, { probe: false }), true);
+
+      // 4. Operation-level countAllRequests rate limit
+      const bobCtx = await makeOpCtx("bob");
+      assert.strictEqual(await f2b.guardOperation(bobCtx, "Orders.Create", {} as any, { probe: false }), true);
+      assert.strictEqual(await f2b.guardOperation(bobCtx, "Orders.Create", {} as any, { probe: false }), true);
+      assert.strictEqual(await f2b.isBanned("user:bob"), true);
+    } finally {
+      f2b.destroy();
+    }
+  }
+}

@@ -1,0 +1,356 @@
+{
+  "$schema": "https://webda.io/schemas/webda.module.v4.json",
+  "beans": {},
+  "deployers": {},
+  "moddas": {
+    "Webda/CaptchaService": {
+      "Import": "lib/captcha/captcha.service:CaptchaService",
+      "Schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "Configuration parameters for {@link CaptchaService}",
+        "properties": {
+          "expectedAction": {
+            "description": "Expected action name when validating action-bound tokens",
+            "type": "string"
+          },
+          "format": {
+            "description": "Request format for custom HTTP providers (`\"form\"` or `\"json\"`)",
+            "enum": [
+              "form",
+              "json"
+            ],
+            "type": "string"
+          },
+          "minScore": {
+            "default": 0.5,
+            "description": "Minimum score threshold (0.0 - 1.0) for score-based providers such as Google reCAPTCHA v3",
+            "type": "number"
+          },
+          "provider": {
+            "default": "google",
+            "description": "Active CAPTCHA provider (`\"google\"`, `\"cloudflare\"`, `\"hcaptcha\"`, or a custom registered name)",
+            "type": "string"
+          },
+          "secret": {
+            "description": "Server-side secret key for the configured provider",
+            "type": "string"
+          },
+          "siteKey": {
+            "description": "Client-side site key (advertised in challenge responses and sent to providers like hCaptcha)",
+            "type": "string"
+          },
+          "timeoutMs": {
+            "default": 5000,
+            "description": "Verification HTTP timeout in milliseconds",
+            "type": "number"
+          },
+          "tokenBodyFields": {
+            "description": "JSON/form body field names checked for the CAPTCHA token",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tokenHeader": {
+            "default": "x-captcha-token",
+            "description": "HTTP header checked for the CAPTCHA token",
+            "type": "string"
+          },
+          "tokenQueryParam": {
+            "description": "Optional query parameter name checked for the CAPTCHA token",
+            "type": "string"
+          },
+          "type": {
+            "description": "Type of the service",
+            "type": "string"
+          },
+          "verifyUrl": {
+            "description": "Override verification URL (useful for custom providers, proxies, or testing)",
+            "type": "string"
+          },
+          "openapi": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object",
+        "title": "CaptchaService"
+      },
+      "Configuration": "lib/captcha/captcha.service:CaptchaServiceParameters"
+    },
+    "Webda/Fail2BanService": {
+      "Import": "lib/fail2ban/fail2ban.service:Fail2BanService",
+      "Schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "definitions": {
+          "Fail2BanRule": {
+            "additionalProperties": false,
+            "description": "Rule defining how abuse is detected and penalized",
+            "properties": {
+              "action": {
+                "description": "Action to take when threshold is reached (default `\"ban\"`)",
+                "enum": [
+                  "ban",
+                  "captcha"
+                ],
+                "type": "string"
+              },
+              "banDurationMs": {
+                "description": "Ban duration in milliseconds (`0` = permanent until manually unbanned)",
+                "type": "number"
+              },
+              "id": {
+                "description": "Unique rule identifier (e.g. `\"auth-bruteforce\"`, `\"404-scan\"`)",
+                "type": "string"
+              },
+              "match": {
+                "$ref": "#/definitions/Fail2BanRuleMatch",
+                "description": "Request/response matching criteria"
+              },
+              "maxAttempts": {
+                "description": "Maximum accumulated weight within `windowMs` before triggering the action",
+                "type": "number"
+              },
+              "scope": {
+                "description": "Key scope (`\"ip\"`, `\"user\"`, `\"ip+user\"`, or `\"custom\"`)",
+                "enum": [
+                  "ip",
+                  "user",
+                  "ip+user",
+                  "custom"
+                ],
+                "type": "string"
+              },
+              "weight": {
+                "description": "Strike weight added per matching event (default `1`)",
+                "type": "number"
+              },
+              "windowMs": {
+                "description": "Sliding/rolling window duration in milliseconds",
+                "type": "number"
+              }
+            },
+            "required": [
+              "banDurationMs",
+              "id",
+              "match",
+              "maxAttempts",
+              "scope",
+              "windowMs"
+            ],
+            "type": "object"
+          },
+          "Fail2BanRuleMatch": {
+            "additionalProperties": false,
+            "description": "Matching criteria for a {@link Fail2BanRule}",
+            "properties": {
+              "countAllRequests": {
+                "default": false,
+                "description": "Count every matching request/operation regardless of status code (useful for rate limiting)",
+                "type": "boolean"
+              },
+              "errorCodes": {
+                "description": "Error codes to count as strikes on operation failures",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "methods": {
+                "description": "HTTP methods to match (e.g. `[\"POST\", \"PUT\"]`). Matches all methods when omitted",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "operations": {
+                "description": "Regular expressions matched against the operation ID (e.g. `[\"^Auth\\\\.\", \"User\\\\.Login\"]`)",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "paths": {
+                "description": "Regular expressions matched against the request path (without query string)",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "statusCodes": {
+                "description": "HTTP status codes to count as strikes (e.g. `[401, 403, 404]`)",
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "description": "Configuration parameters for {@link Fail2BanService}",
+        "properties": {
+          "allowIps": {
+            "description": "IP addresses or IPv4 CIDR ranges exempt from Fail2Ban (e.g. `[\"127.0.0.1\", \"10.0.0.0/8\"]`)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "allowUsers": {
+            "description": "Authenticated user IDs exempt from Fail2Ban",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "captchaService": {
+            "description": "Optional name of the {@link CaptchaService} bean to use (auto-injected by default)",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "description": "Enable or disable Fail2Ban enforcement",
+            "type": "boolean"
+          },
+          "ignoreOperations": {
+            "description": "Regular expressions of operation IDs ignored by Fail2Ban (e.g. `[\"^Health\\\\.\"]`)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ignorePaths": {
+            "description": "Regular expressions of request paths ignored by Fail2Ban (e.g. `[\"^/health$\"]`)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "maxCacheEntries": {
+            "default": 50000,
+            "description": "Maximum number of entries in the default in-memory cache storage",
+            "type": "number"
+          },
+          "requireCaptchaOperations": {
+            "description": "Regular expressions of operation IDs that always require a valid CAPTCHA token",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "requireCaptchaPaths": {
+            "description": "Regular expressions of request paths that always require a valid CAPTCHA token",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rules": {
+            "description": "Abuse detection and rate-limiting rules",
+            "items": {
+              "$ref": "#/definitions/Fail2BanRule"
+            },
+            "type": "array"
+          },
+          "type": {
+            "description": "Type of the service",
+            "type": "string"
+          },
+          "openapi": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object",
+        "title": "Fail2BanService"
+      },
+      "Configuration": "lib/fail2ban/fail2ban.service:Fail2BanServiceParameters",
+      "commands": {
+        "fail2ban status": {
+          "description": "List active Fail2Ban bans",
+          "method": "statusCommand",
+          "args": {}
+        },
+        "fail2ban ban": {
+          "description": "Ban an IP or user key",
+          "method": "banCommand",
+          "args": {
+            "key": {
+              "type": "string",
+              "required": true
+            },
+            "durationMs": {
+              "type": "number",
+              "default": 900000
+            },
+            "reason": {
+              "type": "string",
+              "default": "manual"
+            }
+          }
+        },
+        "fail2ban unban": {
+          "description": "Unban an IP or user key",
+          "method": "unbanCommand",
+          "args": {
+            "key": {
+              "type": "string",
+              "required": true
+            }
+          }
+        }
+      }
+    }
+  },
+  "models": {},
+  "schemas": {
+    "Webda/BinaryFile": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "WebdaSchema": true,
+      "additionalProperties": false,
+      "description": "Represent a file to store",
+      "properties": {
+        "hash": {
+          "description": "Will be computed by the service\n\nhash of the content",
+          "type": "string"
+        },
+        "metadata": {
+          "description": "Metadatas stored along with the binary"
+        },
+        "mimetype": {
+          "description": "Mimetype of the binary",
+          "type": "string"
+        },
+        "name": {
+          "description": "Current name",
+          "type": "string"
+        },
+        "originalname": {
+          "description": "Original name",
+          "type": "string"
+        },
+        "size": {
+          "description": "Size of the binary",
+          "type": "number"
+        }
+      },
+      "required": [
+        "mimetype",
+        "name",
+        "size"
+      ],
+      "type": "object",
+      "title": "BinaryFile"
+    }
+  },
+  "behaviors": {}
+}

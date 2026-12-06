@@ -1,0 +1,186 @@
+import { suite, test } from "@webda/test";
+import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
+import { HttpContext, WebdaError } from "@webda/core";
+import * as assert from "node:assert";
+import { CaptchaService } from "./captcha.service.js";
+import {
+  CaptchaProvider,
+  CloudflareTurnstileProvider,
+  GoogleRecaptchaProvider,
+  HCaptchaProvider,
+  HttpCaptchaProvider
+} from "./provider.js";
+
+function mockFetch(
+  status: number,
+  body: unknown
+): { fetchFn: typeof fetch; calls: Array<{ url: string; init: RequestInit }> } {
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  const fetchFn: typeof fetch = async (input, init = {}) => {
+    calls.push({ url: String(input), init });
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" }
+    });
+  };
+  return { fetchFn, calls };
+}
+
+@suite
+class CaptchaTest extends WebdaApplicationTest {
+  @test
+  async googleRecaptchaV2AndV3() {
+    const { fetchFn, calls } = mockFetch(200, {
+      success: true,
+      score: 0.9,
+      action: "login",
+      hostname: "example.com"
+    });
+    const provider = new GoogleRecaptchaProvider("google-secret", { fetchFn });
+
+    const ok = await provider.verify("tok-1", { remoteIp: "1.2.3.4", expectedAction: "login", minScore: 0.7 });
+    assert.strictEqual(ok.success, true);
+    assert.strictEqual(ok.provider, "google");
+    assert.strictEqual(ok.score, 0.9);
+    assert.strictEqual(ok.action, "login");
+    assert.strictEqual(calls[0].url, GoogleRecaptchaProvider.DEFAULT_VERIFY_URL);
+    assert.strictEqual(
+      (calls[0].init.headers as Record<string, string>)["content-type"],
+      "application/x-www-form-urlencoded"
+    );
+    const params = new URLSearchParams(String(calls[0].init.body));
+    assert.strictEqual(params.get("secret"), "google-secret");
+    assert.strictEqual(params.get("response"), "tok-1");
+    assert.strictEqual(params.get("remoteip"), "1.2.3.4");
+
+    // Low score rejected
+    const lowScore = await provider.verify("tok-1", { minScore: 0.95 });
+    assert.strictEqual(lowScore.success, false);
+
+    // Wrong action rejected
+    const wrongAction = await provider.verify("tok-1", { expectedAction: "register" });
+    assert.strictEqual(wrongAction.success, false);
+  }
+
+  @test
+  async cloudflareTurnstile() {
+    const { fetchFn, calls } = mockFetch(200, {
+      success: true,
+      action: "checkout",
+      hostname: "app.example.com"
+    });
+    const provider = new CloudflareTurnstileProvider("cf-secret", { fetchFn });
+    const res = await provider.verify("cf-tok", { remoteIp: "203.0.113.10", expectedAction: "checkout" });
+    assert.strictEqual(res.success, true);
+    assert.strictEqual(res.provider, "cloudflare");
+    assert.strictEqual(calls[0].url, CloudflareTurnstileProvider.DEFAULT_VERIFY_URL);
+    assert.strictEqual((calls[0].init.headers as Record<string, string>)["content-type"], "application/json");
+    assert.deepStrictEqual(JSON.parse(String(calls[0].init.body)), {
+      secret: "cf-secret",
+      response: "cf-tok",
+      remoteip: "203.0.113.10"
+    });
+  }
+
+  @test
+  async hCaptchaProvider() {
+    const { fetchFn, calls } = mockFetch(200, { success: true });
+    const provider = new HCaptchaProvider("hc-secret", { siteKey: "hc-site", fetchFn });
+    const res = await provider.verify("hc-tok");
+    assert.strictEqual(res.success, true);
+    assert.strictEqual(res.provider, "hcaptcha");
+    assert.strictEqual(calls[0].url, HCaptchaProvider.DEFAULT_VERIFY_URL);
+    const params = new URLSearchParams(String(calls[0].init.body));
+    assert.strictEqual(params.get("sitekey"), "hc-site");
+  }
+
+  @test
+  async providerHandlesEmptyHttpErrorAndNetworkError() {
+    const { fetchFn } = mockFetch(502, { error: "bad gateway" });
+    const provider = new HttpCaptchaProvider({
+      name: "custom-http",
+      verifyUrl: "https://captcha.example.com/verify",
+      secret: "sec",
+      fetchFn
+    });
+
+    const empty = await provider.verify("");
+    assert.strictEqual(empty.success, false);
+    assert.deepStrictEqual(empty.errorCodes, ["missing-input-response"]);
+
+    const httpErr = await provider.verify("tok");
+    assert.strictEqual(httpErr.success, false);
+    assert.deepStrictEqual(httpErr.errorCodes, ["http-502"]);
+
+    const netErrProvider = new HttpCaptchaProvider({
+      name: "net-err",
+      verifyUrl: "https://captcha.example.com/verify",
+      secret: "sec",
+      fetchFn: async () => {
+        throw new Error("connection refused");
+      }
+    });
+    const netErr = await netErrProvider.verify("tok");
+    assert.strictEqual(netErr.success, false);
+    assert.deepStrictEqual(netErr.errorCodes, ["network-error"]);
+
+    assert.throws(() => new HttpCaptchaProvider({ name: "no-sec", verifyUrl: "https://x", secret: "" }));
+  }
+
+  @test
+  async captchaServiceTokenExtractionAndCustomProvider() {
+    const service = new CaptchaService("CaptchaService", {
+      provider: "custom",
+      tokenQueryParam: "captcha"
+    });
+    service.resolve();
+    assert.strictEqual(service.hasProvider("custom"), false);
+    assert.throws(() => service.getProvider("custom"));
+
+    const customProvider: CaptchaProvider = {
+      name: "custom",
+      async verify(token, options) {
+        return {
+          success: token === "valid-token",
+          provider: "custom",
+          raw: { remoteIp: options?.remoteIp }
+        };
+      }
+    };
+    service.registerProvider("custom", customProvider);
+    assert.strictEqual(service.hasProvider("custom"), true);
+
+    // 1. Header extraction
+    const headerCtx = await this.newWebContext(
+      new HttpContext("test.webda.io", "POST", "/submit", "https", 443, {
+        "x-captcha-token": "valid-token"
+      })
+    );
+    headerCtx.getHttpContext().setClientIp("198.51.100.2");
+    const hRes = await service.assertValid(headerCtx);
+    assert.strictEqual(hRes.success, true);
+    assert.strictEqual(hRes.raw?.remoteIp, "198.51.100.2");
+
+    // 2. JSON body extraction
+    const jsonHttp = new HttpContext("test.webda.io", "POST", "/submit");
+    jsonHttp.setBody(JSON.stringify({ "cf-turnstile-response": "valid-token" }));
+    const jsonCtx = await this.newWebContext(jsonHttp);
+    assert.strictEqual((await service.verifyContext(jsonCtx)).success, true);
+
+    // 3. Form body extraction
+    const formHttp = new HttpContext("test.webda.io", "POST", "/submit", "http", 80, {
+      "content-type": "application/x-www-form-urlencoded"
+    });
+    formHttp.setBody("g-recaptcha-response=valid-token");
+    const formCtx = await this.newWebContext(formHttp);
+    assert.strictEqual((await service.verifyContext(formCtx)).success, true);
+
+    // 4. Query param extraction
+    const queryCtx = await this.newWebContext(new HttpContext("test.webda.io", "GET", "/submit?captcha=valid-token"));
+    assert.strictEqual((await service.verifyContext(queryCtx)).success, true);
+
+    // 5. Missing/invalid throws Forbidden
+    const badCtx = await this.newWebContext(new HttpContext("test.webda.io", "POST", "/submit"));
+    await assert.rejects(() => service.assertValid(badCtx), WebdaError.Forbidden);
+  }
+}

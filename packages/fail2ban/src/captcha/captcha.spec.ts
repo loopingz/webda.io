@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
-import { HttpContext, WebdaError } from "@webda/core";
+import { HttpContext, OperationContext, WebdaError } from "@webda/core";
 import * as assert from "node:assert";
 import { CaptchaService } from "./captcha.service.js";
 import {
@@ -182,5 +182,90 @@ class CaptchaTest extends WebdaApplicationTest {
     // 5. Missing/invalid throws Forbidden
     const badCtx = await this.newWebContext(new HttpContext("test.webda.io", "POST", "/submit"));
     await assert.rejects(() => service.assertValid(badCtx), WebdaError.Forbidden);
+
+    // 6. Non-HTTP context, malformed JSON body, non-matching form/JSON fields
+    const nonHttp = new OperationContext();
+    assert.strictEqual(await service.extractToken(nonHttp), undefined);
+    assert.strictEqual(await service.extractToken(nonHttp, { captchaToken: "valid-token" }), "valid-token");
+
+    const malformedJsonHttp = new HttpContext("test.webda.io", "POST", "/submit");
+    malformedJsonHttp.setBody("{bad-json");
+    assert.strictEqual(await service.extractToken(await this.newWebContext(malformedJsonHttp)), undefined);
+
+    const emptyFormHttp = new HttpContext("test.webda.io", "POST", "/submit", "http", 80, {
+      "content-type": "application/x-www-form-urlencoded"
+    });
+    emptyFormHttp.setBody("other=1");
+    assert.strictEqual(await service.extractToken(await this.newWebContext(emptyFormHttp)), undefined);
+
+    const nonMatchingJsonHttp = new HttpContext("test.webda.io", "POST", "/submit");
+    nonMatchingJsonHttp.setBody(JSON.stringify({ other: "1" }));
+    assert.strictEqual(await service.extractToken(await this.newWebContext(nonMatchingJsonHttp)), undefined);
+  }
+
+  @test
+  async configuredProvidersAndTimeoutBranches() {
+    for (const provider of ["google", "cloudflare", "hcaptcha"]) {
+      const svc = new CaptchaService("Captcha", { provider, secret: "sec", siteKey: "site" });
+      svc.resolve();
+      assert.strictEqual(svc.hasProvider(provider), true);
+    }
+
+    const customHttpSvc = new CaptchaService("Captcha", {
+      provider: "my-http",
+      secret: "sec",
+      verifyUrl: "https://captcha.example.com/verify",
+      format: "json"
+    });
+    customHttpSvc.resolve();
+    assert.strictEqual(customHttpSvc.hasProvider("my-http"), true);
+
+    const unknownNoUrl = new CaptchaService("Captcha", { provider: "unknown", secret: "sec" });
+    unknownNoUrl.resolve();
+    assert.strictEqual(unknownNoUrl.hasProvider("unknown"), false);
+
+    // Timeout (AbortError), error-codes, and challenge_ts
+    const timeoutProvider = new HttpCaptchaProvider({
+      name: "timeout-test",
+      verifyUrl: "https://captcha.example.com/verify",
+      secret: "sec",
+      timeoutMs: 5,
+      fetchFn: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+        })
+    });
+    const timedOut = await timeoutProvider.verify("tok");
+    assert.strictEqual(timedOut.success, false);
+    assert.deepStrictEqual(timedOut.errorCodes, ["timeout"]);
+
+    const { fetchFn } = mockFetch(200, {
+      success: false,
+      challenge_ts: "2026-12-06T00:00:00Z",
+      "error-codes": ["invalid-input-response"]
+    });
+    const errCodesProvider = new GoogleRecaptchaProvider("sec", { fetchFn });
+    const errRes = await errCodesProvider.verify("bad");
+    assert.strictEqual(errRes.success, false);
+    assert.strictEqual(errRes.challengeTs, "2026-12-06T00:00:00Z");
+    assert.deepStrictEqual(errRes.errorCodes, ["invalid-input-response"]);
+
+    // AssertValid without errorCodes
+    const noCodeSvc = new CaptchaService("Captcha", { provider: "nocode" });
+    noCodeSvc.resolve();
+    noCodeSvc.registerProvider("nocode", {
+      name: "nocode",
+      async verify() {
+        return { success: false, provider: "nocode" };
+      }
+    });
+    const ctx = await this.newWebContext(
+      new HttpContext("test.webda.io", "POST", "/submit", "http", 80, { "x-captcha-token": "x" })
+    );
+    await assert.rejects(() => noCodeSvc.assertValid(ctx), WebdaError.Forbidden);
   }
 }

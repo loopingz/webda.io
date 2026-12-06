@@ -4,6 +4,7 @@ import { HttpContext, OperationContext, WebdaError, emitCoreEvent } from "@webda
 import * as assert from "node:assert";
 import { CaptchaService } from "../captcha/captcha.service.js";
 import { Fail2BanService } from "./fail2ban.service.js";
+import { CacheFail2BanStorage } from "./types.js";
 
 @suite
 class Fail2BanTest extends WebdaApplicationTest {
@@ -173,6 +174,12 @@ class Fail2BanTest extends WebdaApplicationTest {
       ]
     });
     f2b.resolve();
+
+    // Exact IP allowlist
+    const exactIp = await this.newWebContext(new HttpContext("test.webda.io", "GET", "/api"));
+    exactIp.getHttpContext().setClientIp("127.0.0.1");
+    assert.strictEqual(await f2b.guardOperation(exactIp, "Api.Get", {} as any, { probe: false }), true);
+    assert.strictEqual(await f2b.isBanned("ip:127.0.0.1"), false);
 
     // CIDR allowlist
     const internal = await this.newWebContext(new HttpContext("test.webda.io", "GET", "/api"));
@@ -361,6 +368,191 @@ class Fail2BanTest extends WebdaApplicationTest {
       assert.strictEqual(await f2b.guardOperation(bobCtx, "Orders.Create", {} as any, { probe: false }), true);
       assert.strictEqual(await f2b.guardOperation(bobCtx, "Orders.Create", {} as any, { probe: false }), true);
       assert.strictEqual(await f2b.isBanned("user:bob"), true);
+    } finally {
+      f2b.destroy();
+    }
+  }
+
+  @test
+  async storageExpirationAndEdgeBranches() {
+    // 1. CacheFail2BanStorage expiration in getBan() and listBans()
+    const storage = new CacheFail2BanStorage(100);
+    await storage.setBan({
+      key: "ip:1.1.1.1",
+      reason: "test",
+      action: "ban",
+      bannedAt: Date.now() - 2000,
+      expiresAt: Date.now() - 1000,
+      strikes: 1
+    });
+    assert.strictEqual(await storage.getBan("ip:1.1.1.1"), undefined);
+
+    await storage.setBan({
+      key: "ip:2.2.2.2",
+      reason: "test",
+      action: "ban",
+      bannedAt: Date.now() - 2000,
+      expiresAt: Date.now() - 1000,
+      strikes: 1
+    });
+    assert.deepStrictEqual(await storage.listBans(), []);
+
+    // 2. Disabled Fail2BanService
+    const disabled = new Fail2BanService("Fail2Ban", { enabled: false, rules: [] });
+    disabled.setStorage(storage).resolve();
+    const dCtx = new OperationContext();
+    assert.strictEqual(await disabled.guardOperation(dCtx, "Any.Op", {} as any, { probe: false }), true);
+    await (disabled as any).onResult(dCtx);
+    await (disabled as any).onOperationSuccess(dCtx, "Any.Op");
+    await (disabled as any).onOperationFailure(dCtx, "Any.Op", new Error("boom"));
+
+    // 3. Invalid IPv4 / CIDR allowIps, custom ip/user extractors, ip+user scope, custom scope, getBan
+    const f2b = new Fail2BanService("Fail2Ban", {
+      allowIps: ["10.0.0.1", "10.0.0.0/33", "10.0.0.999/8", "10.0.0/8", "10.0.0.a/8"],
+      requireCaptchaOperations: ["^Cap\\.Op$"],
+      rules: [
+        {
+          id: "ip-user-rule",
+          scope: "ip+user",
+          match: { operations: ["^Tracked\\."], countAllRequests: true },
+          maxAttempts: 1,
+          windowMs: 60_000,
+          banDurationMs: 60_000
+        },
+        {
+          id: "op-success-rule",
+          scope: "ip",
+          match: { operations: ["^SuccessOp\\."] },
+          maxAttempts: 2,
+          windowMs: 60_000,
+          banDurationMs: 60_000
+        },
+        {
+          id: "err-code-rule",
+          scope: "ip",
+          match: { operations: ["^Coded\\."], errorCodes: ["BAD_INPUT"] },
+          maxAttempts: 1,
+          windowMs: 60_000,
+          banDurationMs: 60_000
+        },
+        {
+          id: "custom-scope-rule",
+          scope: "custom",
+          match: { operations: ["^CustomScope\\."], countAllRequests: true },
+          maxAttempts: 1,
+          windowMs: 60_000,
+          banDurationMs: 60_000
+        }
+      ]
+    });
+    f2b.resolve();
+    await f2b.init();
+
+    try {
+      // Custom ip and user extractors + ip+user scope
+      f2b.setKeyExtractor("ip", ctx => (ctx as any).getHttpContext?.()?.getUniqueHeader("x-real-ip"));
+      f2b.setKeyExtractor("user", ctx => ctx.getSession()?.getUserId?.());
+      const http = new HttpContext("test.webda.io", "GET", "/test", "http", 80, { "x-real-ip": "172.16.0.5" });
+      const ctx = await this.newWebContext(http);
+      ctx.setSession({ isLogged: () => true, getUserId: () => "u-9" } as any);
+
+      await f2b.guardOperation(ctx, "Tracked.Run", {} as any, { probe: false });
+      const ban = await f2b.getBan("ip+user:172.16.0.5:u-9");
+      assert.ok(ban);
+      assert.strictEqual(ban.strikes, 1);
+
+      // Missing CaptchaService on requireCaptchaOperations throws 500
+      const noCapCtx = new OperationContext();
+      await assert.rejects(
+        () => f2b.guardOperation(noCapCtx, "Cap.Op", {} as any, { probe: false }),
+        (err: any) => err instanceof WebdaError.HttpError && err.getResponseCode() === 500
+      );
+
+      // Non-HTTP ban rejection (no setHeader) and ban with action="captcha" when CaptchaService is absent
+      await f2b.ban("user:u-nonhttp", 60_000, "test", "captcha", 1);
+      noCapCtx.setSession({ isLogged: () => true, getUserId: () => "u-nonhttp" } as any);
+      await assert.rejects(
+        () => f2b.guardOperation(noCapCtx, "Other.Op", {} as any, { probe: false }),
+        WebdaError.TooManyRequests
+      );
+
+      // OperationSuccess tracking & OperationFailure errorCodes matching
+      const okHttp = new HttpContext("test.webda.io", "GET", "/ok", "http", 80, { "x-real-ip": "172.16.0.9" });
+      const okCtx = await this.newWebContext(okHttp);
+      await emitCoreEvent("Webda.OperationSuccess", { context: okCtx, operationId: "SuccessOp.Run" });
+      await emitCoreEvent("Webda.OperationSuccess", { context: okCtx, operationId: "SuccessOp.Run" });
+      await new Promise(r => setTimeout(r, 10));
+      assert.strictEqual(await f2b.isBanned("ip:172.16.0.9"), true);
+
+      const errHttp = new HttpContext("test.webda.io", "GET", "/err", "http", 80, { "x-real-ip": "172.16.0.10" });
+      const errCtx = await this.newWebContext(errHttp);
+      const codedErr = new WebdaError.BadRequest("bad");
+      (codedErr as any).code = "BAD_INPUT";
+      await emitCoreEvent("Webda.OperationFailure", {
+        context: errCtx,
+        operationId: "Coded.Run",
+        error: new WebdaError.BadRequest("wrong-code")
+      });
+      await emitCoreEvent("Webda.OperationFailure", { context: errCtx, operationId: "Coded.Run", error: codedErr });
+      await new Promise(r => setTimeout(r, 10));
+      assert.strictEqual(await f2b.isBanned("ip:172.16.0.10"), true);
+
+      // Custom scope without extractor -> resolveKey returns undefined, applySignal returns undefined
+      const emptyCtx = new OperationContext();
+      assert.strictEqual(await f2b.guardOperation(emptyCtx, "CustomScope.Run", {} as any, { probe: false }), true);
+      assert.strictEqual(await f2b.applySignal(emptyCtx, { reason: "no-key", scope: "custom" }), undefined);
+
+      // Array of signals from custom analyzer
+      f2b.registerAnalyzer((_c, phase) =>
+        phase === "operation" ? [{ key: "ip:9.9.9.9", reason: "arr-signal", maxAttempts: 1 }] : undefined
+      );
+      await f2b.guardOperation(emptyCtx, "Other.Run", {} as any, { probe: false });
+      assert.strictEqual(await f2b.isBanned("ip:9.9.9.9"), true);
+
+      // allowIps CIDR /0 match
+      const zeroCidr = new Fail2BanService("Fail2Ban", { allowIps: ["0.0.0.0/0"], rules: [] });
+      zeroCidr.resolve();
+      const anyIpCtx = await this.newWebContext(
+        new HttpContext("test.webda.io", "GET", "/test", "http", 80, { "x-real-ip": "8.8.8.8" })
+      );
+      zeroCidr.setKeyExtractor("ip", c => (c as any).getHttpContext?.()?.getUniqueHeader("x-real-ip"));
+      assert.strictEqual(await zeroCidr.guardOperation(anyIpCtx, "Tracked.Run", {} as any, { probe: false }), true);
+
+      // Method, path, and statusCode mismatch branches in evaluatePhase
+      const mismatchSvc = new Fail2BanService("Fail2Ban", {
+        rules: [
+          {
+            id: "method-mismatch",
+            scope: "ip",
+            match: { methods: ["DELETE"], paths: ["^/only-delete$"], statusCodes: [401] },
+            maxAttempts: 1,
+            windowMs: 60_000,
+            banDurationMs: 60_000
+          },
+          {
+            id: "path-mismatch",
+            scope: "ip",
+            match: { paths: ["^/only-here$"], statusCodes: [401] },
+            maxAttempts: 1,
+            windowMs: 60_000,
+            banDurationMs: 60_000
+          },
+          {
+            id: "status-mismatch",
+            scope: "ip",
+            match: { paths: ["^/test$"], statusCodes: [401] },
+            maxAttempts: 1,
+            windowMs: 60_000,
+            banDurationMs: 60_000
+          }
+        ]
+      });
+      mismatchSvc.resolve();
+      mismatchSvc.registerAnalyzer(() => undefined);
+      anyIpCtx.getHttpContext().setClientIp("8.8.4.4");
+      anyIpCtx.statusCode = 200;
+      await (mismatchSvc as any).onResult(anyIpCtx);
+      assert.strictEqual(await mismatchSvc.isBanned("ip:8.8.4.4"), false);
     } finally {
       f2b.destroy();
     }

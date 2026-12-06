@@ -1,13 +1,66 @@
 ---
 sidebar_label: "@webda/aws"
 ---
-
 # aws
 
-## Summary
+> AWS integration bundle for Webda — DynamoDB Store, S3 Binary, SQS Queue, CloudWatch Logger, Secrets Manager, Lambda server, Route53, and Lambda/CloudFormation deployers in one package.
 
-This module allows you to use DynamoDB Store, SQS, CloudWatchLogger, SecretsManager and SNS SMS ([SnsSmsSender](SnsSmsSender.md))
+## When to use it
 
-## Lambda Entrypoint
+- You are deploying a Webda application on AWS (Lambda or EC2/ECS) and need cloud-native backing services.
+- You want to swap out `MemoryStore` / `MemoryQueue` / `FileBinary` with AWS-managed equivalents for production.
+- You need to deploy your application as a Lambda function or manage infrastructure via CloudFormation.
 
-You can add the request id to the http header response by specifying `parameters.lambdaRequestHeader`
+## Install
+
+```bash
+pnpm add @webda/aws
+```
+
+## What's inside
+
+### Runtime services
+
+- `DynamoStore` — DynamoDB-backed Store for any Webda model ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/services/dynamodb.service.ts))
+- `S3Binary` — S3-backed Binary service for file uploads and downloads ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/services/s3binary.service.ts))
+- `SQSQueue` — SQS-backed Queue for durable task queuing ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/services/sqsqueue.service.ts))
+- `CloudWatchLogger` — Streams application logs to CloudWatch Logs ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/services/cloudwatchlogger.service.ts))
+- `AWSSecretsManager` — Resolves configuration parameters from AWS Secrets Manager ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/services/secretsmanager.service.ts))
+- `AWSCommands` — `webda aws route53 export|import|sync` and `webda aws copyTable` commands, DNS helpers in `Route53Service` ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/services/awscommands.service.ts))
+- `LambdaServer` — Adapts incoming Lambda events to Webda's HTTP context ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/services/lambdaserver.service.ts))
+- `LambdaCaller` — Invokes other Lambda functions as service calls ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/services/lambdacaller.service.ts))
+
+### Deployers (build-time)
+
+- `CloudFormationDeployer` — Full infrastructure deployment via AWS CloudFormation ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/deployers/cloudformation.service.ts))
+- `LambdaPackager` — Bundles the application for Lambda deployment ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/deployers/lambdapackager.service.ts)); the packaged handler is [`lambda-entrypoint`](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/deployers/lambda-entrypoint.ts)
+
+## Quick config example
+
+```json
+{
+  "services": {
+    "userStore": {
+      "type": "Webda/DynamoStore",
+      "models": ["MyApp/User"],
+      "table": "my-app-users",
+      "region": "us-east-1"
+    },
+    "uploadBucket": {
+      "type": "Webda/S3Binary",
+      "bucket": "my-app-uploads",
+      "region": "us-east-1"
+    },
+    "taskQueue": {
+      "type": "Webda/SQSQueue",
+      "queue": "https://sqs.us-east-1.amazonaws.com/123456789/my-tasks"
+    }
+  }
+}
+```
+
+## Reference
+
+- API reference: see the auto-generated typedoc at `docs/pages/Modules/aws/`.
+- Source: [`packages/aws`](https://github.com/loopingz/webda.io/tree/main/packages/aws)
+- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for Store, Queue, and Binary base classes; [`@webda/async`](https://github.com/loopingz/webda.io/tree/main/packages/async) for job orchestration using SQSQueue.

@@ -1,98 +1,69 @@
 ---
 sidebar_label: "@webda/sqlite"
 ---
-
 # sqlite
 
-`Webda/SQLiteStore`, `Webda/SQLiteRelationalStore`, `Webda/SQLiteQueue` and `Webda/SQLitePubSub` on Node's built-in `node:sqlite`
-(Node >= 22.13, no third-party dependency), built on [`@webda/sql`](../sql/README.md).
+[![npm](https://img.shields.io/npm/v/@webda/sqlite)](https://www.npmjs.com/package/@webda/sqlite)
 
-Without a `persistence` block the database lives **in memory** and is lost on `stop()`, like `MemoryStore`.
-With `persistence.path` it is a **single durable file**: one switch turns the same services into a throw-away
-backend for tests and development, or a durable backend for CLI tools, single-node and edge deployments.
+`Webda/SQLiteStore`, `Webda/SQLiteQueue` and `Webda/SQLitePubSub` on Node's built-in `node:sqlite`
+(Node >= 22.13, no third-party dependency). Without a `persistence` block the database lives in memory and is lost
+on `stop()`, like `MemoryStore`; with `persistence.path` it is a single durable file.
 
-## When to use it
-
-| Need                                                                                             | Pick                                          |
-| ------------------------------------------------------------------------------------------------ | --------------------------------------------- |
-| Browser/client runtime (no `node:sqlite`), zero-setup tests, or fast point-lookup KV operations  | `MemoryStore` / `MemoryQueue` (`@webda/core`) |
-| Node.js in-memory or durable single file, faster WebdaQL queries/sorting pushed to SQL, queue/pub/sub | `@webda/sqlite`                               |
-| One JSON file per object you can read by hand                                                    | `@webda/fs`                                   |
-| Several hosts, heavy concurrent traffic                                                          | `@webda/postgres`                             |
+| Need                                                                             | Pick                          |
+| -------------------------------------------------------------------------------- | ----------------------------- |
+| Throw-away data in tests, zero setup                                             | `MemoryStore` / `MemoryQueue` |
+| A durable single file, WebdaQL pushed to SQL, queue and pub/sub on the same file | `@webda/sqlite`               |
+| One JSON file per object you can read by hand                                    | `@webda/fs`                   |
+| Several hosts, heavy concurrent traffic                                          | `@webda/postgres`             |
 
 ## Modes
 
 - **Memory** (no `persistence`): one database per service, or one shared by the services giving the same
-  `database.name` (for example a store, a queue and a pub/sub in one test).
-- **File** (`persistence.path`, relative to the application directory, parent directories created):
-  WAL journal by default (`wal: false` to disable), `synchronous` `NORMAL` with WAL and `FULL` otherwise,
-  `readOnly` to refuse writes. The services of one process using the same path share one connection; other
-  processes open their own.
-- **Shared connection parameters** (all three services): `database`, `busyTimeout` (ms, default 5000), `pragmas`
-  (extra `PRAGMA`s run on open, e.g. `{ "cache_size": -64000 }`).
+  `database.name` (store + queue + pubsub in a test).
+- **File** (`persistence.path`, relative to the application directory): WAL journal by default, `synchronous`
+  `NORMAL`; every committed write is durable, so there is no `delay` and no flush on `stop()`. Services of one
+  process on the same path share one connection; other processes open their own.
+- Differences from `MemoryStore.persistence`: no `delay`; `key`, `cipher` and `compressionLevel` are refused at
+  `init()` (`node:sqlite` has no encryption or compression), never silently ignored.
 
-Differences from `MemoryStore.persistence`:
+## Relational store
 
-- no `delay`: every committed write is durable, nothing is flushed on `stop()`;
-- `key`, `cipher` and `compressionLevel` are refused at `init()` with `SQLITE_UNSUPPORTED_PERSISTENCE`:
-  `node:sqlite` has no encryption or compression, so the options are never silently ignored.
-
-## Services
-
-- [`SQLiteRelationalStore`](./SQLiteRelationalStore.md): typed tables, primary and foreign keys, junction tables and
-  indexes generated from the model metadata, for the domain models you list explicitly (the JSON `SQLiteStore` stays
-  the `Registry`).
-
-### SQLiteStore
-
-Parameters of `SQLStore` (`models`, `table`, `tables`, `autoCreateTable`) plus the connection parameters.
-Each row is `uuid TEXT PRIMARY KEY, data TEXT CHECK (json_valid(data))`; queries use the JSON1 functions.
-
-Semantics to know:
-
-- comparisons follow the in-memory rules (a number or boolean only matches a JSON number or boolean, `!=` matches
-  missing fields, `CONTAINS` only matches arrays); `LIKE` is case-sensitive (translated to `GLOB`);
-- in paths, a numeric segment indexes an array (`tags.0`, `list.1.v`), as the in-memory store does;
-- `patch` replaces top-level keys (one `json_set` per key); attribute names must match `[A-Za-z0-9_]+`;
-- a collection item set at an index beyond the end is appended (as on PostgreSQL); an `UPDATE ... SET list.5.v`
-  through an index beyond the end of an existing array is not applied (SQLite `json_set` ignores the path);
-- two services sharing a `database.name` must ask for the same file (or memory) and the same `readOnly`,
-  otherwise `init()` fails with `SQLITE_CONFLICTING_DATABASE`;
-- the `migrate` command (Webda 3 types) is available, like on `PostgresStore`.
-
-### SQLiteQueue
-
-| Parameter           | Default       | Role                                                                                            |
-| ------------------- | ------------- | ----------------------------------------------------------------------------------------------- |
-| `table`             | `webda_queue` | table, created on init                                                                          |
-| `visibilityTimeout` | 30            | seconds a received but not deleted message stays invisible                                      |
-| `batchSize`         | 10            | messages per receive                                                                            |
-| `waitTime`          | 1             | seconds an empty receive waits (long polling); a send of the same process ends the wait at once |
-
-A receive locks a batch with one `UPDATE ... RETURNING`; delete acks; an expired visibility timeout makes the
-message visible again. In file mode, messages survive restarts and are shared by the processes of one host.
-
-### SQLitePubSub
-
-| Parameter      | Default                 | Role                                                        |
-| -------------- | ----------------------- | ----------------------------------------------------------- |
-| `channel`      | service name lowercased | channel                                                     |
-| `table`        | `webda_pubsub`          | message log, created on init                                |
-| `pollInterval` | 100                     | ms between `PRAGMA data_version` checks for other processes |
-| `retention`    | 60                      | seconds a message is kept for slow consumers                |
-| `batchSize`    | 100                     | messages fetched per poll                                   |
-
-SQLite has no LISTEN/NOTIFY: messages are appended to a log and read through a per-subscriber cursor. Delivery is
-at-most-once per subscriber while subscribed; a subscriber only gets messages published after it subscribed, and
-one offline longer than `retention` misses messages (use `SQLiteQueue` for guaranteed delivery). It works inside
-one process in memory, inside one host with a file. It is not a network bus. There is no payload size limit.
+`Webda/SQLiteRelationalStore` keeps the models you list in **typed tables** (one column per field, primary and foreign
+keys, junction tables, indexes) generated from the model metadata by `@webda/sql-schema`, on the relational layer of
+`@webda/sql` shared with `PostgresRelationalStore`: `@Index` / `@Unique` tags, `foreignKeysToJsonb`, `webda sqlite
+import` from the JSON store. Foreign keys are inline and enforced (`PRAGMA foreign_keys`),
+`schemaSync` (`none` | `create` | `alter` | `validate`) is additive only and checked against the other application
+versions running on the database (`Webda/SchemaVersion` in the `Registry`, `SchemaIncompatibleError` on a blocking
+change), `webda sqlite schema show [--sql | --diff | --json]` prints the plan and `schema check | contract | retire |
+backfill` drive the expand/contract cycle. It is never the `Registry` and only stores listed models. See
+[the documentation](https://webda.io/docs/Modules/sqlite/SQLiteRelationalStore).
 
 ## Caveats
 
 - `DatabaseSync` is synchronous: every statement blocks the event loop. Fits development, tests, CLI tools and
   small single-node applications; use PostgreSQL for heavy concurrent traffic.
-- Node 22 prints an `ExperimentalWarning` the first time `node:sqlite` is loaded (the module is loaded lazily on
-  `init()`, importing the package never warns); Node 24 does not.
+- `SQLitePubSub` is a message log read through cursors: delivery is at-most-once per subscriber while subscribed,
+  a subscriber offline longer than `retention` misses messages (use `SQLiteQueue` for guaranteed delivery), and
+  it works inside one host only (in-process wake-up, `PRAGMA data_version` polling for other processes).
+- Node 22 prints an `ExperimentalWarning` the first time `node:sqlite` is loaded; Node 24 does not.
+
+## Transactions
+
+`"transaction": "operation"` runs every statement of an operation in one transaction (`BEGIN IMMEDIATE` on its first
+statement, `COMMIT` when it succeeds, `ROLLBACK` when it fails), with the same lifecycle, `withTransaction()` helper
+and `@Operation({ transaction: false })` opt-out as [`PostgresStore`](https://github.com/loopingz/webda.io/tree/main/packages/postgres/README.md#transactions).
+
+The services of a database share its single connection, so:
+
+- an open transaction holds the database until its operation ends: the statements of other requests and workers
+  wait for it (transactions are serialized, fine for the single-node use cases of SQLite);
+- the services of the same database used by the operation (another `SQLiteStore`, a `SQLiteRelationalStore`, a
+  `SQLiteQueue`, a `SQLitePubSub`) take part in its transaction: a message sent by a failing operation is rolled back
+  with its rows, a relational row and its junction rows are written in it instead of a transaction of their own, and
+  `SQLitePubSub` delivers the messages of a transaction once it committed;
+- a table created inside a transaction that rolls back is created again on the next statement;
+- an operation must not wait for work another async chain does on the same database (e.g. a queue consumer it
+  waits for): that work waits for the end of the transaction.
 
 ## Configuration
 
@@ -112,5 +83,3 @@ one process in memory, inside one host with a file. It is not a network bus. The
   }
 }
 ```
-
-`npm create webda -- --store sqlite` scaffolds an application on it.

@@ -2,11 +2,6 @@
 sidebar_label: "@webda/offline"
 ---
 # offline
-**@webda/offline**
-
-***
-
-# @webda/offline
 
 > Offline replicas of Webda models: clients sync query-scoped sets of objects, edit them offline and push them back.
 > Conflicts are detected with a per-object revision (`_rev`) and merged client-side with `@webda/versioning`.
@@ -36,7 +31,7 @@ pnpm add @webda/offline
 ```ts
 import type { Syncable } from "@webda/offline";
 
-/** @WebdaModel */
+// src/task.model.ts
 export class Task extends CoreModel implements Syncable {
   title: string;
   owner: string;
@@ -121,17 +116,18 @@ await tasks.create({ title: "Write docs" });
 tasks.on("change", evt => render());
 ```
 
-| Option          | Default                      | Description                                                         |
-| --------------- | ---------------------------- | ------------------------------------------------------------------- |
-| `storage`       |                              | Local storage, see [Storage and transport](#storage-and-transport)  |
-| `transport`     |                              | Server access, see [Storage and transport](#storage-and-transport)  |
-| `scopes`        |                              | Scopes to sync, see [Scopes](#scopes)                               |
-| `onConflict`    | `"manual"`                   | See [Conflicts](#conflicts)                                         |
-| `syncInterval`  | `30000`                      | Milliseconds between automatic syncs, `0` disables the timer        |
-| `primaryKeys`   | `["uuid"]` per model         | Key fields per model                                                |
-| `versioning`    | `{}`                         | `@webda/versioning` config (array identity, string strategies)      |
-| `retry`         | `{ base: 1000, max: 60000 }` | Exponential backoff (ms) of failed syncs and of watch reconnections |
-| `pushBatchSize` | `100`                        | Mutations per push request, at most the server `maxMutations`       |
+| Option          | Default                      | Description                                                           |
+| --------------- | ---------------------------- | --------------------------------------------------------------------- |
+| `storage`       |                              | Local storage, see [Storage and transport](#storage-and-transport)    |
+| `transport`     |                              | Server access, see [Storage and transport](#storage-and-transport)    |
+| `scopes`        |                              | Scopes to sync, see [Scopes](#scopes)                                 |
+| `onConflict`    | `"manual"`                   | See [Conflicts](#conflicts)                                           |
+| `syncInterval`  | `30000`                      | Milliseconds between automatic syncs, `0` disables the timer          |
+| `primaryKeys`   | `["uuid"]` per model         | Key fields per model                                                  |
+| `versioning`    | `{}`                         | `@webda/versioning` config (array identity, string strategies)        |
+| `retry`         | `{ base: 1000, max: 60000 }` | Exponential backoff (ms) of failed syncs and of watch reconnections   |
+| `pushBatchSize` | `100`                        | Mutations per push request, at most the server `maxMutations`         |
+| `sealed`        |                              | Decrypt-on-read of sealed fields, see [Sealed fields](#sealed-fields) |
 
 ### Collections
 
@@ -224,6 +220,120 @@ failed) and `INTERNAL`.
 - Other backends implement the exported `StorageAdapter` (records and metadata, `putRecords` must be atomic) and
   `Transport` (`pull`, `push`, `snapshot` and an optional `watch`) interfaces. A transport throws a
   `TransportError(status, message)`, with status `0` for network errors.
+
+### Sealed fields
+
+A [sealed field](https://webda.io/docs/Concepts/Models/SealedFields) (`SealedField` of `@webda/core`, marked
+`"x-webda-sealed": true` in the model schema) is stored by the server as an envelope only the user devices can open. The
+replica stores the same envelope; with the `sealed` option the collections open it on read with the user `KeyVault` of
+`@webda/sealed-client`:
+
+```ts
+import { sealedFields } from "@webda/offline/client";
+
+const client = new OfflineClient({
+  ...options,
+  sealed: {
+    // From the model schemas: { "MyApp/Note": ["content"] }
+    fields: { "MyApp/Note": sealedFields(noteSchema) },
+    vault // the KeyVault, unlocked or not
+  }
+});
+const note = await notes.get(uuid); // note.content is the plaintext while the vault is unlocked
+if (isSealed(note.content)) showLockedPlaceholder(); // the vault is locked, or the value did not open
+await notes.patch(uuid, { content: await vault.seal(value, { modelType: "MyApp/Note", uuid, field: "content" }) });
+```
+
+- `get` and `query` return copies whose sealed fields are opened: the plaintext lives in memory only, the local
+  storage and the `change` events hold the envelope. While the vault is locked the envelope is returned as stored,
+  `isSealed(value)` tells; a value that does not open (a key this vault does not hold) is kept sealed too and its error
+  emitted as an `error` event.
+- A filter is evaluated on the stored objects: a condition on a sealed field never matches, on the server either.
+- Writes store envelopes: `create` and `patch` refuse a plaintext in a sealed field (`null` clears it). Seal with
+  `vault.seal(value, { modelType, uuid, field })`; the pushed envelope must be sealed to the active key of the
+  recipient, as `<Model>.<Field>.Set` checks.
+- The envelope is bound to its record: `uuid` of the AAD is the single key field, or the fields of a composite key
+  joined with `_` (the default model separator); `uuidOf(model, pkFields, object)` overrides it.
+
+## Encrypted local replica
+
+`EncryptedStorage` wraps any `StorageAdapter` and encrypts the record data at rest with a random AES-256-GCM data key.
+The data key is stored only wrapped (AES-KW), once per `KeyProvider`. `PasskeyKeyProvider` derives the wrapping key
+from a passkey through the WebAuthn PRF extension, so the replica can only be read after the user verifies with the
+passkey.
+
+```ts
+import {
+  OfflineClient,
+  IndexedDBStorage,
+  EncryptedStorage,
+  PasskeyKeyProvider,
+  HttpTransport
+} from "@webda/offline/client";
+
+const storage = new EncryptedStorage(new IndexedDBStorage("myapp"));
+const provider = new PasskeyKeyProvider({ credentialId, label: "myapp-v1" });
+
+// Prompts the user; the client is created only once the storage is unlocked
+await storage.unlock(provider);
+const client = new OfflineClient({ storage, transport, scopes });
+await client.start();
+
+// When the data is closed (sign-out, idle timeout...)
+client.stop();
+storage.lock();
+```
+
+While the storage is locked reading or writing records fails with an `EncryptedStorageError` (`LOCKED`). Other codes are
+`DECRYPT` (wrong key or tampered data), `NO_KEY` (no wrapped key for this provider), `LAST_PROVIDER` and `RESERVED`
+(the `__encryption.` meta namespace belongs to the storage).
+
+### Registering a passkey
+
+Create the credential with the PRF extension, then keep its credential id (base64url) for the provider:
+
+```ts
+const cred = await navigator.credentials.create({
+  publicKey: {
+    /* rp, user, challenge, pubKeyCredParams... */
+    authenticatorSelection: { userVerification: "required", residentKey: "preferred" },
+    extensions: PasskeyKeyProvider.prfRegistrationExtension("myapp-v1")
+  }
+});
+```
+
+The first `unlock(provider)` on an empty storage generates the data key and wraps it for that provider. The same
+`label` must be used at registration and at every unlock: it is the PRF input and the HKDF `info`.
+
+### Several passkeys
+
+A device can accept several passkeys (a second authenticator, a backup). While unlocked, add or remove providers:
+
+```ts
+await storage.addProvider(new PasskeyKeyProvider({ credentialId: other, label: "myapp-v1" })); // prompts for `other`
+await storage.removeProvider("passkey:" + other);
+await storage.providers(); // ids of the registered providers
+```
+
+`removeProvider` refuses to remove the last provider (`LAST_PROVIDER`), so the data cannot be locked away by mistake.
+
+### Recovery
+
+The local data is a replica of the server. If every provider is lost, nothing can be recovered locally: call
+`storage.clear()` (allowed while locked, it removes the records, the wrapped keys and the sync metadata), register a new passkey,
+`unlock` it and let the client resync.
+
+### Limits
+
+- Only record data is encrypted. Record ids, model references and states (synced, pending, conflicted...) remain readable
+  by anyone with access to the IndexedDB database.
+- The data is in clear in memory while the storage is unlocked. Locking drops the data key, but cannot wipe memory
+  already handed to the application.
+- A `KeyProvider` must return a non-extractable AES-KW `CryptoKey`, so the key-encryption key never leaves the browser's crypto layer.
+- PRF support varies between browsers, platforms and authenticators. Check `await PasskeyKeyProvider.isSupported()`
+  and fall back when it is false, for example to online-only with no local replica. A `false` is not final on every
+  browser, as `unlock` is the authority and throws `PasskeyKeyProviderError` (`PRF_UNSUPPORTED`).
+- A user cancel currently surfaces as the browser's `NotAllowedError`, not as a `PasskeyKeyProviderError`.
 
 ## Limitations
 

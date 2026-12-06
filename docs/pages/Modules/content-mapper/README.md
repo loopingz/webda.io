@@ -2,92 +2,111 @@
 sidebar_label: "@webda/content-mapper"
 ---
 # content-mapper
-**@webda/content-mapper**
 
-***
+Webda's compile-time code generation, as a [TypeScript 7.1 content mapper](https://webda.io/contribute/TypeScript%207%20Content%20Mappers).
 
-# @webda/content-mapper
+TypeScript 7 removed custom emit transformers, `ts-patch` and language-service plugins. This package replaces them
+with the supported mechanism: it rewrites model and service sources (`*.model.ts`, `*.service.ts`) into ordinary
+TypeScript before the compiler sees them, with span maps so diagnostics, hover and rename still land on the authored
+text.
 
-## Classes
+You rarely use it directly: `webdac build` (from `@webda/compiler`) runs it for you.
 
-- [SchemaConversionError](/typedoc/content-mapper/classes/SchemaConversionError)
-- [SchemaConverter](/typedoc/content-mapper/classes/SchemaConverter)
-- [WarmSession](/typedoc/content-mapper/classes/WarmSession)
+## What it generates
 
-## Interfaces
+| Generator        | Output                                                                                                                                                                                                                             |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accessors`      | Typed accessors that coerce on assignment (`user.createdAt = "2020-01-01"` stores a `Date`) and relations                                                                                                                          |
+| `behaviors`      | Members of the [Behaviors](https://webda.io/docs/Concepts/Models/Behaviors) attached to a model                                                                                                                                    |
+| `loadParameters` | `loadParameters()` for services extending `Service<T>`, from their parameters class                                                                                                                                                |
+| `qlValidator`    | Compile-time validation of `WebdaQLString<T>` queries, reported as TypeScript diagnostics; a sealed field in a query, in a `getPermissionQuery` or under an `@Index` / `@Unique` tag is a warning (`webda9004` in `tsc`/IDE diagnostics, logged as `WQL9004` by `webdac build`) |
 
-- [AccessorOptions](/typedoc/content-mapper/interfaces/AccessorOptions)
-- [ActionSchemaOptions](/typedoc/content-mapper/interfaces/ActionSchemaOptions)
-- [AnalysisContext](/typedoc/content-mapper/interfaces/AnalysisContext)
-- [BehaviorOptions](/typedoc/content-mapper/interfaces/BehaviorOptions)
-- [CoercionRule](/typedoc/content-mapper/interfaces/CoercionRule)
-- [ConverterOptions](/typedoc/content-mapper/interfaces/ConverterOptions)
-- [DefaultGeneratorOptions](/typedoc/content-mapper/interfaces/DefaultGeneratorOptions)
-- [DiscoveredObject](/typedoc/content-mapper/interfaces/DiscoveredObject)
-- [DiscoveryOptions](/typedoc/content-mapper/interfaces/DiscoveryOptions)
-- [Edit](/typedoc/content-mapper/interfaces/Edit)
-- [FileEdits](/typedoc/content-mapper/interfaces/FileEdits)
-- [GeneratedDiagnostic](/typedoc/content-mapper/interfaces/GeneratedDiagnostic)
-- [Generator](/typedoc/content-mapper/interfaces/Generator)
-- [JSONSchema7](/typedoc/content-mapper/interfaces/JSONSchema7)
-- [MappedText](/typedoc/content-mapper/interfaces/MappedText)
-- [ModelMetadata](/typedoc/content-mapper/interfaces/ModelMetadata)
-- [ModelRelations](/typedoc/content-mapper/interfaces/ModelRelations)
-- [ModelSchemaOptions](/typedoc/content-mapper/interfaces/ModelSchemaOptions)
-- [ModelSchemas](/typedoc/content-mapper/interfaces/ModelSchemas)
-- [QlValidatorOptions](/typedoc/content-mapper/interfaces/QlValidatorOptions)
-- [ReflectedAttribute](/typedoc/content-mapper/interfaces/ReflectedAttribute)
-- [ServiceSchemaOptions](/typedoc/content-mapper/interfaces/ServiceSchemaOptions)
-- [Session](/typedoc/content-mapper/interfaces/Session)
-- [TopLevelSchemaOptions](/typedoc/content-mapper/interfaces/TopLevelSchemaOptions)
-- [TransformOutcome](/typedoc/content-mapper/interfaces/TransformOutcome)
-- [TransformTiming](/typedoc/content-mapper/interfaces/TransformTiming)
-- [TwoPassOptions](/typedoc/content-mapper/interfaces/TwoPassOptions)
-- [TwoPassResult](/typedoc/content-mapper/interfaces/TwoPassResult)
-- [WarmSessionOptions](/typedoc/content-mapper/interfaces/WarmSessionOptions)
+It also discovers the Webda objects of a project and produces the JSON schemas of models, services and operations
+used in `webda.module.json`.
 
-## Type Aliases
+## Editor support
 
-- [BufferStrategy](/typedoc/content-mapper/type-aliases/BufferStrategy)
-- [CoercionRegistry](/typedoc/content-mapper/type-aliases/CoercionRegistry)
-- [SchemaMode](/typedoc/content-mapper/type-aliases/SchemaMode)
-- [Section](/typedoc/content-mapper/type-aliases/Section)
-- [SpanMapping](/typedoc/content-mapper/type-aliases/SpanMapping)
+Starting in `typescript@7.1.0-dev.20261102.1`, `tsgo` rejects content mapper extensions that end in `.ts` (`TS18066`).
+You can choose between two strategies depending on whether you prefer standard `.ts` file suffixes or an unmodified `tsc` binary:
 
-## Variables
+### Strategy A: Keep `.model.ts` / `.service.ts` with `patchTsc` (Default)
 
-- [BEHAVIOR\_PARENT\_KEY](/typedoc/content-mapper/variables/BEHAVIOR_PARENT_KEY)
-- [DEFAULT\_COERCIONS](/typedoc/content-mapper/variables/DEFAULT_COERCIONS)
-- [SpanMapKind](/typedoc/content-mapper/variables/SpanMapKind)
-- [WQL\_CODES](/typedoc/content-mapper/variables/WQL_CODES)
+Patch the installed native `tsc` binary so compound `.model.ts` and `.service.ts` extensions remain allowed in `tsc` and `tsc --lsp`:
 
-## Functions
+```sh
+node node_modules/@webda/content-mapper/lib/patch-tsc.js
+```
 
-- [accessorsGenerator](/typedoc/content-mapper/functions/accessorsGenerator)
-- [applyEdits](/typedoc/content-mapper/functions/applyEdits)
-- [baseNames](/typedoc/content-mapper/functions/baseNames)
-- [behaviorsGenerator](/typedoc/content-mapper/functions/behaviorsGenerator)
-- [buildMappedText](/typedoc/content-mapper/functions/buildMappedText)
-- [buildModelMetadata](/typedoc/content-mapper/functions/buildModelMetadata)
-- [buildRelations](/typedoc/content-mapper/functions/buildRelations)
-- [classesOf](/typedoc/content-mapper/functions/classesOf)
-- [defaultGenerators](/typedoc/content-mapper/functions/defaultGenerators)
-- [discoverWebdaObjects](/typedoc/content-mapper/functions/discoverWebdaObjects)
-- [findParametersNode](/typedoc/content-mapper/functions/findParametersNode)
-- [generateActionInput](/typedoc/content-mapper/functions/generateActionInput)
-- [generateActionOutput](/typedoc/content-mapper/functions/generateActionOutput)
-- [generateModelSchemas](/typedoc/content-mapper/functions/generateModelSchemas)
-- [generateServiceSchema](/typedoc/content-mapper/functions/generateServiceSchema)
-- [generateTopLevelSchemas](/typedoc/content-mapper/functions/generateTopLevelSchemas)
-- [isStatic](/typedoc/content-mapper/functions/isStatic)
-- [loadParametersGenerator](/typedoc/content-mapper/functions/loadParametersGenerator)
-- [memberName](/typedoc/content-mapper/functions/memberName)
-- [mergePlan](/typedoc/content-mapper/functions/mergePlan)
-- [namespaceOf](/typedoc/content-mapper/functions/namespaceOf)
-- [normalizeDefinitions](/typedoc/content-mapper/functions/normalizeDefinitions)
-- [openSession](/typedoc/content-mapper/functions/openSession)
-- [qlValidatorGenerator](/typedoc/content-mapper/functions/qlValidatorGenerator)
-- [reflectAttributes](/typedoc/content-mapper/functions/reflectAttributes)
-- [runTwoPass](/typedoc/content-mapper/functions/runTwoPass)
-- [textOf](/typedoc/content-mapper/functions/textOf)
-- [triviaOf](/typedoc/content-mapper/functions/triviaOf)
+Then register `.model.ts` and `.service.ts` in `tsconfig.json`:
+
+```jsonc
+{
+  "contentMappers": [{ "package": "@webda/content-mapper", "extensions": [".model.ts", ".service.ts"] }]
+}
+```
+
+### Strategy B: Use `.model.wts` / `.service.wts` with `outputExtensions` (Unmodified `tsc`)
+
+If you prefer not to patch the `tsc` binary, use `.model.wts` and `.service.wts` source suffixes and configure `outputExtensions` in `@webda/content-mapper`'s manifest (or your mapper wrapper) so emitted files and ESM imports remain `./user.model.js` and `./query.service.js`:
+
+```jsonc
+// tsconfig.json
+{
+  "contentMappers": [{ "package": "@webda/content-mapper", "extensions": [".model.wts", ".service.wts"] }]
+}
+```
+
+```jsonc
+// package.json
+{
+  "typescript": {
+    "contentMapper": {
+      "exec": ["node", "lib/server.js"],
+      "compilerOptions": ["module", "target"],
+      "outputExtensions": {
+        ".model.wts": ".model.js",
+        ".service.wts": ".service.js",
+        ".flow.wts": ".flow.js"
+      }
+    }
+  }
+}
+```
+
+> Note: With `.wts` files, configure your editor and tools (e.g. VS Code `"files.associations": { "*.wts": "typescript" }`, ESLint, Prettier) to treat `*.wts` as TypeScript.
+
+Content mappers run external code, so TypeScript asks you to trust them: `tsc --runExternalCode` on the command line,
+`initializationOptions.runExternalCode` for the language server.
+
+A model or service declared in a file without a mapped suffix (`.model.ts` / `.service.ts` or `.model.wts` / `.service.wts`) is never transformed: `webdac
+build` fails and names the file to rename (`WEBDA_STRICT_FILE_NAMING=0` downgrades it to a warning while migrating).
+
+## Tests with Vitest
+
+The Vite plugin applies the same generators, so specs exercise the code `webdac build` emits:
+
+```typescript title="vitest.config.ts"
+import { webdaContentMapper } from "@webda/content-mapper/vite";
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  plugins: [webdaContentMapper()]
+});
+```
+
+## Entry points
+
+| Export                                | Use                                                        |
+| ------------------------------------- | ---------------------------------------------------------- |
+| `@webda/content-mapper`               | Generators, `WarmSession`, `runTwoPass`, schema generation |
+| `@webda/content-mapper/server`        | The content mapper process started by TypeScript           |
+| `@webda/content-mapper/vite`          | The `webdaContentMapper()` Vite/Vitest plugin              |
+| `@webda/content-mapper/coercions`     | The default coercion rules                                 |
+| `@webda/content-mapper/schema-worker` | Schema generation in a worker thread                       |
+
+Requires TypeScript `>=7.1`.
+
+## See also
+
+- [Compiler plugins](https://webda.io/docs/Modules/compiler/Plugins)
+- [Why we chose content mappers](https://webda.io/contribute/TypeScript%207%20Content%20Mappers)

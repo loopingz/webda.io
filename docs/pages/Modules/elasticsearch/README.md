@@ -90,5 +90,6 @@ export class PostSearchService extends Service {
 
 ## Reference
 
+- API reference: see the auto-generated typedoc at `docs/pages/Modules/elasticsearch/`.
 - Source: [`packages/elasticsearch`](https://github.com/loopingz/webda.io/tree/main/packages/elasticsearch)
-- Related: [Stores](../core/Stores.md) for the store events the index follows; [`@webda/aws`](../aws/README.md) for `DynamoStore` as a primary store to pair with.
+- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `Store` base class and model events; [`@webda/aws`](https://github.com/loopingz/webda.io/tree/main/packages/aws) for `DynamoStore` as a primary store to pair with.

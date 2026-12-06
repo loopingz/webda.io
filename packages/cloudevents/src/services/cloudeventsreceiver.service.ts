@@ -492,7 +492,7 @@ export class CloudEventsReceiver<
       this.log("ERROR", `Handler of CloudEvent ${event.type} ${event.id} failed`, err);
       const error = err as Error;
       await this.emit("CloudEvents.Failed", { event, context, error });
-      if (error instanceof WebdaError.HttpError) {
+      if (WebdaError.isHttpError(error)) {
         throw error;
       }
       throw new WebdaError.HttpError(`Handler of CloudEvent ${event.type} ${event.id} failed: ${error.message}`, 500);

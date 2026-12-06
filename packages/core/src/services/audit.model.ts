@@ -417,7 +417,7 @@ export class AuditService extends Service<AuditServiceParameters> {
         // and a model without canAct is unreadable
         await checkModelPermission(instance, context, "audit", modelClass);
       } catch (err) {
-        if (err instanceof WebdaError.NotFound && this.hasReadPermission(context)) {
+        if (WebdaError.isNotFound(err) && this.hasReadPermission(context)) {
           // readPermission may see that the object exists
           throw new WebdaError.Forbidden("Action audit not allowed");
         }

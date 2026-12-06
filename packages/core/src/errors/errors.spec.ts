@@ -13,6 +13,10 @@ class ErrorsTest {
     assert.strictEqual(WebdaError.isNotFound(new WebdaError.Forbidden("no")), false);
     assert.strictEqual(WebdaError.isNotFound(new Error("Not found: k1")), false);
     assert.strictEqual(WebdaError.isNotFound(undefined), false);
+    assert.strictEqual(WebdaError.isHttpError(new WebdaError.NotFound("gone")), true);
+    assert.strictEqual(WebdaError.isHttpError(new ModelNotFoundError("k1")), true);
+    assert.strictEqual(WebdaError.isHttpError(new WebdaError.CodeError("E", "err")), false);
+    assert.strictEqual(WebdaError.isHttpError(new Error("boom")), false);
   }
 
   @test

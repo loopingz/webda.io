@@ -237,3 +237,12 @@ export class FatalInitError extends Error {
 export function isNotFound(err: unknown): boolean {
   return err instanceof NotFound || err instanceof ModelNotFoundError;
 }
+
+/**
+ * Whether an error carries an HTTP status meant for the client (a {@link HttpError} or a {@link ModelNotFoundError})
+ * @param err - the error
+ * @returns true for an HTTP error
+ */
+export function isHttpError(err: unknown): err is HttpError | ModelNotFoundError {
+  return err instanceof HttpError || err instanceof ModelNotFoundError;
+}

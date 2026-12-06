@@ -264,10 +264,7 @@ export function errorToToolResult(err: unknown): CallToolResult {
     return { isError: true, content: [{ type: "text", text: "Cancelled" }] };
   }
   if (WebdaError.isNotFound(err)) {
-    return {
-      isError: true,
-      content: [{ type: "text", text: `NOT_FOUND: ${err instanceof Error ? err.message : "Not found"}` }]
-    };
+    return { isError: true, content: [{ type: "text", text: `NOT_FOUND: ${err.message}` }] };
   }
   if (err instanceof WebdaError.CodeError) {
     const code = err.getResponseCode();

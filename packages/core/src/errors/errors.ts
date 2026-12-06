@@ -234,7 +234,7 @@ export class FatalInitError extends Error {
  * @param err - the error
  * @returns true for a not found error
  */
-export function isNotFound(err: unknown): boolean {
+export function isNotFound(err: unknown): err is NotFound | ModelNotFoundError {
   return err instanceof NotFound || err instanceof ModelNotFoundError;
 }
 

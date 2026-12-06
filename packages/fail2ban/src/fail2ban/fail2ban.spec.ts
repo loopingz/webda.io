@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
-import { HttpContext, OperationContext, WebdaError, emitCoreEvent } from "@webda/core";
+import { HttpContext, OperationContext, WebdaError, emitCoreEvent, listOperationAuthorizers } from "@webda/core";
 import * as assert from "node:assert";
 import { CaptchaService } from "../captcha/captcha.service.js";
 import { Fail2BanService } from "./fail2ban.service.js";
@@ -316,7 +316,9 @@ class Fail2BanTest extends WebdaApplicationTest {
     };
 
     try {
-      // 1. Probe mode never triggers rate-limit or CAPTCHA
+      // 1. Probe mode via registered OperationAuthorizer never triggers rate-limit or CAPTCHA
+      const authorizer = listOperationAuthorizers().at(-1)!;
+      assert.strictEqual(await authorizer(await makeOpCtx("alice"), "User.Register", {} as any, { probe: true }), true);
       assert.strictEqual(
         await f2b.guardOperation(await makeOpCtx("alice"), "User.Register", {} as any, { probe: true }),
         true

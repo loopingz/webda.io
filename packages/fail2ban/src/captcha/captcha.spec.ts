@@ -175,9 +175,11 @@ class CaptchaTest extends WebdaApplicationTest {
     const formCtx = await this.newWebContext(formHttp);
     assert.strictEqual((await service.verifyContext(formCtx)).success, true);
 
-    // 4. Query param extraction
+    // 4. Query param extraction (present + absent)
     const queryCtx = await this.newWebContext(new HttpContext("test.webda.io", "GET", "/submit?captcha=valid-token"));
     assert.strictEqual((await service.verifyContext(queryCtx)).success, true);
+    const queryMissCtx = await this.newWebContext(new HttpContext("test.webda.io", "GET", "/submit?other=1"));
+    assert.strictEqual(await service.extractToken(queryMissCtx), undefined);
 
     // 5. Missing/invalid throws Forbidden
     const badCtx = await this.newWebContext(new HttpContext("test.webda.io", "POST", "/submit"));
@@ -267,5 +269,16 @@ class CaptchaTest extends WebdaApplicationTest {
       new HttpContext("test.webda.io", "POST", "/submit", "http", 80, { "x-captcha-token": "x" })
     );
     await assert.rejects(() => noCodeSvc.assertValid(ctx), WebdaError.Forbidden);
+
+    // Default global fetch fallback when fetchFn is not provided
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = mockFetch(200, { success: true }).fetchFn;
+    try {
+      const defaultFetchProvider = new GoogleRecaptchaProvider("sec");
+      const res = await defaultFetchProvider.verify("tok");
+      assert.strictEqual(res.success, true);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   }
 }

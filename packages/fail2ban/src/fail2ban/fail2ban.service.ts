@@ -542,7 +542,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
     }
     if (captchaRequired) {
       throw new WebdaError.TooManyRequests(
-        `CAPTCHA verification required due to ${ban.reason} (provider: ${this.captcha?.getParameters().provider ?? "unknown"})`
+        `CAPTCHA verification required due to ${ban.reason} (provider: ${this.captcha!.getParameters().provider})`
       );
     }
     throw new WebdaError.TooManyRequests(`Access temporarily blocked (${ban.reason})`);
@@ -599,8 +599,9 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
     const method = http?.getMethod?.();
     const path = this.getRequestPath(context);
     const operationId = meta.operationId ?? (context.getExtension?.("operation") as string | undefined);
-    const statusCode =
-      (meta.error as any)?.getResponseCode?.() ?? (context as WebContext).statusCode ?? (meta.error ? 500 : 200);
+    const statusCode = meta.error
+      ? ((meta.error as any).getResponseCode?.() ?? 500)
+      : ((context as WebContext).statusCode ?? 200);
     const errorCode = (meta.error as any)?.code as string | undefined;
 
     for (const rule of this.parameters.rules) {
@@ -621,7 +622,8 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
         if (isCountAll || isPathRule || !isOpRule || rule.match.statusCodes?.length || rule.match.errorCodes?.length) {
           continue;
         }
-      } else if (phase === "operationFailure") {
+      } else {
+        // operationFailure
         if (isCountAll || isPathRule) continue;
         if (!operationId) continue;
       }

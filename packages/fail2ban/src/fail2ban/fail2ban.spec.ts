@@ -262,13 +262,24 @@ class Fail2BanTest extends WebdaApplicationTest {
 
     assert.strictEqual(await f2b.statusCommand(), 0);
     await f2b.banCommand("ip:192.0.2.1", 0, "manual-test");
+    await f2b.banCommand("ip:192.0.2.2", 60_000, "temp-test");
     const bans = await f2b.listBans();
-    assert.strictEqual(bans.length, 1);
+    assert.strictEqual(bans.length, 2);
     assert.strictEqual(bans[0].key, "ip:192.0.2.1");
     assert.strictEqual(bans[0].expiresAt, undefined);
     assert.strictEqual(await f2b.statusCommand(), 0);
 
+    // Permanent ban rejection (no Retry-After header)
+    const permCtx = await this.newWebContext(new HttpContext("test.webda.io", "GET", "/test"));
+    permCtx.getHttpContext().setClientIp("192.0.2.1");
+    await assert.rejects(
+      () => f2b.guardOperation(permCtx, "Any.Op", {} as any, { probe: false }),
+      WebdaError.TooManyRequests
+    );
+    assert.strictEqual(permCtx.getResponseHeaders()["Retry-After"], undefined);
+
     await f2b.unbanCommand("ip:192.0.2.1");
+    await f2b.unbanCommand("ip:192.0.2.2");
     assert.strictEqual((await f2b.listBans()).length, 0);
   }
 
@@ -555,6 +566,57 @@ class Fail2BanTest extends WebdaApplicationTest {
       anyIpCtx.statusCode = 200;
       await (mismatchSvc as any).onResult(anyIpCtx);
       assert.strictEqual(await mismatchSvc.isBanned("ip:8.8.4.4"), false);
+
+      // Remaining branch coverage: custom extractor returning undefined, applySignal/recordStrike defaults,
+      // operationFailure with plain Error (500) and empty operationId, result phase skipping countAll/op-context rules
+      f2b.setKeyExtractor("nullable", () => undefined);
+      assert.strictEqual((f2b as any).resolveKey("nullable", emptyCtx), undefined);
+      await f2b.applySignal(anyIpCtx, { reason: "default-signal" });
+      await f2b.recordStrike("ip:7.7.7.7", {
+        reason: "direct-strike",
+        windowMs: 1000,
+        maxAttempts: 1,
+        banDurationMs: 1000
+      });
+      assert.strictEqual(await f2b.isBanned("ip:7.7.7.7"), true);
+
+      const branchSvc = new Fail2BanService("Fail2Ban", {
+        rules: [
+          {
+            id: "count-all",
+            scope: "ip",
+            match: { countAllRequests: true },
+            maxAttempts: 10,
+            windowMs: 60_000,
+            banDurationMs: 60_000
+          },
+          {
+            id: "pathless-status",
+            scope: "ip",
+            match: { statusCodes: [500] },
+            maxAttempts: 10,
+            windowMs: 60_000,
+            banDurationMs: 60_000
+          },
+          {
+            id: "op-status",
+            scope: "ip",
+            match: { operations: ["^PlainErr\\."], statusCodes: [500] },
+            maxAttempts: 1,
+            windowMs: 60_000,
+            banDurationMs: 60_000
+          }
+        ]
+      });
+      branchSvc.resolve();
+      const opWebCtx = await this.newWebContext(new HttpContext("test.webda.io", "GET", "/op"));
+      opWebCtx.getHttpContext().setClientIp("6.6.6.6");
+      opWebCtx.setExtension("operation", "PlainErr.Run");
+      await (branchSvc as any).onResult(opWebCtx);
+      await (branchSvc as any).onOperationSuccess(opWebCtx, "PlainErr.Run");
+      await (branchSvc as any).onOperationFailure(opWebCtx, "", new Error("no-op-id"));
+      await (branchSvc as any).onOperationFailure(opWebCtx, "PlainErr.Run", new Error("plain-500"));
+      assert.strictEqual(await branchSvc.isBanned("ip:6.6.6.6"), true);
     } finally {
       f2b.destroy();
     }

@@ -1,11 +1,18 @@
 import type { Rule } from "eslint";
-import { findDecorator, isServiceClass } from "../utils.js";
+import { findDecorator, hasJsDocTag, isServiceClass } from "../utils.js";
+
+/**
+ * JSDoc tags that register a service through the compiler (webda.module.json) rather than a decorator
+ */
+const REGISTRATION_TAGS = ["WebdaModda", "WebdaBean", "Bean", "Modda"];
 
 /**
  * Rule: service-bean-decorator
  *
  * Encourages decorating application Service classes with `@Bean` (or `@Modda`)
  * so they are automatically registered in Webda's dependency injection container.
+ * A `@WebdaModda` (or `@Bean`) JSDoc tag registers the class too: the compiler
+ * reads it into webda.module.json.
  */
 const rule: Rule.RuleModule = {
   meta: {
@@ -36,7 +43,7 @@ const rule: Rule.RuleModule = {
         if (!isExported || !isServiceClass(node)) {
           return;
         }
-        if (!findDecorator(node, ["Bean", "Modda"])) {
+        if (!findDecorator(node, ["Bean", "Modda"]) && !hasJsDocTag(context.sourceCode, node, REGISTRATION_TAGS)) {
           context.report({
             node: node.id,
             messageId: "missingBeanDecorator",

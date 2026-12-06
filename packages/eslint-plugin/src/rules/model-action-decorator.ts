@@ -33,7 +33,12 @@ const rule: Rule.RuleModule = {
           return;
         }
         const methodName = node.key?.name;
-        if (typeof methodName === "string" && /^(can[A-Z]|authorize[A-Z]|toStoredJSON$|validate$)/.test(methodName)) {
+        // Framework hooks take a context without being verbs: permissions (canAct, getPermissionQuery),
+        // the owner set on create (prepareCreate), serialization and validation
+        if (
+          typeof methodName === "string" &&
+          /^(can[A-Z]|authorize[A-Z]|getPermissionQuery$|prepareCreate$|toStoredJSON$|validate$)/.test(methodName)
+        ) {
           return;
         }
         const enclosingClass = findEnclosingClass(node);

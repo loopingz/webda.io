@@ -4,6 +4,7 @@ import modelExtendsCoreModel from "./rules/model-extends-core-model.js";
 import noManualServiceInstantiation from "./rules/no-manual-service-instantiation.js";
 import noServiceConstructorDi from "./rules/no-service-constructor-di.js";
 import operationTyping from "./rules/operation-typing.js";
+import preferModelPermissions from "./rules/prefer-model-permissions.js";
 import preferOperationOverRoute from "./rules/prefer-operation-over-route.js";
 import preferUseLog from "./rules/prefer-use-log.js";
 import preferWebdaError from "./rules/prefer-webda-error.js";
@@ -14,6 +15,7 @@ import serviceBeanDecorator from "./rules/service-bean-decorator.js";
  */
 export const rules = {
   "prefer-operation-over-route": preferOperationOverRoute,
+  "prefer-model-permissions": preferModelPermissions,
   "operation-typing": operationTyping,
   "model-extends-core-model": modelExtendsCoreModel,
   "model-action-decorator": modelActionDecorator,
@@ -52,6 +54,7 @@ plugin.configs = {
     },
     rules: {
       "webda/prefer-operation-over-route": "warn",
+      "webda/prefer-model-permissions": "warn",
       "webda/operation-typing": "warn",
       "webda/model-extends-core-model": "error",
       "webda/model-action-decorator": "error",
@@ -69,6 +72,7 @@ plugin.configs = {
     },
     rules: {
       "webda/prefer-operation-over-route": "error",
+      "webda/prefer-model-permissions": "error",
       "webda/operation-typing": "error",
       "webda/model-extends-core-model": "error",
       "webda/model-action-decorator": "error",

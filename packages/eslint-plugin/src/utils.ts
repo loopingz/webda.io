@@ -101,6 +101,67 @@ export function getParameterTypeAnnotation(param: any): any | undefined {
 }
 
 /**
+ * Check whether the JSDoc block before a node carries one of the given tags (`@WebdaModda`, `@Bean`...)
+ *
+ * The comment of an exported class sits before its `export` statement, so that node is checked too.
+ * @param sourceCode - ESLint SourceCode of the file
+ * @param node - Class (or other declaration) node
+ * @param tags - Tag names without the `@`
+ * @returns True if a block comment before the node holds one of the tags
+ */
+export function hasJsDocTag(sourceCode: any, node: any, tags: string[]): boolean {
+  const targets = [node];
+  if (node?.parent?.type === "ExportNamedDeclaration" || node?.parent?.type === "ExportDefaultDeclaration") {
+    targets.push(node.parent);
+  }
+  const pattern = new RegExp(`@(${tags.join("|")})\\b`);
+  return targets.some(target =>
+    (sourceCode?.getCommentsBefore?.(target) ?? []).some(
+      (comment: any) => comment.type === "Block" && pattern.test(comment.value)
+    )
+  );
+}
+
+/**
+ * Walk every descendant node of a subtree (function bodies included)
+ * @param node - Root of the subtree
+ * @param visit - Called on each node, the root included
+ */
+export function walk(node: any, visit: (node: any) => void): void {
+  if (!node || typeof node.type !== "string") {
+    return;
+  }
+  visit(node);
+  for (const key of Object.keys(node)) {
+    if (key === "parent") {
+      continue;
+    }
+    const value = node[key];
+    if (Array.isArray(value)) {
+      value.forEach(child => walk(child, visit));
+    } else if (value && typeof value === "object") {
+      walk(value, visit);
+    }
+  }
+}
+
+/**
+ * Name of the member a call expression calls: `foo()` → foo, `this.foo()` → foo, `a.b.foo()` → foo
+ * @param call - CallExpression node
+ * @returns The called name, or undefined for a computed or dynamic callee
+ */
+export function getCalleeName(call: any): string | undefined {
+  const callee = call?.callee;
+  if (callee?.type === "Identifier") {
+    return callee.name;
+  }
+  if (callee?.type === "MemberExpression" && !callee.computed && callee.property?.type === "Identifier") {
+    return callee.property.name;
+  }
+  return undefined;
+}
+
+/**
  * Find the enclosing ClassDeclaration or ClassExpression for a node
  * @param node - Starting AST node
  * @returns The nearest ancestor class node, or undefined

@@ -79,7 +79,8 @@
             "router",
             "rest-domain",
             "http-server"
-          ]
+          ],
+          "debug": true
         }
       }
     }

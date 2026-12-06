@@ -52,7 +52,7 @@ Plug-and-play persistence backends — swap them via configuration without touch
 | [postgres](./postgres/README.md) | PostgreSQL store with SQL-backed WebdaQL and connection-pool management. |
 | [sqlite](./sqlite/README.md) | SQLite store, queue and pub/sub on `node:sqlite` (in memory or file). |
 | [sql](./sql/README.md) | Engine-neutral SQL JSON document store shared by `postgres` and `sqlite`. |
-| sql-schema | Driver-free relational schema plan (typed columns, foreign keys, junction tables) built from model metadata. |
+| [sql-schema](./sql-schema/README.md) | Driver-free relational schema plan (typed columns, foreign keys, junction tables) built from model metadata. |
 | [elasticsearch](./elasticsearch/README.md) | Elasticsearch indexing service that mirrors model saves to indices for full-text search. |
 | [aws](./aws/README.md) | AWS integrations including **DynamoStore** (DynamoDB), **S3Binary**, and CloudFormation/Lambda deployers. |
 | [gcp](./gcp/README.md) | Google Cloud integrations including **FireStore** persistence, Cloud Storage binaries, Pub/Sub, queues and KMS. |
@@ -82,7 +82,8 @@ Decouple background work and fan-out events with these messaging adapters.
 | [hawk](./hawk/README.md) | Hawk HMAC authentication middleware for machine-to-machine API calls. |
 | [oauth](./oauth/README.md) | OAuth 2.1 authorization server: delegated, operation-scoped tokens with consent, device flow and revocation. |
 | [iam](./iam/README.md) | AWS-IAM-like allow/deny policies on operations, with conditions, evaluated with Casbin. |
-| oidc | OIDC workload identity and trust between Webda applications. |
+| [oidc](./oidc/README.md) | OIDC workload identity and trust between Webda applications. |
+| [fail2ban](./fail2ban/README.md) | Fail2Ban abuse detection, IP/user rate-limiting and banning, and abstracted CAPTCHA validation. |
 
 ---
 
@@ -123,7 +124,8 @@ Deployers package your application for cloud execution environments.
 | [test](./test/README.md) | Framework-agnostic `@suite`/`@test` decorators and memory-log capture on failure (`WebdaTest` itself ships in `@webda/core/test`). |
 | [debug](./debug/README.md) | Live-reload dev server, request inspector, and in-browser debug panels. |
 | [mock](./mock/README.md) | Coherent fake-data factory for models — deterministic mocks for repeatable tests. |
-| bench | Benchmark suites for Store, Queue and Pub/Sub shared by every backend. |
+| [bench](./bench/README.md) | Benchmark suites for Store, Queue and Pub/Sub shared by every backend. |
+| [eslint-plugin](./eslint-plugin/README.md) | ESLint plugin enforcing Webda.io architecture and code style best practices. |
 
 ---
 
@@ -147,6 +149,6 @@ Deployers package your application for cloud execution environments.
 | [cache](./cache/README.md) | Method-level caching decorators (`@ProcessCache`, `@ObjectCache`) with TTL and LRU. |
 | [templates](./templates/README.md) | Template engines registry and rendering. |
 | [mailer](./mailer/README.md) | Nodemailer-based Mailer, rendering through `@webda/templates`. |
-| react-email | React Email components as Webda templates. |
-| sealed-client | Client `KeyVault` for sealed (end-to-end encrypted) fields. |
+| [react-email](./react-email/README.md) | React Email components as Webda templates. |
+| [sealed-client](./sealed-client/README.md) | Client `KeyVault` for sealed (end-to-end encrypted) fields. |
 | [runtime](./runtime/README.md) | Runtime service bundle: cluster coordination, proxy, invitations, version endpoint, echo and the binary model. |

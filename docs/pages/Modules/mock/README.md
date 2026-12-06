@@ -3,8 +3,6 @@ sidebar_label: "@webda/mock"
 ---
 # mock
 
-# @webda/mock
-
 > Coherent mock-data generation for `@webda/models` classes — decorator-driven field population with deterministic seeding, multi-model graph support, and optional AI-generated text.
 
 ## When to use it
@@ -41,8 +39,8 @@ import { generate, generateGraph } from "@webda/mock";
 // Annotate your model fields
 class Post {
   @Mock.word accessor title!: string;
-  @Mock.paragraph accessor body!: string;
-  @Mock.pastDate accessor publishedAt!: Date;
+  @Mock.lorem({ paragraphs: 1 }) accessor body!: string;
+  @Mock.pastDate() accessor publishedAt!: Date;
 }
 
 class User {
@@ -76,6 +74,29 @@ class Product {
 const products = await generate(Product, { count: 3, mode: "demo", ai });
 ```
 
+### Relations and internal fields
+
+```typescript
+class Order {
+  // One existing Customer from the session pool (a new one when the pool has none)
+  @Mock({ kind: "linkExisting", options: { model: Customer } }) accessor customer!: ModelLink<Customer>;
+  // Always a new Address
+  @Mock({ kind: "linkNew", options: { model: () => Address } }) accessor shipping!: ModelLink<Address>;
+  // 1 to 5 distinct Products: pooled first, then new ones
+  @Mock({ kind: "count", options: { min: 1, max: 5, model: Product } }) accessor items!: ModelLinksSimpleArray<Product>;
+}
+```
+
+`@Mock.linkExisting`, `@Mock.linkNew` and `@Mock.count(n)` work without `model` when the field already holds a
+relation object (`ModelLink`, `ModelLinksSimpleArray`) that knows its target. Relation objects are set in place;
+a `ModelRelated` field is left as is, since it is filled from the other side.
+
+Fields starting with `_` (such as `_mfaAttempts`) are internal: they are only generated when they carry an explicit
+`@Mock.*` decorator.
+
+There is no `webda mock seed` command yet: call `generateGraph()` (or `MockService.seed()`) from a script, and
+`parseSeedArgs()` from `@webda/mock/cli` to read `--Model N` style arguments.
+
 ## Modes
 
 | Mode | Seed default | AI | Use case |
@@ -89,4 +110,4 @@ const products = await generate(Product, { count: 3, mode: "demo", ai });
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/mock/`.
 - Source: [`packages/mock`](https://github.com/loopingz/webda.io/tree/main/packages/mock)
-- Related: [`@webda/models`](_media/models) for the `@Mock.*` decorator definitions; [`@webda/test`](_media/test) for the `WebdaTest` harness where mock data is typically used; [`@webda/fs`](_media/fs) for `FileStore` to persist generated data locally.
+- Related: [`@webda/models`](https://github.com/loopingz/webda.io/tree/main/packages/models) for the `@Mock.*` decorator definitions; [`@webda/test`](https://github.com/loopingz/webda.io/tree/main/packages/test) for the `WebdaTest` harness where mock data is typically used; [`@webda/fs`](https://github.com/loopingz/webda.io/tree/main/packages/fs) for `FileStore` to persist generated data locally.

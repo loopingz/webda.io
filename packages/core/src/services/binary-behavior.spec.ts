@@ -302,47 +302,70 @@ class BinaryBehaviorTest extends WebdaApplicationTest {
   }
 
   /**
-   * `Binary.set()` flips `empty` to false.
-   */
-  @test
-  binarySetClearsEmpty() {
-    const b: any = Object.create(Binary.prototype);
-    b[WEBDA_STORAGE] = { empty: true };
-    (b as Binary).set({ name: "n", size: 10, mimetype: "text/plain", hash: "h" } as any);
-    assert.strictEqual((b as any)[WEBDA_STORAGE].empty, false);
-    assert.strictEqual((b as Binary).hash, "h");
-    assert.strictEqual((b as Binary).size, 10);
-  }
-
-  /**
-   * `Binary.isEmpty()` proxies to the storage slot.
+   * `Binary.isEmpty()` follows the hash: whatever filled the instance, content is attached when a hash is
    */
   @test
   binaryIsEmpty() {
     const b: any = Object.create(Binary.prototype);
-    b[WEBDA_STORAGE] = { empty: true };
+    b[WEBDA_STORAGE] = {};
     assert.strictEqual((b as Binary).isEmpty(), true);
-    b[WEBDA_STORAGE].empty = false;
+    (b as Binary).set({ name: "n", size: 10, mimetype: "text/plain", hash: "h" } as any);
     assert.strictEqual((b as Binary).isEmpty(), false);
+    assert.strictEqual((b as Binary).size, 10);
+    (b as Binary).set({} as any);
+    assert.strictEqual((b as Binary).isEmpty(), true);
   }
 
   /**
-   * `Binary.set()` is reachable from `BinaryFile`'s constructor before
-   * the subclass class-field initializer runs, so the `[WEBDA_STORAGE]`
-   * slot is `undefined` on first hit. The lazy `??=` init in
-   * `Binary.set` guards that boot path; without it the `__hydrateBehaviors`
-   * `new Binary()` path threw `Cannot set properties of undefined
-   * (setting 'empty')` for every model load.
+   * `Binary.set()` is reachable from `BinaryFile`'s constructor before the subclass class-field initializer runs:
+   * it must not need the `[WEBDA_STORAGE]` slot (the `__hydrateBehaviors` `new Binary()` path)
    */
   @test
   binarySetSurvivesUndefinedStorageSlot() {
     const b: any = Object.create(Binary.prototype);
-    // Don't seed `[WEBDA_STORAGE]` — simulate the BinaryFile constructor
-    // calling `set(info)` before the subclass field initializer ran.
     assert.strictEqual(b[WEBDA_STORAGE], undefined);
     (b as Binary).set({ name: "n", size: 1, mimetype: "text/plain", hash: "h" } as any);
-    assert.deepStrictEqual(b[WEBDA_STORAGE]?.empty, false, "lazy init must seed { empty: false }");
     assert.strictEqual((b as Binary).hash, "h");
+  }
+
+  /**
+   * A value loaded from a store, built as the generated `__hydrateBehaviors` does (`new Binary()`, `Object.assign` of
+   * the stored fields, then the parent slot): it is not empty and reads its content through the lazily resolved
+   * service, for `get()`, `getAsBuffer()` and `downloadTo()`
+   */
+  @test
+  async binaryHydratedFromStoreReadsContent() {
+    const content = Buffer.from("stored");
+    const service: any = {
+      get: sinon.stub().callsFake(async () => Readable.from([content])),
+      downloadTo: sinon.stub().resolves()
+    };
+    const model: any = { uuid: "m" };
+    const stub = sinon.stub(useCore(), "getBinaryStore" as any).returns(service);
+    try {
+      const b: any = new Binary();
+      Object.assign(b, { hash: "h", size: content.length, mimetype: "text/plain", name: "n", metadata: {} });
+      b[WEBDA_STORAGE] = b[WEBDA_STORAGE] || {};
+      b[WEBDA_STORAGE]["__parent__"] = { instance: model, attribute: "file" };
+      assert.strictEqual(b.isEmpty(), false);
+      assert.ok((await b.getAsBuffer()).equals(content));
+      assert.strictEqual(service.get.firstCall.args[0], b);
+      await b.downloadTo("/tmp/out");
+      assert.deepStrictEqual(service.downloadTo.firstCall.args, [b, "/tmp/out"]);
+      assert.ok(stub.calledWith(model, "file"));
+    } finally {
+      stub.restore();
+    }
+  }
+
+  /**
+   * A hydrated value without stored content is empty
+   */
+  @test
+  binaryHydratedWithoutContentIsEmpty() {
+    const b: any = new Binary();
+    b[WEBDA_STORAGE]["__parent__"] = { instance: { uuid: "m" }, attribute: "file" };
+    assert.strictEqual(b.isEmpty(), true);
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -1527,6 +1550,31 @@ class BinaryServiceUnitTest extends WebdaApplicationTest {
     const file = await svc.getFile(ctx);
     assert.strictEqual(file.mimetype, "application/octet-stream");
     assert.strictEqual(file.name, "data.bin");
+  }
+
+  /**
+   * `getFile` takes the mimetype of a raw body from its Content-Type, never from a multipart envelope
+   */
+  @test
+  async getFileMimetypeFromContentType() {
+    const svc = this.makeService();
+    const upload = async (headers: Record<string, string>, parameters: any = {}) => {
+      const ctx = new WebContext(
+        new HttpContext("test.webda.io", "POST", "/", "http", 80, headers).setBody(Buffer.from("png"))
+      );
+      ctx.setParameters(parameters);
+      return svc.getFile(ctx);
+    };
+    assert.strictEqual((await upload({ "content-type": "image/png; charset=binary" })).mimetype, "image/png");
+    assert.strictEqual(
+      (await upload({ "content-type": "image/png" }, { mimetype: "image/gif" })).mimetype,
+      "image/gif"
+    );
+    assert.strictEqual(
+      (await upload({ "content-type": "multipart/form-data; boundary=X" })).mimetype,
+      "application/octet-stream"
+    );
+    assert.strictEqual((await upload({})).mimetype, "application/octet-stream");
   }
 
   /**

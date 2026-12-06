@@ -65,6 +65,18 @@ const CoreState = (options: StateOptions<CoreStates>) => State(options);
 const depsDetector = new AsyncLocalStorage<Set<string>>();
 
 /**
+ * Options of a {@link Core}
+ */
+export interface CoreOptions {
+  /**
+   * Run in debug mode: {@link Core.isDebug} returns true and services enable their development defaults
+   * (OpenAPI and GraphiQL exposed, templates reloaded on every render). Set by the CLI for the commands declared
+   * with `debug: true` (`webda debug`) and with `--devMode`; it cannot be changed once the Core is created.
+   */
+  debug?: boolean;
+}
+
+/**
  * This is the main class of the framework, it handles the routing, the services initialization and resolution
  *
  * @class Core
@@ -120,22 +132,33 @@ export class Core implements ICore {
    */
   applicationConfiguration: Configuration;
   /**
+   * Application parameters with the latest dynamic updates (see updateConfiguration)
+   */
+  protected applicationParameters?: Configuration["parameters"];
+  /**
    * Last error of the services that could not be created, by service name
    */
   protected serviceErrors: Record<string, any> = {};
+  /**
+   * Debug mode, set at creation only: a private field without setter, so nothing can turn it on once the Core runs
+   */
+  readonly #debug: boolean;
 
   /**
    * Create a new Core
    * @param application - the application instance
+   * @param options - the Core options, fixed for its whole life
    */
-  constructor(application?: Application) {
+  constructor(application?: Application, options: CoreOptions = {}) {
+    this.#debug = options.debug === true;
     useInstanceStorage().core = this;
-    this.logger = new Logger(application.getWorkerOutput(), { class: "@webda/core" });
     this.application = application || new UnpackedApplication(".");
+    this.logger = new Logger(this.application.getWorkerOutput(), { class: "@webda/core" });
 
     // Load the configuration and migrate
-    this.applicationConfiguration = this.application.getConfiguration();
-    for (const [key, value] of Object.entries(this.applicationConfiguration.services)) {
+    this.applicationConfiguration =
+      this.application.getConfiguration() || ({ version: 4, services: {} } as Configuration);
+    for (const [key, value] of Object.entries(this.applicationConfiguration.services || {})) {
       try {
         this.moddas[key] = this.application.getModda(value.type || key);
       } catch (err) {
@@ -160,7 +183,7 @@ export class Core implements ICore {
    */
   protected computeServicesConfiguration() {
     this.configuration = {};
-    for (const [key, value] of Object.entries(this.applicationConfiguration.services)) {
+    for (const [key, value] of Object.entries(this.applicationConfiguration.services || {})) {
       this.configuration[key] = Object.freeze(
         (this.moddas[key]?.filterParameters || (p => p))({
           ...this.applicationConfiguration.parameters,
@@ -325,7 +348,18 @@ export class Core implements ICore {
     if (subpath.length > 0 && !subpath.startsWith("/")) {
       subpath = "/" + subpath;
     }
-    return this.configuration.parameters.apiUrl + subpath;
+    return this.getParameters().apiUrl + subpath;
+  }
+
+  /**
+   * Application parameters, with the updates of the configuration service
+   *
+   * The configuration (getConfiguration) is the configuration of each service: the application parameters are merged
+   * into every one of them, they are not a key of it.
+   * @returns the application parameters
+   */
+  getParameters(): Configuration["parameters"] {
+    return this.applicationParameters ?? this.applicationConfiguration?.parameters ?? {};
   }
 
   /**
@@ -363,10 +397,16 @@ export class Core implements ICore {
    *
    * No non-configuration service.init() calls — no DB/network I/O is performed.
    * Build-time hooks (`@BuildCommand`) run after this phase.
+   *
+   * With `configurationSources: false` the configuration service is created like any service but not bootstrapped
+   * nor initialized: the configuration stays the one of the application and its deployment. The packaging commands
+   * use it, their configuration sources only exist where the application runs.
+   * @param options - resolution options
+   * @param options.configurationSources - bootstrap the configuration service (default true)
    */
   @CoreState({ start: "resolving", end: "resolved" })
   @InstanceCache()
-  async resolve() {
+  async resolve(options: { configurationSources?: boolean } = {}) {
     // Decrypt the configuration secrets before any service reads them
     await this.decryptConfiguration();
     // Declare application beans before the configuration service bootstraps,
@@ -376,7 +416,7 @@ export class Core implements ICore {
     // Create services
     // First create the configuration service if defined
     const initOrders = [];
-    if (this.configurationService) {
+    if (this.configurationService && options.configurationSources !== false) {
       const service = this.createService(this.configurationService) as ConfigurationService;
       if (!service) {
         const cause = this.serviceErrors[this.configurationService];
@@ -447,14 +487,10 @@ export class Core implements ICore {
   /**
    * To define the locales just add a locales: ['en-GB', 'fr-FR'] in your host global configuration
    *
-   * @return The configured locales or "en-GB" if none are defined
-   * @returns the list of results
+   * @returns The configured locales or "en-GB" if none are defined
    */
   getLocales(): string[] {
-    if (!this.configuration?.parameters?.locales) {
-      return ["en-GB"];
-    }
-    return this.configuration.parameters.locales;
+    return this.getParameters().locales ?? ["en-GB"];
   }
 
   /**
@@ -484,11 +520,11 @@ export class Core implements ICore {
     return this.services;
   }
   /**
-   * Return if Webda is in debug mode
-   * @returns true if the condition is met
+   * Return if Webda is in debug mode, see {@link CoreOptions.debug}
+   * @returns true when the Core was created in debug mode
    */
   public isDebug(): boolean {
-    return false;
+    return this.#debug;
   }
 
   /**
@@ -536,6 +572,8 @@ export class Core implements ICore {
       newConfiguration[key].type = this.configuration[key].type;
     }
     Object.freeze(newConfiguration);
+    // Kept even when no service changes: an application without services still reads them
+    this.applicationParameters = deepmerge(configuration.parameters || {}, updates.parameters);
     // Secrets are compared through a fingerprint: their value is not enumerable
     const delta = jsondiffpatch.diff(fingerprintSecrets(this.configuration), fingerprintSecrets(newConfiguration));
     if (!delta) {

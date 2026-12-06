@@ -43,7 +43,8 @@ export {
   useTypeResolver,
   resolveStoredType,
   acceptedTypes,
-  belongsToModel
+  belongsToModel,
+  ModelNotFoundError
 } from "@webda/models";
 export type {
   CountOptions,

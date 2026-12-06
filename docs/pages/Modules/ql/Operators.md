@@ -42,6 +42,8 @@ featured = TRUE
 deleted = FALSE
 ```
 
+`TRUE` and `FALSE` are uppercase only: `deleted = false` is a syntax error.
+
 ### Timestamp comparison with NOW()
 
 Use `NOW()` on the right-hand side of comparison operators to compare against dynamic timestamps in milliseconds:
@@ -227,7 +229,7 @@ Clauses must appear in this order: filter → ORDER BY → LIMIT → OFFSET.
 npx vitest run packages/ql/src/query.spec.ts
 ```
 
-The spec file covers all operators including equality, LIKE, IN, CONTAINS, >=, <=, >, <, !=, AND, OR, and mixed expressions.
+The spec file covers all operators including equality, `LIKE`, `IN`, `CONTAINS`, `>=`, `<=`, `>`, `<`, `!=`, `AND`, `OR`, and mixed expressions.
 
 ## See also
 

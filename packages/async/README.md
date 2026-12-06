@@ -37,7 +37,7 @@ pnpm add @webda/async
       "type": "MemoryQueue"
     },
     "asyncJobService": {
-      "type": "AsyncJobService",
+      "type": "Webda/AsyncJobService",
       "queue": "AsyncActionsQueue",
       "url": "/async",
       "runners": ["serviceRunner"],
@@ -95,6 +95,10 @@ export class ReportService extends Service {
 // Start the worker (typically in a separate process)
 // webda async worker
 ```
+
+An action keeps server-side data (its arguments, the operation context with the caller session and input): answer the
+fields the caller needs, as above, rather than the action itself. `PUT {url}/{operationId}` answers the action's
+`toDTO()`, without its context.
 
 ## Reference
 

@@ -14,8 +14,6 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
-# @webda/mongo
-
 > MongoDB-backed Store for Webda — persists any model to MongoDB using the JSONB document model, with full query, pagination, and update-condition support.
 
 ## When to use it
@@ -36,7 +34,7 @@ pnpm add @webda/mongo
 {
   "services": {
     "userStore": {
-      "type": "MongoStore",
+      "type": "Webda/MongoStore",
       "models": ["MyApp/User"],
       "collection": "users",
       "database": "my-app"
@@ -51,7 +49,7 @@ Set the connection URL via the `WEBDA_MONGO_URL` environment variable (recommend
 {
   "services": {
     "userStore": {
-      "type": "MongoStore",
+      "type": "Webda/MongoStore",
       "models": ["MyApp/User"],
       "mongoUrl": "mongodb+srv://user:pass@cluster.mongodb.net",
       "collection": "users",

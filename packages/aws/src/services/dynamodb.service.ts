@@ -13,6 +13,7 @@ import {
   MemoryRepository,
   SecretString,
   Store,
+  ModelNotFoundError,
   StoreNotFoundError,
   StoreParameters,
   UpdateConditionFailError,
@@ -330,7 +331,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       })
     ).Item;
     if (!item) {
-      throw new StoreNotFoundError(key as any, this.storeName);
+      throw new ModelNotFoundError(String(key));
     }
     return this.fromItem(item);
   }

@@ -194,7 +194,7 @@ function toResourceError(err: unknown, uri?: string): McpError {
   if (err instanceof McpError) {
     return err;
   }
-  if (uri !== undefined && err instanceof WebdaError.NotFound) {
+  if (uri !== undefined && WebdaError.isNotFound(err)) {
     return new McpError(RESOURCE_NOT_FOUND, "Resource not found", { uri });
   }
   if (err instanceof WebdaError.CodeError) {

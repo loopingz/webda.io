@@ -27,6 +27,9 @@ export function useRepository<T extends ModelClass>(arg: T): Repository<T> {
       throw new Error(`No repository found for ${arg.prototype.constructor.name}`);
     }
   }
+  if (clazz !== arg) {
+    console.warn(`Model class "${arg.name}" is not registered; falling back to ancestor "${clazz.name}"`);
+  }
   return Repositories.get(clazz) as Repository<T>;
 }
 

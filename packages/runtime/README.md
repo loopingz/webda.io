@@ -37,7 +37,7 @@ pnpm add @webda/runtime
 - `EchoService` — Serves a static result on a fixed route ([source](./src/services/echo.service.ts))
 - `InvitationService` — Token-based invitation/join-code system for model membership ([source](./src/services/invitationservice.service.ts))
 - `ProxyService` — HTTP reverse proxy that forwards requests matching a URL prefix to an upstream host ([source](./src/services/proxy.service.ts))
-- `VersionService` — Exposes a `/version` endpoint returning the application name and version ([source](./src/services/version.service.ts))
+- `VersionService` — Exposes a `/version` endpoint returning the application version as `text/plain` ([source](./src/services/version.service.ts))
 
 ### Utility models and services
 
@@ -59,6 +59,25 @@ pnpm add @webda/runtime
       "backend": "http://old-service:8080"
     }
   }
+}
+```
+
+### ProxyService headers
+
+The proxy forwards the client request headers with their keys lowercased, so the headers it sets itself
+(`x-forwarded-*`, `host`, and the extra headers a subclass passes to `rawProxy`) replace any client header of the
+same name. It never forwards hop-by-hop headers (`connection`, `keep-alive`, `proxy-authorization`, `te`,
+`trailer`, `upgrade`, ... and the headers listed in `Connection`).
+
+The client `Authorization` and `Cookie` headers are not forwarded either: they carry the caller's credentials for
+this application. Set `forwardCredentials: true` only when the backend must receive them and is trusted with them:
+
+```json
+{
+  "type": "ProxyService",
+  "url": "/legacy",
+  "backend": "http://old-service:8080",
+  "forwardCredentials": true
 }
 ```
 

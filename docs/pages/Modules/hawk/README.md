@@ -2,3 +2,93 @@
 sidebar_label: "@webda/hawk"
 ---
 # hawk
+
+> Hawk HTTP authentication for Webda — HMAC-signed request authentication using API keys stored in a Webda Store, with optional session-bound dynamic keys.
+
+## When to use it
+
+- You need server-to-server or machine-to-machine authentication via HMAC-signed HTTP requests (the [Hawk protocol](https://github.com/mozilla/hawk#readme)).
+- You want to manage API keys as first-class Webda models with full CRUD, revocation, and audit trail support.
+- You need an alternative to Bearer tokens that also covers request integrity (method + URL included in the signature).
+
+## Install
+
+```bash
+pnpm add @webda/hawk
+```
+
+## Configuration
+
+```json
+{
+  "services": {
+    "hawk": {
+      "type": "Webda/Hawk",
+      "keyModel": "Webda/ApiKey"
+    },
+    "apiKeyStore": {
+      "type": "MemoryStore",
+      "models": ["Webda/ApiKey"]
+    }
+  }
+}
+```
+
+| Parameter | Type | Default | Required | Description |
+|---|---|---|---|---|
+| `keyModel` | string | — | No | Fully qualified model name for API key lookup (must extend `ApiKey`) |
+| `dynamicSessionKey` | string | — | No | Session attribute to read a per-session HMAC key from |
+| `redirectUrl` | string | — | No | URL to redirect to after successful key exchange |
+| `redirectUris` | string[] | `[]` | No | Whitelist of allowed redirect URIs for CSRF protection |
+| `timestampSkewSec` | number | `60` | No | Permitted clock skew of the request timestamps, in seconds, on each side |
+| `nonceCacheSize` | number | `100000` | No | Maximum number of nonces remembered to reject replayed requests |
+
+### Request integrity and replays
+
+- A request with a body must sign its payload (`hash` attribute of the Authorization header, e.g. the `payload` option of
+  `Hawk.client.header`): a body without hash, or whose hash does not match, is rejected with `403`. A request without
+  body may omit the hash.
+- A nonce is accepted once per key within the clock skew window: a replayed Authorization header is rejected with `403`.
+  The nonce cache is in memory, per instance: behind a load balancer, a request replayed on another instance within the
+  window is not detected.
+- The `Server-Authorization` response header always carries the payload hash, an empty body included: verify it with
+  `Hawk.client.authenticate(res, credentials, artifacts, { payload, required: true })`.
+
+## Usage
+
+```typescript
+// 1. Create an API key for a client
+import { ApiKey } from "@webda/hawk";
+import { Bean, Service } from "@webda/core";
+import { randomBytes } from "node:crypto";
+
+@Bean
+export class ApiKeyManager extends Service {
+  async issueKey(name: string): Promise<ApiKey> {
+    // The key id is its uuid, algorithm defaults to sha256
+    // (a key created through the REST API gets a generated secret)
+    return ApiKey.create({ name, __secret: randomBytes(48).toString("base64") });
+  }
+}
+
+// 2. Sign a request on the client side (e.g. using the hawk npm package)
+import * as Hawk from "hawk";
+
+const { header } = Hawk.client.header(
+  "https://api.example.com/orders",
+  "GET",
+  { credentials: { id: apiKeyId, key: apiKeySecret, algorithm: "sha256" } }
+);
+// A request with a body signs it too:
+// Hawk.client.header(url, "POST", { credentials, payload: body, contentType: "application/json" })
+// Send the Authorization: Hawk ... header
+
+// 3. HawkService automatically validates incoming requests as a RequestFilter
+// before other route handlers run — no additional middleware needed.
+```
+
+## Reference
+
+- API reference: see the auto-generated typedoc at `docs/pages/Modules/hawk/`.
+- Source: [`packages/hawk`](https://github.com/loopingz/webda.io/tree/main/packages/hawk)
+- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for `RequestFilter`; [`@webda/async`](https://github.com/loopingz/webda.io/tree/main/packages/async) for pairing Hawk-authenticated job callbacks.

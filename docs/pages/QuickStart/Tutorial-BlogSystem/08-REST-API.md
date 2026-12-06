@@ -51,6 +51,8 @@ curl -s -X PUT http://localhost:18080/posts -H "Content-Type: application/json" 
 ```
 
 - `{"q": ""}` returns everything the caller may read.
+- The body accepts only `q` and `count`: any other field (such as `query`, the GraphQL and MCP argument name) is
+  refused with 400 instead of being ignored.
 - When more results may follow, the response has a `continuationToken`. Send the same query with `OFFSET '<token>'` to get the next page: `"q": "status = 'published' ORDER BY title LIMIT 10 OFFSET 'eyJhbGciOi…'"`. The token is only accepted for the same query and the same caller.
 - The model's `getPermissionQuery` is added to the client query (page 03): anonymous callers only ever see published posts.
 - `"q": "SELECT title, status WHERE status = 'published'"` returns only those fields plus the primary key (`slug`), see [Field selection](../../Modules/ql/Statements.md#field-selection).
@@ -110,8 +112,6 @@ A missing object and an object you may not read answer the same `404 Object not 
 ### Sessions
 
 `register` and `login` open a session, kept in a cookie. Send it back on each request (`curl -c cookies.txt -b cookies.txt`, or `credentials: "include"` with `fetch`) and `context.getCurrentUserId()` returns the user in `canAct`, `prepareCreate` and operations.
-
-In 4.0.0-beta.6 the cookie is not written yet: see the note on [page 02](./02-User-Model.md#verify).
 
 ## Verify
 

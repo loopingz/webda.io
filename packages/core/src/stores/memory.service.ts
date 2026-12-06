@@ -1,6 +1,7 @@
 import * as crypto from "node:crypto";
-import { createReadStream, createWriteStream, existsSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, rmSync } from "node:fs";
+import { open, rename } from "node:fs/promises";
+import { dirname } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { createGzip } from "node:zlib";
 import { GunzipConditional } from "@webda/utils";
@@ -8,6 +9,7 @@ import { Store, StoreParameters } from "./store.js";
 import { EventRepository, MemoryRepository, TypeIndexedMap, type ModelClass, type Repository } from "@webda/models";
 import { InstanceCache } from "../cache/cache.js";
 import { useModelMetadata } from "../core/hooks.js";
+import * as WebdaError from "../errors/errors.js";
 import { Command } from "../services/command.js";
 import type { MigratableStore } from "./capability.js";
 import { mapRawPage, mapRawPatch, type RawPage, type RawPatch, type RawTable } from "./migration.js";
@@ -35,6 +37,13 @@ export class MemoryStoreParameters extends StoreParameters {
      * Encryption key for AES encryption
      */
     key?: string;
+    /**
+     * Environment variable holding the encryption key, read when the store starts
+     *
+     * It replaces `key`, and the store does not start if the variable is unset. `webda package` sets it to
+     * `WEBDA_REGISTRY_KEY` on the default Registry, whose unpacked key is the id of the packaging machine.
+     */
+    keyEnv?: string;
     /**
      * By default only save once every 1s if modified
      *
@@ -248,7 +257,10 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
       );
     }
 
-    const dest = createWriteStream(this.parameters.persistence.path);
+    const targetPath = this.parameters.persistence.path;
+    mkdirSync(dirname(targetPath), { recursive: true });
+    const tmpPath = `${targetPath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+    const dest = createWriteStream(tmpPath);
     if (this.key) {
       const iv = crypto.randomBytes(16);
       const cipher = crypto.createCipheriv(
@@ -261,14 +273,24 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
     }
     pipeline.pipe(dest);
     await new Promise<void>((resolve, reject) => {
-      dest.on("finish", () => {
-        this.log("DEBUG", "Persisted memory data");
-        resolve();
+      dest.on("finish", async () => {
+        try {
+          await rename(tmpPath, targetPath);
+          this.log("DEBUG", "Persisted memory data");
+          resolve();
+        } catch (err) {
+          rmSync(tmpPath, { force: true });
+          this.log("ERROR", "Cannot persist memory data", err);
+          reject(err);
+        }
       });
+      /* v8 ignore start */
       dest.on("error", err => {
+        rmSync(tmpPath, { force: true });
         this.log("ERROR", "Cannot persist memory data", err);
         reject(err);
       });
+      /* v8 ignore stop */
     });
   }
 
@@ -314,8 +336,16 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    */
   async init(): Promise<this> {
     if (this.parameters.persistence) {
-      if (this.parameters.persistence.key) {
-        this.key = crypto.createHash("sha256").update(this.parameters.persistence.key).digest();
+      const { keyEnv } = this.parameters.persistence;
+      const key = keyEnv ? process.env[keyEnv] : this.parameters.persistence.key;
+      if (keyEnv && !key) {
+        throw new WebdaError.CodeError(
+          "PERSISTENCE_KEY_MISSING",
+          `${this.getName()} persistence is encrypted with the key of the ${keyEnv} environment variable: set it`
+        );
+      }
+      if (key) {
+        this.key = crypto.createHash("sha256").update(key).digest();
       }
       try {
         if (existsSync(this.parameters.persistence.path)) {

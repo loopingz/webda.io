@@ -3,8 +3,6 @@ sidebar_label: "@webda/grpc"
 ---
 # grpc
 
-# @webda/grpc
-
 > gRPC transport for Webda — exposes registered operations as gRPC services over HTTP/2, with auto-generated `.proto` files from the operation registry.
 
 ## When to use it
@@ -24,8 +22,13 @@ pnpm add @webda/grpc
 ```json
 {
   "services": {
+    "HttpServerH2c": {
+      "type": "Webda/HttpServer",
+      "port": 50051,
+      "h2c": true
+    },
     "grpc": {
-      "type": "GrpcService",
+      "type": "Webda/GrpcService",
       "protoFile": ".webda/app.proto",
       "packageName": "webda"
     }
@@ -33,11 +36,12 @@ pnpm add @webda/grpc
 }
 ```
 
-| Parameter | Type | Default | Required | Description |
-|---|---|---|---|---|
-| `protoFile` | string | `".webda/app.proto"` | No | Path where the generated `.proto` file is written and loaded from |
-| `packageName` | string | `"webda"` | No | Protobuf package name used in the generated `.proto` |
-| `maxQueuedMessages` | number | `1000` | No | Most unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED` |
+| Parameter           | Type   | Default              | Required | Description                                                                                                                   |
+| ------------------- | ------ | -------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `protoFile`         | string | `".webda/app.proto"` | No       | Path where the generated `.proto` file is written and loaded from                                                             |
+| `packageName`       | string | `"webda"`            | No       | Protobuf package name used in the generated `.proto`                                                                          |
+| `maxQueuedMessages` | number | `1000`               | No       | Most unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED`          |
+| `maxQueuedBytes`    | number | `16777216`           | No       | Most bytes of unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED` |
 
 ## Usage
 
@@ -57,23 +61,37 @@ export class PostService extends Service {
 //    webdac build
 //    → writes .webda/app.proto
 
-// 3. Start the server (gRPC is multiplexed on the same port as REST):
+// 3. Start the server (gRPC requires HTTP/2 — configure an HttpServer with h2c: true for plaintext,
+//    or autoTls: true for TLS + ALPN):
 //    webda serve
 //    → gRPC requests with content-type: application/grpc are routed to GrpcService
 
-// 4. Call from a gRPC client (example using grpcurl):
-//    grpcurl -plaintext -d '{"title":"Hello"}' localhost:18080 webda.PostService/CreatePost
+// 4. Call from a gRPC client (example using grpcurl against the h2c port 50051):
+//    grpcurl -plaintext -d '{"title":"Hello"}' localhost:50051 webda.PostService/CreatePost
 ```
 
 ## Partial query results
 
 A Query RPC takes a WebdaQL filter, or `SELECT title, status WHERE ...` to get only those fields plus the primary
-key (see [Field selection](../ql/Statements.md#field-selection)). The message types do
+key (see [Field selection](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/ql/Statements.md#field-selection)). The message types do
 not change: a field that is not selected is not sent, so a required (non-`optional`) proto3 field decodes as its
 default value (`""`, `0`, `false`). Read only the fields you selected.
+
+## Streaming
+
+All four modes (unary, server, client and bidirectional streams) are live: messages are sent as the generator yields,
+and input messages reach the operation as they are received. Request metadata is readable through
+`useContext().getHttpContext()`. See [Operations](https://github.com/loopingz/webda.io/tree/main/docs/pages/Concepts/Operations.md#streaming-operations) for the
+signatures, and for the same `async *connect(frames)` served as a WebSocket by the REST transport.
+
+Messages are the JSON-equivalent objects of the operation: a chunk that is not an object is sent as `{ value }` and
+`__`-prefixed keys never leave the server. A compressed message ends the call with `UNIMPLEMENTED`, a message over
+4 MiB (`GRPC_MAX_MESSAGE_SIZE`) with `RESOURCE_EXHAUSTED`, and one that cannot be decoded with `INVALID_ARGUMENT`. When
+the client cancels, the generator's `return()` is called so its `finally` runs; an operation that throws
+`OperationCancelledError` while the client is still connected ends with `CANCELLED`.
 
 ## Reference
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/grpc/`.
 - Source: [`packages/grpc`](https://github.com/loopingz/webda.io/tree/main/packages/grpc)
-- Related: [`@webda/graphql`](_media/graphql) for the GraphQL transport; [`@webda/core`](_media/core) for the `OperationsTransport` base class and operation registration.
+- Related: [`@webda/graphql`](https://github.com/loopingz/webda.io/tree/main/packages/graphql) for the GraphQL transport; [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `OperationsTransport` base class and operation registration.

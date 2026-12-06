@@ -434,4 +434,22 @@ class MemoryRepositoryClassFilterTest {
     const fromBlogUuids = fromBlog.results.map((r: any) => r.uuid).sort();
     assert.deepStrictEqual(fromBlogUuids, ["and-bp"], "BlogPost.query AND title excludes the pure Post row");
   }
+
+  @test
+  async unregisteredSubclassWarnsOnAncestorFallback() {
+    this.setupSharedRepos();
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: any[]) => warnings.push(args.join(" "));
+    try {
+      const DuplicateBlogPost = class BlogPost extends Post {};
+      useRepository(DuplicateBlogPost as any);
+      assert.ok(
+        warnings.some(w => w.includes('Model class "BlogPost" is not registered; falling back to ancestor')),
+        "Expected console.warn when unregistered subclass falls back to ancestor"
+      );
+    } finally {
+      console.warn = origWarn;
+    }
+  }
 }

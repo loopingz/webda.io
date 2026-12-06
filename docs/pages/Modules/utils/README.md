@@ -3,9 +3,7 @@ sidebar_label: "@webda/utils"
 ---
 # utils
 
-# @webda/utils
-
-> Common utility library for Node.js — `Throttler` for concurrent promise queues, `Duration` for human-readable time parsing, `FileUtils`/`JSONUtils`/`YAMLUtils` for filesystem and config helpers, `Debounce`, `Waiter`, and more.
+> Common utility library for Node.js — `Throttler` for concurrent promise queues, `Duration` for human-readable time parsing, `FileUtils`/`JSONUtils`/`YAMLUtils` for filesystem and config helpers, `Debounce`, `WaitFor`, and more.
 
 ## When to use it
 
@@ -34,29 +32,39 @@ const throttler = new Throttler(5 /* concurrency */);
 
 const ids = ["a", "b", "c", "d", "e", "f", "g", "h"];
 await Promise.all(ids.map(id => throttler.queue(async () => processItem(id), id)));
-await throttler.waitForCompletion();
+await throttler.wait();
 // At most 5 processItem() calls were running at any point in time
 
-// Duration — parse human-readable time strings
-const ms = Duration.parse("2m30s");  // → 150000
-const ms2 = Duration.parse("1h");    // → 3600000
-const label = Duration.format(90000); // → "1m30s"
+// Duration — parse human-readable time strings (a plain number is seconds)
+const ms = new Duration("2m30s").toMs();     // → 150000
+const secs = new Duration("1h").toSeconds(); // → 3600
 
 // FileUtils — load JSON, JSONC, or YAML transparently
-const config = FileUtils.load("./webda.config.jsonc");  // parses comments
-const data = JSONUtils.load("./data.json");
+const config = FileUtils.load("./webda.config.jsonc");  // plain data, comments ignored
+const data = JSONUtils.loadFile("./data.json");
 
-// JSONUtils.stringify — pretty-print with sorted keys
-const pretty = JSONUtils.stringify({ b: 2, a: 1 }, undefined, 2);
-// { "a": 1, "b": 2 } — keys sorted
+// Opt into edit mode when saving JSONC back with its comments and formatting
+const editable = FileUtils.load("./webda.config.jsonc", undefined, { edit: true });
+editable.parameters.port = 8080;
+FileUtils.save(editable, "./webda.config.jsonc");
+// Also available as JSONUtils.loadFile(filename, { edit: true })
+// and JSONUtils.parse(source, { edit: true }).
 
-// Waiter — poll until a condition is met with backoff
-import { Waiter } from "@webda/utils";
-await new Waiter(async () => {
+// JSONUtils.sortObject — copy with sorted keys
+const sorted = JSONUtils.sortObject({ b: 2, a: 1 });
+// { a: 1, b: 2 }
+
+// WaitFor — poll until a condition is met with backoff
+import { WaitFor, WaitLinearDelay } from "@webda/utils";
+await WaitFor(async () => {
   const status = await checkDeploymentStatus();
   return status === "COMPLETE";
-}, 200 /* pollMs */, 30000 /* timeoutMs */).wait();
+}, 150 /* retries */, "deployment", undefined, WaitLinearDelay(200));
 ```
+
+JSONC loading and parsing now return plain objects and arrays by default. Code that
+edits a JSONC file and saves it back must pass `{ edit: true }` to retain comments
+and formatting. YAML loading is unchanged.
 
 ### TypeScript utility types
 
@@ -84,15 +92,8 @@ type SessionAttributes = Attributes<Session>; // every non-method key
 The decorator factories `createClassDecorator`, `createPropertyDecorator` and
 `createMethodDecorator` come from `@webda/decorators`.
 
-### Duplicate package guard
-
-Each `@webda/*` package calls `registerWebdaPackage(name, import.meta.url)` from its entry. The registry lives
-on `globalThis`, so every copy of every package shares it: loading the same package from a second path throws
-`<name> loaded twice: ...`, even when both copies have the same version. `getWebdaPackages()` lists the
-registered packages. See [Common Issues](../../CommonIssues/CommonIssues.md) to fix a duplicate install.
-
 ## Reference
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/utils/`.
 - Source: [`packages/utils`](https://github.com/loopingz/webda.io/tree/main/packages/utils)
-- Related: [`@webda/core`](_media/core) which re-exports many of these utilities; [`@webda/workout`](_media/workout) for logging utilities used alongside these helpers.
+- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) which re-exports many of these utilities; [`@webda/workout`](https://github.com/loopingz/webda.io/tree/main/packages/workout) for logging utilities used alongside these helpers.

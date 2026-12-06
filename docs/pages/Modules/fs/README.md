@@ -3,8 +3,6 @@ sidebar_label: "@webda/fs"
 ---
 # fs
 
-# @webda/fs
-
 > Filesystem-backed Store, Binary, and Queue implementations for Webda — ideal for local development, testing, or single-instance deployments where you want persistence without an external database.
 
 ## When to use it
@@ -25,17 +23,18 @@ pnpm add @webda/fs
 {
   "services": {
     "postStore": {
-      "type": "FileStore",
-      "model": "MyApp/Post",
+      "type": "Webda/FileStore",
+      "models": ["MyApp/Post"],
       "folder": "./data/posts"
     },
     "uploads": {
-      "type": "FileBinary",
+      "type": "Webda/FileBinary",
       "folder": "./data/uploads",
-      "maxSize": 10485760
+      "maxSize": 10485760,
+      "models": { "MyApp/Post": ["cover"] }
     },
     "fileQueue": {
-      "type": "FileQueue",
+      "type": "Webda/FileQueue",
       "folder": "./data/queue"
     }
   }
@@ -46,8 +45,13 @@ pnpm add @webda/fs
 
 | Parameter | Type | Default | Required | Description |
 |---|---|---|---|---|
-| `folder` | string | — | Yes | Directory where each model instance is stored as a JSON file |
+| `folder` | string | — | Yes | Directory where each model instance is stored as one `<key>.json` file (see below) |
 | `beautify` | string \| number | — | No | Indentation passed to `JSON.stringify` (e.g. `2` for pretty-print) |
+
+A file holds the `@webda/serialize` envelope of the instance, not a plain object:
+`{"$serializer": {...}, "value": {...}, "__type": "MyApp/Post"}`. The fields are under `value`, and `$serializer` keeps the
+types (dates, sets, binaries...) needed to load it back. Read and write the files through the model API
+(`Post.ref(uuid).get()`), not by hand.
 
 ### FileBinary parameters
 
@@ -60,17 +64,12 @@ pnpm add @webda/fs
 ## Usage
 
 ```typescript
-import { CoreModel, Model, Expose, BinaryFile, BinaryMap } from "@webda/core";
-import { Bean, Inject } from "@webda/core";
-import { Store } from "@webda/core";
+import { Bean, Binary, CoreModel, Service } from "@webda/core";
 
-@Model()
 export class Post extends CoreModel {
-  @Expose()
   title: string;
 
-  @BinaryMap({ cardinality: "ONE" })
-  cover: BinaryFile;
+  cover: Binary;
 }
 
 // In webda.config.json: configure FileStore (model storage) and FileBinary (uploads)
@@ -79,13 +78,8 @@ export class Post extends CoreModel {
 // Programmatic usage
 @Bean
 export class PostService extends Service {
-  @Inject("postStore")
-  store: Store<Post>;
-
   async createPost(title: string): Promise<Post> {
-    const post = new Post();
-    post.title = title;
-    return post.save();
+    return Post.create({ title });
   }
 
   async listPosts(): Promise<Post[]> {
@@ -98,4 +92,4 @@ export class PostService extends Service {
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/fs/`.
 - Source: [`packages/fs`](https://github.com/loopingz/webda.io/tree/main/packages/fs)
-- Related: [`@webda/aws`](_media/aws) for `DynamoStore` and `S3Binary` as cloud-native replacements; [`@webda/mongodb`](_media/mongodb) for a MongoDB-backed store; [`@webda/core`](_media/core) for the `Store`, `Binary`, and `Queue` base classes.
+- Related: [`@webda/aws`](https://github.com/loopingz/webda.io/tree/main/packages/aws) for `DynamoStore` and `S3Binary` as cloud-native replacements; [`@webda/mongo`](https://github.com/loopingz/webda.io/tree/main/packages/mongodb) for a MongoDB-backed store; [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `Store`, `Binary`, and `Queue` base classes.

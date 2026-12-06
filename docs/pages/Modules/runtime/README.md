@@ -3,9 +3,7 @@ sidebar_label: "@webda/runtime"
 ---
 # runtime
 
-# @webda/runtime
-
-> Webda runtime service bundle — router, cluster coordination, proxy, invitation system, version endpoint, and core utility models bundled for use in any Webda deployment.
+> Webda runtime service bundle — cluster coordination, proxy, invitation system, version endpoint, and core utility models bundled for use in any Webda deployment.
 
 ## When to use it
 
@@ -24,16 +22,16 @@ pnpm add @webda/runtime
 
 ### Services
 
-- `ClusterService` — Coordinates multiple Webda instances via a pub/sub channel; broadcasts invalidation events ([source](_media/cluster.ts))
-- `EchoService` — Development helper that echoes request bodies back to the caller ([source](_media/echo.ts))
-- `InvitationService` — Token-based invitation/join-code system for model membership ([source](_media/invitationservice.ts))
-- `ProxyService` — HTTP reverse proxy that forwards requests matching a URL prefix to an upstream host ([source](_media/proxy.ts))
-- `VersionService` — Exposes a `/version` endpoint returning the application name and version ([source](_media/version.ts))
+- `ClusterService` — Coordinates multiple Webda instances via a pub/sub channel; broadcasts invalidation events ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/cluster.service.ts))
+- `EchoService` — Serves a static result on a fixed route ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/echo.service.ts))
+- `InvitationService` — Token-based invitation/join-code system for model membership ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/invitationservice.service.ts))
+- `ProxyService` — HTTP reverse proxy that forwards requests matching a URL prefix to an upstream host ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/proxy.service.ts))
+- `VersionService` — Exposes a `/version` endpoint returning the application version as `text/plain` ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/version.service.ts))
 
-### Utility models
+### Utility models and services
 
-- `BinaryModel` — Base model with binary attachment support
-- `PasswordModel` — Secure password hashing helper
+- `BinaryModel` — Base model with binary attachment support ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/models/binarymodel.model.ts))
+- `PasswordEncryptionService` — Registers the `password` encrypter for configuration secrets ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/utils/password.service.ts))
 
 ## Quick config example
 
@@ -47,9 +45,28 @@ pnpm add @webda/runtime
     "proxy": {
       "type": "ProxyService",
       "url": "/legacy",
-      "upstream": "http://old-service:8080"
+      "backend": "http://old-service:8080"
     }
   }
+}
+```
+
+### ProxyService headers
+
+The proxy forwards the client request headers with their keys lowercased, so the headers it sets itself
+(`x-forwarded-*`, `host`, and the extra headers a subclass passes to `rawProxy`) replace any client header of the
+same name. It never forwards hop-by-hop headers (`connection`, `keep-alive`, `proxy-authorization`, `te`,
+`trailer`, `upgrade`, ... and the headers listed in `Connection`).
+
+The client `Authorization` and `Cookie` headers are not forwarded either: they carry the caller's credentials for
+this application. Set `forwardCredentials: true` only when the backend must receive them and is trusted with them:
+
+```json
+{
+  "type": "ProxyService",
+  "url": "/legacy",
+  "backend": "http://old-service:8080",
+  "forwardCredentials": true
 }
 ```
 
@@ -57,4 +74,4 @@ pnpm add @webda/runtime
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/runtime/`.
 - Source: [`packages/runtime`](https://github.com/loopingz/webda.io/tree/main/packages/runtime)
-- Related: [`@webda/core`](_media/core) for the base `Service` and `Store` classes; [`@webda/amqp`](_media/amqp) or [`@webda/gcp`](_media/gcp) as the pub/sub backend for `ClusterService`.
+- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the base `Service` and `Store` classes; [`@webda/amqp`](https://github.com/loopingz/webda.io/tree/main/packages/amqp) or [`@webda/gcp`](https://github.com/loopingz/webda.io/tree/main/packages/gcp) as the pub/sub backend for `ClusterService`.

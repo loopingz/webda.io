@@ -305,6 +305,31 @@ class CollectServiceCommandsPhasesTest {
     assert.strictEqual(cmds.migrate.services.length, 2);
     // phases array is in lockstep with services array
     assert.deepStrictEqual(cmds.migrate.phases, ["resolved", "initialized"]);
+    assert.strictEqual(cmds.migrate.debug, undefined);
+  }
+
+  @test
+  debugCommandRunsTheCoreInDebugMode() {
+    const app = {
+      getModules: () => ({
+        moddas: {
+          "Webda/DebugService": {
+            Import: "lib/debug",
+            commands: { debug: { description: "Debug", method: "debug", args: {}, debug: true } }
+          },
+          "Webda/HttpServer": {
+            Import: "lib/http",
+            commands: { debug: { description: "Debug", method: "debug", args: {} } }
+          }
+        },
+        beans: {},
+        deployers: {},
+        models: {},
+        schemas: {}
+      })
+    } as any;
+    // One provider declaring it is enough
+    assert.strictEqual(collectServiceCommands(app).debug.debug, true);
   }
 
   @test
@@ -424,6 +449,45 @@ class ExecuteServiceCommandTest {
     const result = await executeServiceCommand("migrate", cmdInfo, {}, services, ["PostgresMigrator"]);
     assert.strictEqual(result, 0);
     assert.deepStrictEqual(calls, ["pg"]);
+  }
+
+  @test
+  async absentProviderOfASharedCommandIsNotAWarning() {
+    const memory = new MemoryLogger(useWorkerOutput(), "WARN");
+    const calls: string[] = [];
+    // Two services declare the command, only one is configured
+    const services = {
+      "MyApp/ContainerDeployer": {
+        template: async () => {
+          calls.push("container");
+        }
+      }
+    } as any;
+    const cmdInfo = {
+      description: "Template",
+      services: [
+        { name: "MyApp/FunctionsDeployer", method: "template", type: "MyApp/FunctionsDeployer" },
+        { name: "MyApp/ContainerDeployer", method: "template", type: "MyApp/ContainerDeployer" }
+      ],
+      args: {}
+    };
+    try {
+      assert.strictEqual(await executeServiceCommand("template", cmdInfo, {}, services), 0);
+      assert.deepStrictEqual(calls, ["container"]);
+      assert.deepStrictEqual(
+        memory.getLogs().filter(log => log.log?.level === "WARN"),
+        []
+      );
+      // None configured: the command still fails
+      assert.strictEqual(await executeServiceCommand("template", cmdInfo, {}, {}), 1);
+      assert.ok(
+        memory
+          .getLogs()
+          .some(log => log.log?.args.join(" ").includes("No service instance found to run command 'template'"))
+      );
+    } finally {
+      memory.close();
+    }
   }
 
   @test

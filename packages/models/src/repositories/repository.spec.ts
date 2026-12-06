@@ -7,6 +7,7 @@ import { Model, UuidModel } from "../model.model.js";
 import { Repository, WEBDA_TEST } from "./repository";
 import { registerRepository, Repositories } from "./hooks";
 import { checkCreateWithoutPrimaryKey } from "./conformance";
+import { ModelNotFoundError } from "../errors.js";
 
 export class QueryDocument extends Model {
   [WEBDA_PRIMARY_KEY] = ["id"] as const;
@@ -71,6 +72,19 @@ export class RepositoryTest {
     // We clear the repositories except QueryDocument
     await SubClassModel.getRepository()[WEBDA_TEST]?.clear();
     await TestModel.getRepository()[WEBDA_TEST]?.clear();
+  }
+
+  @test
+  async getMissingKeyThrowsModelNotFound() {
+    const repo = SubClassModel.getRepository();
+    const err: any = await repo.get("missing-key" as any).catch(e => e);
+    assert.ok(err instanceof ModelNotFoundError, "a typed error");
+    assert.strictEqual(err.key, "missing-key");
+    assert.strictEqual(err.message, "Not found: missing-key");
+    assert.strictEqual(err.getCode(), "NOT_FOUND");
+    // A request reading it answers 404, not 500
+    assert.strictEqual(err.getResponseCode(), 404);
+    await assert.rejects(() => SubClassModel.ref("missing-key" as any).get(), ModelNotFoundError);
   }
 
   @test
@@ -604,6 +618,19 @@ export class CovRepositoryTest {
     const res5 = await repo.query("ORDER BY role ASC LIMIT 10");
     assert.strictEqual(res5.results.length, 10);
     assert.ok(res5.continuationToken);
+
+    // ORDER BY without LIMIT returns all sorted results (#1163)
+    const resAll = await repo.query("ORDER BY order ASC");
+    assert.strictEqual(resAll.results.length, 1000);
+    assert.strictEqual(resAll.results[0].order, 0);
+    assert.strictEqual(resAll.results[999].order, 999);
+    assert.strictEqual(resAll.continuationToken, undefined);
+
+    // ORDER BY with OFFSET and no LIMIT
+    const resOffset = await repo.query("ORDER BY order ASC OFFSET '995'");
+    assert.strictEqual(resOffset.results.length, 5);
+    assert.strictEqual(resOffset.results[0].order, 995);
+    assert.strictEqual(resOffset.continuationToken, undefined);
   }
 
   @test
@@ -651,5 +678,32 @@ export class CovRepositoryTest {
     const plainRepo = new MemoryRepository(QueryDocument, ["id"], "#", plainStorage);
     (plainRepo as any).buildClassFilterIdentifiers = () => ["QueryDocument"];
     await assert.rejects(() => plainRepo.query(""), /Not found: 1/);
+  }
+
+  @test
+  async updatePreservesNonPkFieldsOnStandardModel() {
+    class PlainItem extends UuidModel {
+      static Metadata = { Identifier: "Test/PlainItem", PrimaryKey: ["uuid"] };
+      name!: string;
+      count!: number;
+    }
+    const { registerSerializer } = await import("@webda/serialize");
+    registerSerializer(PlainItem);
+    const repo = new MemoryRepository<typeof PlainItem>(PlainItem, ["uuid"]);
+    const created = await repo.create({ uuid: "u-1", name: "init", count: 1 } as any);
+    assert.strictEqual(created.name, "init");
+
+    // Plain object update without custom constructor must keep non-PK fields
+    await repo.update({ uuid: "u-1", name: "next", count: 5 } as any);
+    const afterPlain = await repo.get("u-1");
+    assert.strictEqual(afterPlain.name, "next");
+    assert.strictEqual(afterPlain.count, 5);
+
+    // Instance update must also keep non-PK fields
+    const inst = new PlainItem().load({ uuid: "u-1", name: "inst", count: 9 });
+    await repo.update(inst);
+    const afterInst = await repo.get("u-1");
+    assert.strictEqual(afterInst.name, "inst");
+    assert.strictEqual(afterInst.count, 9);
   }
 }

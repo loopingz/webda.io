@@ -263,6 +263,9 @@ export function errorToToolResult(err: unknown): CallToolResult {
   if (err instanceof CancelledError) {
     return { isError: true, content: [{ type: "text", text: "Cancelled" }] };
   }
+  if (WebdaError.isNotFound(err)) {
+    return { isError: true, content: [{ type: "text", text: `NOT_FOUND: ${err.message}` }] };
+  }
   if (err instanceof WebdaError.CodeError) {
     const code = err.getResponseCode();
     if (code >= 400 && code < 500) {

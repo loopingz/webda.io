@@ -9,14 +9,14 @@ sidebar_label: Relationships
 
 ## Relationship types at a glance
 
-| Type | Cardinality | Deleting the target | Blog-system example |
-|------|-------------|---------------------|---------------------|
-| `BelongTo<T>` | Many-to-one, the parent | Deletes the model (`CASCADE`) | — |
-| `Contains<T>` | One-to-many | Deleting the owner deletes the listed models (`CASCADE`) | `Post.comments → [Comment]` |
-| `OneToMany<T, Owner, Field>` | One-to-many | Query only, no storage | `User.posts → [Post]` (via `Post.author`) |
-| `ManyToMany<T>` | Many-to-many | Nothing, unless `@OnDelete` | `Post.tags ↔ [Tag]` (via `PostTag`) |
-| `ManyToOne<T>` / `RelateTo<T>` | Many-to-one reference | Nothing, unless `@OnDelete` | `Comment.post → Post` (`@OnDelete CASCADE`) |
-| `ModelLinksAny<K, T>` | Polymorphic references | Nothing | `Report.links → [Task, PullRequest, ...]` |
+| Type                           | Cardinality             | Deleting the target                                      | Blog-system example                         |
+| ------------------------------ | ----------------------- | -------------------------------------------------------- | ------------------------------------------- |
+| `BelongTo<T>`                  | Many-to-one, the parent | Deletes the model (`CASCADE`)                            | —                                           |
+| `Contains<T>`                  | One-to-many             | Deleting the owner deletes the listed models (`CASCADE`) | `Post.comments → [Comment]`                 |
+| `OneToMany<T, Owner, Field>`   | One-to-many             | Query only, no storage                                   | `User.posts → [Post]` (via `Post.author`)   |
+| `ManyToMany<T>`                | Many-to-many            | Nothing, unless `@OnDelete`                              | `Post.tags ↔ [Tag]` (via `PostTag`)         |
+| `ManyToOne<T>` / `RelateTo<T>` | Many-to-one reference   | Nothing, unless `@OnDelete`                              | `Comment.post → Post` (`@OnDelete CASCADE`) |
+| `ModelLinksAny<K, T>`          | Polymorphic references  | Nothing                                                  | `Report.links → [Task, PullRequest, ...]`   |
 
 See [Delete policies](#delete-policies) for what happens to the dependents of a deleted model.
 
@@ -32,12 +32,13 @@ import type { Post } from "./Post";
 export class Comment extends UuidModel {
   content!: string;
 
-  post!: BelongTo<Post>;    // Comment belongs to a Post
-  author!: BelongTo<User>;  // Comment belongs to a User
+  post!: BelongTo<Post>; // Comment belongs to a Post
+  author!: BelongTo<User>; // Comment belongs to a User
 }
 ```
 
 REST implications:
+
 - `Comment.postId` (the raw FK) is stored in the document
 - `GET /comments/:uuid` includes the `postId` field
 - Resolving the Post requires a separate `GET /posts/:slug`
@@ -57,11 +58,12 @@ export class Post extends Model {
   title!: string;
   content!: string;
 
-  comments!: Contains<Comment>;   // Post contains/owns Comments
+  comments!: Contains<Comment>; // Post contains/owns Comments
 }
 ```
 
 REST implications:
+
 - `PUT /posts/:slug/comments` — query the comments of this post (WQL in the body)
 - `POST /posts/:slug/comments` — create a comment on this post
 - Deleting the Post deletes the Comments it lists (`CASCADE`, see [Delete policies](#delete-policies))
@@ -91,6 +93,7 @@ export class User extends UuidModel {
 ```
 
 REST implications:
+
 - `GET /users/:uuid/posts` — list all posts by this user (queryable with WQL)
 
 ## ManyToMany — Many-to-many via join table
@@ -128,6 +131,7 @@ export class PostTag extends Model {
 ```
 
 REST implications:
+
 - `GET /posts/:slug/tags` — list all tags for a post
 - `POST /posts/:slug/tags/:tagSlug` — add a tag to a post
 - `DELETE /posts/:slug/tags/:tagSlug` — remove a tag from a post
@@ -162,37 +166,37 @@ export class UserFollow extends Model {
 
 A relation carries a **delete policy**: what happens to a model when the model its relation targets is deleted.
 
-| Policy | Effect when the target is deleted |
-|--------|-----------------------------------|
-| `CASCADE` | Delete every dependent, through its repository: its own events fire and it cascades in turn |
-| `RESTRICT` | Refuse the delete with `409 Conflict` while a dependent exists |
-| `SET_NULL` | Remove the attribute of each dependent (a single link) or the item (a link array or map) |
-| `NONE` | Do nothing |
+| Policy     | Effect when the target is deleted                                                           |
+| ---------- | ------------------------------------------------------------------------------------------- |
+| `CASCADE`  | Delete every dependent, through its repository: its own events fire and it cascades in turn |
+| `RESTRICT` | Refuse the delete with `409 Conflict` while a dependent exists                              |
+| `SET_NULL` | Remove the attribute of each dependent (a single link) or the item (a link array or map)    |
+| `NONE`     | Do nothing                                                                                  |
 
 The default comes from the relation kind:
 
-| Relation | Default policy |
-|----------|----------------|
-| `ModelParent<T>` / `BelongTo<T>` | `CASCADE` (`SET_NULL` is refused: a parent is mandatory) |
-| `ModelLink<T>` / `RelateTo<T>` / `ManyToOne<T>` / `OneToOne<T>` | `NONE` |
-| `ModelLinksSimpleArray<T>` / `ModelLinksArray<T>` / `ManyToMany<T>` | `NONE` |
-| `Contains<T>` (declared on the owner) | `CASCADE`: deleting the owner deletes the listed models |
-| `JunctionLink.linkA` (a `ModelParent`) | `CASCADE` |
-| `ModelsMapped` tagged `@CascadeDelete` | `CASCADE`: deleting the owner deletes the mapped models |
+| Relation                                                            | Default policy                                           |
+| ------------------------------------------------------------------- | -------------------------------------------------------- |
+| `ModelParent<T>` / `BelongTo<T>`                                    | `CASCADE` (`SET_NULL` is refused: a parent is mandatory) |
+| `ModelLink<T>` / `RelateTo<T>` / `ManyToOne<T>` / `OneToOne<T>`     | `NONE`                                                   |
+| `ModelLinksSimpleArray<T>` / `ModelLinksArray<T>` / `ManyToMany<T>` | `NONE`                                                   |
+| `Contains<T>` (declared on the owner)                               | `CASCADE`: deleting the owner deletes the listed models  |
+| `JunctionLink.linkA` (a `ModelParent`)                              | `CASCADE`                                                |
+| `ModelsMapped` tagged `@CascadeDelete`                              | `CASCADE`: deleting the owner deletes the mapped models  |
 
 Override it with a JSDoc tag on the attribute; `@CascadeDelete` is a synonym of `@OnDelete CASCADE`:
 
 ```typescript
 export class Comment extends UuidModel {
-  post!: BelongTo<Post>;          // CASCADE (default)
+  post!: BelongTo<Post>; // CASCADE (default)
   /** @OnDelete RESTRICT */
-  author!: BelongTo<User>;        // a User with comments cannot be deleted
+  author!: BelongTo<User>; // a User with comments cannot be deleted
   /** @OnDelete SET_NULL */
-  reviewer?: RelateTo<User>;      // the attribute is removed when the User is deleted
+  reviewer?: RelateTo<User>; // the attribute is removed when the User is deleted
 }
 
 export class Post extends Model {
-  comments!: Contains<Comment>;   // deleting the Post deletes the listed comments
+  comments!: Contains<Comment>; // deleting the Post deletes the listed comments
 }
 ```
 
@@ -255,44 +259,9 @@ const { results: comments } = await post.comments.query(`ORDER BY createdAt DESC
 
 ## Relationship graph diagram (blog-system)
 
-```mermaid
-erDiagram
-    Post {
-        string slug PK
-        string title
-        string status
-    }
-    User {
-        string uuid PK
-        string username
-        string email
-    }
-    Comment {
-        string uuid PK
-        string content
-    }
-    Tag {
-        string slug PK
-        string name
-    }
-    PostTag {
-        string post FK
-        string tag FK
-    }
-    UserFollow {
-        string follower FK
-        string following FK
-    }
+import BlogModelSchema from "@site/src/components/BlogModelSchema";
 
-    Post }o--|| User : "author (BelongTo)"
-    Post ||--o{ Comment : "comments (Contains)"
-    Comment }o--|| User : "author (BelongTo)"
-    Post }o--o{ Tag : "tags (ManyToMany via PostTag)"
-    PostTag }o--|| Post : "post"
-    PostTag }o--|| Tag : "tag"
-    User ||--o{ UserFollow : "followers"
-    User ||--o{ UserFollow : "following"
-```
+<BlogModelSchema />
 
 ## Verify
 
@@ -367,8 +336,12 @@ GraphQL exposes each reference's `model`, `key`, and custom fields, plus a `targ
       rel
       target {
         __typename
-        ... on Task { uuid }
-        ... on PullRequest { uuid }
+        ... on Task {
+          uuid
+        }
+        ... on PullRequest {
+          uuid
+        }
       }
     }
   }

@@ -2384,5 +2384,20 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
       ctx
     );
     assert.strictEqual(events.length, 2);
+    // Non-not-found errors rethrow without emitting Store.WebNotFound
+    const taskRepo = PermTask.getRepository();
+    const origGet = taskRepo.get.bind(taskRepo);
+    taskRepo.get = async () =>
+      ({
+        isDeleted() {
+          throw new Error("boom");
+        }
+      }) as any;
+    try {
+      await assert.rejects(() => service.checkParent(PermSubTask, "task-a", ctx), /boom/);
+    } finally {
+      taskRepo.get = origGet;
+    }
+    assert.strictEqual(events.length, 2);
   }
 }

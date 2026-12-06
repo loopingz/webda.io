@@ -1209,6 +1209,7 @@ class StoreAggregationTest extends WebdaApplicationTest {
       pStore.persistenceTimeout = undefined;
       pStore.storage.set("k2b", '{"uuid":"k2b"}');
       await new Promise(resolve => setTimeout(resolve, 45));
+      await pStore.stop();
 
       // Encrypt and stop with active persistenceTimeout
       const pStoreEnc = new MemoryStore("pStoreEnc", {
@@ -1504,6 +1505,45 @@ class StoreSlowQueryTest extends WebdaApplicationTest {
     } finally {
       stubs.forEach(s => s.restore());
       Store.computeStores();
+    }
+  }
+
+  @test
+  async memoryStorePersistCreatesMissingDirectoryAtomically() {
+    const { mkdtempSync, readdirSync, existsSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { MemoryStore, MemoryStoreParameters } = await import("./memory.service.js");
+    const dir = mkdtempSync(join(tmpdir(), "webda-mem-persist-"));
+    try {
+      const target = join(dir, "nested", "sub", "data.ndjson");
+      const store = new MemoryStore(
+        "memPersist",
+        new MemoryStoreParameters().load({ persistence: { path: target, delay: 10000 } })
+      );
+      (store as any).storage.set("k1", JSON.stringify({ uuid: "k1" }));
+      await store.persist();
+      assert.strictEqual(existsSync(target), true);
+      const files = readdirSync(join(dir, "nested", "sub"));
+      assert.deepStrictEqual(files, ["data.ndjson"]);
+
+      // If rename fails (e.g. target is a directory), persist rejects and cleans up the tmp file
+      const dirTarget = join(dir, "nested", "as-dir");
+      const { mkdirSync } = await import("node:fs");
+      mkdirSync(dirTarget, { recursive: true });
+      const badStore = new MemoryStore(
+        "memPersistFail",
+        new MemoryStoreParameters().load({ persistence: { path: dirTarget, delay: 10000 } })
+      );
+      (badStore as any).storage.set("k1", JSON.stringify({ uuid: "k1" }));
+      await assert.rejects(() => badStore.persist());
+      const parentFiles = readdirSync(join(dir, "nested"));
+      assert.strictEqual(
+        parentFiles.some(f => f.endsWith(".tmp")),
+        false
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   }
 }

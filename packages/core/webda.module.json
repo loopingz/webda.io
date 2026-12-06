@@ -45,7 +45,7 @@
               "description": "Allow --config-only to overwrite the configuration file of the application"
             }
           },
-          "phase": "resolved"
+          "phase": "packaging"
         }
       }
     },
@@ -926,7 +926,7 @@
       "Schema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
-        "description": "Parameters for DomainService, controlling model exposure, URL naming, and query methods",
+        "description": "Configuration parameters for DomainService",
         "properties": {
           "models": {
             "default": [
@@ -954,6 +954,16 @@
             "see": [
               "https://blog.boot.dev/clean-code/casings-in-coding/#:~:text=%F0%9F%94%97%20Camel%20Case,Go",
               "https://blog.boot.dev/clean-code/casings-in-coding/#:~:text=%F0%9F%94%97%20Camel%20Case,Go"
+            ],
+            "type": "string"
+          },
+          "operationNaming": {
+            "default": "mixed",
+            "description": "Naming mode for model operation IDs",
+            "enum": [
+              "mixed",
+              "singular",
+              "plural"
             ],
             "type": "string"
           },
@@ -1540,6 +1550,10 @@
               },
               "key": {
                 "description": "Encryption key for AES encryption",
+                "type": "string"
+              },
+              "keyEnv": {
+                "description": "Environment variable holding the encryption key, read when the store starts\n\nIt replaces `key`, and the store does not start if the variable is unset. `webda package` sets it to\n`WEBDA_REGISTRY_KEY` on the default Registry, whose unpacked key is the id of the packaging machine.",
                 "type": "string"
               },
               "path": {

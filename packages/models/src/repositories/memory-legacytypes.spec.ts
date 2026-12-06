@@ -15,6 +15,8 @@ class Puppy extends Dog {}
 class Plant extends UuidModel {
   name: string;
 }
+// The Webda 3 base model: every Webda 3 model extended it, a Webda 4 model may not (Plant)
+class V3CoreModel extends UuidModel {}
 // A model the installed resolver does not know, and a class without Metadata
 class Stray extends Animal {}
 class Loose extends UuidModel {
@@ -29,6 +31,7 @@ for (const clazz of [Animal, Dog, Puppy, Plant, Stray, Loose]) {
 (Puppy as any).Metadata = { Identifier: "Zoo/Puppy", Subclasses: [], PrimaryKey: ["uuid"] };
 (Plant as any).Metadata = { Identifier: "Zoo/Plant", Subclasses: [], Aliases: ["Zoo/Flora"], PrimaryKey: ["uuid"] };
 (Stray as any).Metadata = { Identifier: "Zoo/Stray", Subclasses: [], PrimaryKey: ["uuid"] };
+(V3CoreModel as any).Metadata = { Identifier: "Webda/CoreModel", Subclasses: [], PrimaryKey: ["uuid"] };
 
 @suite
 class MemoryRepositoryLegacyTypesTest {
@@ -308,5 +311,44 @@ class MemoryRepositoryLegacyTypesTest {
     const loose: any = await this.repos.animal.get("l");
     assert.ok(loose instanceof Loose);
     assert.strictEqual(loose.__type, "Zoo/Dog");
+  }
+
+  @test
+  async webda3CoreModelRowsBelongToAnyTableRoot() {
+    // Webda 3 wrote the Registry entries as a bare `CoreModel`: a table whose root does not extend the Webda 4
+    // CoreModel (RegistryEntry extends Model) must still read them as its root
+    const shared = new Map<string, string>();
+    const plants = new MemoryRepository(Plant as any, ["uuid"], "_", shared).setTableRoot(Plant as any);
+    registerRepository(Plant, plants);
+    setTypeResolver(
+      new ModelTypeResolver({ "Zoo/Plant": Plant, "Zoo/Animal": Animal, "Webda/CoreModel": V3CoreModel } as any, {
+        namespace: "Zoo"
+      })
+    );
+    for (const [key, type] of [
+      ["keys", "CoreModel"],
+      ["tiny-url", "webda/coremodel"],
+      ["other", "Zoo/Animal"]
+    ]) {
+      shared.set(key, JSON.stringify({ uuid: key, __type: type, name: key }));
+    }
+    const keys: any = await plants.get("keys");
+    assert.strictEqual(keys.constructor, Plant);
+    assert.strictEqual(keys.__type, "Zoo/Plant");
+    assert.strictEqual(((await plants.get("tiny-url")) as any).name, "tiny-url");
+    assert.deepStrictEqual((await plants.query("")).results.map((item: any) => item.uuid).sort(), ["keys", "tiny-url"]);
+    // A row of another Webda 4 model is still refused
+    await assert.rejects(() => plants.get("other"), /does not belong/);
+    // The document stores filter on these types, and a write stamps the root
+    assert.ok(plants.tableRootAncestorTypes().includes("Webda/CoreModel"));
+    assert.ok(plants.tableRootAncestorTypes().includes("CoreModel"));
+    assert.strictEqual(plants.legacyTypeRewrites()["coremodel"], "Zoo/Plant");
+    await plants.patch("keys", { name: "patched" } as any);
+    assert.strictEqual(JSON.parse(shared.get("keys")!).__type, "Zoo/Plant");
+    // A root that extends the base model already owns its rows through the class hierarchy
+    assert.strictEqual(
+      new ModelTypeResolver({ "Webda/CoreModel": V3CoreModel } as any).isTableRootAncestor(V3CoreModel, V3CoreModel),
+      false
+    );
   }
 }

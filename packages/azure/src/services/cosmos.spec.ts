@@ -1,5 +1,5 @@
 import { suite, test } from "@webda/test";
-import { SecretString, useDynamicService, useModel, UpdateConditionFailError, StoreNotFoundError } from "@webda/core";
+import { ModelNotFoundError, SecretString, useDynamicService, useModel, UpdateConditionFailError } from "@webda/core";
 import { checkCreateWithoutPrimaryKey } from "@webda/core/lib/test/index.js";
 import * as QL from "@webda/ql";
 import { expect, vi } from "vitest";
@@ -126,7 +126,7 @@ class CosmosTest extends AzureTest {
     expect((await repo.get("crud")).at).toBeInstanceOf(Date);
     expect(await repo.exists("missing")).toBe(false);
     expect(await repo.exists("crud")).toBe(true);
-    await expect(repo.get("missing")).rejects.toBeInstanceOf(StoreNotFoundError);
+    await expect(repo.get("missing")).rejects.toBeInstanceOf(ModelNotFoundError);
     await expect(repo.create(item)).rejects.toThrow("already exists");
     await repo.patch("crud", { name: "patched" }, "count", 1);
     expect((await repo.get("crud")).name).toBe("patched");
@@ -216,7 +216,7 @@ class CosmosTest extends AzureTest {
     expect(results.some(item => item.uuid === "advanced")).toBe(true);
     const item = vi.spyOn(raw as any, "item");
     item.mockReturnValueOnce({ read: async () => ({ resource: undefined }) });
-    await expect(raw.get("missing-resource")).rejects.toBeInstanceOf(StoreNotFoundError);
+    await expect(raw.get("missing-resource")).rejects.toBeInstanceOf(ModelNotFoundError);
     item.mockReturnValueOnce({
       read: async () => {
         throw new Error("network failure");

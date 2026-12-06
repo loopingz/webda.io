@@ -94,7 +94,7 @@ describe("module metadata on a fixture", () => {
 
   it("extracts @Command and @BuildCommand definitions", () => {
     const commands = buildCommands(session.ctx, classOf(session, "commands.service.ts", "Tooling"));
-    expect(Object.keys(commands)).toEqual(["greet", "build", "nameless-phase"]);
+    expect(Object.keys(commands)).toEqual(["greet", "build", "nameless-phase", "pack", "dev", "not-dev"]);
     expect(commands.greet).toEqual({
       description: "Say hello",
       method: "greet",
@@ -111,6 +111,10 @@ describe("module metadata on a fixture", () => {
     // `phase` is pinned on @BuildCommand, and ignored when not a known value.
     expect(commands.build).toEqual({ description: "Build it", method: "build", args: {}, phase: "resolved" });
     expect(commands["nameless-phase"]).toEqual({ description: "", method: "other", args: {} });
+    expect(commands.pack).toEqual({ description: "Package it", method: "pack", args: {}, phase: "packaging" });
+    // `debug` is only written when true
+    expect(commands.dev).toEqual({ description: "Develop it", method: "dev", args: {}, debug: true });
+    expect(commands["not-dev"]).toEqual({ description: "Not in debug", method: "notDev", args: {} });
     // Key order of an argument follows the TypeScript 6 assignment order.
     expect(Object.keys(commands.greet.args.name)).toEqual(["type", "required", "alias", "description"]);
     expect(Object.keys(commands.greet)).toEqual(["description", "method", "args", "requires", "phase"]);
@@ -918,6 +922,44 @@ describe("module primary key separator", () => {
         expect(res.errors.some(e => e.includes("Cannot resolve polymorphic targets"))).toBe(true);
         expect(res.errors.some(e => e.includes("UnexportedModelParams"))).toBe(true);
         expect(res.errors.some(e => e.includes("UnexportedServiceParams"))).toBe(true);
+      } finally {
+        session.dispose();
+      }
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("resolves inherited node_modules ServiceParameters without .d suffix (#1164)", () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "webda-bean-params-"));
+    try {
+      mkdirSync(join(tmpDir, "src"), { recursive: true });
+      mkdirSync(join(tmpDir, "node_modules/@webda/core/lib"), { recursive: true });
+      writeFileSync(
+        join(tmpDir, "node_modules/@webda/core/package.json"),
+        JSON.stringify({ name: "@webda/core", main: "lib/index.js", types: "lib/index.d.ts" })
+      );
+      writeFileSync(
+        join(tmpDir, "node_modules/@webda/core/lib/index.d.ts"),
+        `export class ServiceParameters {}\nexport class Service<T extends ServiceParameters = ServiceParameters> { parameters!: T; }\n`
+      );
+      writeFileSync(
+        join(tmpDir, "tsconfig.json"),
+        JSON.stringify({
+          compilerOptions: { target: "es2022", module: "nodenext", moduleResolution: "nodenext", outDir: "lib" },
+          include: ["src/**/*"]
+        })
+      );
+      writeFileSync(
+        join(tmpDir, "src/mybean.service.ts"),
+        `import { Service } from "@webda/core";\nconst Bean = (_c: any) => {};\n@Bean\nexport class MyBeanService extends Service {}\n`
+      );
+      const session = openSession(join(tmpDir, "tsconfig.json"), tmpDir);
+      try {
+        const res = generateWebdaModule(session.ctx, { appPath: tmpDir, namespace: "Test" });
+        const config = res.module.beans["Test/MyBeanService"]?.Configuration;
+        expect(config).toBe("node_modules/@webda/core/lib/index:ServiceParameters");
+        expect(config).not.toContain(".d:");
       } finally {
         session.dispose();
       }

@@ -1,23 +1,16 @@
 ---
 sidebar_label: "@webda/sdk"
 ---
-
 # sdk
 
-# @webda/sdk
-
-> Generates a typed frontend SDK from the models and operations of a Webda application: TypeScript types, a typed
+> A typed frontend SDK generated from the models and operations of a Webda application: TypeScript types, a typed
 > operation caller, per-model clients with a normalized cache, relation navigation and model methods shared with the
 > frontend (`@Shared`).
 
-## When to use it
-
-- You write a web, React Native or Electron frontend against a Webda API and want the models, operations and routes
-  typed from the application itself, regenerated on every `webdac build`.
-- You want the model logic that belongs on both sides (formatting, validation, sorting) written once on the model and
-  executed in the browser too.
-- You want a normalized client cache keyed by Webda's own model ids and primary keys, with invalidation driven by the
-  operations.
+- Server: `SdkGenerator` service (`@webda/sdk`): `webdac build` hook, `webda sdk generate`, `webda sdk manifest`, and
+  the pure `generateSdk(manifest)`
+- Client: `@webda/sdk/client` (browsers, React Native, Electron, Node; no Node.js import): `WebdaClient`,
+  `HttpTransport`, `EntityCache`, `SdkModel`, `Link` / `Related`...
 
 ## Install
 
@@ -25,119 +18,103 @@ sidebar_label: "@webda/sdk"
 pnpm add @webda/sdk
 ```
 
-## Configuration
+## Configure
 
-```json
-{
-  "services": {
-    "SdkGenerator": {
-      "type": "Webda/SdkGenerator",
-      "outDir": "../frontend/src/webda"
-    }
-  }
+```jsonc
+"SdkGenerator": {
+  "type": "Webda/SdkGenerator",
+  "outDir": "../frontend/src/webda", // default ".webda/sdk"
+  "include": ["Task.*", "Tasks.Query", "Auth.*"], // operation id globs, default all
+  "exclude": ["*.Delete"],
+  "models": true, // emit models.ts (default true)
+  "package": { "name": "@myapp/sdk" }, // optional package.json for a workspace package
+  "sharedImports": ["@webda/utils"], // modules a @Shared method may import from (also read by the compiler)
+  "transports": ["rest"], // exposures to describe, default: every configured transport service
+  "types": { "style": "interface" } // json-schema-to-typescript options passthrough
 }
 ```
 
-| Parameter       | Type     | Default                          | Description                                                                      |
-| --------------- | -------- | -------------------------------- | -------------------------------------------------------------------------------- |
-| `outDir`        | string   | `.webda/sdk`                     | Folder the SDK is written to, relative to the application                        |
-| `include`       | string[] | every operation                  | Operation id globs to include (`Task.*`, `Tasks.Query`, `Auth.*`)                |
-| `exclude`       | string[] |                                  | Operation id globs to exclude (`*.Delete`)                                       |
-| `models`        | boolean  | `true`                           | Emit `models.ts` and the model clients                                           |
-| `package`       | object   |                                  | `{ name, version }`: write a `package.json` so the folder is a workspace package |
-| `sharedImports` | string[] | `["@webda/utils", "@webda/ql"]`  | Modules a `@Shared` method may import from (also read by the compiler)           |
-| `transports`    | string[] | every configured transport       | Exposures to describe in the manifest (`rest`, `graphql`, `grpc`)                |
-| `offline`       | boolean  | `true` when a `SyncService` runs | Describe the `SyncService` in the manifest                                       |
-| `types`         | object   |                                  | `json-schema-to-typescript` options passthrough                                  |
-
-## Commands
-
-- `webdac build` runs the generator through the build hook (`@BuildCommand`), like `GrpcService` generates its
-  `.proto`.
-- `webda sdk generate [--outDir dir]` generates on demand.
-- `webda sdk manifest` prints the `SdkManifest`: every operation with every way the server exposes it (REST route read
-  from the router, so nested models, custom primary keys, `queryMethod` and `nameTransformer` are honoured), the
-  models with their relations, ancestors and `@Shared` methods, the schemas, and what the application serves.
-
-Programmatically: `generateSdk(manifest, options)` returns `{ "index.ts": ..., "types.ts": ..., ... }`.
+`webdac build` generates the SDK through the build hook, exactly like `GrpcService` generates its `.proto`;
+`webda sdk generate [--outDir dir]` runs it on demand and `webda sdk manifest` prints the manifest the generator works
+from.
 
 ## Generated output
 
 ```
 <outDir>/
 ├── index.ts         createClient(options) → typed client with a property per model; re-exports
-├── types.ts         interfaces from every schema
+├── types.ts         interfaces from every schema (json-schema-to-typescript)
 ├── operations.ts    interface Operations { "Task.Get": { input: UuidRequest; output: Task } … } + OPERATIONS / MODELS
-│                    + SERVER (the transports the application serves, its SyncService)
 ├── models.ts        class Task extends SdkModel<TaskData> { declare owner: Link<User>; isOverdue() {…} } + TaskClient
-├── manifest.json    the SdkManifest
+├── manifest.json    the SdkManifest (debug, input for third-party generators)
 └── package.json     only when `package` is set
 ```
 
-Naming: `MyApp/Task` → `Task`, `MyApp/Task.queryResult` → `TaskQueryResult`, `MyApp/Task.archive.input` →
-`TaskArchiveInput`; a short name used by several namespaces keeps its namespace (`MyAppTask`). An action named like a
-`ModelClient` method (`action`, `get`, `query`...) is exposed as `<name>Action`.
+The generated folder compiles with `tsc --lib ES2022,DOM --types ''` and imports only `@webda/sdk/client` (plus the
+allowlisted `sharedImports`).
 
-## Usage
+## Use
 
 ```ts
-import { createClient } from "./webda";
+import { createClient } from "./webda"; // outDir
 
 const api = createClient({
-  baseUrl: "https://api.example.com",
+  baseUrl: "https://api.example.com", // origin of the server, the REST routes carry their own prefix
+  credentials: "include", // cookie session (default), or
   headers: async () => ({ Authorization: `Bearer ${await getToken()}` }),
   cache: { ttl: 30_000, staleWhileRevalidate: true }
 });
 
-const task = await api.Task.get(uuid); // cached when fresh
-task.isOverdue(); // @Shared, runs in the browser
-const owner = await task.owner.get(); // Link<User>
-const page = await api.Task.query("status = 'open' ORDER BY due LIMIT 20");
+const task = await api.Task.get(uuid); // served from the EntityCache when fresh
+task.isOverdue(); // @Shared method, runs in the browser
+const owner = await task.owner.get(); // ModelParent<User> → Link<User>, cached
+const page = await api.Task.query("status = 'open' ORDER BY due LIMIT 20"); // { results, continuationToken }
 const titles = await api.Task.query("SELECT title WHERE status = 'open'"); // partial objects: uuid and title
-await api.Task.patch(uuid, { status: "done" }); // merges the entity, invalidates the Task queries, emits change
-await api.Task.archive(uuid, { reason: "old" }); // typed custom action
-const me = await api.call("Auth.Me"); // typed by Operations; api.call("Unknown") is a type error
+for await (const t of api.Task.iterate("status = 'open'")) {
+} // follows the continuation tokens
+await api.Task.patch(uuid, { status: "done" }); // PATCH, merges the entity, invalidates the Task queries
+await api.Task.archive(uuid, { reason: "old" }); // @Action archive → typed method on the model client
+const me = await api.call("Auth.Me"); // any operation, typed by `Operations`
 for await (const event of api.stream("Audit.Tail", { since })) {
-} // NDJSON, SSE fallback
-api.Task.on("change", rerender);
+} // server streaming (NDJSON, SSE fallback)
+const off = api.Task.on("change", () => rerender()); // per-model change events
 ```
 
-### Models
+### Nested models
 
-| Relation                            | Generated attribute                                   | Backed by                                             |
-| ----------------------------------- | ----------------------------------------------------- | ----------------------------------------------------- |
-| `ModelParent`, `ModelLink`          | `Link<Target>` (`get()`, `toJSON()`)                  | `api.Target.get(uid)`, cached                         |
-| `ModelLinksSimpleArray`             | `Links<Target>`                                       | idem                                                  |
-| `ModelLinksArray` / `ModelLinksMap` | `LinksArray` / `LinksMap` keeping the embedded fields | idem                                                  |
-| `ModelRelated`                      | `Related<Target>` (`query()`, `iterate()`)            | `api.Target.query("<attribute> = '<uid>' AND (...)")` |
-| `Date` attributes                   | `Date`                                                | revived from `format: date-time`                      |
-
-`SdkModel` offers `getUUID()`, `getPrimaryKey()`, `toJSON()`, `save()` (PUT), `patch()`, `refresh()` and `delete()`.
-A nested model (`/companies/{pid.0}/users/{uuid}`) takes its parent ids from the data, from the cached object or from
-`{ parents: [...] }`.
+A model with a `ModelParent` is served under its parent (`/companies/{pid.0}/users/{uuid}`). The parent ids are taken
+from the object's data (`create`), from the cached object (`get`, `patch`, `delete` after a query or a get) or given
+explicitly: `api.User.get(uuid, { parents: [companyId] })`. A `Related` relation whose target is nested under the
+object passes the parent ids itself.
 
 ### Cache
 
-Entities are stored once per `model + uid`, query results as lists of uids. A mutation invalidates the queries of its
-model and ancestors; `api.cache.invalidate("MyApp/Task")` does it by hand. Per-call modes follow the `fetch`
-vocabulary: `default`, `no-store`, `force-cache`, `reload`. `ttl: 0` revalidates every time but deduplicates concurrent
-identical requests. `MemoryCacheStorage` is the default, `WebStorageCacheStorage(localStorage)` persists across
-reloads. `api.Task.keys.*` and `api.Task.queryFn.*` are the stable keys and functions for TanStack Query-style
-libraries.
+- Normalized: one entry per `model + uid` (serialized primary key), query results stored as lists of uids, so a `patch`
+  updates every list containing the object.
+- Invalidation by model: a mutation (`create`, `update`, `patch`, `delete`, action, behavior) invalidates the queries of
+  its model and of its ancestors; a service operation invalidates the models it `tags`;
+  `api.cache.invalidate("MyApp/Task")` is the manual escape hatch.
+- Policies: `{ ttl, staleWhileRevalidate, maxEntries }` on the client, `{ cache: "default" | "no-store" | "force-cache"
+| "reload" }` per call. `ttl: 0` (default) always revalidates but still deduplicates concurrent identical requests.
+- Storage: `MemoryCacheStorage` (default) or `WebStorageCacheStorage(localStorage)` to survive reloads.
+- `api.Task.keys.get(uuid)` → `["MyApp/Task", "get", uuid]`, `api.Task.keys.query(q)` and `api.Task.queryFn.*` are
+  the stable integration point for TanStack Query-style libraries; `client.on("change", { model })` is what
+  `invalidateQueries` hooks on.
 
-### Transports and errors
+### Transports
 
-The client takes an ordered list of transports and uses the first whose `supports(op)` is true. `HttpTransport` (REST)
-is the default; a `client`-streaming operation cannot be carried by HTTP and raises a clear `SdkError`. Every failure is
-an `SdkError { status, code?, message, body, transport }`, `status: 0` when the server is unreachable.
+`createClient({ transports: [...] })` takes an ordered list of `Transport`s; each call uses the first whose
+`supports(op)` is true. `HttpTransport` (REST, default) carries unary calls, server streams (`Accept:
+application/x-ndjson`, SSE fallback) and bidirectional operations over a WebSocket. Every failure is an
+`SdkError { status, code?, message, body, transport }`; `status` is `0` when the server cannot be reached.
 
-| Entry                       | Transport          | Runs in | Unary            | Server stream        | Client / bidi       |
-| --------------------------- | ------------------ | ------- | ---------------- | -------------------- | ------------------- |
-| `@webda/sdk/client`         | `HttpTransport`    | any     | REST route       | NDJSON, SSE fallback | bidi over WebSocket |
-| `@webda/sdk/client/graphql` | `GraphQLTransport` | any     | query / mutation | subscription         | not exposed         |
-| `@webda/sdk/client/grpc`    | `GrpcTransport`    | Node    | rpc              | native               | native              |
+| Entry                       | Transport          | Unary            | Server stream        | Client / bidi       |
+| --------------------------- | ------------------ | ---------------- | -------------------- | ------------------- |
+| `@webda/sdk/client`         | `HttpTransport`    | REST route       | NDJSON, SSE fallback | bidi over WebSocket |
+| `@webda/sdk/client/graphql` | `GraphQLTransport` | query / mutation | subscription         | not exposed         |
+| `@webda/sdk/client/grpc`    | `GrpcTransport`    | rpc              | native               | native              |
 
-### GraphQL
+#### GraphQL
 
 ```ts
 import { createClient, HttpTransport } from "./webda";
@@ -146,29 +123,25 @@ import { GraphQLTransport } from "@webda/sdk/client/graphql";
 const api = createClient({
   transports: [
     new GraphQLTransport({ url: "https://api.example.com/graphql" }),
-    new HttpTransport({ baseUrl: "https://api.example.com" })
+    new HttpTransport({ baseUrl: "https://api.example.com" }) // for the operations GraphQL does not expose
   ]
 });
-const user = await api.User.get(uuid, { select: ["name", "company.name"] });
+const user = await api.User.get(uuid, { select: ["name", "company.name"] }); // one round-trip
+user.company.name; // the projected fields are readable on the Link
 ```
 
-When a [`GraphQLService`](../graphql/README.md) is configured, the manifest records the GraphQL field of every
-operation it exposes (the service's own `graphqlPlacement()`, and `task` / `tasks` / `createTask` / `updateTask` /
-`deleteTask` for the CRUD), the field arguments and the selection set of the result, read from the generated schema.
+The manifest records, for each operation the `GraphQLService` exposes, its root field (the `graphqlPlacement()` of the
+service operations, `task` / `tasks` / `createTask` / `updateTask` / `deleteTask` for the CRUD), its arguments and the
+selection set of its result, read from the generated GraphQL schema. Relations are selected as their target's primary
+key and reshaped into the uids the REST API sends, so the results normalize into the cache the same way. `select`
+narrows the selection to a projection (dotted paths go through relations); a projected object refreshes an entity
+already cached but is never cached as a whole one. Server-streaming operations are subscriptions over `graphql-ws` (an
+optional peer dependency, imported on the first subscription). An operation with `graphql: false` has no GraphQL
+exposure: list `HttpTransport` after `GraphQLTransport` to fall back to REST. `PATCH` and `PUT` both map to
+`update<Type>`, which merges the attributes. GraphQL error codes map to HTTP-like statuses (`NOT_FOUND` → 404,
+`PERMISSION_DENIED` → 403, `BAD_USER_INPUT` → 400...).
 
-- Relations are selected as their target's primary key and reshaped into the uids the REST API sends: results
-  normalize into the cache exactly as over REST.
-- `{ select: ["name", "company.name"] }` fetches a projection in one round-trip; the projected fields of a relation are
-  readable on its `Link`. A projection refreshes an entity already cached, it is never cached as a whole one.
-- Server-streaming operations are subscriptions over `graphql-ws`, an optional peer dependency imported on the first
-  subscription.
-- `PATCH` and `PUT` both use `update<Type>`, which merges the attributes.
-- An operation with `graphql: false` (or filtered out by `exposeOperations`) has no GraphQL exposure: with
-  `[graphql, rest]` it goes through REST, with `[graphql]` alone it raises `SdkError("... not exposed ...")`.
-- Error codes map to HTTP-like statuses: `NOT_FOUND` 404, `PERMISSION_DENIED` 403, `BAD_USER_INPUT` 400, `CONFLICT`
-  409, `TOO_MANY_OPERATIONS` 429.
-
-### gRPC
+#### gRPC (Node only)
 
 ```ts
 import { createClient } from "./webda";
@@ -177,29 +150,53 @@ import { GrpcTransport } from "@webda/sdk/client/grpc";
 const api = createClient({
   transports: [new GrpcTransport({ address: "api.internal:18080", protoFile: ".webda/app.proto" })]
 });
-await api.call("Stats.Sum", [{ value: 1 }, { value: 2 }]); // client stream
-const chat = api.connect("Chat.Connect"); // bidirectional
+await api.call("Echo.Say", { text: "hi" }); // unary
+for await (const tick of api.stream("Clock.Ticks", { n: 3 })) console.log(tick); // server stream
+await api.call("Stats.Sum", [{ value: 1 }, { value: 2 }]); // client stream: an (async) iterable of messages
+const chat = api.connect("Chat.Connect"); // bidirectional: send(), close(), for await, closed
 ```
 
-[`GrpcService`](../grpc/README.md) speaks `application/grpc` over h2c only, so `@webda/sdk/client/grpc` is for Node,
-React Native, Electron and service-to-service use, never for browsers (it is left out of the browser boundary check).
+`GrpcService` serves `application/grpc` over h2c, which browsers cannot speak: this entry targets Node, React Native,
+Electron and service-to-service calls. The manifest names each rpc as `generateProto()` does (`<Prefix>Service` /
+`<Rest>`) for the operations the `GrpcService` serves; the `.proto` it generated is loaded with `@grpc/proto-loader`
+(`keepCase`, absent fields stay absent) and calls go through `@grpc/grpc-js`, both optional peer dependencies imported
+on the first call. Pass `package` when `GrpcService.packageName` is not `webda`. The call `headers` become metadata;
+gRPC statuses map to HTTP-like statuses (`NOT_FOUND` → 404, `UNAVAILABLE` → 0, i.e. offline...). `GrpcService` decodes
+requests with proto defaults: a required attribute left out arrives as `""` / `0`.
 
-- The manifest names the rpc of each operation the `GrpcService` serves as `generateProto()` does: `<Prefix>Service` /
-  the rest of the id. An id the service cannot route back (no dot, or a dotted rest like `Post.MainImage.Delete`) gets
-  no `grpc` exposure.
-- The `.proto` generated by `webdac build` is loaded with `@grpc/proto-loader` and calls go through `@grpc/grpc-js`,
-  both optional peer dependencies imported on the first call; pass `package` when `packageName` is not `webda`.
-- Unary and server-streaming operations use `call()` / `stream()`; a client-streaming operation takes an (async)
-  iterable of messages as the input of `call()`; a bidirectional one uses `connect()`.
-- The call `headers` (and the `headers()` option) become metadata. Statuses map to HTTP-like ones: `NOT_FOUND` 404,
-  `INVALID_ARGUMENT` 400, `PERMISSION_DENIED` 403, `UNAUTHENTICATED` 401, `UNAVAILABLE` 0 (offline).
-- `GrpcService` decodes requests with proto defaults: a required attribute left out arrives as `""` or `0`.
+### Web tracing
 
-## Offline
+Ask the server to trace what this client does (operation `Otel.EnableWebTracing`, needs `@webda/otel`). While enabled,
+every call on every transport carries `X-Webda-Trace`, `baggage: session.id=...` and a `traceparent`; headers given in
+the call options win. The state is in memory only and ends at `expiresAt` or on `disableWebTracing()`.
 
-When the application has a [`SyncService`](../offline/README.md), the manifest (and the generated `SERVER` constant)
-lists the models it syncs and its `Sync.*` operations. A client given `offline()` serves those models offline-first
-from a local replica of `@webda/offline/client`; every other model keeps going through the transports.
+```ts
+const { sessionId, expiresAt } = await client.enableWebTracing("rec-1");
+client.isWebTracing(); // false once expired
+client.disableWebTracing();
+```
+
+The server only answers cross-origin calls with CORS headers when the page origin is accepted: list it in the server
+`website` parameter (`"website": ["https://app.example.com"]`), or accept it with another CORS filter.
+
+`expiresAt` is the server clock: the client compares it with its own clock, so a skewed client clock ends the tracing
+early or late (the server rejects an expired token anyway).
+
+Without more, each call gets a random trace id. To make a user action and its requests one trace, give the client the
+active span of your browser OpenTelemetry setup (`@webda/sdk/client` does not depend on `@opentelemetry/api`):
+
+```ts
+import { trace } from "@opentelemetry/api";
+
+await client.enableWebTracing("rec-1", {
+  activeSpanContext: () => {
+    const ctx = trace.getActiveSpan()?.spanContext();
+    return ctx && { traceId: ctx.traceId, spanId: ctx.spanId };
+  }
+});
+```
+
+### Offline
 
 ```ts
 import { createClient } from "./webda";
@@ -215,48 +212,49 @@ const api = createClient({
   })
 });
 
-await api.Task.patch(uuid, { status: "done" }); // written locally, pushed by the sync loop
-api.Task.on("change", rerender); // local writes and pulled server changes
-await api.offline.conflicts(); // OfflineClient surface: sync(), start(), stop(), status, resolve(), discard()
+await api.Task.patch(uuid, { status: "done" }); // written locally, pushed by the OfflineClient
+api.Task.on("change", rerender); // fires on local writes and on pulled server changes
+await api.offline.conflicts(); // OfflineClient surface re-exposed
 ```
 
-```mermaid
-flowchart LR
-    MC[ModelClient Task] --> B{backend}
-    B -->|synced model + offline configured| OB[OfflineBackend<br/>OfflineClient.collection]
-    B -->|otherwise| RB[RemoteBackend<br/>Transport + EntityCache]
-    OB --> ST[(StorageAdapter<br/>IndexedDB / Memory)]
-    OB --> OC[OfflineClient sync loop]
-    OC --> SA[SyncTransportAdapter] --> T[SDK transports<br/>Sync.Pull / Push / Snapshot / Watch]
-```
+When the application has a `Webda/SyncService` (`manifest.offline`, the generated `SERVER.offline`), `offline()` serves
+the models it syncs from a local replica of `@webda/offline/client` (an optional peer dependency, imported when the
+client is created); every other model keeps going through the transports.
 
-- `ModelClient` delegates to a `ModelBackend`: `OfflineBackend` for the synced models, `RemoteBackend` (transports and
-  cache) for the others. Hydration is the same, so the UI does not know which backend answers.
-- Reads and writes of a synced model are local: they succeed while the server is unreachable. `get` of an object the
-  replica does not hold (outside the scopes, not synced yet) asks the server. Queries evaluate their filter locally;
-  `ORDER BY`, `LIMIT` and `OFFSET` are applied on the result. `update` merges, like `patch`.
-- `SyncTransportAdapter` implements the offline client's `Transport` by calling the `Sync.*` operations through the SDK
-  transports: one headers/authentication configuration, and the sync protocol works over REST, GraphQL or gRPC.
-- The sync loop starts with the client (`start: false` to drive it with `api.offline.sync()`); a sync while the server
-  is down rejects with an offline `SdkError` (`status: 0`), the writes wait for the next one.
-- The cache follows the replica: local writes and pulled changes set the cached entity, so `change` fires on the model
-  client.
-- An object with an open conflict cannot be written (`SdkError` 409) until `api.offline.resolve()` or `discard()`.
-- Custom actions and behaviors of a synced model still need the server: they go through the transports.
-- `@webda/offline` is an optional peer dependency, imported when the client is created; `createClient()` types
-  `api.offline` as the extension given.
+- `ModelClient` delegates its CRUD and queries to a `ModelBackend`: `OfflineBackend` for the synced models,
+  `RemoteBackend` (transports and cache) for the others; the hydration is the same.
+- Reads and writes of a synced model are local and succeed while the server is down; an object the replica does not
+  hold is read from the server. Queries evaluate their filter locally, then apply `ORDER BY`, `LIMIT` and `OFFSET`.
+- `SyncTransportAdapter` implements the offline client's `Transport` with the `Sync.*` operations, through the SDK
+  transports: the same headers and authentication, and the protocol works over REST, GraphQL or gRPC.
+- The sync loop starts with the client (`start: false` to drive it with `api.offline.sync()`). `api.offline` exposes
+  `sync()`, `start()`, `stop()`, `status`, `conflicts()`, `resolve()`, `discard()` and the `change` / `status` /
+  `conflict` / `error` events; `createClient()` types it as the extension given.
+- An object with an open conflict cannot be written (`SdkError` 409) until it is resolved or discarded. Custom actions
+  and behaviors still need the server.
 
 ## `@Shared` methods
 
-A method marked `@Shared()` on a model is copied into the generated class, so it executes identically in Node and in the
-browser. The compiler enforces its purity at build time: the body may only use its parameters, `this.<attribute>`,
-`this.<other @Shared method>`, `Model.<static @Shared>`, the standard globals and identifiers imported from the
-`sharedImports` allowlist; `useContext`, `this.save()`, a service import or a local helper fail `webdac build` with
+```ts
+import { CoreModel, Shared } from "@webda/core";
+
+export class Task extends CoreModel {
+  @Shared()
+  isOverdue(now: Date = new Date()): boolean {
+    return this.status === "open" && this.due < now;
+  }
+
+  @Shared()
+  static sortByDue(tasks: Pick<Task, "due">[]): Pick<Task, "due">[] {
+    return [...tasks].sort((a, b) => a.due.getTime() - b.due.getTime());
+  }
+}
+```
+
+The compiler copies the method into `ModelMetadata.Shared` and enforces its purity at build time: the body may only
+reference its parameters, `this.<attribute>`, `this.<other @Shared method>`, `Task.<static @Shared>`, the standard
+globals (`Date`, `Math`, `JSON`, `Intl`, `Array`...) and identifiers imported from the `sharedImports` allowlist
+(`@webda/utils` and `@webda/ql` by default). Anything else fails the build:
 `Task.isOverdue is @Shared but references 'useContext' from "@webda/core"`. A `@Shared` method of an abstract model is
-inherited by the generated subclasses.
-
-## See also
-
-- [Operations](../../Concepts/Operations.md)
-- [Models](../../Concepts/Models/Models.md)
-- [grpc](../grpc/README.md) and [graphql](../graphql/README.md): the other exposures of the same operations
+inherited by the generated subclasses. `Date` attributes are revived from the schema (`format: date-time`) and
+relations wrapped as `Link` / `Related`, so a shared method sees the same shapes on both sides.

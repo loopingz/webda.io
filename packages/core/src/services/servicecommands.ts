@@ -1,3 +1,4 @@
+import type { CommandPhase } from "./command.js";
 import type { CommandArgDefinition, CommandDefinition, WebdaCliDescriptor } from "@webda/compiler";
 import type { Application } from "../application/application.js";
 import type { AbstractService } from "./iservice.js";
@@ -32,6 +33,7 @@ export interface ServiceCommandInfo {
    * same order as `services`. Values are one of:
    * - `"application"`: service declared phase "application", a static method called without Core.
    * - `"resolved"`: service declared phase "resolved" (e.g. via `@BuildCommand`).
+   * - `"packaging"`: service declared phase "packaging": resolve-only, without the configuration service bootstrap.
    * - `"initialized"`: service declared phase "initialized".
    * - `undefined`: service did not declare a phase (treat as "initialized").
    *
@@ -39,7 +41,11 @@ export interface ServiceCommandInfo {
    * all-"application" → no Core; all-"resolved" → resolve-only; all-"initialized"/undefined → full init;
    * mixed → error.
    */
-  phases: Array<"application" | "resolved" | "initialized" | undefined>;
+  phases: Array<CommandPhase | undefined>;
+  /**
+   * Whether a service providing this command declared `debug: true`: the Core runs in debug mode
+   */
+  debug?: boolean;
 }
 
 /**
@@ -254,6 +260,7 @@ export function collectServiceCommands(
       type: typeName
     });
     commands[cmdName].phases.push(cmdDef.phase);
+    if (cmdDef.debug) commands[cmdName].debug = true;
     // Merge args from multiple services providing the same command
     for (const [argName, argDef] of Object.entries(cmdDef.args || {})) {
       commands[cmdName].args[argName] ??= argDef;
@@ -388,7 +395,9 @@ export async function executeServiceCommand(
     }
     filterMatched = true;
     if (matches.length === 0) {
-      useLog("WARN", `Service '${svc.name}' not found, skipping`);
+      // Several services can declare the same command (e.g. one per deployer): an absent one is not an issue,
+      // the command fails below only when none of them runs
+      useLog("DEBUG", `Service '${svc.name}' not found, skipping`);
       continue;
     }
     for (const service of matches) {

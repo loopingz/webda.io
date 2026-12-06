@@ -1,6 +1,6 @@
 {
   "name": "@webda/react-email",
-  "version": "4.0.0-beta.11",
+  "version": "4.0.0-rc.1",
   "description": "React Email components as Webda templates",
   "keywords": [
     "react-email",
@@ -57,7 +57,7 @@
     "react-dom": "^19.3.1",
     "skott": "^0.35.12",
     "tsx": "^4.23.15",
-    "typescript": "7.1.0-dev.20261121.1",
+    "typescript": "7.1.1-rc",
     "vite": "^7.3.7",
     "vitest": "^5.1.0"
   },

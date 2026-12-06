@@ -342,7 +342,15 @@ export class BinaryMap<T extends object = {}> extends BinaryFile<T> {
    * @returns the result
    */
   get(): Promise<Readable> {
-    return this[WEBDA_STORAGE].service.get(this);
+    return this.getService().get(this);
+  }
+
+  /**
+   * The service storing this binary
+   * @returns the BinaryService the map was created with
+   */
+  protected getService(): BinaryService {
+    return this[WEBDA_STORAGE].service;
   }
 
   /**
@@ -381,7 +389,7 @@ export class BinaryMap<T extends object = {}> extends BinaryFile<T> {
    * @returns the result
    */
   async downloadTo(filename: string): Promise<void> {
-    return this[WEBDA_STORAGE].service.downloadTo(this, filename);
+    return this.getService().downloadTo(this, filename);
   }
 }
 
@@ -409,8 +417,8 @@ export class Binary<T extends object = {}> extends BinaryMap<T> {
   // initializers in the subclass run AFTER `super()` returns and OVERWRITE
   // whatever BinaryMap (and BinaryFile before it) stored. We rely on the
   // inherited `[WEBDA_STORAGE]: { service: BinaryService } = {}` from
-  // BinaryMap and stash the Behavior-specific keys (`empty`, `__parent__`)
-  // through a typed cast at the assignment site.
+  // BinaryMap and stash the Behavior-specific `__parent__` key through a
+  // typed cast at the assignment site.
 
   /** Create a new Binary.
    *
@@ -440,9 +448,9 @@ export class Binary<T extends object = {}> extends BinaryMap<T> {
         : (undefined as any),
       attribute !== undefined && model !== undefined ? model[attribute] || {} : ({} as any)
     );
-    const eager = attribute !== undefined && model !== undefined;
-    (this[WEBDA_STORAGE] as any).empty = eager ? model[attribute] === undefined : true;
-    if (eager) (this[WEBDA_STORAGE] as any)["__parent__"] = { instance: model, attribute };
+    if (attribute !== undefined && model !== undefined) {
+      (this[WEBDA_STORAGE] as any)["__parent__"] = { instance: model, attribute };
+    }
   }
 
   /**
@@ -480,32 +488,12 @@ export class Binary<T extends object = {}> extends BinaryMap<T> {
   }
 
   /**
-   * isEmpty
-   * @returns the result
+   * Whether no content is attached. Derived from the hash rather than a flag: the generated `__hydrateBehaviors`
+   * fills a loaded value with `Object.assign` (no `set()` call), so a flag would still say empty
+   * @returns true when the binary holds no content
    */
-  isEmpty() {
-    return (this[WEBDA_STORAGE] as any).empty;
-  }
-
-  /**
-   * Ensure empty is set correctly.
-   *
-   * `BinaryFile`'s constructor calls `this.set(info)` before subclass class-field
-   * initializers run, so `this[WEBDA_STORAGE]` is still `undefined` the first
-   * time we get here when constructing a fresh `new Binary()` (the no-args
-   * path used by the transformer's `__hydrateBehaviors`). Initialize the
-   * slot lazily on the first set call to keep that boot path crash-free —
-   * the class-field initializer on `BinaryMap` will then OVERWRITE this on
-   * its way back from super, but that's fine because it preserves the
-   * shape `{ service?, empty?, ... }` and we've passed through `set` only
-   * once at this point.
-   *
-   * @param info - the information object
-   */
-  set(info: BinaryFileInfo<T>): void {
-    super.set(info);
-    const slot = ((this as any)[WEBDA_STORAGE] ??= {}) as { empty?: boolean };
-    slot.empty = false;
+  isEmpty(): boolean {
+    return !this.hash;
   }
 
   /**
@@ -546,7 +534,6 @@ export class Binary<T extends object = {}> extends BinaryMap<T> {
     }
     await this.getService().delete(parent.instance, parent.attribute);
     this.set(<any>{});
-    (this[WEBDA_STORAGE] as any).empty = true;
   }
 
   /**
@@ -1917,6 +1904,12 @@ export abstract class BinaryService<
     }
     const file = await req.getRawInput(size ?? this.parameters.maxFileSize);
     const buffer = Buffer.from(file);
+    // The raw body is described by its Content-Type (a multipart one describes the envelope, not the file)
+    const contentType =
+      req instanceof WebContext ? req.getHttpContext()?.getUniqueHeader("content-type", "").split(";")[0].trim() : "";
+    if (contentType && !contentType.toLowerCase().startsWith("multipart/")) {
+      mimetype ??= contentType;
+    }
     mimetype ??= "application/octet-stream";
     name ??= "data.bin";
     return new MemoryBinaryFile(buffer, {

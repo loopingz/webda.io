@@ -9,7 +9,7 @@ import {
   ModelClass
 } from "./storable.js";
 import { DirtyState, WEBDA_DIRTY } from "@webda/utils";
-import type { Helpers, SelfDTO, SelfJSONed } from "./types.js";
+import type { Helpers, ModelPatch, SelfDTO } from "./types.js";
 import { randomUUID } from "crypto";
 import { type ModelRef, RelationRole } from "./relations.js";
 import type { Repository } from "./repositories/repository.js";
@@ -51,7 +51,10 @@ export type ModelEvents<T = any> = {
   Created: { object_id: string; object: T };
   PartialUpdated: any;
   Deleted: { object_id: string };
-  Patched: { object_id: string; object: T; previous: T };
+  /**
+   * `object` is the patched object, `patch` the data that was applied
+   */
+  Patched: { object_id: string; object: T; patch: Partial<T>; previous: T };
   Updated: { object_id: string; object: T; previous: T };
   Queried: { query: string; results: T[]; continuationToken?: string };
   Aggregated: { query: any; rows: any[]; native: boolean };
@@ -433,7 +436,7 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
    * @param data - the partial data to patch with
    * @returns the patched model instance
    */
-  async patch(data: Partial<SelfJSONed<this>>): Promise<this> {
+  async patch(data: ModelPatch<this>): Promise<this> {
     this.load(data as any);
     const repo = this.getRepository();
     await repo.patch(

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import * as WebdaQL from "@webda/ql";
+import { ModelNotFoundError } from "@webda/core";
 import { PostgresDialect } from "./dialect.js";
 import { PostgresRepository, SQLClient, SQLComparisonExpression } from "./sqlstore.js";
 import { Animal, Dog } from "@webda/sql/lib/test";
@@ -221,6 +222,8 @@ describe("PostgresRepository table readiness", () => {
     await expect(repo.deleteItemFromCollection("a", "tags", 0)).rejects.toThrow();
     await expect(repo.deleteItemFromCollection("a", "tags", 0, "k", "v")).rejects.toThrow();
     await expect(repo.get("a")).rejects.toThrow("Not found");
+    // Typed: a request reading a missing key answers 404
+    await expect(repo.get("a")).rejects.toBeInstanceOf(ModelNotFoundError);
     expect(await repo.exists("a")).toBe(false);
   });
 });

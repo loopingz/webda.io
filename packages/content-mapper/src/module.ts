@@ -109,7 +109,11 @@ export interface CommandDefinition {
   /**
    * Phase
    */
-  phase?: "application" | "resolved" | "initialized";
+  phase?: "application" | "packaging" | "resolved" | "initialized";
+  /**
+   * Run the Core in debug mode for this command
+   */
+  debug?: boolean;
 }
 
 /** A modda, bean or deployer entry. */
@@ -1199,6 +1203,7 @@ export function buildCommands(ctx: AnalysisContext, cls: ClassDeclaration): Reco
     let description = "";
     let requires: string[] | undefined;
     let phase: CommandDefinition["phase"] = isBuild ? "resolved" : undefined;
+    let debug: boolean | undefined;
     if (options && is.isObjectLiteralExpression(options)) {
       for (const property of (options as any).properties) {
         if (!is.isPropertyAssignment(property) || !is.isIdentifier((property as any).name)) continue;
@@ -1210,7 +1215,10 @@ export function buildCommands(ctx: AnalysisContext, cls: ClassDeclaration): Reco
           requires = (initializer as any).elements.filter((e: Node) => is.isStringLiteral(e)).map((e: any) => e.text);
         } else if (!isBuild && key === "phase" && is.isStringLiteral(initializer)) {
           const value = (initializer as any).text;
-          if (value === "application" || value === "resolved" || value === "initialized") phase = value;
+          if (value === "application" || value === "packaging" || value === "resolved" || value === "initialized")
+            phase = value;
+        } else if (key === "debug" && initializer.kind === SyntaxKind.TrueKeyword) {
+          debug = true;
         }
       }
     }
@@ -1218,7 +1226,14 @@ export function buildCommands(ctx: AnalysisContext, cls: ClassDeclaration): Reco
     const methodArgs: Record<string, CommandArgDefinition> = {};
     for (const param of member.parameters) methodArgs[text(ctx, param.name)] = commandArg(ctx, param);
 
-    commands[commandName] = { description, method: text(ctx, member.name), args: methodArgs, requires, phase };
+    commands[commandName] = {
+      description,
+      method: text(ctx, member.name),
+      args: methodArgs,
+      requires,
+      phase,
+      ...(debug ? { debug } : {})
+    };
   }
   return commands;
 }
@@ -1744,7 +1759,8 @@ function findClass(ctx: AnalysisContext, fileName: string, className: string): C
  */
 function jsTarget(fileName: string, options: DiscoveryOptions): string {
   // TypeScript file names always use "/", even on Windows
-  if (!fileName.startsWith(options.appPath.replace(/\\/g, "/"))) {
+  const normalized = fileName.replace(/\\/g, "/");
+  if (!normalized.startsWith(options.appPath.replace(/\\/g, "/")) || normalized.includes("/node_modules/")) {
     let folder = fileName;
     let libPath = "node_modules/";
     for (;;) {

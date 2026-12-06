@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { registerOperation, Session, useService, WebdaError } from "@webda/core";
+import { ModelNotFoundError, registerOperation, Session, useService, WebdaError } from "@webda/core";
 import { McpFixtureTest, registerFixture } from "../test/fixture.js";
 import { CancelledError, errorToToolResult, runOperation, toToolResult, truncateUtf8 } from "./invoke.js";
 import { operationToTool } from "./tools.js";
@@ -186,6 +186,10 @@ class InvokeTest extends McpFixtureTest {
     assert.deepStrictEqual(errorToToolResult(new WebdaError.BadRequest("nope")), {
       isError: true,
       content: [{ type: "text", text: "BAD_REQUEST: nope" }]
+    });
+    assert.deepStrictEqual(errorToToolResult(new ModelNotFoundError("k1")), {
+      isError: true,
+      content: [{ type: "text", text: "NOT_FOUND: Not found: k1" }]
     });
     assert.deepStrictEqual(errorToToolResult(new Error("secret db password")), {
       isError: true,

@@ -120,13 +120,17 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
     await service.checkUpdate();
     // @ts-ignore
     const mock = stub(service, "loadConfiguration").callsFake(() => {});
-    // @ts-ignore
-    service.nextCheck = Date.now() + 86400000;
-    // @ts-ignore
-    service.interval = 1;
-    // @ts-ignore
-    await service.checkUpdate();
-    assert.strictEqual(mock.callCount, 0);
+    try {
+      // @ts-ignore
+      service.nextCheck = Date.now() + 86400000;
+      // @ts-ignore
+      service.interval = 1;
+      // @ts-ignore
+      await service.checkUpdate();
+      assert.strictEqual(mock.callCount, 0);
+    } finally {
+      mock.restore();
+    }
   }
 
   @test
@@ -231,6 +235,56 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
       await assert.rejects(() => kubeSvc.getConfiguration(emptyKubeDir), /Kubernetes configuration source not valid/);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  @test
+  async validatesConfigurationAfterBootstrapAndUpdate() {
+    const app = this.webda["application"] as any;
+    const origGetSchema = app.getSchema.bind(app);
+    const sampleType = this.webda.getConfiguration().SampleService.type;
+    app.getSchema = (type: string) =>
+      type === sampleType
+        ? {
+            type: "object",
+            required: ["type", "requiredParam"],
+            additionalProperties: false,
+            properties: {
+              type: { type: "string" },
+              email: { type: "object" },
+              requiredParam: { type: "string" }
+            }
+          }
+        : origGetSchema(type);
+    const logStub = this.stub(this.webda, "log");
+    try {
+      // Simulate post-bootstrap validation on Core
+      this.webda["validateServicesConfiguration"]();
+      let warnMessages = logStub
+        .getCalls()
+        .filter(c => c.args[0] === "WARN")
+        .map(c => String(c.args[1]));
+      assert.ok(warnMessages.some(m => m.includes("Missing required parameter 'requiredParam' for service SampleService")));
+
+      logStub.resetHistory();
+      const provider = useService<TestConfigurationProvider>("ConfigurationProvider");
+      provider.configurations["test"] = {
+        services: {
+          SampleService: {
+            email: { text: "Updated" },
+            unknownParam: 123
+          }
+        }
+      };
+      await this.webda.getService<ConfigurationService>("ConfigurationService")["checkUpdate"](true);
+      warnMessages = logStub
+        .getCalls()
+        .filter(c => c.args[0] === "WARN")
+        .map(c => String(c.args[1]));
+      assert.ok(warnMessages.some(m => m.includes("Unknown parameter 'unknownParam' for service SampleService")));
+      assert.ok(warnMessages.some(m => m.includes("Missing required parameter 'requiredParam' for service SampleService")));
+    } finally {
+      app.getSchema = origGetSchema;
     }
   }
 }

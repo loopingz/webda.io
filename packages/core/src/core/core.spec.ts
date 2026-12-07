@@ -135,6 +135,43 @@ class CoreTest extends WebdaInternalTest {
   }
 
   @test
+  async updateConfigurationSchemaValidation() {
+    const app = this.webda["application"] as any;
+    const origGetSchema = app.getSchema.bind(app);
+    const schema = {
+      type: "object",
+      required: ["type", "requiredField"],
+      additionalProperties: false,
+      properties: {
+        type: { type: "string" },
+        password: { type: "object" },
+        requiredField: { type: "string" }
+      }
+    };
+    app.getSchema = (type: string) => (type === this.webda.getConfiguration().SampleService.type ? schema : origGetSchema(type));
+    const logStub = this.stub(this.webda, "log");
+    try {
+      this.webda.updateConfiguration({
+        services: {
+          SampleService: {
+            type: this.webda.getConfiguration().SampleService.type,
+            unknownField: "oops",
+            password: { regexp: ".{10,}" }
+          }
+        }
+      });
+      const warnMessages = logStub
+        .getCalls()
+        .filter(c => c.args[0] === "WARN")
+        .map(c => String(c.args[1]));
+      assert.ok(warnMessages.some(m => m.includes("Unknown parameter 'unknownField' for service SampleService")));
+      assert.ok(warnMessages.some(m => m.includes("Missing required parameter 'requiredField' for service SampleService")));
+    } finally {
+      app.getSchema = origGetSchema;
+    }
+  }
+
+  @test
   toJSON() {
     const json = this.webda.toJSON();
     assert.ok(json.configuration);

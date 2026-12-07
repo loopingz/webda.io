@@ -21,6 +21,7 @@ import { AbstractRepository } from "./abstract.js";
 import { Repository, WEBDA_TEST } from "./repository.js";
 import { TypeIndexedMap } from "./typeindexedmap.js";
 
+import { ModelNotFoundError } from "../errors.js";
 export { TypeIndexedMap } from "./typeindexedmap.js";
 
 /**
@@ -82,7 +83,7 @@ export class MemoryRepository<
   ): Promise<Helpers<InstanceType<T>>> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const item = this.storage.get(key);
-    if (!item) throw new Error(`Not found: ${key}`);
+    if (!item) throw new ModelNotFoundError(key);
     return this.deserialize(item) as Helpers<InstanceType<T>>;
   }
 
@@ -96,7 +97,7 @@ export class MemoryRepository<
   ): InstanceType<T> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const item = this.storage.get(key);
-    if (!item) throw new Error(`Not found: ${key}`);
+    if (!item) throw new ModelNotFoundError(key);
     return this.deserialize(item) as InstanceType<T>;
   }
 
@@ -125,8 +126,18 @@ export class MemoryRepository<
     this.checkCondition(item, conditionField, condition);
     // Plain data (ModelRef.update) keeps the stored class: a write through a parent repository never re-types a
     // subclass row. Only an instance of a class sets its own type.
-    const clazz: any = data instanceof this.model ? (data as any).constructor : item.constructor;
-    this.storage.set(this.getPrimaryKey(data).toString(), this.serialize(new clazz(data) as InstanceType<T>));
+    let next: InstanceType<T>;
+    if (data instanceof this.model) {
+      next = data as InstanceType<T>;
+    } else {
+      next = new (item.constructor as any)(data) as InstanceType<T>;
+      if (typeof (next as any).load === "function") {
+        (next as any).load(data);
+      } else {
+        Object.assign(next, data);
+      }
+    }
+    this.storage.set(this.getPrimaryKey(data).toString(), this.serialize(next));
   }
 
   /**
@@ -343,8 +354,9 @@ export class MemoryRepository<
     // the exact-only fallback (model unknown to the application) keeps refusing what it cannot resolve
     if (!resolved) return resolver.exactOnly ? undefined : root;
     if (resolver.family(root).includes(resolved)) return resolved;
-    // An ancestor-typed row (e.g. written before an application subclassed the model) is read as this model
-    if (root.prototype instanceof resolved) return root;
+    // An ancestor-typed row (e.g. written before an application subclassed the model, or a Webda 3 `CoreModel` row)
+    // is read as this model
+    if (resolver.isTableRootAncestor(root, resolved)) return root;
     return undefined;
   }
 
@@ -542,7 +554,7 @@ export class MemoryRepository<
         const storageKey = this.getPrimaryKey(key as any).toString();
         const raw = this.storage.get(storageKey);
         if (raw === undefined) {
-          throw new Error(`Not found: ${storageKey}`);
+          throw new ModelNotFoundError(storageKey);
         }
         obj = this.deserialize(raw);
       } else {
@@ -570,7 +582,7 @@ export class MemoryRepository<
         const storageKey = this.getPrimaryKey(key as any).toString();
         const itemRaw = storageKey === key ? raw : this.storage.get(storageKey);
         if (itemRaw === undefined) {
-          throw new Error(`Not found: ${storageKey}`);
+          throw new ModelNotFoundError(storageKey);
         }
         obj =
           storageKey === key && isValidJson ? this.deserializeParsed(parsedRaw, itemRaw) : this.deserialize(itemRaw);

@@ -1,0 +1,316 @@
+import { Bean, IWebContext, OperationContext, Service, ServiceParameters, WebdaError } from "@webda/core";
+import {
+  CaptchaProvider,
+  CaptchaVerificationResult,
+  CaptchaVerifyOptions,
+  CloudflareTurnstileProvider,
+  GoogleRecaptchaProvider,
+  HCaptchaProvider,
+  HttpCaptchaProvider
+} from "./provider.js";
+
+/**
+ * Configuration parameters for {@link CaptchaService}
+ */
+export class CaptchaServiceParameters extends ServiceParameters {
+  /**
+   * Active CAPTCHA provider (`"google"`, `"cloudflare"`, `"hcaptcha"`, or a custom registered name)
+   * @default "google"
+   */
+  provider: string = "google";
+  /**
+   * Server-side secret key for the configured provider
+   */
+  secret?: string;
+  /**
+   * Client-side site key (advertised in challenge responses and sent to providers like hCaptcha)
+   */
+  siteKey?: string;
+  /**
+   * Override verification URL (useful for custom providers, proxies, or testing)
+   */
+  verifyUrl?: string;
+  /**
+   * Request format for custom HTTP providers (`"form"` or `"json"`)
+   */
+  format?: "form" | "json";
+  /**
+   * Minimum score threshold (0.0 - 1.0) for score-based providers such as Google reCAPTCHA v3
+   * @default 0.5
+   */
+  minScore: number = 0.5;
+  /**
+   * Expected action name when validating action-bound tokens
+   */
+  expectedAction?: string;
+  /**
+   * Verification HTTP timeout in milliseconds
+   * @default 5000
+   */
+  timeoutMs: number = 5000;
+  /**
+   * HTTP header checked for the CAPTCHA token
+   * @default "x-captcha-token"
+   */
+  tokenHeader: string = "x-captcha-token";
+  /**
+   * JSON/form body field names checked for the CAPTCHA token
+   */
+  tokenBodyFields: string[] = ["captchaToken", "g-recaptcha-response", "cf-turnstile-response", "h-captcha-response"];
+  /**
+   * Optional query parameter name checked for the CAPTCHA token
+   */
+  tokenQueryParam?: string;
+
+  /**
+   * Load and apply defaults to parameters
+   * @param params - raw parameters
+   * @returns this
+   */
+  load(params: any = {}): this {
+    super.load(params);
+    this.provider ??= "google";
+    this.minScore ??= 0.5;
+    this.timeoutMs ??= 5000;
+    this.tokenHeader ??= "x-captcha-token";
+    this.tokenBodyFields ??= ["captchaToken", "g-recaptcha-response", "cf-turnstile-response", "h-captcha-response"];
+    return this;
+  }
+}
+
+/**
+ * Abstracted CAPTCHA verification service supporting Google reCAPTCHA, Cloudflare Turnstile,
+ * hCaptcha, and custom providers.
+ *
+ * @WebdaModda
+ */
+@Bean
+export class CaptchaService<T extends CaptchaServiceParameters = CaptchaServiceParameters> extends Service<T> {
+  /** Service parameters class */
+  static Parameters = CaptchaServiceParameters;
+
+  /** Registered providers indexed by name */
+  protected providers: Map<string, CaptchaProvider> = new Map();
+
+  /** @override */
+  static createConfiguration(params: any): CaptchaServiceParameters {
+    return new CaptchaServiceParameters().load(params);
+  }
+
+  /**
+   * Initialize built-in provider from configuration if a secret is provided
+   * @returns this
+   */
+  resolve(): this {
+    super.resolve();
+    this.registerConfiguredProvider();
+    return this;
+  }
+
+  /**
+   * Register the provider configured in parameters when `secret` (or custom `verifyUrl`) is present
+   */
+  protected registerConfiguredProvider(): void {
+    const { provider, secret, siteKey, verifyUrl, format, minScore, timeoutMs } = this.parameters;
+    if (!secret) {
+      return;
+    }
+    switch (provider) {
+      case "google":
+        this.registerProvider(
+          "google",
+          new GoogleRecaptchaProvider(secret, { verifyUrl, defaultMinScore: minScore, timeoutMs })
+        );
+        break;
+      case "cloudflare":
+        this.registerProvider("cloudflare", new CloudflareTurnstileProvider(secret, { verifyUrl, timeoutMs }));
+        break;
+      case "hcaptcha":
+        this.registerProvider("hcaptcha", new HCaptchaProvider(secret, { siteKey, verifyUrl, timeoutMs }));
+        break;
+      default:
+        if (verifyUrl) {
+          this.registerProvider(
+            provider,
+            new HttpCaptchaProvider({
+              name: provider,
+              verifyUrl,
+              secret,
+              siteKey,
+              format,
+              defaultMinScore: minScore,
+              timeoutMs
+            })
+          );
+        }
+        break;
+    }
+  }
+
+  /**
+   * Register or replace a CAPTCHA provider implementation
+   * @param name - provider identifier
+   * @param provider - provider instance
+   * @returns this
+   */
+  registerProvider(name: string, provider: CaptchaProvider): this {
+    this.providers.set(name, provider);
+    return this;
+  }
+
+  /**
+   * Retrieve a registered CAPTCHA provider
+   * @param name - provider name (defaults to `this.parameters.provider`)
+   * @returns the provider instance
+   */
+  getProvider(name: string = this.parameters.provider): CaptchaProvider {
+    const provider = this.providers.get(name);
+    if (!provider) {
+      throw new WebdaError.HttpError(`CAPTCHA provider "${name}" is not configured or registered`, 500);
+    }
+    return provider;
+  }
+
+  /**
+   * Check whether a provider is configured and ready
+   * @param name - provider name (defaults to `this.parameters.provider`)
+   * @returns true if registered
+   */
+  hasProvider(name: string = this.parameters.provider): boolean {
+    return this.providers.has(name);
+  }
+
+  /**
+   * Extract a CAPTCHA token from the incoming context (header, operation input, body, or query parameter)
+   * @param context - request or operation context
+   * @param input - optional operation input payload (for non-HTTP transports such as gRPC, MCP, GraphQL, CLI)
+   * @returns token string or undefined if absent
+   */
+  async extractToken(
+    context: OperationContext | IWebContext,
+    input?: Record<string, unknown>
+  ): Promise<string | undefined> {
+    if (input && typeof input === "object") {
+      for (const field of this.parameters.tokenBodyFields) {
+        const value = input[field];
+        if (typeof value === "string" && value.trim()) {
+          return value.trim();
+        }
+      }
+    }
+    const http = (context as IWebContext).getHttpContext?.();
+    if (!http) {
+      return undefined;
+    }
+    const headerToken = http.getUniqueHeader(this.parameters.tokenHeader);
+    if (headerToken) {
+      return headerToken.trim();
+    }
+    if (this.parameters.tokenQueryParam) {
+      const queryPart = http.getRelativeUri().split("?")[1];
+      if (queryPart) {
+        const qToken = new URLSearchParams(queryPart).get(this.parameters.tokenQueryParam);
+        if (qToken?.trim()) {
+          return qToken.trim();
+        }
+      }
+    }
+    try {
+      const raw = await http.getRawBodyAsString();
+      if (raw) {
+        const contentType = http.getUniqueHeader("content-type", "").toLowerCase();
+        if (contentType.includes("application/x-www-form-urlencoded")) {
+          const params = new URLSearchParams(raw);
+          for (const field of this.parameters.tokenBodyFields) {
+            const value = params.get(field);
+            if (value?.trim()) {
+              return value.trim();
+            }
+          }
+        } else {
+          const body = JSON.parse(raw) as Record<string, unknown>;
+          if (body && typeof body === "object") {
+            for (const field of this.parameters.tokenBodyFields) {
+              const value = body[field];
+              if (typeof value === "string" && value.trim()) {
+                return value.trim();
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore body parse errors on GET/malformed payloads
+    }
+    return undefined;
+  }
+
+  /**
+   * Verify a CAPTCHA token using the configured (or specified) provider
+   * @param token - client response token
+   * @param options - verification options
+   * @param providerName - optional provider override
+   * @returns verification result
+   */
+  async verify(
+    token: string,
+    options: CaptchaVerifyOptions = {},
+    providerName?: string
+  ): Promise<CaptchaVerificationResult> {
+    const provider = this.getProvider(providerName);
+    return provider.verify(token, {
+      minScore: this.parameters.minScore,
+      expectedAction: this.parameters.expectedAction,
+      ...options
+    });
+  }
+
+  /**
+   * Extract and verify a CAPTCHA token from a request or operation context
+   * @param context - request or operation context
+   * @param options - verification options
+   * @param providerName - optional provider override
+   * @param input - optional operation input payload
+   * @returns verification result
+   */
+  async verifyContext(
+    context: OperationContext | IWebContext,
+    options: CaptchaVerifyOptions = {},
+    providerName?: string,
+    input?: Record<string, unknown>
+  ): Promise<CaptchaVerificationResult> {
+    const token = await this.extractToken(context, input);
+    const remoteIp = (context as IWebContext).getHttpContext?.()?.getClientIp?.();
+    if (!token) {
+      return {
+        success: false,
+        provider: providerName ?? this.parameters.provider,
+        errorCodes: ["missing-input-response"]
+      };
+    }
+    return this.verify(token, { remoteIp, ...options }, providerName);
+  }
+
+  /**
+   * Assert that the context carries a valid CAPTCHA token, throwing `Forbidden` otherwise
+   * @param context - request or operation context
+   * @param options - verification options
+   * @param providerName - optional provider override
+   * @param input - optional operation input payload
+   * @returns verification result when valid
+   */
+  async assertValid(
+    context: OperationContext | IWebContext,
+    options: CaptchaVerifyOptions = {},
+    providerName?: string,
+    input?: Record<string, unknown>
+  ): Promise<CaptchaVerificationResult> {
+    const result = await this.verifyContext(context, options, providerName, input);
+    if (!result.success) {
+      throw new WebdaError.Forbidden(
+        `CAPTCHA verification failed (${result.provider}${result.errorCodes?.length ? `: ${result.errorCodes.join(", ")}` : ""})`
+      );
+    }
+    return result;
+  }
+}

@@ -446,7 +446,9 @@ export class DebugService extends Service<DebugServiceParameters> {
    */
   @Command("debug", {
     description: "Start dev server with debug dashboard",
-    requires: ["router", "rest-domain", "http-server"]
+    requires: ["router", "rest-domain", "http-server"],
+    // Core.isDebug(): OpenAPI and GraphiQL exposed, templates reloaded
+    debug: true
   })
   debug(
     /**

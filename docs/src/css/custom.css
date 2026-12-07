@@ -109,31 +109,46 @@
 }
 
 /* Documentation tables use the same blue/cyan palette as the Webda jigsaw.
-   Keep Infima's horizontal overflow so wide reference tables stay usable. */
-.theme-doc-markdown table {
+   Wrap tables in .webda-table-scroll so narrow tables fill 100% width while
+   wide reference tables still scroll horizontally. */
+.theme-doc-markdown .webda-table-scroll {
   --webda-table-accent: #4557a4;
   --webda-table-border: #dce1ef;
   --webda-table-header: #eef1fa;
   --webda-table-stripe: #f8f9fc;
   --webda-table-hover: #edf5fc;
+  max-width: 100%;
+  margin-bottom: var(--ifm-spacing-vertical);
+  overflow-x: auto;
   border: 1px solid var(--webda-table-border);
   border-top: 3px solid var(--webda-table-accent);
   border-radius: 10px;
-  border-collapse: separate;
-  border-spacing: 0;
-  max-width: 100%;
   background: var(--ifm-background-color);
   box-shadow: 0 3px 12px rgb(30 45 90 / 5%);
   scrollbar-color: var(--webda-table-accent) var(--webda-table-header);
   scrollbar-width: thin;
 }
 
-[data-theme="dark"] .theme-doc-markdown table {
+[data-theme="dark"] .theme-doc-markdown .webda-table-scroll {
   --webda-table-accent: #a6b2ff;
   --webda-table-border: #383e52;
   --webda-table-header: #272d43;
   --webda-table-stripe: #202127;
   --webda-table-hover: #253449;
+}
+
+.theme-doc-markdown .webda-table-scroll > table {
+  display: table;
+  width: 100%;
+  max-width: none;
+  margin-bottom: 0;
+  border: 0;
+  border-radius: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
 }
 
 .theme-doc-markdown table tr {

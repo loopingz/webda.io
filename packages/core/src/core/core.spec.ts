@@ -9,6 +9,8 @@ import { ServiceParameters } from "../services/serviceparameters.js";
 import { JSONUtils } from "@webda/utils";
 import { MemoryRepository, Model } from "@webda/models";
 import { checkAuthorizer } from "./authorizer.js";
+import { Core } from "./core.js";
+import { useInstanceStorage } from "./instancestorage.js";
 
 class BadService {
   constructor() {
@@ -181,6 +183,23 @@ class CoreTest extends WebdaInternalTest {
   @test
   isDebug() {
     assert.strictEqual(this.webda.isDebug(), false);
+    // No setter and no public field: the flag cannot be turned on once the Core exists
+    assert.ok(!Object.keys(this.webda).some(key => /debug/i.test(key)));
+    assert.ok(!("setDebug" in this.webda));
+    (this.webda as any).debug = true;
+    assert.strictEqual(this.webda.isDebug(), false);
+    delete (this.webda as any).debug;
+  }
+
+  @test
+  isDebugFromOptions() {
+    const previous = useInstanceStorage().core;
+    try {
+      assert.strictEqual(new Core(useApplication(), { debug: true }).isDebug(), true);
+      assert.strictEqual(new Core(useApplication()).isDebug(), false);
+    } finally {
+      useInstanceStorage().core = previous;
+    }
   }
 
   @test
@@ -424,6 +443,52 @@ class CoreServiceTypeFromNameTest extends WebdaInternalSimpleTest {
   }
 }
 
+/** Configuration service whose source only exists at runtime (a secret mounted in the pod) */
+class RuntimeSourceConfiguration extends Service {
+  static createConfiguration = (params: any) => new ServiceParameters().load(params);
+  static filterParameters = (params: any) => params;
+  static bootstraps = 0;
+  async bootstrap(): Promise<void> {
+    RuntimeSourceConfiguration.bootstraps++;
+    throw new Error("Kubernetes configuration source not found: /secret");
+  }
+}
+
+@suite
+class CoreResolveWithoutConfigurationSourcesTest extends WebdaInternalSimpleTest {
+  async tweakApp(app: TestApplication): Promise<void> {
+    await super.tweakApp(app);
+    app.addModda(app.completeNamespace("RuntimeSource"), RuntimeSourceConfiguration as any);
+    app.addModda(app.completeNamespace("Typeless"), TypelessService);
+  }
+
+  getTestConfiguration(): string | Partial<UnpackedConfiguration> | undefined {
+    return {
+      application: { configurationService: "RuntimeSource" },
+      parameters: { ignoreBeans: true },
+      services: { RuntimeSource: {}, Typeless: {} } as any
+    };
+  }
+
+  async beforeAll(): Promise<void> {
+    // The tests drive the resolution
+    await super.beforeAll(false);
+  }
+
+  @test
+  async packagingResolvesWithoutBootstrappingTheConfigurationService() {
+    RuntimeSourceConfiguration.bootstraps = 0;
+    await this.webda.resolve({ configurationSources: false });
+    assert.strictEqual(RuntimeSourceConfiguration.bootstraps, 0);
+    // The services are created, the configuration service like any other one
+    assert.ok(this.webda.getService("Typeless") instanceof TypelessService);
+    assert.ok(this.webda.getService("RuntimeSource") instanceof RuntimeSourceConfiguration);
+    // A regular resolution bootstraps it, and fails without its source
+    await assert.rejects(() => (this.webda as any).resolve(), /source not found: \/secret/);
+    assert.strictEqual(RuntimeSourceConfiguration.bootstraps, 1);
+  }
+}
+
 @suite
 class BeanDecoratorTest {
   @test
@@ -544,15 +609,34 @@ class AdditionalCoreDirectoryCoverageTest extends WebdaInternalTest {
       app.getImplementations = origGetImpl;
     }
 
-    (this.webda as any).configuration = {
-      ...this.webda.getConfiguration(),
-      parameters: { apiUrl: "http://localhost:18080" }
+    // The application parameters, not a key of the services configuration
+    const applicationConfiguration = this.webda.applicationConfiguration;
+    this.webda.applicationConfiguration = {
+      ...applicationConfiguration,
+      parameters: { ...applicationConfiguration.parameters, apiUrl: "http://localhost:18080" }
     };
+    (this.webda as any).applicationParameters = undefined;
+    assert.strictEqual(this.webda.getConfiguration().parameters, undefined);
     assert.strictEqual(this.webda.getApiUrl("v1/users"), "http://localhost:18080/v1/users");
     assert.strictEqual(this.webda.getApiUrl("/v1/users"), "http://localhost:18080/v1/users");
+    // The locales of the test application, en-GB without any
+    assert.deepStrictEqual(this.webda.getLocales(), ["es-ES", "en", "fr-FR"]);
+    delete this.webda.applicationConfiguration.parameters.locales;
     assert.deepStrictEqual(this.webda.getLocales(), ["en-GB"]);
-    this.webda.getConfiguration().parameters.locales = ["fr-FR"];
+    this.webda.applicationConfiguration.parameters.locales = ["fr-FR"];
     assert.deepStrictEqual(this.webda.getLocales(), ["fr-FR"]);
+    // The configuration service updates the parameters too
+    this.webda.updateConfiguration({ parameters: { apiUrl: "https://api.example.com" } });
+    assert.strictEqual(this.webda.getApiUrl("/v1"), "https://api.example.com/v1");
+    assert.deepStrictEqual(this.webda.getLocales(), ["fr-FR"]);
+    // Missing parameters fall back to empty objects
+    this.webda.applicationConfiguration = { ...applicationConfiguration, parameters: undefined };
+    (this.webda as any).applicationParameters = undefined;
+    assert.deepStrictEqual(this.webda.getParameters(), {});
+    this.webda.updateConfiguration({});
+    assert.deepStrictEqual(this.webda.getParameters(), {});
+    this.webda.applicationConfiguration = applicationConfiguration;
+    (this.webda as any).applicationParameters = undefined;
 
     // initService > 1000ms warning
     this.webda.getServices()["__slow"] = {
@@ -628,5 +712,41 @@ class AdditionalCoreDirectoryCoverageTest extends WebdaInternalTest {
     await callCtx.init();
     await callOperation(callCtx, "BadSubject.Op");
     delete useInstanceStorage().operations["BadSubject.Op"];
+  }
+
+  @test
+  async constructsCoreWithoutApplicationArgument() {
+    const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { Core } = await import("./core.js");
+    const { runWithInstanceStorage } = await import("./instancestorage.js");
+    const dir = mkdtempSync(join(tmpdir(), "webda-core-default-"));
+    const prevCwd = process.cwd();
+    writeFileSync(join(dir, "webda.config.json"), JSON.stringify({ version: 4, services: {} }));
+    writeFileSync(
+      join(dir, "webda.module.json"),
+      JSON.stringify({ moddas: {}, beans: {}, deployers: {}, models: {}, schemas: {} })
+    );
+    try {
+      process.chdir(dir);
+      await runWithInstanceStorage({} as any, async () => {
+        const c = new Core();
+        assert.ok((c as any).application);
+        const d = Core.deserialize({} as any);
+        assert.ok((d as any).application);
+        const { useWorkerOutput } = await import("@webda/workout");
+        const e = new Core({
+          getWorkerOutput: () => useWorkerOutput(),
+          getConfiguration: () => ({ version: 4 })
+        } as any);
+        assert.ok((e as any).application);
+        (e as any).applicationConfiguration = undefined;
+        assert.deepStrictEqual(e.getParameters(), {});
+      });
+    } finally {
+      process.chdir(prevCwd);
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 }

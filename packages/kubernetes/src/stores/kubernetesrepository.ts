@@ -1,4 +1,4 @@
-import { MemoryRepository, StoreNotFoundError, UpdateConditionFailError } from "@webda/core";
+import { MemoryRepository, ModelNotFoundError, StoreNotFoundError, UpdateConditionFailError } from "@webda/core";
 import type { ModelClass } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
 import { isResourceName } from "../crd/naming.js";
@@ -242,7 +242,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
     try {
       return await this.resources.get(this.toName(key));
     } catch (err) {
-      if (isApiStatus(err, 404)) throw new Error(`Not found: ${key}`);
+      if (isApiStatus(err, 404)) throw new ModelNotFoundError(key);
       throw err;
     }
   }
@@ -332,7 +332,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
       try {
         current = await this.read(key);
       } catch (err) {
-        if (!(err instanceof Error && err.message.startsWith("Not found"))) throw err;
+        if (!(err instanceof ModelNotFoundError)) throw err;
         if (missing === "store") throw new StoreNotFoundError(key, this.getCollectionName());
         throw new UpdateConditionFailError(key, conditionField ?? itemConditionField, condition ?? itemCondition);
       }
@@ -372,7 +372,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
       await this.read(this.getPrimaryKey(primaryKey).toString());
       return true;
     } catch (err) {
-      if (err instanceof Error && err.message.startsWith("Not found")) return false;
+      if (err instanceof ModelNotFoundError) return false;
       throw err;
     }
   }
@@ -480,7 +480,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
         try {
           current = await this.read(key);
         } catch (err) {
-          if (err instanceof Error && err.message.startsWith("Not found")) {
+          if (err instanceof ModelNotFoundError) {
             throw new UpdateConditionFailError(key, conditionField, condition);
           }
           throw err;

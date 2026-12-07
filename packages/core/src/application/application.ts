@@ -758,10 +758,9 @@ export class Application {
    * Retrieve Git Repository information
    *
    * {@link GitInformation} for more details on how the information is gathered
-   * @return the git information
    * @param _packageName - the package name
    * @param _version - the version string
-   * @returns the result
+   * @returns the git information
    */
   getGitInformation(_packageName?: string, _version?: string): GitInformation {
     return this.baseConfiguration.cachedModules.project?.git;

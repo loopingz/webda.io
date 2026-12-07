@@ -25,10 +25,10 @@ Responsible for discovering modules, loading configuration, and bootstrapping th
 
 The central orchestrator that manages the service lifecycle and dependency graph.
 
-- **Core** -- Creates and initializes services with dependency tracking, maps Models to Stores and BinaryServices, manages the operation registry. Lifecycle: `initial` -> `loading` -> `initializing` -> `ready` -> `stopping` -> `stopped`.
+- **Core** -- Creates and initializes services with dependency tracking, maps Models to Stores and BinaryServices, manages the operation registry. Lifecycle: `initial` -> `resolving` -> `resolved` -> `initializing` -> `ready` -> `stopping` -> `stopped` (plus `reinitializing`).
 - **InstanceStorage** -- `AsyncLocalStorage`-based context that holds the current Core, Application, Router, and request context. Enables the hooks pattern without passing references through every function call.
 - **Core Hooks** -- `useCore()`, `useService()`, `useDynamicService()`, `useModelStore()`, `useModelRepository()`, `getMachineId()`.
-- **Events** -- Async event system with lifecycle events: `Webda.Init`, `Webda.Request`, `Webda.Result`, `Webda.404`, `Webda.OperationSuccess`, `Webda.Configuration.Applied`, etc.
+- **Events** -- Async event system with lifecycle events: `Webda.Init.Services`, `Webda.Request`, `Webda.Result`, `Webda.404`, `Webda.OperationSuccess`, `Webda.Configuration.Applied`, etc.
 - **Errors** -- Typed HTTP errors: `Unauthorized` (401), `Forbidden` (403), `NotFound` (404), `BadRequest` (400), `Conflict` (409), `TooManyRequests` (429), `Redirect` (302), and more.
 
 ### Services Layer
@@ -37,7 +37,7 @@ All application logic lives in services. Every service extends `Service` which p
 
 - **Service** -- Base class for all application services. Provides `@Inject` decorator for DI, `@Operation` for operations (REST, GraphQL, gRPC, MCP) and `@Route` for raw HTTP endpoints, logger per instance, metrics support, and lifecycle hooks, called in this order: `resolve()`, `init()`, `stop()`.
 - **ServiceParameters** -- Base configuration class with change watching support. Services declare their config shape by extending this class.
-- **CryptoService** -- Encryption, JWT signing/verification, key management with rotation support. Pluggable encrypters.
+- **CryptoService** -- Encryption, JWT signing/verification, key management with rotation support. Pluggable encrypters for [configuration secrets](https://docs.webda.io/Security/ConfigurationSecrets) (`crypt:<encrypter>:<data>` values, `SecretString`, `webda config encrypt`).
 - **BinaryService** -- Abstract file/binary storage with metadata, integrity challenges, and model-attribute mapping.
 - **ConfigurationService** -- Dynamic configuration with hot-reload from external sources (files, Kubernetes ConfigMaps, other services).
 
@@ -65,7 +65,7 @@ Shared infrastructure available to all services.
 - **Metrics** -- Prometheus integration via `prom-client`. `useMetric()` creates Counters, Gauges, and Histograms with automatic service labels.
 - **Cache** -- Decorator-based caching at four scopes: `@ProcessCache()` (global), `@InstanceCache()` (per Core), `@SessionCache()` (per user), `@ContextCache()` (per request).
 - **Queue** -- Message queue consumer pattern with configurable parallelism, retry backoff, and metrics. Extend for SQS, AMQP, etc.
-- **Models** -- Model registry with built-in types: `CoreModel`, `User`, `Ident`, `ACLModel`, `OwnerModel`, `RegistryEntry`.
+- **Models** -- Model registry with built-in types: `CoreModel`, `User`, `Ident`, `OwnerModel`, `RoleModel`, `RegistryEntry`.
 - **Execution Context** -- `AsyncLocalStorage`-based context for `useContext()`, `useCurrentUser()`, `runAsSystem()`, `runWithContext()`.
 
 ## Request Flow
@@ -130,8 +130,8 @@ class MyService extends Service {
   crypto: CryptoService;
 
   // Inject from a parameter value
-  @Inject("params:storeName", "Registry")
-  store: Store;
+  @Inject("params:mailer", "Mailer")
+  mailer: Mailer;
 
   // Optional injection
   @Inject("NotificationService", undefined, true)
@@ -153,15 +153,26 @@ Applications are configured via `webda.config.json` (version 4):
   "services": {
     "MyStore": {
       "type": "MemoryStore",
-      "model": "MyApp/MyModel"
+      "models": ["MyApp/MyModel"]
     },
     "MyService": {
       "type": "MyApp/MyService",
-      "storeName": "MyStore"
+      "mailer": "Mailer"
     }
   }
 }
 ```
+
+### Template variables
+
+`replaceVariables(value, replacements)` and `templateVariables(value, replacements)` substitute
+`${path.to.property}` using own properties of the replacement data. `templateVariables` also adds
+the application project information and `now`. Prefix a placeholder with `` to keep it literal.
+
+Templates support the string transforms `.toUpperCase()`, `.toLowerCase()`, `.trim()`, `.trimStart()`,
+and `.trimEnd()`. Other JavaScript expressions, arbitrary function calls, and prototype traversal
+are rejected. Compute other values in application code and pass them as replacements.
+Backticks and backslashes outside placeholders are ordinary text.
 
 ## Events
 
@@ -169,13 +180,13 @@ Services emit typed async events. Subscribe with `on()`:
 
 ```typescript
 // Core lifecycle events
-useCoreEvents("Webda.Init", () => { /* framework ready */ });
+useCoreEvents("Webda.Init.Services", () => { /* framework services ready */ });
 useCoreEvents("Webda.Request", ({ context }) => { /* new request */ });
 
-// Store events
-myStore.on("Store.Created", ({ object }) => { /* model created */ });
-myStore.on("Store.Updated", ({ object }) => { /* model updated */ });
-myStore.on("Store.Deleted", ({ object }) => { /* model deleted */ });
+// Repository events
+useRepository(MyModel).on("Created", ({ object }) => { /* model created */ });
+useRepository(MyModel).on("Updated", ({ object }) => { /* model updated */ });
+useRepository(MyModel).on("Deleted", ({ object_id }) => { /* model deleted */ });
 ```
 
 ## Error Handling
@@ -183,7 +194,7 @@ myStore.on("Store.Deleted", ({ object }) => { /* model deleted */ });
 Throw typed HTTP errors from services:
 
 ```typescript
-import * as WebdaError from "@webda/core";
+import { WebdaError } from "@webda/core";
 
 throw new WebdaError.NotFound("User not found");
 throw new WebdaError.Forbidden("Insufficient permissions");
@@ -210,13 +221,13 @@ throw new WebdaError.Redirect("https://example.com/new-location");
 
 ## Deep-dive sub-pages
 
-- [Architecture](Architecture.md) — 6-layer overview with diagram
-- [Service Lifecycle](Lifecycle.md) — resolve → init → run → stop
-- [Services](Services.md) — `Service`, `@Bean`, `@Inject`, `ServiceParameters`
-- [Stores](Stores.md) — Store contract, query interface, events
-- [Context](Context.md) — `WebContext`, sessions, request lifecycle
-- [Routing](Routing.md) — `@Route`, `@Operation`, REST auto-generation
-- [Events](Events.md) — `Core.on`, store events, `@On` decorator
-- [Errors](Errors.md) — WebdaError hierarchy and HTTP status mapping
-- [Logging](Logging.md) — `useLog` + `@webda/workout` integration
-- [CLI](CLI.md) — `webda` runtime commands
+- [Architecture](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Architecture.md) — 6-layer overview with diagram
+- [Service Lifecycle](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Lifecycle.md) — resolve → init → run → stop
+- [Services](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Services.md) — `Service`, `@Bean`, `@Inject`, `ServiceParameters`
+- [Stores](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Stores.md) — Store contract, query interface, events
+- [Context](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Context.md) — `WebContext`, sessions, request lifecycle
+- [Routing](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Routing.md) — `@Route`, `@Operation`, REST auto-generation
+- [Events](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Events.md) — `Core.on`, store events, `@On` decorator
+- [Errors](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Errors.md) — WebdaError hierarchy and HTTP status mapping
+- [Logging](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Logging.md) — `useLog` + `@webda/workout` integration
+- [CLI](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/CLI.md) — `webda` runtime commands

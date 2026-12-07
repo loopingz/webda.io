@@ -58,7 +58,7 @@ export async function asGraphQL<T>(check: () => Promise<T>): Promise<T> {
   try {
     return await check();
   } catch (err) {
-    if (err instanceof WebdaError.NotFound) {
+    if (WebdaError.isNotFound(err)) {
       throw notFound();
     }
     if (err instanceof WebdaError.Forbidden || err instanceof WebdaError.Unauthorized) {
@@ -80,7 +80,7 @@ export function operationError(err: unknown): GraphQLError {
   if (err instanceof GraphQLError) {
     return err;
   }
-  if (err instanceof WebdaError.NotFound) {
+  if (WebdaError.isNotFound(err)) {
     return notFound();
   }
   if (err instanceof WebdaError.Forbidden || err instanceof WebdaError.Unauthorized) {

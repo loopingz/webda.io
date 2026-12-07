@@ -1273,7 +1273,7 @@
           "description": "Package the application as an AWS Lambda zip",
           "method": "package",
           "args": {},
-          "phase": "resolved"
+          "phase": "packaging"
         }
       }
     },

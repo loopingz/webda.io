@@ -344,7 +344,7 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
           } catch (err) {
             if (typeof err === "number") {
               ctx.statusCode = err;
-            } else if (err instanceof WebdaError.HttpError) {
+            } else if (WebdaError.isHttpError(err)) {
               this.log("DEBUG", "Sending error", err.message);
               ctx.statusCode = err.getResponseCode();
               // Handle redirect

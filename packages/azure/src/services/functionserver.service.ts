@@ -161,7 +161,7 @@ export class AzureFunctionServer extends Service<AzureFunctionServerParameters> 
               context.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
             await useRouter().execute(context);
           } catch (error) {
-            if (error instanceof WebdaError.HttpError) {
+            if (WebdaError.isHttpError(error)) {
               context.statusCode = error.getResponseCode();
               if (error instanceof WebdaError.Redirect) context.setHeader("Location", error.location);
             } else if (typeof error === "number") context.statusCode = error;

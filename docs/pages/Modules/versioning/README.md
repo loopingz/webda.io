@@ -3,8 +3,6 @@ sidebar_label: "@webda/versioning"
 ---
 # versioning
 
-# @webda/versioning
-
 > Diff, patch, and 3-way merge for JSON-serializable objects — adaptive string strategies, array identity tracking, and git-style conflict markers for collaborative model editing.
 
 :::tip Try the live demo
@@ -69,7 +67,7 @@ const edited = await openInEditor(withMarkers);
 const resolved = fromGitMarkers(edited, mergeResult);
 
 // CoreModel adapter (optional)
-import { CoreModelAdapter } from "@webda/versioning/adapters/coremodel";
+import { CoreModelAdapter } from "@webda/versioning/coremodel";
 
 const r = CoreModelAdapter.merge3(baseModel, oursModel, theirsModel);
 ```
@@ -78,4 +76,4 @@ const r = CoreModelAdapter.merge3(baseModel, oursModel, theirsModel);
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/versioning/`.
 - Source: [`packages/versioning`](https://github.com/loopingz/webda.io/tree/main/packages/versioning)
-- Related: [`@webda/core`](_media/core) for the `CoreModel` that this package can diff/merge; [`@webda/serialize`](_media/serialize) for round-tripping complex model instances through JSON.
+- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `CoreModel` that this package can diff/merge; [`@webda/serialize`](https://github.com/loopingz/webda.io/tree/main/packages/serialize) for round-tripping complex model instances through JSON.

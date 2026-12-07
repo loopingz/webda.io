@@ -7,6 +7,7 @@ import {
   Repository,
   SecretString,
   Store,
+  ModelNotFoundError,
   StoreNotFoundError,
   StoreParameters,
   UpdateConditionFailError,
@@ -252,7 +253,13 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
    * @override
    */
   async get(primaryKey: any): Promise<any> {
-    return this.fromDocument(await this.read(primaryKey));
+    try {
+      return this.fromDocument(await this.read(primaryKey));
+    } catch (error) {
+      // Same error as every repository on a missing key
+      if (error instanceof StoreNotFoundError) throw new ModelNotFoundError(String(this.getPrimaryKey(primaryKey)));
+      throw error;
+    }
   }
   /**
    * Perform exists.

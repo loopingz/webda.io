@@ -1,5 +1,11 @@
 import { Firestore } from "@google-cloud/firestore";
-import { EventRepository, StoreNotFoundError, UpdateConditionFailError, useModel } from "@webda/core";
+import {
+  EventRepository,
+  ModelNotFoundError,
+  StoreNotFoundError,
+  UpdateConditionFailError,
+  useModel
+} from "@webda/core";
 import { checkCreateWithoutPrimaryKey, WebdaApplicationTest } from "@webda/core/lib/test";
 import * as WebdaQL from "@webda/ql";
 import { suite, test } from "@webda/test";
@@ -106,7 +112,7 @@ class FireStoreTest extends WebdaApplicationTest {
     assert.strictEqual(await repo.exists("id2"), false);
     let res = await repo.get("id1");
     assert.strictEqual(res.email, "test@webda.io");
-    await assert.rejects(() => repo.get("id2"), StoreNotFoundError);
+    await assert.rejects(() => repo.get("id2"), ModelNotFoundError);
 
     // Update with condition
     await repo.update({ uuid: "id1", email: "test2@webda.io", _failedLogin: 2 }, "_failedLogin", 1);

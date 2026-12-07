@@ -197,4 +197,51 @@ describe("ConsoleLoggerTest", () => {
       }
     }
   });
+
+  it("handles EPIPE without crashing", async () => {
+    const { PassThrough } = await import("node:stream");
+    const stream = new PassThrough();
+    let writes = 0;
+    stream.write = (() => {
+      writes++;
+      const err: NodeJS.ErrnoException = new Error("write EPIPE");
+      err.code = "EPIPE";
+      stream.emit("error", err);
+      return false;
+    }) as any;
+
+    output = new WorkerOutput();
+    const msg = new WorkerMessage("log", output, { log: { level: "INFO", args: ["hello"] } as any });
+    // First write emits EPIPE and marks stream closed; second write is a no-op (#1167)
+    ConsoleLogger.display(msg, ConsoleLogger.defaultFormat, stream);
+    ConsoleLogger.display(msg, ConsoleLogger.defaultFormat, stream);
+    assert.strictEqual(writes, 1);
+
+    // Synchronous EPIPE throw from stream.write also marks stream closed
+    const syncEpipeStream = new PassThrough();
+    let syncWrites = 0;
+    syncEpipeStream.write = (() => {
+      syncWrites++;
+      const err: NodeJS.ErrnoException = new Error("sync EPIPE");
+      err.code = "EPIPE";
+      throw err;
+    }) as any;
+    ConsoleLogger.display(msg, ConsoleLogger.defaultFormat, syncEpipeStream);
+    ConsoleLogger.display(msg, ConsoleLogger.defaultFormat, syncEpipeStream);
+    assert.strictEqual(syncWrites, 1);
+
+    // Non-EPIPE errors from either event or synchronous write are rethrown
+    const errStream = new PassThrough();
+    errStream.write = (() => {
+      const err: NodeJS.ErrnoException = new Error("sync EINVAL");
+      err.code = "EINVAL";
+      throw err;
+    }) as any;
+    assert.throws(() => ConsoleLogger.safeWrite(errStream, "x"), /sync EINVAL/);
+    assert.throws(() => {
+      const err: NodeJS.ErrnoException = new Error("async EINVAL");
+      err.code = "EINVAL";
+      errStream.emit("error", err);
+    }, /async EINVAL/);
+  });
 });

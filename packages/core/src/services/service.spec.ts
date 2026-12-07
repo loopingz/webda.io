@@ -836,9 +836,16 @@ class RouterTest extends WebdaApplicationTest {
     });
     const httpContext = new HttpContext("test.webda.io", "GET", "/items/abc-123");
     const ctx = new WebContext(httpContext);
+    ctx.setParameters({ uuid: "set-by-the-route-run" });
     const route = router.getRouteFromUrl(ctx, "GET", "/items/abc-123");
     assert.ok(route, "Should match URI template route");
-    assert.strictEqual(ctx.getParameters().uuid, "abc-123");
+    // A lookup: the parameters of the request are left as they are
+    assert.strictEqual(ctx.getParameters().uuid, "set-by-the-route-run");
+    const match = router.getRouteMatch("GET", "/items/abc-123");
+    assert.strictEqual(match?.route, route);
+    assert.strictEqual(match?.url, "/items/{uuid}");
+    assert.deepStrictEqual(match?.parameters, { uuid: "abc-123" });
+    assert.strictEqual(router.getRouteMatch("GET", "/nothing/here"), undefined);
   }
 
   @test

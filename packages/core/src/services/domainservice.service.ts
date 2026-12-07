@@ -420,7 +420,7 @@ export class DomainService<
     try {
       await checkModelPermission(object, context, action, model);
     } catch (err) {
-      if (err instanceof WebdaError.NotFound) {
+      if (WebdaError.isNotFound(err)) {
         const uuid: any = object.getPrimaryKey?.();
         await this.emit("Store.WebNotFound", {
           context,
@@ -492,7 +492,7 @@ export class DomainService<
     try {
       await checkModelParent(model, parentId, context);
     } catch (err) {
-      if (err instanceof WebdaError.NotFound) {
+      if (WebdaError.isNotFound(err)) {
         await this.emit("Store.WebNotFound", {
           context,
           uuid: typeof parentId === "string" ? parentId : JSON.stringify(parentId)

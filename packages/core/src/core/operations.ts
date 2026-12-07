@@ -180,7 +180,7 @@ async function runAuthorizers(
     try {
       allowed = await authorizer(context, operationId, operation, options);
     } catch (err) {
-      if (err instanceof WebdaError.HttpError) {
+      if (WebdaError.isHttpError(err)) {
         throw err;
       }
       useLog("WARN", `Operation authorizer failed on ${operationId}`, err);

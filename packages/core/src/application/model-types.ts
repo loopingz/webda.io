@@ -102,8 +102,8 @@ export function classifyStoredType(
   if (resolution.status === "ambiguous") {
     return { kind: "ambiguous", from, candidates: resolution.candidates };
   }
-  if (rootIdentifier && (tableRoot as any).prototype instanceof (resolution.model as any)) {
-    // A strict ancestor of the table root: the row belongs to the root, like an untyped row
+  if (rootIdentifier && resolver.isTableRootAncestor(tableRoot, resolution.model)) {
+    // A strict ancestor of the table root (or the Webda 3 base model): the row belongs to the root, like an untyped row
     return { kind: "legacy", from, to: rootIdentifier };
   }
   return { kind: resolution.status, from, to: resolution.identifier };

@@ -554,7 +554,7 @@ export class Core implements ICore {
    * @returns the resolved type and schema, if any
    */
   protected getServiceSchema(serviceName: string, serviceConfig: any): { type: string; schema?: any } {
-    const type = this.application.completeNamespace(serviceConfig?.type || serviceName);
+    const type = this.application.completeNamespace(serviceConfig.type || serviceName);
     return { type, schema: this.application.getSchema(type) };
   }
 

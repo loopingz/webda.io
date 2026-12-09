@@ -264,7 +264,9 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
         .getCalls()
         .filter(c => c.args[0] === "WARN")
         .map(c => String(c.args[1]));
-      assert.ok(warnMessages.some(m => m.includes("Missing required parameter 'requiredParam' for service SampleService")));
+      assert.ok(
+        warnMessages.some(m => m.includes("Missing required parameter 'requiredParam' for service SampleService"))
+      );
 
       logStub.resetHistory();
       const provider = useService<TestConfigurationProvider>("ConfigurationProvider");
@@ -282,7 +284,9 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
         .filter(c => c.args[0] === "WARN")
         .map(c => String(c.args[1]));
       assert.ok(warnMessages.some(m => m.includes("Unknown parameter 'unknownParam' for service SampleService")));
-      assert.ok(warnMessages.some(m => m.includes("Missing required parameter 'requiredParam' for service SampleService")));
+      assert.ok(
+        warnMessages.some(m => m.includes("Missing required parameter 'requiredParam' for service SampleService"))
+      );
     } finally {
       app.getSchema = origGetSchema;
     }

@@ -140,6 +140,10 @@ export class Core implements ICore {
    */
   protected serviceErrors: Record<string, any> = {};
   /**
+   * True while the configuration service is bootstrapping
+   */
+  protected bootstrappingConfiguration: boolean = false;
+  /**
    * Debug mode, set at creation only: a private field without setter, so nothing can turn it on once the Core runs
    */
   readonly #debug: boolean;
@@ -426,7 +430,12 @@ export class Core implements ICore {
         );
       }
       // Will update the configuration
-      await service.bootstrap(this);
+      this.bootstrappingConfiguration = true;
+      try {
+        await service.bootstrap(this);
+      } finally {
+        this.bootstrappingConfiguration = false;
+      }
       this.getService(this.configurationService);
       initOrders.push(...this.initOrders);
       if (!initOrders.includes(this.configurationService)) {
@@ -438,6 +447,8 @@ export class Core implements ICore {
       for (const service of initOrders) {
         await this.initService(service);
       }
+      // Validate runtime configuration after the dynamic configuration service has bootstrapped
+      this.validateServicesConfiguration();
     }
     // Create all services defined in configuration, beans included
     for (const service in this.configuration) {
@@ -537,6 +548,36 @@ export class Core implements ICore {
   }
 
   /**
+   * Look up the registered JSON Schema for a service
+   * @param serviceName - the service name
+   * @param serviceConfig - the service configuration
+   * @returns the resolved type and schema, if any
+   */
+  protected getServiceSchema(serviceName: string, serviceConfig: any): { type: string; schema?: any } {
+    const type = this.application.completeNamespace(serviceConfig.type || serviceName);
+    return { type, schema: this.application.getSchema(type) };
+  }
+
+  /**
+   * Validate service configurations against their registered JSON Schemas
+   * @param serviceNames - service names to validate (defaults to all configured services)
+   */
+  protected validateServicesConfiguration(serviceNames: string[] = Object.keys(this.configuration)): void {
+    for (const serviceName of serviceNames) {
+      const serviceConfig = this.configuration[serviceName];
+      const { type, schema } = this.getServiceSchema(serviceName, serviceConfig);
+      if (!schema) {
+        continue;
+      }
+      for (const req of schema.required || []) {
+        if (req !== "type" && !(req in serviceConfig)) {
+          this.log("WARN", `Missing required parameter '${req}' for service ${serviceName} (${type})`);
+        }
+      }
+    }
+  }
+
+  /**
    * Update the configuration with new values
    * @param updates - the updates to apply
    */
@@ -555,6 +596,14 @@ export class Core implements ICore {
         delete updates.services[key];
         this.log("WARN", `Cannot update type for service ${key}`);
         continue;
+      }
+      const { type, schema } = this.getServiceSchema(key, this.configuration[key]);
+      if (schema?.additionalProperties === false && schema.properties) {
+        for (const param of Object.keys(updates.services[key])) {
+          if (param !== "type" && !(param in schema.properties)) {
+            this.log("WARN", `Unknown parameter '${param}' for service ${key} (${type})`);
+          }
+        }
       }
       newConfiguration[key] = (this.moddas[key]?.filterParameters || (p => p))(
         deepmerge(configuration.parameters, updates.parameters, configuration[key], updates.services[key])
@@ -589,6 +638,9 @@ export class Core implements ICore {
     }
     // Update the configuration
     this.configuration = newConfiguration;
+    if (!this.bootstrappingConfiguration) {
+      this.validateServicesConfiguration(Object.keys(delta));
+    }
     emitCoreEvent("Webda.Configuration.Applied", { configuration: newConfiguration, delta });
   }
 

@@ -555,10 +555,15 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
 
             const builtin = BUILTINS[head];
             if (builtin) {
-              const setterType =
-                isOptional && !/\bundefined\b/.test(builtin.setterType)
-                  ? `${builtin.setterType} | undefined`
-                  : builtin.setterType;
+              const hasUndefined = isOptional || /\bundefined\b/.test(typeText);
+              const hasNull = /\bnull\b/.test(typeText);
+              let setterType = builtin.setterType;
+              if (hasNull && !/\bnull\b/.test(setterType)) {
+                setterType = `${setterType} | null`;
+              }
+              if (hasUndefined && !/\bundefined\b/.test(setterType)) {
+                setterType = `${setterType} | undefined`;
+              }
               resolved = {
                 name,
                 typeText: getterType,

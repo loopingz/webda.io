@@ -1,5 +1,26 @@
 # Changelog
 
+## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/debug-v4.0.0-rc.1...debug-v4.0.0-rc.2) (2026-12-12)
+
+
+### Features
+
+* **core:** debug mode for webda debug, fixed when the Core is created ([#1230](https://github.com/loopingz/webda.io/issues/1230)) ([237040e](https://github.com/loopingz/webda.io/commit/237040ef0b3b0aae45613051d02cbcb7c70189d2))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @webda/utils bumped to 4.0.0-rc.2
+    * @webda/workout bumped to 4.0.0-rc.2
+  * devDependencies
+    * @webda/compiler bumped to 4.0.0-rc.2
+    * @webda/core bumped to 4.0.0-rc.2
+    * @webda/test bumped to 4.0.0-rc.2
+  * peerDependencies
+    * @webda/core bumped from ^4.0.0-beta.1 to ^4.0.0-rc.2
+
 ## [4.0.0-rc.1](https://github.com/loopingz/webda.io/compare/debug-v4.0.0-beta.14...debug-v4.0.0-rc.1) (2026-11-14)
 
 

@@ -1,5 +1,21 @@
 # Changelog
 
+## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/sql-schema-v4.0.0-rc.1...sql-schema-v4.0.0-rc.2) (2026-12-12)
+
+
+### Features
+
+* **core:** apply relation delete policies with RelationIntegrity ([#1131](https://github.com/loopingz/webda.io/issues/1131)) ([7769898](https://github.com/loopingz/webda.io/commit/776989885c8ec9be7d24805d853db088b109de21)), closes [#1111](https://github.com/loopingz/webda.io/issues/1111)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @webda/models bumped to 4.0.0-rc.2
+  * peerDependencies
+    * @webda/models bumped to 4.0.0-rc.2
+
 ## [4.0.0-rc.1](https://github.com/loopingz/webda.io/compare/sql-schema-v4.0.0-beta.3...sql-schema-v4.0.0-rc.1) (2026-11-14)
 
 

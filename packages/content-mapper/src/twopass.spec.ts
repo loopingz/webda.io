@@ -101,7 +101,7 @@ describe("runTwoPass generator diagnostics", () => {
       mkdirSync(join(dir, "src"), { recursive: true });
       writeFileSync(
         join(dir, "src", "runtime.ts"),
-        `export const WEBDA_STORAGE = Symbol("WEBDA_STORAGE"); export class Model { [WEBDA_STORAGE]: any = {}; }`
+        `export const WEBDA_STORAGE = Symbol("WEBDA_STORAGE"); export class Model { [WEBDA_STORAGE]: any = {}; toJSON(): any { return this; } }`
       );
       writeFileSync(
         join(dir, "src", "task.model.ts"),
@@ -116,6 +116,64 @@ describe("runTwoPass generator diagnostics", () => {
       const text = res.injected.get(join(dir, "src", "task.model.ts").replace(/\\/g, "/"));
       expect(text).toContain("get due(): Date | undefined");
       expect(text).toContain("set due(value: string | number | Date | undefined)");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves | undefined and | null on Date accessors with explicit unions (#1227)", async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const dir = mkdtempSync(join(tmpdir(), "webda-date-union-"));
+    try {
+      writeFileSync(
+        join(dir, "tsconfig.json"),
+        JSON.stringify({
+          compilerOptions: { target: "es2022", module: "nodenext", moduleResolution: "nodenext", strict: true },
+          include: ["src/**/*"]
+        })
+      );
+      mkdirSync(join(dir, "src"), { recursive: true });
+      writeFileSync(
+        join(dir, "src", "runtime.ts"),
+        `export const WEBDA_STORAGE = Symbol("WEBDA_STORAGE"); export class Model { [WEBDA_STORAGE]: any = {}; toJSON(): any { return this; } }`
+      );
+      writeFileSync(
+        join(dir, "src", "inbox.model.ts"),
+        [
+          `import { Model } from "./runtime.js";`,
+          `export class InboxItem extends Model {`,
+          `  readAt?: Date;`,
+          `  clearedAt: Date | undefined;`,
+          `  nullableAt: Date | null = null;`,
+          `  optNullableAt?: Date | null;`,
+          `  markUnread(scheduledAt?: Date): void {`,
+          `    this.readAt = undefined;`,
+          `    this.readAt = scheduledAt;`,
+          `    this.clearedAt = undefined;`,
+          `    this.nullableAt = null;`,
+          `    this.optNullableAt = null;`,
+          `    this.optNullableAt = undefined;`,
+          `  }`,
+          `}`
+        ].join("\n")
+      );
+      const res = runTwoPass({
+        configFile: join(dir, "tsconfig.json"),
+        rootDir: join(dir, "src"),
+        storageModule: "./runtime.js",
+        qlModule: "./runtime.js"
+      });
+      expect(res.diagnostics).toEqual([]);
+      const text = res.injected.get(join(dir, "src", "inbox.model.ts").replace(/\\/g, "/"));
+      expect(text).toContain("get readAt(): Date | undefined");
+      expect(text).toContain("set readAt(value: string | number | Date | undefined)");
+      expect(text).toContain("get clearedAt(): Date | undefined");
+      expect(text).toContain("set clearedAt(value: string | number | Date | undefined)");
+      expect(text).toContain("get nullableAt(): Date | null");
+      expect(text).toContain("set nullableAt(value: string | number | Date | null)");
+      expect(text).toContain("get optNullableAt(): Date | null | undefined");
+      expect(text).toContain("set optNullableAt(value: string | number | Date | null | undefined)");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

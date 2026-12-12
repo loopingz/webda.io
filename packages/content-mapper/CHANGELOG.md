@@ -1,5 +1,23 @@
 # Changelog
 
+## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/content-mapper-v4.0.0-rc.1...content-mapper-v4.0.0-rc.2) (2026-12-12)
+
+
+### Features
+
+* **core:** apply relation delete policies with RelationIntegrity ([#1131](https://github.com/loopingz/webda.io/issues/1131)) ([7769898](https://github.com/loopingz/webda.io/commit/776989885c8ec9be7d24805d853db088b109de21)), closes [#1111](https://github.com/loopingz/webda.io/issues/1111)
+* **core:** debug mode for webda debug, fixed when the Core is created ([#1230](https://github.com/loopingz/webda.io/issues/1230)) ([237040e](https://github.com/loopingz/webda.io/commit/237040ef0b3b0aae45613051d02cbcb7c70189d2))
+* **core:** let [@sanitize](https://github.com/sanitize) cover a free-form attribute; read the keyword next to a $ref ([#1087](https://github.com/loopingz/webda.io/issues/1087)) ([d82fc7b](https://github.com/loopingz/webda.io/commit/d82fc7b428b576e6f575e65fc9824b3f9fe05675))
+* **core:** packaging phase, commands that build artifacts skip the configuration sources ([#1226](https://github.com/loopingz/webda.io/issues/1226)) ([d7aa285](https://github.com/loopingz/webda.io/commit/d7aa285f397d1ed257d4466bf2d9224926f76876))
+
+
+### Bug Fixes
+
+* **content-mapper:** fail emitProject on non-warning generator diagnostics ([7005085](https://github.com/loopingz/webda.io/commit/7005085b6bbe3cbe1b4b8c22b8721c9ad7ffb45e))
+* **content-mapper:** preserve | undefined and | null on builtin Date accessors ([#1227](https://github.com/loopingz/webda.io/issues/1227)) ([#1237](https://github.com/loopingz/webda.io/issues/1237)) ([92d5cf0](https://github.com/loopingz/webda.io/commit/92d5cf071519a84ebfd5c271c31067058c21223c))
+* **content-mapper:** preserve | undefined on optional property accessors ([6a537b4](https://github.com/loopingz/webda.io/commit/6a537b4c7c7a2432fd64bf41ee921ca3667bdc5e))
+* **content-mapper:** resolve node_modules inherited ServiceParameters without .d suffix ([3d3e90d](https://github.com/loopingz/webda.io/commit/3d3e90da098e460af44bf94dbd6b42c25ab71759))
+
 ## [4.0.0-rc.1](https://github.com/loopingz/webda.io/compare/content-mapper-v4.0.0-beta.11...content-mapper-v4.0.0-rc.1) (2026-11-14)
 
 

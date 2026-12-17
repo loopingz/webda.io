@@ -137,6 +137,18 @@
     * @webda/async bumped from ^3.7.1 to ^3.7.2
     * @webda/core bumped from ^3.15.1 to ^3.16.0
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/kubernetes-v4.0.0-rc.2...kubernetes-v4.0.0-rc.3) (2026-12-17)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @webda/async bumped to 4.0.0-rc.3
+    * @webda/core bumped to 4.0.0-rc.3
+  * devDependencies
+    * @webda/compiler bumped to 4.0.0-rc.3
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/kubernetes-v4.0.0-rc.1...kubernetes-v4.0.0-rc.2) (2026-12-12)
 
 

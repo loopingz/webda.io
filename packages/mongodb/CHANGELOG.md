@@ -200,6 +200,18 @@
   * devDependencies
     * @webda/shell bumped from ^3.10.1 to ^3.11.0
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/mongo-v4.0.0-rc.2...mongo-v4.0.0-rc.3) (2026-12-17)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @webda/core bumped to 4.0.0-rc.3
+  * devDependencies
+    * @webda/bench bumped to 4.0.0-rc.3
+    * @webda/compiler bumped to 4.0.0-rc.3
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/mongo-v4.0.0-rc.1...mongo-v4.0.0-rc.2) (2026-12-12)
 
 

@@ -448,7 +448,11 @@ function render(r: Resolved): string {
       lines.push(`${i}  if (value instanceof ${r.runtimeClass}) {`);
       lines.push(`${i}    ${slot} = value;`);
       lines.push(`${i}  } else if (value != null) {`);
-      lines.push(`${i}    const inst: ${r.typeText} = ${slot} || new ${r.runtimeClass}(${r.ctorArg ?? ""});`);
+      // `typeText` is the getter's type, with `| undefined` for an optional relation; the slot is `any`, so the
+      // declared type is not narrowed by the `|| new ...` and `inst.set()` would fail a strict build (TS18048).
+      lines.push(
+        `${i}    const inst: NonNullable<${r.typeText}> = ${slot} || new ${r.runtimeClass}(${r.ctorArg ?? ""});`
+      );
       lines.push(`${i}    inst.set(value as any);`);
       lines.push(`${i}    ${slot} = inst;`);
       lines.push(`${i}  } else {`);

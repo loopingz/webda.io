@@ -178,4 +178,56 @@ describe("runTwoPass generator diagnostics", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("types the setter's relation instance without undefined for optional relations", async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const dir = mkdtempSync(join(tmpdir(), "webda-optional-relation-"));
+    try {
+      writeFileSync(
+        join(dir, "tsconfig.json"),
+        JSON.stringify({
+          compilerOptions: { target: "es2022", module: "nodenext", moduleResolution: "nodenext", strict: true },
+          include: ["src/**/*"]
+        })
+      );
+      mkdirSync(join(dir, "src"), { recursive: true });
+      writeFileSync(
+        join(dir, "src", "runtime.ts"),
+        [
+          `export const WEBDA_STORAGE = Symbol("WEBDA_STORAGE");`,
+          `export class Model { [WEBDA_STORAGE]: any = {}; toJSON(): any { return this; } }`,
+          `export class Link<T> {`,
+          `  constructor(public model: new () => T) {}`,
+          `  /** @WebdaAutoSetter */`,
+          `  set(id: string): void { void id; }`,
+          `}`
+        ].join("\n")
+      );
+      writeFileSync(
+        join(dir, "src", "cable.model.ts"),
+        [
+          `import { Link, Model } from "./runtime.js";`,
+          `export class Port extends Model {}`,
+          `export class Cable extends Model {`,
+          `  a!: Link<Port>;`,
+          `  b?: Link<Port>;`,
+          `}`
+        ].join("\n")
+      );
+      const res = runTwoPass({
+        configFile: join(dir, "tsconfig.json"),
+        rootDir: join(dir, "src"),
+        storageModule: "./runtime.js",
+        qlModule: "./runtime.js"
+      });
+      expect(res.diagnostics).toEqual([]);
+      const text = res.injected.get(join(dir, "src", "cable.model.ts").replace(/\\/g, "/"));
+      expect(text).toContain("get b(): Link<Port> | undefined");
+      expect(text).toContain("const inst: NonNullable<Link<Port> | undefined> = ");
+      expect(text).toContain("const inst: NonNullable<Link<Port>> = ");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

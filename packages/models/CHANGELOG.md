@@ -1,5 +1,14 @@
 # Changelog
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/models-v4.0.0-rc.2...models-v4.0.0-rc.3) (2026-12-17)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @webda/compiler bumped to 4.0.0-rc.3
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/models-v4.0.0-rc.1...models-v4.0.0-rc.2) (2026-12-12)
 
 

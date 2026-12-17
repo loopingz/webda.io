@@ -1,5 +1,14 @@
 # Changelog
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/compiler-v4.0.0-rc.2...compiler-v4.0.0-rc.3) (2026-12-17)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @webda/content-mapper bumped to 4.0.0-rc.3
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/compiler-v4.0.0-rc.1...compiler-v4.0.0-rc.2) (2026-12-12)
 
 

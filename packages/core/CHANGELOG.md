@@ -3,6 +3,19 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/core-v4.0.0-rc.2...core-v4.0.0-rc.3) (2026-12-17)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @webda/cache bumped to 4.0.0-rc.3
+    * @webda/models bumped to 4.0.0-rc.3
+  * devDependencies
+    * @webda/compiler bumped to 4.0.0-rc.3
+    * @webda/content-mapper bumped to 4.0.0-rc.3
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/core-v4.0.0-rc.1...core-v4.0.0-rc.2) (2026-12-12)
 
 

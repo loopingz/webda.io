@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/content-mapper-v4.0.0-rc.2...content-mapper-v4.0.0-rc.3) (2026-12-17)
+
+
+### Bug Fixes
+
+* **content-mapper:** type optional relation setter instances without undefined ([#1238](https://github.com/loopingz/webda.io/issues/1238)) ([c3f27ba](https://github.com/loopingz/webda.io/commit/c3f27badc7fc5483688144910aa2bed05e97378c))
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/content-mapper-v4.0.0-rc.1...content-mapper-v4.0.0-rc.2) (2026-12-12)
 
 

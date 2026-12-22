@@ -31,6 +31,8 @@ on:
 
 permissions:
   contents: write
+  # OIDC token for the AWS role that publishes to S3 (no AWS key is stored in GitHub)
+  id-token: write
 
 concurrency:
   group: docs-deploy-${{ inputs.lane || 'latest' }}
@@ -104,3 +106,39 @@ jobs:
             v3
             v4
           folder: docs/build
+
+      # Second copy of the site, in the S3 bucket behind CloudFront. The role, the bucket and the distribution are
+      # repository variables (AWS_DEPLOY_ROLE, SITE_BUCKET, SITE_DISTRIBUTION): without them these steps are skipped.
+      # The role only trusts main and maintenance/v3.x: a run started on another branch skips them too.
+      - name: AWS credentials for the site bucket
+        if: ${{ vars.AWS_DEPLOY_ROLE != '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/maintenance/v3.x') }}
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE }}
+          aws-region: us-west-2
+
+      # Each lane owns one folder and deletes there what it no longer builds: the root for latest, which leaves the
+      # other lanes' folders alone, /<lane>/ otherwise. Hashed files (assets/) are cached for a year, the rest is
+      # revalidated on each visit.
+      - name: Publish to S3 and refresh CloudFront
+        if: ${{ vars.AWS_DEPLOY_ROLE != '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/maintenance/v3.x') }}
+        env:
+          LANE: ${{ inputs.lane || 'latest' }}
+          SITE_BUCKET: ${{ vars.SITE_BUCKET }}
+          SITE_DISTRIBUTION: ${{ vars.SITE_DISTRIBUTION }}
+        run: |
+          set -euo pipefail
+          if [ "$LANE" = "latest" ]; then
+            target="s3://$SITE_BUCKET"
+            keep=(--exclude "v3/*" --exclude "v4/*")
+            paths="/*"
+          else
+            target="s3://$SITE_BUCKET/$LANE"
+            keep=()
+            paths="/$LANE/*"
+          fi
+          aws s3 sync docs/build/assets "$target/assets" --delete \
+            --cache-control "public, max-age=31536000, immutable"
+          aws s3 sync docs/build "$target" --delete --exclude "CNAME" --exclude "assets/*" "${keep[@]}" \
+            --cache-control "public, max-age=0, must-revalidate"
+          aws cloudfront create-invalidation --distribution-id "$SITE_DISTRIBUTION" --paths "$paths"

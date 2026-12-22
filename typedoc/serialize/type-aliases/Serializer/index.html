@@ -9,9 +9,9 @@
 
 <link rel="preconnect" href="https://www.googletagmanager.com">
 <script>!function(){function a(){dataLayer.push(arguments)}window.dataLayer=window.dataLayer||[],window.gtag=a;var e=null;try{e=localStorage.getItem("webda.consent")}catch(a){}a("consent","default",{ad_storage:"denied",ad_user_data:"denied",ad_personalization:"denied",analytics_storage:"granted"===e?"granted":"denied",wait_for_update:500}),a("js",new Date),a("config","G-8QE1GS556P",{anonymize_ip:!0,page_location:location.origin+location.pathname,page_referrer:""})}()</script>
-<script async src="https://www.googletagmanager.com/gtag/js?id=G-8QE1GS556P"></script><link rel="stylesheet" href="/assets/css/styles.fd5613e5.css">
-<script src="/assets/js/runtime~main.ac548ce8.js" defer="defer"></script>
-<script src="/assets/js/main.ee995eba.js" defer="defer"></script>
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-8QE1GS556P"></script><link rel="stylesheet" href="/assets/css/styles.e84deb24.css">
+<script src="/assets/js/runtime~main.3500236a.js" defer="defer"></script>
+<script src="/assets/js/main.3a2a8a9d.js" defer="defer"></script>
 </head>
 <body>
 <svg style="display: none;"><defs>
@@ -23,7 +23,7 @@
 <blockquote>
 <p><strong>Serializer</strong>&lt;<code>T</code>&gt; = <code>object</code></p>
 </blockquote>
-<p>Defined in: <a href="https://github.com/loopingz/webda.io/blob/5557dc11ef00db006826568deafc51434cedb0b2/packages/serialize/src/serializer.ts#L67" target="_blank" rel="noopener noreferrer" class="">serializer.ts:67</a></p>
+<p>Defined in: <a href="https://github.com/loopingz/webda.io/blob/8ed4eee03cfb6636a01e9166d76c1120eb12d9f7/packages/serialize/src/serializer.ts#L67" target="_blank" rel="noopener noreferrer" class="">serializer.ts:67</a></p>
 <p>Defines the serialization and deserialization behavior for a specific type.</p>
 <p>Serializers transform objects into JSON-compatible values while preserving type information
 in metadata. During deserialization, the metadata is used to reconstruct the original object.</p>
@@ -38,7 +38,7 @@ in metadata. During deserialization, the metadata is used to reconstruct the ori
 <blockquote>
 <p><strong>constructorType</strong>: <a class="" href="/typedoc/serialize/type-aliases/Constructor"><code>Constructor</code></a>&lt;<code>T</code>&gt; &amp; <code>object</code> | <code>null</code></p>
 </blockquote>
-<p>Defined in: <a href="https://github.com/loopingz/webda.io/blob/5557dc11ef00db006826568deafc51434cedb0b2/packages/serialize/src/serializer.ts#L80" target="_blank" rel="noopener noreferrer" class="">serializer.ts:80</a></p>
+<p>Defined in: <a href="https://github.com/loopingz/webda.io/blob/8ed4eee03cfb6636a01e9166d76c1120eb12d9f7/packages/serialize/src/serializer.ts#L80" target="_blank" rel="noopener noreferrer" class="">serializer.ts:80</a></p>
 <p>The constructor of the type being serialized.</p>
 <p>Set to <code>null</code> for primitive types (bigint, null, undefined, NaN, Infinity).
 When set, enables automatic constructor-based serializer lookup.</p>
@@ -49,7 +49,7 @@ When set, enables automatic constructor-based serializer lookup.</p>
 <blockquote>
 <p><code>optional</code> <strong>deserializer?</strong>: (<code>obj</code>, <code>metadata</code>, <code>context</code>) =&gt; <code>T</code></p>
 </blockquote>
-<p>Defined in: <a href="https://github.com/loopingz/webda.io/blob/5557dc11ef00db006826568deafc51434cedb0b2/packages/serialize/src/serializer.ts#L128" target="_blank" rel="noopener noreferrer" class="">serializer.ts:128</a></p>
+<p>Defined in: <a href="https://github.com/loopingz/webda.io/blob/8ed4eee03cfb6636a01e9166d76c1120eb12d9f7/packages/serialize/src/serializer.ts#L128" target="_blank" rel="noopener noreferrer" class="">serializer.ts:128</a></p>
 <p>Reconstructs the original object from its serialized representation.</p>
 <p>Receives the raw value from JSON.parse and the metadata produced by the serializer.
 Should reconstruct the object with proper type information and references.</p>
@@ -73,7 +73,7 @@ Should reconstruct the object with proper type information and references.</p>
 <blockquote>
 <p><code>optional</code> <strong>serializer?</strong>: (<code>obj</code>, <code>context</code>) =&gt; <code>object</code></p>
 </blockquote>
-<p>Defined in: <a href="https://github.com/loopingz/webda.io/blob/5557dc11ef00db006826568deafc51434cedb0b2/packages/serialize/src/serializer.ts#L103" target="_blank" rel="noopener noreferrer" class="">serializer.ts:103</a></p>
+<p>Defined in: <a href="https://github.com/loopingz/webda.io/blob/8ed4eee03cfb6636a01e9166d76c1120eb12d9f7/packages/serialize/src/serializer.ts#L103" target="_blank" rel="noopener noreferrer" class="">serializer.ts:103</a></p>
 <p>Converts an object to a JSON-compatible representation.</p>
 <p>Returns both the serialized value and optional metadata. Metadata is used during
 deserialization to restore the object&#x27;s original type and structure.</p>

@@ -68,8 +68,8 @@ nvm install 24      # or the installer of your choice: latest release of the lin
 ```
 
 - **The package manager warns, it does not block.** npm and pnpm print an `Unsupported engine` warning when Node.js
-  is outside the range. Set `engine-strict=true` in your `.npmrc` to turn the warning into an error, which is
-  recommended in continuous integration.
+  is outside the range. Set `engine-strict=true` in your `.npmrc` (npm) or `engineStrict: true` in `pnpm-workspace.yaml`
+  (pnpm) to turn the warning into an error, which is recommended in continuous integration.
 - **Upgrading Webda can ask for a newer Node.js.** The floor moves with every Webda release, including patch
   releases. The update is always inside a line you already run.
 - **Managed runtimes are patched for you.** AWS Lambda and Azure Functions apply the security releases of a line

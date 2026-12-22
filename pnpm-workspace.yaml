@@ -3,3 +3,17 @@ packages:
   - sample-app
   - sample-apps/*
   - docs
+
+linkWorkspacePackages: true
+
+overrides:
+  whatwg-url: ^14.0.0
+  webpackbar: ^7.0.0
+
+# Dependencies allowed to run their install scripts
+allowBuilds:
+  "@parcel/watcher": true
+  core-js: false
+  esbuild: true
+  protobufjs: true
+  unrs-resolver: true

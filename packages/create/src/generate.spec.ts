@@ -59,6 +59,7 @@ class GenerateTest {
       "AGENTS.md",
       "CLAUDE.md",
       "package.json",
+      "pnpm-workspace.yaml",
       "src/app.ts",
       "webda.config.json"
     ]);
@@ -94,6 +95,11 @@ class GenerateTest {
         assert.match(files.get(".npmrc"), /^legacy-peer-deps=true$/m);
       } else {
         assert.ok(!files.has(".npmrc"), `${pm} gets no .npmrc`);
+      }
+      if (pm === "pnpm") {
+        assert.match(files.get("pnpm-workspace.yaml"), /^allowBuilds:\n  esbuild: true$/m);
+      } else {
+        assert.ok(!files.has("pnpm-workspace.yaml"), `${pm} gets no pnpm-workspace.yaml`);
       }
     }
   }

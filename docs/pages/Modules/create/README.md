@@ -22,6 +22,9 @@ pnpm create @webda my-app --store postgres --transports rest,graphql --yes
 With `npm`, the generated app also gets a `.npmrc` setting `legacy-peer-deps=true`: npm 10 (bundled with Node 22) crashes
 on the optional peer dependencies of vitest/vite. It is safe to remove with npm >= 11.
 
+With `pnpm`, it gets a `pnpm-workspace.yaml` allowing the install script of `esbuild`: pnpm >= 11 refuses to install
+when a dependency has an install script it was not told about.
+
 The generated app contains `AGENTS.md`, `CLAUDE.md` and skills in `.agents/skills/`.
 In an existing v4 project, Claude Code users can install the same skills:
 

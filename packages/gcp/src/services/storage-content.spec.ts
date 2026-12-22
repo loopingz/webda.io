@@ -227,22 +227,18 @@ class GCSStorageContentTest extends WebdaApplicationTest {
     const getRealBucket = Storage.prototype.getStorageBucket.bind(this.storage);
     this.storage.parameters.credentials = { client_email: "default@example.test", private_key: "default-key" };
     assert.strictEqual(
-      (getRealBucket(TEST_BUCKET).storage as any).storageTransport.authClient.jsonContent.client_email,
+      (getRealBucket(TEST_BUCKET).storage as any).authClient.jsonContent.client_email,
       "default@example.test"
     );
     const source = getRealBucket(TEST_BUCKET, "http://127.0.0.1:4443", "source").storage;
     const destination = getRealBucket(TEST_BUCKET, "http://127.0.0.1:4443", "destination").storage;
     assert.notStrictEqual(source, destination);
     assert.strictEqual(getRealBucket(TEST_BUCKET, "http://127.0.0.1:4443", "source").storage, source);
-    assert.strictEqual((source as any).storageTransport.authClient.jsonContent.client_email, "source@example.test");
-    assert.strictEqual(
-      (destination as any).storageTransport.authClient.jsonContent.client_email,
-      "destination@example.test"
-    );
+    assert.strictEqual((source as any).authClient.jsonContent.client_email, "source@example.test");
+    assert.strictEqual((destination as any).authClient.jsonContent.client_email, "destination@example.test");
     assert.strictEqual((destination as any).projectId, "destination-project");
     assert.strictEqual(
-      (getRealBucket(TEST_BUCKET, undefined, "source").storage as any).storageTransport.authClient.jsonContent
-        .client_email,
+      (getRealBucket(TEST_BUCKET, undefined, "source").storage as any).authClient.jsonContent.client_email,
       "source@example.test"
     );
     const endpoint = "http://127.0.0.1:4443";
@@ -265,7 +261,7 @@ class GCSStorageContentTest extends WebdaApplicationTest {
     this.storage.parameters.credentialProfiles = undefined;
     assert.throws(() => getRealBucket(TEST_BUCKET, undefined, "missing"), ContentCredentialNotFoundError);
     const inherited = getRealBucket(TEST_BUCKET, undefined, undefined).storage;
-    assert.strictEqual((inherited as any).storageTransport.authClient.jsonContent.client_email, "default@example.test");
+    assert.strictEqual((inherited as any).authClient.jsonContent.client_email, "default@example.test");
   }
 
   @test

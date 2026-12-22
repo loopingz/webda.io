@@ -771,7 +771,7 @@ This ensures that metadata works correctly across different environments and Typ
 
 The library uses TC39 stage 3 decorators (ES2022), which require:
 
-- **Node.js:** >=22.0.0 (native support)
+- **Node.js:** >=24.15.0 (native support)
 - **TypeScript:** >=5.0.0 (with `experimentalDecorators: false`)
 - **Browsers:** Modern browsers with ES2022 support, or use a transpiler like Babel
 

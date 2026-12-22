@@ -26,7 +26,7 @@
     "codemod": "jscodeshift --parser=ts --extensions=tsx,ts -t ../codemod/current.mjs src"
   },
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=24.15.0"
   },
   "dependencies": {
     "@webda/core": "workspace:*",

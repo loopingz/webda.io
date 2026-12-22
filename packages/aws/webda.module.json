@@ -321,7 +321,7 @@
                 "description": "Role to set on the function"
               },
               "Runtime": {
-                "default": "nodejs22.x",
+                "default": "nodejs24.x",
                 "description": "Type of Runtime to use",
                 "type": "string"
               },

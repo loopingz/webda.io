@@ -30,7 +30,7 @@
     "lint:fix": "eslint --fix"
   },
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=24.15.0"
   },
   "dependencies": {
     "@webda/core": "workspace:*",

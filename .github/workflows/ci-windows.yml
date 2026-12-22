@@ -23,7 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         # Pull requests and pushes test the latest Node, the daily and on demand runs the older one
-        node: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["22"]' || '["26"]') }}
+        node: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["24"]' || '["26"]') }}
     name: Build with NodeJS v${{ matrix.node }} on Windows
     env:
       FORCE_COLOR: 1

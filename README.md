@@ -36,7 +36,7 @@ workflow using GitHub Actions, Bazel, Jenkins, ...
 
 ## Quickstart
 
-Webda requires Node.js 22 or later.
+Webda requires Node.js 24.15 or later.
 
 ```shell
 npm create @webda my-app
@@ -157,7 +157,7 @@ consider it as the applicationContext.xml of Spring if you prefer, with Beans=Se
 
 ## Requirements
 
-Node.js >= 22.0.0
+Node.js >= 24.15.0
 
 <!-- README_FOOTER -->
 

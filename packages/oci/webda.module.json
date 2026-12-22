@@ -106,7 +106,7 @@
         "description": "Parameters of the {@link ContainerDeployer}\n\nEvery string can use the deployment templates: `${package.version}`, `${git.commit}`,\n`${deployment}`, `${deployer.name}`, `${env.MY_VAR}`, ...",
         "properties": {
           "baseImage": {
-            "default": "node:22-slim",
+            "default": "node:24-slim",
             "description": "Base image, `scratch` for none",
             "type": "string"
           },

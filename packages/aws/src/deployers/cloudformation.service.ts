@@ -16,7 +16,7 @@ import {
 /**
  * Default runtime of the Lambda function
  */
-export const LAMBDA_LATEST_VERSION = "nodejs22.x";
+export const LAMBDA_LATEST_VERSION = "nodejs24.x";
 
 /**
  * Sections of the template, in the order they are generated
@@ -201,7 +201,7 @@ export class CloudFormationDeployerParameters extends AWSDeployerParameters {
     /**
      * Type of Runtime to use
      *
-     * @default "nodejs22.x"
+     * @default "nodejs24.x"
      */
     Runtime?: string;
     /**

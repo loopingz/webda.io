@@ -56,7 +56,7 @@ class ContainerDeployerTest extends WebdaApplicationTest {
   @test
   defaults() {
     const params = new ContainerDeployerParameters().load({ workdir: "/srv/" });
-    assert.strictEqual(params.baseImage, "node:22-slim");
+    assert.strictEqual(params.baseImage, "node:24-slim");
     assert.deepStrictEqual(params.entrypoint, ["node", "/srv/node_modules/@webda/core/lib/bin/cli.js"]);
     assert.deepStrictEqual(params.cmd, ["serve", "--bind", "0.0.0.0"]);
     assert.deepStrictEqual(params.tags, ["${git.version}"]);

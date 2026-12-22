@@ -7,7 +7,7 @@ For a larger walkthrough (relations, services, REST, GraphQL and gRPC), see
 
 ## First steps
 
-Create the project with the Webda scaffolder (Node.js >= 22):
+Create the project with the Webda scaffolder (Node.js >= 24.15):
 
 ```bash
 npm create @webda contacts -- --yes

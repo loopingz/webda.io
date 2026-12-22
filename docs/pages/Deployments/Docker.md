@@ -7,13 +7,13 @@ You can use webda to build your Docker image for you
 Package the application with its deployment, then copy the package in the image:
 
 ```dockerfile
-FROM node:22 AS build
+FROM node:24 AS build
 WORKDIR /src
 COPY . .
 RUN corepack enable && pnpm install --frozen-lockfile && pnpm run build
 RUN pnpm exec webda -d production package -o /package
 
-FROM node:22-slim
+FROM node:24-slim
 WORKDIR /app
 COPY --from=build /package .
 CMD ["node", "node_modules/@webda/core/lib/bin/cli.js", "serve", "--bind", "0.0.0.0"]
@@ -43,7 +43,7 @@ The base image must be pinned by digest for the image to stay the same over time
     {
       "name": "Image",
       "type": "Webda/ContainerDeployer",
-      "baseImage": "node:22-slim@sha256:<digest>",
+      "baseImage": "node:24-slim@sha256:<digest>",
       "image": "ghcr.io/my-org/my-app"
     }
   ]

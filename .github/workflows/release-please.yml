@@ -21,33 +21,33 @@ jobs:
       releases_created: ${{ steps.release.outputs.releases_created }}
     steps:
       # In a monorepo `release_created` only covers the root package; `releases_created` covers all
-      - uses: googleapis/release-please-action@v4
+      - uses: googleapis/release-please-action@v5
         id: release
         with:
           target-branch: ${{ github.ref_name }}
 
       - name: Checkout repository
         if: ${{ steps.release.outputs.releases_created == 'true' || inputs.publish_ref }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.publish_ref || github.sha }}
 
       # The release scripts come from the workflow commit, which can be newer than `publish_ref`
       - name: Checkout release scripts
         if: ${{ steps.release.outputs.releases_created == 'true' || inputs.publish_ref }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: .release-tools
           sparse-checkout: scripts/publish-release.sh
           sparse-checkout-cone-mode: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: ${{ steps.release.outputs.releases_created == 'true' || inputs.publish_ref }}
         with:
           node-version: 26
           registry-url: "https://registry.npmjs.org"
 
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: ${{ steps.release.outputs.releases_created == 'true' || inputs.publish_ref }}
 
       - name: Build
@@ -66,7 +66,7 @@ jobs:
       # branch whenever the base branch moves, so this is re-applied on every update.
       - name: Checkout release PR
         if: ${{ steps.release.outputs.pr }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
           path: release-pr

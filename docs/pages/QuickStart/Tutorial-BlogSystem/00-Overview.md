@@ -48,7 +48,7 @@ GraphQL and gRPC expose the same model operations and permissions.
 
 ## Prerequisites
 
-- **Node.js** ≥ 24.15.0 (`node -v`)
+- **Node.js** 24 or 26, latest security release (`node -v`)
 - **npm** (bundled with Node.js) or **pnpm**
 - **curl** (for the REST verification steps)
 - **jq** (optional, for pretty-printing JSON)

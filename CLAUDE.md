@@ -15,7 +15,7 @@ This document provides comprehensive guidance for Claude when working with the W
 **Repository**: https://github.com/loopingz/webda.io
 **Documentation**: https://docs.webda.io
 **License**: LGPL-3.0-only
-**Node Version**: >= 24.15.0
+**Node Version**: latest security release of Node.js 24 or 26 (`engines`, refreshed with `node scripts/update-node-engines.mjs`)
 
 ## Project Structure
 

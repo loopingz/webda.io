@@ -22,5 +22,9 @@ jobs:
         with:
           node-version: 24
 
+      # A release must not accept a Node.js version with a known vulnerability
+      - name: Check the required Node.js versions
+        run: node scripts/update-node-engines.mjs --check
+
       - name: Build
         run: pnpm install && pnpm run build

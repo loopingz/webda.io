@@ -183,7 +183,7 @@ pnpm add @webda/decorators
 
 ## Requirements
 
-- **Node.js:** >=24.15.0
+- **Node.js:** 24 or 26, latest security release
 - **TypeScript:** >=5.0.0 (with `experimentalDecorators: false`)
 - **Module System:** ES Modules (ESM)
 
@@ -386,7 +386,7 @@ This detection happens automatically, allowing you to write a single implementat
 - **Version:** 4.0.0-beta.1
 - **License:** LGPL-3.0-only
 - **Repository:** [github.com/loopingz/webda.io](https://github.com/loopingz/webda.io)
-- **Node.js:** >=24.15.0
+- **Node.js:** 24 or 26, latest security release
 - **Dependencies:** None
 - **Module Type:** ES Module (ESM)
 

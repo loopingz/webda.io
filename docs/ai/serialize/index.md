@@ -284,7 +284,7 @@ pnpm add @webda/serialize
 
 ## Requirements
 
-- **Node.js:** >=24.15.0
+- **Node.js:** 24 or 26, latest security release
 - **Module System:** ES Modules (ESM)
 
 ## Quick Start
@@ -360,7 +360,7 @@ obj.self = obj;
 - **Version:** 4.0.0-beta.1
 - **License:** LGPL-3.0-only
 - **Repository:** [github.com/loopingz/webda.io](https://github.com/loopingz/webda.io)
-- **Node.js:** >=24.15.0
+- **Node.js:** 24 or 26, latest security release
 - **Module Type:** ES Module (ESM)
 - **Dependencies:** Zero runtime dependencies
 

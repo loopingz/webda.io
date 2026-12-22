@@ -156,7 +156,7 @@ pnpm add @webda/utils
 
 ## Requirements
 
-- **Node.js:** >=24.15.0
+- **Node.js:** 24 or 26, latest security release
 - **Module System:** ES Modules (ESM)
 
 ## Quick Start
@@ -332,7 +332,7 @@ Track method execution states, measure durations, and record transitions for deb
 - **Version:** 4.0.0-beta.1
 - **License:** LGPL-3.0-only
 - **Repository:** [github.com/loopingz/webda.io](https://github.com/loopingz/webda.io)
-- **Node.js:** >=24.15.0
+- **Node.js:** 24 or 26, latest security release
 - **Module Type:** ES Module (ESM)
 
 ## Next Steps

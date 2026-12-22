@@ -43,6 +43,10 @@ jobs:
   docs:
     needs: release-please
     if: ${{ needs.release-please.outputs.releases_created == 'true' }}
+    # What docs.yml asks for: a called workflow cannot have more than its caller grants
+    permissions:
+      contents: write
+      id-token: write
     uses: ./.github/workflows/docs.yml
     with:
       ref: ${{ github.sha }}

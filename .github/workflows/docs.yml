@@ -30,6 +30,8 @@ on:
 
 permissions:
   contents: write
+  # OIDC token for the AWS role that publishes to S3 (no AWS key is stored in GitHub)
+  id-token: write
 
 concurrency:
   group: docs-deploy-v3
@@ -78,3 +80,29 @@ jobs:
           force: false
           attempt-limit: 5
           folder: docs/build
+
+      # Second copy of the v3 documentation, in the S3 bucket behind CloudFront, as main does for its lanes. The role,
+      # the bucket and the distribution are repository variables (AWS_DEPLOY_ROLE, SITE_BUCKET, SITE_DISTRIBUTION):
+      # without them these steps are skipped. The role only trusts main and this branch.
+      - name: AWS credentials for the site bucket
+        if: ${{ vars.AWS_DEPLOY_ROLE != '' && github.ref == 'refs/heads/maintenance/v3.x' }}
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE }}
+          aws-region: us-west-2
+
+      # This lane owns /v3/ and deletes there what it no longer builds. Hashed files (assets/) are cached for a year,
+      # the rest is revalidated on each visit.
+      - name: Publish to S3 and refresh CloudFront
+        if: ${{ vars.AWS_DEPLOY_ROLE != '' && github.ref == 'refs/heads/maintenance/v3.x' }}
+        env:
+          SITE_BUCKET: ${{ vars.SITE_BUCKET }}
+          SITE_DISTRIBUTION: ${{ vars.SITE_DISTRIBUTION }}
+        run: |
+          set -euo pipefail
+          target="s3://$SITE_BUCKET/v3"
+          aws s3 sync docs/build/assets "$target/assets" --delete \
+            --cache-control "public, max-age=31536000, immutable"
+          aws s3 sync docs/build "$target" --delete --exclude "CNAME" --exclude "assets/*" \
+            --cache-control "public, max-age=0, must-revalidate"
+          aws cloudfront create-invalidation --distribution-id "$SITE_DISTRIBUTION" --paths "/v3/*"

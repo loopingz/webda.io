@@ -219,7 +219,12 @@ const sidebars = {
       type: "category",
       label: "Migration",
       link: { type: "doc", id: "Migration/Migration" },
-      items: ["Migration/Authentication-v3-to-v4", "Migration/Cron-v3-to-v4", "Migration/Stores-v3-to-v4"]
+      items: [
+        "Migration/NodeJS",
+        "Migration/Authentication-v3-to-v4",
+        "Migration/Cron-v3-to-v4",
+        "Migration/Stores-v3-to-v4"
+      ]
     }
   ]
 };

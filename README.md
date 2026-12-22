@@ -157,7 +157,8 @@ consider it as the applicationContext.xml of Spring if you prefer, with Beans=Se
 
 ## Requirements
 
-Node.js 24 or 26, at their latest security release (see `engines` in each package)
+Node.js 24 or 26, at their latest security release (see `engines` in each package). The reasons are explained in
+[Node.js support](https://docs.webda.io/Migration/NodeJS).
 
 <!-- README_FOOTER -->
 

@@ -93,6 +93,10 @@ jobs:
       # Add a branch and its lanes here when a new major version is maintained.
       matrix:
         lane: ${{ fromJSON('{"main":["latest","v4"],"maintenance/v3.x":["v3"]}')[github.ref_name] }}
+    # What docs.yml asks for: a called workflow cannot have more than its caller grants
+    permissions:
+      contents: write
+      id-token: write
     uses: ./.github/workflows/docs.yml
     with:
       ref: ${{ github.sha }}

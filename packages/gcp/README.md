@@ -65,6 +65,28 @@ Authentication uses Application Default Credentials. Set `GOOGLE_APPLICATION_CRE
 GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json webda serve
 ```
 
+### Storage emulator
+
+The GCS client authenticates every request, even on a custom `endpoint`. With an emulator such as
+[fake-gcs-server](https://github.com/fsouza/fake-gcs-server), the token exchange of fake credentials fails before the
+emulator is reached (`invalid_grant`). Set `unauthenticated` to send the requests as they are:
+
+```json
+{
+  "uploads": {
+    "type": "GoogleCloudStorage",
+    "bucket": "my-app-uploads",
+    "endpoint": "http://127.0.0.1:4443",
+    "projectId": "local",
+    "unauthenticated": true
+  }
+}
+```
+
+The credentials, when there are some, are still used to sign URLs. Without credentials, set `projectId`: it cannot
+be detected. Never enable `unauthenticated` against Google Cloud Storage. In your own code, pass
+`authClient: new UnauthenticatedGoogleAuth()` to a `GCSFinder` or to a GCS client to get the same behavior.
+
 ## Reference
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/gcp/`.

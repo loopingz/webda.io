@@ -40,10 +40,11 @@
     "@google-cloud/firestore": "^9.4.1",
     "@google-cloud/kms": "^6.5.1",
     "@google-cloud/pubsub": "^6.5.2",
-    "@google-cloud/storage": "~8.4.0",
+    "@google-cloud/storage": "~9.1.0",
     "@webda/core": "workspace:*",
     "@webda/ql": "workspace:*",
     "@webda/utils": "workspace:*",
+    "google-auth-library": "^11.3.1",
     "mime-types": "^3.0.2"
   },
   "publishConfig": {

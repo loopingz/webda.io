@@ -21,6 +21,7 @@ import {
   useModelId
 } from "@webda/core";
 import { StorageFinder, Throttler } from "@webda/utils";
+import { GoogleAuth, PassThroughClient } from "google-auth-library";
 import { createReadStream } from "fs";
 import * as mime from "mime-types";
 import { Readable, Stream, Writable } from "node:stream";
@@ -96,6 +97,36 @@ export class StorageParameters extends CloudBinaryParameters {
   projectId?: string;
   /** Named credentials selectable through `?credential=<name>` in content URLs. */
   credentialProfiles?: Record<string, Pick<StorageOptions, "credentials" | "keyFilename" | "projectId">>;
+  /**
+   * Send the requests without Google authentication, for an emulator such as fake-gcs-server
+   *
+   * The credentials are never exchanged for an access token, they are only used to sign URLs.
+   * Never enable it against Google Cloud Storage.
+   *
+   * @default false
+   */
+  unauthenticated?: boolean;
+}
+
+/**
+ * Google authentication that signs with its credentials but sends its requests unauthenticated
+ *
+ * The GCS client authenticates every request, even on a custom endpoint: with the fake credentials
+ * of an emulator the token exchange fails before the emulator is reached. This keeps the
+ * credentials for what works offline (signed URLs) and leaves the requests untouched.
+ */
+export class UnauthenticatedGoogleAuth extends GoogleAuth {
+  /** Client sending the requests as they are */
+  private passThrough = new PassThroughClient();
+
+  /**
+   * Send a request without authentication
+   * @param opts - the request
+   * @returns the response
+   */
+  request<T>(opts: Parameters<GoogleAuth["request"]>[0]): ReturnType<typeof PassThroughClient.prototype.request<T>> {
+    return this.passThrough.request<T>(opts);
+  }
 }
 
 /**
@@ -236,14 +267,37 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
    */
   private get storage(): GCS {
     if (!this._storage) {
-      this._storage = new GCS({
-        apiEndpoint: this.parameters.endpoint,
-        credentials: SecretString.unwrap(this.parameters.credentials),
-        keyFilename: this.parameters.keyFilename,
-        projectId: this.parameters.projectId
-      });
+      this._storage = this.createClient(
+        {
+          credentials: SecretString.unwrap(this.parameters.credentials),
+          keyFilename: this.parameters.keyFilename,
+          projectId: this.parameters.projectId
+        },
+        this.parameters.endpoint
+      );
     }
     return this._storage;
+  }
+
+  /**
+   * Create a GCS client, unauthenticated when the service is configured so
+   * @param auth - credentials and project of the client
+   * @param apiEndpoint - endpoint of the client
+   * @returns the GCS client
+   */
+  private createClient(
+    auth: Pick<StorageOptions, "credentials" | "keyFilename" | "projectId">,
+    apiEndpoint?: string
+  ): GCS {
+    if (!this.parameters.unauthenticated) {
+      return new GCS({ ...auth, apiEndpoint });
+    }
+    const { credentials, keyFilename, projectId } = auth;
+    return new GCS({
+      apiEndpoint,
+      projectId,
+      authClient: new UnauthenticatedGoogleAuth({ credentials, keyFilename, projectId })
+    });
   }
 
   /**
@@ -473,7 +527,7 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
         authOptions = SecretString.unwrap(this.parameters.credentialProfiles![credential]);
         authOptions.projectId ??= this.parameters.projectId;
       }
-      storage = new GCS({ ...authOptions, apiEndpoint: endpoint ?? this.parameters.endpoint });
+      storage = this.createClient(authOptions, endpoint ?? this.parameters.endpoint);
       // The SDK gives STORAGE_EMULATOR_HOST priority for baseUrl even when
       // apiEndpoint is explicit. A URL-selected endpoint must win for this client.
       if (endpoint) storage.baseUrl = `${endpoint}/storage/v1`;

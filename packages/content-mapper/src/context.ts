@@ -9,9 +9,10 @@
  * covers the rare case and misses the common one.
  */
 import { API, type Checker, type Project } from "typescript/sync";
-import { serverFS } from "typescript/fs";
+import { createFileSystemLayer, serverFS } from "typescript/fs";
 import { SyntaxKind, type Node, type SourceFile } from "typescript/ast";
 import * as is from "typescript/ast/is";
+import { hideContentMappers } from "./mapper-config.ts";
 import type { AnalysisContext } from "./plan.ts";
 
 /**
@@ -146,7 +147,11 @@ export function openSession(configFile: string, rootDir: string, fs?: any): Sess
       }
     : undefined;
   const api = new API({ cwd: rootDir, ...(resolvedFs ? { fs: resolvedFs } : {}) });
-  const snapshot = api.createSnapshot({ openProjects: [configFile] });
+  const configLayer = hideContentMappers(configFile);
+  const snapshot = api.createSnapshot({
+    openProjects: [configFile],
+    ...(configLayer.length ? { fileSystem: createFileSystemLayer(configLayer) } : {})
+  });
   const project: Project = snapshot.getProjects()[0];
   /* v8 ignore start */
   if (!project) {

@@ -30,6 +30,6 @@
     "namespace": "__NAMESPACE__"
   },
   "engines": {
-    "node": ">=22.0.0"
+    "node": "^24.24.0 || >=26.15.0"
   }
 }

@@ -295,7 +295,7 @@ pnpm add @webda/ql
 
 ## Requirements
 
-- **Node.js:** >=22.0.0
+- **Node.js:** 24 or 26, latest security release
 - **Module System:** ES Modules (ESM)
 - **Dependencies:** antlr4ts ^0.5.0-alpha.4
 
@@ -417,7 +417,7 @@ Query String → Lexer → Parser → Expression Tree → Evaluation Result
 - **Version:** 4.0.0-beta.1
 - **License:** LGPL-3.0-only
 - **Repository:** [github.com/loopingz/webda.io](https://github.com/loopingz/webda.io)
-- **Node.js:** >=22.0.0
+- **Node.js:** 24 or 26, latest security release
 - **Module Type:** ES Module (ESM)
 
 ## Next Steps

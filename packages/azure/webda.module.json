@@ -420,7 +420,7 @@
         "description": "Azure Container Apps unit parameters. Image tags and Azure resource tags are separate.",
         "properties": {
           "baseImage": {
-            "default": "node:22-slim",
+            "default": "node:26-slim",
             "description": "Base image, `scratch` for none",
             "type": "string"
           },
@@ -911,7 +911,7 @@
             "description": "App settings"
           },
           "baseImage": {
-            "default": "node:22-slim",
+            "default": "node:26-slim",
             "description": "Base image, `scratch` for none",
             "type": "string"
           },

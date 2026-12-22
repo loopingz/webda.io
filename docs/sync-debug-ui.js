@@ -42,9 +42,11 @@ fs.writeFileSync(page, html);
 // The relay reads its measurement id from a baked-in constant, never from the URL
 const relay = path.join(target, "analytics.html");
 let relayHtml = fs.readFileSync(relay, "utf8");
-if (!relayHtml.includes('"__WEBDA_GA_ID__"')) {
+// The minifier picks the quote style (Vite 8 emits a template literal)
+const relayPlaceholder = /(["'`])__WEBDA_GA_ID__\1/;
+if (!relayPlaceholder.test(relayHtml)) {
   console.error("Analytics relay has no measurement id placeholder");
   process.exit(1);
 }
-fs.writeFileSync(relay, relayHtml.replace('"__WEBDA_GA_ID__"', JSON.stringify(id)));
+fs.writeFileSync(relay, relayHtml.replace(relayPlaceholder, JSON.stringify(id)));
 console.log(`Hosted debug dashboard synced to static/debug (analytics ${id ? "on" : "off"})`);

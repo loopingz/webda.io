@@ -26,7 +26,7 @@ pnpm add @webda/utils
 
 ## Requirements
 
-- **Node.js:** >=22.0.0
+- **Node.js:** 24 or 26, latest security release
 - **Module System:** ES Modules (ESM)
 
 ## Basic Imports

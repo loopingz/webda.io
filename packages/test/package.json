@@ -38,15 +38,15 @@
     "@webda/workout": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.12",
     "esbuild": "^0.28.2",
     "jest": "^30.5.2",
-    "jscodeshift": "^17.4.0",
+    "jscodeshift": "^17.4.1",
     "mocha": "^12.0.3",
     "skott": "^0.35.12",
-    "tsx": "^4.23.15",
-    "vite": "^7.3.7",
-    "vitest": "^5.1.0"
+    "tsx": "^4.23.16",
+    "vite": "^7.3.8",
+    "vitest": "^5.1.2"
   },
   "peerDependenciesMeta": {
     "vitest": {
@@ -62,7 +62,7 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=22.0.0"
+    "node": "^24.24.0 || >=26.15.0"
   },
   "license": "LGPL-3.0-only",
   "peerDependencies": {

@@ -8,7 +8,7 @@ import { createHash, randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { Readable } from "node:stream";
 import { vi } from "vitest";
-import { GCSFinder, Storage, StorageParameters } from "./storage.service.js";
+import { GCSFinder, Storage, StorageParameters, UnauthenticatedGoogleAuth } from "./storage.service.js";
 const { __dirname } = getCommonJS(import.meta.url);
 
 const BUCKET = "webda-dev";
@@ -23,7 +23,7 @@ class StorageTest extends WebdaApplicationTest {
   async beforeEach() {
     this.apiEndpoint = process.env["GCS_API_ENDPOINT"] || "";
     await super.beforeEach();
-    const storage = new GCS({ apiEndpoint: this.apiEndpoint });
+    const storage = new GCS({ apiEndpoint: this.apiEndpoint, authClient: new UnauthenticatedGoogleAuth() });
     const [exists] = await storage.bucket(BUCKET).exists();
     if (!exists) {
       await storage.createBucket(BUCKET);
@@ -35,6 +35,7 @@ class StorageTest extends WebdaApplicationTest {
         new StorageParameters().load({
           bucket: BUCKET,
           endpoint: this.apiEndpoint,
+          unauthenticated: true,
           prefix: this.prefix
         })
       )
@@ -182,7 +183,7 @@ class StorageTest extends WebdaApplicationTest {
     const to = `${this.prefix}/movedAccess`;
     await binary.putObject(from, TEST_FILE);
     // Test GCS finder
-    const finder = new GCSFinder({ apiEndpoint: this.apiEndpoint });
+    const finder = new GCSFinder({ apiEndpoint: this.apiEndpoint, authClient: new UnauthenticatedGoogleAuth() });
     const processor = vi.fn();
     let files = await finder.find(`gs://${BUCKET}/`, { processor });
     assert.strictEqual(processor.mock.calls.length, files.length);

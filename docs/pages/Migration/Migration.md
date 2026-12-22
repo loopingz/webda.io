@@ -16,3 +16,8 @@ The v3 to v4 guides cover the changes `webdac code` does not rewrite:
 - [Stores](./Stores-v3-to-v4.md)
 - [Authentication](./Authentication-v3-to-v4.md)
 - [Cron](./Cron-v3-to-v4.md)
+
+## Node.js
+
+Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons
+and what it means for your application.

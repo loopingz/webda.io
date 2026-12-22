@@ -14,7 +14,7 @@ import { vi } from "vitest";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import Storage, { GCSFinder, StorageParameters } from "./storage.service.js";
+import Storage, { GCSFinder, StorageParameters, UnauthenticatedGoogleAuth } from "./storage.service.js";
 
 const TEST_BUCKET = "gcs-unit-bucket";
 
@@ -213,6 +213,29 @@ class GCSStorageContentTest extends WebdaApplicationTest {
   }
 
   @test
+  async unauthenticatedModeKeepsCredentialsButSendsPlainRequests() {
+    this.storage.parameters.unauthenticated = true;
+    this.storage.parameters.credentials = { client_email: "default@example.test", private_key: "default-key" };
+    this.storage.parameters.credentialProfiles = {
+      source: { credentials: { client_email: "source@example.test", private_key: "source-key" } }
+    };
+    const getRealBucket = Storage.prototype.getStorageBucket.bind(this.storage);
+    for (const [credential, email] of [
+      [undefined, "default@example.test"],
+      ["source", "source@example.test"]
+    ]) {
+      const auth = (getRealBucket(TEST_BUCKET, "http://127.0.0.1:4443", credential).storage as any).storageTransport
+        .authClient;
+      // The GCS client must use this very object: a copy would authenticate again
+      assert.ok(auth instanceof UnauthenticatedGoogleAuth);
+      assert.strictEqual(auth.jsonContent.client_email, email);
+      const request = vi.spyOn((auth as any).passThrough, "request").mockResolvedValue({ data: "plain" });
+      assert.deepStrictEqual(await auth.request({ url: "http://127.0.0.1:4443/storage/v1/b" }), { data: "plain" });
+      assert.strictEqual(request.mock.calls.length, 1);
+    }
+  }
+
+  @test
   async credentialProfilesSelectIndependentGcsClientsForTransfers() {
     this.storage.parameters.credentialProfiles = {
       source: {
@@ -227,18 +250,22 @@ class GCSStorageContentTest extends WebdaApplicationTest {
     const getRealBucket = Storage.prototype.getStorageBucket.bind(this.storage);
     this.storage.parameters.credentials = { client_email: "default@example.test", private_key: "default-key" };
     assert.strictEqual(
-      (getRealBucket(TEST_BUCKET).storage as any).authClient.jsonContent.client_email,
+      (getRealBucket(TEST_BUCKET).storage as any).storageTransport.authClient.jsonContent.client_email,
       "default@example.test"
     );
     const source = getRealBucket(TEST_BUCKET, "http://127.0.0.1:4443", "source").storage;
     const destination = getRealBucket(TEST_BUCKET, "http://127.0.0.1:4443", "destination").storage;
     assert.notStrictEqual(source, destination);
     assert.strictEqual(getRealBucket(TEST_BUCKET, "http://127.0.0.1:4443", "source").storage, source);
-    assert.strictEqual((source as any).authClient.jsonContent.client_email, "source@example.test");
-    assert.strictEqual((destination as any).authClient.jsonContent.client_email, "destination@example.test");
+    assert.strictEqual((source as any).storageTransport.authClient.jsonContent.client_email, "source@example.test");
+    assert.strictEqual(
+      (destination as any).storageTransport.authClient.jsonContent.client_email,
+      "destination@example.test"
+    );
     assert.strictEqual((destination as any).projectId, "destination-project");
     assert.strictEqual(
-      (getRealBucket(TEST_BUCKET, undefined, "source").storage as any).authClient.jsonContent.client_email,
+      (getRealBucket(TEST_BUCKET, undefined, "source").storage as any).storageTransport.authClient.jsonContent
+        .client_email,
       "source@example.test"
     );
     const endpoint = "http://127.0.0.1:4443";
@@ -261,7 +288,7 @@ class GCSStorageContentTest extends WebdaApplicationTest {
     this.storage.parameters.credentialProfiles = undefined;
     assert.throws(() => getRealBucket(TEST_BUCKET, undefined, "missing"), ContentCredentialNotFoundError);
     const inherited = getRealBucket(TEST_BUCKET, undefined, undefined).storage;
-    assert.strictEqual((inherited as any).authClient.jsonContent.client_email, "default@example.test");
+    assert.strictEqual((inherited as any).storageTransport.authClient.jsonContent.client_email, "default@example.test");
   }
 
   @test

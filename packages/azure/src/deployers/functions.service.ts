@@ -49,7 +49,7 @@ export class AzureFunctionsDeployerParameters
   deploymentTimeout = 600000;
 }
 
-/** Deploy a Node 22 Functions application with Flex Consumption OneDeploy.
+/** Deploy a Node 24 Functions application with Flex Consumption OneDeploy.
  * @WebdaModda
  */
 export class AzureFunctionsDeployer extends AzureArmDeployer<AzureFunctionsDeployerParameters> implements Deployer {
@@ -219,7 +219,8 @@ export class AzureFunctionsDeployer extends AzureArmDeployer<AzureFunctionsDeplo
         httpsOnly: true,
         siteConfig: { appSettings, minTlsVersion: "1.2" },
         functionAppConfig: {
-          runtime: { name: "node", version: "22" },
+          // Newest Node.js line generally available on Azure Functions: Node 26 is still in preview
+          runtime: { name: "node", version: "24" },
           scaleAndConcurrency: { instanceMemoryMB: p.memory, maximumInstanceCount: p.maximumInstanceCount },
           deployment: {
             storage: {

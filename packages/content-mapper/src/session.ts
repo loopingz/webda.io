@@ -22,6 +22,7 @@ import { createFileSystemLayer } from "typescript/fs";
 import type { SourceFile } from "typescript/ast";
 import { baseNames, textOf, triviaOf } from "./context.ts";
 import { defaultGenerators } from "./defaults.ts";
+import { hideContentMappers } from "./mapper-config.ts";
 import { mergePlan, type Edit, type GeneratedDiagnostic, type Generator } from "./plan.ts";
 import { buildMappedText, type MappedText } from "./spans.ts";
 
@@ -95,6 +96,8 @@ export class WarmSession {
    * Snapshot
    */
   private snapshot: any;
+  /** Project configs with their `contentMappers` hidden, kept ahead of the host filesystem. */
+  private readonly configLayer: [string, string][];
   /** Cost of the initial program construction. */
   readonly startupMs: number;
 
@@ -108,7 +111,11 @@ export class WarmSession {
 
     const t0 = process.hrtime.bigint();
     this.api = new API({ cwd: options.cwd });
-    this.snapshot = this.api.createSnapshot({ openProjects: [options.configFile] });
+    this.configLayer = hideContentMappers(options.configFile);
+    this.snapshot = this.api.createSnapshot({
+      openProjects: [options.configFile],
+      ...(this.configLayer.length ? { fileSystem: createFileSystemLayer(this.configLayer) } : {})
+    });
     /* v8 ignore start */
     if (!this.snapshot.getProjects()[0]) {
       this.api.close();
@@ -177,7 +184,7 @@ export class WarmSession {
       //   the new snapshot still hands back the previous program and every
       //   transform silently analyses stale text.
       this.snapshot = this.snapshot.update({
-        fileSystem: createFileSystemLayer([...this.overlay]),
+        fileSystem: createFileSystemLayer([...this.configLayer, ...this.overlay]),
         ensurePrograms: true
       });
       previous.dispose();

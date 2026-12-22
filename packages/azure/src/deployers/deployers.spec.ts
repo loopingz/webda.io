@@ -178,7 +178,7 @@ class AzureDeployersTest extends AzureTest {
     const functions = useDynamicService<AzureFunctionsDeployer>("Functions");
     const template = functions.generateTemplate();
     const app = template.resources.find(resource => resource.type === "Microsoft.Web/sites")!;
-    expect(app.properties.functionAppConfig.runtime).toEqual({ name: "node", version: "22" });
+    expect(app.properties.functionAppConfig.runtime).toEqual({ name: "node", version: "24" });
     expect(app.properties.functionAppConfig.deployment.storage.authentication.type).toBe("UserAssignedIdentity");
     expect(template.resources.find(resource => resource.type === "Microsoft.Web/serverfarms")!.sku.name).toBe("FC1");
     expect(JSON.stringify(template)).not.toContain("private-secret");

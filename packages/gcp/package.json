@@ -37,13 +37,14 @@
   },
   "homepage": "https://github.com/loopingz/webda.io#readme",
   "dependencies": {
-    "@google-cloud/firestore": "^9.4.0",
-    "@google-cloud/kms": "^6.3.0",
-    "@google-cloud/pubsub": "^6.3.2",
-    "@google-cloud/storage": "~8.4.0",
+    "@google-cloud/firestore": "^9.4.1",
+    "@google-cloud/kms": "^6.5.1",
+    "@google-cloud/pubsub": "^6.5.2",
+    "@google-cloud/storage": "~9.1.0",
     "@webda/core": "workspace:*",
     "@webda/ql": "workspace:*",
     "@webda/utils": "workspace:*",
+    "google-auth-library": "^11.3.1",
     "mime-types": "^3.0.2"
   },
   "publishConfig": {
@@ -51,20 +52,20 @@
   },
   "devDependencies": {
     "@types/mime-types": "^3.0.1",
-    "@types/node": "26.6.6",
-    "@vitest/coverage-v8": "^5.1.0",
+    "@types/node": "26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
     "@webda/bench": "workspace:*",
     "@webda/compiler": "workspace:^",
     "@webda/test": "workspace:*",
-    "jscodeshift": "^17.4.0",
+    "jscodeshift": "^17.4.1",
     "skott": "^0.35.12",
-    "typescript": "7.1.1-rc",
-    "vite": "^7.3.7",
-    "vitest": "^5.1.0"
+    "typescript": "7.1.2",
+    "vite": "^7.3.8",
+    "vitest": "^5.1.2"
   },
   "type": "module",
   "engines": {
-    "node": ">=22.0.0"
+    "node": "^24.24.0 || >=26.15.0"
   },
   "nx": {
     "implicitDependencies": [

@@ -1,6 +1,6 @@
 import { expect } from "vitest";
 import { suite, test } from "@webda/test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 import { diff } from "./engine/diff.js";
 import { patch } from "./engine/patch.js";

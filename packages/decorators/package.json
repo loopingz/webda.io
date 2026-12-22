@@ -30,11 +30,11 @@
     "test:coverage": "vitest run --coverage"
   },
   "devDependencies": {
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.12",
     "skott": "^0.35.12",
-    "typescript": "7.1.1-rc",
-    "vite": "^7.3.7",
-    "vitest": "^5.1.0"
+    "typescript": "7.1.2",
+    "vite": "^7.3.8",
+    "vitest": "^5.1.2"
   },
   "files": [
     "lib"

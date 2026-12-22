@@ -32,8 +32,8 @@
     "@webda/core": "workspace:*",
     "@webda/templates": "workspace:*",
     "html-to-text": "^10.0.1",
-    "juice": "^12.2.1",
-    "nodemailer": "^10.3.1"
+    "juice": "^12.2.9",
+    "nodemailer": "^10.6.10"
   },
   "files": [
     "lib",
@@ -49,18 +49,18 @@
   },
   "devDependencies": {
     "@types/html-to-text": "^9.0.4",
-    "@types/node": "26.6.6",
-    "@vitest/coverage-v8": "^5.1.0",
+    "@types/node": "26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
     "@webda/compiler": "workspace:^",
     "@webda/test": "workspace:*",
     "@webda/workout": "workspace:*",
-    "jscodeshift": "^17.4.0",
+    "jscodeshift": "^17.4.1",
     "sinon": "^22.1.0",
     "skott": "^0.35.12",
-    "tsx": "^4.23.15",
-    "typescript": "7.1.1-rc",
-    "vite": "^7.3.7",
-    "vitest": "^5.1.0"
+    "tsx": "^4.23.16",
+    "typescript": "7.1.2",
+    "vite": "^7.3.8",
+    "vitest": "^5.1.2"
   },
   "type": "module",
   "engines": {

@@ -26,16 +26,16 @@
     "mime-types": "^3.0.2"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^5.1.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "@webda/bench": "workspace:*",
     "@webda/compiler": "workspace:*",
     "@webda/test": "workspace:*",
     "fs-extra": "^11.4.1",
     "sinon": "^22.1.0",
     "skott": "^0.35.12",
-    "typescript": "7.1.1-rc",
-    "vite": "^7.3.7",
-    "vitest": "^5.1.0"
+    "typescript": "7.1.2",
+    "vite": "^7.3.8",
+    "vitest": "^5.1.2"
   },
   "files": [
     "lib",

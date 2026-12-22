@@ -37,10 +37,10 @@
     "@azure/arm-resources": "^8.0.0",
     "@azure/arm-resourcesdeployments": "^2.0.0",
     "@azure/core-auth": "^1.11.0",
-    "@azure/cosmos": "^4.10.1",
-    "@azure/functions": "^4.17.0",
+    "@azure/cosmos": "^4.10.4",
+    "@azure/functions": "^4.17.1",
     "@azure/identity": "^4.14.1",
-    "@azure/keyvault-keys": "^4.10.2",
+    "@azure/keyvault-keys": "^4.11.0",
     "@azure/keyvault-secrets": "^4.12.0",
     "@azure/monitor-ingestion": "^1.2.0",
     "@azure/service-bus": "^7.10.0",
@@ -56,13 +56,13 @@
     "access": "public"
   },
   "devDependencies": {
-    "@types/node": "26.6.6",
-    "@vitest/coverage-v8": "^5.1.0",
+    "@types/node": "26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
     "@webda/compiler": "workspace:^",
     "@webda/test": "workspace:*",
-    "typescript": "7.1.1-rc",
-    "vite": "^7.3.7",
-    "vitest": "^5.1.0"
+    "typescript": "7.1.2",
+    "vite": "^7.3.8",
+    "vitest": "^5.1.2"
   },
   "type": "module",
   "engines": {

@@ -33,25 +33,25 @@
     "@webda/utils": "workspace:*",
     "@webda/workout": "workspace:*",
     "terminal-kit": "^3.1.4",
-    "ws": "^8.22.1"
+    "ws": "^8.23.4"
   },
   "peerDependencies": {
     "@webda/core": "^4.0.0-beta.1"
   },
   "devDependencies": {
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.12",
     "@types/ws": "^8.18.2",
-    "@vitest/coverage-v8": "^5.1.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "@webda/compiler": "workspace:^",
     "@webda/core": "workspace:^",
     "@webda/debug-ui": "workspace:*",
     "@webda/test": "workspace:*",
-    "jscodeshift": "^17.4.0",
+    "jscodeshift": "^17.4.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "typescript": "7.1.1-rc",
-    "vite": "^7.3.7",
-    "vitest": "^5.1.0"
+    "typescript": "7.1.2",
+    "vite": "^7.3.8",
+    "vitest": "^5.1.2"
   },
   "files": [
     "lib",

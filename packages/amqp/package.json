@@ -30,7 +30,7 @@
   "dependencies": {
     "@webda/core": "workspace:*",
     "@webda/utils": "workspace:*",
-    "amqplib": "^2.2.1"
+    "amqplib": "^2.4.4"
   },
   "files": [
     "lib",
@@ -44,18 +44,17 @@
     "namespace": "Webda"
   },
   "devDependencies": {
-    "@types/amqplib": "^0.10.8",
-    "@types/node": "26.6.6",
-    "@vitest/coverage-v8": "^5.1.0",
+    "@types/node": "26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
     "@webda/bench": "workspace:*",
     "@webda/compiler": "workspace:^",
     "@webda/test": "workspace:*",
-    "jscodeshift": "^17.4.0",
+    "jscodeshift": "^17.4.1",
     "skott": "^0.35.12",
-    "tsx": "^4.23.15",
-    "typescript": "7.1.1-rc",
-    "vite": "^7.3.7",
-    "vitest": "^5.1.0"
+    "tsx": "^4.23.16",
+    "typescript": "7.1.2",
+    "vite": "^7.3.8",
+    "vitest": "^5.1.2"
   },
   "nx": {
     "implicitDependencies": [

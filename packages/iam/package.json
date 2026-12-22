@@ -28,16 +28,16 @@
     "@webda/utils": "workspace:^",
     "@webda/workout": "workspace:*",
     "casbin": "^5.51.1",
-    "minimatch": "^11.0.4"
+    "minimatch": "^11.0.21"
   },
   "devDependencies": {
-    "@types/node": "26.6.6",
-    "@vitest/coverage-v8": "^5.1.0",
+    "@types/node": "26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
     "@webda/compiler": "workspace:^",
     "@webda/test": "workspace:*",
-    "typescript": "7.1.1-rc",
-    "vite": "^7.3.7",
-    "vitest": "^5.1.0"
+    "typescript": "7.1.2",
+    "vite": "^7.3.8",
+    "vitest": "^5.1.2"
   },
   "bugs": {
     "url": "https://github.com/loopingz/webda.io/issues"

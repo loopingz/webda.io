@@ -62,14 +62,14 @@
     }
   },
   "devDependencies": {
-    "@anthropic-ai/sdk": "^1.3.0",
-    "@types/node": "26.6.6",
+    "@anthropic-ai/sdk": "^1.24.0",
+    "@types/node": "26.6.12",
     "@webda/core": "workspace:*",
     "@webda/test": "workspace:*",
-    "fast-check": "^4.10.2",
-    "typescript": "7.1.1-rc",
-    "vite": "^7.3.7",
-    "vitest": "^5.1.0"
+    "fast-check": "^5.0.1",
+    "typescript": "7.1.2",
+    "vite": "^7.3.8",
+    "vitest": "^5.1.2"
   },
   "files": [
     "lib"

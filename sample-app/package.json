@@ -44,13 +44,13 @@
     "namespace": "WebdaDemo"
   },
   "devDependencies": {
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.12",
     "@webda/compiler": "workspace:^",
     "@webda/utils": "workspace:*",
-    "jscodeshift": "^17.4.0",
+    "jscodeshift": "^17.4.1",
     "skott": "^0.35.12",
-    "tsx": "^4.23.15",
-    "vite": "^8.3.5"
+    "tsx": "^4.23.16",
+    "vite": "^8.4.5"
   },
   "type": "module",
   "license": "LGPL-3.0-only"

@@ -87,8 +87,8 @@ for (const app of apps) {
       ],
       root
     );
-    // The app is outside the workspace: install it on its own
-    run("pnpm", ["install", "--ignore-workspace"], dir);
+    // The app has its own pnpm-workspace.yaml (build allow-list): it installs on its own
+    run("pnpm", ["install"], dir);
     run("pnpm", ["test"], dir, app.env);
     if (app.after) app.after(dir, run);
   } catch (err) {

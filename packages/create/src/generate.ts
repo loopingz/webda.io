@@ -12,6 +12,12 @@ export const NPMRC = `# npm 10 crashes on the optional peer dependencies of vite
 legacy-peer-deps=true
 `;
 
+/** pnpm >= 11 fails the install when a dependency has an install script it was not told about */
+export const PNPM_WORKSPACE = `# Dependencies allowed to run their install scripts: pnpm refuses to install otherwise
+allowBuilds:
+  esbuild: true
+`;
+
 /**
  * Rename `_gitignore` files and replace `__TOKEN__` placeholders
  * @param files - generated files
@@ -73,6 +79,7 @@ export async function generate(input: {
   const files: FileMap = new Map(composed.files);
   files.set("package.json", JSON.stringify(pkg, null, 2) + "\n");
   if (options.pm === "npm") files.set(".npmrc", NPMRC);
+  if (options.pm === "pnpm") files.set("pnpm-workspace.yaml", PNPM_WORKSPACE);
   files.set("webda.config.json", JSON.stringify(composed.config, null, 2) + "\n");
   const agentsTemplate = await readFile(join(agentDir, "AGENTS.md"), "utf8");
   files.set("AGENTS.md", renderAgentsMd(agentsTemplate, describeApp(options), composed.agentNotes));

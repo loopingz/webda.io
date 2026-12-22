@@ -14,23 +14,35 @@ import { join } from "node:path";
 const MIN_MAJOR = 24;
 const INDEX = "https://nodejs.org/dist/index.json";
 const root = join(import.meta.dirname, "..");
+/** The only shape a computed range can have */
+const RANGE = /^(\^\d+\.\d+\.\d+ \|\| )*>=\d+\.\d+\.\d+$/;
 
 /**
  * Compute the `engines.node` range from the Node.js release index
+ *
+ * The index comes from the network and the range ends up in the package.json files: a version is
+ * only taken as three integers, and written back from those numbers, never from the text received.
  * @param releases - content of https://nodejs.org/dist/index.json, newest first
  * @returns the range, e.g. `^24.24.0 || >=26.15.0`
  */
 export function nodeRange(releases) {
+  if (!Array.isArray(releases)) throw new Error("The Node.js release index is not a list");
   const floors = new Map();
   for (const release of releases) {
-    const major = Number(release.version.slice(1).split(".")[0]);
+    const match = /^v(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/.exec(release?.version);
+    if (!match) continue;
+    const [major, minor, patch] = match.slice(1).map(Number);
     // The index is sorted newest first: the first security release found is the latest of its line
-    if (major < MIN_MAJOR || !release.lts || !release.security || floors.has(major)) continue;
-    floors.set(major, release.version.slice(1));
+    if (major < MIN_MAJOR || !release.lts || release.security !== true || floors.has(major)) continue;
+    floors.set(major, [major, minor, patch]);
   }
   const majors = [...floors.keys()].sort((a, b) => a - b);
   if (!majors.length) throw new Error(`No LTS security release found from Node.js ${MIN_MAJOR}`);
-  return majors.map((major, i) => `${i === majors.length - 1 ? ">=" : "^"}${floors.get(major)}`).join(" || ");
+  const range = majors
+    .map((major, i) => `${i === majors.length - 1 ? ">=" : "^"}${floors.get(major).join(".")}`)
+    .join(" || ");
+  if (!RANGE.test(range)) throw new Error(`Unexpected Node.js range: ${range}`);
+  return range;
 }
 
 /**
@@ -40,6 +52,7 @@ export function nodeRange(releases) {
  * @returns the files that were, or have to be, updated
  */
 export function applyRange(range, check) {
+  if (!RANGE.test(range)) throw new Error(`Unexpected Node.js range: ${range}`);
   const files = execFileSync("git", ["ls-files", "package.json", "*/package.json"], { cwd: root, encoding: "utf8" })
     .split("\n")
     .filter(Boolean);

@@ -20,7 +20,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 26
 
       # A release must not accept a Node.js version with a known vulnerability
       - name: Check the required Node.js versions

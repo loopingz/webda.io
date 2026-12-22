@@ -27,7 +27,7 @@ export class ContainerDeployerParameters extends ServiceParameters {
   /**
    * Base image, `scratch` for none
    *
-   * @default "node:24-slim"
+   * @default "node:26-slim"
    */
   baseImage: string;
   /**
@@ -129,7 +129,7 @@ export class ContainerDeployerParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.baseImage ??= "node:24-slim";
+    this.baseImage ??= "node:26-slim";
     this.tags ??= ["${git.version}"];
     this.workdir ??= "/app";
     this.entrypoint ??= ["node", `${this.workdir.replace(/\/+$/, "")}/node_modules/@webda/core/lib/bin/cli.js`];

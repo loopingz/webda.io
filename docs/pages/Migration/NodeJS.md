@@ -49,9 +49,8 @@ Webda 4 starts at Node.js 24 instead of carrying Node.js 22 until its end of lif
 - **Less code to work around the runtime.** `@webda/sqlite` relies on the built-in `node:sqlite`. On Node.js 22 it
   prints an `ExperimentalWarning`, binds numbered parameters differently and only exists from 22.13. The compile
   cache of the `webda` CLI only exists from 22.1. Each of these is a version probe or a fallback to maintain.
-- **One runtime everywhere.** The default Lambda runtime (`nodejs24.x`), the default Azure Functions runtime and
-  the default container base image (`node:24-slim`) follow the same line as the framework. What you run locally is
-  what is deployed.
+- **The same line from development to production.** A runtime that Webda picks is a supported line, see
+  [Runtimes picked by Webda](#runtimes-picked-by-webda).
 - **A major version is the cheap moment.** Moving the oldest line is a breaking change. Doing it with Webda 4 avoids
   a second breaking release a few months later, when Node.js 22 stops receiving fixes.
 
@@ -75,10 +74,28 @@ nvm install 24      # or the installer of your choice: latest release of the lin
   releases. The update is always inside a line you already run.
 - **Managed runtimes are patched for you.** AWS Lambda and Azure Functions apply the security releases of a line
   without a deployment.
-- **Container images are not.** Rebuild them to pick up the current `node:24-slim`. If the base image is pinned by
+- **Container images are not.** Rebuild them to pick up the current `node:26-slim`. If the base image is pinned by
   digest, as the [container deployer](../Modules/oci/README.md) expects, refresh the digest when you upgrade.
 - **Applications created with `@webda/create`** declare the same `engines.node` range as the Webda version that
   generated them. Update it when you upgrade Webda.
+
+## Runtimes picked by Webda
+
+`engines.node` is the oldest Node.js an application may run on. When Webda itself has to choose a runtime, it takes
+the **newest LTS line** instead: Node.js 26 today, Node.js 28 when it becomes LTS. A deployment created today then
+stays on a maintained line for as long as possible.
+
+| Where                                                                                               | Default        |
+| --------------------------------------------------------------------------------------------------- | -------------- |
+| Container base image ([`@webda/oci`](../Modules/oci/README.md), [Docker](../Deployments/Docker.md)) | `node:26-slim` |
+| AWS Lambda runtime (CloudFormation deployer)                                                        | `nodejs26.x`   |
+| Azure Functions runtime                                                                             | Node.js 24     |
+
+Azure Functions stays on Node.js 24 because Node.js 26 is only available there as a preview. A managed platform
+gets the newest line once the provider makes it generally available.
+
+These are defaults: `baseImage` and the Lambda `Runtime` of your deployment keep the value you configured. Upgrading
+Webda changes the runtime of a deployment that relies on the default, so set it explicitly to stay on a line.
 
 ## For contributors
 
@@ -90,3 +107,7 @@ published with an outdated floor.
 node scripts/update-node-engines.mjs           # write the current range
 node scripts/update-node-engines.mjs --check   # fail if a package.json is behind
 ```
+
+The runtime defaults are not computed: cloud providers add a Node.js line weeks or months after it becomes LTS.
+Update them by hand in `packages/oci/src/container.service.ts`, `packages/aws/src/deployers/cloudformation.service.ts`
+and `packages/azure/src/deployers/functions.service.ts`.

@@ -36,7 +36,7 @@ Declare the deployer as a unit of a deployment:
     {
       "name": "Image",
       "type": "Webda/ContainerDeployer",
-      "baseImage": "node:24-slim@sha256:<digest>",
+      "baseImage": "node:26-slim@sha256:<digest>",
       "image": "ghcr.io/my-org/my-app"
     }
   ]
@@ -58,7 +58,7 @@ Every string accepts the deployment templates: `${package.version}`, `${git.comm
 
 | Parameter            | Default                                                         | Description                                                     |
 | -------------------- | --------------------------------------------------------------- | --------------------------------------------------------------- |
-| `baseImage`          | `node:24-slim`                                                  | Base image, `scratch` for none                                  |
+| `baseImage`          | `node:26-slim`                                                  | Base image, `scratch` for none                                  |
 | `image`              |                                                                 | Repository to push to, without tag; required to push            |
 | `tags`               | `["${git.version}"]`                                            | Tags of the image, invalid characters are replaced by `-`       |
 | `workdir`            | `/app`                                                          | Folder of the application in the image                          |

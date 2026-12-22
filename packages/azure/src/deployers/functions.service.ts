@@ -219,6 +219,7 @@ export class AzureFunctionsDeployer extends AzureArmDeployer<AzureFunctionsDeplo
         httpsOnly: true,
         siteConfig: { appSettings, minTlsVersion: "1.2" },
         functionAppConfig: {
+          // Newest Node.js line generally available on Azure Functions: Node 26 is still in preview
           runtime: { name: "node", version: "24" },
           scaleAndConcurrency: { instanceMemoryMB: p.memory, maximumInstanceCount: p.maximumInstanceCount },
           deployment: {

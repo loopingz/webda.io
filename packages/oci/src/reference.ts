@@ -35,7 +35,7 @@ export interface ImageReference {
  * The first path component is a registry when it contains a `.` or a `:`, or is `localhost`.
  * Docker Hub single-component repositories get the `library/` prefix and the tag defaults to `latest`.
  *
- * @param reference - the image reference, `node:24-slim`, `ghcr.io/org/app:1.0`, `localhost:5000/app@sha256:...`
+ * @param reference - the image reference, `node:26-slim`, `ghcr.io/org/app:1.0`, `localhost:5000/app@sha256:...`
  * @returns the parsed reference
  */
 export function parseImageReference(reference: string): ImageReference {

@@ -124,12 +124,11 @@
           },
           "credentials": {
             "$ref": "#/definitions/Record%3Cstring%2C%20RegistryCredentials%3E",
-            "default": "{}\n\nUse templates to read them from the environment: `{ \"ghcr.io\": { \"username\": \"${env.GHCR_USER}\", \"password\": \"${env.GHCR_TOKEN}\" } }`\n\n`password`, `identityToken` and `token` can be encrypted with `webda config encrypt`",
-            "description": "Credentials per registry host, they take precedence over `~/.docker/config.json`"
+            "default": {},
+            "description": "Credentials per registry host, they take precedence over `~/.docker/config.json`\n\nUse templates to read them from the environment: `{ \"ghcr.io\": { \"username\": \"${env.GHCR_USER}\", \"password\": \"${env.GHCR_TOKEN}\" } }`\n\n`password`, `identityToken` and `token` can be encrypted with `webda config encrypt`"
           },
           "entrypoint": {
-            "default": "node <workdir>/node_modules/@webda/core/lib/bin/cli.js",
-            "description": "Entrypoint of the image",
+            "description": "Entrypoint of the image (defaults to `[\"node\", \"<workdir>/node_modules/@webda/core/lib/bin/cli.js\"]`)",
             "items": {
               "type": "string"
             },
@@ -170,14 +169,13 @@
             "description": "Labels, added to the default OCI ones (version, revision, source, title)"
           },
           "mtime": {
-            "default": "the SOURCE_DATE_EPOCH environment variable, or 0",
-            "description": "Modification time of the files and creation time of the image, in seconds",
+            "description": "Modification time of the files and creation time of the image, in seconds (defaults to the `SOURCE_DATE_EPOCH` environment variable, or `0`)",
             "type": "number"
           },
           "output": {
-            "default": ".webda/oci/${deployer.name}",
             "description": "Output of `container build`: an OCI layout folder, or a tar archive when ending with `.tar`\n\nRelative to the application folder. The folder keeps the downloaded base layers between builds.",
-            "type": "string"
+            "type": "string",
+            "x-webda-default": ".webda/oci/${deployer.name}"
           },
           "package": {
             "$ref": "#/definitions/PackageOptions",
@@ -227,30 +225,6 @@
         ],
         "type": "object",
         "title": "ContainerDeployer"
-      },
-      "Defaults": {
-        "baseImage": "node:26-slim",
-        "cmd": [
-          "serve",
-          "--bind",
-          "0.0.0.0"
-        ],
-        "env": {
-          "NODE_ENV": "production"
-        },
-        "exposedPorts": [
-          "18080/tcp"
-        ],
-        "insecureRegistries": [],
-        "labels": {},
-        "package": {},
-        "platforms": [
-          "linux/amd64"
-        ],
-        "tags": [
-          "${git.version}"
-        ],
-        "workdir": "/app"
       },
       "Configuration": "lib/container.service:ContainerDeployerParameters",
       "capabilities": [

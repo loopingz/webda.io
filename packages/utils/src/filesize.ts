@@ -1,14 +1,12 @@
 /**
  * Represents a file size that can be created from a number of bytes or a human-readable string.
  *
- * Schema:
- * - `@schema number | string`
- * - `@minimum 0`
- * - `@pattern ^([0-9]+(?:\.[0-9]+)?|\.[0-9]+)\s*(B|KB|MB|GB|TB|PB|O|KO|MO|GO|TO|PO)?$`
+ * @type number | string
  *
  * Supported inputs:
  * - Numeric bytes: `1024`
- * - Strings with units: `"1 KB"`, `"1MB"`, `"1.5 GB"`
+ * - Strings with units: `"1 KB"`, `"1MB"`, `"10M"`, `"1.5 GB"`
+ * - Shorthand unit suffixes: `K`, `M`, `G`, `T`, `P`
  * - Octet aliases (translated to `B`): `O`, `KO`, `MO`, `GO`, `TO`, `PO`
  *
  * Output formatting chooses the most suitable unit and prints with 0 decimals for values >= 100,
@@ -21,16 +19,21 @@ export class FileSize {
   value: number;
   /**
    * Create a FileSize.
-   * @param value Bytes as a number or a unit string.
+   * @WebdaAutoSetter
+   * @param value Bytes as a number, a unit string (e.g. `"10M"`, `"10 MB"`), or an existing FileSize.
    */
-  constructor(value: number | string) {
+  constructor(value: number | string | FileSize) {
+    if (value instanceof FileSize) {
+      this.value = value.value;
+      return;
+    }
     if (typeof value === "number") {
       this.value = value;
       return;
     }
     // Also manage octet
     const trimmed = value.trim().replace(/o+/gi, "B").toUpperCase();
-    const match = /^([0-9]+(?:\.[0-9]+)?|\.[0-9]+)\s*(B|KB|MB|GB|TB|PB)?$/i.exec(trimmed);
+    const match = /^([0-9]+(?:\.[0-9]+)?|\.[0-9]+)\s*(B|KB?|MB?|GB?|TB?|PB?)?$/i.exec(trimmed);
     if (!match) {
       throw new Error(`Invalid file size: ${value}`);
     }
@@ -38,10 +41,15 @@ export class FileSize {
     const unit = (match[2] || "B").toUpperCase();
     const factor = {
       B: 1,
+      K: 1024,
       KB: 1024,
+      M: 1024 ** 2,
       MB: 1024 ** 2,
+      G: 1024 ** 3,
       GB: 1024 ** 3,
+      T: 1024 ** 4,
       TB: 1024 ** 4,
+      P: 1024 ** 5,
       PB: 1024 ** 5
     }[unit];
     /* v8 ignore start */

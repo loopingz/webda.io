@@ -20,7 +20,7 @@ export class DemoParameters extends BaseParameters {
    * @default false
    */
   disabled?: boolean;
-  /** No tag: the schema says false, the runtime sets nothing */
+  /** No tag: neither schema nor runtime gets a synthesized false */
   untagged?: boolean;
   /**
    * @default 3
@@ -74,10 +74,20 @@ export class DemoParameters extends BaseParameters {
    */
   ratio?: number;
   /**
-   * Computed
+   * Computed from a sibling parameter
+   * @default 2*${keepAlive}
+   */
+  ttl: number;
+  /**
+   * Interpolated string from a sibling parameter
+   * @default "./${region}"
+   */
+  folder?: string;
+  /**
+   * Free-text description (not a literal or template)
    * @default twice keepAlive
    */
-  ttl?: number;
+  proseComputed?: number;
   /**
    * JSON followed by an explanation is a description
    * @default {}
@@ -85,6 +95,16 @@ export class DemoParameters extends BaseParameters {
    * Use templates to read them from the environment
    */
   credentials?: Record<string, string>;
+  /**
+   * Setter declared before getter: input schema reads the setter parameter type
+   * @default "10M"
+   */
+  set sizeLimit(value: number | string) {
+    void value;
+  }
+  get sizeLimit(): number {
+    return 0;
+  }
   /** Initialized fields keep their initializer */
   port: number = 8080;
 }

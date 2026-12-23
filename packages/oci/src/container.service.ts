@@ -52,11 +52,9 @@ export class ContainerDeployerParameters extends ServiceParameters {
    */
   workdir: string;
   /**
-   * Entrypoint of the image
-   *
-   * @default node <workdir>/node_modules/@webda/core/lib/bin/cli.js
+   * Entrypoint of the image (defaults to `["node", "<workdir>/node_modules/@webda/core/lib/bin/cli.js"]`)
    */
-  entrypoint: string[];
+  entrypoint?: string[];
   /**
    * Command of the image, the arguments of the entrypoint
    *
@@ -104,18 +102,16 @@ export class ContainerDeployerParameters extends ServiceParameters {
    */
   package: PackageOptions;
   /**
-   * Modification time of the files and creation time of the image, in seconds
-   *
-   * @default the SOURCE_DATE_EPOCH environment variable, or 0
+   * Modification time of the files and creation time of the image, in seconds (defaults to the `SOURCE_DATE_EPOCH` environment variable, or `0`)
    */
   mtime?: number;
   /**
    * Credentials per registry host, they take precedence over `~/.docker/config.json`
-   * @default {}
    *
    * Use templates to read them from the environment: `{ "ghcr.io": { "username": "${env.GHCR_USER}", "password": "${env.GHCR_TOKEN}" } }`
    *
    * `password`, `identityToken` and `token` can be encrypted with `webda config encrypt`
+   * @default {}
    */
   credentials: Record<string, RegistryCredentials>;
   /**

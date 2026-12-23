@@ -29,10 +29,15 @@ export class Duration {
   protected seconds: number;
   /**
    * Create a Duration.
-   * @param value Number of seconds or a string representing the duration.
-   * @param start Optional start time reference for expiration, as `Date`, ms timestamp, or ISO string.
+   * @WebdaAutoSetter
+   * @param value Number of seconds, a string representing the duration, or an existing Duration.
    */
-  constructor(value: number | string) {
+  constructor(value: number | string | Duration) {
+    if (value instanceof Duration) {
+      this._raw = value._raw;
+      this.seconds = value.seconds;
+      return;
+    }
     this._raw = value;
     this.seconds = Duration.parseToSeconds(this._raw);
   }

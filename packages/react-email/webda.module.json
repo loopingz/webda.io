@@ -58,12 +58,6 @@
         "type": "object",
         "title": "ReactEmailService"
       },
-      "Defaults": {
-        "fixApostrophes": true,
-        "output": "./templates",
-        "pretty": true,
-        "source": "./emails"
-      },
       "Configuration": "lib/react-email.service:ReactEmailParameters",
       "commands": {
         "build": {

@@ -99,7 +99,6 @@
             "description": "A traffic target of a Knative Service",
             "properties": {
               "latestRevision": {
-                "default": false,
                 "description": "Route to the latest ready revision",
                 "type": "boolean"
               },
@@ -189,7 +188,6 @@
                 "type": "string"
               },
               "optional": {
-                "default": false,
                 "type": "boolean"
               }
             },
@@ -205,7 +203,6 @@
                 "type": "string"
               },
               "optional": {
-                "default": false,
                 "type": "boolean"
               }
             },
@@ -289,9 +286,9 @@
             "type": "number"
           },
           "name": {
-            "default": "${package.name}",
             "description": "Name of the Service, sanitized to a DNS-1123 label",
-            "type": "string"
+            "type": "string",
+            "x-webda-default": "${package.name}"
           },
           "namespace": {
             "default": "default",
@@ -326,9 +323,9 @@
             "description": "Compute resources of the container"
           },
           "revisionSuffix": {
-            "default": "${git.short}",
             "description": "Suffix of the revision name (`<name>-<suffix>`), empty to let Knative generate it\n\nA named revision is deterministic: deploying the same template twice creates no new revision, and\nthe suffix must change with the template (Knative refuses a different template under the same name).",
-            "type": "string"
+            "type": "string",
+            "x-webda-default": "${git.short}"
           },
           "serviceAccountName": {
             "description": "Service account of the pods",
@@ -402,28 +399,6 @@
         ],
         "type": "object",
         "title": "KnativeDeployer"
-      },
-      "Defaults": {
-        "annotations": {},
-        "containerConcurrency": 0,
-        "env": {},
-        "envFrom": [],
-        "healthPath": "/healthz",
-        "labels": {},
-        "minScale": 0,
-        "namespace": "default",
-        "platform": "knative",
-        "port": 8080,
-        "readyTimeout": 300,
-        "timeoutSeconds": 300,
-        "traffic": [
-          {
-            "latestRevision": true,
-            "percent": 100
-          }
-        ],
-        "triggers": [],
-        "visibility": "public"
       },
       "Configuration": "lib/deployers/knative.service:KnativeDeployerParameters",
       "capabilities": [
@@ -584,9 +559,6 @@
         "type": "object",
         "title": "KubeRunner"
       },
-      "Defaults": {
-        "actions": []
-      },
       "Configuration": "lib/services/kuberunner.service:KubeRunnerParameters"
     },
     "Webda/KubernetesClusterService": {
@@ -723,11 +695,6 @@
         ],
         "type": "object",
         "title": "KubernetesClusterService"
-      },
-      "Defaults": {
-        "leaseDuration": 15000,
-        "leaseName": "leader",
-        "renewInterval": 5000
       },
       "Configuration": "lib/services/cluster.service:KubernetesClusterServiceParameters"
     },
@@ -1020,17 +987,6 @@
         "type": "object",
         "title": "KubernetesOperator"
       },
-      "Defaults": {
-        "autoStart": false,
-        "concurrency": 1,
-        "leaderElection": true,
-        "leaseDuration": 15000,
-        "leaseRetryPeriod": 5000,
-        "maxBackoff": 300000,
-        "maxRetries": 5,
-        "resyncPeriod": 300000,
-        "timeout": 10000
-      },
       "Configuration": "lib/operator/operator.service:KubernetesOperatorParameters",
       "commands": {
         "kubernetes operator": {
@@ -1210,7 +1166,6 @@
             "type": "string"
           },
           "noCache": {
-            "default": false,
             "description": "Disable default memory cache",
             "type": "boolean"
           },
@@ -1288,24 +1243,6 @@
         ],
         "type": "object",
         "title": "KubernetesStore"
-      },
-      "Defaults": {
-        "aggregationFallback": "warn",
-        "installCrds": false,
-        "maxGroups": 10000,
-        "maxRetries": 5,
-        "models": [
-          "Webda/RegistryEntry"
-        ],
-        "namespace": "default",
-        "scope": "Namespaced",
-        "slowQueryLogLevel": "WARN",
-        "slowQueryMaxLength": 1024,
-        "slowQueryThreshold": 30000,
-        "strict": false,
-        "timeout": 10000,
-        "version": "v1",
-        "watch": false
       },
       "Configuration": "lib/stores/kubernetesstore.service:KubernetesStoreParameters"
     }

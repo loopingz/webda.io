@@ -16,7 +16,7 @@ import { AddressInfo, Socket } from "node:net";
 import { createSubnetChecker, normalizeIp } from "./subnetchecker.js";
 import { traceRequest, useRequestTracer } from "./requesttracer.js";
 import { useLog } from "@webda/workout";
-import { CancelablePromise, State } from "@webda/utils";
+import { CancelablePromise, FileSize, State } from "@webda/utils";
 import type { JSONed } from "@webda/models";
 import { Writable } from "node:stream";
 import { useRouter } from "../rest/hooks.js";
@@ -44,14 +44,27 @@ const TLS_GATE_TIMEOUT = 30000;
 /** Parameters for the HTTP server including request limits, timeouts, TLS, and proxy settings */
 export class HttpServerParameters extends ServiceParameters {
   /**
-   * Will not try to parse request bigger than this
+   * Parsed request size limit in bytes
+   */
+  protected _requestLimit?: number;
+  /**
+   * Will not try to parse request bigger than this (bytes, or a size string like `"10M"` / `"10 MB"`)
    *
    * This parameter can be overriden by a direct call to
    * getHttpContext().getRawBody(xxx)
    *
-   * @default 10Mb
+   * @default "10M"
    */
-  requestLimit?: number;
+  set requestLimit(value: number | string | FileSize | undefined) {
+    this._requestLimit = value === undefined ? undefined : new FileSize(value).valueOf();
+  }
+  /**
+   * Get the request size limit in bytes
+   * @returns the limit in bytes, or undefined
+   */
+  get requestLimit(): number | undefined {
+    return this._requestLimit;
+  }
   /**
    * Will not take more than this to read a request (unit: milliseconds)
    *
@@ -85,8 +98,6 @@ export class HttpServerParameters extends ServiceParameters {
    *
    * When not set, the `PORT` environment variable is used (Knative, Cloud Run and most PaaS inject it),
    * then 18080. An explicit value always wins over the environment.
-   *
-   * @default the PORT environment variable, then 18080
    */
   port?: number;
 
@@ -176,7 +187,12 @@ export class HttpServerParameters extends ServiceParameters {
    * @param params - the service parameters
    * @returns this for chaining
    */
-  load(params: Omit<JSONed<HttpServerParameters>, "trustedProxies"> & { trustedProxies?: string | string[] }): this {
+  load(
+    params: Omit<JSONed<HttpServerParameters>, "trustedProxies" | "requestLimit"> & {
+      trustedProxies?: string | string[];
+      requestLimit?: number | string | FileSize;
+    }
+  ): this {
     super.load(params);
     this.requestLimit ??= 10 * 1024 * 1024;
     this.requestTimeout ??= 60000;

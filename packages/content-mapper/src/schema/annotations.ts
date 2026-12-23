@@ -58,6 +58,15 @@ export const Annotations = {
 export const SECRET_KEYWORD = "x-webda-secret";
 
 /**
+ * JSON Schema keyword holding a templated or computed default expression for a service parameter
+ *
+ * Set from a `@default` JSDoc tag containing `${...}` placeholders (for example `@default 2*${keepAlive}` or
+ * `@default "./${url}"`). Kept out of standard JSON Schema `default` so `default` only carries valid typed literals
+ * while the runtime evaluates `x-webda-default` against sibling parameters after literal defaults are applied.
+ */
+export const DEFAULT_TEMPLATE_KEYWORD = "x-webda-default";
+
+/**
  * JSON Schema keyword marking a property holding a sealed (end-to-end encrypted) value
  *
  * Set on every property typed with the `@WebdaBehavior` class of identifier {@link SEALED_BEHAVIOR} (`SealedField`):

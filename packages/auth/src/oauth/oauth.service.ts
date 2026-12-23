@@ -91,8 +91,7 @@ export interface OAuthRedirects {
 /** OAuthProvider parameters */
 export class OAuthProviderParameters extends ServiceParameters {
   /**
-   * Route prefix of the login (`<url>`) and callback (`<url>/callback`) routes
-   * @default /auth/<providerName>
+   * Route prefix of the login (`<url>`) and callback (`<url>/callback`) routes (defaults to `/auth/<providerName>`)
    */
   url?: string;
   /**
@@ -110,8 +109,7 @@ export class OAuthProviderParameters extends ServiceParameters {
    */
   scope?: string[];
   /**
-   * Callback url registered at the provider
-   * @default "<absolute url of the request>/callback"; set it explicitly behind a proxy
+   * Callback url registered at the provider (defaults to `<absolute url of the request>/callback`; set it explicitly behind a proxy)
    */
   redirect_uri?: string;
   /**

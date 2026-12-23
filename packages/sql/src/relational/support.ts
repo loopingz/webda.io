@@ -75,8 +75,7 @@ export interface RelationalLayoutParameters {
    */
   table?: string;
   /**
-   * Version of the application recorded in the `Webda/SchemaVersion` registry
-   * @default the version of package.json
+   * Version of the application recorded in the `Webda/SchemaVersion` registry (defaults to the version of `package.json`)
    */
   appVersion?: string;
   /**

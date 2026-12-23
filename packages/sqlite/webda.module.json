@@ -87,8 +87,7 @@
             "type": "number"
           },
           "channel": {
-            "default": "the service name lowercased",
-            "description": "Channel name",
+            "description": "Channel name (defaults to the service name lowercased)",
             "type": "string"
           },
           "database": {
@@ -133,14 +132,6 @@
         ],
         "type": "object",
         "title": "SQLitePubSubService"
-      },
-      "Defaults": {
-        "autoCreateTable": true,
-        "batchSize": 100,
-        "busyTimeout": 5000,
-        "pollInterval": 100,
-        "retention": 60,
-        "table": "webda_pubsub"
       },
       "Configuration": "lib/sqlitepubsub.service:SQLitePubSubParameters"
     },
@@ -316,21 +307,6 @@
         "type": "object",
         "title": "SQLiteQueueService"
       },
-      "Defaults": {
-        "autoCreateTable": true,
-        "batchSize": 10,
-        "busyTimeout": 5000,
-        "idleDelayer": {
-          "type": "exponential",
-          "interval": 50
-        },
-        "maxConsumers": 10,
-        "maxIdleDelay": 250,
-        "table": "webda_queue",
-        "visibilityTimeout": 30,
-        "waitTime": 1,
-        "workerParallelism": true
-      },
       "Configuration": "lib/sqlitequeue.service:SQLiteQueueParameters"
     },
     "Webda/SQLiteRelationalStore": {
@@ -444,8 +420,7 @@
             "type": "array"
           },
           "appVersion": {
-            "default": "the version of package.json",
-            "description": "Version of the application recorded in the `Webda/SchemaVersion` registry",
+            "description": "Version of the application recorded in the `Webda/SchemaVersion` registry (defaults to the version of `package.json`)",
             "type": "string"
           },
           "autoCreateTable": {
@@ -511,7 +486,6 @@
             "type": "array"
           },
           "noCache": {
-            "default": false,
             "description": "Disable default memory cache",
             "type": "boolean"
           },
@@ -611,29 +585,6 @@
         ],
         "type": "object",
         "title": "SQLiteRelationalStore"
-      },
-      "Defaults": {
-        "aggregationFallback": "warn",
-        "allowIncompatible": [],
-        "autoCreateTable": true,
-        "busyTimeout": 5000,
-        "columnNaming": "preserve",
-        "extraColumn": "_extra",
-        "foreignKeys": true,
-        "foreignKeysToJsonb": false,
-        "maxGroups": 10000,
-        "models": [
-          "Webda/RegistryEntry"
-        ],
-        "numericAsDecimal": false,
-        "schemaSync": "create",
-        "slowQueryLogLevel": "WARN",
-        "slowQueryMaxLength": 1024,
-        "slowQueryThreshold": 30000,
-        "strict": false,
-        "transaction": "none",
-        "versionHeartbeat": 60,
-        "versionTtl": 600
       },
       "Configuration": "lib/sqliterelationalstore.service:SQLiteRelationalParameters",
       "commands": {
@@ -888,7 +839,6 @@
             "type": "array"
           },
           "noCache": {
-            "default": false,
             "description": "Disable default memory cache",
             "type": "boolean"
           },
@@ -962,20 +912,6 @@
         ],
         "type": "object",
         "title": "SQLiteStore"
-      },
-      "Defaults": {
-        "aggregationFallback": "warn",
-        "autoCreateTable": true,
-        "busyTimeout": 5000,
-        "maxGroups": 10000,
-        "models": [
-          "Webda/RegistryEntry"
-        ],
-        "slowQueryLogLevel": "WARN",
-        "slowQueryMaxLength": 1024,
-        "slowQueryThreshold": 30000,
-        "strict": false,
-        "transaction": "none"
       },
       "Configuration": "lib/sqlitestore.service:SQLiteStoreParameters",
       "capabilities": [

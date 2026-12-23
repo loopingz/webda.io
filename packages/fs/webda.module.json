@@ -14,11 +14,9 @@
             "description": "Content storage",
             "properties": {
               "default": {
-                "default": false,
                 "type": "boolean"
               },
               "register": {
-                "default": false,
                 "type": "boolean"
               }
             },
@@ -47,9 +45,12 @@
           },
           "maxFileSize": {
             "default": "10 MB",
-            "description": "Define the maximum filesize to accept as direct upload\nGet the max file size in bytes",
+            "description": "Define the maximum filesize to accept as direct upload (in bytes, or a size string like `\"10M\"` / `\"10 MB\"`)\nGet the max file size in bytes",
             "returns": "the result number",
-            "type": "number"
+            "type": [
+              "string",
+              "number"
+            ]
           },
           "maxSize": {
             "default": 10485760,
@@ -97,10 +98,6 @@
         ],
         "type": "object",
         "title": "FileBinary"
-      },
-      "Defaults": {
-        "maxSize": 10485760,
-        "urlExpiry": 30
       },
       "Configuration": "lib/filebinary.service:FileBinaryParameters"
     },
@@ -194,18 +191,6 @@
         "type": "object",
         "title": "FileQueue"
       },
-      "Defaults": {
-        "expire": 30,
-        "idleDelayer": {
-          "type": "exponential",
-          "interval": 50
-        },
-        "maxConsumers": 10,
-        "maxIdleDelay": 250,
-        "pollInterval": 100,
-        "timeout": 10,
-        "workerParallelism": true
-      },
       "Configuration": "lib/filequeue.service:FileQueueParameters"
     },
     "Webda/FileStore": {
@@ -272,7 +257,6 @@
             "type": "array"
           },
           "noCache": {
-            "default": false,
             "description": "Disable default memory cache",
             "type": "boolean"
           },
@@ -322,17 +306,6 @@
         ],
         "type": "object",
         "title": "FileStore"
-      },
-      "Defaults": {
-        "aggregationFallback": "warn",
-        "maxGroups": 10000,
-        "models": [
-          "Webda/RegistryEntry"
-        ],
-        "slowQueryLogLevel": "WARN",
-        "slowQueryMaxLength": 1024,
-        "slowQueryThreshold": 30000,
-        "strict": false
       },
       "Configuration": "lib/filestore.service:FileStoreParameters",
       "capabilities": [
@@ -394,9 +367,6 @@
         ],
         "type": "object",
         "title": "SocketPubSubService"
-      },
-      "Defaults": {
-        "reconnectDelay": 100
       },
       "Configuration": "lib/socketpubsub.service:SocketPubSubParameters"
     }

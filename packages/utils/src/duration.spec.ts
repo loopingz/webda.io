@@ -17,6 +17,7 @@ export class DurationSpec {
     const d = new (Duration as any)("15s");
     assert.strictEqual(d.toSeconds(), 15);
     assert.strictEqual(d.toMs(), 15000);
+    assert.strictEqual(new Duration(d).toSeconds(), 15);
   }
 
   @test

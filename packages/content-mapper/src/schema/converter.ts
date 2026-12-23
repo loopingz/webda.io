@@ -648,7 +648,11 @@ export class SchemaConverter {
    * @returns the type to convert, or undefined to drop the property
    */
   private readableType(prop: TsSymbol, declaration: Node | undefined, location: Node): Type | undefined {
-    if (declaration && is.isGetAccessorDeclaration(declaration) && this.isInputMode()) {
+    if (
+      declaration &&
+      (is.isGetAccessorDeclaration(declaration) || is.isSetAccessorDeclaration(declaration)) &&
+      this.isInputMode()
+    ) {
       const setter = prop.declarations
         .map(handle => handle.resolve(this.project))
         .find(node => node && is.isSetAccessorDeclaration(node));
@@ -1018,7 +1022,7 @@ export class SchemaConverter {
     }
     if (branches.every(isBareType)) {
       delete definition.anyOf;
-      definition.type = branches.map(branch => branch.type) as string[];
+      definition.type = flattenBareTypes(branches);
       return;
     }
     // `true | false` reached here alongside other branches.
@@ -1037,7 +1041,7 @@ export class SchemaConverter {
       definition.anyOf = branches;
     }
     if (definition.anyOf!.every(isBareType)) {
-      definition.type = definition.anyOf!.map(branch => branch.type) as string[];
+      definition.type = flattenBareTypes(definition.anyOf!);
       delete definition.anyOf;
     }
   }
@@ -1402,6 +1406,26 @@ function primitiveRank(type: Type): number | undefined {
 function isBareType(schema: JSONSchema7): boolean {
   const keys = Object.keys(withoutAnnotations(schema));
   return keys.length === 1 && schema.type !== undefined;
+}
+
+/**
+ * Flatten and deduplicate the `type` values of bare-type union branches.
+ *
+ * A branch produced by a class tagged `@type number | string` already carries
+ * an array `type`; flattening keeps the merged JSON Schema `type` a flat list
+ * of primitive names (or a single string when all branches collapse to one).
+ * @param branches - bare-type union branches
+ * @returns flat, deduplicated `type` value
+ */
+function flattenBareTypes(branches: JSONSchema7[]): string[] {
+  const types: string[] = [];
+  for (const branch of branches) {
+    const items = Array.isArray(branch.type) ? branch.type : [branch.type as string];
+    for (const item of items) {
+      if (!types.includes(item)) types.push(item);
+    }
+  }
+  return types;
 }
 
 /** The JSON Schema primitive types a `@type` tag can declare. */

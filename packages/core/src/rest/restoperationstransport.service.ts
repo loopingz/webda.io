@@ -87,9 +87,7 @@ const SWAGGER_HTML = `
  */
 export class RESTOperationsTransportParameters extends OperationsTransportParameters {
   /**
-   * Expose the OpenAPI
-   *
-   * @default true if debug false otherwise
+   * Expose the OpenAPI (defaults to true in debug mode, false otherwise)
    */
   exposeOpenAPI?: boolean;
   /**

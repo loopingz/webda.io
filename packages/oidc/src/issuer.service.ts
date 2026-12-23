@@ -62,11 +62,9 @@ export class OIDCIssuerParameters extends ServiceParameters {
    */
   issuer: string;
   /**
-   * Application name, put in `sub` as `app:<name>` and in claim `webda_app`
-   *
-   * @default application package name
+   * Application name, put in `sub` as `app:<name>` and in claim `webda_app` (defaults to the application package name)
    */
-  name: string;
+  name?: string;
   /**
    * Token lifetime in seconds
    *

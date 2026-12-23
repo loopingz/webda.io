@@ -16,7 +16,7 @@ import type { Checker, Project, Symbol as TsSymbol, Type } from "typescript/sync
 import { SyntaxKind } from "typescript/ast";
 import type { ClassDeclaration, Node, TypeNode } from "typescript/ast";
 import * as is from "typescript/ast/is";
-import { readDocs } from "./annotations.ts";
+import { DEFAULT_TEMPLATE_KEYWORD, readDocs } from "./annotations.ts";
 import { SchemaConverter } from "./converter.ts";
 import type { JSONSchema7 } from "./types.ts";
 
@@ -109,6 +109,12 @@ export function findStaticParametersDeclaration(
 
 /**
  * Generate a service's `Schema` entry.
+ *
+ * Unlike model schemas, service parameter schemas disable automatic `default: false` on untagged booleans and
+ * normalize every property's `@default` tag so that:
+ * - valid JSON literals matching the property type stay in `default`
+ * - `${...}` template/expression defaults are stored in `x-webda-default` (and omitted from `default`)
+ * - non-literal prose descriptions are removed from `default`
  * @param declaration - the service class
  * @param options - checker, project and post-processing switches
  * @returns the schema, or undefined when the service declares no parameters
@@ -120,8 +126,14 @@ export function generateServiceSchema(
   const node = findParametersNode(declaration, options.checker, options.project, options.parametersBase);
   if (!node) return undefined;
 
-  const converter = new SchemaConverter({ project: options.project, checker: options.checker, mode: "input" });
+  const converter = new SchemaConverter({
+    project: options.project,
+    checker: options.checker,
+    mode: "input",
+    disableBooleanDefaultToFalse: true
+  });
   const schema = converter.fromNode(node);
+  normalizeServiceDefaults(node, options, schema);
 
   // Both of these are applied after the recursive key sort in the TypeScript 6
   // pipeline, so they land at the end of their objects. `webda.module.json` is
@@ -146,13 +158,128 @@ function jsonTypeOf(value: unknown): string {
   return typeof value;
 }
 
+/** Valid dotted identifier path inside `${...}`. */
+const PLACEHOLDER_PATH = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/;
+
+/** Prototype-chain keys rejected in template paths. */
+const FORBIDDEN_PATH_KEYS = new Set(["__proto__", "prototype", "constructor"]);
+
+/**
+ * Check whether a placeholder path is a valid, safe dotted identifier.
+ * @param path - the text inside `${...}`
+ * @returns true when valid
+ */
+function isValidPlaceholderPath(path: string): boolean {
+  if (!PLACEHOLDER_PATH.test(path)) return false;
+  return !path.split(".").some(segment => FORBIDDEN_PATH_KEYS.has(segment));
+}
+
+/**
+ * Check whether a template string contains at least one valid `${path}` placeholder and no malformed placeholders.
+ * @param text - the candidate template string
+ * @returns true when every `${...}` placeholder is valid and at least one is present
+ */
+function hasValidPlaceholders(text: string): boolean {
+  let count = 0;
+  let cursor = 0;
+  let index: number;
+  while ((index = text.indexOf("${", cursor)) !== -1) {
+    const end = text.indexOf("}", index + 2);
+    if (end === -1) return false;
+    const inner = text.slice(index + 2, end);
+    if (!isValidPlaceholderPath(inner)) return false;
+    count++;
+    cursor = end + 1;
+  }
+  return count > 0;
+}
+
+/**
+ * Validate a numeric arithmetic expression over numeric literals and `${path}` placeholders.
+ *
+ * Grammar:
+ * - `expr  := term (('+' | '-') term)*`
+ * - `term  := unary (('*' | '/' | '%') unary)*`
+ * - `unary := ('+' | '-') unary | primary`
+ * - `primary := NUMBER | '${' PATH '}' | '(' expr ')'`
+ * @param expr - the expression string
+ * @returns true when the whole string is a valid arithmetic expression containing at least one placeholder
+ */
+function isValidNumericTemplate(expr: string): boolean {
+  let pos = 0;
+  let placeholders = 0;
+  const skipWs = () => {
+    while (pos < expr.length && /\s/.test(expr[pos])) pos++;
+  };
+  const parseExpr = (): boolean => {
+    if (!parseTerm()) return false;
+    while (true) {
+      skipWs();
+      if (expr[pos] === "+" || expr[pos] === "-") {
+        pos++;
+        if (!parseTerm()) return false;
+      } else {
+        return true;
+      }
+    }
+  };
+  const parseTerm = (): boolean => {
+    if (!parseUnary()) return false;
+    while (true) {
+      skipWs();
+      if (expr[pos] === "*" || expr[pos] === "/" || expr[pos] === "%") {
+        pos++;
+        if (!parseUnary()) return false;
+      } else {
+        return true;
+      }
+    }
+  };
+  const parseUnary = (): boolean => {
+    skipWs();
+    if (expr[pos] === "+" || expr[pos] === "-") {
+      pos++;
+      return parseUnary();
+    }
+    return parsePrimary();
+  };
+  const parsePrimary = (): boolean => {
+    skipWs();
+    if (pos >= expr.length) return false;
+    if (expr[pos] === "(") {
+      pos++;
+      if (!parseExpr()) return false;
+      skipWs();
+      if (expr[pos] !== ")") return false;
+      pos++;
+      return true;
+    }
+    if (expr.startsWith("${", pos)) {
+      // Precondition: `hasValidPlaceholders(expr)` already verified every `${...}` is closed and valid.
+      const end = expr.indexOf("}", pos + 2);
+      placeholders++;
+      pos = end + 1;
+      return true;
+    }
+    const numMatch = /^(?:\d+(?:\.\d+)?|\.\d+)/.exec(expr.slice(pos));
+    if (numMatch) {
+      pos += numMatch[0].length;
+      return true;
+    }
+    return false;
+  };
+  if (!parseExpr()) return false;
+  skipWs();
+  return pos === expr.length && placeholders > 0;
+}
+
 /**
  * The value a `@default` tag gives to a property, when it is a literal.
  *
  * `@default` is free text: it also documents defaults that are computed
- * (`twice keepAlive`), read from the environment, or built from a template
+ * (`2*${keepAlive}`), read from the environment, or built from a template
  * (`dist/${package.version}.zip`). Only a JSON literal of the property's own
- * type is a value the runtime can assign:
+ * type belongs in JSON Schema `default`:
  *
  * - the text parses as JSON: `true`, `3`, `"text"`, `[]`, `{"a": 1}`. A
  *   string therefore has to be quoted — `@default us-east-1` cannot be told
@@ -161,7 +288,7 @@ function jsonTypeOf(value: unknown): string {
  * - the JSON type is the `type` of the property (or one of them), and one of
  *   the `enum` values when there is an enum. A property without `type` (a
  *   reference or a union) is not checked;
- * - a string holding a template (`${`) is left to whoever resolves it.
+ * - a string holding a template (`${`) is handled by {@link templatedDefaultOf}.
  * @param text - the tag text
  * @param property - the property schema
  * @returns `{ value }` for a literal, undefined otherwise
@@ -185,39 +312,101 @@ export function literalDefaultOf(text: string, property: JSONSchema7): { value: 
 }
 
 /**
- * Generate a service's `Defaults` entry: the parameters the runtime sets when
- * the configuration leaves them undefined.
+ * The template expression a `@default` tag gives to a property, when it is a valid template.
  *
- * Read from the `@default` tags of the parameters class, see
- * {@link literalDefaultOf}. The `default` keyword of the schema cannot serve:
- * it also carries the descriptions, and the `false` written on every boolean
- * that declares nothing.
- * @param declaration - the service class
- * @param options - checker, project and parameters base
- * @param schema - the service schema, from {@link generateServiceSchema}
- * @returns the defaults, or undefined when there is none
+ * Accepts a single-line string (optionally JSON-quoted) containing `${path}` placeholders:
+ * - for numeric-only properties (`number` / `integer`), the whole text must be a safe arithmetic expression over
+ *   numbers and `${path}` placeholders (e.g. `2*${keepAlive}`, `(${keepAlive} + 1000) / 2`)
+ * - for non-string, non-numeric properties (`boolean`, `array`, `object`, `null`), only a single `${path}`
+ *   placeholder is accepted
+ * - for string or untyped properties, any single-line template with valid `${path}` placeholders is accepted
+ *   (e.g. `./${url}`, `http://host/${namespace}/${broker}`)
+ * @param text - the tag text
+ * @param property - the property schema
+ * @returns `{ template }` for a valid template, undefined otherwise
  */
-export function generateServiceDefaults(
-  declaration: ClassDeclaration,
-  options: Pick<ServiceSchemaOptions, "checker" | "project" | "parametersBase">,
+export function templatedDefaultOf(text: string, property: JSONSchema7): { template: string } | undefined {
+  const trimmed = text.trim();
+  if (!trimmed || /[\r\n]/.test(trimmed)) return undefined;
+  let expr = trimmed;
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(trimmed) as string;
+      if (/[\r\n]/.test(parsed)) return undefined;
+      expr = parsed;
+    } catch {
+      return undefined;
+    }
+  }
+  if (!hasValidPlaceholders(expr)) return undefined;
+  const types = property.type === undefined ? [] : Array.isArray(property.type) ? property.type : [property.type];
+  if (types.length > 0 && types.every(t => t === "number" || t === "integer")) {
+    return isValidNumericTemplate(expr) ? { template: expr } : undefined;
+  }
+  if (types.length > 0 && !types.includes("string")) {
+    return /^\$\{[^}]+\}$/.test(expr.trim()) ? { template: expr.trim() } : undefined;
+  }
+  return { template: expr };
+}
+
+/**
+ * Recursively sort object keys in a JSON value so emitted schema defaults stay deterministic.
+ * @param value - any JSON value
+ * @returns a copy with sorted object keys
+ */
+function sortJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortJson);
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.keys(record)
+        .sort()
+        .map(key => [key, sortJson(record[key])])
+    );
+  }
+  return value;
+}
+
+/**
+ * Normalize `default` and `x-webda-default` on every top-level property of a service parameter schema.
+ *
+ * Properties whose default came from a TypeScript class initializer (with no `@default` tag) keep their literal
+ * `default`. Properties with a `@default` tag keep `default` only when it is a valid typed literal, move valid
+ * `${...}` expressions to `x-webda-default`, and drop prose descriptions from `default`.
+ * @param node - the parameters type node
+ * @param options - checker and project
+ * @param schema - the generated service schema to normalize in place
+ */
+function normalizeServiceDefaults(
+  node: TypeNode,
+  options: Pick<ServiceSchemaOptions, "checker" | "project">,
   schema: JSONSchema7
-): Record<string, unknown> | undefined {
-  // A service with a schema has a parameters node, and its schema has properties: `type` at least
-  const node = findParametersNode(declaration, options.checker, options.project, options.parametersBase)!;
-  const properties = schema.properties as Record<string, JSONSchema7 | boolean | undefined>;
-  const defaults: Record<string, unknown> = {};
+): void {
+  const properties = schema.properties as Record<string, JSONSchema7 | boolean | undefined> | undefined;
+  if (!properties) return;
   for (const property of options.checker.getPropertiesOfType(options.checker.getTypeAtLocation(node))) {
-    // Methods and accessors of the parameters class are not in the schema
     const propertySchema = properties[property.name];
-    if (typeof propertySchema !== "object") continue;
+    if (!propertySchema || typeof propertySchema !== "object") continue;
     const tag = readDocs(property, options.checker, options.project)
       .tags.filter(t => t.name === "default")
       .pop();
-    const literal = tag && literalDefaultOf(tag.text, propertySchema);
-    if (literal) defaults[property.name] = literal.value;
+    if (!tag) continue;
+    const literal = literalDefaultOf(tag.text, propertySchema);
+    if (literal) {
+      propertySchema.default = sortJson(literal.value);
+      delete propertySchema[DEFAULT_TEMPLATE_KEYWORD];
+      continue;
+    }
+    const templated = templatedDefaultOf(tag.text, propertySchema);
+    if (templated) {
+      delete propertySchema.default;
+      propertySchema[DEFAULT_TEMPLATE_KEYWORD] = templated.template;
+      continue;
+    }
+    // Prose or wrong-type @default is documentation only: keep it out of JSON Schema `default`.
+    delete propertySchema.default;
+    delete propertySchema[DEFAULT_TEMPLATE_KEYWORD];
   }
-  const names = Object.keys(defaults).sort();
-  return names.length > 0 ? Object.fromEntries(names.map(name => [name, defaults[name]])) : undefined;
 }
 
 /**

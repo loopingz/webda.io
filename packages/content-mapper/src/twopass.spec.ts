@@ -206,4 +206,85 @@ describe("runTwoPass generator diagnostics", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("coerces @WebdaAutoSetter value-type constructors on ServiceParameters without WEBDA_STORAGE", async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const dir = mkdtempSync(join(tmpdir(), "webda-params-autosetter-"));
+    try {
+      writeFileSync(
+        join(dir, "tsconfig.json"),
+        JSON.stringify({
+          compilerOptions: {
+            target: "ES2022",
+            module: "NodeNext",
+            moduleResolution: "NodeNext",
+            strict: true,
+            noEmit: true
+          },
+          include: ["src/**/*"]
+        })
+      );
+      mkdirSync(join(dir, "src"), { recursive: true });
+      writeFileSync(
+        join(dir, "src", "runtime.ts"),
+        [
+          `export class ServiceParameters { protected __storage: Record<string, any> = {}; }`,
+          `/** @type number | string */`,
+          `export class Size {`,
+          `  bytes: number;`,
+          `  /** @WebdaAutoSetter */`,
+          `  constructor(v: number | string) { this.bytes = typeof v === "number" ? v : parseInt(v, 10); }`,
+          `}`,
+          `export class SelfSize {`,
+          `  bytes: number;`,
+          `  /** @WebdaAutoSetter */`,
+          `  constructor(v: number | string | SelfSize | undefined) { this.bytes = typeof v === "number" ? v : v instanceof SelfSize ? v.bytes : parseInt(v ?? "0", 10); }`,
+          `}`,
+          `export class EmptyAuto {`,
+          `  /** @WebdaAutoSetter */`,
+          `  constructor() {}`,
+          `}`
+        ].join("\n")
+      );
+      writeFileSync(
+        join(dir, "src", "upload.service.ts"),
+        [
+          `import { EmptyAuto, SelfSize, ServiceParameters, Size } from "./runtime.js";`,
+          `export class UploadParameters extends ServiceParameters {`,
+          `  /** @default "10M" */`,
+          `  limit?: Size;`,
+          `  requiredLimit!: Size;`,
+          `  explicitUndef: Size | undefined;`,
+          `  nullableLimit?: Size | null;`,
+          `  selfLimit?: SelfSize;`,
+          `  empty?: EmptyAuto;`,
+          `}`
+        ].join("\n")
+      );
+      const res = runTwoPass({
+        configFile: join(dir, "tsconfig.json"),
+        rootDir: join(dir, "src"),
+        storageModule: "./runtime.js",
+        qlModule: "./runtime.js"
+      });
+      expect(res.diagnostics).toEqual([]);
+      const text = res.injected.get(join(dir, "src", "upload.service.ts").replace(/\\/g, "/"));
+      expect(text).toContain("get limit(): Size | undefined");
+      expect(text).toContain("set limit(value: string | number | Size | undefined)");
+      expect(text).toContain("get requiredLimit(): Size");
+      expect(text).toContain("set requiredLimit(value: string | number | Size)");
+      expect(text).toContain("get explicitUndef(): Size | undefined");
+      expect(text).toContain("set explicitUndef(value: string | number | Size | undefined)");
+      expect(text).toContain("get nullableLimit(): Size | null | undefined");
+      expect(text).toContain("set nullableLimit(value: string | number | Size | null | undefined)");
+      expect(text).toContain("get selfLimit(): SelfSize | undefined");
+      expect(text).toContain("set selfLimit(value: string | number | SelfSize | undefined)");
+      expect(text).not.toContain("get empty()");
+      expect(text).toContain('this.__storage["limit"]');
+      expect(text).not.toContain("WEBDA_STORAGE");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -62,20 +62,13 @@ export class MailerParameters extends ServiceParameters {
   /**
    * Seconds before a connection is closed
    *
-   * @default twice the keepAlive
+   * @default 2*${keepAlive}
    */
   timeout?: number;
   /**
    * @default 30
    */
   keepAlive?: number;
-
-  load(params: any = {}): this {
-    super.load(params);
-    // Only what cannot be written as a literal
-    this.timeout ??= this.keepAlive * 2;
-    return this;
-  }
 }
 
 @Bean
@@ -84,26 +77,35 @@ export class Mailer extends Service<MailerParameters> {}
 
 ### Defaults
 
-A `@default` written as a JSON literal is applied by the framework when the configuration leaves the parameter
-undefined. You do not repeat it in the code.
+A `@default` written as a JSON literal or a sibling-parameter template is recorded directly on the service's
+JSON Schema (`Schema.properties.*`) in `webda.module.json` and applied by the framework when the configuration
+leaves the parameter undefined. You do not repeat it in the code.
 
-| `@default`                     | Applied | Why                                                  |
-| ------------------------------ | ------- | ---------------------------------------------------- |
-| `true`, `false`, `587`, `2.5`  | yes     | JSON literals of the property type                   |
-| `"info"`                       | yes     | a quoted string                                      |
-| `["*"]`, `{"interval": 50}`    | yes     | JSON arrays and objects, copied for each service     |
-| `warn` on `"allow" \| "warn"`  | yes     | unquoted, but one of the values of the union         |
-| `info`, `twice the keepAlive`  | no      | unquoted text is a description                       |
-| `"dist/${package.version}"`    | no      | a template                                           |
-| `"10 MB"` on a `number`        | no      | not a value of the property type                     |
+| `@default`                     | Emitted in `Schema` | Applied | Why                                                                   |
+| ------------------------------ | ------------------- | ------- | --------------------------------------------------------------------- |
+| `true`, `false`, `587`, `2.5`  | `default`           | yes     | JSON literals of the property type                                    |
+| `"info"`                       | `default`           | yes     | a quoted string                                                       |
+| `["*"]`, `{"interval": 50}`    | `default`           | yes     | JSON arrays and objects, copied for each service                      |
+| `warn` on `"allow" \| "warn"`  | `default`           | yes     | unquoted, but one of the values of the union                          |
+| `2*${keepAlive}`, `"./${url}"` | `x-webda-default`   | yes     | templated expression over sibling parameters (`+ - * / % ( )` / text) |
+| `"10M"` on `FileSize` / `"1h"` on `Duration` | `default` | yes | value types tagged `@type number \| string` and `@WebdaAutoSetter` coerce strings automatically |
+| `info`, `twice the keepAlive`  | omitted             | no      | unquoted prose belongs in the property description                    |
+| `"10 MB"` on a plain `number`  | omitted             | no      | not a value of the property type                                      |
 
-The applied defaults are listed under `Defaults` for the service in `webda.module.json`. A default that is not
-applied is documentation: it still shows in the configuration schema.
+Templated defaults (`x-webda-default`) are evaluated after literal defaults, in dependency order, without `eval`:
 
-Compute the other defaults in a `load()` override of the parameters class:
+- numeric properties (`number` / `integer`) evaluate safe arithmetic (`+`, `-`, `*`, `/`, `%`, unary `+/-`,
+  parentheses) over numbers and `${path}` references, coercing `integer` results to integers;
+- string properties interpolate `${path}` references;
+- other types (`boolean`, `array`, `object`) copy a bare `${path}` reference;
+- if any referenced variable is missing (such as a deployment template like `${package.version}`), the parameter
+  is left `undefined` rather than inserting `"undefined"`.
+
+Compute defaults that depend on external state (such as environment variables) in a `load()` override of the
+parameters class:
 
 - before `super.load(params)`, `params` holds only what was configured;
-- after it, `this` holds the configured values and the literal defaults.
+- after it, `this` holds the configured values, literal defaults, and resolved templated defaults.
 
 Do not define `loadParameters()` on the service. Nothing calls it: `webdac build` prints a warning and the
 `webda/no-load-parameters` ESLint rule reports it.

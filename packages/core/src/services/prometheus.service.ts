@@ -28,7 +28,7 @@ export class PrometheusParameters extends ServiceParameters {
   bind?: string;
   /**
    * URL
-   * @default /metrics
+   * @default "/metrics"
    */
   declare url?: string;
   /**

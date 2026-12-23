@@ -34,7 +34,7 @@ interface ConfigurationProvider {
 export class ConfigurationServiceParameters extends ServiceParameters {
   /**
    * Check configuration every {checkInterval} seconds
-   * @default 1h
+   * @default "1h"
    */
   checkInterval: Duration;
   /**
@@ -55,7 +55,7 @@ export class ConfigurationServiceParameters extends ServiceParameters {
   sources: string[];
   /**
    * Default configuration to use
-   * @default { services: {}, parameters: {} }
+   * @default {"services": {}, "parameters": {}}
    */
   default?: any;
 

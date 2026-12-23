@@ -55,15 +55,6 @@
         "type": "object",
         "title": "GrpcService"
       },
-      "Defaults": {
-        "maxQueuedBytes": 16777216,
-        "maxQueuedMessages": 1000,
-        "operations": [
-          "*"
-        ],
-        "packageName": "webda",
-        "protoFile": ".webda/app.proto"
-      },
       "Configuration": "lib/grpcservice.service:GrpcServiceParameters",
       "commands": {
         "build": {

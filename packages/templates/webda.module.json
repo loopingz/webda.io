@@ -56,13 +56,6 @@
         "type": "object",
         "title": "TemplateService"
       },
-      "Defaults": {
-        "cache": true,
-        "engine": "mustache",
-        "folders": [
-          "./templates"
-        ]
-      },
       "Configuration": "lib/template.service:TemplateServiceParameters"
     }
   },

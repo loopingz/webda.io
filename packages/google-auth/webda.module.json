@@ -83,8 +83,7 @@
             "type": "string"
           },
           "redirect_uri": {
-            "default": "\"<absolute url of the request>/callback\"; set it explicitly behind a proxy",
-            "description": "Callback url registered at the provider",
+            "description": "Callback url registered at the provider (defaults to `<absolute url of the request>/callback`; set it explicitly behind a proxy)",
             "type": "string"
           },
           "redirects": {
@@ -125,8 +124,7 @@
             "type": "string"
           },
           "url": {
-            "default": "/auth/<providerName>",
-            "description": "Route prefix of the login (`<url>`) and callback (`<url>/callback`) routes",
+            "description": "Route prefix of the login (`<url>`) and callback (`<url>/callback`) routes (defaults to `/auth/<providerName>`)",
             "type": "string"
           },
           "openapi": {
@@ -141,19 +139,6 @@
         ],
         "type": "object",
         "title": "GoogleAuthentication"
-      },
-      "Defaults": {
-        "access_type": "online",
-        "audiences": [],
-        "authorized_uris": [],
-        "redirects": {
-          "success": "/"
-        },
-        "scope": [
-          "openid",
-          "email",
-          "profile"
-        ]
       },
       "Configuration": "lib/google-auth.service:GoogleParameters"
     }

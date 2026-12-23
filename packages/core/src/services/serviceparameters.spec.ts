@@ -1,7 +1,14 @@
 import { suite, test } from "@webda/test";
 import { installConfigurationFactories } from "../application/application.js";
-import { Parameters } from "../application/parameters.js";
+import { FileSize } from "@webda/utils";
+import {
+  DEFAULT_TEMPLATE_KEYWORD,
+  extractSchemaDefaults,
+  Parameters,
+  resolveTemplatedDefault
+} from "../application/parameters.js";
 import { ServiceParameters } from "./serviceparameters.js";
+import { HttpServerParameters } from "./httpserver.service.js";
 import * as assert from "assert";
 
 class TestParameters extends ServiceParameters {
@@ -72,18 +79,189 @@ class ServiceParametersTest {
   }
 
   @test
+  templatedDefaults() {
+    // Arithmetic, precedence, parentheses, unary, modulo and integer coercion
+    assert.strictEqual(resolveTemplatedDefault("2*${keepAlive}", "number", { keepAlive: 30000 }), 60000);
+    assert.strictEqual(resolveTemplatedDefault("1 + 2 * ${x}", "number", { x: 10 }), 21);
+    assert.strictEqual(resolveTemplatedDefault("${x} - 3", "number", { x: 10 }), 7);
+    assert.strictEqual(resolveTemplatedDefault("(1 + 2) * ${x}", "number", { x: 10 }), 30);
+    assert.strictEqual(resolveTemplatedDefault("(${x} + 1) / 2", "integer", { x: 4 }), 2);
+    assert.strictEqual(resolveTemplatedDefault("(${x} + 1) / 2", "number", { x: 4 }), 2.5);
+    assert.strictEqual(resolveTemplatedDefault("-${x} + 10", "number", { x: 3 }), 7);
+    assert.strictEqual(resolveTemplatedDefault("+${x} % 4", "integer", { x: 11 }), 3);
+    assert.strictEqual(resolveTemplatedDefault("2 * ${nested.val}", "number", { nested: { val: 7 } }), 14);
+    // Division by zero, non-finite, or non-numeric operand stays undefined
+    assert.strictEqual(resolveTemplatedDefault("${x} / 0", "number", { x: 10 }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("2 * ${x}", "number", { x: Number.POSITIVE_INFINITY }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("2 * ${x}", "number", { x: { valueOf: () => Number.NaN } }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("2 * ${x}", "number", { x: "30" }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("2 * ${missing}", "number", {}), undefined);
+    assert.strictEqual(resolveTemplatedDefault("2 * ${x}", "number", { x: undefined }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("-${missing}", "number", {}), undefined);
+    assert.strictEqual(resolveTemplatedDefault("(${missing})", "number", {}), undefined);
+    assert.strictEqual(resolveTemplatedDefault("2 * ${unterminated", "number", { unterminated: 1 }), undefined);
+    // String interpolation and unresolved external variables
+    assert.strictEqual(resolveTemplatedDefault("./${url}", "string", { url: "resources" }), "./resources");
+    assert.strictEqual(
+      resolveTemplatedDefault("http://broker/${namespace}/${broker}", "string", {
+        namespace: "default",
+        broker: "events"
+      }),
+      "http://broker/default/events"
+    );
+    assert.strictEqual(resolveTemplatedDefault("dist/${package.version}.zip", "string", {}), undefined);
+    // Bare placeholder coercion for boolean, integer, number, array, object, string, untyped
+    assert.strictEqual(resolveTemplatedDefault("${flag}", "boolean", { flag: true }), true);
+    assert.strictEqual(resolveTemplatedDefault("${count}", "integer", { count: 3.9 }), 3);
+    assert.strictEqual(resolveTemplatedDefault("${count}", "integer", { count: "4.7" }), 4);
+    assert.strictEqual(resolveTemplatedDefault("${count}", "integer", { count: "" }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("${count}", "integer", { count: "abc" }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("${count}", "number", { count: 4.5 }), 4.5);
+    assert.strictEqual(resolveTemplatedDefault("${count}", "number", { count: Number.POSITIVE_INFINITY }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("${count}", "number", { count: "4.5" }), 4.5);
+    assert.strictEqual(resolveTemplatedDefault("${count}", "number", { count: "" }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("${count}", "number", { count: "abc" }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("${count}", "string", { count: 42 }), "42");
+    const list = ["a", "b"];
+    const resolvedList = resolveTemplatedDefault("${list}", "array", { list });
+    assert.deepStrictEqual(resolvedList, ["a", "b"]);
+    assert.notStrictEqual(resolvedList, list);
+    const obj = { a: 1 };
+    const resolvedObj = resolveTemplatedDefault("${obj}", "object", { obj });
+    assert.deepStrictEqual(resolvedObj, { a: 1 });
+    assert.notStrictEqual(resolvedObj, obj);
+    assert.deepStrictEqual(resolveTemplatedDefault("${obj}", undefined, { obj }), { a: 1 });
+    assert.strictEqual(resolveTemplatedDefault("${count}", undefined, { count: 42 }), 42);
+    // Mixed ["string", "number"] / ["string", "integer"] evaluates arithmetic when numeric, else interpolates
+    assert.strictEqual(resolveTemplatedDefault("(${x} + 1) / 2", ["string", "number"], { x: 4 }), 2.5);
+    assert.strictEqual(resolveTemplatedDefault("(${x} + 1) / 2", ["string", "integer"], { x: 4 }), 2);
+    assert.strictEqual(resolveTemplatedDefault("${x}s", ["string", "number"], { x: 5 }), "5s");
+    // Prototype keys are rejected
+    assert.strictEqual(resolveTemplatedDefault("${__proto__.polluted}", "string", {}), undefined);
+    assert.strictEqual(resolveTemplatedDefault("${constructor.name}", "string", {}), undefined);
+    assert.strictEqual(resolveTemplatedDefault("${a.prototype}", "string", { a: {} }), undefined);
+    // Malformed expressions and incompatible types stay undefined
+    assert.strictEqual(resolveTemplatedDefault("(${x}", "number", { x: 1 }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("${x} +", "number", { x: 1 }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("foo * ${x}", "number", { x: 1 }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("1 + 2", "number", {}), undefined);
+    assert.strictEqual(resolveTemplatedDefault("${bad()}", "string", {}), undefined);
+    assert.strictEqual(resolveTemplatedDefault("${unterminated", "string", {}), undefined);
+    assert.strictEqual(resolveTemplatedDefault("${flag}", "boolean", { flag: "yes" }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("not ${flag}", "boolean", { flag: true }), undefined);
+    assert.deepStrictEqual(extractSchemaDefaults(undefined), {});
+    assert.deepStrictEqual(extractSchemaDefaults({}), {});
+    assert.deepStrictEqual(extractSchemaDefaults({ properties: { bad: true as any } }), {
+      defaults: undefined,
+      templates: undefined
+    });
+  }
+
+  @test
+  schemaDefaultsAndChainedTemplates() {
+    const schema: any = {
+      properties: {
+        keepAlive: { type: "number", default: 30000 },
+        ttl: { type: "integer", [DEFAULT_TEMPLATE_KEYWORD]: "2*${keepAlive}" },
+        grace: { type: "integer", [DEFAULT_TEMPLATE_KEYWORD]: "${ttl} + 500" },
+        url: { type: "string", default: "resources" },
+        folder: { type: "string", [DEFAULT_TEMPLATE_KEYWORD]: "./${url}" },
+        zipPath: { type: "string", [DEFAULT_TEMPLATE_KEYWORD]: "dist/${package.version}.zip" },
+        cycleA: { type: "number", [DEFAULT_TEMPLATE_KEYWORD]: "${cycleB} + 1" },
+        cycleB: { type: "number", [DEFAULT_TEMPLATE_KEYWORD]: "${cycleA} + 1" }
+      }
+    };
+    const extracted = extractSchemaDefaults(schema);
+    assert.deepStrictEqual(extracted.defaults, { keepAlive: 30000, url: "resources" });
+    assert.strictEqual(extracted.templates?.ttl.template, "2*${keepAlive}");
+
+    const params: any = new Parameters().setSchemaDefaults(schema).load({});
+    assert.strictEqual(params.keepAlive, 30000);
+    assert.strictEqual(params.ttl, 60000);
+    assert.strictEqual(params.grace, 60500);
+    assert.strictEqual(params.folder, "./resources");
+    // Unresolved external template and cycle both stay undefined without throwing or hanging
+    assert.strictEqual(params.zipPath, undefined);
+    assert.strictEqual(params.cycleA, undefined);
+    assert.strictEqual(params.cycleB, undefined);
+    assert.ok(!JSON.stringify(params).includes("defaultTemplates"));
+
+    // Explicit value overrides literal and drives dependent templated defaults
+    const custom: any = new Parameters().setSchemaDefaults(schema).load({ keepAlive: 1000, url: "public" });
+    assert.strictEqual(custom.ttl, 2000);
+    assert.strictEqual(custom.grace, 2500);
+    assert.strictEqual(custom.folder, "./public");
+
+    // Explicit falsy value on templated property is preserved
+    const explicitZero: any = new Parameters().setSchemaDefaults(schema).load({ ttl: 0, folder: "" });
+    assert.strictEqual(explicitZero.ttl, 0);
+    assert.strictEqual(explicitZero.grace, 500);
+    assert.strictEqual(explicitZero.folder, "");
+  }
+
+  @test
+  accessorCoercionAndValueObjectTemplates() {
+    class SizeParameters extends ServiceParameters {
+      get limit(): FileSize | undefined {
+        return this.__storage["limit"];
+      }
+      set limit(value: number | string | FileSize | undefined) {
+        this.__storage["limit"] =
+          value !== undefined && value !== null ? (value instanceof FileSize ? value : new FileSize(value)) : value;
+      }
+      burst?: number;
+    }
+    const schema: any = {
+      properties: {
+        limit: { type: ["number", "string"], default: "10M" },
+        burst: { type: "integer", [DEFAULT_TEMPLATE_KEYWORD]: "2*${limit}" }
+      }
+    };
+    const params = new SizeParameters().setSchemaDefaults(schema).load({});
+    assert.ok(params.limit instanceof FileSize);
+    assert.strictEqual(params.limit.valueOf(), 10 * 1024 * 1024);
+    // Getter-backed FileSize participates in arithmetic templates via valueOf()
+    assert.strictEqual(params.burst, 20 * 1024 * 1024);
+    // toJSON includes __storage values while omitting internal @NotEnumerable fields
+    const serialized = JSON.parse(JSON.stringify(params));
+    assert.strictEqual(serialized.burst, 20 * 1024 * 1024);
+    assert.deepStrictEqual(serialized.limit, { value: 10 * 1024 * 1024 });
+    assert.strictEqual(serialized.__storage, undefined);
+    assert.strictEqual(serialized.defaults, undefined);
+    // Object.prototype properties are still blocked, and Date is not coerced as a numeric operand
+    assert.strictEqual(resolveTemplatedDefault("${toString}", "string", params as any), undefined);
+    assert.strictEqual(resolveTemplatedDefault("2*${when}", "number", { when: new Date() }), undefined);
+    // HttpServerParameters.requestLimit accepts size strings, FileSize, numbers, and undefined
+    const httpParams = new HttpServerParameters();
+    httpParams.requestLimit = "10M";
+    assert.strictEqual(httpParams.requestLimit, 10 * 1024 * 1024);
+    httpParams.requestLimit = new FileSize("2 MB");
+    assert.strictEqual(httpParams.requestLimit, 2 * 1024 * 1024);
+    httpParams.requestLimit = undefined;
+    assert.strictEqual(httpParams.requestLimit, undefined);
+  }
+
+  @test
   configurationFactoryAppliesDefaults() {
     class Target {}
-    const schema: any = { properties: { type: {}, keepAlive: {}, ttl: {}, region: {} } };
-    installConfigurationFactories(Target, DefaultedParameters, schema, { keepAlive: 1000, region: "us-east-1" });
+    const schema: any = {
+      properties: {
+        type: { type: "string" },
+        keepAlive: { type: "number", default: 1000 },
+        ttl: { type: "number" },
+        region: { type: "string", default: "us-east-1" }
+      }
+    };
+    installConfigurationFactories(Target, DefaultedParameters, schema);
     const params = (Target as any).createConfiguration({ type: "Test", region: "eu-west-1", unknown: true });
     assert.ok(params instanceof DefaultedParameters);
     assert.strictEqual(params.keepAlive, 1000);
     assert.strictEqual(params.ttl, 2000);
     assert.strictEqual(params.region, "eu-west-1");
     assert.strictEqual((params as any).unknown, undefined);
-    // No defaults in the module: the parameters class decides alone
-    installConfigurationFactories(Target, DefaultedParameters, schema);
+    // No defaults in the schema: the parameters class decides alone
+    const bareSchema: any = { properties: { type: {}, keepAlive: {}, ttl: {}, region: {} } };
+    installConfigurationFactories(Target, DefaultedParameters, bareSchema);
     assert.strictEqual((Target as any).createConfiguration({}).keepAlive, undefined);
     // A parameters class that does not extend Parameters is left alone
     class Custom {
@@ -93,7 +271,7 @@ class ServiceParametersTest {
         return this;
       }
     }
-    installConfigurationFactories(Target, Custom as any, schema, { keepAlive: 1000 });
+    installConfigurationFactories(Target, Custom as any, schema);
     assert.deepStrictEqual((Target as any).createConfiguration({ ttl: 1 }).loaded, { ttl: 1 });
   }
 

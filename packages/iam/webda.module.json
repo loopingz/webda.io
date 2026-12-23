@@ -131,13 +131,6 @@
         "type": "object",
         "title": "IAMService"
       },
-      "Defaults": {
-        "reloadDelay": 100,
-        "reloadInterval": 300,
-        "scope": [
-          "*"
-        ]
-      },
       "Configuration": "lib/iam.service:IAMServiceParameters"
     }
   },

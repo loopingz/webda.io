@@ -94,8 +94,8 @@ describe("SchemaConverter", () => {
     expect(schema.required).not.toContain("region");
   });
 
-  it("defaults a boolean to false", () => {
-    expect(properties.verbose.default).toBe(false);
+  it("does not synthesize default: false for untagged booleans in service schemas", () => {
+    expect(properties.verbose.default).toBeUndefined();
   });
 
   it("omits optional properties from required but keeps required ones", () => {
@@ -205,6 +205,14 @@ describe("SchemaConverter", () => {
     expect(properties.span).toEqual({
       type: ["number", "string"],
       description: "A class tagged with several JSON types."
+    });
+    expect(properties.spanOrPrimitive).toEqual({
+      type: ["string", "number"],
+      description: "A class tagged with several JSON types unioned with primitives."
+    });
+    expect(properties.spanOrBoolean).toEqual({
+      type: ["number", "string", "boolean"],
+      description: "A class tagged with several JSON types unioned with boolean."
     });
     expect(schema.definitions?.Span).toBeUndefined();
     // Not JSON types: the object shape and the raw tag are kept, as before

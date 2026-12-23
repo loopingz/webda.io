@@ -46,10 +46,6 @@
         "type": "object",
         "title": "EventService"
       },
-      "Defaults": {
-        "queues": {},
-        "sync": false
-      },
       "Configuration": "lib/services/asyncevents.service:EventServiceParameters"
     },
     "Webda/AsyncJobService": {
@@ -89,7 +85,6 @@
             "type": "boolean"
           },
           "includeSchedulerInWorker": {
-            "default": false,
             "description": "Include the scheduler system in the worker",
             "type": "boolean"
           },
@@ -145,14 +140,6 @@
         ],
         "type": "object",
         "title": "AsyncJobService"
-      },
-      "Defaults": {
-        "fallbackOnFirst": false,
-        "includeCron": true,
-        "localLaunch": false,
-        "logsLimit": 500,
-        "onlyHttpHook": false,
-        "schedulerResolution": 60000
       },
       "Configuration": "lib/services/asyncjobservice.service:AsyncJobServiceParameters",
       "capabilities": [
@@ -213,7 +200,6 @@
                 "type": "string"
               },
               "detached": {
-                "default": false,
                 "type": "boolean"
               },
               "env": {
@@ -468,7 +454,6 @@
                 "type": "boolean"
               },
               "windowsVerbatimArguments": {
-                "default": false,
                 "type": "boolean"
               }
             },
@@ -497,7 +482,6 @@
             "type": "array"
           },
           "autoStatus": {
-            "default": false,
             "description": "Use the observability of ChildProcess to update status accordingly",
             "type": "boolean"
           },
@@ -525,9 +509,6 @@
         "type": "object",
         "title": "LocalRunner"
       },
-      "Defaults": {
-        "actions": []
-      },
       "Configuration": "lib/services/localrunner.service:LocalRunnerParameters"
     },
     "Webda/ServiceRunner": {
@@ -546,8 +527,7 @@
             "type": "array"
           },
           "logFormat": {
-            "default": "ConsoleLoggerDefaultFormat",
-            "description": "Define the log format",
+            "description": "Define the log format (defaults to `ConsoleLoggerDefaultFormat`)",
             "type": "string"
           },
           "logSaveDelay": {
@@ -569,10 +549,6 @@
         ],
         "type": "object",
         "title": "ServiceRunner"
-      },
-      "Defaults": {
-        "actions": [],
-        "logSaveDelay": 5000
       },
       "Configuration": "lib/services/servicerunner.service:ServiceRunnerParameters"
     }

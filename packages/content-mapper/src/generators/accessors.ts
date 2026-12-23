@@ -14,7 +14,7 @@
  * The first two emit *asymmetric accessors*, which are ordinary TypeScript, so
  * any compiler produces the right `.js` and `.d.ts` with no plugin.
  */
-import { SymbolFlags } from "typescript/sync";
+import { SymbolFlags, TypeFlags } from "typescript/sync";
 import type { SourceFile } from "typescript/ast";
 import * as is from "typescript/ast/is";
 import { DEFAULT_COERCIONS } from "../coercions.ts";
@@ -55,8 +55,11 @@ const BUILTINS: Record<string, BuiltinRule> = Object.fromEntries(
 /** Class names treated as model bases. */
 const MODEL_BASES = new Set(["Model", "UuidModel", "CoreModel"]);
 
+/** Class names treated as parameter bases. */
+const PARAMETERS_BASES = new Set(["Parameters", "ServiceParameters"]);
+
 /**
- * Whether a class is a model, following the base chain through the checker.
+ * Whether a class derives from any of `bases`, following the base chain through the checker.
  *
  * The direct `extends` clause is not enough. In `@webda/core`, `Ident extends
  * OwnerModel` and `SimpleUser extends User` are both models, several links away
@@ -66,11 +69,12 @@ const MODEL_BASES = new Set(["Model", "UuidModel", "CoreModel"]);
  * @param ctx - analysis context
  * @param sf - file declaring the class
  * @param cls - the class declaration
- * @returns true when the class derives from a known model base
+ * @param bases - target base class names
+ * @returns true when the class derives from one of `bases`
  */
-function isModelClass(ctx: AnalysisContext, sf: any, cls: any): boolean {
-  // Cheap syntactic hit first: most models name a known base directly.
-  if (ctx.baseNames(sf, cls).some(b => MODEL_BASES.has(b))) return true;
+function derivesFromBase(ctx: AnalysisContext, sf: any, cls: any, bases: Set<string>): boolean {
+  // Cheap syntactic hit first: most classes name a known base directly.
+  if (ctx.baseNames(sf, cls).some(b => bases.has(b))) return true;
 
   // `getTypeAtLocation` on a class declaration yields the static side, whose
   // base types are constructor types — the instance chain is what we need.
@@ -86,7 +90,7 @@ function isModelClass(ctx: AnalysisContext, sf: any, cls: any): boolean {
 
     const symbol = type.getSymbol?.() ?? type.symbol;
     const name = symbol?.name;
-    if (name && MODEL_BASES.has(name)) return true;
+    if (name && bases.has(name)) return true;
     // Keyed by declaration: a model may legitimately share its base's name,
     // e.g. sample-app's `User extends User` from `@webda/core`. Guarding on the
     // name alone stops the walk one link short and the class is never detected.
@@ -132,7 +136,9 @@ interface Resolved {
   /**
    * Kind
    */
-  kind: "builtin" | "set-method" | "relation-initializer";
+  kind: "builtin" | "set-method" | "ctor-value" | "relation-initializer";
+  /** Backing storage expression (`this[WEBDA_STORAGE]` for models, `this.__storage` for parameters). */
+  storageExpr: string;
   /** Widened setter type, for accessor kinds. */
   setterType?: string;
   /** Coercion body for `builtin`. */
@@ -176,6 +182,48 @@ function resolveRuntimeClass(ctx: AnalysisContext, typeNode: any): string | unde
   const printed = ctx.checker.typeToString(type);
   const head = /^([A-Za-z_$][\w$]*)/.exec(printed)?.[1];
   return head;
+}
+
+/**
+ * Unwrap `undefined` / `null` from a union type to find a single non-nullable class type.
+ * @param type - the resolved property type
+ * @returns the unwrapped type, or undefined when multiple non-null members exist
+ */
+function unwrapNullableType(type: any): any {
+  if (type.isUnionType?.()) {
+    const nonNull = type.getTypes().filter((t: any) => !(t.flags & (TypeFlags.Undefined | TypeFlags.Null)));
+    return nonNull.length === 1 ? nonNull[0] : undefined;
+  }
+  return type;
+}
+
+/**
+ * Find a constructor tagged `@WebdaAutoSetter` on a value-object class (such as `FileSize` or `Duration`)
+ * and return its first parameter type and class name.
+ * @param ctx - analysis context
+ * @param typeNode - the property's type node
+ * @returns `{ runtimeClass, paramType }` when the constructor carries `@WebdaAutoSetter`
+ */
+function autoSetterConstructor(
+  ctx: AnalysisContext,
+  typeNode: any
+): { runtimeClass: string; paramType: string } | undefined {
+  const type = unwrapNullableType(ctx.checker.getTypeFromTypeNode(typeNode));
+  const symbol = type?.getSymbol?.();
+  if (!symbol || !(symbol.flags & SymbolFlags.Class)) return undefined;
+
+  const ctorType = ctx.checker.getTypeOfSymbol(symbol);
+  // 1 === SignatureKind.Construct
+  const sigs = ctx.checker.getSignaturesOfType(ctorType, 1 as any);
+  for (const sig of sigs) {
+    const declNode = (sig as any).declaration?.resolve?.(ctx.project);
+    const owner = (declNode as any)?._sourceFile;
+    if (!owner || !/@WebdaAutoSetter\b/.test(ctx.triviaOf(owner, declNode))) continue;
+    if (!(declNode as any).parameters?.length) continue;
+    const param = ctx.checker.getParameterType(sig, 0);
+    return { runtimeClass: symbol.name, paramType: ctx.checker.typeToString(param) };
+  }
+  return undefined;
 }
 
 /**
@@ -412,7 +460,7 @@ function indentAt(text: string, offset: number): string {
  * @returns generated TypeScript source
  */
 function render(r: Resolved): string {
-  const slot = `this[WEBDA_STORAGE][${JSON.stringify(r.name)}]`;
+  const slot = `${r.storageExpr}[${JSON.stringify(r.name)}]`;
   const i = r.indent;
 
   if (r.kind === "relation-initializer") {
@@ -436,6 +484,10 @@ function render(r: Resolved): string {
 
   if (r.kind === "builtin") {
     lines.push(`${i}  ${slot} = value !== undefined && value !== null ? ${r.coerce!("value")} : value;`);
+  } else if (r.kind === "ctor-value") {
+    lines.push(
+      `${i}  ${slot} = value !== undefined && value !== null ? (value instanceof ${r.runtimeClass} ? value : new ${r.runtimeClass}(value as any)) : value;`
+    );
   } else {
     // The TypeScript 6 transformer's exact structure, so the emit-parity
     // oracle proves equivalence instead of it being argued. `null` /
@@ -521,8 +573,11 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
         let needsStorage = false;
 
         for (const cls of classesOf(sf)) {
-          const eligible = options.accessorsForAll || isModelClass(ctx, sf, cls);
+          const isModel = derivesFromBase(ctx, sf, cls, MODEL_BASES);
+          const isParameters = !isModel && derivesFromBase(ctx, sf, cls, PARAMETERS_BASES);
+          const eligible = options.accessorsForAll || isModel || isParameters;
           if (!eligible) continue;
+          const storageExpr = isParameters ? "this.__storage" : "this[WEBDA_STORAGE]";
           let transformed = false;
 
           // Never clobber an explicitly written accessor.
@@ -572,6 +627,7 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
                 name,
                 typeText: getterType,
                 kind: "builtin",
+                storageExpr,
                 setterType,
                 coerce: builtin.coerce,
                 defaultExpr,
@@ -580,43 +636,73 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
                 indent
               };
             } else {
-              const runtimeClass = resolveRuntimeClass(ctx, m.type);
-              if (runtimeClass === RELATION_CONTAINER) {
-                const ctor = constructorArguments(ctx, m.type, "relation-initializer");
-                // An author-written initialiser wins for a readonly field.
-                if (defaultExpr !== undefined || !ctor) continue;
+              const ctorValue = autoSetterConstructor(ctx, m.type);
+              if (ctorValue) {
+                const hasUndefined = isOptional || /\bundefined\b/.test(typeText);
+                const hasNull = /\bnull\b/.test(typeText);
+                let setterType = ctorValue.paramType;
+                if (!new RegExp(`\\b${ctorValue.runtimeClass}\\b`).test(setterType)) {
+                  setterType = `${setterType} | ${ctorValue.runtimeClass}`;
+                }
+                if (hasNull && !/\bnull\b/.test(setterType)) {
+                  setterType = `${setterType} | null`;
+                }
+                if (hasUndefined && !/\bundefined\b/.test(setterType)) {
+                  setterType = `${setterType} | undefined`;
+                }
                 resolved = {
                   name,
-                  typeText,
-                  kind: "relation-initializer",
-                  runtimeClass,
-                  ctorArg: ctor.text,
-                  ctorValues: ctor.values,
+                  typeText: getterType,
+                  kind: "ctor-value",
+                  storageExpr,
+                  setterType,
+                  runtimeClass: ctorValue.runtimeClass,
+                  defaultExpr,
                   start,
                   end: m.end,
                   indent
                 };
               } else {
-                const param = autoSetterParamType(ctx, m.type);
-                const ctor = param && runtimeClass ? constructorArguments(ctx, m.type, "set-method") : undefined;
-                if (param && runtimeClass && ctor) {
-                  const setterType =
-                    isOptional && !/\bundefined\b/.test(typeText)
-                      ? `${param} | ${typeText} | undefined`
-                      : `${param} | ${typeText}`;
+                const runtimeClass = resolveRuntimeClass(ctx, m.type);
+                if (runtimeClass === RELATION_CONTAINER) {
+                  const ctor = constructorArguments(ctx, m.type, "relation-initializer");
+                  // An author-written initialiser wins for a readonly field.
+                  if (defaultExpr !== undefined || !ctor) continue;
                   resolved = {
                     name,
-                    typeText: getterType,
-                    kind: "set-method",
-                    setterType,
+                    typeText,
+                    kind: "relation-initializer",
+                    storageExpr,
                     runtimeClass,
                     ctorArg: ctor.text,
                     ctorValues: ctor.values,
-                    defaultExpr,
                     start,
                     end: m.end,
                     indent
                   };
+                } else {
+                  const param = autoSetterParamType(ctx, m.type);
+                  const ctor = param && runtimeClass ? constructorArguments(ctx, m.type, "set-method") : undefined;
+                  if (param && runtimeClass && ctor) {
+                    const setterType =
+                      isOptional && !/\bundefined\b/.test(typeText)
+                        ? `${param} | ${typeText} | undefined`
+                        : `${param} | ${typeText}`;
+                    resolved = {
+                      name,
+                      typeText: getterType,
+                      kind: "set-method",
+                      storageExpr,
+                      setterType,
+                      runtimeClass,
+                      ctorArg: ctor.text,
+                      ctorValues: ctor.values,
+                      defaultExpr,
+                      start,
+                      end: m.end,
+                      indent
+                    };
+                  }
                 }
               }
             }
@@ -645,17 +731,18 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
               rollback();
               continue;
             }
-            if (resolved.kind !== "relation-initializer") needsStorage = true;
+            if (resolved.kind !== "relation-initializer" && !isParameters) needsStorage = true;
             transformed = true;
             edits.push({ start, end: m.end, text: rendered, source: "accessors" });
           }
 
-          // Any class this generator touched gets the TypeScript 6
+          // Any model class this generator touched gets the TypeScript 6
           // transformer's `toJSON`, unless it declares one. It is not
           // optional: `Model.toJSON()` returns `this`, `JSON.stringify` skips
           // the symbol-keyed storage, and without this every generated
           // accessor's value would be silently dropped from serialisation.
-          if (transformed && !cls.members.some((member: any) => memberName(member) === "toJSON")) {
+          // Parameters already define `toJSON()` merging `this.__storage`.
+          if (transformed && !isParameters && !cls.members.some((member: any) => memberName(member) === "toJSON")) {
             needsStorage = true;
             const close = cls.end - 1;
             const indent = indentAt(sf.text, (cls.members[0] as any)?.getStart?.() ?? close);

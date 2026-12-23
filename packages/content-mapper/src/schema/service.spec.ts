@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openSession, type Session } from "../context.ts";
 import { generateWebdaModule, type ModuleResult } from "../module.ts";
-import { literalDefaultOf } from "./service.ts";
+import { DEFAULT_TEMPLATE_KEYWORD } from "./annotations.ts";
+import { literalDefaultOf, templatedDefaultOf } from "./service.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dir = join(here, "..", "..", "test", "defaults-fixture");
@@ -54,7 +55,52 @@ describe("literalDefaultOf", () => {
   });
 });
 
-describe("service Defaults in the module", () => {
+describe("templatedDefaultOf", () => {
+  it("accepts arithmetic expressions for numeric properties", () => {
+    expect(templatedDefaultOf("2*${keepAlive}", { type: "number" })).toEqual({ template: "2*${keepAlive}" });
+    expect(templatedDefaultOf("(${keepAlive} + 1000) / 2", { type: "integer" })).toEqual({
+      template: "(${keepAlive} + 1000) / 2"
+    });
+    expect(templatedDefaultOf("-${offset} + 10", { type: "number" })).toEqual({ template: "-${offset} + 10" });
+    expect(templatedDefaultOf('"2 * ${nested.value}"', { type: "number" })).toEqual({
+      template: "2 * ${nested.value}"
+    });
+  });
+
+  it("rejects invalid numeric expressions and non-template text", () => {
+    expect(templatedDefaultOf("", { type: "string" })).toBeUndefined();
+    expect(templatedDefaultOf('"bad" "${x}"', { type: "string" })).toBeUndefined();
+    expect(templatedDefaultOf("twice keepAlive", { type: "number" })).toBeUndefined();
+    expect(templatedDefaultOf("twice ${keepAlive}", { type: "number" })).toBeUndefined();
+    expect(templatedDefaultOf("2 * 3", { type: "number" })).toBeUndefined();
+    expect(templatedDefaultOf("(${keepAlive}", { type: "number" })).toBeUndefined();
+    expect(templatedDefaultOf("(${keepAlive} +)", { type: "number" })).toBeUndefined();
+    expect(templatedDefaultOf("${keepAlive} +", { type: "number" })).toBeUndefined();
+    expect(templatedDefaultOf("${keepAlive} *", { type: "number" })).toBeUndefined();
+    expect(templatedDefaultOf("${__proto__.polluted} + 1", { type: "number" })).toBeUndefined();
+    expect(templatedDefaultOf("${constructor.name}", { type: "string" })).toBeUndefined();
+    expect(templatedDefaultOf("${a.prototype}", { type: "string" })).toBeUndefined();
+    expect(templatedDefaultOf("${unterminated", { type: "string" })).toBeUndefined();
+    expect(templatedDefaultOf("${bad()}", { type: "string" })).toBeUndefined();
+  });
+
+  it("accepts string interpolation and bare placeholders for other types", () => {
+    expect(templatedDefaultOf('"./${url}"', { type: "string" })).toEqual({ template: "./${url}" });
+    expect(templatedDefaultOf(".${url}", { type: "string" })).toEqual({ template: ".${url}" });
+    expect(templatedDefaultOf('"dist/${package.version}.zip"', { type: "string" })).toEqual({
+      template: "dist/${package.version}.zip"
+    });
+    expect(templatedDefaultOf("${otherFlag}", { type: "boolean" })).toEqual({ template: "${otherFlag}" });
+    expect(templatedDefaultOf("not ${otherFlag}", { type: "boolean" })).toBeUndefined();
+    expect(templatedDefaultOf("${otherList}", { type: "array" })).toEqual({ template: "${otherList}" });
+    expect(templatedDefaultOf("line1\n${a}", { type: "string" })).toBeUndefined();
+    expect(templatedDefaultOf('"line1\\n${a}"', { type: "string" })).toBeUndefined();
+    expect(templatedDefaultOf("${anyRef}", {})).toEqual({ template: "${anyRef}" });
+    expect(templatedDefaultOf("2*${limit}", { type: ["number", "string"] })).toEqual({ template: "2*${limit}" });
+  });
+});
+
+describe("service schema defaults in the module", () => {
   let session: Session;
   let result: ModuleResult;
   beforeAll(() => {
@@ -68,35 +114,54 @@ describe("service Defaults in the module", () => {
   });
   afterAll(() => session.dispose());
 
-  it("lists the literal @default of the parameters class, inherited ones included", () => {
+  it("records literal defaults in Schema.properties.*.default and templates in x-webda-default", () => {
     expect(result.errors).toEqual([]);
-    expect(result.module.moddas["Defaults/Demo"].Defaults).toEqual({
-      delayer: { interval: 50, type: "exponential" },
-      disabled: false,
-      enabled: true,
-      expose: ["*"],
-      exporter: { sampling: 0.01 },
-      keepAlive: 30000,
-      level: "warn",
-      ratio: 2.5,
-      region: "us-east-1",
-      retries: 3
-    });
-    expect(Object.keys(result.module.moddas["Defaults/Demo"].Defaults!)).toEqual(
-      Object.keys(result.module.moddas["Defaults/Demo"].Defaults!).sort()
-    );
+    const entry = result.module.moddas["Defaults/Demo"];
+    expect((entry as any).Defaults).toBeUndefined();
+    const properties: any = entry.Schema.properties;
+    expect(properties.keepAlive.default).toBe(30000);
+    expect(properties.enabled.default).toBe(true);
+    expect(properties.disabled.default).toBe(false);
+    expect(properties.retries.default).toBe(3);
+    expect(properties.region.default).toBe("us-east-1");
+    expect(properties.level.default).toBe("warn");
+    expect(properties.expose.default).toEqual(["*"]);
+    expect(properties.delayer.default).toEqual({ interval: 50, type: "exponential" });
+    expect(properties.exporter.default).toEqual({ sampling: 0.01 });
+    expect(properties.ratio.default).toBe(2.5);
+    // Setter declared before getter uses the setter parameter type so `"10M"` is accepted as default
+    expect(properties.sizeLimit.type).toEqual(["string", "number"]);
+    expect(properties.sizeLimit.default).toBe("10M");
+    // Numeric class initializers run in JS and are optional, not duplicated as schema default
+    expect(properties.port.default).toBeUndefined();
+    expect(entry.Schema.required ?? []).not.toContain("port");
+
+    // Templated defaults live in x-webda-default, not default, and are not required
+    expect(properties.ttl.default).toBeUndefined();
+    expect(properties.ttl[DEFAULT_TEMPLATE_KEYWORD]).toBe("2*${keepAlive}");
+    expect(entry.Schema.required ?? []).not.toContain("ttl");
+    expect(properties.folder.default).toBeUndefined();
+    expect(properties.folder[DEFAULT_TEMPLATE_KEYWORD]).toBe("./${region}");
+    expect(properties.zipPath.default).toBeUndefined();
+    expect(properties.zipPath[DEFAULT_TEMPLATE_KEYWORD]).toBe("dist/${package.version}.zip");
   });
 
-  it("keeps the descriptions in the schema only", () => {
+  it("omits prose descriptions and untagged booleans from Schema defaults", () => {
     const properties: any = result.module.moddas["Defaults/Demo"].Schema.properties;
-    expect(properties.name.default).toBe("the unit name");
-    expect(properties.ttl.default).toBe("twice keepAlive");
-    expect(properties.untagged.default).toBe(false);
+    expect(properties.name.default).toBeUndefined();
+    expect(properties.name[DEFAULT_TEMPLATE_KEYWORD]).toBeUndefined();
+    expect(properties.proseComputed.default).toBeUndefined();
+    expect(properties.proseComputed[DEFAULT_TEMPLATE_KEYWORD]).toBeUndefined();
+    expect(properties.maxSize.default).toBeUndefined();
+    expect(properties.credentials.default).toBeUndefined();
+    expect(properties.mode.default).toBeUndefined();
+    // Untagged boolean does not get a synthesized default: false
+    expect(properties.untagged.default).toBeUndefined();
   });
 
-  it("writes no Defaults without a literal default", () => {
+  it("keeps plain services without defaults clean", () => {
     expect(result.module.moddas["Defaults/Plain"]).toBeDefined();
-    expect(result.module.moddas["Defaults/Plain"].Defaults).toBeUndefined();
+    expect((result.module.moddas["Defaults/Plain"] as any).Defaults).toBeUndefined();
   });
 
   it("warns about a service defining loadParameters()", () => {

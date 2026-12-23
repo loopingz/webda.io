@@ -41,7 +41,6 @@
             "type": "string"
           },
           "buffer": {
-            "default": false,
             "description": "Return a Buffer instead of a stream for streamTransport",
             "type": "boolean"
           },
@@ -69,12 +68,10 @@
             "type": "string"
           },
           "ignoreTLS": {
-            "default": false,
             "description": "Turns off STARTTLS support if true",
             "type": "boolean"
           },
           "jsonTransport": {
-            "default": false,
             "description": "Return a JSON string representation of the message",
             "type": "boolean"
           },
@@ -99,7 +96,6 @@
             "type": "string"
           },
           "opportunisticTLS": {
-            "default": false,
             "description": "Attempts to upgrade the connection to TLS when advertised by the server",
             "type": "boolean"
           },
@@ -108,7 +104,6 @@
             "type": "string"
           },
           "pool": {
-            "default": false,
             "description": "Use pooled connections instead of creating a new connection for every email",
             "type": "boolean"
           },
@@ -129,12 +124,10 @@
             "type": "number"
           },
           "requireTLS": {
-            "default": false,
             "description": "Forces the client to use STARTTLS if true",
             "type": "boolean"
           },
           "secure": {
-            "default": false,
             "description": "If true the connection uses TLS when connecting to server; if false then TLS is used if server supports the STARTTLS extension",
             "type": "boolean"
           },
@@ -143,7 +136,6 @@
             "type": "string"
           },
           "sendmail": {
-            "default": false,
             "description": "Use sendmail transport",
             "type": "boolean"
           },
@@ -152,7 +144,6 @@
             "type": "string"
           },
           "skipEncoding": {
-            "default": false,
             "description": "Skip JSON encoding in jsonTransport",
             "type": "boolean"
           },
@@ -161,7 +152,6 @@
             "type": "number"
           },
           "streamTransport": {
-            "default": false,
             "description": "Return a stream instead of sending the message",
             "type": "boolean"
           },
@@ -207,9 +197,6 @@
           "SES.credentials"
         ],
         "title": "Mailer"
-      },
-      "Defaults": {
-        "templateService": "TemplateService"
       },
       "Configuration": "lib/mailer.service:MailerParameters"
     }

@@ -91,7 +91,6 @@
                 "type": "string"
               },
               "useSystem": {
-                "default": false,
                 "description": "Run the task as the system instead of the launcher",
                 "type": "boolean"
               }
@@ -191,21 +190,6 @@
         ],
         "type": "object",
         "title": "WorkflowService"
-      },
-      "Defaults": {
-        "allowStoredSystem": false,
-        "concurrency": 10,
-        "leaseDuration": 60000,
-        "maxBufferedSignals": 100,
-        "maxContextSize": 262144,
-        "maxSignalPayload": 65536,
-        "pollInterval": 1000,
-        "signalTtl": "1d",
-        "stopTimeout": 30000,
-        "storedWorkflowRole": "workflow-admin",
-        "sweepInterval": 60000,
-        "syncInterval": 60000,
-        "worker": true
       },
       "Configuration": "lib/workflow.service:WorkflowServiceParameters"
     }

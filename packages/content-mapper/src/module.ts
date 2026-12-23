@@ -53,12 +53,7 @@ import {
 } from "./relations.ts";
 import { generateModelSchemas } from "./schema/model.ts";
 import { generateTopLevelSchemas } from "./schema/project.ts";
-import {
-  findParametersNode,
-  findStaticParametersDeclaration,
-  generateServiceDefaults,
-  generateServiceSchema
-} from "./schema/service.ts";
+import { findParametersNode, findStaticParametersDeclaration, generateServiceSchema } from "./schema/service.ts";
 import type { JSONSchema7 } from "./schema/types.ts";
 import { literalOption } from "./schema/rest.ts";
 
@@ -135,10 +130,6 @@ export interface ServiceEntry {
    * Configuration
    */
   Configuration?: string;
-  /**
-   * Parameters set when the configuration leaves them undefined: the literal `@default` of the parameters class
-   */
-  Defaults?: Record<string, unknown>;
   /**
    * Capabilities
    */
@@ -2016,10 +2007,6 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
         title: declaration.name?.text ?? object.className
       });
       if (schema) entry.Schema = schema;
-      if (schema && object.section !== "deployers") {
-        const defaults = generateServiceDefaults(declaration, { project: ctx.project, checker: ctx.checker }, schema);
-        if (defaults) entry.Defaults = defaults;
-      }
     } catch (error) {
       errors.push(`${object.name}: ${error instanceof Error ? error.message : String(error)}`);
     }

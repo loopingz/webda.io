@@ -103,9 +103,7 @@ export class ActionMemoryLogger extends MemoryLogger {
  */
 export class ServiceRunnerParameters extends RunnerParameters {
   /**
-   * Define the log format
-   *
-   * @default ConsoleLoggerDefaultFormat
+   * Define the log format (defaults to `ConsoleLoggerDefaultFormat`)
    */
   logFormat?: string;
   /**

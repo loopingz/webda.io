@@ -157,9 +157,6 @@
         "type": "object",
         "title": "AWSSecretsManager"
       },
-      "Defaults": {
-        "region": "us-east-1"
-      },
       "Configuration": "lib/services/secretsmanager.service:AWSSecretsManagerParameters"
     },
     "Webda/CloudFormationDeployer": {
@@ -591,9 +588,9 @@
             "type": "string"
           },
           "AssetsPrefix": {
-            "default": "${deployment}/${deployer.name}/",
             "description": "Prefix to use when copying to the AssetsBucket",
-            "type": "string"
+            "type": "string",
+            "x-webda-default": "${deployment}/${deployer.name}/"
           },
           "Certificates": {
             "$ref": "#/definitions/Certificates",
@@ -623,9 +620,9 @@
             "type": "object"
           },
           "FileName": {
-            "default": "cloudformation-${resources.name}",
             "description": "Name of the template on the AssetsBucket",
-            "type": "string"
+            "type": "string",
+            "x-webda-default": "cloudformation-${resources.name}"
           },
           "Format": {
             "default": "JSON",
@@ -641,7 +638,6 @@
             "type": "string"
           },
           "KeepPackage": {
-            "default": false,
             "description": "Keep locally the Lambda package after S3 uploads",
             "type": "boolean"
           },
@@ -654,9 +650,9 @@
             "description": "How to build the Lambda package"
           },
           "OpenAPIFileName": {
-            "default": "${resources.name}-openapi-${package.version}",
             "description": "Name of your OpenAPI inside the AssetsBucket",
-            "type": "string"
+            "type": "string",
+            "x-webda-default": "${resources.name}-openapi-${package.version}"
           },
           "OpenAPITitle": {
             "description": "Title for your OpenAPI definition\nhttps://github.com/loopingz/webda.io/issues/17",
@@ -679,8 +675,7 @@
             "description": "Role to create"
           },
           "StackName": {
-            "default": "the unit name",
-            "description": "Name of the CloudFormation stack",
+            "description": "Name of the CloudFormation stack (defaults to the unit name)",
             "type": "string"
           },
           "StackOptions": {
@@ -721,8 +716,7 @@
             "type": "string"
           },
           "region": {
-            "default": "the AWS_DEFAULT_REGION environment variable, then us-east-1",
-            "description": "AWS_REGION to use",
+            "description": "AWS_REGION to use (defaults to the `AWS_DEFAULT_REGION` environment variable, then `us-east-1`)",
             "type": "string"
           },
           "secretAccessKey": {
@@ -749,9 +743,6 @@
         ],
         "type": "object",
         "title": "CloudFormationDeployer"
-      },
-      "Defaults": {
-        "Format": "JSON"
       },
       "Configuration": "lib/deployers/cloudformation.service:CloudFormationDeployerParameters",
       "capabilities": [
@@ -805,7 +796,6 @@
             "description": "CloudFormation customization"
           },
           "CloudFormationSkip": {
-            "default": false,
             "description": "Skip CloudFormation on deploy",
             "type": "boolean"
           },
@@ -847,7 +837,6 @@
             "type": "string"
           },
           "singlePush": {
-            "default": false,
             "description": "Send each log line as soon as it is produced",
             "type": "boolean"
           },
@@ -869,10 +858,6 @@
         ],
         "type": "object",
         "title": "CloudWatchLogger"
-      },
-      "Defaults": {
-        "logLevel": "INFO",
-        "region": "us-east-1"
       },
       "Configuration": "lib/services/cloudwatchlogger.service:CloudWatchLoggerParameters"
     },
@@ -960,7 +945,6 @@
             "description": "CloudFormation customization"
           },
           "CloudFormationSkip": {
-            "default": false,
             "description": "Skip CloudFormation on deploy",
             "type": "boolean"
           },
@@ -1003,7 +987,6 @@
             "type": "array"
           },
           "noCache": {
-            "default": false,
             "description": "Disable default memory cache",
             "type": "boolean"
           },
@@ -1070,18 +1053,6 @@
         ],
         "type": "object",
         "title": "DynamoStore"
-      },
-      "Defaults": {
-        "aggregationFallback": "warn",
-        "maxGroups": 10000,
-        "models": [
-          "Webda/RegistryEntry"
-        ],
-        "region": "us-east-1",
-        "slowQueryLogLevel": "WARN",
-        "slowQueryMaxLength": 1024,
-        "slowQueryThreshold": 30000,
-        "strict": false
       },
       "Configuration": "lib/services/dynamodb.service:DynamoStoreParameters",
       "capabilities": [
@@ -1185,10 +1156,6 @@
         "type": "object",
         "title": "LambdaCaller"
       },
-      "Defaults": {
-        "actions": [],
-        "region": "us-east-1"
-      },
       "Configuration": "lib/services/lambdacaller.service:LambdaCallerParameters"
     },
     "Webda/LambdaPackager": {
@@ -1275,9 +1242,9 @@
             "type": "string"
           },
           "zipPath": {
-            "default": "dist/lambda-${package.version}.zip",
             "description": "Path of the zip to create",
-            "type": "string"
+            "type": "string",
+            "x-webda-default": "dist/lambda-${package.version}.zip"
           },
           "openapi": {
             "type": "object",
@@ -1289,9 +1256,6 @@
         ],
         "type": "object",
         "title": "LambdaPackager"
-      },
-      "Defaults": {
-        "customAwsSdk": false
       },
       "Configuration": "lib/deployers/lambdapackager.service:LambdaPackagerParameters",
       "capabilities": [
@@ -1344,9 +1308,6 @@
         "type": "object",
         "title": "LambdaServer"
       },
-      "Defaults": {
-        "waitForEmptyEventLoop": false
-      },
       "Configuration": "lib/services/lambdaserver.service:LambdaServerParameters"
     },
     "Webda/S3Binary": {
@@ -1367,11 +1328,9 @@
             "description": "Content storage",
             "properties": {
               "default": {
-                "default": false,
                 "type": "boolean"
               },
               "register": {
-                "default": false,
                 "type": "boolean"
               }
             },
@@ -1439,7 +1398,6 @@
             "description": "CloudFormation customization"
           },
           "CloudFormationSkip": {
-            "default": false,
             "description": "Skip CloudFormation on deploy",
             "type": "boolean"
           },
@@ -1477,9 +1435,12 @@
           },
           "maxFileSize": {
             "default": "10 MB",
-            "description": "Define the maximum filesize to accept as direct upload\nGet the max file size in bytes",
+            "description": "Define the maximum filesize to accept as direct upload (in bytes, or a size string like `\"10M\"` / `\"10 MB\"`)\nGet the max file size in bytes",
             "returns": "the result number",
-            "type": "number"
+            "type": [
+              "string",
+              "number"
+            ]
           },
           "maxUploadSize": {
             "description": "Maximum size accepted for a direct-to-bucket upload, undefined means no limit",
@@ -1528,12 +1489,6 @@
         ],
         "type": "object",
         "title": "S3Binary"
-      },
-      "Defaults": {
-        "forcePathStyle": false,
-        "pendingTimeout": 86400,
-        "region": "us-east-1",
-        "urlExpiry": 30
       },
       "Configuration": "lib/services/s3binary.service:S3BinaryParameters"
     },
@@ -1665,19 +1620,6 @@
         "type": "object",
         "title": "SQSQueue"
       },
-      "Defaults": {
-        "CloudFormationSkip": false,
-        "WaitTimeSeconds": 20,
-        "idleDelayer": {
-          "type": "exponential",
-          "interval": 50
-        },
-        "maxConsumers": 10,
-        "maxIdleDelay": 250,
-        "queue": "",
-        "region": "us-east-1",
-        "workerParallelism": true
-      },
       "Configuration": "lib/services/sqsqueue.service:SQSQueueParameters"
     },
     "Webda/SnsSmsSender": {
@@ -1747,9 +1689,6 @@
         ],
         "type": "object",
         "title": "SnsSmsSender"
-      },
-      "Defaults": {
-        "region": "us-east-1"
       },
       "Configuration": "lib/services/snssmssender.service:SnsSmsSenderParameters"
     }

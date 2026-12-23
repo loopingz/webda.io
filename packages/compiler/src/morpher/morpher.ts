@@ -13,6 +13,9 @@ const replacePackages = {
   // Move to @webda/utils
   "@webda/core:DeepPartial,NotEnumerable,FilterAttributes,Throttler,NDJSONStream,NDJSonReader,BufferWritableStream,GunzipConditional,StorageFinder,YAMLUtils,TransformCase,TransformCaseType,getCommonJS,JSONUtils,FileUtils,WaitFor,WaitLinearDelay,WaitDelayer,sleep,WaitExponentialDelay,WaitDelayerFactory,WaitDelayerDefinition,WaitDelayerFactories,CancelablePromise,CancelableLoopPromise":
     "@webda/utils",
+  // Move to @webda/models
+  "@webda/core:ModelRef,ModelRefWithCreate,UuidModel,ModelRelated,ModelLinker,ModelLink,ModelLinksSimpleArray,ModelLinksArray,ModelParent":
+    "@webda/models",
   // Move to @webda/test
   "@testdeck/mocha": "@webda/test",
   // Rename WebdaQL to WebdaQL in its own module

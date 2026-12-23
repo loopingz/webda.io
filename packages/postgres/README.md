@@ -66,13 +66,32 @@ Or rely on libpq environment variables (`PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSE
 | ---------------------- | ------------------------------ | ------------------ | -------- | ------------------------------------------------------------------------------------------ |
 | `postgresqlServer`     | `ClientConfig` \| `PoolConfig` | libpq env vars     | No       | PostgreSQL connection config (host, port, database, user, password)                        |
 | `usePool`              | boolean                        | `false`            | No       | Use a connection pool (`pg.Pool`) instead of a single client, required by `transaction`    |
-| `table`                | string                         | —                  | No       | Table of every model of the store (subclasses and fallback models included), as in Webda 3 |
+| `table`                | string                         | —                  | No       | Table of every model of the store (subclasses and fallback models included), as in Webda 3. May name a schema (`whale.registry`) |
 | `tables`               | object                         | `{}`               | No       | Per-model table overrides: `{ "MyApp/Model": "my_table" }`                                 |
 | `autoCreateTable`      | boolean                        | `true`             | No       | Automatically create the JSONB table if it does not exist                                  |
-| `viewPrefix`           | string                         | `""`               | No       | Prefix for auto-generated SQL views                                                        |
-| `views`                | string[]                       | `["regex:.*"]`     | No       | Regexp list of model names to generate views for                                           |
+| `viewPrefix`           | string                         | `""`               | No       | Prefix of the view names, see [Schemas and views](#schemas-and-views)                      |
+| `viewSchema`           | string                         | —                  | No       | Schema the views are created in. Default: the schema of the table, else the current one    |
+| `views`                | string[]                       | `[".*"]`           | No       | Regexp list of model names to generate views for                                           |
 | `transaction`          | `"none"` \| `"operation"`      | `"none"`           | No       | One transaction per operation, see [Transactions](#transactions)                           |
 | `transactionIsolation` | string                         | `"READ COMMITTED"` | No       | Isolation level of the transactions                                                        |
+
+## Schemas and views
+
+`table` and the values of `tables` can name a schema: `whale.registry`, or `"whale"."My.Table"` for names
+that need quotes. An unquoted name is folded to lowercase, as PostgreSQL does. With `autoCreateTable`, the
+table is created with the primary key `"<table>_pkey"`, named after the table without its schema. The schema
+itself must exist.
+
+`createViews()` creates one view per model, exposing the attributes of its stored schema as columns. A view
+is named `<viewPrefix><plural>` in lowercase (`v_users`), and is created in:
+
+1. `viewSchema` when it is set,
+2. otherwise the schema of the table of the model,
+3. otherwise the current schema.
+
+A view of that name is replaced. Any other relation of that name, a table for example, is never dropped: the
+view is skipped with a warning. This happens with the default empty `viewPrefix` when a table has the plural
+of a model as its name (`users`): set `viewPrefix` or `viewSchema` to keep the views apart from the tables.
 
 ## Relational store
 

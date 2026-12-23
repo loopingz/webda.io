@@ -4,6 +4,7 @@ import type { SQLDialect, SQLTransactionConnection } from "@webda/sql";
 import { JSONSchema7 } from "json-schema";
 import pg, { ClientConfig, PoolConfig } from "pg";
 import { PostgresDialect } from "./dialect.js";
+import { parseQualifiedName, QualifiedName, quoteQualifiedName } from "./identifiers.js";
 import { acquirePool, connectSingleConnectionPool, releasePool } from "./pgpool.js";
 import { PostgresRepository, SQLStore, SQLStoreParameters } from "./sqlstore.js";
 
@@ -53,6 +54,13 @@ export class PostgresParameters extends SQLStoreParameters {
    */
   viewPrefix?: string;
   /**
+   * Schema the views are created in
+   *
+   * By default a view goes to the schema of the table of its model (`whale` for `whale.registry`), or to the
+   * current schema when the table has none.
+   */
+  viewSchema?: string;
+  /**
    * Regexp patterns of model identifiers to include when generating views
    *
    * @default [".*"]
@@ -89,7 +97,7 @@ export class PostgresParameters extends SQLStoreParameters {
  * (
  *   uuid uuid NOT NULL,
  *   data jsonb,
- *   CONSTRAINT ${tableName}_pkey PRIMARY KEY (uuid)
+ *   CONSTRAINT "${tableNameWithoutItsSchema}_pkey" PRIMARY KEY (uuid)
  * );
  * ```
  *
@@ -307,7 +315,12 @@ export class PostgresStore<K extends PostgresParameters = PostgresParameters>
       if (!schema || !schema.properties) continue;
 
       const plural = meta.Plural || meta.Identifier.split("/").pop()!.toLowerCase() + "s";
-      const viewName = `${this.parameters.viewPrefix}${plural}`;
+      const table = parseQualifiedName(store.resolveTable(model));
+      // Unquoted until now: the name keeps the lowercase PostgreSQL folded it to
+      const view: QualifiedName = {
+        schema: this.parameters.viewSchema ?? table.schema,
+        name: `${this.parameters.viewPrefix ?? ""}${plural}`.toLowerCase()
+      };
       const fields = ["uuid"];
 
       for (const field of Object.keys(schema.properties)) {
@@ -330,17 +343,39 @@ export class PostgresStore<K extends PostgresParameters = PostgresParameters>
         fields.push(`(data->>'${field}')${cast} as ${field}`);
       }
 
-      let query = `CREATE OR REPLACE VIEW ${viewName} AS SELECT ${fields.join(",")} FROM ${store.resolveTable(model)}`;
-      if (store.handleModel(model) > 0) {
-        query += ` WHERE (data#>>'{__type}') = '${meta.ShortName || meta.Identifier}'`;
-      }
+      let viewName = view.name;
+      // One view failing does not prevent the others
       try {
-        this.log("INFO", `Dropping view ${viewName}`);
-        await store.getClient().query(`DROP VIEW IF EXISTS ${viewName}`);
+        const client = store.getClient();
+        // Always created in an explicit schema: an unqualified name is looked up through the search_path
+        view.schema ??= (await client.query(`SELECT current_schema() AS schema`)).rows[0]?.schema ?? undefined;
+        viewName = quoteQualifiedName(view);
+        let query = `CREATE OR REPLACE VIEW ${viewName} AS SELECT ${fields.join(",")} FROM ${quoteQualifiedName(table)}`;
+        if (store.handleModel(model) > 0) {
+          query += ` WHERE (data#>>'{__type}') = '${meta.ShortName || meta.Identifier}'`;
+        }
+        const existing = await client.query(
+          `SELECT c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = $2`,
+          [view.schema, view.name]
+        );
+        const kind = existing.rows[0]?.relkind;
+        if (kind !== undefined && kind !== "v") {
+          // A table, a sequence...: never dropped
+          this.log(
+            "WARN",
+            `View of ${meta.Identifier} not created: ${viewName} exists and is not a view. Set viewPrefix or viewSchema to create the views apart from the tables`
+          );
+          continue;
+        }
+        if (kind === "v") {
+          this.log("INFO", `Dropping view ${viewName} of ${meta.Identifier}`);
+          // IF EXISTS, OR REPLACE: another instance starting may create the same views
+          await client.query(`DROP VIEW IF EXISTS ${viewName}`);
+        }
         this.log("INFO", query);
-        await store.getClient().query(query);
+        await client.query(query);
       } catch (err) {
-        this.log("ERROR", err);
+        this.log("ERROR", `View ${viewName} of ${meta.Identifier} failed`, err);
       }
     }
   }

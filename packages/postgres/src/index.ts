@@ -1,5 +1,6 @@
 import { registerWebdaPackage } from "@webda/utils";
 export * from "./dialect.js";
+export * from "./identifiers.js";
 export * from "./postgrespubsub.service.js";
 export * from "./postgresqueue.service.js";
 export * from "./postgresrelationalstore.service.js";

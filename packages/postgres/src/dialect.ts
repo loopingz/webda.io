@@ -1,5 +1,6 @@
 import type { JSONType, SQLDialect } from "@webda/sql";
 import { sqlString } from "@webda/sql";
+import { parseQualifiedName, quoteIdent } from "./identifiers.js";
 
 const KEY = /^[A-Za-z0-9_]+$/;
 
@@ -80,7 +81,9 @@ export class PostgresDialect implements SQLDialect {
 
   /** @override */
   createTable(table: string): string {
-    return `CREATE TABLE IF NOT EXISTS ${table} (uuid VARCHAR(255) NOT NULL, data jsonb, CONSTRAINT ${table}_pkey PRIMARY KEY (uuid))`;
+    // A constraint name cannot be schema-qualified: it is built from the table name alone
+    const constraint = quoteIdent(`${parseQualifiedName(table).name}_pkey`);
+    return `CREATE TABLE IF NOT EXISTS ${table} (uuid VARCHAR(255) NOT NULL, data jsonb, CONSTRAINT ${constraint} PRIMARY KEY (uuid))`;
   }
 
   /**

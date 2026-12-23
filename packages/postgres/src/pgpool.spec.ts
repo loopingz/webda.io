@@ -332,7 +332,7 @@ class PgPoolTest extends WebdaApplicationTest {
       store.client = {
         connect: async () => txConn,
         query: async (sql: string) => {
-          if (sql.includes("CREATE OR REPLACE VIEW v_viewroots")) throw new Error("view err");
+          if (sql.includes('CREATE OR REPLACE VIEW "v_viewroots"')) throw new Error("view err");
           return { rows: [] };
         }
       } as any;
@@ -567,16 +567,17 @@ class PgPoolTest extends WebdaApplicationTest {
         assert.deepStrictEqual(
           queries.filter(q => q.startsWith("CREATE")),
           [
-            "CREATE OR REPLACE VIEW dv_defaultviewroots AS SELECT uuid,(data->>'misc') as misc,(data->>'age')::bigint as age FROM test_defaultviewroot",
-            "CREATE OR REPLACE VIEW dv_defaultviewchilds AS SELECT uuid,(data->>'misc') as misc,(data->>'age')::bigint as age FROM test_defaultviewchild WHERE (data#>>'{__type}') = 'Test/DefaultViewChild'"
+            `CREATE OR REPLACE VIEW "dv_defaultviewroots" AS SELECT uuid,(data->>'misc') as misc,(data->>'age')::bigint as age FROM "test_defaultviewroot"`,
+            `CREATE OR REPLACE VIEW "dv_defaultviewchilds" AS SELECT uuid,(data->>'misc') as misc,(data->>'age')::bigint as age FROM "test_defaultviewchild" WHERE (data#>>'{__type}') = 'Test/DefaultViewChild'`
           ]
         );
         // Only the models matching `views` get a view
         queries.length = 0;
         store.getParameters().views = ["^Test/DefaultViewChild$"];
         await store.createViews();
-        assert.deepStrictEqual(queries.slice(0, 1), ["DROP VIEW IF EXISTS dv_defaultviewchilds"]);
-        assert.strictEqual(queries.length, 2);
+        // The current schema, the existing relation of that name, then the view: nothing to drop here
+        assert.strictEqual(queries.length, 3);
+        assert.ok(queries[2].startsWith(`CREATE OR REPLACE VIEW "dv_defaultviewchilds"`));
       } finally {
         for (const name of Object.keys(fixtures)) {
           delete modelsMap[name];

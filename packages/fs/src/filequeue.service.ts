@@ -65,13 +65,6 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
   protected waiters = new Set<() => void>();
 
   /**
-   * @override
-   */
-  loadParameters(params: any): K {
-    return <K>new FileQueueParameters().load(params);
-  }
-
-  /**
    * Create the storage folder if does not exist
    */
   computeParameters() {

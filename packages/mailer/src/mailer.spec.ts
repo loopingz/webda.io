@@ -339,8 +339,8 @@ class MailerTest extends MailerTestBase {
   }
 
   @test
-  loadParameters() {
-    const params = this.mailer.loadParameters({ sender: "me@webda.io" });
+  parametersDefaults() {
+    const params = new MailerParameters().load({ sender: "me@webda.io" });
     assert.ok(params instanceof MailerParameters);
     assert.strictEqual(params.sender, "me@webda.io");
     assert.strictEqual(params.templateService, "TemplateService");

@@ -208,6 +208,32 @@ describe("@webda/eslint-plugin rules", () => {
     ]
   });
 
+  tester.run("no-load-parameters", plugin.rules["no-load-parameters"], {
+    valid: [
+      `class MyParameters extends ServiceParameters {
+        load(params: any = {}) { return super.load(params); }
+      }`,
+      `class MyService extends Service<MyParameters> {
+        resolve() { return super.resolve(); }
+      }`,
+      `class Plain { loadParameters(params: any) { return params; } }`,
+      `class MyService extends Service { static loadParameters(params: any) { return params; } }`,
+      `class MyService extends Service { ["loadParameters"](params: any) { return params; } }`
+    ],
+    invalid: [
+      {
+        code: `class MyService extends Service<MyParameters> {
+          loadParameters(params: any) { return new MyParameters().load(params); }
+        }`,
+        errors: [{ messageId: "noLoadParameters" }]
+      },
+      {
+        code: `class MyStore extends MemoryStore { loadParameters(params: any) { return params; } }`,
+        errors: [{ messageId: "noLoadParameters" }]
+      }
+    ]
+  });
+
   tester.run("no-service-constructor-di", plugin.rules["no-service-constructor-di"], {
     valid: [
       `class MyService extends Service {

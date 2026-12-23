@@ -73,6 +73,16 @@
         "type": "object",
         "title": "SyncService"
       },
+      "Defaults": {
+        "maxMutations": 100,
+        "maxQueryLength": 1024,
+        "maxScopes": 20,
+        "overlap": "5s",
+        "pageSize": 500,
+        "retention": "30d",
+        "watchDebounce": 250,
+        "watchKeepAlive": 25000
+      },
       "Configuration": "lib/server/sync.service:SyncServiceParameters"
     }
   },

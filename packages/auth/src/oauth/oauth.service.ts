@@ -92,7 +92,7 @@ export interface OAuthRedirects {
 export class OAuthProviderParameters extends ServiceParameters {
   /**
    * Route prefix of the login (`<url>`) and callback (`<url>/callback`) routes
-   * @default "/auth/<providerName>"
+   * @default /auth/<providerName>
    */
   url?: string;
   /**

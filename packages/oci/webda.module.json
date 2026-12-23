@@ -128,10 +128,7 @@
             "description": "Credentials per registry host, they take precedence over `~/.docker/config.json`"
           },
           "entrypoint": {
-            "default": [
-              "node",
-              "<workdir>/node_modules/@webda/core/lib/bin/cli.js"
-            ],
+            "default": "node <workdir>/node_modules/@webda/core/lib/bin/cli.js",
             "description": "Entrypoint of the image",
             "items": {
               "type": "string"
@@ -230,6 +227,30 @@
         ],
         "type": "object",
         "title": "ContainerDeployer"
+      },
+      "Defaults": {
+        "baseImage": "node:26-slim",
+        "cmd": [
+          "serve",
+          "--bind",
+          "0.0.0.0"
+        ],
+        "env": {
+          "NODE_ENV": "production"
+        },
+        "exposedPorts": [
+          "18080/tcp"
+        ],
+        "insecureRegistries": [],
+        "labels": {},
+        "package": {},
+        "platforms": [
+          "linux/amd64"
+        ],
+        "tags": [
+          "${git.version}"
+        ],
+        "workdir": "/app"
       },
       "Configuration": "lib/container.service:ContainerDeployerParameters",
       "capabilities": [

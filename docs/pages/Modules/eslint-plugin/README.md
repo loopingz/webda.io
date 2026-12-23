@@ -29,6 +29,7 @@ export default [webda.configs.recommended];
 | `webda/model-action-decorator` | Model actions must use the proper action decorator | `error` | `error` |
 | `webda/no-manual-service-instantiation` | Never manually instantiate services (`new MyService()`); use DI | `error` | `error` |
 | `webda/no-service-constructor-di` | Avoid constructor-based DI in services; use `@Inject` property injection | `error` | `error` |
+| `webda/no-load-parameters` | `loadParameters()` is never called; declare defaults with `@default` or in the `load()` of the parameters class | `warn` | `error` |
 | `webda/service-bean-decorator` | Services must be decorated with `@Bean` | `warn` | `error` |
 | `webda/prefer-operation-over-route` | Prefer `@Operation` over raw `@Route` declarations | `warn` | `error` |
 | `webda/operation-typing` | Operations should declare explicit input/output types | `warn` | `error` |

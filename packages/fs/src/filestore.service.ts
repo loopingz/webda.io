@@ -169,16 +169,6 @@ export class FileStore<K extends FileStoreParameters = FileStoreParameters>
   static EXTENSION = ".json";
 
   /**
-   * Load the parameters for a service
-   *
-   * @param params - raw parameter values
-   * @returns the loaded parameters
-   */
-  loadParameters(params: any): K {
-    return <K>new FileStoreParameters().load(params);
-  }
-
-  /**
    * Create the storage folder, and its missing parents, if it does not exist
    */
   computeParameters() {

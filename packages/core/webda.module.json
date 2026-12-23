@@ -101,6 +101,13 @@
         "type": "object",
         "title": "AuditService"
       },
+      "Defaults": {
+        "exposeReadOperations": false,
+        "level": "all",
+        "operations": [
+          "*"
+        ]
+      },
       "Configuration": "lib/services/audit.model:AuditServiceParameters"
     },
     "Webda/Binary": {
@@ -160,6 +167,9 @@
         ],
         "type": "object",
         "title": "BinaryService"
+      },
+      "Defaults": {
+        "urlExpiry": 30
       },
       "Configuration": "lib/services/binary.service:BinaryParameters"
     },
@@ -779,6 +789,10 @@
         "type": "object",
         "title": "CryptoService"
       },
+      "Defaults": {
+        "symetricCipher": "aes-256-ctr",
+        "symetricKeyLength": 256
+      },
       "Configuration": "lib/services/icryptoservice:CryptoServiceParameters",
       "commands": {
         "config encrypt": {
@@ -996,6 +1010,15 @@
         "type": "object",
         "title": "DomainService"
       },
+      "Defaults": {
+        "models": [
+          "*"
+        ],
+        "nameTransfomer": "camelCase",
+        "operationNaming": "mixed",
+        "operations": true,
+        "queryMethod": "PUT"
+      },
       "Configuration": "lib/services/domainservice.service:DomainServiceParameters"
     },
     "Webda/FeatureFlags": {
@@ -1086,6 +1109,11 @@
         ],
         "type": "object",
         "title": "FeatureFlagsService"
+      },
+      "Defaults": {
+        "defaultValue": false,
+        "flags": {},
+        "operations": {}
       },
       "Configuration": "lib/services/featureflags.service:FeatureFlagsServiceParameters"
     },
@@ -1285,7 +1313,7 @@
             "type": "string"
           },
           "port": {
-            "default": 18080,
+            "default": "the PORT environment variable, then 18080",
             "description": "Port to listen on\n\nWhen not set, the `PORT` environment variable is used (Knative, Cloud Run and most PaaS inject it),\nthen 18080. An explicit value always wins over the environment.",
             "type": "number"
           },
@@ -1326,6 +1354,13 @@
         ],
         "type": "object",
         "title": "HttpServer"
+      },
+      "Defaults": {
+        "autoTls": false,
+        "clientCertHeaderFormat": "traefik",
+        "h2c": false,
+        "requestTimeout": 60000,
+        "shutdownGracePeriod": 10000
       },
       "Configuration": "lib/services/httpserver.service:HttpServerParameters",
       "commands": {
@@ -1520,6 +1555,16 @@
         "type": "object",
         "title": "MemoryQueue"
       },
+      "Defaults": {
+        "expire": 30,
+        "idleDelayer": {
+          "type": "exponential",
+          "interval": 50
+        },
+        "maxConsumers": 10,
+        "maxIdleDelay": 250,
+        "workerParallelism": true
+      },
       "Configuration": "lib/queues/memoryqueue.service:MemoryQueueParameters"
     },
     "Webda/MemoryStore": {
@@ -1667,6 +1712,17 @@
         "type": "object",
         "title": "MemoryStore"
       },
+      "Defaults": {
+        "aggregationFallback": "warn",
+        "maxGroups": 10000,
+        "models": [
+          "Webda/RegistryEntry"
+        ],
+        "slowQueryLogLevel": "WARN",
+        "slowQueryMaxLength": 1024,
+        "slowQueryThreshold": 30000,
+        "strict": false
+      },
       "Configuration": "lib/stores/memory.service:MemoryStoreParameters",
       "capabilities": [
         "store"
@@ -1749,7 +1805,7 @@
             "type": "boolean"
           },
           "leaseDuration": {
-            "default": 60000,
+            "default": 300000,
             "description": "Duration in ms of the distributed Registry lease held by the active migration runner",
             "type": "number"
           },
@@ -1840,6 +1896,22 @@
         "type": "object",
         "title": "MigrationStore"
       },
+      "Defaults": {
+        "aggregationFallback": "warn",
+        "autoStart": true,
+        "batchSize": 500,
+        "leaseDuration": 300000,
+        "maxGroups": 10000,
+        "models": [
+          "Webda/RegistryEntry"
+        ],
+        "slowQueryLogLevel": "WARN",
+        "slowQueryMaxLength": 1024,
+        "slowQueryThreshold": 30000,
+        "statusRefreshInterval": 5000,
+        "strict": false,
+        "verify": true
+      },
       "Configuration": "lib/stores/migrationstore.service:MigrationStoreParameters",
       "commands": {
         "migrate-store": {
@@ -1898,6 +1970,9 @@
         ],
         "type": "object",
         "title": "MultiNotificationService"
+      },
+      "Defaults": {
+        "multiple": false
       },
       "Configuration": "lib/services/notificationservice.service:MultiNotificationParameters"
     },
@@ -1963,6 +2038,13 @@
         ],
         "type": "object",
         "title": "OperationIdTransport"
+      },
+      "Defaults": {
+        "operations": [
+          "*"
+        ],
+        "streamKeepAliveInterval": 20000,
+        "url": "/operations"
       },
       "Configuration": "lib/rest/operationstransport.service:OperationIdTransportParameters"
     },
@@ -2032,6 +2114,10 @@
         ],
         "type": "object",
         "title": "PrometheusService"
+      },
+      "Defaults": {
+        "includeNodeMetrics": true,
+        "includeRequestMetrics": true
       },
       "Configuration": "lib/services/prometheus.service:PrometheusParameters"
     },
@@ -2130,6 +2216,17 @@
         "type": "object",
         "title": "RESTOperationsTransport"
       },
+      "Defaults": {
+        "nameTransformer": "camelCase",
+        "operations": [
+          "*"
+        ],
+        "queryMethod": "PUT",
+        "streamKeepAliveInterval": 20000,
+        "webSocketMaxPayload": 1048576,
+        "webSocketMaxQueuedBytes": 16777216,
+        "webSocketMaxQueuedMessages": 1000
+      },
       "Configuration": "lib/rest/restoperationstransport.service:RESTOperationsTransportParameters"
     },
     "Webda/RelationIntegrity": {
@@ -2168,6 +2265,11 @@
         ],
         "type": "object",
         "title": "RelationIntegrity"
+      },
+      "Defaults": {
+        "concurrency": 10,
+        "enabled": true,
+        "maxDepth": 16
       },
       "Configuration": "lib/services/relationintegrity.service:RelationIntegrityParameters"
     },
@@ -2232,6 +2334,14 @@
         ],
         "type": "object",
         "title": "ResourceService"
+      },
+      "Defaults": {
+        "allowHiddenFiles": false,
+        "cacheControl": "public, max-age=31536000",
+        "indexCacheControl": "no-cache, no-store, must-revalidate",
+        "indexFallback": true,
+        "rootRedirect": false,
+        "url": "resources"
       },
       "Configuration": "lib/services/resource.service:ResourceServiceParameters"
     },
@@ -2419,6 +2529,11 @@
         "type": "object",
         "title": "StoreClusterService"
       },
+      "Defaults": {
+        "leaseDuration": 15000,
+        "leaseName": "leader",
+        "renewInterval": 5000
+      },
       "Configuration": "lib/services/storecluster.service:StoreClusterServiceParameters"
     },
     "Webda/TokenService": {
@@ -2472,6 +2587,14 @@
         ],
         "type": "object",
         "title": "TokenService"
+      },
+      "Defaults": {
+        "accessTtl": 900,
+        "refreshGrace": 86400,
+        "refreshReuseInterval": 10,
+        "refreshTtl": 2592000,
+        "revocationCacheTtl": 10,
+        "revocationCheck": true
       },
       "Configuration": "lib/services/token.service:TokenServiceParameters"
     }

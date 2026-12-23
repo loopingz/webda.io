@@ -16,6 +16,7 @@ import type { Checker, Project, Symbol as TsSymbol, Type } from "typescript/sync
 import { SyntaxKind } from "typescript/ast";
 import type { ClassDeclaration, Node, TypeNode } from "typescript/ast";
 import * as is from "typescript/ast/is";
+import { readDocs } from "./annotations.ts";
 import { SchemaConverter } from "./converter.ts";
 import type { JSONSchema7 } from "./types.ts";
 
@@ -132,6 +133,89 @@ export function generateServiceSchema(
   }
   if (options.title) schema.title = options.title;
   return schema;
+}
+
+/**
+ * JSON type of a value, as named by the JSON Schema `type` keyword.
+ * @param value - the value
+ * @returns the type name
+ */
+function jsonTypeOf(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  return typeof value;
+}
+
+/**
+ * The value a `@default` tag gives to a property, when it is a literal.
+ *
+ * `@default` is free text: it also documents defaults that are computed
+ * (`twice keepAlive`), read from the environment, or built from a template
+ * (`dist/${package.version}.zip`). Only a JSON literal of the property's own
+ * type is a value the runtime can assign:
+ *
+ * - the text parses as JSON: `true`, `3`, `"text"`, `[]`, `{"a": 1}`. A
+ *   string therefore has to be quoted — `@default us-east-1` cannot be told
+ *   from `@default the unit name`;
+ * - unquoted text is accepted when it is one of the property's `enum` values;
+ * - the JSON type is the `type` of the property (or one of them), and one of
+ *   the `enum` values when there is an enum. A property without `type` (a
+ *   reference or a union) is not checked;
+ * - a string holding a template (`${`) is left to whoever resolves it.
+ * @param text - the tag text
+ * @param property - the property schema
+ * @returns `{ value }` for a literal, undefined otherwise
+ */
+export function literalDefaultOf(text: string, property: JSONSchema7): { value: unknown } | undefined {
+  const trimmed = text.trim();
+  let value: unknown;
+  try {
+    value = JSON.parse(trimmed);
+  } catch {
+    return property.enum?.includes(trimmed) ? { value: trimmed } : undefined;
+  }
+  const type = jsonTypeOf(value);
+  if (type === "string" && (value as string).includes("${")) return undefined;
+  if (property.enum) return property.enum.includes(value as any) ? { value } : undefined;
+  if (property.type === undefined) return { value };
+  const types = Array.isArray(property.type) ? property.type : [property.type];
+  return types.some(t => t === type || (t === "integer" && type === "number" && Number.isInteger(value)))
+    ? { value }
+    : undefined;
+}
+
+/**
+ * Generate a service's `Defaults` entry: the parameters the runtime sets when
+ * the configuration leaves them undefined.
+ *
+ * Read from the `@default` tags of the parameters class, see
+ * {@link literalDefaultOf}. The `default` keyword of the schema cannot serve:
+ * it also carries the descriptions, and the `false` written on every boolean
+ * that declares nothing.
+ * @param declaration - the service class
+ * @param options - checker, project and parameters base
+ * @param schema - the service schema, from {@link generateServiceSchema}
+ * @returns the defaults, or undefined when there is none
+ */
+export function generateServiceDefaults(
+  declaration: ClassDeclaration,
+  options: Pick<ServiceSchemaOptions, "checker" | "project" | "parametersBase">,
+  schema: JSONSchema7 | undefined
+): Record<string, unknown> | undefined {
+  const node = findParametersNode(declaration, options.checker, options.project, options.parametersBase);
+  if (!node || !schema?.properties) return undefined;
+  const defaults: Record<string, unknown> = {};
+  for (const property of options.checker.getPropertiesOfType(options.checker.getTypeAtLocation(node))) {
+    const propertySchema = schema.properties[property.name];
+    if (typeof propertySchema !== "object") continue;
+    const tag = readDocs(property, options.checker, options.project)
+      .tags.filter(t => t.name === "default")
+      .pop();
+    const literal = tag && literalDefaultOf(tag.text, propertySchema);
+    if (literal) defaults[property.name] = literal.value;
+  }
+  const names = Object.keys(defaults).sort();
+  return names.length > 0 ? Object.fromEntries(names.map(name => [name, defaults[name]])) : undefined;
 }
 
 /**

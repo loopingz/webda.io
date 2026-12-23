@@ -116,16 +116,6 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
   @Inject("CryptoService")
   cryptoService: CryptoService;
   /**
-   * Load parameters
-   *
-   * @param params - raw parameter values
-   * @returns the loaded parameters
-   */
-  loadParameters(params: any): T {
-    return <T>new FileBinaryParameters().load(params);
-  }
-
-  /**
    * Validate that url is safe and under folder
    * @param url - URL to validate
    * @returns resolved absolute path

@@ -36,11 +36,4 @@ export class FileLoggerService<
     );
     return super.resolve();
   }
-
-  /**
-   * @override
-   */
-  loadParameters(params: ServicePartialParameters<T>): T {
-    return <T>new FileLoggerServiceParameters().load(params);
-  }
 }

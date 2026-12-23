@@ -324,16 +324,16 @@ class FileBinaryUnitTest {
   }
 
   @test
-  loadParametersReturnsFileBinaryParameters() {
-    const result = this.binary.loadParameters({ folder: "/tmp/bintest", maxSize: 999 });
+  parametersNormalizeTheFolder() {
+    const result = new FileBinaryParameters().load({ folder: "/tmp/bintest", maxSize: 999 });
     assert.ok(result instanceof FileBinaryParameters);
     assert.strictEqual(result.folder, "/tmp/bintest/");
     assert.strictEqual(result.maxSize, 999);
   }
 
   @test
-  loadParametersDefaults() {
-    const result = this.binary.loadParameters({ folder: "/tmp/bintest2" });
+  parametersDefaults() {
+    const result = new FileBinaryParameters().load({ folder: "/tmp/bintest2" });
     assert.strictEqual(result.maxSize, 10 * 1024 * 1024);
     assert.strictEqual(result.folder, "/tmp/bintest2/");
   }

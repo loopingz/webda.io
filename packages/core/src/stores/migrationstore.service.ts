@@ -141,7 +141,7 @@ export class MigrationStoreParameters extends StoreParameters {
   /**
    * Duration in ms of the distributed Registry lease held by the active migration runner
    *
-   * @default 60000
+   * @default 300000
    */
   leaseDuration?: number;
   /**

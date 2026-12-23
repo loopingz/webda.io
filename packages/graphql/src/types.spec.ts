@@ -270,9 +270,9 @@ describe("GraphQL named types", () => {
     });
   });
 
-  it("handles date-time, array $ref items, map objects, null properties, loadParameters, and handleModel", () => {
+  it("handles date-time, array $ref items, map objects, null properties, parameters, and handleModel", () => {
     const svc = service();
-    expect(svc.loadParameters({}).url).toBe("/graphql");
+    expect(GraphQLService.createConfiguration({}).url).toBe("/graphql");
     expect(svc.handleModel({} as any, "Test", {})).toBe(true);
     const arrayDef = svc.getJsonSchemaDefinition(
       { type: "array", items: { $ref: "#/definitions/Item" } },

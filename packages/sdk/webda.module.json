@@ -110,6 +110,14 @@
         "type": "object",
         "title": "SdkGenerator"
       },
+      "Defaults": {
+        "models": true,
+        "outDir": ".webda/sdk",
+        "sharedImports": [
+          "@webda/utils",
+          "@webda/ql"
+        ]
+      },
       "Configuration": "lib/sdkgenerator.service:SdkGeneratorParameters",
       "commands": {
         "build": {

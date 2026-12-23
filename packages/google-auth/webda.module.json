@@ -142,6 +142,19 @@
         "type": "object",
         "title": "GoogleAuthentication"
       },
+      "Defaults": {
+        "access_type": "online",
+        "audiences": [],
+        "authorized_uris": [],
+        "redirects": {
+          "success": "/"
+        },
+        "scope": [
+          "openid",
+          "email",
+          "profile"
+        ]
+      },
       "Configuration": "lib/google-auth.service:GoogleParameters"
     }
   },

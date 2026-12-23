@@ -133,15 +133,6 @@ export class ModelMapper extends Service {
     }
     return targetUuids.filter(p => p);
   }
-
-  /**
-   * Load and validate service parameters
-   * @param params - raw partial parameters from configuration
-   * @returns initialized ServiceParameters instance
-   */
-  loadParameters(params: ServicePartialParameters<ServiceParameters>): ServiceParameters {
-    return new ServiceParameters().load(params);
-  }
   /**
    * Handle a model lifecycle event by updating mapped collections (add/remove/update)
    * @param modelName - fully-qualified model identifier

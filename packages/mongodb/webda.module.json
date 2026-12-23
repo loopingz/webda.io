@@ -364,6 +364,17 @@
         "type": "object",
         "title": "MongoStore"
       },
+      "Defaults": {
+        "aggregationFallback": "warn",
+        "maxGroups": 10000,
+        "models": [
+          "Webda/RegistryEntry"
+        ],
+        "slowQueryLogLevel": "WARN",
+        "slowQueryMaxLength": 1024,
+        "slowQueryThreshold": 30000,
+        "strict": false
+      },
       "Configuration": "lib/mongodb.service:MongoParameters",
       "capabilities": [
         "store"

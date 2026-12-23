@@ -71,6 +71,15 @@
         "type": "object",
         "title": "Authentication"
       },
+      "Defaults": {
+        "compatibility": {
+          "v3": true
+        },
+        "identModel": "Webda/Ident",
+        "linking": "verified",
+        "registration": true,
+        "userModel": "Webda/User"
+      },
       "Configuration": "lib/authentication.service:AuthenticationParameters",
       "commands": {
         "auth migrate": {
@@ -173,6 +182,12 @@
         ],
         "type": "object",
         "title": "CertificateProvider"
+      },
+      "Defaults": {
+        "autoRegister": false,
+        "cacheTtl": 60000,
+        "identityField": "fingerprint256",
+        "mode": "login"
       },
       "Configuration": "lib/certificate/certificate.service:CertificateProviderParameters"
     },
@@ -332,6 +347,19 @@
         ],
         "type": "object",
         "title": "EmailPasswordProvider"
+      },
+      "Defaults": {
+        "mailer": "Mailer",
+        "password": {
+          "policy": ".{8,}"
+        },
+        "throttle": {
+          "resendDelay": 14400000,
+          "failedBeforeDelay": 3,
+          "lockout": 900000
+        },
+        "url": "/auth/email",
+        "verification": "before"
       },
       "Configuration": "lib/email/emailpassword.service:EmailPasswordParameters"
     },

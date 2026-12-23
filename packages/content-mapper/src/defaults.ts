@@ -6,14 +6,10 @@
  * describe code that is not the code that ships. Keeping two literal lists
  * equal by hand is exactly how that drifts.
  *
- * `loadParametersGenerator` is deliberately **not** here. Nothing in the
- * framework calls `loadParameters`: a service's parameters are built by
- * `createConfiguration`, which `Application` installs from the
- * `Configuration` entry in `webda.module.json`. The TypeScript 6 pipeline
- * never generated it either — that was `webdac code`, which walked zero
- * files. Generating it would add a dead method to every service and break
- * emit parity with what ships today. It stays exported for callers who
- * still want it.
+ * There is no `loadParameters` generator: nothing in the framework calls
+ * `loadParameters`. A service's parameters are built by `createConfiguration`,
+ * which `Application` installs from the `Configuration` and `Defaults` entries
+ * of `webda.module.json`.
  */
 import { accessorsGenerator, type AccessorOptions } from "./generators/accessors.ts";
 import { behaviorsGenerator } from "./generators/behaviors.ts";

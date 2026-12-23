@@ -306,6 +306,16 @@
         "type": "object",
         "title": "QueueService"
       },
+      "Defaults": {
+        "expire": 30,
+        "idleDelayer": {
+          "type": "exponential",
+          "interval": 50
+        },
+        "maxConsumers": 10,
+        "maxIdleDelay": 250,
+        "workerParallelism": true
+      },
       "Configuration": "node_modules/@webda/core/lib/queues/memoryqueue.service:MemoryQueueParameters"
     },
     "WebdaDemo/SecondOtherService": {

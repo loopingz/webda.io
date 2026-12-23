@@ -86,7 +86,7 @@ export class HttpServerParameters extends ServiceParameters {
    * When not set, the `PORT` environment variable is used (Knative, Cloud Run and most PaaS inject it),
    * then 18080. An explicit value always wins over the environment.
    *
-   * @default 18080
+   * @default the PORT environment variable, then 18080
    */
   port?: number;
 

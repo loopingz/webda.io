@@ -128,8 +128,8 @@ class TemplateServiceTest extends TemplateServiceTestBase {
   }
 
   @test
-  loadParameters() {
-    const params = useService<TemplateService>("TemplateService").loadParameters({ folders: ["x"] });
+  parametersDefaults() {
+    const params = new TemplateServiceParameters().load({ folders: ["x"] });
     assert.ok(params instanceof TemplateServiceParameters);
     assert.deepStrictEqual(params.folders, ["x"]);
     assert.strictEqual(params.engine, "mustache");

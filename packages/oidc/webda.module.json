@@ -56,6 +56,12 @@
         "type": "object",
         "title": "OIDCClient"
       },
+      "Defaults": {
+        "issuerService": "OIDCIssuer",
+        "refreshMargin": 60,
+        "requestTimeout": 5000,
+        "source": "self"
+      },
       "Configuration": "lib/client.service:OIDCClientParameters"
     },
     "Webda/OIDCIssuer": {
@@ -117,6 +123,13 @@
         ],
         "type": "object",
         "title": "OIDCIssuer"
+      },
+      "Defaults": {
+        "algorithm": "RS256",
+        "audiences": [
+          "*"
+        ],
+        "tokenTtl": 300
       },
       "Configuration": "lib/issuer.service:OIDCIssuerParameters"
     },
@@ -264,6 +277,13 @@
         ],
         "type": "object",
         "title": "OIDCVerifier"
+      },
+      "Defaults": {
+        "clockTolerance": 30,
+        "jwksCacheTtl": 600,
+        "maxTokenAge": 3600,
+        "requestTimeout": 5000,
+        "trustedIssuers": []
       },
       "Configuration": "lib/verifier.service:OIDCVerifierParameters"
     }

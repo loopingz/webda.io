@@ -53,7 +53,12 @@ import {
 } from "./relations.ts";
 import { generateModelSchemas } from "./schema/model.ts";
 import { generateTopLevelSchemas } from "./schema/project.ts";
-import { findParametersNode, findStaticParametersDeclaration, generateServiceSchema } from "./schema/service.ts";
+import {
+  findParametersNode,
+  findStaticParametersDeclaration,
+  generateServiceDefaults,
+  generateServiceSchema
+} from "./schema/service.ts";
 import type { JSONSchema7 } from "./schema/types.ts";
 import { literalOption } from "./schema/rest.ts";
 
@@ -130,6 +135,10 @@ export interface ServiceEntry {
    * Configuration
    */
   Configuration?: string;
+  /**
+   * Parameters set when the configuration leaves them undefined: the literal `@default` of the parameters class
+   */
+  Defaults?: Record<string, unknown>;
   /**
    * Capabilities
    */
@@ -347,6 +356,11 @@ export interface ModuleResult {
    * thrown so the rest of the module is still inspectable.
    */
   errors: string[];
+  /**
+   * Problems that do not prevent the build, such as a service defining a
+   * `loadParameters()` nothing calls. The caller logs them.
+   */
+  warnings: string[];
 }
 
 /** Suffixes the content mapper is registered for. */
@@ -1860,6 +1874,7 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
   };
   const namespace = options.namespace;
   const errors: string[] = [];
+  const warnings: string[] = [];
 
   // TypeScript 6 walks `program.getSourceFiles()` in program order; several
   // maps below keep that insertion order, so reproduce it.
@@ -1981,6 +1996,16 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     }
     const entry = module[object.section][object.name];
     const base = object.section === "deployers" ? "DeployerResources" : "ServiceParameters";
+    if (
+      declaration.members.some(
+        member => is.isMethodDeclaration(member) && (member.name as any)?.text === "loadParameters"
+      )
+    ) {
+      warnings.push(
+        `${object.fileName}: ${object.className} defines loadParameters(), which is never called. ` +
+          `Declare literal defaults with @default on its parameters class and compute the others in the load() of that class`
+      );
+    }
     /* v8 ignore start */
     try {
       const schema = generateServiceSchema(declaration, {
@@ -1991,6 +2016,10 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
         title: declaration.name?.text ?? object.className
       });
       if (schema) entry.Schema = schema;
+      if (object.section !== "deployers") {
+        const defaults = generateServiceDefaults(declaration, { project: ctx.project, checker: ctx.checker }, schema);
+        if (defaults) entry.Defaults = defaults;
+      }
     } catch (error) {
       errors.push(`${object.name}: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -2078,7 +2107,7 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     }
   }
 
-  return { module, namingViolations, errors };
+  return { module, namingViolations, errors, warnings };
 }
 
 /**

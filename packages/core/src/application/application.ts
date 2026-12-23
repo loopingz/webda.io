@@ -63,17 +63,23 @@ function defineOwnStatic(target: any, property: string, value: any, fallback: an
 /**
  * Install `filterParameters` and `createConfiguration` on a modda or bean class
  *
+ * `createConfiguration` gives the `defaults` to the parameters object before its `load()`: `Parameters.load()` sets
+ * the parameters that are not configured to them, so an override only has to compute the defaults that are not
+ * literals.
+ *
  * Both are bound to `target`: a subclass that is not registered itself would otherwise inherit them and
  * have its own parameters filtered out by the parent schema. Such a subclass gets the parent configuration
  * class without filtering.
  * @param target - the modda or bean class
  * @param configurationClass - the parameters class to instantiate
  * @param schema - the parameters JSON schema, used to filter the parameters
+ * @param defaults - the literal defaults of the parameters, `Defaults` of the service in `webda.module.json`
  */
 export function installConfigurationFactories(
   target: any,
   configurationClass: new () => ServiceParameters = ServiceParameters,
-  schema?: JSONSchema7
+  schema?: JSONSchema7,
+  defaults?: Record<string, unknown>
 ) {
   const filterParameters = (params: any = {}) => {
     if (!schema?.properties) {
@@ -87,11 +93,13 @@ export function installConfigurationFactories(
     }
     return filteredParams;
   };
+  // A parameters class that does not extend Parameters handles its defaults itself
+  const withDefaults = (parameters: ServiceParameters) => parameters.setDefaults?.(defaults) ?? parameters;
   defineOwnStatic(target, "filterParameters", filterParameters, (params: any = {}) => params);
   defineOwnStatic(
     target,
     "createConfiguration",
-    (params: any = {}) => new configurationClass().load(filterParameters(params)),
+    (params: any = {}) => withDefaults(new configurationClass()).load(filterParameters(params)),
     (params: any = {}) => new configurationClass().load(params)
   );
 }
@@ -916,7 +924,12 @@ export class Application {
             );
             continue;
           }
-          installConfigurationFactories(this[section][key], configurationClass, info[section][key].Schema);
+          installConfigurationFactories(
+            this[section][key],
+            configurationClass,
+            info[section][key].Schema,
+            info[section][key].Defaults
+          );
         }
       }
     };

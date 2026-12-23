@@ -132,6 +132,9 @@
         "type": "object",
         "title": "AzureBlobBinary"
       },
+      "Defaults": {
+        "urlExpiry": 30
+      },
       "Configuration": "lib/services/blob.service:AzureBlobBinaryParameters"
     },
     "Webda/AzureContainerAppsDeployer": {
@@ -494,10 +497,7 @@
             "type": "string"
           },
           "entrypoint": {
-            "default": [
-              "node",
-              "<workdir>/node_modules/@webda/core/lib/bin/cli.js"
-            ],
+            "default": "node <workdir>/node_modules/@webda/core/lib/bin/cli.js",
             "description": "Entrypoint of the image",
             "items": {
               "type": "string"
@@ -657,6 +657,30 @@
         ],
         "type": "object",
         "title": "AzureContainerAppsDeployer"
+      },
+      "Defaults": {
+        "baseImage": "node:26-slim",
+        "cmd": [
+          "serve",
+          "--bind",
+          "0.0.0.0"
+        ],
+        "env": {
+          "NODE_ENV": "production"
+        },
+        "exposedPorts": [
+          "18080/tcp"
+        ],
+        "insecureRegistries": [],
+        "labels": {},
+        "package": {},
+        "platforms": [
+          "linux/amd64"
+        ],
+        "tags": [
+          "${git.version}"
+        ],
+        "workdir": "/app"
       },
       "Configuration": "lib/deployers/containerapps.service:AzureContainerAppsDeployerParameters",
       "capabilities": [
@@ -973,10 +997,7 @@
             "type": "string"
           },
           "entrypoint": {
-            "default": [
-              "node",
-              "<workdir>/node_modules/@webda/core/lib/bin/cli.js"
-            ],
+            "default": "node <workdir>/node_modules/@webda/core/lib/bin/cli.js",
             "description": "Entrypoint of the image",
             "items": {
               "type": "string"
@@ -1147,6 +1168,30 @@
         ],
         "type": "object",
         "title": "AzureFunctionsDeployer"
+      },
+      "Defaults": {
+        "baseImage": "node:26-slim",
+        "cmd": [
+          "serve",
+          "--bind",
+          "0.0.0.0"
+        ],
+        "env": {
+          "NODE_ENV": "production"
+        },
+        "exposedPorts": [
+          "18080/tcp"
+        ],
+        "insecureRegistries": [],
+        "labels": {},
+        "package": {},
+        "platforms": [
+          "linux/amd64"
+        ],
+        "tags": [
+          "${git.version}"
+        ],
+        "workdir": "/app"
       },
       "Configuration": "lib/deployers/functions.service:AzureFunctionsDeployerParameters",
       "capabilities": [
@@ -1649,6 +1694,17 @@
         "type": "object",
         "title": "CosmosStore"
       },
+      "Defaults": {
+        "aggregationFallback": "warn",
+        "maxGroups": 10000,
+        "models": [
+          "Webda/RegistryEntry"
+        ],
+        "slowQueryLogLevel": "WARN",
+        "slowQueryMaxLength": 1024,
+        "slowQueryThreshold": 30000,
+        "strict": false
+      },
       "Configuration": "lib/services/cosmos.service:CosmosStoreParameters"
     },
     "Webda/ServiceBusPubSub": {
@@ -1842,6 +1898,15 @@
         ],
         "type": "object",
         "title": "ServiceBusQueue"
+      },
+      "Defaults": {
+        "idleDelayer": {
+          "type": "exponential",
+          "interval": 50
+        },
+        "maxConsumers": 10,
+        "maxIdleDelay": 250,
+        "workerParallelism": true
       },
       "Configuration": "lib/services/servicebus.service:ServiceBusQueueParameters"
     }

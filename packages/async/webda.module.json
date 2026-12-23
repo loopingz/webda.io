@@ -46,6 +46,10 @@
         "type": "object",
         "title": "EventService"
       },
+      "Defaults": {
+        "queues": {},
+        "sync": false
+      },
       "Configuration": "lib/services/asyncevents.service:EventServiceParameters"
     },
     "Webda/AsyncJobService": {
@@ -141,6 +145,14 @@
         ],
         "type": "object",
         "title": "AsyncJobService"
+      },
+      "Defaults": {
+        "fallbackOnFirst": false,
+        "includeCron": true,
+        "localLaunch": false,
+        "logsLimit": 500,
+        "onlyHttpHook": false,
+        "schedulerResolution": 60000
       },
       "Configuration": "lib/services/asyncjobservice.service:AsyncJobServiceParameters",
       "capabilities": [
@@ -513,6 +525,9 @@
         "type": "object",
         "title": "LocalRunner"
       },
+      "Defaults": {
+        "actions": []
+      },
       "Configuration": "lib/services/localrunner.service:LocalRunnerParameters"
     },
     "Webda/ServiceRunner": {
@@ -554,6 +569,10 @@
         ],
         "type": "object",
         "title": "ServiceRunner"
+      },
+      "Defaults": {
+        "actions": [],
+        "logSaveDelay": 5000
       },
       "Configuration": "lib/services/servicerunner.service:ServiceRunnerParameters"
     }

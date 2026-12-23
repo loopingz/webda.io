@@ -642,6 +642,9 @@
         "type": "object",
         "title": "PostgresPubSubService"
       },
+      "Defaults": {
+        "reconnectDelay": 500
+      },
       "Configuration": "lib/postgrespubsub.service:PostgresPubSubParameters"
     },
     "Webda/PostgresQueue": {
@@ -1505,6 +1508,23 @@
         ],
         "type": "object",
         "title": "PostgresQueueService"
+      },
+      "Defaults": {
+        "autoCreateTable": true,
+        "batchSize": 10,
+        "idleDelayer": {
+          "type": "exponential",
+          "interval": 50
+        },
+        "maxConsumers": 10,
+        "maxIdleDelay": 250,
+        "notify": true,
+        "reconnectDelay": 500,
+        "table": "webda_queue",
+        "usePool": true,
+        "visibilityTimeout": 30,
+        "waitTimeout": 20,
+        "workerParallelism": true
       },
       "Configuration": "lib/postgresqueue.service:PostgresQueueParameters"
     },
@@ -2509,6 +2529,34 @@
         ],
         "type": "object",
         "title": "PostgresRelationalStore"
+      },
+      "Defaults": {
+        "aggregationFallback": "warn",
+        "allowIncompatible": [],
+        "autoCreateTable": true,
+        "columnNaming": "preserve",
+        "extraColumn": "_extra",
+        "foreignKeys": true,
+        "foreignKeysToJsonb": false,
+        "maxGroups": 10000,
+        "models": [
+          "Webda/RegistryEntry"
+        ],
+        "numericAsDecimal": false,
+        "schemaSync": "create",
+        "slowQueryLogLevel": "WARN",
+        "slowQueryMaxLength": 1024,
+        "slowQueryThreshold": 30000,
+        "strict": false,
+        "transaction": "none",
+        "transactionIsolation": "READ COMMITTED",
+        "usePool": false,
+        "versionHeartbeat": 60,
+        "versionTtl": 600,
+        "viewPrefix": "",
+        "views": [
+          ".*"
+        ]
       },
       "Configuration": "lib/postgresrelationalstore.service:PostgresRelationalParameters",
       "commands": {
@@ -3560,6 +3608,25 @@
         ],
         "type": "object",
         "title": "PostgresStore"
+      },
+      "Defaults": {
+        "aggregationFallback": "warn",
+        "autoCreateTable": true,
+        "maxGroups": 10000,
+        "models": [
+          "Webda/RegistryEntry"
+        ],
+        "slowQueryLogLevel": "WARN",
+        "slowQueryMaxLength": 1024,
+        "slowQueryThreshold": 30000,
+        "strict": false,
+        "transaction": "none",
+        "transactionIsolation": "READ COMMITTED",
+        "usePool": false,
+        "viewPrefix": "",
+        "views": [
+          ".*"
+        ]
       },
       "Configuration": "lib/postgresstore.service:PostgresParameters",
       "capabilities": [

@@ -15,12 +15,42 @@ export class Parameters {
   }[] = [];
 
   /**
-   * Load raw parameters by assigning them onto this instance
+   * Literal defaults of the parameters, see {@link setDefaults}
+   */
+  @NotEnumerable
+  private defaults?: Record<string, unknown>;
+
+  /**
+   * Set the literal defaults {@link load} gives to the parameters that are not defined
+   *
+   * The application calls it with the `Defaults` of the service in `webda.module.json`: the `@default` of the
+   * parameters class that the compiler read as JSON literals.
+   * @param defaults - the default of each parameter that has one
+   * @returns this for chaining
+   */
+  setDefaults(defaults?: Record<string, unknown>): this {
+    this.defaults = defaults;
+    return this;
+  }
+
+  /**
+   * Load raw parameters by assigning them onto this instance, then set the ones still undefined to their literal
+   * default
+   *
+   * An override therefore sees the configured values only in `params`, and the values with their defaults in
+   * `this` once it has called `super.load(params)`: it only has to compute the defaults that are not literals.
+   * Defaults are copied, so changing an object or an array default does not change it for another instance.
    * @param params - the service parameters
    * @returns this for chaining
    */
   load(params: any = {}): this {
     Object.assign(this, params);
+    for (const name in this.defaults) {
+      if ((this as any)[name] === undefined) {
+        const value = this.defaults[name];
+        (this as any)[name] = typeof value === "object" && value !== null ? structuredClone(value) : value;
+      }
+    }
     return this;
   }
 

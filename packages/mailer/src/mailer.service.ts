@@ -273,17 +273,6 @@ export class Mailer<T extends MailerParameters = MailerParameters> extends Abstr
   protected templatesSource?: MailerTemplates;
 
   /**
-   * Load and instantiate mailer parameters with defaults
-   *
-   * @param params - Raw service parameters
-   * @returns Loaded MailerParameters instance
-   * @ignore
-   */
-  loadParameters(params: ServicePartialParameters<T>): T {
-    return <T>new MailerParameters().load(params);
-  }
-
-  /**
    * Create or refresh the nodemailer transport from the current service parameters
    */
   protected createTransporter(): void {

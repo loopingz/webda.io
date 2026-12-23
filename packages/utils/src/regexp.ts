@@ -54,11 +54,11 @@ export class RegExpValidator {
  *    urls: string[];
  * }
  *
- * class MyService extends Service {
- *    loadParameters(params:any) {
- *      const parameters = new MyServiceParameters(params);
- *      this.urlsValidator = new RegExpStringValidator(parameters.urls);
- *      return parameters;
+ * class MyService extends Service<MyServiceParameters> {
+ *    resolve() {
+ *      super.resolve();
+ *      this.urlsValidator = new RegExpStringValidator(this.parameters.urls);
+ *      return this;
  *    }
  * }
  * ```

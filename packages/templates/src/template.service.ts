@@ -89,13 +89,6 @@ export class TemplateService<T extends TemplateServiceParameters = TemplateServi
   /**
    * @override
    */
-  loadParameters(params: ServicePartialParameters<T>): T {
-    return <T>new TemplateServiceParameters().load(params);
-  }
-
-  /**
-   * @override
-   */
   initMetrics() {
     super.initMetrics();
     this.metrics.render = this.getMetric(Counter, {

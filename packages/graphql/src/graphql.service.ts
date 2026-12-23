@@ -343,15 +343,6 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    */
   modelFields: Record<string, GraphQLModelFields> = {};
   /**
-   * Load and initialize GraphQL service parameters
-   * @param params - raw partial configuration
-   * @returns initialized GraphQLParameters
-   */
-  loadParameters(params: any): GraphQLParameters {
-    return new GraphQLParameters().load(params);
-  }
-
-  /**
    * Parameters with their defaults (the core builds a service configuration through this, not loadParameters)
    * @param params - raw partial configuration
    * @returns initialized GraphQLParameters

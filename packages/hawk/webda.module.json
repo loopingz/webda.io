@@ -55,6 +55,11 @@
         "type": "object",
         "title": "HawkService"
       },
+      "Defaults": {
+        "nonceCacheSize": 100000,
+        "redirectUris": [],
+        "timestampSkewSec": 60
+      },
       "Configuration": "lib/hawk.service:HawkServiceParameters",
       "capabilities": [
         "cors-filter",

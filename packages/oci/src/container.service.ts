@@ -54,7 +54,7 @@ export class ContainerDeployerParameters extends ServiceParameters {
   /**
    * Entrypoint of the image
    *
-   * @default ["node", "<workdir>/node_modules/@webda/core/lib/bin/cli.js"]
+   * @default node <workdir>/node_modules/@webda/core/lib/bin/cli.js
    */
   entrypoint: string[];
   /**

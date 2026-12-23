@@ -122,7 +122,6 @@ class LoggerParametersTest {
     const service = new ConsoleLoggerService("conLogger", new ConsoleLoggerServiceParameters().load({}));
     service.resolve();
     assert.ok(service.workoutLogger);
-    assert.ok(service.loadParameters({}));
   }
 
   @test
@@ -151,7 +150,6 @@ class LoggerParametersTest {
     try {
       const logFile = join(tmp, "app.log");
       const fileLogger = new FileLoggerService("okFile", new FileLoggerServiceParameters().load({ file: logFile }));
-      assert.ok(fileLogger.loadParameters({ file: logFile }));
       fileLogger.resolve();
       assert.ok(fileLogger.workoutLogger);
       fileLogger.workoutLogger.close();

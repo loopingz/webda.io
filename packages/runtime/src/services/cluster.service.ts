@@ -51,7 +51,7 @@ const storeEvents = ["Store.PartialUpdated", "Store.Saved", "Store.PatchUpdated"
 export class ClusterServiceParameters extends ServiceParameters {
   /**
    * Pubsub
-   * @default PubSub
+   * @default "PubSub"
    */
   pubsub: string;
   /**
@@ -78,15 +78,16 @@ export class ClusterServiceParameters extends ServiceParameters {
   unsyncCodeAlert?: boolean;
 
   /**
-   * Initialize cluster parameters with defaults
+   * Load parameters with their defaults
    * @param params - raw configuration values
+   * @returns this for chaining
    */
-  constructor(params?: any) {
-    super();
-    this.load(params);
+  load(params: any = {}): this {
+    super.load(params);
     this.keepAlive ??= 30000;
     this.ttl ??= this.keepAlive * 2;
     this.pubsub ??= "PubSub";
+    return this;
   }
 }
 
@@ -169,15 +170,6 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    */
   getMembers() {
     return { ...this.members, [this.emitterId]: { lastSeen: Date.now(), ...this.nodeData } };
-  }
-
-  /**
-   * @override
-   */
-  loadParameters(params: any): ServiceParameters {
-    this.emitterId = getMachineId();
-    this.log("DEBUG", `Cluster emitterId ${this.emitterId}`);
-    return new ClusterServiceParameters(params);
   }
 
   /**
@@ -353,6 +345,8 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    */
   resolve(): this {
     super.resolve();
+    this.emitterId = getMachineId();
+    this.log("DEBUG", `Cluster emitterId ${this.emitterId}`);
     const packageInfo = useApplication().getPackageDescription();
     // By default we will send the package name and version and any CLUSTER_* variables
     this.nodeData = {

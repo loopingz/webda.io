@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { openSession } from "./context.ts";
 import { accessorsGenerator } from "./generators/accessors.ts";
-import { loadParametersGenerator } from "./generators/loadparameters.ts";
 import { webdaContentMapper } from "./vite.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -48,7 +47,7 @@ describe("webdaContentMapper", () => {
     }
   });
 
-  it("handles generic and base-chain loadParameters cases and accessor import rollbacks", () => {
+  it("handles accessor import rollbacks", () => {
     const tmp = mkdtempSync(join(tmpdir(), "webda-loadparams-"));
     try {
       writeFileSync(
@@ -91,10 +90,6 @@ describe("webdaContentMapper", () => {
       );
       const session = openSession(join(tmp, "tsconfig.json"), tmp);
       try {
-        const edits = loadParametersGenerator().analyze(session.ctx);
-        expect(edits.length).toBe(1);
-        expect(edits[0].edits.length).toBeGreaterThanOrEqual(2);
-
         const accEdits = accessorsGenerator({ accessorsForAll: true }).analyze(session.ctx);
         expect(accEdits.length).toBe(1);
       } finally {

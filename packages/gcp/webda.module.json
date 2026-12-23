@@ -143,6 +143,19 @@
         "type": "object",
         "title": "FireStore"
       },
+      "Defaults": {
+        "aggregationFallback": "warn",
+        "collections": {},
+        "compoundIndexes": [],
+        "maxGroups": 10000,
+        "models": [
+          "Webda/RegistryEntry"
+        ],
+        "slowQueryLogLevel": "WARN",
+        "slowQueryMaxLength": 1024,
+        "slowQueryThreshold": 30000,
+        "strict": false
+      },
       "Configuration": "lib/services/firestore.service:FireStoreParameters"
     },
     "Webda/GoogleCloudKMS": {
@@ -3034,6 +3047,7 @@
               },
               "useJWTAccessWithScope": {
                 "default": false,
+                "description": "Whether to use self-signed JWTs when scopes are set. Ignored in\nnon-default universes, where self-signed JWTs are always used.",
                 "type": "boolean"
               }
             },
@@ -4821,6 +4835,16 @@
         ],
         "type": "object",
         "title": "GCPQueue"
+      },
+      "Defaults": {
+        "idleDelayer": {
+          "type": "exponential",
+          "interval": 50
+        },
+        "maxConsumers": 10,
+        "maxIdleDelay": 250,
+        "mode": "consumer",
+        "workerParallelism": true
       },
       "Configuration": "lib/services/queue.service:GCPQueueParameters"
     },
@@ -6999,6 +7023,11 @@
             "description": "Type of the service",
             "type": "string"
           },
+          "unauthenticated": {
+            "default": false,
+            "description": "Send the requests without Google authentication, for an emulator such as fake-gcs-server\n\nThe credentials are never exchanged for an access token, they are only used to sign URLs.\nNever enable it against Google Cloud Storage.",
+            "type": "boolean"
+          },
           "urlExpiry": {
             "default": 30,
             "description": "Lifetime in seconds of the signed URLs",
@@ -7016,6 +7045,10 @@
         ],
         "type": "object",
         "title": "Storage"
+      },
+      "Defaults": {
+        "unauthenticated": false,
+        "urlExpiry": 30
       },
       "Configuration": "lib/services/storage.service:StorageParameters"
     }

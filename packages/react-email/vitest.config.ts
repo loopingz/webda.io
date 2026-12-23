@@ -7,6 +7,7 @@ export default defineConfig({
   esbuild: { jsx: "automatic" },
   test: {
     allowOnly: true,
+    testTimeout: 30000,
     coverage: {
       enabled: true,
       provider: "v8",

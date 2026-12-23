@@ -3,7 +3,7 @@
 exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
 [
   {
-    "q": "CREATE TABLE IF NOT EXISTS animals (uuid VARCHAR(255) NOT NULL, data jsonb, CONSTRAINT animals_pkey PRIMARY KEY (uuid))",
+    "q": "CREATE TABLE IF NOT EXISTS animals (uuid VARCHAR(255) NOT NULL, data jsonb, CONSTRAINT "animals_pkey" PRIMARY KEY (uuid))",
     "values": undefined,
   },
   {

@@ -2509,6 +2509,10 @@
             "pattern": "/^[a-zA-Z_][a-zA-Z0-9_]*$/",
             "type": "string"
           },
+          "viewSchema": {
+            "description": "Schema the views are created in\n\nBy default a view goes to the schema of the table of its model (`whale` for `whale.registry`), or to the\ncurrent schema when the table has none.",
+            "type": "string"
+          },
           "views": {
             "default": [
               ".*"
@@ -3586,6 +3590,10 @@
               "view_"
             ],
             "pattern": "/^[a-zA-Z_][a-zA-Z0-9_]*$/",
+            "type": "string"
+          },
+          "viewSchema": {
+            "description": "Schema the views are created in\n\nBy default a view goes to the schema of the table of its model (`whale` for `whale.registry`), or to the\ncurrent schema when the table has none.",
             "type": "string"
           },
           "views": {

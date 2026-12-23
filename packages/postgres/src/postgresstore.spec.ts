@@ -9,7 +9,7 @@ import {
   checkCreateWithoutPrimaryKey,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
-import { EventRepository, MemoryRepository, UpdateConditionFailError, useModel } from "@webda/core";
+import { EventRepository, MemoryRepository, UpdateConditionFailError, useCore, useModel } from "@webda/core";
 import PostgresStore, { PostgresParameters } from "./postgresstore.service.js";
 import { PostgresRepository } from "./sqlstore.js";
 
@@ -615,6 +615,140 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
       (await dogs.query("")).results.map((r: any) => r.uuid),
       ["d2"]
     );
+  }
+
+  @test
+  async schemaQualifiedTable() {
+    const client = this.store!.getClient();
+    await client.query(`DROP SCHEMA IF EXISTS whale1236 CASCADE`);
+    await client.query(`CREATE SCHEMA whale1236`);
+    let store: PostgresStore<any> | undefined;
+    try {
+      // init() creates the table: a constraint name cannot be schema-qualified
+      store = await this.addService(
+        PostgresStore,
+        { ...params, autoCreateTable: true, table: "whale1236.Registry", models: ["Webda/OwnerModel"] } as any,
+        "schemaQualified"
+      );
+      const pkey = await client.query(
+        `SELECT conname FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace WHERE n.nspname = 'whale1236' AND c.contype = 'p'`
+      );
+      assert.deepStrictEqual(
+        pkey.rows.map((r: any) => r.conname),
+        ["registry_pkey"]
+      );
+      // CRUD and the duplicate detection work on it
+      const repository = new PostgresRepository<any>(Animal as any, ["uuid"], store.getClient(), "whale1236.Registry");
+      await repository.create(new Animal({ uuid: "a1" }));
+      assert.strictEqual((await repository.get("a1")).uuid, "a1");
+      await assert.rejects(() => repository.create(new Animal({ uuid: "a1" })), /already exists|exist/i);
+    } finally {
+      await store?.stop?.();
+      delete useCore().getServices()[store?.getName() ?? ""];
+      await client.query(`DROP SCHEMA IF EXISTS whale1236 CASCADE`);
+    }
+  }
+
+  @test
+  async createViewsNeverDropsATable() {
+    const client = this.store!.getClient();
+    // A table named as the view: the default empty prefix with a model plural
+    await client.query(`DROP VIEW IF EXISTS public.ownermodels`);
+    await client.query(`CREATE TABLE IF NOT EXISTS public.ownermodels (uuid VARCHAR(255) NOT NULL)`);
+    const logs: any[][] = [];
+    const log = (this.store as any).log.bind(this.store);
+    (this.store as any).log = (...args: any[]) => {
+      logs.push(args);
+      return log(...args);
+    };
+    try {
+      await this.store!.createViews();
+      const kind = await client.query(
+        `SELECT c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'ownermodels'`
+      );
+      assert.strictEqual(kind.rows[0].relkind, "r", "the table is kept");
+      assert.deepStrictEqual(
+        logs.filter(l => l[0] === "ERROR"),
+        []
+      );
+      const warning = logs.find(l => l[0] === "WARN");
+      assert.ok(warning, "a warning is logged");
+      assert.match(warning!.join(" "), /Webda\/OwnerModel.*"public"."ownermodels".*viewPrefix.*viewSchema/);
+    } finally {
+      (this.store as any).log = log;
+      await client.query(`DROP TABLE IF EXISTS public.ownermodels`);
+    }
+  }
+
+  @test
+  async createViewsInASchema() {
+    const client = this.store!.getClient();
+    const parameters = this.store!.getParameters();
+    const views = async () =>
+      (
+        await client.query(
+          `SELECT schemaname, viewname FROM pg_views WHERE viewname = 'v1236_ownermodels' ORDER BY schemaname`
+        )
+      ).rows.map((r: any) => `${r.schemaname}.${r.viewname}`);
+    await client.query(`DROP SCHEMA IF EXISTS views1236 CASCADE`);
+    await client.query(`CREATE SCHEMA views1236`);
+    parameters.viewPrefix = "v1236_";
+    try {
+      // The store table has no schema: the view goes to the current schema
+      await this.store!.createViews();
+      assert.deepStrictEqual(await views(), ["public.v1236_ownermodels"]);
+      await client.query(`INSERT INTO smoke_idents(uuid,data) VALUES('v1', '{"uuid":"v1"}')`);
+      assert.strictEqual((await client.query(`SELECT uuid FROM public.v1236_ownermodels`)).rows[0].uuid, "v1");
+      // A stale view is replaced, even when its columns changed
+      await client.query(`DROP VIEW public.v1236_ownermodels`);
+      await client.query(`CREATE VIEW public.v1236_ownermodels AS SELECT 1 AS stale, 2 AS other`);
+      await this.store!.createViews();
+      assert.strictEqual((await client.query(`SELECT uuid FROM public.v1236_ownermodels`)).rows[0].uuid, "v1");
+      // viewSchema
+      await client.query(`DROP VIEW public.v1236_ownermodels`);
+      parameters.viewSchema = "views1236";
+      await this.store!.createViews();
+      assert.deepStrictEqual(await views(), ["views1236.v1236_ownermodels"]);
+    } finally {
+      parameters.viewPrefix = "";
+      delete parameters.viewSchema;
+      await client.query(`DROP VIEW IF EXISTS public.v1236_ownermodels`);
+      await client.query(`DROP SCHEMA IF EXISTS views1236 CASCADE`);
+    }
+  }
+
+  @test
+  async createViewsUsesTheSchemaOfTheTable() {
+    const client = this.store!.getClient();
+    await client.query(`DROP SCHEMA IF EXISTS whale1236 CASCADE`);
+    await client.query(`CREATE SCHEMA whale1236`);
+    let store: PostgresStore<any> | undefined;
+    try {
+      store = await this.addService(
+        PostgresStore,
+        {
+          ...params,
+          autoCreateTable: true,
+          table: "whale1236.Registry",
+          models: ["Webda/OwnerModel"],
+          viewPrefix: "v_"
+        } as any,
+        "schemaQualifiedViews"
+      );
+      // The views are created for the first store holding a model: leave the model to the new store
+      for (const other of Object.values(useCore().getServices())) {
+        if (other instanceof PostgresStore && other !== store) {
+          (other as any).handleModel = () => -1;
+        }
+      }
+      await store.createViews();
+      const res = await client.query(`SELECT schemaname, viewname FROM pg_views WHERE schemaname = 'whale1236'`);
+      assert.deepStrictEqual(res.rows, [{ schemaname: "whale1236", viewname: "v_ownermodels" }]);
+    } finally {
+      await store?.stop?.();
+      delete useCore().getServices()[store?.getName() ?? ""];
+      await client.query(`DROP SCHEMA IF EXISTS whale1236 CASCADE`);
+    }
   }
 
   @test

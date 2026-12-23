@@ -342,6 +342,25 @@ function metadata(id: string, actions: Record<string, any> = {}): any {
   };
 }
 
+/**
+ * Schemas of a test model, marking what `@serverOnly` and `@readOnly` mark on a compiled model: the compiler writes
+ * the first in `ServerOnly`, the second in the schemas of the model
+ * @param properties - the marked properties
+ * @returns the schemas
+ */
+function storedSchema(properties: Record<string, any>): any {
+  return { Stored: { type: "object", properties }, ServerOnly: { type: "object", properties } };
+}
+
+/** A `@serverOnly` attribute, and an object holding one */
+const SECRETS = {
+  __secret: { type: "string", serverOnly: true },
+  inner: {
+    type: "object",
+    properties: { __h: { type: "string", serverOnly: true }, __hash: { type: "string", serverOnly: true } }
+  }
+};
+
 const USER_A = "user-a";
 const USER_B = "user-b";
 
@@ -360,8 +379,14 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     core.getBeans = () => {};
     core.registerBeans = () => {};
     const app = useApplication<Application>();
-    app.addModel("WebdaDemo/PermTask", PermTask, metadata("WebdaDemo/PermTask", { publish: { method: "PUT" } }));
-    app.addModel("WebdaDemo/OpenNote", OpenNote, metadata("WebdaDemo/OpenNote"));
+    app.addModel("WebdaDemo/PermTask", PermTask, {
+      ...metadata("WebdaDemo/PermTask", { publish: { method: "PUT" } }),
+      Schemas: storedSchema(SECRETS)
+    });
+    app.addModel("WebdaDemo/OpenNote", OpenNote, {
+      ...metadata("WebdaDemo/OpenNote"),
+      Schemas: storedSchema(SECRETS)
+    });
     app.addModel("WebdaDemo/PublicNote", PublicNote, {
       ...metadata("WebdaDemo/PublicNote", { echoAll: { global: true, method: "PUT" } }),
       Schemas: { Output: { properties: { stamp: { type: "string", readOnly: true } } } }
@@ -388,12 +413,15 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     const echoSchema = { type: "object", properties: { value: { type: "string" } }, required: ["value"] };
     registerSchema("WebdaDemo/Report.echo.input", echoSchema);
     app.getSchemas()["WebdaDemo/Report.echo.input"] = echoSchema;
-    app.addModel("WebdaDemo/AclDoc", AclDoc, metadata("WebdaDemo/AclDoc"));
+    app.addModel("WebdaDemo/AclDoc", AclDoc, { ...metadata("WebdaDemo/AclDoc"), Schemas: storedSchema(SECRETS) });
     app.addModel("WebdaDemo/PermSubTask", PermSubTask, {
       ...metadata("WebdaDemo/PermSubTask"),
       Relations: { parent: { attribute: "task", model: "WebdaDemo/PermTask" } }
     });
-    app.addModel("WebdaDemo/PermUser", PermUser, metadata("WebdaDemo/PermUser"));
+    app.addModel("WebdaDemo/PermUser", PermUser, {
+      ...metadata("WebdaDemo/PermUser"),
+      Schemas: storedSchema({ _roles: { type: "array", readOnly: true }, _groups: { type: "array", readOnly: true } })
+    });
     app.addModel("WebdaDemo/Slugged", Slugged, {
       ...metadata("WebdaDemo/Slugged"),
       PrimaryKey: ["slug"],
@@ -412,7 +440,11 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
             profile: { type: "object" },
             tags: { type: "array" }
           }
-        }
+        },
+        ...storedSchema({
+          __secret: { type: "string", serverOnly: true },
+          profile: { type: "object", properties: { __hash: { type: "string", serverOnly: true } } }
+        })
       }
     });
     const router = new Router("Router", new RouterParameters().load({}));
@@ -938,7 +970,7 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     assert.deepStrictEqual(sanitizeModelInput(Account, { name: "x", roles: ADMIN, owner: "o" }), { name: "x" });
     // A model answering nothing protects nothing
     const loose: any = { Metadata: metadata("WebdaDemo/Loose"), getProtectedAttributes: () => undefined };
-    assert.deepStrictEqual(sanitizeModelInput(loose, { name: "x", _b: 1 }), { name: "x" });
+    assert.deepStrictEqual(sanitizeModelInput(loose, { name: "x", _b: 1 }), { name: "x", _b: 1 });
     const admin = new SimpleOperationContext();
     admin.newSession();
     admin.getSession().roles = ADMIN;
@@ -958,7 +990,8 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
       stamp: "s"
     });
     assert.strictEqual(res.status, 200, JSON.stringify(res.body));
-    assert.deepStrictEqual(res.body, { keys: ["value"], proto: true });
+    // `stamp` is `@readOnly`; the name of the other keys means nothing
+    assert.deepStrictEqual(res.body, { keys: ["value", "_roles", "__secret"], proto: true });
     assert.strictEqual(({} as any).polluted, undefined);
   }
 
@@ -1184,8 +1217,9 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
       // The post-filtered path too
       assert.strictEqual((await this.request(USER_B, "PUT", "/perm/aclDocs", { q })).status, 400, q);
     }
-    // `_` (server-managed, not private) fields stay queryable
+    // A read-only attribute stays queryable, and so does a `__` name the model does not mark
     assert.strictEqual((await this.request(USER_A, "PUT", "/perm/permTasks", { q: "_user = 'user-a'" })).status, 200);
+    assert.strictEqual((await this.request(USER_A, "PUT", "/perm/permTasks", { q: "__other = 'x'" })).status, 200);
   }
 
   @test
@@ -1208,7 +1242,7 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
       assert.strictEqual((await this.request(USER_B, "PUT", "/perm/openNotes", { q })).status, 400, q);
     }
     assert.strictEqual(JSON.stringify(await this.stored("task-b")), before, "nothing was changed");
-    // `__` in a field list or a SET target is a private field: refused as such
+    // A `@serverOnly` attribute in a field list or a SET target: refused as such
     for (const q of ["SELECT __secret", "UPDATE SET __secret = 'x'", "SELECT inner.__h WHERE text = 't'"]) {
       const res = await this.request(USER_B, "PUT", "/perm/openNotes", { q });
       assert.strictEqual(res.status, 400, q);
@@ -1231,11 +1265,20 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
       "DELETE WHERE __secret = 'x'",
       "SELECT a ORDER BY __secret"
     ]) {
-      assert.throws(() => assertNoPrivateFields(new QueryValidator(query)), WebdaError.BadRequest, query);
+      assert.throws(() => assertNoPrivateFields(new QueryValidator(query), OpenNote), WebdaError.BadRequest, query);
     }
-    for (const query of ["SELECT title, inner.hash", "UPDATE SET _user = 'x'", "DELETE WHERE _user = 'x'"]) {
-      assertNoPrivateFields(new QueryValidator(query));
+    for (const query of [
+      "SELECT title, inner.hash",
+      "UPDATE SET _user = 'x'",
+      "DELETE WHERE _user = 'x'",
+      // The name of a field means nothing: only what the model marks `@serverOnly` is refused
+      "SELECT __other WHERE other.__secret = 'x'"
+    ]) {
+      assertNoPrivateFields(new QueryValidator(query), OpenNote);
     }
+    // A model without schema marks nothing
+    assertNoPrivateFields(new QueryValidator("SELECT __secret"), PublicNote);
+    assertNoPrivateFields(new QueryValidator("SELECT __secret"), undefined);
   }
 
   @test
@@ -1416,6 +1459,7 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
         ["SELECT missing", 'Unknown field "missing"'],
         ["SELECT title, missing.sub WHERE uuid = 'd1'", 'Unknown field "missing.sub"'],
         ["SELECT title.constructor", 'Unknown field "title.constructor"'],
+        ["SELECT title.__proto__", 'Unknown field "title.__proto__"'],
         ["SELECT __secret", "Private fields cannot be queried"],
         ["SELECT profile.__hash", "Private fields cannot be queried"],
         ["SELECT team, COUNT(*) AS n GROUP BY team", "Aggregations are not accepted by queries"],
@@ -1887,7 +1931,7 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     });
     assert.strictEqual(put.status, 200);
     assert.deepStrictEqual(await roles(), { roles: [], groups: [], name: "A3" });
-    // Create: `_` attributes are dropped from any model input
+    // A `_` name alone protects nothing: PermTask does not mark these attributes
     const created = await this.request(USER_A, "POST", "/perm/permTasks", {
       title: "t",
       _roles: ["admin"],
@@ -1895,30 +1939,33 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     });
     assert.strictEqual(created.status, 200);
     const c: any = await PermTask.ref(created.body.uuid).get();
-    assert.strictEqual(c._roles, undefined);
-    assert.strictEqual(c._groups, undefined);
+    assert.deepStrictEqual([...c._roles], ["admin"]);
+    assert.deepStrictEqual([...c._groups], ["admins"]);
   }
 
   @test
-  async underscoreAttributesOptIn() {
+  async prefixesMeanNothing() {
     /**
-     * Model accepting one `_` attribute from clients
+     * Model marking one attribute `@readOnly` and one `@serverOnly`
      */
-    class OptIn {
-      static Metadata = { Relations: {} };
-      static getClientWritableAttributes() {
-        return ["_color"];
-      }
+    class Marked {
+      static Metadata = {
+        Relations: {},
+        Schemas: storedSchema({ stamp: { readOnly: true }, hash: { serverOnly: true } })
+      };
     }
     assert.deepStrictEqual(
-      sanitizeModelInput(OptIn as any, { _color: "red", _secret: 1, name: "n", nested: { _k: 1 } }),
-      {
+      sanitizeModelInput(Marked as any, {
         _color: "red",
+        __secret: 1,
         name: "n",
-        nested: { _k: 1 }
-      }
+        nested: { _k: 1, __k: 2 },
+        stamp: "s",
+        hash: "h"
+      }),
+      { _color: "red", __secret: 1, name: "n", nested: { _k: 1, __k: 2 } }
     );
-    // OwnerModel protects _user even when listed: protection wins
+    // OwnerModel protects its owner attribute
     assert.deepStrictEqual(sanitizeModelInput(PermTask as any, { _user: USER_B, title: "t" }), { title: "t" });
   }
 

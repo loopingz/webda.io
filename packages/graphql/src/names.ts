@@ -8,7 +8,8 @@ export const WEBDA_KEY = "webdaKey";
 
 /**
  * GraphQL name of a JSON key: camelCase on the invalid characters (`available-balance` → `availableBalance`),
- * `_` before a leading digit, `_` for anything still invalid
+ * `_` before a leading digit, `_` for anything still invalid, and a single `_` for a leading `__` (reserved by
+ * GraphQL introspection: `__note` → `_note`)
  * @param key - the JSON key
  * @returns a valid GraphQL name
  */
@@ -16,7 +17,7 @@ export function toGraphQLName(key: string): string {
   const parts = key.split(/[^_0-9A-Za-z]+/).filter(p => p.length > 0);
   let name = parts.map((p, i) => (i === 0 ? p : p[0].toUpperCase() + p.slice(1))).join("") || "_";
   if (/^[0-9]/.test(name)) name = `_${name}`;
-  return name.replace(/[^_0-9A-Za-z]/g, "_");
+  return name.replace(/[^_0-9A-Za-z]/g, "_").replace(/^__+/, "_");
 }
 
 /**

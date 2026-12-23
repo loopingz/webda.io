@@ -211,23 +211,19 @@ export async function loadForAction(model: any, uuid: any, context: any, action:
 }
 
 /**
- * Whether a model attribute is part of the generated GraphQL input type: private (`__`), server-managed (`_`) and
- * behavior attributes can only be changed server-side (or through the behavior's own actions)
+ * Whether a model attribute is part of the generated GraphQL input type: a behavior attribute can only be changed
+ * through the behavior's own actions. `@readOnly` and `@serverOnly` attributes are not in the input schema
  * @param attribute - attribute name
  * @param graph - relations of the model
- * @param writable - `_`-prefixed attributes the model accepts from clients (`getClientWritableAttributes()`)
  * @returns true when clients may send it
  */
-export function isInputAttribute(attribute: string, graph?: ModelGraph, writable: string[] = []): boolean {
-  if (attribute.startsWith("__") || (attribute.startsWith("_") && !writable.includes(attribute))) {
-    return false;
-  }
+export function isInputAttribute(attribute: string, graph?: ModelGraph): boolean {
   return !(graph?.behaviors ?? []).some(b => b.attribute === attribute);
 }
 
 /**
  * Create mutation: the client input is sanitized like the REST create (its texts with the modes of the model,
- * `@sanitize`; behavior and `__` fields removed)
+ * `@sanitize`; behavior, `@readOnly` and `@serverOnly` attributes removed)
  * @param model - model class
  * @param input - client input
  * @param context - request context

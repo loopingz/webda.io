@@ -17,8 +17,7 @@ import {
   WebdaError
 } from "@webda/core";
 import { TestApplication, WebdaApplicationTest } from "@webda/core/lib/test";
-import { useApplication } from "@webda/core";
-import { JSONUtils } from "@webda/utils";
+import { toPublicChunk, useApplication } from "@webda/core";
 import { vi } from "vitest";
 import { FileBinary } from "./filebinary.service.js";
 
@@ -184,17 +183,14 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     const { user, hash } = await this.storedFor("the victim's private file");
     const stored: any = await ImageUser.ref(user.getUUID()).get();
     assert.strictEqual(stored.images[0].challenge, undefined, "not persisted");
-    for (const output of [
-      JSON.parse(JSON.stringify(stored)),
-      JSON.parse(JSONUtils.stringify(stored, undefined, 0, true))
-    ]) {
+    for (const output of [JSON.parse(JSON.stringify(stored)), toPublicChunk(stored) as any]) {
       assert.strictEqual(output.images[0].hash, hash);
       assert.strictEqual(output.images[0].challenge, undefined, "not output");
       assert.ok(!JSON.stringify(output).includes("challenge"));
     }
     // Copying what a reader sees does not attach
     const attacker = await ImageUser.create({ displayName: "attacker" } as any);
-    const copied: any = JSON.parse(JSONUtils.stringify(stored, undefined, 0, true)).images[0];
+    const copied: any = (toPublicChunk(stored) as any).images[0];
     const res = await this.binary.putRedirectUrl(attacker, "images", copied, await this.newContext());
     assert.ok(res?.url);
     assert.deepStrictEqual(await this.images(attacker.getUUID()), []);

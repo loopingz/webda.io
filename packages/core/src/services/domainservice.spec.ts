@@ -5,13 +5,11 @@ import bcrypt from "bcryptjs";
 import {
   DomainServiceParameters,
   DomainService,
-  stripPrivateFields,
+  copyClientInput,
   sanitizeModelInput,
-  prepareCreateInput,
-  getReadOnlyAttributes,
-  getServerOnlyAttributes,
-  getClientWritableAttributes
+  prepareCreateInput
 } from "./domainservice.service.js";
+import { getReadOnlyAttributes, getServerOnlyAttributes } from "../models/visibility.js";
 import { registerLoginMfa } from "../models/mfa.model.js";
 import { callOperation, canCallOperation, listOperations } from "../core/operations.js";
 import { OperationContext } from "../contexts/operationcontext.js";
@@ -387,22 +385,21 @@ class DomainServiceTest extends WebdaApplicationTest {
   }
 
   @test
-  stripPrivateFieldsHelper() {
-    assert.deepStrictEqual(stripPrivateFields({ a: 1, __b: 2, c: { __d: 1, e: [{ __f: 1, g: 2 }, 3] }, h: null }), {
-      a: 1,
-      c: { e: [{ g: 2 }, 3] },
-      h: null
-    });
-    assert.deepStrictEqual(stripPrivateFields({ p: { __hash: "x" } }), { p: {} });
-    assert.strictEqual(stripPrivateFields("x"), "x");
-    // Prototype pollution vectors are dropped
-    const polluted = stripPrivateFields(
+  copyClientInputHelper() {
+    // The name of a key means nothing: a copy keeps the `_` and `__` keys
+    const input = { a: 1, __b: 2, c: { __d: 1, e: [{ _f: 1, g: 2 }, 3] }, h: null };
+    const copy = copyClientInput(input);
+    assert.deepStrictEqual(copy, input);
+    assert.notStrictEqual(copy.c, input.c);
+    assert.strictEqual(copyClientInput("x"), "x");
+    // Prototype pollution vectors are dropped, at any depth
+    const polluted = copyClientInput(
       JSON.parse('{"a":1,"constructor":{"x":1},"prototype":{"y":1},"n":{"__proto__":{"polluted":true},"ok":1}}')
     );
     assert.deepStrictEqual(polluted, { a: 1, n: { ok: 1 } });
     assert.strictEqual(({} as any).polluted, undefined);
     assert.strictEqual(Object.getPrototypeOf(polluted.n), Object.prototype);
-    assert.strictEqual(stripPrivateFields(undefined), undefined);
+    assert.strictEqual(copyClientInput(undefined), undefined);
   }
 
   /**
@@ -455,16 +452,13 @@ class DomainServiceTest extends WebdaApplicationTest {
     const stored: any = await User.ref(uuid).get();
     assert.ok(await bcrypt.compare("original-pass", stored.password.__hash));
     assert.strictEqual(stored.password.changedAt, 1);
-    assert.strictEqual(stored.__foo, undefined);
     return stored;
   }
 
   @test
   async behaviorAttributesNotClientWritablePatch() {
     await this.withPasswordBehavior(async (run, User, uuid) => {
-      await run({ uuid, displayName: "Patched", __foo: "x", password: { changedAt: 1, __hash: "h" } }, s =>
-        s.modelPatch()
-      );
+      await run({ uuid, displayName: "Patched", password: { changedAt: 1, __hash: "h" } }, s => s.modelPatch());
       const stored = await this.assertPasswordIntact(User, uuid);
       assert.strictEqual(stored.displayName, "Patched");
     });
@@ -1198,9 +1192,6 @@ class DomainServiceTest extends WebdaApplicationTest {
 
   @test
   async helpersAndKeysFromTheBody() {
-    assert.deepStrictEqual(getClientWritableAttributes({ getClientWritableAttributes: () => ["_roles"] }), ["_roles"]);
-    assert.deepStrictEqual(getClientWritableAttributes({ getClientWritableAttributes: () => undefined }), []);
-    assert.deepStrictEqual(getClientWritableAttributes(undefined), []);
     // A schema without properties declares no read-only attribute
     assert.deepStrictEqual(
       getReadOnlyAttributes({
@@ -1214,17 +1205,22 @@ class DomainServiceTest extends WebdaApplicationTest {
       ["createdAt"]
     );
 
-    // `@serverOnly` attributes are marked in the stored schema, and are never taken from client input
+    // The compiler records the `@serverOnly` attributes in the `ServerOnly` schema: never taken from client input
     const account = {
       Metadata: {
         Schemas: {
           Input: { type: "object" },
-          Stored: { type: "object", properties: { passwordHash: { serverOnly: true }, name: { type: "string" } } }
+          Stored: { type: "object", properties: { passwordHash: { serverOnly: true }, name: { type: "string" } } },
+          // An object holding a server-only attribute is not one itself
+          ServerOnly: { properties: { passwordHash: { serverOnly: true }, keys: { properties: { k: {} } } } }
         }
       }
     };
     assert.deepStrictEqual(getServerOnlyAttributes(account), ["passwordHash"]);
     assert.deepStrictEqual(getServerOnlyAttributes(null), []);
+    // Metadata without schemas
+    assert.deepStrictEqual(getReadOnlyAttributes({ Metadata: {} }), []);
+    assert.deepStrictEqual(getServerOnlyAttributes({ Metadata: {} }), []);
     assert.deepStrictEqual(getServerOnlyAttributes({ Metadata: { Schemas: {} } }), []);
     assert.deepStrictEqual(sanitizeModelInput(account as any, { passwordHash: "h", name: "n" }), { name: "n" });
 

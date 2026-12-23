@@ -40,7 +40,8 @@ class RsFixtureService extends Service {
   async *gated() {
     try {
       state.started++;
-      yield { n: 1, __hidden: "secret" };
+      // Like a model: sent as its public form
+      yield { hidden: "secret", toDTO: () => ({ n: 1 }) };
       yield "scalar";
       await state.gate;
       yield { n: 3 };
@@ -103,7 +104,7 @@ class RsFixtureService extends Service {
   /** Not a generator: answers after the keep-alive interval */
   async plain() {
     await new Promise(resolve => setTimeout(resolve, 200));
-    return { ok: true, __hidden: "secret" };
+    return { hidden: "secret", toDTO: () => ({ ok: true }) };
   }
 
   async *empty() {
@@ -452,7 +453,7 @@ class RestStreamTest extends RestStreamBase {
     const ctx = new RestStreamingOperationContext(new HttpContext("localhost", "PUT", "/x"), response, "ndjson");
     ctx.setExtension("operationStreaming", true);
     // The first chunk waits for the response head: the operation is asked to wait
-    assert.strictEqual(ctx.write({ a: 1, __b: 2 }), false);
+    assert.strictEqual(ctx.write({ b: 2, toDTO: () => ({ a: 1 }) }), false);
     await ctx.drained();
     await ctx.finish(true);
     await ctx.finish(true);

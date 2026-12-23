@@ -234,12 +234,31 @@ describe("@webda/eslint-plugin rules", () => {
         _method() {}
       }`,
       `class Plain { _field: string; __field: string; }`,
-      `class MyService extends Service { __field: string; }`
+      `class MyService extends Service { __field: string; }`,
+      // A behavior: its `_` attributes are never written by a client
+      `/**
+        * Password credential
+        * @WebdaBehavior Webda/Password
+        */
+       export class Password {
+         /** @serverOnly */
+         __hash?: string;
+         _changedAt?: number;
+       }`,
+      `/** Not a behavior */
+       export class Holder { __hash?: string; }`,
+      // A class expression is neither a model nor a behavior
+      `const Holder = class { __hash?: string; };`
     ],
     invalid: [
       {
         code: `class User extends CoreModel { __password: string; }`,
         errors: [{ messageId: "missingServerOnly" }]
+      },
+      {
+        // A model of the framework whose name does not end with Model
+        code: `class Admin extends User { _groups: string[]; }`,
+        errors: [{ messageId: "missingReadOnly" }]
       },
       {
         code: `class Task extends OwnerModel {
@@ -255,6 +274,25 @@ describe("@webda/eslint-plugin rules", () => {
           { messageId: "missingServerOnly" },
           { messageId: "missingServerOnly" }
         ]
+      },
+      {
+        code: `/**
+          * Password credential
+          * @WebdaBehavior Webda/Password
+          */
+         export class Password { __hash?: string; }`,
+        errors: [{ messageId: "missingServerOnly" }]
+      },
+      {
+        code: `/** @WebdaBehavior Webda/Secret */
+         class Secret { __value?: string; }`,
+        errors: [{ messageId: "missingServerOnly" }]
+      },
+      {
+        code: `/** @WebdaBehavior Webda/Secret */
+         @Sealed
+         export default class Secret { __value?: string; }`,
+        errors: [{ messageId: "missingServerOnly" }]
       }
     ]
   });

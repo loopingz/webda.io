@@ -1,7 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { WebdaApplicationTest } from "../test/application.js";
-import { JSONUtils } from "@webda/utils";
+import { toPublicChunk } from "../contexts/streamingcontext.js";
 import { EncryptedField } from "./encrypted.model.js";
 import { User } from "./user.model.js";
 import { Password } from "./password.model.js";
@@ -99,8 +99,8 @@ class MfaBehaviorTest extends WebdaApplicationTest {
       assert.ok(!json.includes(code), `Recovery code ${code} must not appear in JSON.stringify(mfa)`);
     }
 
-    // 2. Public serialization strips __ciphertext and __recoveryCodes
-    const publicOut = JSONUtils.stringify(user, undefined, 0, true);
+    // 2. The public form leaves the `@serverOnly` __ciphertext and __recoveryCodes out
+    const publicOut = JSON.stringify(toPublicChunk(user));
     assert.ok(!publicOut.includes(TOTP_SECRET.secret));
     assert.ok(!publicOut.includes("__ciphertext"));
     assert.ok(!publicOut.includes("__recoveryCodes"));

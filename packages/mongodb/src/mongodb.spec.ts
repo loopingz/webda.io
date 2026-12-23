@@ -537,7 +537,7 @@ export class MongoStoreTest extends WebdaApplicationTest {
     assert.strictEqual((await this.repo.query("name = 'limited'")).results.length, 1);
     assert.strictEqual((await this.repo.query("count = 0")).results.length, 3);
     await assert.rejects(() => events.updateMany("UPDATE SET uuid = 'x'"), /primary key/);
-    await assert.rejects(() => events.updateMany("UPDATE SET __type = 'x'"), /private field/);
+    await assert.rejects(() => events.updateMany("UPDATE SET __type = 'x'"), /reserved field/);
     // DELETE with LIMIT, with WHERE, without WHERE (the subclass repository only sees its own rows)
     assert.strictEqual(await events.deleteMany("DELETE WHERE count = ? LIMIT 2", [0]), 2);
     assert.strictEqual(await events.deleteMany("DELETE WHERE count >= 3 AND count < 100"), 3);

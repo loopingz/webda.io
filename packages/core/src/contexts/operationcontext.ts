@@ -7,6 +7,7 @@ import { DEFAULT_SANITIZE_OPTIONS, sanitizeInputWith, type SanitizeInputOptions 
 import { useLog } from "../loggers/hooks.js";
 import { HttpError } from "../errors/errors.js";
 import { runAsSystem } from "./execution.js";
+import { toOperationOutput } from "./output.js";
 import { IUser } from "../models/types.js";
 import { useUserResolver } from "../core/hooks.js";
 
@@ -308,7 +309,7 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
   /**
    * Write data to the client
    *
-   * @param output If it is an object it will be serialized as JSON without its `__` keys (callOperation writes models as their DTO), if it is a String it will be appended to the result, if it is a buffer it will replace the result
+   * @param output If it is an object it will be serialized as JSON, the models in it as their DTO (`toDTO()`, without their `@serverOnly` attributes), if it is a String it will be appended to the result, if it is a buffer it will replace the result
    * @param ...args any arguments to pass to the toPublicJSON method
    * @param _encoding - the encoding to use
    * @param _cb - the callback function
@@ -319,7 +320,7 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
       return false;
     }
     if (typeof output === "object" && !(output instanceof Buffer)) {
-      this._body = JSONUtils.stringify(output, undefined, 0, true);
+      this._body = JSONUtils.stringify(toOperationOutput(output), undefined, 0);
     } else if (typeof output == "string") {
       if (this._body == undefined) {
         this._body = "";

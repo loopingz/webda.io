@@ -32,32 +32,31 @@ import {
   QUERY_TOTAL_SCHEMA,
   queryModelWithPermissions
 } from "../models/permissions.js";
+import { getReadOnlyAttributes, getServerOnlyAttributes } from "../models/visibility.js";
 
 /**
  * Remove from client input the attributes a client cannot write, before it reaches a model (REST, gRPC, MCP and
  * GraphQL). The HTML sanitization of the texts is done before, by the operation input (`context.getInput()`) or by
  * {@link sanitizeModelText}:
- * - `__`-prefixed (private) keys are removed at any depth;
- * - `_`-prefixed attributes are removed, unless the model lists them in its static `getClientWritableAttributes()`:
- *   by convention they are server-managed (`_user`, `_roles`, `_groups`, `_creationDate`...);
+ * - the attributes the model marks `@readOnly` are removed: they are server-managed;
+ * - the attributes the model marks `@serverOnly` are removed;
  * - Behavior-typed attributes (Metadata.Relations.behaviors) are removed: behavior state can only be changed through
  *   the behavior's own actions;
- * - the attributes of the model's static `getProtectedAttributes(context)` are removed, even when listed as writable:
- *   the caller context is passed, so a model can protect an attribute from some callers only (per-caller field
- *   write rules, see the Permissions documentation);
- * - the attributes the model schemas mark `readOnly` (`@readOnly` on the property) are removed: they are server-managed;
- * - the attributes the model marks `@serverOnly` are removed.
+ * - the attributes of the model's static `getProtectedAttributes(context)` are removed: the caller context is
+ *   passed, so a model can protect an attribute from some callers only (per-caller field write rules, see the
+ *   Permissions documentation).
+ *
+ * The name of an attribute means nothing: a `_` or `__` prefix does not protect it.
  * @param model - the model class
  * @param input - the client input
  * @param context - the caller context, handed to `getProtectedAttributes(context)`
  * @returns the sanitized input
  */
 export function sanitizeModelInput<T = any>(model: ModelClass<any>, input: T, context?: IOperationContext): T {
-  const out: any = stripPrivateFields(input);
+  const out: any = copyClientInput(input);
   if (!out || typeof out !== "object" || Array.isArray(out)) {
     return out;
   }
-  const writable = getClientWritableAttributes(model);
   const removed = new Set<string>([
     ...getReadOnlyAttributes(model),
     ...getServerOnlyAttributes(model),
@@ -66,9 +65,7 @@ export function sanitizeModelInput<T = any>(model: ModelClass<any>, input: T, co
     ...getProtectedAttributes(model, context)
   ]);
   // Object.fromEntries defines own properties: no client-chosen key is ever written or deleted dynamically
-  return Object.fromEntries(
-    Object.entries(out).filter(([key]) => !removed.has(key) && (!key.startsWith("_") || writable.includes(key)))
-  ) as T;
+  return Object.fromEntries(Object.entries(out).filter(([key]) => !removed.has(key))) as T;
 }
 
 /**
@@ -87,18 +84,8 @@ export async function sanitizeModelText<T = any>(model: ModelClass<any>, input: 
 }
 
 /**
- * `_`-prefixed attributes a model accepts from client input, declared by its optional static
- * `getClientWritableAttributes()`
- * @param model - the model class
- * @returns the attribute names
- */
-export function getClientWritableAttributes(model: any): string[] {
-  return typeof model?.getClientWritableAttributes === "function" ? (model.getClientWritableAttributes() ?? []) : [];
-}
-
-/**
  * Client input of a create (REST, gRPC, MCP and GraphQL): {@link sanitizeModelInput}, plus
- * - the parent link (`ModelParent` attribute, from the nested URL or the input) is kept even when `_`-prefixed, unless
+ * - the parent link (`ModelParent` attribute, from the nested URL or the input) is kept even when `@readOnly`, unless
  *   protected: the caller must then check the parent ({@link checkModelParent});
  * - a client `uuid` is dropped for `UuidModel`s: the key is always generated, so a create can neither target an
  *   existing object nor reveal that a uuid exists. Natural-key models keep the client key (an existing key is a 409).
@@ -127,47 +114,6 @@ export function prepareCreateInput<T = any>(model: ModelClass<any>, input: T, co
 }
 
 /**
- * Attributes the model schemas (Input, Output, Stored) mark `readOnly`: server-managed, never taken from client input
- * @param model - the model class
- * @returns the attribute names
- */
-export function getReadOnlyAttributes(model: any): string[] {
-  let schemas: Record<string, any> | undefined;
-  try {
-    schemas = useModelMetadata(model)?.Schemas;
-  } catch {
-    return [];
-  }
-  const names = new Set<string>();
-  for (const schema of Object.values(schemas ?? {})) {
-    for (const [name, property] of Object.entries((schema as any)?.properties ?? {})) {
-      if ((property as any)?.readOnly === true || (property as any)?.readonly === true) {
-        names.add(name);
-      }
-    }
-  }
-  return [...names];
-}
-
-/**
- * Attributes the stored schema of the model marks `serverOnly` (`@serverOnly` on the property): they are stored, and
- * neither sent to clients nor taken from their input
- * @param model - the model class
- * @returns the attribute names
- */
-export function getServerOnlyAttributes(model: any): string[] {
-  let stored: any;
-  try {
-    stored = useModelMetadata(model)?.Schemas?.Stored;
-  } catch {
-    return [];
-  }
-  return Object.entries(stored?.properties ?? {})
-    .filter(([, property]) => (property as any)?.serverOnly === true)
-    .map(([name]) => name);
-}
-
-/**
  * Attributes a model refuses from client input, declared by its optional static `getProtectedAttributes(context?)`
  *
  * The caller context is passed when the input comes from a client (REST, gRPC, MCP, GraphQL, offline sync), so the
@@ -182,21 +128,21 @@ export function getProtectedAttributes(model: any, context?: IOperationContext):
 }
 
 /**
- * Remove `__`-prefixed keys at any depth from client-supplied input, so private fields
- * (such as a password hash) can never be set through the REST/operations surface
+ * Deep copy of client input without the keys that reach a prototype (`__proto__`, `constructor`, `prototype`), at
+ * any depth
  * @param input - the client input
- * @returns a sanitized deep copy (non plain-object/array values are returned as is)
+ * @returns the copy (non plain-object/array values are returned as is)
  */
-export function stripPrivateFields<T = any>(input: T): T {
+export function copyClientInput<T = any>(input: T): T {
   if (Array.isArray(input)) {
-    return input.map(i => stripPrivateFields(i)) as any;
+    return input.map(i => copyClientInput(i)) as any;
   }
   if (input && typeof input === "object" && Object.getPrototypeOf(input) === Object.prototype) {
     // Object.fromEntries defines own properties: no dynamic assignment can reach a prototype
     return Object.fromEntries(
       Object.entries(input)
-        .filter(([k]) => !k.startsWith("__") && k !== "constructor" && k !== "prototype")
-        .map(([k, v]) => [k, stripPrivateFields(v)])
+        .filter(([k]) => k !== "__proto__" && k !== "constructor" && k !== "prototype")
+        .map(([k, v]) => [k, copyClientInput(v)])
     ) as any;
   }
   return input;

@@ -182,9 +182,24 @@ class GenerateTest {
     expect(row.future.getTime()).toBeGreaterThan(now - 1000);
   }
 
-  @test({ name: "internal fields are only generated when explicitly decorated" })
+  @test({ name: "server-managed attributes are only generated when explicitly decorated" })
   async internalFields() {
     class Account {
+      // What the compiler generates for `@readOnly` and `@serverOnly`
+      static Metadata = {
+        Schemas: {
+          // A schema without properties: the return type of a `toJSON`
+          Output: { type: "object" },
+          Stored: {
+            properties: {
+              _mfaAttempts: { type: "number", readOnly: true },
+              _escrowAttempts: { type: "number", readOnly: true },
+              __secret: { type: "string", serverOnly: true },
+              _seeded: { type: "number", readOnly: true }
+            }
+          }
+        }
+      };
       @Mock.email accessor email!: string;
       _mfaAttempts = 0;
       accessor _escrowAttempts: number = 0;
@@ -197,7 +212,7 @@ class GenerateTest {
     expect(row._escrowAttempts).toBe(0);
     expect(row.__secret).toBe("");
     expect(row._seeded).toBe(5);
-    // Strict mode does not require a hint for internal fields
+    // Strict mode does not require a hint for server-managed attributes
     await expect(generate(Account, { seed: 1, mode: "test", strict: true })).resolves.toHaveLength(1);
   }
 

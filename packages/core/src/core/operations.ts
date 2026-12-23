@@ -25,6 +25,7 @@ import { AnyMethod } from "@webda/decorators";
 import type { Service } from "../services/service.js";
 import type { Model } from "@webda/models";
 import { runWithContext, useContext } from "../contexts/execution.js";
+import { toOperationOutput } from "../contexts/output.js";
 import { checkStaticModelPermission, loadModelForAction } from "../models/permissions.js";
 import { MfaRequired, MfaStepUpRequired } from "../errors/mfa.js";
 import { Duration } from "@webda/utils";
@@ -1051,36 +1052,6 @@ export function maskValue(val: unknown, seen = new WeakSet<object>()): unknown {
  */
 export function maskArguments(args: unknown[]): unknown[] {
   return args.map(arg => maskValue(arg));
-}
-
-/**
- * Public form of an operation result, the one every transport serializes: a value with `toDTO()` (a model) is replaced
- * by its DTO, arrays and plain objects (a query page, a wrapper) are walked, anything else is kept as is
- *
- * Call it within the operation context: a DTO may depend on the caller.
- * @param value - the operation result or a streamed chunk
- * @param seen - objects already walked, a circular reference is left to the serializer
- * @returns the value to write
- */
-export function toOperationOutput(value: any, seen: WeakSet<object> = new WeakSet()): any {
-  if (!value || typeof value !== "object" || Buffer.isBuffer(value)) {
-    return value;
-  }
-  if (typeof value.toDTO === "function") {
-    return value.toDTO();
-  }
-  if (seen.has(value)) {
-    return value;
-  }
-  seen.add(value);
-  if (Array.isArray(value)) {
-    return value.map(item => toOperationOutput(item, seen));
-  }
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) {
-    return value;
-  }
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, toOperationOutput(item, seen)]));
 }
 
 /**

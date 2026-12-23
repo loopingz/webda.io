@@ -227,7 +227,7 @@ export interface CoreRepository<T extends ModelClass = ModelClass> {
    * no model hook, no behaviour and no validation run, and no permission (`canAct`) is checked. Repositories are
    * trusted internal APIs: application code exposing a bulk statement to clients must check permissions itself.
    *
-   * SET targets may not be a primary key field nor a private (`__`) field, and must be fields of the model
+   * SET targets may not be a primary key field nor a `@serverOnly` attribute, and must be fields of the model
    * when its metadata lists them. Dotted targets (`profile.verified`) set a nested value, creating the
    * intermediate objects. Each matching object is updated once, even when the SET changes a field of the WHERE.
    *

@@ -138,10 +138,11 @@ describe("GraphQLOperationContext", () => {
     assert.strictEqual((await ctx.getRawInput()).toString(), '{"a":1}');
   });
 
-  it("queues chunks without their private keys and ends on finish", async () => {
+  it("queues chunks in their public form and ends on finish", async () => {
     const ctx = streaming();
     const chunks = ctx.chunks();
-    ctx.write({ a: 1, __b: 2 });
+    // Like a model: sent as its public form
+    ctx.write({ b: 2, toDTO: () => ({ a: 1 }) });
     ctx.finish();
     assert.deepStrictEqual(await chunks.next(), { value: { a: 1 }, done: false });
     assert.deepStrictEqual((await chunks.next()).done, true);

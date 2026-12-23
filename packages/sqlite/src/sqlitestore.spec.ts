@@ -402,7 +402,7 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
     assert.strictEqual(await repo.updateMany("UPDATE SET name = 'limited' LIMIT 1"), 1);
     assert.strictEqual((await repo.query("name = 'limited'")).results.length, 1);
     await assert.rejects(() => repo.updateMany("UPDATE SET uuid = 'x'"), /primary key/);
-    await assert.rejects(() => repo.updateMany("UPDATE SET profile.__h = 'x'"), /private field/);
+    await assert.rejects(() => repo.updateMany("UPDATE SET __type = 'x'"), /reserved field/);
     // DELETE with LIMIT, with WHERE, without WHERE
     assert.strictEqual(await repo.deleteMany("DELETE WHERE count = ? LIMIT 2", [0]), 2);
     assert.strictEqual(await repo.deleteMany("DELETE WHERE count >= 3"), 3);

@@ -533,24 +533,17 @@ export const JSONUtils = {
    * Stringify a value similarly to `JSON.stringify`, with automatic fallback to
    * `safeStringify` for circular structures.
    *
-   * When `publicAudience` is `true`, keys starting with `__` are omitted.
-   *
    * @param value - The value to serialize.
    * @param replacer - Optional replacer function applied to each key/value pair.
    * @param space - Indentation: number of spaces or a string (default `2`).
-   * @param publicAudience - When `true`, strip private `__` prefixed keys (default `false`).
    * @returns The JSON string.
    */
   stringify: (
     value: any,
     replacer: ((key: string, value: any) => any) | undefined = undefined,
-    space: number | string = 2,
-    publicAudience: boolean = false
+    space: number | string = 2
   ) => {
     const fullReplacer = (key: string, val: any) => {
-      if (key.startsWith("__") && publicAudience) {
-        return undefined;
-      }
       if (replacer) {
         return replacer.bind(this, key, val)();
       }

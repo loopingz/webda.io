@@ -54,7 +54,13 @@ export function getClassExtendsName(classNode: any): string | undefined {
 }
 
 /**
- * Check if a class node is a Webda Model (extends CoreModel, OwnerModel, or *Model)
+ * Framework models whose name does not end with `Model`
+ */
+const FRAMEWORK_MODELS = new Set(["User", "SimpleUser", "Ident", "RefreshToken"]);
+
+/**
+ * Check if a class node is a Webda Model (extends CoreModel, OwnerModel, *Model, or a model of the framework
+ * such as User)
  * @param classNode - Class AST node
  * @returns True if the class extends a known Webda Model base class
  */
@@ -63,7 +69,7 @@ export function isModelClass(classNode: any): boolean {
   if (!superName) {
     return false;
   }
-  return superName === "CoreModel" || superName === "OwnerModel" || superName.endsWith("Model");
+  return superName.endsWith("Model") || FRAMEWORK_MODELS.has(superName);
 }
 
 /**

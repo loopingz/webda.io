@@ -305,6 +305,13 @@
         "Stored": {
           "$schema": "http://json-schema.org/draft-07/schema#",
           "$webda": "toJSON$return"
+        },
+        "ServerOnly": {
+          "properties": {
+            "__secret": {
+              "serverOnly": true
+            }
+          }
         }
       },
       "Actions": {},

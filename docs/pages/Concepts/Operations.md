@@ -109,7 +109,7 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
 ### gRPC
 
 - Messages are the JSON-equivalent objects of the operation; a chunk that is not an object is sent as `{ value }`, and
-  `__`-prefixed keys never leave the server.
+  a model is sent as its `toDTO()`, without its `@serverOnly` attributes.
 - A compressed message ends the call with `UNIMPLEMENTED`; a message over 4 MiB (`GRPC_MAX_MESSAGE_SIZE`) with
   `RESOURCE_EXHAUSTED`; one that cannot be decoded with `INVALID_ARGUMENT`.
 - When the client cancels, the generator's `return()` is called, so its `finally` blocks run.
@@ -124,8 +124,8 @@ as soon as the operation yields it:
 - `Accept: text/event-stream` answers `Content-Type: text/event-stream; charset=utf-8` with one `data: <json>` event
   per chunk; any other request answers `Content-Type: application/x-ndjson` with one JSON line per chunk. Both send
   `Cache-Control: no-cache`.
-- A chunk is its JSON value without `__`-prefixed keys; a chunk that is not an object is sent as is (`"text"`, `42`),
-  not wrapped.
+- A chunk is its JSON value, a model being sent as its `toDTO()` (without its `@serverOnly` attributes); a chunk
+  that is not an object is sent as is (`"text"`, `42`), not wrapped.
 - SSE only: a `: keep-alive` comment is sent every `streamKeepAliveInterval` milliseconds (default `20000`, `0`
   disables) while the response is open, and a normal end of the generator sends `event: end` with `data: {}` before
   closing, so a client can tell it from a dropped connection. NDJSON just closes.

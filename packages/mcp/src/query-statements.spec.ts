@@ -24,6 +24,11 @@ class McpNote extends CoreModel {
   }
 }
 McpNote.registerSerializer();
+// What the compiler generates for `@serverOnly`
+(McpNote as any).Metadata = {
+  ...(McpNote as any).Metadata,
+  Schemas: { ServerOnly: { properties: { __secret: { serverOnly: true } } } }
+};
 
 @suite
 class McpQueryStatementsTest extends McpFixtureTest {

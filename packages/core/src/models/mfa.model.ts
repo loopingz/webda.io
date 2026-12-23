@@ -276,7 +276,10 @@ export class MFA {
   /** State of each configured second-factor method */
   factors: { [method: string]: FactorEntry } = {};
 
-  /** SHA-256 hashes of unused recovery codes, never output in clear text */
+  /**
+   * SHA-256 hashes of unused recovery codes, never output
+   * @serverOnly
+   */
   __recoveryCodes?: string[];
 
   /**

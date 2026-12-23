@@ -464,7 +464,7 @@ export class SyncService extends Service<SyncServiceParameters> {
         throw new WebdaError.BadRequest("Query syntax error");
       }
       assertFilterOnly(validator);
-      assertNoPrivateFields(validator);
+      assertNoPrivateFields(validator, useModel(scope.model));
       const parsed: any = validator.getQuery();
       if (parsed.limit !== undefined || parsed.offset || parsed.orderBy?.length) {
         throw new WebdaError.BadRequest("Scope query cannot contain LIMIT, OFFSET or ORDER BY");

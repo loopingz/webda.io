@@ -348,8 +348,9 @@ export interface ModuleResult {
    */
   errors: string[];
   /**
-   * Problems that do not prevent the build, such as a service defining a
-   * `loadParameters()` nothing calls. The caller logs them.
+   * Problems that do not prevent the build: a service defining a
+   * `loadParameters()` nothing calls, a `_` or `__` attribute of a model
+   * without `@readOnly` or `@serverOnly`. The caller logs them.
    */
   warnings: string[];
 }
@@ -483,6 +484,50 @@ function hasOperationDecorator(ctx: AnalysisContext, method: Node): boolean {
  */
 function isStaticMember(node: Node): boolean {
   return ((node as any).modifiers ?? []).some((modifier: Node) => modifier.kind === SyntaxKind.StaticKeyword);
+}
+
+/**
+ * The attributes of a model or a behavior named like the server-managed ones of Webda 3 (`_name` read-only,
+ * `__name` server-only) that do not state it: the name of an attribute means nothing, so `__name` would be sent to
+ * clients and `_name` taken from them.
+ *
+ * Private and protected attributes are in no schema. In a behavior only `__name` is reported: a client never
+ * writes the state of a behavior.
+ * @param declaration - the model or behavior class
+ * @param fileName - its file, for the message
+ * @param model - false for a behavior
+ * @returns one warning per attribute
+ */
+function visibilityWarnings(declaration: ClassDeclaration, fileName: string, model: boolean): string[] {
+  const warnings: string[] = [];
+  const className = declaration.name?.text ?? "class";
+  for (const member of declaration.members) {
+    const name: unknown = (member as any).name?.text;
+    if (!is.isPropertyDeclaration(member) || typeof name !== "string" || !name.startsWith("_")) continue;
+    const modifiers: Node[] = (member as any).modifiers ?? [];
+    const has = (kind: SyntaxKind) => modifiers.some(modifier => modifier.kind === kind);
+    if (has(SyntaxKind.StaticKeyword) || has(SyntaxKind.PrivateKeyword) || has(SyntaxKind.ProtectedKeyword)) {
+      continue;
+    }
+    if (findTag(member, "serverOnly") || findTag(member, "SchemaIgnore")) continue;
+    if (name.startsWith("__")) {
+      warnings.push(
+        `${fileName}: ${className}.${name} is sent to clients, the \`__\` prefix does not make it server-only. ` +
+          `Add @serverOnly to its JSDoc (\`webdac code\` does it)`
+      );
+    } else if (
+      model &&
+      !has(SyntaxKind.ReadonlyKeyword) &&
+      !findTag(member, "readOnly") &&
+      !findTag(member, "readonly")
+    ) {
+      warnings.push(
+        `${fileName}: ${className}.${name} is accepted from clients, the \`_\` prefix does not make it read-only. ` +
+          `Add @readOnly to its JSDoc or make it readonly (\`webdac code\` does it)`
+      );
+    }
+  }
+  return warnings;
 }
 
 /**
@@ -1956,6 +2001,7 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     if (object.section === "models") {
       const entry = module.models[object.name];
       if (!entry) continue;
+      warnings.push(...visibilityWarnings(declaration, object.fileName, true));
       try {
         entry.Schemas = generateModelSchemas(declaration, { project: ctx.project, checker: ctx.checker }) as any;
         // Specialize each property rather than mutating shared generic schema definitions.
@@ -2045,6 +2091,7 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
   for (const { sf, declaration } of behaviorClasses(ctx)) {
     const identifier = behaviorIdentifier(declaration, namespace)!;
     const exportName = exportedName(ctx, sf, declaration)!;
+    warnings.push(...visibilityWarnings(declaration, sf.fileName, false));
     try {
       module.behaviors[identifier] = {
         Identifier: identifier,

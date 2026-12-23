@@ -8,7 +8,6 @@ const { storage } = vi.hoisted(() => ({
 vi.mock("@webda/core", async importOriginal => ({
   ...(await importOriginal<any>()),
   useModelMetadata: (model: any) => model.__meta,
-  getClientWritableAttributes: () => undefined,
   useCore: () => ({ getServices: () => storage.services }),
   useInstanceStorage: () => storage
 }));
@@ -282,11 +281,16 @@ describe("GraphQL named types", () => {
     expect(svc.getGraphQLSchemaFromSchema({ type: "string", format: "date-time" }, "DT")?.type).toBe(DateScalar);
     expect(svc.getGraphQLSchemaFromSchema({ type: "object" }, "MapNoProps")?.type).toBe(AnyScalarType);
     expect(
-      svc.getGraphQLSchemaFromSchema(
-        { type: "object", properties: { __priv: { type: "string" }, nulled: { type: "null" } } },
-        "MapEmptyProps"
-      )?.type
+      svc.getGraphQLSchemaFromSchema({ type: "object", properties: { nulled: { type: "null" } } }, "MapEmptyProps")
+        ?.type
     ).toBe(AnyScalarType);
+    // A leading `__` is reserved by GraphQL introspection: the property is exposed with a single `_`
+    const reserved: any = svc.getGraphQLSchemaFromSchema(
+      { type: "object", properties: { __note: { type: "string" }, plain: { type: "string" } } },
+      "ReservedName"
+    )?.type;
+    expect(Object.keys(reserved.getFields())).toEqual(["_note", "plain"]);
+    expect(reserved.getFields()._note.resolve({ __note: "n" })).toBe("n");
     const fields = svc.getGraphQLFieldsFromSchema(
       { type: "object", properties: { ok: { type: "string" }, nulled: { type: "null" } } },
       "WithNullField"

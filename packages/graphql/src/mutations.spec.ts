@@ -12,12 +12,20 @@ import {
 } from "./mutations.js";
 
 /**
- * Minimal model double: a `password` behavior attribute, an in-memory store
+ * Minimal model double: a `password` behavior attribute, a `@serverOnly` and two `@readOnly` attributes, an
+ * in-memory store
  */
 class FakeModel {
   static Metadata = {
     PrimaryKey: ["uuid"],
-    Relations: { behaviors: [{ attribute: "password", behavior: "Webda/Password" }] }
+    Relations: { behaviors: [{ attribute: "password", behavior: "Webda/Password" }] },
+    Schemas: {
+      Stored: {
+        type: "object",
+        properties: { _roles: { type: "array", readOnly: true }, _groups: { type: "array", readOnly: true } }
+      },
+      ServerOnly: { properties: { __secret: { serverOnly: true } } }
+    }
   };
   static stored = new Map<string, FakeModel>();
   static allow = true;
@@ -75,7 +83,7 @@ class FakeModel {
 }
 
 describe("GraphQL mutations", () => {
-  it("create strips behavior and private fields", async () => {
+  it("create strips behavior and server-only attributes", async () => {
     FakeModel.allow = true;
     const created: any = await createFromInput(
       FakeModel as any,
@@ -85,7 +93,8 @@ describe("GraphQL mutations", () => {
     assert.strictEqual(created.name, "N");
     assert.strictEqual(created.password, undefined);
     assert.strictEqual(created.__secret, undefined);
-    assert.deepStrictEqual(created.nested, { ok: 1 });
+    // The name of a key means nothing: `nested.__hash` is not marked
+    assert.deepStrictEqual(created.nested, { __hash: "y", ok: 1 });
   });
 
   it("update keeps the stored behavior state", async () => {
@@ -95,12 +104,12 @@ describe("GraphQL mutations", () => {
     const updated: any = await updateFromInput(
       FakeModel as any,
       "u1",
-      { name: "New", password: { __hash: "evil", changedAt: 2 }, __foo: "x" },
+      { name: "New", password: { __hash: "evil", changedAt: 2 }, __secret: 2 },
       {} as any
     );
     assert.strictEqual(updated.name, "New");
     assert.deepStrictEqual(updated.password, { __hash: "orig", changedAt: 1 });
-    assert.strictEqual(updated.__foo, undefined);
+    assert.strictEqual(updated.__secret, undefined);
   });
 
   it("refuses without permission", async () => {
@@ -112,11 +121,12 @@ describe("GraphQL mutations", () => {
     FakeModel.allow = true;
   });
 
-  it("input types omit behavior and private attributes", () => {
+  it("input types omit behavior attributes", () => {
     const graph: any = { behaviors: [{ attribute: "password", behavior: "Webda/Password" }] };
     assert.strictEqual(isInputAttribute("name", graph), true);
     assert.strictEqual(isInputAttribute("password", graph), false);
-    assert.strictEqual(isInputAttribute("__hash", graph), false);
+    // `@readOnly` and `@serverOnly` attributes are not in the input schema; a name alone means nothing
+    assert.strictEqual(isInputAttribute("__hash", graph), true);
     assert.strictEqual(isInputAttribute("name", undefined), true);
   });
 
@@ -149,7 +159,7 @@ describe("GraphQL mutations", () => {
     assert.strictEqual(ok.name, "M2");
   });
 
-  it("underscore attributes are never taken from the input", async () => {
+  it("read-only attributes are never taken from the input", async () => {
     FakeModel.allow = true;
     const created: any = await createFromInput(
       FakeModel as any,
@@ -158,11 +168,11 @@ describe("GraphQL mutations", () => {
     );
     assert.strictEqual(created._roles, undefined);
     assert.strictEqual(created._groups, undefined);
-    assert.strictEqual(created._user, undefined);
+    // Not marked by this model: its name alone does not protect it
+    assert.strictEqual(created._user, "other");
     const updated: any = await updateFromInput(FakeModel as any, "r1", { _roles: ["admin"] }, {} as any);
     assert.strictEqual(updated._roles, undefined);
-    assert.strictEqual(isInputAttribute("_roles", undefined), false);
-    assert.strictEqual(isInputAttribute("_color", undefined, ["_color"]), true);
+    assert.strictEqual(isInputAttribute("_roles", undefined), true);
   });
 
   it("the caller context reaches getProtectedAttributes; a missing input is an empty one", async () => {

@@ -3,6 +3,7 @@ import type { WebSocket } from "ws";
 import { JSONUtils } from "@webda/utils";
 import { HttpContext } from "./httpcontext.js";
 import { StreamingOperationContext } from "./streamingcontext.js";
+import { toOperationOutput } from "./output.js";
 import type { Session } from "../session/session.js";
 import * as WebdaError from "../errors/errors.js";
 
@@ -54,11 +55,11 @@ export class WebSocketOperationContext extends StreamingOperationContext {
   }
 
   /**
-   * One JSON text message per chunk
+   * One JSON text message per chunk, the models in it as their DTO
    * @override
    */
   protected sendChunk(chunk: any): boolean {
-    const text = JSONUtils.stringify(chunk, undefined, 0, true);
+    const text = JSONUtils.stringify(toOperationOutput(chunk), undefined, 0);
     const sent = new Promise<void>((resolve, reject) => this.socket.send(text, err => (err ? reject(err) : resolve())));
     sent.catch(() => {
       // reported through drained()

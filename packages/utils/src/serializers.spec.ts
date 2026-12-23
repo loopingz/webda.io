@@ -113,10 +113,9 @@ class UtilsTest {
           if (key !== "b" && key !== "n") return value;
           return undefined;
         },
-        3,
-        true
+        3
       ),
-      JSON.stringify({ c: {} }, undefined, 3)
+      JSON.stringify({ c: {}, __test: true }, undefined, 3)
     );
   }
 
@@ -210,10 +209,11 @@ class UtilsTest {
   }
 
   @test
-  audience() {
+  everyKeyIsSerialized() {
+    // The name of a key means nothing: `__` keys are serialized like the others
     assert.strictEqual(
-      JSONUtils.stringify({ __dirname: "plop", me: null, test: "plop" }, undefined, 2, true),
-      '{\n  "me": null,\n  "test": "plop"\n}'
+      JSONUtils.stringify({ __dirname: "plop", me: null, test: "plop" }, undefined, 2),
+      '{\n  "__dirname": "plop",\n  "me": null,\n  "test": "plop"\n}'
     );
     assert.throws(
       () =>

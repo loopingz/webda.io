@@ -8,6 +8,17 @@ import { GraphQLService } from "./graphql.service.js";
  * Child readable only by its owner (OwnerModel), linked to a parent
  */
 class Child extends OwnerModel {
+  // What the compiler generates for `@serverOnly`, in the model and in an object it holds
+  static Metadata: any = {
+    Identifier: "Test/Child",
+    PrimaryKey: ["uuid"],
+    Relations: {},
+    Schemas: {
+      ServerOnly: {
+        properties: { __secret: { serverOnly: true }, inner: { properties: { __h: { serverOnly: true } } } }
+      }
+    }
+  };
   parent: string;
 }
 Child.registerSerializer();
@@ -85,7 +96,7 @@ describe("GraphQL relation sub-queries", () => {
     assert.strictEqual(target.uuid, "c-public");
   });
 
-  it("private fields cannot be queried, at any depth", async () => {
+  it("server-only attributes cannot be queried, at any depth", async () => {
     registerRepository(User as any, new MemoryRepository(User as any, ["uuid"]) as any);
     registerRepository(Child, new MemoryRepository(Child, ["uuid"]) as any);
     await Child.create({

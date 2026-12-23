@@ -1,7 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { useWorkerOutput } from "@webda/workout";
-import { JSONUtils } from "@webda/utils";
+import { toPublicChunk } from "../contexts/streamingcontext.js";
 import { WebdaApplicationTest } from "../test/application.js";
 import { callOperation } from "../core/operations.js";
 import { runWithContext } from "../contexts/execution.js";
@@ -83,7 +83,7 @@ class SealedEndToEndTest extends WebdaApplicationTest {
     };
     return {
       getKeys: async () => {
-        const user = JSON.parse(JSONUtils.stringify(await User.ref(userId).get(), undefined, 0, true));
+        const user = toPublicChunk(await User.ref(userId).get()) as any;
         return { publicKeys: user.keys.publicKeys as ServedPublicKey[], devices: user.keys.devices };
       },
       setup: (publicKey, keyring, escrows) => call("Setup", { publicKey, keyring, escrows }),

@@ -127,21 +127,8 @@ class InvitationTest extends WebdaInternalTest {
     assert.strictEqual(p.pendingAttribute, "_attrPending");
     assert.strictEqual(p.multiple, true);
     assert.strictEqual(p.authenticationService, "Authentication");
-    assert.throws(
-      () =>
-        new InvitationParameters({
-          attribute: "plop"
-        }),
-      /needs to start with a _/
-    );
-    assert.throws(
-      () =>
-        new InvitationParameters({
-          attribute: "_plop",
-          pendingAttribute: "bouzouf"
-        }),
-      /needs to start with a _/
-    );
+    // The name of the attributes means nothing: the service checks at resolve() that a client cannot set them
+    assert.strictEqual(new InvitationParameters({ attribute: "plop" }).pendingAttribute, "plopPending");
     assert.throws(
       () =>
         new InvitationParameters({

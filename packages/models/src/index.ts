@@ -10,6 +10,7 @@ export * from "./repositories/abstract.js";
 export * from "./repositories/memory.js";
 export * from "./repositories/event.js";
 export * from "./storable.js";
+export * from "./visibility.js";
 export * from "./mock.js";
 export * from "./aggregation.js";
 export * from "./types-resolver.js";

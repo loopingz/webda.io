@@ -451,13 +451,16 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
 
   /**
    * Proto3 `optional` fields deserialize with an extra `_field: "field"` marker (synthetic oneof tracking): drop
-   * those so the payload matches the backing JSON schema
+   * those so the payload matches the backing JSON schema. Only the markers: an attribute whose name starts with `_`
+   * is kept
    * @param message - decoded message
    * @returns the message without markers
    */
   private cleanMessage(message: unknown): unknown {
     return typeof message === "object" && message !== null && !Array.isArray(message)
-      ? Object.fromEntries(Object.entries(message).filter(([key]) => !key.startsWith("_")))
+      ? Object.fromEntries(
+          Object.entries(message).filter(([key, value]) => !(key.startsWith("_") && value === key.substring(1)))
+        )
       : message;
   }
 

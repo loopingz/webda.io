@@ -5,6 +5,7 @@ import { useContext } from "../contexts/execution.js";
 import type { IOperationContext } from "../contexts/icontext.js";
 import { BadRequest, NotFound } from "../errors/errors.js";
 import { isModelActionAllowed, loadModelForAction } from "./permissions.js";
+import { getServerOnlyAttributes } from "./visibility.js";
 
 /**
  * Resolve an opaque reference against the active application, checking the caller's read permission.
@@ -87,6 +88,7 @@ export async function* findModelBacklinks(
     const relations = (model as any).Metadata?.Relations?.polymorphicLinks ?? [];
     const attributes = relations.filter(link => !link.models || link.models.includes(identity.model));
     if (!attributes.length) continue;
+    const serverOnly = new Set(getServerOnlyAttributes(model));
     let token: string | undefined;
     const tokens = new Set<string>();
     do {
@@ -103,8 +105,8 @@ export async function* findModelBacklinks(
           throw new BadRequest("Backlink scan limit exceeded; narrow the source models or raise scanLimit");
         if (source.isDeleted?.() || !(await isModelActionAllowed(source, context, "get", model))) continue;
         for (const { attribute } of attributes) {
-          // Private attributes are never discoverable through this public read helper.
-          if (attribute.startsWith("__")) continue;
+          // Server-only attributes are never discoverable through this public read helper.
+          if (serverOnly.has(attribute)) continue;
           const values = source[attribute];
           const stored = typeof values?.toJSON === "function" ? values.toJSON() : values;
           if (!Array.isArray(stored)) continue;

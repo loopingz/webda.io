@@ -18,6 +18,27 @@ The v3 to v4 guides cover the changes `webdac code` does not rewrite:
 - [Authentication](./Authentication-v3-to-v4.md)
 - [Cron](./Cron-v3-to-v4.md)
 
+## `_` and `__` attributes
+
+Webda 3 treated `_name` as read-only and `__name` as server-only. Webda 4 does not read the name of an attribute:
+only `@readOnly` (or the `readonly` modifier) and `@serverOnly` protect it, see
+[Attributes](../Concepts/Models/Models.md#attributes). `webdac code --module visibility` adds the annotations, and
+`webdac build` and the `webda/model-attribute-visibility` ESLint rule report the attributes left without one.
+
+What changes with it:
+
+- a `__name` attribute without `@serverOnly` is sent to clients, and a `_name` one without `@readOnly` is accepted
+  from them;
+- a client sending a `@readOnly` or `@serverOnly` attribute is answered `400` (Webda 3 ignored it);
+- `ctx.write(model)` and the chunks of a streamed operation send the `toDTO()` of the model: a model overriding
+  `toDTO()` starts from `super.toDTO()` to leave its `@serverOnly` attributes out;
+- `getClientWritableAttributes()` is no longer read: an attribute is writable unless annotated;
+- `stripPrivateFields()` and the fourth argument of `JSONUtils.stringify()` are removed;
+- gRPC messages keep their `_name` attributes;
+- an attribute named `__name` is exposed as `_name` in GraphQL, where `__` names are reserved;
+- `InvitationService` refuses to start when its `attribute` or `pendingAttribute` can be set by a client: annotate
+  them on the model.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

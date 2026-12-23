@@ -868,6 +868,13 @@
           ],
           "type": "object",
           "$webda": "toJSON$return"
+        },
+        "ServerOnly": {
+          "properties": {
+            "__secretKey": {
+              "serverOnly": true
+            }
+          }
         }
       },
       "Actions": {
@@ -1299,6 +1306,13 @@
           ],
           "type": "object",
           "$webda": "toJSON$return"
+        },
+        "ServerOnly": {
+          "properties": {
+            "__secretKey": {
+              "serverOnly": true
+            }
+          }
         }
       },
       "Actions": {
@@ -1712,6 +1726,13 @@
           ],
           "type": "object",
           "$webda": "toJSON$return"
+        },
+        "ServerOnly": {
+          "properties": {
+            "__secretKey": {
+              "serverOnly": true
+            }
+          }
         }
       },
       "Actions": {

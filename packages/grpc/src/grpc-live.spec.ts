@@ -295,7 +295,8 @@ class GrpcLiveTest extends WebdaApplicationTest {
     const stream = { send: (m: unknown) => (sent.push(m), false) } as any;
     const ctx = new GrpcOperationContext(new HttpContext("localhost", "POST", "/x"), stream, response);
     ctx.setExtension("operationStreaming", true);
-    assert.strictEqual(ctx.write({ a: 1, __hidden: 2 }), false);
+    // Like a model: sent as its public form
+    assert.strictEqual(ctx.write({ hidden: 2, toDTO: () => ({ a: 1 }) }), false);
     assert.deepStrictEqual(sent, [{ a: 1 }]);
     const drained = ctx.drained();
     response.emit("drain");
@@ -378,11 +379,11 @@ class GrpcLiveTest extends WebdaApplicationTest {
   }
 
   @test
-  messagesAreObjectsWithoutHiddenKeys() {
+  messagesAreObjectsInTheirPublicForm() {
     assert.deepStrictEqual(toGrpcMessage(3), { value: 3 });
     assert.deepStrictEqual(toGrpcMessage("a"), { value: "a" });
     assert.deepStrictEqual(toGrpcMessage([1]), { value: [1] });
-    assert.deepStrictEqual(toGrpcMessage({ a: 1, __b: 2, c: { __d: 1, e: 2 } }), { a: 1, c: { e: 2 } });
+    assert.deepStrictEqual(toGrpcMessage({ a: 1, c: { d: 1, toDTO: () => ({ e: 2 }) } }), { a: 1, c: { e: 2 } });
     const sent: unknown[] = [];
     const ctx = new GrpcOperationContext(
       new HttpContext("localhost", "POST", "/x"),
@@ -399,7 +400,7 @@ class GrpcLiveTest extends WebdaApplicationTest {
     const service: any = Object.create(GrpcService.prototype);
     assert.deepStrictEqual(service.unaryResponse(undefined), {});
     assert.deepStrictEqual(service.unaryResponse(""), {});
-    assert.deepStrictEqual(service.unaryResponse('{"a":1,"__h":2}'), { a: 1 });
+    assert.deepStrictEqual(service.unaryResponse('{"a":1,"__h":2}'), { a: 1, __h: 2 });
     assert.deepStrictEqual(service.unaryResponse("12"), { value: 12 });
     assert.deepStrictEqual(service.unaryResponse("not json"), { value: "not json" });
   }
@@ -441,7 +442,8 @@ class GrpcLiveTest extends WebdaApplicationTest {
     assert.strictEqual(fromAuthority.getHeaders()[":path"], undefined);
 
     // Only plain objects carry field markers to remove
-    assert.deepStrictEqual(service.cleanMessage({ a: 1, _b: 2 }), { a: 1 });
+    // The marker of a proto3 optional field is dropped, an attribute named with a `_` is not
+    assert.deepStrictEqual(service.cleanMessage({ a: 1, _a: "a", _b: 2, _c: "other" }), { a: 1, _b: 2, _c: "other" });
     assert.deepStrictEqual(service.cleanMessage([{ _a: 1 }]), [{ _a: 1 }]);
     assert.strictEqual(service.cleanMessage(null), null);
     assert.strictEqual(service.cleanMessage("text"), "text");

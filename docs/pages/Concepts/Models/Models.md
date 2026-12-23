@@ -78,9 +78,14 @@ export class User extends CoreModel {
 }
 ```
 
-The transports build their contract from these schemas (the OpenAPI definition, the gRPC messages...). A
-`@serverOnly` attribute is left out of the default `toDTO()`; a model overriding `toDTO()` or `toJSON()`
-decides what it returns.
+The transports build their contract from these schemas (the OpenAPI definition, the gRPC messages...). Every
+transport sends a model as its `toDTO()`: the default one leaves out the `@serverOnly` attributes, at any depth
+(the hash of a `Password` behavior held by the model, the items of an array...). A model overriding `toDTO()`
+decides what it returns: start from `super.toDTO()` to keep them out. A client query cannot filter or sort on a
+`@serverOnly` attribute, and an `UPDATE` statement cannot set one.
+
+The compiler records the `@serverOnly` attributes of a model in its metadata (`Schemas.ServerOnly` in
+`webda.module.json`), read from the declaration of the class: a model overriding `toJSON()` keeps them.
 
 A client sending a `@readOnly` or `@serverOnly` attribute is answered `400`: the attribute is not part of the
 input schema, which refuses unknown properties. A client that sends back an object it read must leave these
@@ -89,15 +94,15 @@ attributes out.
 ### The `_` and `__` prefixes of Webda 3
 
 Webda 3 read this from the name: `_name` was read-only and `__name` server-only. The name of an attribute means
-nothing to the schemas: a `__password` without annotation is part of the output schema, so it appears in the
-OpenAPI definition and in the generated gRPC messages. Keep the names if you wish, and state the intent:
+nothing in Webda 4, to the schemas and at runtime: a `__password` without annotation is sent to clients, and a
+`_roles` without annotation is accepted from them. Keep the names if you wish, and state the intent:
 
 - `webdac code --module visibility` adds `@readOnly` to the `_` attributes of your models and `@serverOnly` to
   the `__` ones (see [Migration](../../Migration/Migration.md));
-- the `webda/model-attribute-visibility` ESLint rule reports a prefixed attribute without its annotation.
+- the `webda/model-attribute-visibility` ESLint rule reports a prefixed attribute without its annotation;
+- `webdac build` warns about each of them.
 
-At runtime the prefixes are still honored (a `_` attribute is ignored in client input, a `__` key is removed
-from input and from the default output), so an application that has not migrated yet does not leak.
+Migrate before deploying on Webda 4: nothing protects an attribute that is not annotated.
 
 ## Actions
 

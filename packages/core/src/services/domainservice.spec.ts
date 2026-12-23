@@ -9,6 +9,7 @@ import {
   sanitizeModelInput,
   prepareCreateInput,
   getReadOnlyAttributes,
+  getServerOnlyAttributes,
   getClientWritableAttributes
 } from "./domainservice.service.js";
 import { registerLoginMfa } from "../models/mfa.model.js";
@@ -1212,6 +1213,20 @@ class DomainServiceTest extends WebdaApplicationTest {
       }),
       ["createdAt"]
     );
+
+    // `@serverOnly` attributes are marked in the stored schema, and are never taken from client input
+    const account = {
+      Metadata: {
+        Schemas: {
+          Input: { type: "object" },
+          Stored: { type: "object", properties: { passwordHash: { serverOnly: true }, name: { type: "string" } } }
+        }
+      }
+    };
+    assert.deepStrictEqual(getServerOnlyAttributes(account), ["passwordHash"]);
+    assert.deepStrictEqual(getServerOnlyAttributes(null), []);
+    assert.deepStrictEqual(getServerOnlyAttributes({ Metadata: { Schemas: {} } }), []);
+    assert.deepStrictEqual(sanitizeModelInput(account as any, { passwordHash: "h", name: "n" }), { name: "n" });
 
     const service: any = new DomainService("DomainService", new DomainServiceParameters().load({}));
     // Without URL parameter the key comes from the body, and is removed from it

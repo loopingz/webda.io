@@ -102,6 +102,7 @@ export default class AsyncAction extends CoreModel {
 
   /**
    * Last time the job was updated
+   * @readOnly
    */
   public _lastJobUpdate!: number;
   /**
@@ -131,6 +132,7 @@ export default class AsyncAction extends CoreModel {
 
   /**
    * Secret key to post feedback
+   * @serverOnly
    */
   public __secretKey!: string;
 

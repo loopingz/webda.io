@@ -309,6 +309,28 @@ describe("model schemas", () => {
     expect(invoice.Stored.properties!.audit).toBeDefined();
   });
 
+  it("keeps a @serverOnly property in Stored only", () => {
+    const account = generateModelSchemas(classOf("dto.model.ts", "Account"), {
+      project: session.ctx.project,
+      checker: session.ctx.checker
+    });
+    expect(Object.keys(account.Stored.properties!).sort()).toEqual([
+      "__legacy",
+      "_legacy",
+      "lastLogin",
+      "login",
+      "passwordHash"
+    ]);
+    // Marked in the stored schema, for the tools reading it
+    expect(account.Stored.properties!.passwordHash).toMatchObject({ type: "string", serverOnly: true });
+    expect(Object.keys(account.Output.properties!).sort()).toEqual(["__legacy", "_legacy", "lastLogin", "login"]);
+    expect(Object.keys(account.Input.properties!).sort()).toEqual(["__legacy", "_legacy", "login"]);
+    // A field that is not in a schema is not required by it
+    expect(account.Output.required).not.toContain("passwordHash");
+    expect(account.Input.required).not.toContain("passwordHash");
+    expect(account.Stored.required).toContain("passwordHash");
+  });
+
   it("uses toDto for Output and the class shape for Stored", () => {
     expect(invoice.Output.properties!.total.type).toBe("string");
     expect(invoice.Stored.properties!.total.$ref).toBe("#/definitions/Money");

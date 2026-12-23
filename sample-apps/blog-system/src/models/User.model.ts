@@ -78,12 +78,14 @@ export class User extends UuidModel {
 
   /**
    * Password hash (scrypt, or legacy bcrypt): private, see `register` and `changePassword`
+   * @serverOnly
    */
   __password?: string;
 
   /**
    * Email address: private, used to log in; shown to the owner only (see `toJSON`)
    * @format email
+   * @serverOnly
    */
   __email?: string;
 

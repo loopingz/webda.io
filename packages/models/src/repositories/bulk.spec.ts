@@ -11,6 +11,7 @@ class Task extends UuidModel {
   status: string = "open";
   priority: number = 0;
   profile?: { verified?: boolean; level?: number; name?: string };
+  /** @serverOnly */
   __secret?: string;
 
   constructor(data?: Partial<Task>) {

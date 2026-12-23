@@ -53,11 +53,47 @@ The UUID is a application unique identifier, it contains the model name plus the
 
 ## Attributes
 
-Every attribute starting with a `_` is not modifiable by the HTTP APIs.
-If an attribte starts with a double underscore `__`, the attribute will be strip from any HTTP output, this is useful to store
-passwords or others server-only attributes.
+The schemas of a model (what the APIs accept, what they return and what is stored) are generated from its
+declaration. Two annotations say who can read and write an attribute:
 
-Another type of readonly attributes is the defined maps.
+| Annotation | Accepted from clients | Sent to clients | Stored |
+| --- | --- | --- | --- |
+| none | yes | yes | yes |
+| `@readOnly`, or the `readonly` modifier | no | yes | yes |
+| `@serverOnly` | no | no | yes |
+
+```typescript
+export class User extends CoreModel {
+  name: string;
+  /**
+   * Set by the server at each login
+   * @readOnly
+   */
+  lastLogin: Date;
+  /**
+   * Never leaves the server
+   * @serverOnly
+   */
+  passwordHash: string;
+}
+```
+
+The transports build their contract from these schemas (the OpenAPI definition, the gRPC messages...). A
+`@serverOnly` attribute is removed from client input and from the default `toDTO()`; a model overriding
+`toDTO()` or `toJSON()` decides what it returns.
+
+### The `_` and `__` prefixes of Webda 3
+
+Webda 3 read this from the name: `_name` was read-only and `__name` server-only. The name of an attribute means
+nothing to the schemas: a `__password` without annotation is part of the output schema, so it appears in the
+OpenAPI definition and in the generated gRPC messages. Keep the names if you wish, and state the intent:
+
+- `webdac code --module visibility` adds `@readOnly` to the `_` attributes of your models and `@serverOnly` to
+  the `__` ones (see [Migration](../../Migration/Migration.md));
+- the `webda/model-attribute-visibility` ESLint rule reports a prefixed attribute without its annotation.
+
+At runtime the prefixes are still honored (a `_` attribute is ignored in client input, a `__` key is removed
+from input and from the default output), so an application that has not migrated yet does not leak.
 
 ## Actions
 
@@ -151,6 +187,7 @@ All servers properties: starting with a `_` will be ignored in the schema genera
 @then:
 @else:
 @readOnly:
+@serverOnly:
 @writeOnly:
 @deprecated:
 @title:

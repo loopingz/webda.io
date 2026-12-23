@@ -71,6 +71,11 @@ export interface ConverterOptions {
   mode?: SchemaMode;
   /** Suppress the automatic `default: false` on booleans. */
   disableBooleanDefaultToFalse?: boolean;
+  /**
+   * Keep the properties tagged `@serverOnly`: the stored form of a model.
+   * They are left out of every other schema, whatever the mode.
+   */
+  keepServerOnly?: boolean;
   /** Representation for `Buffer` / `ArrayBuffer`. */
   bufferStrategy?: BufferStrategy;
 }
@@ -113,6 +118,8 @@ export class SchemaConverter {
    * Whether boolean default false is enabled
    */
   private readonly booleanDefaultFalse: boolean;
+  /** Whether the `@serverOnly` properties are kept: the stored form of a model. */
+  private readonly keepServerOnly: boolean;
   /**
    * Buffer strategy
    */
@@ -133,6 +140,7 @@ export class SchemaConverter {
     this.maxDepth = options.maxDepth ?? 10;
     this.mode = options.mode ?? "input";
     this.booleanDefaultFalse = !options.disableBooleanDefaultToFalse;
+    this.keepServerOnly = options.keepServerOnly === true;
     this.bufferStrategy = options.bufferStrategy ?? "base64";
   }
 
@@ -592,6 +600,8 @@ export class SchemaConverter {
       const outcome = this.property(propertyType, propSchema, propPath, location, depth + 1);
       applyDocs(propSchema, prop, this.checker, this.project);
       if (outcome.decision === "skip" || propSchema.SchemaIgnore === true) continue;
+      // `@serverOnly`: the property is stored, and is neither sent nor accepted
+      if (propSchema.serverOnly === true && !this.keepServerOnly) continue;
 
       // `@readOnly` on the property is equivalent to the modifier — and so is
       // `@readonly`, which is the spelling most of the corpus actually uses.

@@ -68,6 +68,7 @@ Migration modules available:
 |--------|-------------|
 | `updateImports` | Moves imports to the packages that now own them |
 | `capabilities` | Removes filter registrations the framework now does automatically |
+| `visibility` | Adds `@readOnly` to the `_` attributes of models and `@serverOnly` to the `__` ones |
 
 It no longer generates code: `webdac build` does, without touching your sources.
 

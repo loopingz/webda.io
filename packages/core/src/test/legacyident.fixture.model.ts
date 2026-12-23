@@ -31,6 +31,7 @@ export class LegacyIdentFixture extends OwnerModel {
   }
   /**
    * Type of the ident
+   * @readOnly
    */
   _type: string;
   /**
@@ -39,26 +40,32 @@ export class LegacyIdentFixture extends OwnerModel {
   uid: string;
   /**
    * Provider profile
+   * @serverOnly
    */
   __profile: any;
   /**
    * Tokens for this ident
+   * @serverOnly
    */
   __tokens: LegacyIdentTokens;
   /**
    * Last time the ident was used
+   * @readOnly
    */
   _lastUsed?: Date = undefined;
   /**
    * If the ident is validated
+   * @readOnly
    */
   _failedLogin: number = 0;
   /**
    * If EmailIdent
+   * @readOnly
    */
   _lastValidationEmail?: number = 0;
   /**
    * When the ident was validated
+   * @readOnly
    */
   _validation?: Date;
   /**

@@ -31,7 +31,9 @@ export class RelPost extends UuidModel {
   status?: string;
   meta?: any;
   files?: any[];
+  /** @readOnly */
   _creationDate?: string;
+  /** @readOnly */
   _lastUpdate?: string;
   day?: string;
   author?: string;

@@ -45,10 +45,12 @@ type GraphQLConfiguration<Name extends string = any> = {
 export class Task extends OwnerModel {
   declare Events: TaskEvents<this>;
 
+  /** @readOnly */
   _autoListener: number;
 
   side: string;
 
+  /** @readOnly */
   _gotContext: boolean;
 
   /** Test action that is always allowed */

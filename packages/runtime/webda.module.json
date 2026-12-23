@@ -355,18 +355,6 @@
           },
           "description": "Binary Model is a model that store its data in a binary file",
           "properties": {
-            "__binary": {
-              "$ref": "#/definitions/StoredBinaryInfo%3C%7B%7D%3E",
-              "description": "Binary"
-            },
-            "__data": {
-              "description": "Data"
-            },
-            "__dataUpdated": {
-              "default": false,
-              "description": "Whether data updated is enabled",
-              "type": "boolean"
-            },
             "data": {
               "description": "Proxied accessor that marks the model as dirty on any mutation\nReplace the underlying data and mark it for upload",
               "returns": "a Proxy wrapping the underlying data that tracks writes"
@@ -378,8 +366,6 @@
             }
           },
           "required": [
-            "__binary",
-            "__data",
             "data",
             "uuid"
           ],
@@ -391,14 +377,6 @@
           "additionalProperties": false,
           "description": "Binary Model is a model that store its data in a binary file",
           "properties": {
-            "__data": {
-              "description": "Data"
-            },
-            "__dataUpdated": {
-              "default": false,
-              "description": "Whether data updated is enabled",
-              "type": "boolean"
-            },
             "data": {
               "description": "Proxied accessor that marks the model as dirty on any mutation\nReplace the underlying data and mark it for upload",
               "returns": "a Proxy wrapping the underlying data that tracks writes"
@@ -410,7 +388,6 @@
             }
           },
           "required": [
-            "__data",
             "data",
             "uuid"
           ],
@@ -464,14 +441,17 @@
           "properties": {
             "__binary": {
               "$ref": "#/definitions/StoredBinaryInfo%3C%7B%7D%3E",
-              "description": "Binary"
+              "description": "Binary",
+              "serverOnly": true
             },
             "__data": {
-              "description": "Data"
+              "description": "Data",
+              "serverOnly": true
             },
             "__dataUpdated": {
               "default": false,
               "description": "Whether data updated is enabled",
+              "serverOnly": true,
               "type": "boolean"
             },
             "data": {

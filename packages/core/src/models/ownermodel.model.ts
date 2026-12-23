@@ -13,6 +13,7 @@ import { bind } from "@webda/ql";
 export abstract class AbstractOwnerModel<T extends User> extends UuidModel {
   /**
    * Default owner of the object
+   * @readOnly
    */
   _user: ModelLink<T>;
   /**

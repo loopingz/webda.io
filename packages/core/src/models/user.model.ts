@@ -56,11 +56,13 @@ export class User extends UuidModel {
 
   /**
    * MFA attempts counted since last success
+   * @readOnly
    */
   _mfaAttempts: number = 0;
 
   /**
    * Timestamp (ms) of the last counted MFA attempt
+   * @readOnly
    */
   _lastMfaAttemptAt?: number;
 
@@ -71,11 +73,13 @@ export class User extends UuidModel {
 
   /**
    * Escrow fetches counted since the last device registration (see {@link UserKeys.getEscrow})
+   * @readOnly
    */
   _escrowAttempts: number = 0;
 
   /**
    * Timestamp (ms) of the last counted escrow fetch
+   * @readOnly
    */
   _lastEscrowAttemptAt?: number;
 
@@ -126,6 +130,7 @@ export class User extends UuidModel {
   displayName: string;
   /**
    * Define the user avatar if exists
+   * @readOnly
    */
   _avatar?: string;
   /**

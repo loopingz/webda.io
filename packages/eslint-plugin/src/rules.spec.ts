@@ -208,6 +208,57 @@ describe("@webda/eslint-plugin rules", () => {
     ]
   });
 
+  tester.run("model-attribute-visibility", plugin.rules["model-attribute-visibility"], {
+    valid: [
+      `class User extends CoreModel {
+        login: string;
+        /** @readOnly */
+        _lastLogin: Date;
+        /** @readonly */
+        _lowercase: Date;
+        readonly _modifier: string;
+        /**
+         * Password hash
+         * @serverOnly
+         */
+        __password: string;
+        /** @SchemaIgnore */
+        __ignored: string;
+        /** @serverOnly */
+        @Encrypted
+        __decorated: string;
+        protected _protected: string;
+        private __private: string;
+        static __static: string;
+        ["__computed"]: string;
+        _method() {}
+      }`,
+      `class Plain { _field: string; __field: string; }`,
+      `class MyService extends Service { __field: string; }`
+    ],
+    invalid: [
+      {
+        code: `class User extends CoreModel { __password: string; }`,
+        errors: [{ messageId: "missingServerOnly" }]
+      },
+      {
+        code: `class Task extends OwnerModel {
+          /** Last update */
+          _lastUpdate: Date;
+          // @serverOnly in a line comment is not JSDoc
+          __secret: string;
+          /** @readOnly is not enough for a server-only attribute */
+          __other: string;
+        }`,
+        errors: [
+          { messageId: "missingReadOnly" },
+          { messageId: "missingServerOnly" },
+          { messageId: "missingServerOnly" }
+        ]
+      }
+    ]
+  });
+
   tester.run("no-load-parameters", plugin.rules["no-load-parameters"], {
     valid: [
       `class MyParameters extends ServiceParameters {

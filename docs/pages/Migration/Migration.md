@@ -1,7 +1,8 @@
 # Migration
 
 `webdac code` (from `@webda/compiler`) migrates the application sources to the current Webda version: it moves
-imports to the packages that now own them and drops registrations the framework now does for you. It edits the files
+imports to the packages that now own them, drops registrations the framework now does for you, and annotates the
+`_` and `__` attributes of your models (`@readOnly`, `@serverOnly`). It edits the files
 listed by your `tsconfig.json` in place, so commit first.
 
 ```bash

@@ -730,10 +730,12 @@
             "type": "string"
           },
           "autoCreate": {
+            "default": true,
             "description": "Create first set of key if does not exist",
             "type": "boolean"
           },
           "autoRotate": {
+            "default": 30,
             "description": "Try to rotate keys when they expire in days",
             "type": "number"
           },

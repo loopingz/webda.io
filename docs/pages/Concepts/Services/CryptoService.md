@@ -10,6 +10,10 @@ verify the data and tokens they produced.
 
 By default the keys are stored in the Registry: `autoCreate` creates the first set and `rotate()` adds a new one.
 
+`autoCreate` defaults to `true`, also when you declare the `CryptoService` yourself (for its JWKS `url` or its
+`jwt.algorithm` for example): a first deployment on an empty Registry creates its keys. Set `"autoCreate": false` to
+manage the keys yourself; signing and encrypting then fail with `No keys` until the Registry holds a set.
+
 ### Keys file
 
 When the Registry lives in the same database as the data the keys protect, a database dump contains both the

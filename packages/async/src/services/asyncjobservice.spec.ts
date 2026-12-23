@@ -3,6 +3,7 @@ import {
   CronDefinition,
   CronService,
   HttpContext,
+  listFullOperations,
   Operation,
   OperationContext,
   Queue,
@@ -20,6 +21,7 @@ import {
   useContext,
   useCore,
   useDynamicService,
+  useInstanceStorage,
   useParameters,
   useSystem,
   useRouter,
@@ -839,6 +841,77 @@ class AsyncJobServiceTest extends AsyncTest {
       stubLaunch.restore();
       delete useCore().getServices()["fake"];
     }
+  }
+
+  @test
+  async ownOperationsKeepTheirImplementation() {
+    // The application's own operations file: User.Revoke is an operation the application implements
+    const fakeService = new FakeService("fake", new ServiceParameters());
+    this.registerService(fakeService).resolve();
+    registerOperation("User.Revoke", { service: "fake", method: "cron2" });
+    const service = await this.addService(
+      AsyncJobService,
+      {
+        type: "Webda/AsyncJobService",
+        queue: "AsyncQueue",
+        runners: ["LocalRunner"],
+        asyncOperationDefinition: "./test/asyncOperations.json"
+      },
+      "async"
+    );
+    try {
+      // The operation still runs the application code: this is what a runner calls
+      assert.strictEqual(listFullOperations()["User.Revoke"].service, "fake");
+      assert.strictEqual(listFullOperations()["User.Revoke"].method, "cron2");
+      // An operation the application does not implement is launched through the service
+      assert.strictEqual(listFullOperations()["User.Onboard"].service, "async");
+      // It is listed and can still be launched asynchronously
+      const context = await this.newContext({ id: "my-id" });
+      await service.listOperations(context);
+      assert.deepStrictEqual(JSON.parse(context.getOutput()), ["User.Revoke"]);
+      const launch = await this.newContext({ id: "my-id" });
+      launch.getParameters().operationId = "User.Revoke";
+      await service.launchOperation(launch);
+      const res = JSON.parse(launch.getOutput());
+      assert.strictEqual(res.status, "QUEUED");
+      assert.strictEqual((await AsyncOperationAction.ref(res.uuid).get()).operationId, "User.Revoke");
+      // An operation of the application that is not in the file cannot be launched as a job
+      registerOperation("Fake.NotListed", { service: "fake", method: "cron2" });
+      const notListed = await this.newContext();
+      notListed.getParameters().operationId = "Fake.NotListed";
+      await assert.rejects(() => service.launchOperation(notListed), WebdaError.NotFound);
+      // The schemas the application already has are listed too
+      const full = await this.newContext();
+      full.getParameters().full = true;
+      await service.listOperations(full);
+      assert.ok(JSON.parse(full.getOutput()).schemas["userservice.revoke.input"]);
+    } finally {
+      // The operations are shared by the tests of the suite
+      delete useInstanceStorage().operations["User.Revoke"];
+      delete useInstanceStorage().operations["Fake.NotListed"];
+      delete useCore().getServices()["async"];
+    }
+  }
+
+  @test
+  async operationsRoutesWithoutQuery() {
+    await this.addService(
+      AsyncJobService,
+      {
+        type: "Webda/AsyncJobService",
+        queue: "AsyncQueue",
+        runners: ["LocalRunner"],
+        asyncOperationDefinition: "./test/asyncOperations.json"
+      },
+      "async"
+    );
+    const router = useRouter();
+    const context = await this.newContext();
+    // The query parameters of both routes are optional
+    assert.ok(router.getRouteFromUrl(context, "GET", "/async"));
+    assert.ok(router.getRouteFromUrl(context, "GET", "/async?full=true"));
+    assert.ok(router.getRouteFromUrl(context, "PUT", "/async/User.Revoke"));
+    assert.ok(router.getRouteFromUrl(context, "PUT", "/async/User.Revoke?schedule=1234"));
   }
 
   @test

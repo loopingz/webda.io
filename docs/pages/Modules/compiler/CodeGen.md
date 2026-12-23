@@ -63,6 +63,24 @@ a `*Model` class or tagged `@WebdaModel`):
 The attributes keep their name. Private, protected and static attributes are left alone: they are in no schema.
 See [Models](../../Concepts/Models/Models.md#attributes).
 
+### `coreHooks`
+
+Replaces `Core.get()`, and the `getWebda()` of a context or a service, by the hooks of `@webda/core`. The imports are
+updated.
+
+| Before | After |
+| --- | --- |
+| `Core.get().log(...)`, `isDebug()`, `getServices()` | `useCore().log(...)`, ... |
+| `Core.get().getService<Queue>("MyQueue")` | `useDynamicService<Queue>("MyQueue")` |
+| `Core.get().getService("CryptoService")` | `useService("CryptoService")` |
+| `Core.get().getGlobalParams()` | `useCore().getParameters()` |
+| `Core.get().getLogger("MyClass")` | `useLogger("MyClass")` |
+| `Core.get().getApplication()` | `useApplication()` |
+
+Any other use is reported and left alone, because its behavior changes. For example, `getRegistry().get(key)` returned
+`undefined` for an unknown key, where `useRegistry().get(key)` throws; and `Core.get()` returned `undefined` when no
+application was running, where `useCore()` throws, so an optional chain is not replaced.
+
 ## How it works
 
 `WebdaMorpher` opens a ts-morph `Project` from `<appPath>/tsconfig.json`. Each module is a function

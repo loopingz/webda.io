@@ -259,15 +259,17 @@ class CryptoServiceTest extends WebdaApplicationTest {
 
   @test
   async declaredServiceCreatesItsKeys() {
-    // A service declared for its JWKS url or its algorithm keeps the key creation and rotation defaults
-    const parameters = new CryptoServiceParameters().load({
+    // A service declared for its JWKS url or its algorithm keeps the key creation and rotation defaults:
+    // they are the literal @default of the parameters class, applied by the configuration factory
+    const parameters = CryptoService.createConfiguration({
       type: "Webda/CryptoService",
       url: "/jwks",
       jwt: { algorithm: "RS256" }
     });
+    assert.ok(parameters instanceof CryptoServiceParameters);
     assert.strictEqual(parameters.autoCreate, true);
     assert.strictEqual(parameters.autoRotate, 30);
-    const explicit = new CryptoServiceParameters().load({
+    const explicit = CryptoService.createConfiguration({
       type: "Webda/CryptoService",
       autoCreate: false,
       autoRotate: 0

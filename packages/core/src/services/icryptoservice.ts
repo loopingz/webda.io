@@ -112,8 +112,6 @@ export class CryptoServiceParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.autoCreate ??= true;
-    this.autoRotate ??= 30;
     this.symetricKeyLength ??= 256;
     this.symetricCipher ??= "aes-256-ctr";
     this.asymetricType ??= "rsa";

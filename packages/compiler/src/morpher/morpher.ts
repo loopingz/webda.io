@@ -7,6 +7,7 @@ import { replaceGetUuid } from "./getUuid.js";
 import { useCoreHooks } from "./coreHooks.js";
 import { replaceModelStore } from "./modelStore.js";
 import { removeExpose } from "./expose.js";
+import { migrateServiceParameters } from "./serviceParameters.js";
 import { useLog, useWorkerOutput } from "@webda/workout";
 import { diffLines } from "diff";
 
@@ -68,7 +69,8 @@ export class WebdaMorpher {
     getUuid: replaceGetUuid,
     coreHooks: useCoreHooks,
     modelStore: replaceModelStore,
-    expose: removeExpose
+    expose: removeExpose,
+    serviceParameters: migrateServiceParameters
   };
 
   /** Create a new WebdaMorpher.

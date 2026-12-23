@@ -6,6 +6,7 @@ import { annotatePrefixedAttributes } from "./visibility.js";
 import { replaceGetUuid } from "./getUuid.js";
 import { useCoreHooks } from "./coreHooks.js";
 import { replaceModelStore } from "./modelStore.js";
+import { removeExpose } from "./expose.js";
 import { useLog, useWorkerOutput } from "@webda/workout";
 import { diffLines } from "diff";
 
@@ -66,7 +67,8 @@ export class WebdaMorpher {
     serviceFiles: renameServiceFiles,
     getUuid: replaceGetUuid,
     coreHooks: useCoreHooks,
-    modelStore: replaceModelStore
+    modelStore: replaceModelStore,
+    expose: removeExpose
   };
 
   /** Create a new WebdaMorpher.

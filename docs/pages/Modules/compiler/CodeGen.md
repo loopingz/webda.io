@@ -164,6 +164,21 @@ Any other use is reported and left alone, because its behavior changes:
 | `create(data)` | Overwrote an existing object, where `Task.create(data)` throws. |
 | `queryAll(q)` | Has no equivalent: collect the objects of `Task.iterate(q)`. |
 
+### `expose`
+
+Removes the `@Expose()` decorators without options. The decorator is gone: a `DomainService` exposes every model that its
+`models` parameter includes.
+
+:::warning
+Two things that `@Expose` controlled need a manual migration:
+
+- **Models without `@Expose`** were not in the API. They are now, since `models` includes all of them by default. List
+  the models to expose in `models`, or exclude the others with `!MyApp/MyModel`.
+- **`@Expose({ restrict: { ... } })`** kept operations out of the API. Nothing replaces it: refuse these actions in the
+  `canAct()` of the model. The module reports these decorators and leaves them in place, so the build fails until they
+  are migrated.
+:::
+
 ## How it works
 
 `WebdaMorpher` opens a ts-morph `Project` from `<appPath>/tsconfig.json`. Each module is a function

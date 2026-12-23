@@ -7,6 +7,8 @@ import { join, resolve } from "node:path";
 suite(import.meta.dirname, () => {
   const morpher = new WebdaMorpher();
   const dir = resolve(import.meta.dirname + "/../../test/4.0");
+  // Typings the getUuid fixture relies on
+  morpher.project.addSourceFileAtPath(join(dir, "../types/webda.d.ts"));
   readdirSync(dir)
     .filter(f => !f.includes(".output."))
     .forEach(file => {

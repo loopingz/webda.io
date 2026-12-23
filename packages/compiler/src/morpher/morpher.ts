@@ -2,6 +2,7 @@ import { Project, ProjectOptions, SourceFile } from "ts-morph";
 import { updateImports } from "./imports.js";
 import { removeFilterRegistrations } from "./capabilities.js";
 import { annotatePrefixedAttributes } from "./visibility.js";
+import { replaceGetUuid } from "./getUuid.js";
 import { useLog, useWorkerOutput } from "@webda/workout";
 import { diffLines } from "diff";
 
@@ -23,7 +24,6 @@ const replacePackages = {
   "@webda/core/lib/test:WebdaSimpleTest": "@webda/core/lib/test/test:WebdaSimpleTest"
 };
 
-// TODO Replace getUuid() by getUUID() for Model
 // TODO Replace this.metrics to this[WEBDA_METRICS] in Services
 // TODO Ensure tsconfig.json does not have experimentalDecorators true
 // TODO Auto add .js for local imports
@@ -55,7 +55,8 @@ export class WebdaMorpher {
   modules: { [key: string]: (sourceFile: SourceFile) => void } = {
     updateImports: sourceFile => updateImports(sourceFile, replacePackages),
     capabilities: removeFilterRegistrations,
-    visibility: annotatePrefixedAttributes
+    visibility: annotatePrefixedAttributes,
+    getUuid: replaceGetUuid
   };
 
   /** Create a new WebdaMorpher.

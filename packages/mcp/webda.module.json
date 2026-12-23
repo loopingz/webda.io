@@ -48,6 +48,9 @@
         "type": "object",
         "title": "McpOAuthAuthenticator"
       },
+      "Defaults": {
+        "resourceMetadataPath": "/.well-known/oauth-protected-resource"
+      },
       "Configuration": "lib/oauth.service:McpOAuthAuthenticatorParameters"
     },
     "Webda/McpService": {
@@ -206,6 +209,29 @@
         ],
         "type": "object",
         "title": "McpService"
+      },
+      "Defaults": {
+        "allowedHosts": [
+          "localhost",
+          "127.0.0.1",
+          "::1"
+        ],
+        "allowedOrigins": [],
+        "forwardHeaders": [],
+        "listOutOfScopeTools": false,
+        "maxOutputBytes": 1048576,
+        "maxSessions": 1000,
+        "operations": [
+          "*"
+        ],
+        "resources": {
+          "models": [
+            "*"
+          ]
+        },
+        "sessionTimeout": 1800,
+        "stdio": {},
+        "url": "/mcp"
       },
       "Configuration": "lib/mcpservice.service:McpServiceParameters",
       "commands": {

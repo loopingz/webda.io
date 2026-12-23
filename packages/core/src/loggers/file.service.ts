@@ -2,7 +2,6 @@ import { FileLogger } from "@webda/workout";
 import { FileLoggerServiceParameters } from "./params.js";
 import { LoggerService } from "./logger.js";
 import { useWorkerOutput } from "./ilogger.js";
-import { ServicePartialParameters } from "../services/iservice.js";
 
 /**
  * Save logs into a file
@@ -35,12 +34,5 @@ export class FileLoggerService<
       this.parameters.format
     );
     return super.resolve();
-  }
-
-  /**
-   * @override
-   */
-  loadParameters(params: ServicePartialParameters<T>): T {
-    return <T>new FileLoggerServiceParameters().load(params);
   }
 }

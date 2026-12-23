@@ -74,7 +74,7 @@ export class AWSDeployerParameters extends ServiceParameters {
   /**
    * AWS_REGION to use
    *
-   * @default "us-east-1"
+   * @default the AWS_DEFAULT_REGION environment variable, then us-east-1
    */
   region?: string;
   /**

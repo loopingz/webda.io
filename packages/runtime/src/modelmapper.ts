@@ -1,9 +1,8 @@
 import { useApplication, useModel } from "../application/hook";
 import type { ModelEvents } from "@webda/models";
-import { ModelClass, ServicePartialParameters } from "../internal/iapplication";
+import { ModelClass } from "../internal/iapplication";
 import { ModelRef } from "@webda/models";
 import { Service } from "../services/service";
-import { ServiceParameters } from "../interfaces";
 import { Model } from "@webda/models";
 
 /**
@@ -132,15 +131,6 @@ export class ModelMapper extends Service {
       );
     }
     return targetUuids.filter(p => p);
-  }
-
-  /**
-   * Load and validate service parameters
-   * @param params - raw partial parameters from configuration
-   * @returns initialized ServiceParameters instance
-   */
-  loadParameters(params: ServicePartialParameters<ServiceParameters>): ServiceParameters {
-    return new ServiceParameters().load(params);
   }
   /**
    * Handle a model lifecycle event by updating mapped collections (add/remove/update)

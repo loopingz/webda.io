@@ -133,6 +133,14 @@
         "type": "object",
         "title": "CloudEventsReceiver"
       },
+      "Defaults": {
+        "dedupe": false,
+        "dedupeSize": 10000,
+        "dedupeTtl": 3600000,
+        "requireAuthentication": false,
+        "strict": false,
+        "url": "/cloudevents"
+      },
       "Configuration": "lib/services/cloudeventsreceiver.service:CloudEventsReceiverParameters"
     },
     "Webda/KnativeBrokerPubSub": {
@@ -195,6 +203,13 @@
         ],
         "type": "object",
         "title": "KnativeBrokerPubSub"
+      },
+      "Defaults": {
+        "broker": "default",
+        "headers": {},
+        "namespace": "default",
+        "receiver": "CloudEventsReceiver",
+        "timeout": 30000
       },
       "Configuration": "lib/services/knativebrokerpubsub.service:KnativeBrokerPubSubParameters"
     }

@@ -159,6 +159,9 @@ export function checkSanitizeModePackages(appPath: string, mod: Record<string, a
 export function writeModule(compiler: Compiler, generated: GeneratedModule): WebdaModule | undefined {
   try {
     reportNamingViolations(compiler, generated.namingViolations);
+    for (const warning of generated.warnings ?? []) {
+      useLog("WARN", warning);
+    }
     const errors = [...generated.errors, ...checkSanitizeModePackages(compiler.project.getAppPath(), generated.module)];
     if (errors.length) {
       throw new Error(errors.join("\n"));

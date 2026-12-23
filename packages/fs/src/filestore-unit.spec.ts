@@ -488,16 +488,16 @@ class FileBackedMapTest {
   }
 
   @test
-  loadParametersReturnsFileStoreParameters() {
-    const result = this.store.loadParameters({ folder: "/tmp/test", beautify: 2, model: "Test" });
+  parametersKeepConfiguredValues() {
+    const result = new FileStoreParameters().load({ folder: "/tmp/test", beautify: 2, model: "Test" });
     assert.ok(result instanceof FileStoreParameters);
     assert.strictEqual(result.folder, "/tmp/test");
     assert.strictEqual(result.beautify, 2);
   }
 
   @test
-  loadParametersDefaultBeautify() {
-    const result = this.store.loadParameters({ folder: "/tmp/test" });
+  parametersDefaultBeautify() {
+    const result = new FileStoreParameters().load({ folder: "/tmp/test" });
     assert.strictEqual(result.beautify, undefined);
   }
 

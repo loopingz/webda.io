@@ -35,16 +35,6 @@ export class EchoServiceParameters extends ServiceParameters {
  * @WebdaModda
  */
 export class EchoService extends Service<EchoServiceParameters> {
-  /**
-   * Load parameters
-   *
-   * @param params - raw configuration values
-   * @ignore
-   */
-  loadParameters(params: any): ServiceParameters {
-    return new EchoServiceParameters().load(params);
-  }
-
   /** @ignore */
   @Route(".", ["GET"])
   async execute(ctx: WebContext): Promise<any> {

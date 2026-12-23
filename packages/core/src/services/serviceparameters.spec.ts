@@ -1,4 +1,5 @@
 import { suite, test } from "@webda/test";
+import { installConfigurationFactories } from "../application/application.js";
 import { Parameters } from "../application/parameters.js";
 import { ServiceParameters } from "./serviceparameters.js";
 import * as assert from "assert";
@@ -9,8 +10,93 @@ class TestParameters extends ServiceParameters {
   value: number = 0;
 }
 
+class DefaultedParameters extends ServiceParameters {
+  keepAlive?: number;
+  ttl?: number;
+  region?: string;
+  expose?: string[];
+  initialized: number = 5;
+  explicit?: boolean;
+
+  load(params: any = {}): this {
+    // Only the configuration is visible before super.load()
+    this.explicit = params.keepAlive !== undefined;
+    super.load(params);
+    // Literal defaults are there for the computed ones
+    this.ttl ??= this.keepAlive * 2;
+    return this;
+  }
+}
+
 @suite
 class ServiceParametersTest {
+  @test
+  literalDefaults() {
+    const defaults = { keepAlive: 30000, region: "us-east-1", expose: ["*"], initialized: 10 };
+    const params = new DefaultedParameters().setDefaults(defaults).load({ type: "Test" });
+    assert.strictEqual(params.keepAlive, 30000);
+    assert.strictEqual(params.region, "us-east-1");
+    assert.strictEqual(params.ttl, 60000);
+    assert.strictEqual(params.explicit, false);
+    // A field initializer wins over a default
+    assert.strictEqual(params.initialized, 5);
+    // Object and array defaults are copied
+    assert.deepStrictEqual(params.expose, ["*"]);
+    assert.notStrictEqual(params.expose, defaults.expose);
+    params.expose.push("other");
+    assert.deepStrictEqual(new DefaultedParameters().setDefaults(defaults).load({}).expose, ["*"]);
+    // The defaults are not parameters
+    assert.ok(!JSON.stringify(params).includes("defaults"));
+    assert.ok(!Object.keys(params).includes("defaults"));
+
+    // Configured values are kept, falsy ones included
+    const configured = new DefaultedParameters()
+      .setDefaults({ ...defaults, nullable: "x" })
+      .load({ keepAlive: 0, region: "", expose: [], nullable: null });
+    assert.strictEqual(configured.keepAlive, 0);
+    assert.strictEqual(configured.region, "");
+    assert.deepStrictEqual(configured.expose, []);
+    assert.strictEqual((configured as any).nullable, null);
+    assert.strictEqual(configured.ttl, 0);
+    assert.strictEqual(configured.explicit, true);
+
+    // Without defaults nothing changes
+    const bare = new DefaultedParameters().load({});
+    assert.strictEqual(bare.keepAlive, undefined);
+    assert.strictEqual(new DefaultedParameters().setDefaults(undefined).load({}).region, undefined);
+
+    // A later load keeps what is set and fills what was removed
+    params.update({ region: "eu-west-1" }, { region: true });
+    assert.strictEqual(params.region, "eu-west-1");
+    assert.strictEqual(params.keepAlive, 30000);
+  }
+
+  @test
+  configurationFactoryAppliesDefaults() {
+    class Target {}
+    const schema: any = { properties: { type: {}, keepAlive: {}, ttl: {}, region: {} } };
+    installConfigurationFactories(Target, DefaultedParameters, schema, { keepAlive: 1000, region: "us-east-1" });
+    const params = (Target as any).createConfiguration({ type: "Test", region: "eu-west-1", unknown: true });
+    assert.ok(params instanceof DefaultedParameters);
+    assert.strictEqual(params.keepAlive, 1000);
+    assert.strictEqual(params.ttl, 2000);
+    assert.strictEqual(params.region, "eu-west-1");
+    assert.strictEqual((params as any).unknown, undefined);
+    // No defaults in the module: the parameters class decides alone
+    installConfigurationFactories(Target, DefaultedParameters, schema);
+    assert.strictEqual((Target as any).createConfiguration({}).keepAlive, undefined);
+    // A parameters class that does not extend Parameters is left alone
+    class Custom {
+      loaded: any;
+      load(params: any) {
+        this.loaded = params;
+        return this;
+      }
+    }
+    installConfigurationFactories(Target, Custom as any, schema, { keepAlive: 1000 });
+    assert.deepStrictEqual((Target as any).createConfiguration({ ttl: 1 }).loaded, { ttl: 1 });
+  }
+
   @test
   sharedParameterWatchersTrackDynamicDependencies() {
     const empty = new Parameters().load();

@@ -323,8 +323,8 @@ class FileQueueUnitTest {
   }
 
   @test
-  loadParametersReturnsFileQueueParameters() {
-    const result = this.queue.loadParameters({ folder: "/tmp/qtest", expire: 15 });
+  parametersKeepConfiguredValues() {
+    const result = new FileQueueParameters().load({ folder: "/tmp/qtest", expire: 15 });
     assert.ok(result instanceof FileQueueParameters);
     assert.strictEqual(result.folder, "/tmp/qtest");
     assert.strictEqual(result.expire, 15);

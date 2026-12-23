@@ -115,18 +115,30 @@ export class ProxyParameters extends ServiceParameters {
   forwardCredentials: boolean;
 
   /**
-   * Normalize backend URL and set defaults
-   * @param params - raw configuration values
+   * Create the parameters
+   * @param params - raw configuration values, loaded when given
    */
   constructor(params?: any) {
     super();
-    this.load(params);
+    if (params) {
+      this.load(params);
+    }
+  }
+
+  /**
+   * Normalize backend URL and set defaults
+   * @param params - raw configuration values
+   * @returns this for chaining
+   */
+  load(params: any = {}): this {
+    super.load(params);
     // An encrypted backend is normalized when read, in getBackend
     if (typeof this.backend === "string" && this.backend.endsWith("/")) {
       this.backend = this.backend.substring(0, this.backend.length - 1);
     }
     this.proxyHeaders ??= true;
     this.forwardCredentials ??= false;
+    return this;
   }
 }
 
@@ -171,13 +183,6 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
       help: "request errors",
       labelNames: ["method", "statuscode", "handler", "host"]
     });
-  }
-
-  /**
-   * @override
-   */
-  loadParameters(params: any) {
-    return new ProxyParameters(params);
   }
 
   /**

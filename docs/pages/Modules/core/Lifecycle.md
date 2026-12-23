@@ -102,9 +102,13 @@ async stop(): Promise<void> {
 import { Service, ServiceParameters, Inject } from "@webda/core";
 import { Bean } from "@webda/core";
 
-interface EmailServiceParameters extends ServiceParameters {
+// An exported class: the compiler refuses an interface, it has nothing to instantiate
+export class EmailServiceParameters extends ServiceParameters {
   smtpHost: string;
-  smtpPort: number;
+  /**
+   * @default 587
+   */
+  smtpPort?: number;
   from: string;
 }
 
@@ -130,7 +134,7 @@ export class EmailService extends Service<EmailServiceParameters> {
     // Create SMTP transport
     this.transport = createTransport({
       host: this.parameters.smtpHost,
-      port: this.parameters.smtpPort ?? 587
+      port: this.parameters.smtpPort
     });
 
     this.log("INFO", "SMTP transport initialized");

@@ -45,6 +45,10 @@
         "type": "object",
         "title": "ClusterService"
       },
+      "Defaults": {
+        "keepAlive": 30000,
+        "pubsub": "PubSub"
+      },
       "Configuration": "lib/services/cluster.service:ClusterServiceParameters"
     },
     "Webda/EchoService": {
@@ -240,6 +244,10 @@
         "type": "object",
         "title": "ProxyService"
       },
+      "Defaults": {
+        "forwardCredentials": false,
+        "proxyHeaders": true
+      },
       "Configuration": "lib/services/proxy.service:ProxyParameters"
     },
     "Webda/VersionService": {
@@ -272,6 +280,9 @@
         ],
         "type": "object",
         "title": "VersionService"
+      },
+      "Defaults": {
+        "url": "/version"
       },
       "Configuration": "lib/services/version.service:VersionServiceParameters"
     }

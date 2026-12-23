@@ -1,5 +1,4 @@
 import { Counter, Service, ServiceParameters, useCore } from "@webda/core";
-import type { ServicePartialParameters } from "@webda/core";
 import { stat } from "fs/promises";
 import { resolve } from "path";
 import { getTemplateEngine, listTemplateEngines, registerTemplateEngine } from "./engines.js";
@@ -84,13 +83,6 @@ export class TemplateService<T extends TemplateServiceParameters = TemplateServi
    */
   static getEngine(name: string): TemplateEngine | undefined {
     return getTemplateEngine(name);
-  }
-
-  /**
-   * @override
-   */
-  loadParameters(params: ServicePartialParameters<T>): T {
-    return <T>new TemplateServiceParameters().load(params);
   }
 
   /**

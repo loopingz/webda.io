@@ -169,6 +169,15 @@
         "type": "object",
         "title": "OtelService"
       },
+      "Defaults": {
+        "diagnostic": "NONE",
+        "traceExporter": {
+          "type": "otlp",
+          "enable": true,
+          "sampling": 0.01
+        },
+        "trustedTraceSources": []
+      },
       "Configuration": "lib/otel.service:OtelServiceParameters"
     }
   },

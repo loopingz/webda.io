@@ -10,9 +10,21 @@ export class VersionServiceParameters extends ServiceParameters {
   version?: string;
   /**
    * URL
-   * @default /version
+   * @default "/version"
    */
   url?: string;
+
+  /**
+   * Read the version from the application package.json when it is not set
+   * @param params - raw configuration values
+   * @returns this for chaining
+   */
+  load(params: any = {}): this {
+    super.load(params);
+    this.url ??= "/version";
+    this.version ??= useApplication().getPackageDescription().version;
+    return this;
+  }
 }
 
 /**
@@ -20,17 +32,6 @@ export class VersionServiceParameters extends ServiceParameters {
  * @WebdaModda VersionService
  */
 export class VersionService<T extends VersionServiceParameters = VersionServiceParameters> extends Service<T> {
-  /**
-   * Set defaults for version and url from the application's package.json
-   * @param params - raw configuration values
-   * @returns initialized VersionServiceParameters
-   */
-  loadParameters(params: any) {
-    params.version = params.version || useApplication().getPackageDescription().version;
-    params.url = params.url || "/version";
-    return new VersionServiceParameters().load(params);
-  }
-
   /**
    * Serve the version of the app as plain text
    *

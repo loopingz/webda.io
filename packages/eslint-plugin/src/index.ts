@@ -1,6 +1,7 @@
 import type { ESLint, Linter } from "eslint";
 import modelActionDecorator from "./rules/model-action-decorator.js";
 import modelExtendsCoreModel from "./rules/model-extends-core-model.js";
+import noLoadParameters from "./rules/no-load-parameters.js";
 import noManualServiceInstantiation from "./rules/no-manual-service-instantiation.js";
 import noServiceConstructorDi from "./rules/no-service-constructor-di.js";
 import operationTyping from "./rules/operation-typing.js";
@@ -19,6 +20,7 @@ export const rules = {
   "model-action-decorator": modelActionDecorator,
   "no-manual-service-instantiation": noManualServiceInstantiation,
   "no-service-constructor-di": noServiceConstructorDi,
+  "no-load-parameters": noLoadParameters,
   "service-bean-decorator": serviceBeanDecorator,
   "prefer-use-log": preferUseLog,
   "prefer-webda-error": preferWebdaError
@@ -57,6 +59,7 @@ plugin.configs = {
       "webda/model-action-decorator": "error",
       "webda/no-manual-service-instantiation": "error",
       "webda/no-service-constructor-di": "error",
+      "webda/no-load-parameters": "warn",
       "webda/service-bean-decorator": "warn",
       "webda/prefer-use-log": "warn",
       "webda/prefer-webda-error": "warn"
@@ -74,6 +77,7 @@ plugin.configs = {
       "webda/model-action-decorator": "error",
       "webda/no-manual-service-instantiation": "error",
       "webda/no-service-constructor-di": "error",
+      "webda/no-load-parameters": "error",
       "webda/service-bean-decorator": "error",
       "webda/prefer-use-log": "error",
       "webda/prefer-webda-error": "error"

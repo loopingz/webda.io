@@ -18,7 +18,6 @@
  */
 import { openSession } from "./context.ts";
 import { accessorsGenerator, type AccessorOptions } from "./generators/accessors.ts";
-import { loadParametersGenerator } from "./generators/loadparameters.ts";
 import { defaultGenerators } from "./defaults.ts";
 import { applyEdits, mergePlan, type Edit, type GeneratedDiagnostic, type Generator } from "./plan.ts";
 
@@ -128,5 +127,5 @@ export function runTwoPass(options: TwoPassOptions): TwoPassResult {
   };
 }
 
-export { accessorsGenerator, loadParametersGenerator };
+export { accessorsGenerator };
 export * from "./plan.ts";

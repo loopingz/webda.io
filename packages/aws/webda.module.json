@@ -157,6 +157,9 @@
         "type": "object",
         "title": "AWSSecretsManager"
       },
+      "Defaults": {
+        "region": "us-east-1"
+      },
       "Configuration": "lib/services/secretsmanager.service:AWSSecretsManagerParameters"
     },
     "Webda/CloudFormationDeployer": {
@@ -718,7 +721,7 @@
             "type": "string"
           },
           "region": {
-            "default": "us-east-1",
+            "default": "the AWS_DEFAULT_REGION environment variable, then us-east-1",
             "description": "AWS_REGION to use",
             "type": "string"
           },
@@ -746,6 +749,9 @@
         ],
         "type": "object",
         "title": "CloudFormationDeployer"
+      },
+      "Defaults": {
+        "Format": "JSON"
       },
       "Configuration": "lib/deployers/cloudformation.service:CloudFormationDeployerParameters",
       "capabilities": [
@@ -863,6 +869,10 @@
         ],
         "type": "object",
         "title": "CloudWatchLogger"
+      },
+      "Defaults": {
+        "logLevel": "INFO",
+        "region": "us-east-1"
       },
       "Configuration": "lib/services/cloudwatchlogger.service:CloudWatchLoggerParameters"
     },
@@ -1061,6 +1071,18 @@
         "type": "object",
         "title": "DynamoStore"
       },
+      "Defaults": {
+        "aggregationFallback": "warn",
+        "maxGroups": 10000,
+        "models": [
+          "Webda/RegistryEntry"
+        ],
+        "region": "us-east-1",
+        "slowQueryLogLevel": "WARN",
+        "slowQueryMaxLength": 1024,
+        "slowQueryThreshold": 30000,
+        "strict": false
+      },
       "Configuration": "lib/services/dynamodb.service:DynamoStoreParameters",
       "capabilities": [
         "store"
@@ -1163,6 +1185,10 @@
         "type": "object",
         "title": "LambdaCaller"
       },
+      "Defaults": {
+        "actions": [],
+        "region": "us-east-1"
+      },
       "Configuration": "lib/services/lambdacaller.service:LambdaCallerParameters"
     },
     "Webda/LambdaPackager": {
@@ -1264,6 +1290,9 @@
         "type": "object",
         "title": "LambdaPackager"
       },
+      "Defaults": {
+        "customAwsSdk": false
+      },
       "Configuration": "lib/deployers/lambdapackager.service:LambdaPackagerParameters",
       "capabilities": [
         "deployer"
@@ -1314,6 +1343,9 @@
         ],
         "type": "object",
         "title": "LambdaServer"
+      },
+      "Defaults": {
+        "waitForEmptyEventLoop": false
       },
       "Configuration": "lib/services/lambdaserver.service:LambdaServerParameters"
     },
@@ -1497,6 +1529,12 @@
         "type": "object",
         "title": "S3Binary"
       },
+      "Defaults": {
+        "forcePathStyle": false,
+        "pendingTimeout": 86400,
+        "region": "us-east-1",
+        "urlExpiry": 30
+      },
       "Configuration": "lib/services/s3binary.service:S3BinaryParameters"
     },
     "Webda/SQSQueue": {
@@ -1627,6 +1665,19 @@
         "type": "object",
         "title": "SQSQueue"
       },
+      "Defaults": {
+        "CloudFormationSkip": false,
+        "WaitTimeSeconds": 20,
+        "idleDelayer": {
+          "type": "exponential",
+          "interval": 50
+        },
+        "maxConsumers": 10,
+        "maxIdleDelay": 250,
+        "queue": "",
+        "region": "us-east-1",
+        "workerParallelism": true
+      },
       "Configuration": "lib/services/sqsqueue.service:SQSQueueParameters"
     },
     "Webda/SnsSmsSender": {
@@ -1696,6 +1747,9 @@
         ],
         "type": "object",
         "title": "SnsSmsSender"
+      },
+      "Defaults": {
+        "region": "us-east-1"
       },
       "Configuration": "lib/services/snssmssender.service:SnsSmsSenderParameters"
     }

@@ -208,6 +208,9 @@
         ],
         "title": "Mailer"
       },
+      "Defaults": {
+        "templateService": "TemplateService"
+      },
       "Configuration": "lib/mailer.service:MailerParameters"
     }
   },

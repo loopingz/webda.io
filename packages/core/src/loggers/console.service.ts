@@ -26,11 +26,4 @@ export class ConsoleLoggerService<
     this.workoutLogger = new ConsoleLogger(useWorkerOutput(), this.parameters.logLevel, this.parameters.format);
     return super.resolve();
   }
-
-  /**
-   * @override
-   */
-  loadParameters(params: any): T {
-    return <T>new ConsoleLoggerServiceParameters().load(params);
-  }
 }

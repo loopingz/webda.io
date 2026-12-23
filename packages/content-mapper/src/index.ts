@@ -28,7 +28,6 @@ export { accessorsGenerator } from "./generators/accessors.ts";
 export type { AccessorOptions } from "./generators/accessors.ts";
 export { behaviorsGenerator, BEHAVIOR_PARENT_KEY } from "./generators/behaviors.ts";
 export type { BehaviorOptions } from "./generators/behaviors.ts";
-export { loadParametersGenerator } from "./generators/loadparameters.ts";
 export { qlValidatorGenerator, WQL_CODES } from "./generators/qlvalidator.ts";
 export { flowsGenerator } from "./generators/flows.ts";
 export { compileFlows, formatFlowError } from "./flows/compile.ts";
@@ -76,7 +75,12 @@ export { generateModelSchemas } from "./schema/model.ts";
 export type { ModelSchemaOptions, ModelSchemas } from "./schema/model.ts";
 export { generateTopLevelSchemas, namespaceOf } from "./schema/project.ts";
 export type { TopLevelSchemaOptions } from "./schema/project.ts";
-export { findParametersNode, generateServiceSchema } from "./schema/service.ts";
+export {
+  findParametersNode,
+  generateServiceDefaults,
+  generateServiceSchema,
+  literalDefaultOf
+} from "./schema/service.ts";
 export type { ServiceSchemaOptions } from "./schema/service.ts";
 export { SchemaConversionError } from "./schema/types.ts";
 export type { JSONSchema7 } from "./schema/types.ts";

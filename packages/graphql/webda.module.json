@@ -66,6 +66,16 @@
             "see": "https://blog.boot.dev/clean-code/casings-in-coding/#:~:text=%F0%9F%94%97%20Camel%20Case,Go",
             "type": "string"
           },
+          "operationNaming": {
+            "default": "mixed",
+            "description": "Naming mode for model operation IDs",
+            "enum": [
+              "mixed",
+              "singular",
+              "plural"
+            ],
+            "type": "string"
+          },
           "operations": {
             "default": true,
             "description": "Expose objects as operations too",
@@ -104,6 +114,20 @@
         ],
         "type": "object",
         "title": "GraphQLService"
+      },
+      "Defaults": {
+        "exposeMe": true,
+        "exposeOperations": [
+          "*"
+        ],
+        "maxOperationsPerRequest": 10,
+        "models": [
+          "*"
+        ],
+        "nameTransfomer": "camelCase",
+        "operationNaming": "mixed",
+        "operations": true,
+        "queryMethod": "PUT"
       },
       "Configuration": "lib/graphql.service:GraphQLParameters"
     }

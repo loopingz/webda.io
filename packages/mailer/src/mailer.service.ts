@@ -6,7 +6,6 @@ import {
   useDynamicService,
   type MailerSendOptions
 } from "@webda/core";
-import type { ServicePartialParameters } from "@webda/core";
 import { TEMPLATE_NOT_FOUND, TemplateRenderer, type TemplateService } from "@webda/templates";
 import { convert } from "html-to-text";
 import juice from "juice";
@@ -271,17 +270,6 @@ export class Mailer<T extends MailerParameters = MailerParameters> extends Abstr
   _transporter: any;
   /** Resolved templates source, lazily computed */
   protected templatesSource?: MailerTemplates;
-
-  /**
-   * Load and instantiate mailer parameters with defaults
-   *
-   * @param params - Raw service parameters
-   * @returns Loaded MailerParameters instance
-   * @ignore
-   */
-  loadParameters(params: ServicePartialParameters<T>): T {
-    return <T>new MailerParameters().load(params);
-  }
 
   /**
    * Create or refresh the nodemailer transport from the current service parameters

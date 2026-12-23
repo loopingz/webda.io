@@ -98,6 +98,10 @@
         "type": "object",
         "title": "FileBinary"
       },
+      "Defaults": {
+        "maxSize": 10485760,
+        "urlExpiry": 30
+      },
       "Configuration": "lib/filebinary.service:FileBinaryParameters"
     },
     "Webda/FileQueue": {
@@ -189,6 +193,18 @@
         ],
         "type": "object",
         "title": "FileQueue"
+      },
+      "Defaults": {
+        "expire": 30,
+        "idleDelayer": {
+          "type": "exponential",
+          "interval": 50
+        },
+        "maxConsumers": 10,
+        "maxIdleDelay": 250,
+        "pollInterval": 100,
+        "timeout": 10,
+        "workerParallelism": true
       },
       "Configuration": "lib/filequeue.service:FileQueueParameters"
     },
@@ -307,6 +323,17 @@
         "type": "object",
         "title": "FileStore"
       },
+      "Defaults": {
+        "aggregationFallback": "warn",
+        "maxGroups": 10000,
+        "models": [
+          "Webda/RegistryEntry"
+        ],
+        "slowQueryLogLevel": "WARN",
+        "slowQueryMaxLength": 1024,
+        "slowQueryThreshold": 30000,
+        "strict": false
+      },
       "Configuration": "lib/filestore.service:FileStoreParameters",
       "capabilities": [
         "store"
@@ -367,6 +394,9 @@
         ],
         "type": "object",
         "title": "SocketPubSubService"
+      },
+      "Defaults": {
+        "reconnectDelay": 100
       },
       "Configuration": "lib/socketpubsub.service:SocketPubSubParameters"
     }

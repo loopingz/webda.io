@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 import { runTwoPass } from "./twopass.ts";
 import { WarmSession } from "./session.ts";
 import { defaultGenerators } from "./defaults.ts";
-import { loadParametersGenerator } from "./generators/loadparameters.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = join(here, "..", "test", "fixture");
@@ -27,34 +26,11 @@ describe("runTwoPass", () => {
     expect(result.editCounts.accessors).toBeGreaterThan(0);
   });
 
-  it("does not generate loadParameters by default", () => {
-    // Nothing calls it — parameters come from `createConfiguration` — and the
-    // TypeScript 6 pipeline never emitted it. See `defaults.ts`.
+  it("does not generate loadParameters", () => {
+    // Nothing calls it: parameters come from `createConfiguration`. See `defaults.ts`.
     const result = runTwoPass({ configFile, rootDir, storageModule: "./runtime.js", qlModule: "./runtime.js" });
     expect(result.editCounts.loadParameters).toBeUndefined();
     expect(defaultGenerators().map(g => g.name)).not.toContain("loadParameters");
-  });
-
-  it("generates loadParameters only where it is missing, when asked", () => {
-    const result = runTwoPass({
-      configFile,
-      rootDir,
-      storageModule: "./runtime.js",
-      qlModule: "./runtime.js",
-      generators: [
-        ...defaultGenerators({ storageModule: "./runtime.js", qlModule: "./runtime.js" }),
-        loadParametersGenerator()
-      ]
-    });
-    const mailer = [...result.injected.entries()].find(([f]) => f.endsWith("mailer.service.ts"));
-    expect(mailer).toBeDefined();
-    const text = mailer![1];
-
-    // Mailer has none, so one is generated...
-    expect(text).toMatch(/protected loadParameters\(data: any\): MailerParameters/);
-    // ...and ManualMailer's existing implementation is preserved verbatim.
-    expect(text).toContain("...data, retries: 99");
-    expect(text.match(/protected loadParameters/g)!.length).toBe(2);
   });
 
   it("agrees with WarmSession, so the build and the editor cannot drift", () => {

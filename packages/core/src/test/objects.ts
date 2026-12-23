@@ -236,15 +236,6 @@ export class VoidStore extends Store<StoreParameters & { brokenConstructor?: boo
     return this;
   }
 
-  /**
-   * Load store parameters
-   * @param params - the service parameters
-   * @returns the result
-   */
-  loadParameters(params) {
-    return new StoreParameters().load(params);
-  }
-
   /** No-op template route handler */
   _template() {}
 

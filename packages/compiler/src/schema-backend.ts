@@ -44,6 +44,8 @@ export interface GeneratedModule {
   namingViolations: NamingViolation[];
   /** Conditions the TypeScript 6 generator threw on. */
   errors: string[];
+  /** Problems that do not prevent the build (a service defining `loadParameters()`): logged, the build goes on. */
+  warnings?: string[];
 }
 
 /** What the emit reports. */

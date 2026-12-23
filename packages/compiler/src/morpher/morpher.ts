@@ -1,7 +1,7 @@
 import { Project, ProjectOptions, SourceFile } from "ts-morph";
 import { updateImports } from "./imports.js";
 import { removeFilterRegistrations } from "./capabilities.js";
-import { renameModelFiles } from "./modelFiles.js";
+import { renameModelFiles, renameServiceFiles } from "./modelFiles.js";
 import { annotatePrefixedAttributes } from "./visibility.js";
 import { useLog, useWorkerOutput } from "@webda/workout";
 import { diffLines } from "diff";
@@ -57,7 +57,8 @@ export class WebdaMorpher {
     updateImports: sourceFile => updateImports(sourceFile, replacePackages),
     capabilities: removeFilterRegistrations,
     visibility: annotatePrefixedAttributes,
-    modelFiles: renameModelFiles
+    modelFiles: renameModelFiles,
+    serviceFiles: renameServiceFiles
   };
 
   /** Create a new WebdaMorpher.

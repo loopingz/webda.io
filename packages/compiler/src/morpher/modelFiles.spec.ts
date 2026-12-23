@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { Project } from "ts-morph";
 import { afterEach, beforeEach, expect, suite, test } from "vitest";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
-import { renameModelFiles } from "./modelFiles.js";
+import { renameModelFiles, renameServiceFiles } from "./modelFiles.js";
 import { WebdaMorpher } from "./morpher.js";
 
 const FIXTURES = resolve(import.meta.dirname, "../../test/4.0");
@@ -248,5 +248,124 @@ suite("renameModelFiles", () => {
       "src/lazy.ts": "export const lazy = () => import(`./task.model`);\nexport const text = `./task`;\n",
       "src/task.model.ts": APP["src/task.ts"]
     });
+  });
+});
+
+suite("renameServiceFiles", () => {
+  let logger: MemoryLogger;
+
+  beforeEach(() => {
+    logger = new MemoryLogger(useWorkerOutput());
+  });
+
+  afterEach(() => {
+    logger.close();
+  });
+
+  const warnings = () =>
+    logger
+      .getLogs()
+      .filter(l => l.log?.level === "WARN")
+      .map(l => l.log!.args.join(" "));
+
+  /**
+   * Run modules on every file of an in-memory project
+   * @param files - path to content
+   * @param modules - modules to run on each file
+   * @returns path to content once migrated
+   */
+  function transform(files: Record<string, string>, modules = [renameServiceFiles]): Record<string, string> {
+    const project = new Project({ useInMemoryFileSystem: true });
+    for (const path in files) {
+      project.createSourceFile(path, files[path]);
+    }
+    project.getSourceFiles().forEach(sourceFile => modules.forEach(module => module(sourceFile)));
+    return Object.fromEntries(project.getSourceFiles().map(f => [f.getFilePath().substring(1), f.getFullText()]));
+  }
+
+  test.each(["serviceFiles.ts", "serviceFiles.output.ts"])("turns %s into the output fixture", file => {
+    const project = new Project();
+    project.addSourceFilesAtPaths(join(FIXTURES, "../services/*.ts"));
+    const sourceFile = project.addSourceFileAtPath(join(FIXTURES, file));
+    renameServiceFiles(sourceFile);
+    expect(sourceFile.getFullText()).toBe(readFileSync(join(FIXTURES, "serviceFiles.output.ts"), "utf-8"));
+  });
+
+  const FILES = {
+    "src/bean.ts": `import { Bean, Service } from "@webda/core";\n@Bean\nexport class MyBean extends Service {}\n`,
+    "src/called.ts": `import { Bean, Service } from "@webda/core";\n@Bean()\nexport class Called extends Service {}\n`,
+    "src/modda.ts": `import { MyBean } from "./bean";\n/** @WebdaModda */\nexport class MyModda extends MyBean {}\n`,
+    "src/deployer.ts": `/** @WebdaDeployer */\nexport class MyDeployer extends Object {}\n`,
+    "src/plain.ts": `import { Service } from "@webda/core";\nexport class Plain extends Service {}\n`,
+    "src/private.ts": `import { Bean, Service } from "@webda/core";\n@Bean\nclass Hidden extends Service {}\nexport const name = Hidden.name;\n`,
+    "src/ignored.ts": `import { Service } from "@webda/core";\n/**\n * @WebdaModda\n * @WebdaIgnore\n */\nexport class Ignored extends Service {}\n`,
+    "src/done.service.ts": `import { Bean, Service } from "@webda/core";\n@Bean\nexport class Done extends Service {}\n`,
+    "src/task.ts": `import { CoreModel } from "@webda/core";\nimport { MyModda } from "./modda.js";\nexport class Task extends CoreModel {}\nexport const modda = MyModda;\n`,
+    "src/both.ts": `import { Bean, CoreModel, Service } from "@webda/core";\nexport class Both extends CoreModel {}\n@Bean\nexport class BothService extends Service {}\n`
+  };
+
+  test("renames the files declaring a service and nothing else", () => {
+    const result = transform(FILES);
+    expect(Object.keys(result).sort()).toEqual([
+      "src/bean.service.ts",
+      "src/both.ts",
+      "src/called.service.ts",
+      "src/deployer.service.ts",
+      "src/done.service.ts",
+      "src/ignored.ts",
+      "src/modda.service.ts",
+      "src/plain.ts",
+      "src/private.ts",
+      "src/task.ts"
+    ]);
+    expect(result["src/modda.service.ts"]).toContain(`from "./bean.service"`);
+    expect(result["src/task.ts"]).toContain(`from "./modda.service.js"`);
+    expect(warnings()).toEqual([]);
+    expect(transform(result)).toEqual(result);
+  });
+
+  test("works along with the models", () => {
+    const result = transform(FILES, [renameModelFiles, renameServiceFiles]);
+    expect(Object.keys(result)).toContain("src/both.model.ts");
+    expect(result["src/task.model.ts"]).toContain(`from "./modda.service.js"`);
+    expect(transform(result, [renameModelFiles, renameServiceFiles])).toEqual(result);
+  });
+
+  test("reports what it cannot rename", () => {
+    const service = `import { Bean, Service } from "@webda/core";\n@Bean\nexport class MyService extends Service {}\n`;
+    const files = {
+      "src/services/index.ts": service,
+      "src/mailer.ts": service,
+      "src/mailer.service.ts": `export const taken = true;\n`,
+      "src/view.tsx": service
+    };
+    expect(transform(files)).toEqual(files);
+    expect(warnings().sort()).toEqual([
+      expect.stringMatching(/src\/mailer\.ts declares a service: cannot rename it/),
+      expect.stringMatching(/src\/services\/index\.ts declares a service: move it to its own '\.service\.ts' file/),
+      expect.stringMatching(/src\/view\.tsx declares a service: only a '\.ts' file can be renamed to '\.service\.ts'/)
+    ]);
+  });
+
+  test("leaves a service outside the application alone", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "morpher-servicefiles-"));
+    try {
+      const service = `import { Bean, Service } from "@webda/core";\n@Bean\nexport class Shared extends Service {}\n`;
+      const user = `import { Shared } from "../../shared/src/shared";\nexport const user = Shared;\n`;
+      mkdirSync(join(tmp, "app/src"), { recursive: true });
+      mkdirSync(join(tmp, "shared/src"), { recursive: true });
+      writeFileSync(join(tmp, "app/tsconfig.json"), JSON.stringify({ include: ["src/**/*"] }));
+      writeFileSync(join(tmp, "app/src/user.ts"), user);
+      writeFileSync(join(tmp, "shared/src/shared.ts"), service);
+      await new WebdaMorpher({
+        project: { tsConfigFilePath: join(tmp, "app/tsconfig.json") },
+        modules: ["serviceFiles"]
+      }).check();
+      expect(readFileSync(join(tmp, "app/src/user.ts"), "utf-8")).toBe(user);
+      expect(readFileSync(join(tmp, "shared/src/shared.ts"), "utf-8")).toBe(service);
+      expect(warnings()).toEqual([expect.stringContaining("declares a service outside the application")]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

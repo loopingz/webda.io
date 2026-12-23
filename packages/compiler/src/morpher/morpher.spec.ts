@@ -7,8 +7,8 @@ import { join, resolve } from "node:path";
 suite(import.meta.dirname, () => {
   const morpher = new WebdaMorpher();
   const dir = resolve(import.meta.dirname + "/../../test/4.0");
-  // Models imported by the modelFiles fixture
-  morpher.project.addSourceFilesAtPaths(join(dir, "../models/*.ts"));
+  // Models and services imported by the modelFiles and serviceFiles fixtures
+  morpher.project.addSourceFilesAtPaths([join(dir, "../models/*.ts"), join(dir, "../services/*.ts")]);
   readdirSync(dir)
     .filter(f => !f.includes(".output."))
     .forEach(file => {

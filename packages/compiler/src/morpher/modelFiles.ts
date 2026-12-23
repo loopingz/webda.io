@@ -36,7 +36,26 @@ const SKIPPED_FILES = /\.(model|service|flow|spec|d)\.[cm]?tsx?$/;
 /** Path of each evaluated file, to its new path when it has to be renamed */
 type RenamePlan = Map<string, string | undefined>;
 
-const plans = new WeakMap<Project, RenamePlan>();
+/** A kind of Webda class whose file needs a suffix */
+type FileKind = {
+  /** Name used in the reports */
+  name: string;
+  /** Suffix of the file, without the extension */
+  suffix: string;
+  /** Whether a file without a mapped suffix has to be renamed */
+  declares: (sourceFile: SourceFile) => boolean;
+  /** Renames of each project */
+  plans: WeakMap<Project, RenamePlan>;
+};
+
+const MODEL_FILES: FileKind = { name: "model", suffix: ".model", declares: declaresModel, plans: new WeakMap() };
+
+const SERVICE_FILES: FileKind = {
+  name: "service",
+  suffix: ".service",
+  declares: declaresService,
+  plans: new WeakMap()
+};
 
 /**
  * Whether a class derives from a Webda model
@@ -95,17 +114,42 @@ function isExported(cls: ClassDeclaration): boolean {
 }
 
 /**
+ * Whether a file without a mapped suffix exports a class of a kind
+ * @param sourceFile - file to check
+ * @param matches - whether a class is of this kind, from the class and its JSDoc tags
+ * @returns true when one of its exported classes matches
+ */
+function declares(sourceFile: SourceFile, matches: (cls: ClassDeclaration, tags: string[]) => boolean): boolean {
+  if (SKIPPED_FILES.test(sourceFile.getFilePath())) return false;
+  return sourceFile.getClasses().some(cls => {
+    const tags = cls.getJsDocs().flatMap(doc => doc.getTags().map(tag => tag.getTagName()));
+    return !tags.includes("WebdaIgnore") && isExported(cls) && matches(cls, tags);
+  });
+}
+
+/**
  * Whether a file without a mapped suffix declares a model, as `webdac build` classifies them
  * @param sourceFile - file to check
  * @returns true when one of its exported classes is a model
  */
 function declaresModel(sourceFile: SourceFile): boolean {
-  if (SKIPPED_FILES.test(sourceFile.getFilePath())) return false;
-  return sourceFile.getClasses().some(cls => {
-    const tags = cls.getJsDocs().flatMap(doc => doc.getTags().map(tag => tag.getTagName()));
-    if (tags.includes("WebdaIgnore") || !isExported(cls)) return false;
-    return tags.includes("WebdaModel") || extendsModel(cls);
-  });
+  return declares(sourceFile, (cls, tags) => tags.includes("WebdaModel") || extendsModel(cls));
+}
+
+/**
+ * Whether a file without a mapped suffix declares a service, as `webdac build` classifies them: a modda, a bean or
+ * a deployer. Any mapped suffix is accepted for them, so a file that also declares a model is left to `modelFiles`.
+ * @param sourceFile - file to check
+ * @returns true when one of its exported classes is a service and none is a model
+ */
+function declaresService(sourceFile: SourceFile): boolean {
+  return (
+    declares(
+      sourceFile,
+      (cls, tags) =>
+        tags.includes("WebdaModda") || tags.includes("WebdaDeployer") || cls.getDecorator("Bean") !== undefined
+    ) && !declaresModel(sourceFile)
+  );
 }
 
 /**
@@ -131,24 +175,28 @@ function isInApplication(project: Project, path: string): boolean {
 }
 
 /**
- * New path of a file, reporting the model files that need a manual rename
+ * New path of a file, reporting the files that need a manual rename
  * @param sourceFile - file to check
+ * @param kind - kind of files to rename
  * @returns the new path, undefined when the file keeps its name
  */
-function computeTarget(sourceFile: SourceFile): string | undefined {
+function computeTarget(sourceFile: SourceFile, kind: FileKind): string | undefined {
   const path = sourceFile.getFilePath();
-  if (!isInApplication(sourceFile.getProject(), path) || !declaresModel(sourceFile)) return undefined;
+  if (!isInApplication(sourceFile.getProject(), path) || !kind.declares(sourceFile)) return undefined;
   if (!path.endsWith(".ts")) {
-    useLog("WARN", `${path} declares a model: only a '.ts' file can be renamed to '.model.ts'`);
+    useLog("WARN", `${path} declares a ${kind.name}: only a '.ts' file can be renamed to '${kind.suffix}.ts'`);
     return undefined;
   }
   if (sourceFile.getBaseName() === "index.ts") {
-    useLog("WARN", `${path} declares a model: move it to its own '.model.ts' file, importers rely on the index name`);
+    useLog(
+      "WARN",
+      `${path} declares a ${kind.name}: move it to its own '${kind.suffix}.ts' file, importers rely on the index name`
+    );
     return undefined;
   }
-  const target = path.replace(/\.ts$/, ".model.ts");
+  const target = path.replace(/\.ts$/, `${kind.suffix}.ts`);
   if (sourceFile.getProject().getSourceFile(target) || sourceFile.getProject().getFileSystem().fileExistsSync(target)) {
-    useLog("WARN", `${path} declares a model: cannot rename it, ${target} already exists`);
+    useLog("WARN", `${path} declares a ${kind.name}: cannot rename it, ${target} already exists`);
     return undefined;
   }
   return target;
@@ -182,37 +230,42 @@ function getRelativeSpecifiers(sourceFile: SourceFile): (StringLiteral | NoSubst
 }
 
 /**
- * Report an imported model that is outside the application: it keeps its name
+ * Report an imported model or service that is outside the application: it keeps its name
  * @param project - project to migrate
  * @param path - path of the imported file
+ * @param kind - kind of files to rename
  */
-function reportOutsideModel(project: Project, path: string): void {
+function reportOutside(project: Project, path: string, kind: FileKind): void {
   const loaded = project.getSourceFile(path);
   const sourceFile = loaded ?? project.addSourceFileAtPathIfExists(path);
   if (!sourceFile) return;
-  if (declaresModel(sourceFile)) {
-    useLog("WARN", `${path} declares a model outside the application: it is not renamed, nor are its imports updated`);
+  if (kind.declares(sourceFile)) {
+    useLog(
+      "WARN",
+      `${path} declares a ${kind.name} outside the application: it is not renamed, nor are its imports updated`
+    );
   }
   if (!loaded) sourceFile.forget();
 }
 
 /**
- * Point the relative specifiers of a file to the new name of the model files.
+ * Point the relative specifiers of a file to the new name of the renamed files.
  * Quotes and extension stay as written.
  * @param sourceFile - file to update
  * @param plan - renames of the project
+ * @param kind - kind of files to rename
  */
-function updateSpecifiers(sourceFile: SourceFile, plan: RenamePlan): void {
+function updateSpecifiers(sourceFile: SourceFile, plan: RenamePlan, kind: FileKind): void {
   const project = sourceFile.getProject();
   for (const literal of getRelativeSpecifiers(sourceFile)) {
     const [, stem, extension = ""] = /^(.*?)(\.[jt]s)?$/.exec(literal.getLiteralValue())!;
     const path = join(dirname(sourceFile.getFilePath()), `${stem}.ts`);
     if (!plan.has(path)) {
       plan.set(path, undefined);
-      if (!isInApplication(project, path)) reportOutsideModel(project, path);
+      if (!isInApplication(project, path)) reportOutside(project, path, kind);
     }
     if (plan.get(path)) {
-      literal.setLiteralValue(`${stem}.model${extension}`);
+      literal.setLiteralValue(`${stem}${kind.suffix}${extension}`);
     }
   }
 }
@@ -241,25 +294,44 @@ function addExcludedFiles(project: Project): SourceFile[] {
  * Get the renames of a project. The first call decides all of them, then
  * updates every importer, before any file moves.
  * @param project - project to migrate
+ * @param kind - kind of files to rename
  * @returns the renames
  */
-function getPlan(project: Project): RenamePlan {
-  let plan = plans.get(project);
+function getPlan(project: Project, kind: FileKind): RenamePlan {
+  let plan = kind.plans.get(project);
   if (!plan) {
     plan = new Map();
-    plans.set(project, plan);
+    kind.plans.set(project, plan);
     for (const sourceFile of project.getSourceFiles().filter(f => isInApplication(project, f.getFilePath()))) {
-      plan.set(sourceFile.getFilePath(), computeTarget(sourceFile));
+      plan.set(sourceFile.getFilePath(), computeTarget(sourceFile, kind));
     }
     for (const sourceFile of addExcludedFiles(project)) {
-      // Not compiled, so never a model for `webdac build`
+      // Not compiled, so never a model or a service for `webdac build`
       plan.set(sourceFile.getFilePath(), undefined);
     }
     for (const sourceFile of project.getSourceFiles()) {
-      updateSpecifiers(sourceFile, plan);
+      updateSpecifiers(sourceFile, plan, kind);
     }
   }
   return plan;
+}
+
+/**
+ * Rename a file when needed, and update its relative imports
+ * @param sourceFile - file to migrate
+ * @param kind - kind of files to rename
+ */
+function renameFile(sourceFile: SourceFile, kind: FileKind): void {
+  const plan = getPlan(sourceFile.getProject(), kind);
+  const path = sourceFile.getFilePath();
+  if (!plan.has(path)) {
+    plan.set(path, computeTarget(sourceFile, kind));
+  }
+  updateSpecifiers(sourceFile, plan, kind);
+  const target = plan.get(path);
+  if (target) {
+    sourceFile.move(target);
+  }
 }
 
 /**
@@ -288,14 +360,32 @@ function getPlan(project: Project): RenamePlan {
  * ```
  */
 export function renameModelFiles(sourceFile: SourceFile): void {
-  const plan = getPlan(sourceFile.getProject());
-  const path = sourceFile.getFilePath();
-  if (!plan.has(path)) {
-    plan.set(path, computeTarget(sourceFile));
-  }
-  updateSpecifiers(sourceFile, plan);
-  const target = plan.get(path);
-  if (target) {
-    sourceFile.move(target);
-  }
+  renameFile(sourceFile, MODEL_FILES);
+}
+
+/**
+ * Morpher module that renames the files declaring a service to `*.service.ts` and
+ * updates the relative imports pointing to them.
+ *
+ * `webdac build` rejects a service declared in any other file. A file is renamed
+ * when it exports a class tagged `@WebdaModda` or `@WebdaDeployer`, or decorated
+ * with `@Bean`. A file that also declares a model is left to `modelFiles`.
+ *
+ * The same files as in {@link renameModelFiles} are reported and left alone.
+ *
+ * @param sourceFile - The ts-morph SourceFile to transform (modified in place)
+ *
+ * @example
+ * ```typescript
+ * // Before morpher, src/mailer.ts and src/index.ts:
+ * @Bean export class Mailer extends Service {}
+ * export * from "./mailer";
+ *
+ * // After morpher, src/mailer.service.ts and src/index.ts:
+ * @Bean export class Mailer extends Service {}
+ * export * from "./mailer.service";
+ * ```
+ */
+export function renameServiceFiles(sourceFile: SourceFile): void {
+  renameFile(sourceFile, SERVICE_FILES);
 }

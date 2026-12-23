@@ -9,6 +9,8 @@ suite(import.meta.dirname, () => {
   const dir = resolve(import.meta.dirname + "/../../test/4.0");
   // Models and services imported by the modelFiles and serviceFiles fixtures
   morpher.project.addSourceFilesAtPaths([join(dir, "../models/*.ts"), join(dir, "../services/*.ts")]);
+  // Typings the getUuid fixture relies on
+  morpher.project.addSourceFileAtPath(join(dir, "../types/webda.d.ts"));
   readdirSync(dir)
     .filter(f => !f.includes(".output."))
     .forEach(file => {

@@ -99,6 +99,28 @@ A file is renamed when it exports a class tagged `@WebdaModda` or `@WebdaDeploye
 that also declares a model is left to `modelFiles`: one mapped suffix is enough for both. The limits and the reported
 files are those of `modelFiles`.
 
+### `getUuid`
+
+Replaces the `getUuid()` calls on a model by `getUUID()`. It uses the types, so migrate the imports and install the
+dependencies first.
+
+Webda 4 computes the uuid from the primary key and calls neither a `getUuid()` nor a static `getUuidField()` declared by
+the application. A call is therefore reported and left alone when the class of the receiver, one of its parents or one
+of its subclasses declares one of them: `getUUID()` would return another value. Declare the key of these models with
+`WEBDA_PRIMARY_KEY` ([Models](../../Concepts/Models/Models.md)), then run the module again. Calls on a relation or on an
+untyped value are reported too.
+
+`getUuid()` returned `undefined` until the object had a uuid. A `UuidModel`, so a `CoreModel`, now gets a random uuid in
+its constructor, and `getUUID()` throws when the model has no repository or, for another model, no primary key. Code that
+relied on `undefined` never takes the other branch anymore. A call is reported and left alone when its result is checked:
+
+- in a condition: `if (task.getUuid())`, `task.getUuid() ? a : b`, `task.getUuid() === undefined`
+- on the left of a fallback: `task.getUuid() || name`, `task.getUuid() ?? name`
+- before a filter: `tasks.map(task => task.getUuid()).filter(Boolean)`
+- through a variable: `const id = task.getUuid(); if (id) { ... }`
+
+A call whose result goes elsewhere, such as a returned value or an argument, is replaced without a report.
+
 ## How it works
 
 `WebdaMorpher` opens a ts-morph `Project` from `<appPath>/tsconfig.json`. Each module is a function

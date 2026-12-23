@@ -1,6 +1,7 @@
 import { Project, ProjectOptions, SourceFile } from "ts-morph";
 import { updateImports } from "./imports.js";
 import { removeFilterRegistrations } from "./capabilities.js";
+import { renameModelFiles, renameServiceFiles } from "./modelFiles.js";
 import { annotatePrefixedAttributes } from "./visibility.js";
 import { useLog, useWorkerOutput } from "@webda/workout";
 import { diffLines } from "diff";
@@ -43,7 +44,7 @@ type WebdaMorpherOptions = {
   modules?: string[];
 };
 
-/** Applies a set of source migration modules (import moves, capability registrations) to project source files */
+/** Applies a set of source migration modules (import moves, capability registrations, file renames) to project source files */
 export class WebdaMorpher {
   /**
    * Project
@@ -55,7 +56,9 @@ export class WebdaMorpher {
   modules: { [key: string]: (sourceFile: SourceFile) => void } = {
     updateImports: sourceFile => updateImports(sourceFile, replacePackages),
     capabilities: removeFilterRegistrations,
-    visibility: annotatePrefixedAttributes
+    visibility: annotatePrefixedAttributes,
+    modelFiles: renameModelFiles,
+    serviceFiles: renameServiceFiles
   };
 
   /** Create a new WebdaMorpher.
@@ -71,37 +74,47 @@ export class WebdaMorpher {
    * @returns promise resolving when all files are saved
    */
   async check() {
-    const p: Promise<void>[] = [];
     const sourceFiles = this.project.getSourceFiles();
     useWorkerOutput().startProgress("check", sourceFiles.length, "Updating source files");
+    const origins = new Map(
+      sourceFiles.map(sourceFile => [sourceFile, { path: sourceFile.getFilePath(), text: sourceFile.getFullText() }])
+    );
     sourceFiles.forEach(sourceFile => {
-      const origin = sourceFile.getFullText();
-      const update = this.update(sourceFile);
-      if (origin !== update) {
-        if (this.options.pretend) {
-          useLog(
-            "INFO",
-            sourceFile.getFilePath(),
-            "\n",
-            diffLines(origin, update, {
-              ignoreWhitespace: true,
-              ignoreNewlineAtEof: true,
-              newlineIsToken: false
-            })
-          );
-          useWorkerOutput().incrementProgress();
-        } else {
-          p.push(
-            sourceFile
-              .save()
-              .catch(e => useLog("ERROR", "Error saving", sourceFile.getFilePath(), e))
-              .finally(() => {
-                useWorkerOutput().incrementProgress();
-              })
-          );
-        }
-      }
+      this.update(sourceFile);
+      useWorkerOutput().incrementProgress();
     });
+
+    // A module can rename a file, update its importers or load more files:
+    // what to write is only known once every file is processed
+    const p: Promise<void>[] = [];
+    for (const sourceFile of this.project.getSourceFiles().filter(f => !f.isSaved())) {
+      const path = sourceFile.getFilePath();
+      const origin = origins.get(sourceFile) ?? { path, text: this.project.getFileSystem().readFileSync(path) };
+      const update = sourceFile.getFullText();
+      if (origin.path === path && origin.text === update) {
+        continue;
+      }
+      if (this.options.pretend) {
+        useLog(
+          "INFO",
+          origin.path === path ? path : `${origin.path} -> ${path}`,
+          "\n",
+          diffLines(origin.text, update, {
+            ignoreWhitespace: true,
+            ignoreNewlineAtEof: true,
+            newlineIsToken: false
+          })
+        );
+      } else {
+        p.push(
+          sourceFile
+            .save()
+            // The previous file goes once the renamed one is written
+            .then(() => (origin.path === path ? undefined : this.project.getFileSystem().delete(origin.path)))
+            .catch(e => useLog("ERROR", "Error saving", path, e))
+        );
+      }
+    }
     return await Promise.all(p);
   }
 

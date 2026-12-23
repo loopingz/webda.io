@@ -169,7 +169,8 @@ export class HttpContext {
   /**
    * Set the client ip
    *
-   * An IPv4-mapped IPv6 address (`::ffff:10.0.0.1`) is stored as its IPv4 address
+   * The address is stored in its canonical form, see `normalizeIp`: an IPv4-mapped IPv6 address
+   * (`::ffff:10.0.0.1`) is stored as its IPv4 address
    * @param ip - the IP address
    * @returns this for chaining
    */

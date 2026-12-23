@@ -1466,6 +1466,9 @@ class HttpServerTest extends WebdaApplicationTest {
     // IPv4 clients of a dual-stack socket are reported as IPv4
     assert.strictEqual(await ip("::ffff:127.0.0.1"), "127.0.0.1");
     assert.strictEqual(await ip("::ffff:10.1.1.1", "::ffff:203.0.113.9"), "203.0.113.9");
+    // IPv6 clients get one text form, whatever the proxy wrote
+    assert.strictEqual(await ip("2001:db8::1"), "2001:db8::1");
+    assert.strictEqual(await ip("10.1.1.1", "2001:DB8:0:0:0:0:0:1"), "2001:db8::1");
     // Same address as the traced one
     const req = this.fakeRequest("::ffff:10.1.1.1", { "x-forwarded-for": "1.2.3.4, ::FFFF:203.0.113.9" });
     assert.strictEqual(server.resolveClientIp(req), "203.0.113.9");
@@ -1473,15 +1476,31 @@ class HttpServerTest extends WebdaApplicationTest {
 
   @test
   normalizeIp() {
+    // IPv4-mapped IPv6 addresses, dotted or hexadecimal
     assert.strictEqual(normalizeIp("::ffff:127.0.0.1"), "127.0.0.1");
     assert.strictEqual(normalizeIp("::FFFF:10.0.0.1"), "10.0.0.1");
+    assert.strictEqual(normalizeIp("::ffff:7f00:1"), "127.0.0.1");
+    assert.strictEqual(normalizeIp("0:0:0:0:0:FFFF:CB00:7109"), "203.0.113.9");
     assert.strictEqual(normalizeIp("127.0.0.1"), "127.0.0.1");
+    // One text form per IPv6 address
     assert.strictEqual(normalizeIp("::1"), "::1");
-    assert.strictEqual(normalizeIp("2001:db8::1"), "2001:db8::1");
-    // Hexadecimal form and anything that is not an IPv4-mapped address are left as they are
-    assert.strictEqual(normalizeIp("::ffff:7f00:1"), "::ffff:7f00:1");
+    assert.strictEqual(normalizeIp("0:0:0:0:0:0:0:1"), "::1");
+    assert.strictEqual(normalizeIp("2001:DB8:0:0:0:0:0:1"), "2001:db8::1");
+    assert.strictEqual(normalizeIp("2001:0db8::0001"), "2001:db8::1");
+    assert.strictEqual(normalizeIp("FE80::1%eth0"), "fe80::1%eth0");
+    // Not IPv4-mapped: an IPv6 address
+    assert.strictEqual(normalizeIp("::1.2.3.4"), "::102:304");
+    // Brackets, port and spaces
+    assert.strictEqual(normalizeIp("[2001:DB8::1]"), "2001:db8::1");
+    assert.strictEqual(normalizeIp("[::1]:443"), "::1");
+    assert.strictEqual(normalizeIp("[::ffff:10.0.0.1]:443"), "10.0.0.1");
+    assert.strictEqual(normalizeIp("10.0.0.1:443"), "10.0.0.1");
+    assert.strictEqual(normalizeIp(" 10.0.0.1 "), "10.0.0.1");
+    // Anything that is not an IP address is left as it is
     assert.strictEqual(normalizeIp("::ffff:999.0.0.1"), "::ffff:999.0.0.1");
     assert.strictEqual(normalizeIp("::ffff:"), "::ffff:");
+    assert.strictEqual(normalizeIp("999.0.0.1:443"), "999.0.0.1:443");
+    assert.strictEqual(normalizeIp("[nope]:443"), "[nope]:443");
     assert.strictEqual(normalizeIp("unknown"), "unknown");
     assert.strictEqual(normalizeIp(""), "");
     assert.strictEqual(normalizeIp(undefined), undefined);
@@ -1542,8 +1561,10 @@ class HttpServerTest extends WebdaApplicationTest {
       return r;
     };
     assert.strictEqual(server.resolveClientIp(req("10.1.1.1", "unknown, 10.0.0.5")), "unknown");
-    assert.strictEqual(server.resolveClientIp(req("10.1.1.1", "1.2.3.4:5678")), "1.2.3.4:5678");
-    assert.strictEqual(server.resolveClientIp(req("10.1.1.1", "[::1]:80")), "[::1]:80");
+    // A hop written with a port or brackets is read as its address
+    assert.strictEqual(server.resolveClientIp(req("10.1.1.1", "1.2.3.4:5678")), "1.2.3.4");
+    assert.strictEqual(server.resolveClientIp(req("10.1.1.1", "[::1]:80")), "::1");
+    assert.strictEqual(server.resolveClientIp(req("10.1.1.1", "[2001:DB8:0:0::1]:80, 10.0.0.5:443")), "2001:db8::1");
     assert.strictEqual(server.resolveClientIp(req(undefined)), undefined);
     assert.strictEqual(server.resolveClientIp(req(undefined, "1.2.3.4")), undefined);
     // Repeated headers as an array: one list of hops

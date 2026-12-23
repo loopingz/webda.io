@@ -20,6 +20,9 @@ export class MyService extends Service {
   @Cron("0 5 * * *", "First", "eu")
   @Cron("0 6 * * *", "Second", "us")
   async twice(region: string) {}
+
+  @Cron("0 7 * * *", "Internal", true)
+  private async internal(full: boolean) {}
 }
 
 /** @WebdaModda */
@@ -53,6 +56,12 @@ export class SkippedService extends Service {
 
   @Cron("0 3 * * *", "Options", { full: true })
   async options(options: { full: boolean }) {}
+
+  @Cron("0 3 * * *", "Missing", true)
+  async missing(full: boolean, region: string) {}
+
+  @Cron("0 3 * * *", "Ambiguous", { filter: "open" })
+  async ambiguous(filter: { filter: string }) {}
 
   @Timer("0 3 * * *", "Other package", true)
   async other(full: boolean) {}

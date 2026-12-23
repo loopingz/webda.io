@@ -18,11 +18,12 @@ suite("migrateCron", () => {
     logger.close();
   });
 
-  const warnings = () =>
+  const logs = (level: string) =>
     logger
       .getLogs()
-      .filter(l => l.log?.level === "WARN")
+      .filter(l => l.log?.level === level)
       .map(l => l.log!.args.join(" "));
+  const warnings = () => logs("WARN");
 
   /**
    * Run the module on a source, and check that a second run changes nothing
@@ -51,41 +52,51 @@ suite("migrateCron", () => {
   test("turns the fixture into its output, which is a fixed point", () => {
     const output = readFileSync(join(FIXTURES, "cron.output.ts"), "utf-8");
     const sourceFile = new Project().addSourceFileAtPath(join(FIXTURES, "cron.ts"));
-    const skipped = [
-      /cron\.ts:\d+ @Cron of tooMany is not migrated: it has more arguments/,
-      /cron\.ts:\d+ @Cron of destructured is not migrated: .*destructured/,
-      /cron\.ts:\d+ @Cron of rest is not migrated: .*rest/,
-      /cron\.ts:\d+ @Cron of spread is not migrated: .*spread/,
-      /cron\.ts:\d+ @Cron of options is not migrated: .*options/
-    ].map(message => expect.stringMatching(message));
+    const lines = output.split("\n");
+    const at = (method: string, offset: number) => lines.findIndex(line => line.includes(` ${method}(`)) + 1 - offset;
+    const skipped = Object.entries({
+      tooMany: "it has more arguments than the method has parameters",
+      destructured: "the method has a destructured parameter",
+      rest: "the method has a rest parameter",
+      spread: "its arguments are spread",
+      options: "its object can be the input or the value of options",
+      missing: "region is required and has no value",
+      ambiguous: "its object can be the input or the value of filter"
+    }).map(([method, reason]) =>
+      expect.stringContaining(`cron.ts:${at(method, 1)} @Cron of SkippedService.${method} is not migrated: ${reason}`)
+    );
 
     migrateCron(sourceFile);
     expect(sourceFile.getFullText()).toBe(output);
-    expect(warnings()).toEqual([
-      ...skipped,
-      expect.stringMatching(/cron\.ts @Operation\(\) is added to nightly, reconcile, aliased, twice: .*hidden/)
-    ]);
-    const line = readFileSync(join(FIXTURES, "cron.ts"), "utf-8")
-      .split("\n")
-      .findIndex(l => l.includes("Too many"));
-    expect(warnings()[0]).toContain(`cron.ts:${line + 1} `);
+    expect(warnings()).toEqual(skipped);
+    expect(logs("INFO")).toEqual(
+      Object.entries({ nightly: 2, reconcile: 2, aliased: 2, twice: 3, internal: 2 }).map(([method, offset]) =>
+        expect.stringContaining(
+          `cron.ts:${at(method, offset)} MyService.${method} is now an operation, hidden from the transports`
+        )
+      )
+    );
 
     migrateCron(sourceFile);
     expect(sourceFile.getFullText()).toBe(output);
-    expect(warnings().slice(6)).toEqual(skipped);
+    expect(warnings().slice(skipped.length)).toEqual(skipped);
+    expect(logs("INFO")).toHaveLength(5);
   });
 
   test.each([
     [
       "adds @Operation and its import",
       service(`@Cron("0 3 * * *", "Nightly")\n  async nightly() {}`, "Cron, Service"),
-      service(`@Operation()\n  @Cron("0 3 * * *", "Nightly")\n  async nightly() {}`, "Cron, Service, Operation")
+      service(
+        `@Operation({ hidden: true })\n  @Cron("0 3 * * *", "Nightly")\n  async nightly() {}`,
+        "Cron, Service, Operation"
+      )
     ],
     [
       "names the arguments from the parameters",
       service(`@Cron("0 3 * * *", "Nightly", true, "eu")\n  async reconcile(full: boolean, region: string) {}`),
       service(
-        `@Operation()\n  @Cron("0 3 * * *", "Nightly", { full: true, region: "eu" })\n  async reconcile(full: boolean, region: string) {}`
+        `@Operation({ hidden: true })\n  @Cron("0 3 * * *", "Nightly", { full: true, region: "eu" })\n  async reconcile(full: boolean, region: string) {}`
       )
     ],
     [
@@ -145,6 +156,27 @@ suite("migrateCron", () => {
     ["an object that is not the named input", `@Cron("* * * * *", "", { a: 1 })\n  async run(options: any) {}`],
     ["an empty object for a required parameter", `@Cron("* * * * *", "", {})\n  async run(options: any) {}`],
     ["an object with a spread", `@Cron("* * * * *", "", { ...values })\n  async run(options: any) {}`],
+    ["a required parameter without argument", `@Cron("* * * * *")\n  async run(a: number) {}`],
+    ["a required parameter after the arguments", `@Cron("* * * * *", "", 1)\n  async run(a: number, b: number) {}`],
+    ["a required parameter given undefined", `@Cron("* * * * *", "", undefined, 1)\n  async run(a: any, b: number) {}`],
+    [
+      "an operation whose input misses a required parameter",
+      `@Operation()\n  @Cron("* * * * *", "", { a: 1 })\n  async run(a: number, b: number) {}`
+    ],
+    [
+      "an operation called without a required parameter",
+      `@Operation()\n  @Cron("* * * * *")\n  async run(a: number) {}`
+    ],
+    ["an empty object without @Operation", `@Cron("* * * * *", "", {})\n  async run(options?: any) {}`],
+    [
+      "an object with the name of the parameter",
+      `@Cron("* * * * *", "", { a: "x" })\n  async run(a: { a: string }) {}`
+    ],
+    ["an object naming every parameter", `@Cron("* * * * *", "", { a: 1, b: 2 })\n  async run(a: any, b: any) {}`],
+    [
+      "an operation whose input has another name",
+      `@Operation()\n  @Cron("* * * * *", "", { b: 1 })\n  async run(a?: any) {}`
+    ],
     ["a value of unknown type", `@Cron("* * * * *", "", values)\n  async run(options: any) {}`],
     [
       "overloads",
@@ -215,29 +247,86 @@ suite("migrateCron", () => {
   ])("imports Operation %s", (_, before, after) => {
     const method = `@Cron("* * * * *")\n  async run() {}\n}\n`;
     expect(transform(`${before}\n/** See {@link Operation} */\nclass A {\n  ${method}`).output).toBe(
-      `${after}\n/** See {@link Operation} */\nclass A {\n  @Operation()\n  ${method}`
+      `${after}\n/** See {@link Operation} */\nclass A {\n  @Operation({ hidden: true })\n  ${method}`
     );
   });
 
-  test("migrates a decorator used through a namespace", () => {
-    expect(
-      transform(`import * as webda from "@webda/core";
+  test("migrates a @Cron used through a namespace", () => {
+    const { output, reports } = transform(`import * as webda from "@webda/core";
 class A {
   @webda.Cron("* * * * *", "", 1)
   async run(size: number) {}
-  @webda.Operation() @webda.Cron("* * * * *", "", 1)
-  async exposed(size: number) {}
-}
-`).output
-    ).toBe(`import * as webda from "@webda/core";
-import { Operation } from "@webda/core";
-class A {
-  @Operation()
-  @webda.Cron("* * * * *", "", { size: 1 })
-  async run(size: number) {}
-  @webda.Operation() @webda.Cron("* * * * *", "", { size: 1 })
-  async exposed(size: number) {}
 }
 `);
+    expect(output).toBe(`import * as webda from "@webda/core";
+import { Operation } from "@webda/core";
+class A {
+  @Operation({ hidden: true })
+  @webda.Cron("* * * * *", "", { size: 1 })
+  async run(size: number) {}
+}
+`);
+    expect(reports).toEqual([]);
+  });
+
+  test.each([
+    ["an alias", `import { Cron, Operation as Op } from "@webda/core";`, "@Op()"],
+    ["a namespace", `import * as webda from "@webda/core";\nimport { Cron } from "@webda/core";`, "@webda.Operation()"]
+  ])("reports an @Operation used through %s, that the build does not find", (_, imports, operation) => {
+    const source = `${imports}\nclass A {\n  ${operation}\n  @Cron("* * * * *", "", true)\n  async run(full: boolean) {}\n}\n`;
+    const { output, reports } = transform(source);
+    expect(output).toBe(source);
+    expect(reports).toEqual([expect.stringMatching(/A\.run is not migrated: .*`@Operation`/)]);
+  });
+
+  test("accepts an operation that receives its context", () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      "/node_modules/@webda/core/index.d.ts",
+      `export class OperationContext {}
+export class WebContext extends OperationContext {}
+export const Cron: any;
+export const Operation: any;`
+    );
+    const source = `import { Cron, Operation, WebContext } from "@webda/core";
+class A {
+  @Operation()
+  @Cron("* * * * *", "", { full: true })
+  async run(context: WebContext, full: boolean) {}
+}
+`;
+    const sourceFile = project.createSourceFile("/test.ts", source);
+    migrateCron(sourceFile);
+    expect(sourceFile.getFullText()).toBe(source);
+    expect(warnings()).toEqual([]);
+  });
+
+  test.each([
+    ["a named export", `export { Cron } from "@webda/core";`, `import { Cron } from "./barrel";`, "Cron"],
+    ["a renamed export", `export { Cron as Every } from "@webda/core";`, `import { Every } from "./barrel";`, "Every"],
+    ["an export of everything", `export * from "@webda/core";`, `import { Cron } from "./barrel";`, "Cron"],
+    ["a namespace", `export * from "@webda/core";`, `import * as barrel from "./barrel";`, "barrel.Cron"]
+  ])("reports a Cron exported again by another file: %s", (_, barrel, declaration, name) => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile("/node_modules/@webda/core/index.d.ts", "export declare const Cron: any;");
+    project.createSourceFile("/barrel.ts", barrel);
+    const source = `${declaration}\nclass A {\n  @${name}("* * * * *", "", true)\n  async run(full: boolean) {}\n}\n`;
+    const sourceFile = project.createSourceFile("/test.ts", source);
+    migrateCron(sourceFile);
+    expect(sourceFile.getFullText()).toBe(source);
+    expect(warnings()).toEqual([
+      expect.stringMatching(/test\.ts:3 @Cron of A\.run is not migrated: import it from @webda\/core/)
+    ]);
+  });
+
+  test("reports an exported again Cron when @webda/core is not installed", () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile("/barrel.ts", `export { Cron } from "@webda/core";`);
+    const sourceFile = project.createSourceFile(
+      "/test.ts",
+      `import { Cron } from "./barrel";\nclass A {\n  @Cron("* * * * *")\n  async run() {}\n}\n`
+    );
+    migrateCron(sourceFile);
+    expect(warnings()).toHaveLength(1);
   });
 });

@@ -70,22 +70,26 @@ input that names the parameters of the method. See [Cron: v3 to v4](../../Migrat
 
 | Before | After |
 | --- | --- |
-| `@Cron("0 3 * * *", "Nightly")` | `@Operation()` is added above, with its import |
+| `@Cron("0 3 * * *", "Nightly")` | `@Operation({ hidden: true })` is added above, with its import |
 | `@Cron("0 3 * * *", "Nightly", true, "eu")` on `reconcile(full: boolean, region: string)` | `@Cron("0 3 * * *", "Nightly", { full: true, region: "eu" })` |
 
-A method that already has `@Operation`, and an input that already names the parameters, stay as they are.
-
-:::warning
-The transports expose operations: a method that only the scheduler called can now be called from the API. The module
-reports the methods it adds `@Operation()` to. Use `@Operation({ hidden: true })` to keep one internal.
-:::
+The added operations are hidden. Only the scheduler called these methods, and the REST, GraphQL, gRPC and MCP
+transports expose every operation that is not hidden. The scheduler runs a hidden operation like any other. The module
+lists the methods it turns into operations. To expose one deliberately, remove `hidden: true` and set the `permission`
+it requires. An existing `@Operation` is never modified.
 
 These decorators are reported, and their method is left alone:
 
+- a required parameter without value: Webda 3 passed `undefined`, Webda 4 refuses to start. Give it a value, or make it
+  optional
+- an object as the only argument of a method without `@Operation`: it can be the value of the first parameter or the
+  input of Webda 4. For a method `run(options)`, write `{ options: { full: true } }`, and add the `@Operation`
+- a variable holding an object as the only argument, or an object whose keys are not the parameters
 - more arguments than parameters, a spread argument, a rest or destructured parameter, or overloads
-- a single argument that can be either the input or the value of the first parameter: a variable holding an object, or an
-  object whose keys are not the parameters. Write `{ options: { full: true } }` for a method `run(options)`
-- a `@Cron` on something else than an instance method, or on a method whose name is private or computed
+- a `@Cron` on something else than an instance method, or on a method whose name is private (`#run`) or computed
+- an `@Operation` written under another name, such as an alias or `@webda.Operation()`: `webdac build` does not find it,
+  and generates no input schema
+- a `Cron` imported from a file that exports it again: import it from `@webda/core`
 - a file where `Operation` is the name of something else
 
 ## How it works

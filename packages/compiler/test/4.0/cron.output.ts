@@ -7,23 +7,27 @@ export class MyService extends Service {
   /**
    * Without argument
    */
-  @Operation()
+  @Operation({ hidden: true })
   @Cron("0 3 * * *", "Nightly")
   async nightly() {}
 
   // Named from the parameters
-  @Operation()
+  @Operation({ hidden: true })
   @Cron("0 3 * * *", "Nightly", { full: true, region: "eu" }) // Europe first
   async reconcile(full: boolean, region: string) {}
 
-  @Operation()
+  @Operation({ hidden: true })
   @Every("0 4 * * *", "Aliased", /* size */ { size: 10 })
   async aliased(size: number = 5, region?: string) {}
 
-  @Operation()
+  @Operation({ hidden: true })
   @Cron("0 5 * * *", "First", { region: "eu" })
   @Cron("0 6 * * *", "Second", { region: "us" })
   async twice(region: string) {}
+
+  @Operation({ hidden: true })
+  @Cron("0 7 * * *", "Internal", { full: true })
+  private async internal(full: boolean) {}
 }
 
 /** @WebdaModda */
@@ -57,6 +61,12 @@ export class SkippedService extends Service {
 
   @Cron("0 3 * * *", "Options", { full: true })
   async options(options: { full: boolean }) {}
+
+  @Cron("0 3 * * *", "Missing", true)
+  async missing(full: boolean, region: string) {}
+
+  @Cron("0 3 * * *", "Ambiguous", { filter: "open" })
+  async ambiguous(filter: { filter: string }) {}
 
   @Timer("0 3 * * *", "Other package", true)
   async other(full: boolean) {}

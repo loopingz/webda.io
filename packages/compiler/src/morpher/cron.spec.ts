@@ -279,25 +279,38 @@ class A {
     expect(reports).toEqual([expect.stringMatching(/A\.run is not migrated: .*`@Operation`/)]);
   });
 
-  test("accepts an operation that receives its context", () => {
+  test.each([
+    ["alone", `"Nightly"`, "context: WebContext", `"Nightly"`],
+    [
+      "before a named input",
+      `"Nightly", { full: true }`,
+      "context: WebContext, full: boolean",
+      `"Nightly", { full: true }`
+    ],
+    ["after an argument to name", `"Nightly", true`, "full: boolean, context: WebContext", `"Nightly", { full: true }`]
+  ])("does not require the context of an operation: %s", (_, before, parameters, after) => {
     const project = new Project({ useInMemoryFileSystem: true });
     project.createSourceFile(
       "/node_modules/@webda/core/index.d.ts",
-      `export class OperationContext {}
-export class WebContext extends OperationContext {}
+      `export class IOperationContext<I = any> { input: I; }
+export class OperationContext<I = any, P = any> extends IOperationContext<I> { parameters: P; }
+export class WebContext<I = any, P = any> extends OperationContext<I, P> { url: string; }
 export const Cron: any;
 export const Operation: any;`
     );
-    const source = `import { Cron, Operation, WebContext } from "@webda/core";
+    const source = (args: string) =>
+      `import { Cron, Operation, WebContext } from "@webda/core";
 class A {
   @Operation()
-  @Cron("* * * * *", "", { full: true })
-  async run(context: WebContext, full: boolean) {}
+  @Cron("* * * * *", ${args})
+  async run(${parameters}) {}
 }
 `;
-    const sourceFile = project.createSourceFile("/test.ts", source);
+    const sourceFile = project.createSourceFile("/test.ts", source(before));
     migrateCron(sourceFile);
-    expect(sourceFile.getFullText()).toBe(source);
+    expect(sourceFile.getFullText()).toBe(source(after));
+    migrateCron(sourceFile);
+    expect(sourceFile.getFullText()).toBe(source(after));
     expect(warnings()).toEqual([]);
   });
 

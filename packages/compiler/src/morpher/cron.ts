@@ -126,7 +126,11 @@ function isPositional(node: Node): boolean {
  * @returns true for the context classes and their subclasses
  */
 function isContext(type: Type): boolean {
-  return CONTEXTS.includes(type.getSymbol()?.getName() ?? "") || type.getBaseTypes().some(isContext);
+  // An instantiated generic, such as `WebContext`, has no base types of its own
+  return (
+    CONTEXTS.includes(type.getSymbol()?.getName() ?? "") ||
+    (type.getTargetType() ?? type).getBaseTypes().some(isContext)
+  );
 }
 
 /**

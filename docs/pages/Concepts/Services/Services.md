@@ -88,8 +88,9 @@ leaves the parameter undefined. You do not repeat it in the code.
 | `["*"]`, `{"interval": 50}`    | `default`           | yes     | JSON arrays and objects, copied for each service                      |
 | `warn` on `"allow" \| "warn"`  | `default`           | yes     | unquoted, but one of the values of the union                          |
 | `2*${keepAlive}`, `"./${url}"` | `x-webda-default`   | yes     | templated expression over sibling parameters (`+ - * / % ( )` / text) |
+| `"10M"` on `FileSize` / `"1h"` on `Duration` | `default` | yes | value types tagged `@type number \| string` and `@WebdaAutoSetter` coerce strings automatically |
 | `info`, `twice the keepAlive`  | omitted             | no      | unquoted prose belongs in the property description                    |
-| `"10 MB"` on a `number`        | omitted             | no      | not a value of the property type                                      |
+| `"10 MB"` on a plain `number`  | omitted             | no      | not a value of the property type                                      |
 
 Templated defaults (`x-webda-default`) are evaluated after literal defaults, in dependency order, without `eval`:
 

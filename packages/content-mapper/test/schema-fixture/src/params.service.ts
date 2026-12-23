@@ -136,6 +136,10 @@ export class BroadParameters extends ServiceParameters implements Retryable {
   maskedOrNumber?: Masked | number;
   /** A class tagged with several JSON types. */
   span?: Span;
+  /** A class tagged with several JSON types unioned with primitives. */
+  spanOrPrimitive?: number | string | Span;
+  /** A class tagged with several JSON types unioned with boolean. */
+  spanOrBoolean?: Span | boolean;
   /** A class tagged with something else than JSON types. */
   opaque?: Opaque;
   /** Never reaches the schema. */

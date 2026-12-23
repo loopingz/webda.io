@@ -13,6 +13,13 @@ export class FileSizeTest {
     assert.strictEqual(+new FileSize("1 GB"), 1024 * 1024 * 1024);
     assert.strictEqual(+new FileSize("1 TB"), 1024 ** 4);
     assert.strictEqual(+new FileSize("1 PB"), 1024 ** 5);
+    assert.strictEqual(+new FileSize("1K"), 1024);
+    assert.strictEqual(+new FileSize("10M"), 10 * 1024 * 1024);
+    assert.strictEqual(+new FileSize("10m"), 10 * 1024 * 1024);
+    assert.strictEqual(+new FileSize("2G"), 2 * 1024 ** 3);
+    assert.strictEqual(+new FileSize("1T"), 1024 ** 4);
+    assert.strictEqual(+new FileSize("1P"), 1024 ** 5);
+    assert.strictEqual(+new FileSize(new FileSize("10M")), 10 * 1024 * 1024);
     assert.strictEqual(+new FileSize("1 ko"), 1024);
     assert.strictEqual(+new FileSize("1 mo"), 1024 * 1024);
     assert.strictEqual(+new FileSize("1 gO"), 1024 * 1024 * 1024);

@@ -126,6 +126,9 @@ describe("service schema defaults in the module", () => {
     expect(properties.delayer.default).toEqual({ interval: 50, type: "exponential" });
     expect(properties.exporter.default).toEqual({ sampling: 0.01 });
     expect(properties.ratio.default).toBe(2.5);
+    // Setter declared before getter uses the setter parameter type so `"10M"` is accepted as default
+    expect(properties.sizeLimit.type).toEqual(["string", "number"]);
+    expect(properties.sizeLimit.default).toBe("10M");
     // Numeric class initializers run in JS and are optional, not duplicated as schema default
     expect(properties.port.default).toBeUndefined();
     expect(entry.Schema.required ?? []).not.toContain("port");

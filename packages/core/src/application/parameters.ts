@@ -28,7 +28,48 @@ const PLACEHOLDER_PATH = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/;
 const FORBIDDEN_PATH_KEYS = new Set(["__proto__", "prototype", "constructor"]);
 
 /**
- * Read a dotted property path from `source` without traversing the prototype chain
+ * Check whether `key` is an own property or a subclass getter (never on `Object.prototype`)
+ * @param target - the object to inspect
+ * @param key - property name
+ * @returns true when `key` is safely readable from `target`
+ */
+function hasSafeProperty(target: object, key: string): boolean {
+  if (Object.hasOwn(target, key)) return true;
+  let proto = Object.getPrototypeOf(target);
+  while (proto && proto !== Object.prototype) {
+    const desc = Object.getOwnPropertyDescriptor(proto, key);
+    if (desc) return typeof desc.get === "function";
+    proto = Object.getPrototypeOf(proto);
+  }
+  return false;
+}
+
+/**
+ * Extract a finite numeric value from a plain number or a numeric value object (such as `FileSize` or `Duration`)
+ * @param value - the candidate operand
+ * @returns a finite number, or undefined
+ */
+function numericValueOf(value: unknown): number | undefined {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : undefined;
+  }
+  if (
+    value !== null &&
+    typeof value === "object" &&
+    !(value instanceof Date) &&
+    typeof value.valueOf === "function" &&
+    value.valueOf !== Object.prototype.valueOf
+  ) {
+    const primitive = value.valueOf();
+    if (typeof primitive === "number" && Number.isFinite(primitive)) {
+      return primitive;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Read a dotted property path from `source` without traversing `Object.prototype`
  * @param source - the parameters object
  * @param path - the dotted path
  * @returns `{ found, value }`
@@ -42,7 +83,7 @@ function readParameterPath(source: Record<string, unknown>, path: string): { fou
     if (FORBIDDEN_PATH_KEYS.has(key)) {
       return { found: false };
     }
-    if (current == null || typeof current !== "object" || !Object.hasOwn(current, key)) {
+    if (current == null || typeof current !== "object" || !hasSafeProperty(current, key)) {
       return { found: false };
     }
     current = (current as Record<string, unknown>)[key];
@@ -127,12 +168,13 @@ function evaluateArithmetic(expr: string, source: Record<string, unknown>): numb
       const end = expr.indexOf("}", pos + 2);
       if (end === -1) return undefined;
       const lookup = readParameterPath(source, expr.slice(pos + 2, end));
-      if (!lookup.found || typeof lookup.value !== "number" || !Number.isFinite(lookup.value)) {
+      const numeric = lookup.found ? numericValueOf(lookup.value) : undefined;
+      if (numeric === undefined) {
         return undefined;
       }
       placeholders++;
       pos = end + 1;
-      return lookup.value;
+      return numeric;
     }
     const numMatch = /^(?:\d+(?:\.\d+)?|\.\d+)/.exec(expr.slice(pos));
     if (numMatch) {
@@ -308,6 +350,24 @@ export class Parameters {
    */
   @NotEnumerable
   private defaultTemplates?: Record<string, ParameterDefaultTemplate>;
+
+  /**
+   * Backing storage for generated parameter accessors (e.g. `@WebdaAutoSetter` value types such as `FileSize` and `Duration`)
+   */
+  @NotEnumerable
+  protected __storage: Record<string, any> = {};
+
+  /**
+   * Serialize enumerable parameters along with any values held in generated accessor storage
+   * @returns plain object representation
+   */
+  toJSON(): any {
+    const result: Record<string, unknown> = {};
+    for (const key of Object.keys(this)) {
+      result[key] = (this as any)[key];
+    }
+    return Object.assign(result, this.__storage);
+  }
 
   /**
    * Set the literal and templated defaults {@link load} gives to parameters left undefined

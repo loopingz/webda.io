@@ -1,5 +1,6 @@
 import { suite, test } from "@webda/test";
 import { installConfigurationFactories } from "../application/application.js";
+import { FileSize } from "@webda/utils";
 import {
   DEFAULT_TEMPLATE_KEYWORD,
   extractSchemaDefaults,
@@ -176,6 +177,40 @@ class ServiceParametersTest {
     assert.strictEqual(explicitZero.ttl, 0);
     assert.strictEqual(explicitZero.grace, 500);
     assert.strictEqual(explicitZero.folder, "");
+  }
+
+  @test
+  accessorCoercionAndValueObjectTemplates() {
+    class SizeParameters extends ServiceParameters {
+      get limit(): FileSize | undefined {
+        return this.__storage["limit"];
+      }
+      set limit(value: number | string | FileSize | undefined) {
+        this.__storage["limit"] =
+          value !== undefined && value !== null ? (value instanceof FileSize ? value : new FileSize(value)) : value;
+      }
+      burst?: number;
+    }
+    const schema: any = {
+      properties: {
+        limit: { type: ["number", "string"], default: "10M" },
+        burst: { type: "integer", [DEFAULT_TEMPLATE_KEYWORD]: "2*${limit}" }
+      }
+    };
+    const params = new SizeParameters().setSchemaDefaults(schema).load({});
+    assert.ok(params.limit instanceof FileSize);
+    assert.strictEqual(params.limit.valueOf(), 10 * 1024 * 1024);
+    // Getter-backed FileSize participates in arithmetic templates via valueOf()
+    assert.strictEqual(params.burst, 20 * 1024 * 1024);
+    // toJSON includes __storage values while omitting internal @NotEnumerable fields
+    const serialized = JSON.parse(JSON.stringify(params));
+    assert.strictEqual(serialized.burst, 20 * 1024 * 1024);
+    assert.deepStrictEqual(serialized.limit, { value: 10 * 1024 * 1024 });
+    assert.strictEqual(serialized.__storage, undefined);
+    assert.strictEqual(serialized.defaults, undefined);
+    // Object.prototype properties are still blocked, and Date is not coerced as a numeric operand
+    assert.strictEqual(resolveTemplatedDefault("${toString}", "string", params as any), undefined);
+    assert.strictEqual(resolveTemplatedDefault("2*${when}", "number", { when: new Date() }), undefined);
   }
 
   @test

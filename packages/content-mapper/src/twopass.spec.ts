@@ -206,4 +206,65 @@ describe("runTwoPass generator diagnostics", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("coerces @WebdaAutoSetter value-type constructors on ServiceParameters without WEBDA_STORAGE", async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const dir = mkdtempSync(join(tmpdir(), "webda-params-autosetter-"));
+    try {
+      writeFileSync(
+        join(dir, "tsconfig.json"),
+        JSON.stringify({
+          compilerOptions: {
+            target: "ES2022",
+            module: "NodeNext",
+            moduleResolution: "NodeNext",
+            strict: true,
+            noEmit: true
+          },
+          include: ["src/**/*"]
+        })
+      );
+      mkdirSync(join(dir, "src"), { recursive: true });
+      writeFileSync(
+        join(dir, "src", "runtime.ts"),
+        [
+          `export class ServiceParameters { protected __storage: Record<string, any> = {}; }`,
+          `/** @type number | string */`,
+          `export class Size {`,
+          `  bytes: number;`,
+          `  /** @WebdaAutoSetter */`,
+          `  constructor(v: number | string) { this.bytes = typeof v === "number" ? v : parseInt(v, 10); }`,
+          `}`
+        ].join("\n")
+      );
+      writeFileSync(
+        join(dir, "src", "upload.service.ts"),
+        [
+          `import { ServiceParameters, Size } from "./runtime.js";`,
+          `export class UploadParameters extends ServiceParameters {`,
+          `  /** @default "10M" */`,
+          `  limit?: Size;`,
+          `  nullableLimit?: Size | null;`,
+          `}`
+        ].join("\n")
+      );
+      const res = runTwoPass({
+        configFile: join(dir, "tsconfig.json"),
+        rootDir: join(dir, "src"),
+        storageModule: "./runtime.js",
+        qlModule: "./runtime.js"
+      });
+      expect(res.diagnostics).toEqual([]);
+      const text = res.injected.get(join(dir, "src", "upload.service.ts").replace(/\\/g, "/"));
+      expect(text).toContain("get limit(): Size | undefined");
+      expect(text).toContain("set limit(value: string | number | Size | undefined)");
+      expect(text).toContain("get nullableLimit(): Size | null | undefined");
+      expect(text).toContain("set nullableLimit(value: string | number | Size | null | undefined)");
+      expect(text).toContain('this.__storage["limit"]');
+      expect(text).not.toContain("WEBDA_STORAGE");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

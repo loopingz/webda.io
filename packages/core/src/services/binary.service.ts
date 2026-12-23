@@ -1255,11 +1255,11 @@ export class BinaryParameters extends ServiceParameters {
   models: { [key: /** Store service name @serviceName */ string]: /** Model names @modelName */ string[] };
 
   /**
-   * Define the maximum filesize to accept as direct upload (in bytes, or a size string like `"10 MB"`)
+   * Define the maximum filesize to accept as direct upload (in bytes, or a size string like `"10M"` / `"10 MB"`)
    *
-   * @default 10485760
+   * @default "10 MB"
    */
-  set maxFileSize(value: number | string) {
+  set maxFileSize(value: number | string | FileSize) {
     this._maxFileSize = new FileSize(value).valueOf();
   }
   /**
@@ -1272,7 +1272,7 @@ export class BinaryParameters extends ServiceParameters {
   /**
    * Maximum size accepted for a direct-to-bucket upload, undefined means no limit
    */
-  set maxUploadSize(value: number | string | undefined) {
+  set maxUploadSize(value: number | string | FileSize | undefined) {
     this._maxUploadSize = value === undefined ? undefined : new FileSize(value).valueOf();
   }
 

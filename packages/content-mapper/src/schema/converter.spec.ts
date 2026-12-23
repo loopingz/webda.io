@@ -206,6 +206,14 @@ describe("SchemaConverter", () => {
       type: ["number", "string"],
       description: "A class tagged with several JSON types."
     });
+    expect(properties.spanOrPrimitive).toEqual({
+      type: ["string", "number"],
+      description: "A class tagged with several JSON types unioned with primitives."
+    });
+    expect(properties.spanOrBoolean).toEqual({
+      type: ["number", "string", "boolean"],
+      description: "A class tagged with several JSON types unioned with boolean."
+    });
     expect(schema.definitions?.Span).toBeUndefined();
     // Not JSON types: the object shape and the raw tag are kept, as before
     expect(properties.opaque.$ref).toBe("#/definitions/Opaque");

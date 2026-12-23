@@ -123,10 +123,13 @@
         "description": "Parameters for BinaryService, defining model mappings and max upload size",
         "properties": {
           "maxFileSize": {
-            "default": 10485760,
-            "description": "Define the maximum filesize to accept as direct upload (in bytes, or a size string like `\"10 MB\"`)\nGet the max file size in bytes",
+            "default": "10 MB",
+            "description": "Define the maximum filesize to accept as direct upload (in bytes, or a size string like `\"10M\"` / `\"10 MB\"`)\nGet the max file size in bytes",
             "returns": "the result number",
-            "type": "number"
+            "type": [
+              "string",
+              "number"
+            ]
           },
           "maxUploadSize": {
             "description": "Maximum size accepted for a direct-to-bucket upload, undefined means no limit",
@@ -332,7 +335,10 @@
                 "description": "Set max age\nGet the max age in seconds, defaulting to 7 days",
                 "minimum": 1,
                 "returns": "the result number",
-                "type": "number"
+                "type": [
+                  "string",
+                  "number"
+                ]
               },
               "name": {
                 "description": "Name of the cookie",
@@ -1290,9 +1296,13 @@
             "type": "number"
           },
           "requestLimit": {
-            "default": 10485760,
-            "description": "Will not try to parse request bigger than this (bytes, 10 MiB by default)\n\nThis parameter can be overriden by a direct call to\ngetHttpContext().getRawBody(xxx)",
-            "type": "number"
+            "default": "10M",
+            "description": "Will not try to parse request bigger than this (bytes, or a size string like `\"10M\"` / `\"10 MB\"`)\n\nThis parameter can be overriden by a direct call to\ngetHttpContext().getRawBody(xxx)\nGet the request size limit in bytes",
+            "returns": "the limit in bytes, or undefined",
+            "type": [
+              "string",
+              "number"
+            ]
           },
           "requestTimeout": {
             "default": 60000,

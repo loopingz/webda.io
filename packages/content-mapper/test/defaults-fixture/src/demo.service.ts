@@ -95,6 +95,16 @@ export class DemoParameters extends BaseParameters {
    * Use templates to read them from the environment
    */
   credentials?: Record<string, string>;
+  /**
+   * Setter declared before getter: input schema reads the setter parameter type
+   * @default "10M"
+   */
+  set sizeLimit(value: number | string) {
+    void value;
+  }
+  get sizeLimit(): number {
+    return 0;
+  }
   /** Initialized fields keep their initializer */
   port: number = 8080;
 }

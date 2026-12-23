@@ -1,4 +1,4 @@
-import { suite, test } from "@webda/test";
+import { suite, test, timeout } from "@webda/test";
 import * as assert from "assert";
 import { execFile } from "child_process";
 import { mkdtemp, readFile, rm } from "fs/promises";
@@ -51,7 +51,9 @@ class PlainNodeTest {
     }
   }
 
+  // Starts a Node process that compiles TSX: over the default 5s on a loaded CI runner
   @test
+  @timeout(30000)
   async precompileTsxSources() {
     this.output = await mkdtemp(resolve("test/tmp-"));
     const lib = pathToFileURL(resolve("lib/precompile.js")).href;

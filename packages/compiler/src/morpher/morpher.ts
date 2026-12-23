@@ -2,6 +2,7 @@ import { Project, ProjectOptions, SourceFile } from "ts-morph";
 import { updateImports } from "./imports.js";
 import { removeFilterRegistrations } from "./capabilities.js";
 import { annotatePrefixedAttributes } from "./visibility.js";
+import { migrateCron } from "./cron.js";
 import { useLog, useWorkerOutput } from "@webda/workout";
 import { diffLines } from "diff";
 
@@ -55,7 +56,8 @@ export class WebdaMorpher {
   modules: { [key: string]: (sourceFile: SourceFile) => void } = {
     updateImports: sourceFile => updateImports(sourceFile, replacePackages),
     capabilities: removeFilterRegistrations,
-    visibility: annotatePrefixedAttributes
+    visibility: annotatePrefixedAttributes,
+    cron: migrateCron
   };
 
   /** Create a new WebdaMorpher.

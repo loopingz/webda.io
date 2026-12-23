@@ -63,6 +63,31 @@ a `*Model` class or tagged `@WebdaModel`):
 The attributes keep their name. Private, protected and static attributes are left alone: they are in no schema.
 See [Models](../../Concepts/Models/Models.md#attributes).
 
+### `cron`
+
+Webda 3 called a `@Cron` method with the arguments that follow the description. Webda 4 calls an operation, with an
+input that names the parameters of the method. See [Cron: v3 to v4](../../Migration/Cron-v3-to-v4.md).
+
+| Before | After |
+| --- | --- |
+| `@Cron("0 3 * * *", "Nightly")` | `@Operation()` is added above, with its import |
+| `@Cron("0 3 * * *", "Nightly", true, "eu")` on `reconcile(full: boolean, region: string)` | `@Cron("0 3 * * *", "Nightly", { full: true, region: "eu" })` |
+
+A method that already has `@Operation`, and an input that already names the parameters, stay as they are.
+
+:::warning
+The transports expose operations: a method that only the scheduler called can now be called from the API. The module
+reports the methods it adds `@Operation()` to. Use `@Operation({ hidden: true })` to keep one internal.
+:::
+
+These decorators are reported, and their method is left alone:
+
+- more arguments than parameters, a spread argument, a rest or destructured parameter, or overloads
+- a single argument that can be either the input or the value of the first parameter: a variable holding an object, or an
+  object whose keys are not the parameters. Write `{ options: { full: true } }` for a method `run(options)`
+- a `@Cron` on something else than an instance method, or on a method whose name is private or computed
+- a file where `Operation` is the name of something else
+
 ## How it works
 
 `WebdaMorpher` opens a ts-morph `Project` from `<appPath>/tsconfig.json`. Each module is a function

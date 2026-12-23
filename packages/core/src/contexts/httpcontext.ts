@@ -3,6 +3,7 @@ import { type IncomingHttpHeaders } from "http";
 import { Readable } from "stream";
 import { HttpError, UnsupportedMediaType } from "../errors/errors.js";
 import type { ClientCertificate } from "./clientcertificate.js";
+import { normalizeIp } from "../services/subnetchecker.js";
 
 /**
  * HTTP method type type definition
@@ -167,11 +168,13 @@ export class HttpContext {
 
   /**
    * Set the client ip
+   *
+   * An IPv4-mapped IPv6 address (`::ffff:10.0.0.1`) is stored as its IPv4 address
    * @param ip - the IP address
    * @returns this for chaining
    */
   setClientIp(ip: string): this {
-    this.clientIp = ip;
+    this.clientIp = normalizeIp(ip);
     return this;
   }
 

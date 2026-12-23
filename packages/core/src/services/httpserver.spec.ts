@@ -18,7 +18,7 @@ import { RESTOperationsTransport, RESTOperationsTransportParameters } from "../r
 import { HttpContext } from "../contexts/httpcontext.js";
 import { createChecker } from "is-in-subnet";
 import { registerRequestTracer } from "./requesttracer.js";
-import { createSubnetChecker } from "./subnetchecker.js";
+import { createSubnetChecker, normalizeIp } from "./subnetchecker.js";
 import { Session } from "../session/session.js";
 import { Context } from "../contexts/icontext.js";
 import { Service } from "./service.js";
@@ -1443,6 +1443,48 @@ class HttpServerTest extends WebdaApplicationTest {
         process.env.PORT = env;
       }
     }
+  }
+
+  @test
+  async contextClientIpIsResolved() {
+    const server = this.replaceServer({ trustedProxies: ["10.0.0.0/8"] });
+    (server as any).subnetChecker = createSubnetChecker(["10.0.0.0/8"]);
+    server.newContext = (async (info: any) => info) as any;
+    const ip = async (remote: string, xff?: string) =>
+      (
+        (await server.getContextFromRequest(this.fakeRequest(remote, xff ? { "x-forwarded-for": xff } : {}), {
+          writeHead: () => {}
+        } as any)) as any
+      ).http.getClientIp();
+    // Several hops: the address seen by the last trusted proxy, not the raw header
+    assert.strictEqual(await ip("10.1.1.1", "10.1.2.3, 192.168.1.5"), "192.168.1.5");
+    // An entry added by the client in front of the proxy one is ignored
+    assert.strictEqual(await ip("10.1.1.1", "1.2.3.4, 203.0.113.9"), "203.0.113.9");
+    assert.strictEqual(await ip("10.1.1.1", "203.0.113.9, 10.2.2.2"), "203.0.113.9");
+    // Direct connection
+    assert.strictEqual(await ip("198.51.100.1"), "198.51.100.1");
+    // IPv4 clients of a dual-stack socket are reported as IPv4
+    assert.strictEqual(await ip("::ffff:127.0.0.1"), "127.0.0.1");
+    assert.strictEqual(await ip("::ffff:10.1.1.1", "::ffff:203.0.113.9"), "203.0.113.9");
+    // Same address as the traced one
+    const req = this.fakeRequest("::ffff:10.1.1.1", { "x-forwarded-for": "1.2.3.4, ::FFFF:203.0.113.9" });
+    assert.strictEqual(server.resolveClientIp(req), "203.0.113.9");
+  }
+
+  @test
+  normalizeIp() {
+    assert.strictEqual(normalizeIp("::ffff:127.0.0.1"), "127.0.0.1");
+    assert.strictEqual(normalizeIp("::FFFF:10.0.0.1"), "10.0.0.1");
+    assert.strictEqual(normalizeIp("127.0.0.1"), "127.0.0.1");
+    assert.strictEqual(normalizeIp("::1"), "::1");
+    assert.strictEqual(normalizeIp("2001:db8::1"), "2001:db8::1");
+    // Hexadecimal form and anything that is not an IPv4-mapped address are left as they are
+    assert.strictEqual(normalizeIp("::ffff:7f00:1"), "::ffff:7f00:1");
+    assert.strictEqual(normalizeIp("::ffff:999.0.0.1"), "::ffff:999.0.0.1");
+    assert.strictEqual(normalizeIp("::ffff:"), "::ffff:");
+    assert.strictEqual(normalizeIp("unknown"), "unknown");
+    assert.strictEqual(normalizeIp(""), "");
+    assert.strictEqual(normalizeIp(undefined), undefined);
   }
 
   @test

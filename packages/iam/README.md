@@ -78,6 +78,10 @@ Casbin expressions over `r.ctx`:
 | `r.ctx.http`        | `{ method, ip, host }` for HTTP calls              |
 | `r.ctx.now`         | epoch milliseconds                                 |
 
+`r.ctx.http.ip` is the client address resolved by the `HttpServer`: behind its `trustedProxies`, the address the last
+trusted proxy saw in `X-Forwarded-For`, never the raw header. An IPv4 client is always reported as an IPv4 address
+(`127.0.0.1`, not `::ffff:127.0.0.1`), so IPv4 literals and CIDRs match it.
+
 Allowed: literals, arrays, comparisons, `&&`, `||`, `!`, arithmetic, `? :`, and the functions `globMatch`, `keyMatch`,
 `ipMatch`, `includes`. Access to `constructor`, `__proto__` and `prototype`, other functions, and computed keys that
 are not literals are rejected. A condition that fails while evaluated refuses the call.

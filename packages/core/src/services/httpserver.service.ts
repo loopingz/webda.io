@@ -13,7 +13,7 @@ import { createSecureServer, createServer as createHttp2Server, Http2SecureServe
 import type { Http2Server } from "node:http2";
 import { HttpContext, HttpMethodType } from "../contexts/httpcontext.js";
 import { AddressInfo, Socket } from "node:net";
-import { createSubnetChecker } from "./subnetchecker.js";
+import { createSubnetChecker, normalizeIp } from "./subnetchecker.js";
 import { traceRequest, useRequestTracer } from "./requesttracer.js";
 import { useLog } from "@webda/workout";
 import { CancelablePromise, State } from "@webda/utils";
@@ -964,7 +964,7 @@ export class HttpServer<
     }
 
     const httpContext = new HttpContext(vhost, <HttpMethodType>req.method, req.url, protocol, port, headers as any);
-    httpContext.setClientIp(httpContext.getUniqueHeader("x-forwarded-for", req.socket?.remoteAddress));
+    httpContext.setClientIp(this.resolveClientIp(req));
     httpContext.setClientCertificate(clientCertificate);
 
     if (["PUT", "PATCH", "POST", "DELETE"].includes(req.method)) {
@@ -978,6 +978,9 @@ export class HttpServer<
    *
    * The `X-Forwarded-For` header is walked from the right, skipping the trusted proxies, and only read when the
    * socket peer is itself a trusted proxy. When every hop is trusted, the leftmost one is returned.
+   *
+   * An IPv4-mapped IPv6 address (`::ffff:10.0.0.1`) is returned as its IPv4 address. This is the address the
+   * context exposes with `getClientIp()` and the one reported to the request tracer.
    * @param req - the incoming message
    * @returns the client address, undefined when unknown
    */
@@ -985,16 +988,16 @@ export class HttpServer<
     const peer = req.socket?.remoteAddress;
     const header = req.headers["x-forwarded-for"];
     if (!header || !this.isProxyTrusted(peer)) {
-      return peer;
+      return normalizeIp(peer);
     }
     const hops = (Array.isArray(header) ? header.join(",") : header)
       .split(",")
       .map(h => h.trim())
       .filter(h => h !== "");
     for (let i = hops.length - 1; i >= 0; i--) {
-      if (!this.isProxyTrusted(hops[i])) return hops[i];
+      if (!this.isProxyTrusted(hops[i])) return normalizeIp(hops[i]);
     }
-    return hops[0] ?? peer;
+    return normalizeIp(hops[0] ?? peer);
   }
 
   /**

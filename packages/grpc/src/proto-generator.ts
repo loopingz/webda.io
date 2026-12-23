@@ -250,8 +250,6 @@ function jsonSchemaToMessage(
     const required = new Set((schema.required as string[]) || []);
     let fieldNum = 1;
     for (const [propName, propSchema] of Object.entries(schema.properties)) {
-      // Private fields are not part of the contract, as on the other transports
-      if (propName.startsWith("__")) continue;
       const prop = propSchema as JSONSchema7;
       const protoType = jsonTypeToProto(propName, prop, name, allSchemas, messages);
       const fieldType =

@@ -30,34 +30,6 @@ class ProtoGeneratorTest {
   }
 
   @test
-  privateFieldsAreLeftOut() {
-    const user: JSONSchema7 = {
-      type: "object",
-      properties: {
-        __email: { type: "string" },
-        __password: { type: "string" },
-        _lastUpdate: { type: "string" },
-        name: { type: "string" },
-        profile: { type: "object", properties: { __token: { type: "string" }, bio: { type: "string" } } }
-      },
-      required: ["name"]
-    };
-    const result = generateProto(
-      { "User.Create": { input: "MyApp/User", output: "MyApp/User" } },
-      { "MyApp/User": user },
-      "webda",
-      { "MyApp/User": user }
-    );
-    assert.ok(!result.includes("__"), `private fields are advertised:\n${result}`);
-    // The fields that remain are numbered without a gap
-    assert.match(
-      result,
-      /message User \{\n {2}optional string _lastUpdate = 1;\n {2}string name = 2;\n {2}optional UserProfile profile = 3;\n\}/
-    );
-    assert.match(result, /message UserProfile \{\n {2}optional string bio = 1;\n\}/);
-  }
-
-  @test
   unionsWithOneScalarType() {
     const result = generateProto(
       { "Task.Create": { input: "MyApp/Task" } },

@@ -86,7 +86,8 @@ service TaskService {
 ```
 
 - A link to another model (`ModelLink`, the owner of an `OwnerModel`...) is a `string`: its key.
-- A field whose name starts with `__` is private and is left out of every message.
+- A field is in a message when it is in the schema the message comes from: mark it `@readOnly` to keep it
+  out of `<Model>Input`.
 - A union with a single scalar type among its members (`string | null`) is that scalar. Any other union, and
   an object without declared properties, is a `google.protobuf.Struct`.
 

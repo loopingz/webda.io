@@ -404,7 +404,6 @@ class GrpcServiceGenerateProtoTest {
               type: "object",
               properties: {
                 _user: { anyOf: [{ type: "string" }, {}] },
-                __secret: { type: "string" },
                 title: { type: "string" }
               }
             },
@@ -412,7 +411,6 @@ class GrpcServiceGenerateProtoTest {
               type: "object",
               properties: {
                 _user: { type: "string" },
-                __secret: { type: "string" },
                 createdAt: { type: "string" },
                 title: { type: "string" }
               }
@@ -439,7 +437,6 @@ class GrpcServiceGenerateProtoTest {
       assert.ok(content.includes("rpc Create(TaskInput) returns (Task);"), content);
       assert.ok(content.includes("rpc Get(UuidRequest) returns (Task);"), content);
       assert.ok(content.includes("rpc Create(Legacy) returns (Legacy);"), content);
-      assert.ok(!content.includes("__secret"), content);
     } finally {
       mockModels = {};
     }

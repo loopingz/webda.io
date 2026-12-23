@@ -57,7 +57,7 @@ const rule: Rule.RuleModule = {
         const model = isModelClass(enclosingClass);
         if (!model) {
           // The JSDoc of an exported class, or of one with decorators, comes before the export or the decorators
-          const exported = enclosingClass.parent?.type?.startsWith("Export") ? enclosingClass.parent : enclosingClass;
+          const exported = enclosingClass.parent.type.startsWith("Export") ? enclosingClass.parent : enclosingClass;
           const start = enclosingClass.decorators?.length ? enclosingClass.decorators[0] : exported;
           if (!/@WebdaBehavior\b/.test(jsDoc(start))) {
             return;

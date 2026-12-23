@@ -188,6 +188,8 @@ class GenerateTest {
       // What the compiler generates for `@readOnly` and `@serverOnly`
       static Metadata = {
         Schemas: {
+          // A schema without properties: the return type of a `toJSON`
+          Output: { type: "object" },
           Stored: {
             properties: {
               _mfaAttempts: { type: "number", readOnly: true },

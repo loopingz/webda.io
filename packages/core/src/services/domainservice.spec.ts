@@ -1218,6 +1218,9 @@ class DomainServiceTest extends WebdaApplicationTest {
     };
     assert.deepStrictEqual(getServerOnlyAttributes(account), ["passwordHash"]);
     assert.deepStrictEqual(getServerOnlyAttributes(null), []);
+    // Metadata without schemas
+    assert.deepStrictEqual(getReadOnlyAttributes({ Metadata: {} }), []);
+    assert.deepStrictEqual(getServerOnlyAttributes({ Metadata: {} }), []);
     assert.deepStrictEqual(getServerOnlyAttributes({ Metadata: { Schemas: {} } }), []);
     assert.deepStrictEqual(sanitizeModelInput(account as any, { passwordHash: "h", name: "n" }), { name: "n" });
 

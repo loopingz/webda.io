@@ -14,8 +14,8 @@ export function getReadOnlyAttributes(model: any): string[] {
   }
   const names = new Set<string>();
   for (const schema of Object.values(schemas ?? {})) {
-    for (const [name, property] of Object.entries((schema as any)?.properties ?? {})) {
-      if ((property as any)?.readOnly === true || (property as any)?.readonly === true) {
+    for (const [name, property] of Object.entries<any>(schema.properties ?? {})) {
+      if (property.readOnly === true || property.readonly === true) {
         names.add(name);
       }
     }
@@ -45,6 +45,6 @@ export function getServerOnlySchema(model: any): any {
  */
 export function getServerOnlyAttributes(model: any): string[] {
   return Object.entries<any>(getServerOnlySchema(model)?.properties ?? {})
-    .filter(([, property]) => property?.serverOnly === true)
+    .filter(([, property]) => property.serverOnly === true)
     .map(([name]) => name);
 }

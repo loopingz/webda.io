@@ -117,8 +117,8 @@ async function generateAt<T>(ModelClass: ModelClass<T>, options: GenerateOptions
   const schemas: Record<string, any> = (ModelClass as any).Metadata?.Schemas ?? {};
   const serverManaged = new Set<string>(
     Object.values(schemas).flatMap(schema =>
-      Object.entries<any>(schema?.properties ?? {})
-        .filter(([, property]) => property?.readOnly === true || property?.serverOnly === true)
+      Object.entries<any>(schema.properties ?? {})
+        .filter(([, property]) => property.readOnly === true || property.serverOnly === true)
         .map(([name]) => name)
     )
   );

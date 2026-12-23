@@ -24,12 +24,7 @@ function isModel(declaration: ClassDeclaration, depth: number = 0): boolean {
     return true;
   }
   // A class of the application extending another one: follow it when its declaration is known
-  let base: ClassDeclaration | undefined;
-  try {
-    base = declaration.getBaseClass();
-  } catch {
-    base = undefined;
-  }
+  const base = declaration.getBaseClass();
   return !!base && depth < 32 && isModel(base, depth + 1);
 }
 

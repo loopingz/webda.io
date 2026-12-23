@@ -258,6 +258,42 @@ class CryptoServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async declaredServiceCreatesItsKeys() {
+    // A service declared for its JWKS url or its algorithm keeps the key creation and rotation defaults
+    const parameters = new CryptoServiceParameters().load({
+      type: "Webda/CryptoService",
+      url: "/jwks",
+      jwt: { algorithm: "RS256" }
+    });
+    assert.strictEqual(parameters.autoCreate, true);
+    assert.strictEqual(parameters.autoRotate, 30);
+    const explicit = new CryptoServiceParameters().load({
+      type: "Webda/CryptoService",
+      autoCreate: false,
+      autoRotate: 0
+    });
+    assert.strictEqual(explicit.autoCreate, false);
+    assert.strictEqual(explicit.autoRotate, 0);
+
+    const self = CryptoService.getEncrypter("self");
+    const registry = useRegistry();
+    const stored = await registry.get("keys");
+    try {
+      // Empty registry, as on a first deployment
+      await registry.delete("keys");
+      const service = new CryptoService("DeclaredCrypto", parameters);
+      await service.resolve();
+      await service.init();
+      assert.strictEqual(service.getJWKS().keys.length, 1);
+      const token = await service.jwtSign({ sub: "first" });
+      assert.strictEqual((await service.jwtVerify(token)).sub, "first");
+    } finally {
+      await registry.put("keys", stored as any);
+      CryptoService.registerEncrypter("self", self);
+    }
+  }
+
+  @test
   async withoutAutoCreate() {
     const self = CryptoService.getEncrypter("self");
     const stub = this.stub(useRegistry(), "get").callsFake(() => {

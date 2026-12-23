@@ -91,7 +91,6 @@ export class UnpackedApplication extends Application {
     }
     configuration.parameters.configurationService ??= "Configuration";
     configuration.parameters.defaultStore ??= "Registry";
-    const autoRegistry = configuration.services["Registry"] === undefined;
 
     configuration.services["Router"] ??= {
       type: "Webda/Router"
@@ -108,9 +107,7 @@ export class UnpackedApplication extends Application {
 
     // CryptoService by default
     configuration.services["CryptoService"] ??= {
-      type: "Webda/CryptoService",
-      autoRotate: autoRegistry ? 30 : undefined,
-      autoCreate: true
+      type: "Webda/CryptoService"
     };
 
     // TokenService by default

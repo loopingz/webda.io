@@ -390,6 +390,62 @@ class GrpcServiceGenerateProtoTest {
   }
 
   @test
+  async modelsHaveAnInputAndAnOutputMessage() {
+    mockOperations["Task.Create"] = { input: "MyApp/Task?", output: "MyApp/Task" };
+    mockOperations["Task.Get"] = { input: "uuidRequest", output: "MyApp/Task" };
+    mockOperations["Legacy.Create"] = { input: "MyApp/Legacy?", output: "MyApp/Legacy" };
+    mockSchemas["uuidRequest"] = { type: "object", properties: { uuid: { type: "string" } } };
+    mockModels = {
+      "MyApp/Task": {
+        Metadata: {
+          Schemas: {
+            // A link accepts its key or an object, and is returned as its key
+            Input: {
+              type: "object",
+              properties: {
+                _user: { anyOf: [{ type: "string" }, {}] },
+                __secret: { type: "string" },
+                title: { type: "string" }
+              }
+            },
+            Output: {
+              type: "object",
+              properties: {
+                _user: { type: "string" },
+                __secret: { type: "string" },
+                createdAt: { type: "string" },
+                title: { type: "string" }
+              }
+            }
+          }
+        }
+      },
+      // Only an input schema: one message both ways
+      "MyApp/Legacy": {
+        Metadata: { Schemas: { Input: { type: "object", properties: { name: { type: "string" } } } } }
+      },
+      "MyApp/NoSchemas": { Metadata: {} }
+    };
+    const outPath = join(this.tmpDir, "in-out.proto");
+    const service = new GrpcService("testGrpc", new GrpcServiceParameters().load({ protoFile: outPath }));
+    try {
+      await service.build();
+      const content = readFileSync(outPath, "utf-8");
+      assert.match(
+        content,
+        /message Task \{\n {2}optional string _user = 1;\n {2}optional string createdAt = 2;\n {2}optional string title = 3;\n\}/
+      );
+      assert.match(content, /message TaskInput \{\n {2}optional string _user = 1;\n {2}optional string title = 2;\n\}/);
+      assert.ok(content.includes("rpc Create(TaskInput) returns (Task);"), content);
+      assert.ok(content.includes("rpc Get(UuidRequest) returns (Task);"), content);
+      assert.ok(content.includes("rpc Create(Legacy) returns (Legacy);"), content);
+      assert.ok(!content.includes("__secret"), content);
+    } finally {
+      mockModels = {};
+    }
+  }
+
+  @test
   async foldsModelInputSchemasIntoSchemasMap() {
     // app.getModels() returns models whose Metadata.Schemas.Input should be
     // merged into the schema map used for proto generation.

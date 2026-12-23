@@ -9,12 +9,16 @@ import type { JSONSchema7 } from "json-schema";
  * @param operations - map of operation IDs to their definitions
  * @param schemas - all known JSON schemas keyed by schema reference name
  * @param packageName - protobuf package name to use in the generated file
+ * @param inputSchemas - what an operation accepts for a schema, when it differs from what operations return
+ *   for it: the input schema of a model. Such a schema gets a `<Name>Input` message, used by the operations
+ *   taking it as input, next to the `<Name>` message of `schemas`
  * @returns the complete .proto file content as a string
  */
 export function generateProto(
   operations: Record<string, Omit<OperationDefinition, "service" | "method">>,
   schemas: Record<string, JSONSchema7>,
-  packageName: string = "webda"
+  packageName: string = "webda",
+  inputSchemas: Record<string, JSONSchema7> = {}
 ): string {
   const lines: string[] = [];
   const messages = new Map<string, string>(); // messageName → proto definition
@@ -84,9 +88,10 @@ export function generateProto(
     if (op.hidden) continue;
     const inputRef = resolveSchemaRef(op.input);
     if (inputRef) {
-      const msgName = schemaToMessageName(inputRef);
+      const msgName = inputMessageName(inputRef, inputSchemas);
       if (!messages.has(msgName)) {
-        messages.set(msgName, jsonSchemaToMessage(msgName, enrichedSchemas[inputRef], enrichedSchemas, messages));
+        const schema = inputSchemas[inputRef] ?? enrichedSchemas[inputRef];
+        messages.set(msgName, jsonSchemaToMessage(msgName, schema, enrichedSchemas, messages));
       }
     }
     const outputRef = resolveSchemaRef(op.output);
@@ -108,7 +113,7 @@ export function generateProto(
   for (const [prefix, ops] of serviceGroups) {
     lines.push(`service ${prefix}Service {`);
     for (const { op, rpcName } of ops) {
-      const inputType = getInputType(op, schemas, messages);
+      const inputType = getInputType(op, schemas, inputSchemas);
       const outputType = getOutputType(op, schemas, messages);
       const streaming = op.streaming || (typeof op.grpc === "object" && op.grpc?.streaming) || "none";
 
@@ -174,10 +179,14 @@ function schemaToMessageName(schemaRef: string): string {
  * Merges parameters + input into a single request message if both exist.
  * @param op - the operation definition containing optional input and parameters schema references
  * @param schemas - all known JSON schemas keyed by schema reference name
- * @param messages - accumulator map of already-generated protobuf message definitions
+ * @param inputSchemas - the schemas with their own input message
  * @returns the protobuf type name to use as the RPC input type
  */
-function getInputType(op: any, schemas: Record<string, JSONSchema7>, messages: Map<string, string>): string {
+function getInputType(
+  op: any,
+  schemas: Record<string, JSONSchema7>,
+  inputSchemas: Record<string, JSONSchema7>
+): string {
   const ref =
     op.input && op.input !== "void"
       ? schemas[op.input]
@@ -187,9 +196,20 @@ function getInputType(op: any, schemas: Record<string, JSONSchema7>, messages: M
           : undefined
       : undefined;
   if (ref) {
-    return schemaToMessageName(ref);
+    return inputMessageName(ref, inputSchemas);
   }
   return "google.protobuf.Empty";
+}
+
+/**
+ * The message an operation takes for a schema: `<Name>Input` when the schema has its own input shape
+ * @param ref - the schema reference
+ * @param inputSchemas - the schemas with their own input message
+ * @returns the protobuf message name
+ */
+function inputMessageName(ref: string, inputSchemas: Record<string, JSONSchema7>): string {
+  const name = schemaToMessageName(ref);
+  return inputSchemas[ref] ? `${name}Input` : name;
 }
 
 /**
@@ -230,6 +250,8 @@ function jsonSchemaToMessage(
     const required = new Set((schema.required as string[]) || []);
     let fieldNum = 1;
     for (const [propName, propSchema] of Object.entries(schema.properties)) {
+      // Private fields are not part of the contract, as on the other transports
+      if (propName.startsWith("__")) continue;
       const prop = propSchema as JSONSchema7;
       const protoType = jsonTypeToProto(propName, prop, name, allSchemas, messages);
       const fieldType =
@@ -298,6 +320,19 @@ function jsonTypeToProto(
       return "google.protobuf.Struct";
     }
     return msgName;
+  }
+
+  // A union with one scalar type among its members is that scalar: `string | null`, or a link, which is
+  // returned as its key and accepts the key, an object or anything as input
+  const union = (schema.anyOf ?? schema.oneOf) as JSONSchema7[] | undefined;
+  if (!schema.type && union) {
+    const scalars = new Set<string>();
+    for (const member of union) {
+      if (["string", "number", "integer", "boolean"].includes(member.type as string)) {
+        scalars.add(jsonTypeToProto(fieldName, member, parentName, allSchemas, messages));
+      }
+    }
+    return scalars.size === 1 ? [...scalars][0] : "google.protobuf.Struct";
   }
 
   switch (schema.type) {

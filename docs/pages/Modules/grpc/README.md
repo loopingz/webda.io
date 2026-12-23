@@ -70,6 +70,26 @@ export class PostService extends Service {
 //    grpcurl -plaintext -d '{"title":"Hello"}' localhost:50051 webda.PostService/CreatePost
 ```
 
+## Generated messages
+
+`webdac build` writes one message per schema the operations use. A model gets two:
+
+- `<Model>`, from its output schema: what `Get`, `Create`, `Update`, `Patch` and `Query` return, with the
+  fields the server sets (creation date, binaries...).
+- `<Model>Input`, from its input schema: what `Create`, `Update` and `Patch` accept.
+
+```proto
+service TaskService {
+  rpc Create(TaskInput) returns (Task);
+  rpc Get(TaskPrimaryKey) returns (Task);
+}
+```
+
+- A link to another model (`ModelLink`, the owner of an `OwnerModel`...) is a `string`: its key.
+- A field whose name starts with `__` is private and is left out of every message.
+- A union with a single scalar type among its members (`string | null`) is that scalar. Any other union, and
+  an object without declared properties, is a `google.protobuf.Struct`.
+
 ## Partial query results
 
 A Query RPC takes a WebdaQL filter, or `SELECT title, status WHERE ...` to get only those fields plus the primary

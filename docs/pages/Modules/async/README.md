@@ -76,6 +76,8 @@ another application whose workers run the jobs.
   a runner executing the job calls it. `PUT <url>/{operationId}` launches it as a job.
 - An operation the application does not implement is registered as a proxy: calling it creates a job, for the
   workers of the application that implements it.
+- An operation that is not in the file is neither listed nor launched by these routes, even when the
+  application implements it: `PUT <url>/{operationId}` answers 404.
 
 ## Usage
 

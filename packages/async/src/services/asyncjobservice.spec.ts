@@ -875,6 +875,11 @@ class AsyncJobServiceTest extends AsyncTest {
       const res = JSON.parse(launch.getOutput());
       assert.strictEqual(res.status, "QUEUED");
       assert.strictEqual((await AsyncOperationAction.ref(res.uuid).get()).operationId, "User.Revoke");
+      // An operation of the application that is not in the file cannot be launched as a job
+      registerOperation("Fake.NotListed", { service: "fake", method: "cron2" });
+      const notListed = await this.newContext();
+      notListed.getParameters().operationId = "Fake.NotListed";
+      await assert.rejects(() => service.launchOperation(notListed), WebdaError.NotFound);
       // The schemas the application already has are listed too
       const full = await this.newContext();
       full.getParameters().full = true;
@@ -883,6 +888,7 @@ class AsyncJobServiceTest extends AsyncTest {
     } finally {
       // The operations are shared by the tests of the suite
       delete useInstanceStorage().operations["User.Revoke"];
+      delete useInstanceStorage().operations["Fake.NotListed"];
       delete useCore().getServices()["async"];
     }
   }

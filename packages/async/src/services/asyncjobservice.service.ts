@@ -483,7 +483,8 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    * @param operationId - the operation id
    */
   async checkOperation(context: OperationContext, operationId: string): Promise<void> {
-    const operation = listFullOperations()[operationId];
+    // Only the operations of the definition file are launched as jobs
+    const operation = this.operations?.operations[operationId] ? listFullOperations()[operationId] : undefined;
     if (!operation) {
       throw new WebdaError.NotFound(`${operationId} Unknown`);
     }

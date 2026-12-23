@@ -66,7 +66,8 @@ See [Models](../../Concepts/Models/Models.md#attributes).
 ## How it works
 
 `WebdaMorpher` opens a ts-morph `Project` from `<appPath>/tsconfig.json`. Each module is a function
-`(sourceFile: SourceFile) => void`, and only files whose text changed are saved.
+`(sourceFile: SourceFile) => void`. A module runs on every file before the next one starts, since some of them rely on
+the types of the other files. Only files whose text changed are saved.
 
 ## Options
 

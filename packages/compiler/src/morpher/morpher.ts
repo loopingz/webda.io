@@ -71,37 +71,40 @@ export class WebdaMorpher {
    * @returns promise resolving when all files are saved
    */
   async check() {
-    const p: Promise<void>[] = [];
     const sourceFiles = this.project.getSourceFiles();
-    useWorkerOutput().startProgress("check", sourceFiles.length, "Updating source files");
-    sourceFiles.forEach(sourceFile => {
-      const origin = sourceFile.getFullText();
-      const update = this.update(sourceFile);
-      if (origin !== update) {
-        if (this.options.pretend) {
-          useLog(
-            "INFO",
-            sourceFile.getFilePath(),
-            "\n",
-            diffLines(origin, update, {
-              ignoreWhitespace: true,
-              ignoreNewlineAtEof: true,
-              newlineIsToken: false
-            })
-          );
-          useWorkerOutput().incrementProgress();
-        } else {
-          p.push(
-            sourceFile
-              .save()
-              .catch(e => useLog("ERROR", "Error saving", sourceFile.getFilePath(), e))
-              .finally(() => {
-                useWorkerOutput().incrementProgress();
-              })
-          );
-        }
+    const modules = Object.keys(this.modules).filter(key => this.options.modules?.includes(key));
+    useWorkerOutput().startProgress("check", sourceFiles.length * modules.length, "Updating source files");
+    const origins = new Map(sourceFiles.map(sourceFile => [sourceFile, sourceFile.getFullText()]));
+    // One module after the other on the whole project: a module relying on the types
+    // must not see the project while another one has moved only some of the files
+    for (const key of modules) {
+      for (const sourceFile of sourceFiles) {
+        this.modules[key](sourceFile);
+        useWorkerOutput().incrementProgress();
       }
-    });
+    }
+
+    const p: Promise<void>[] = [];
+    for (const [sourceFile, origin] of origins) {
+      const update = sourceFile.getFullText();
+      if (origin === update) {
+        continue;
+      }
+      if (this.options.pretend) {
+        useLog(
+          "INFO",
+          sourceFile.getFilePath(),
+          "\n",
+          diffLines(origin, update, {
+            ignoreWhitespace: true,
+            ignoreNewlineAtEof: true,
+            newlineIsToken: false
+          })
+        );
+      } else {
+        p.push(sourceFile.save().catch(e => useLog("ERROR", "Error saving", sourceFile.getFilePath(), e)));
+      }
+    }
     return await Promise.all(p);
   }
 

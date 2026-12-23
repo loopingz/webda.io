@@ -21,6 +21,7 @@ export class Company extends CoreModel {
   [WEBDA_PLURAL] = "Companies";
   /**
    * Projects
+   * @readOnly
    */
   _projects: ModelRelated<Project, Company, "company">;
   /**

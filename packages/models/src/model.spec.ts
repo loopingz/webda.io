@@ -117,6 +117,24 @@ class ModelTest {
   }
 
   @test
+  toDTOStripsServerOnly() {
+    // `@serverOnly` attributes are marked in the stored schema of the model
+    class Account extends TestModel {
+      static Metadata: any = {
+        Schemas: { Stored: { properties: { passwordHash: { type: "string", serverOnly: true }, name: {} } } }
+      };
+    }
+    const model = new Account();
+    Object.assign(model, { id: "1", name: "n", passwordHash: "h", nested: { passwordHash: "kept: not an attribute" } });
+    const dto: any = model.toDTO();
+    assert.strictEqual(dto.passwordHash, undefined);
+    assert.strictEqual(dto.name, "n");
+    assert.deepStrictEqual(dto.nested, { passwordHash: "kept: not an attribute" });
+    // The stored form keeps it
+    assert.strictEqual(JSON.parse(JSON.stringify(model)).passwordHash, "h");
+  }
+
+  @test
   toDTOStripsPrivateInArrays() {
     const model = new TestModel();
     Object.assign(model, { id: "1", items: [{ __hash: "h", ok: 1 }, "plain", [{ __deep: true, kept: 2 }]] });

@@ -21,17 +21,20 @@ type ProxyTarget = Record<string | symbol, unknown>;
 export class BinaryModel<T = any> extends CoreModel {
   /**
    * Data
+   * @serverOnly
    */
   @NotEnumerable
   __data: T;
 
   /**
    * Binary
+   * @serverOnly
    */
   __binary: Binary;
 
   /**
    * Whether data updated is enabled
+   * @serverOnly
    */
   @NotEnumerable
   __dataUpdated: boolean = false;

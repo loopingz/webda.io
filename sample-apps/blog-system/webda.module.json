@@ -1364,15 +1364,6 @@
           "additionalProperties": false,
           "description": "User model representing blog authors and readers\n\nPermission model (see `canAct` below):\n- anyone may read a profile (username, name, bio, website); the email is shown to its owner only;\n- accounts are created with the `register` operation, which hashes the password; `POST /users` is refused;\n- a user may update, delete, follow and unfollow with its own account only;\n- the password hash (`__password`) and the email (`__email`) are private fields: never sent to clients, never\n  taken from client input (`__` attributes are stripped from every input).",
           "properties": {
-            "__email": {
-              "description": "Email address: private, used to log in; shown to the owner only (see `toJSON`)",
-              "format": "email",
-              "type": "string"
-            },
-            "__password": {
-              "description": "Password hash (scrypt, or legacy bcrypt): private, see `register` and `changePassword`",
-              "type": "string"
-            },
             "bio": {
               "description": "User biography",
               "maxLength": 500,
@@ -1429,15 +1420,6 @@
           "additionalProperties": false,
           "description": "User model representing blog authors and readers\n\nPermission model (see `canAct` below):\n- anyone may read a profile (username, name, bio, website); the email is shown to its owner only;\n- accounts are created with the `register` operation, which hashes the password; `POST /users` is refused;\n- a user may update, delete, follow and unfollow with its own account only;\n- the password hash (`__password`) and the email (`__email`) are private fields: never sent to clients, never\n  taken from client input (`__` attributes are stripped from every input).",
           "properties": {
-            "__email": {
-              "description": "Email address: private, used to log in; shown to the owner only (see `toJSON`)",
-              "format": "email",
-              "type": "string"
-            },
-            "__password": {
-              "description": "Password hash (scrypt, or legacy bcrypt): private, see `register` and `changePassword`",
-              "type": "string"
-            },
             "bio": {
               "description": "User biography",
               "maxLength": 500,
@@ -1773,15 +1755,6 @@
       "additionalProperties": false,
       "description": "User model representing blog authors and readers\n\nPermission model (see `canAct` below):\n- anyone may read a profile (username, name, bio, website); the email is shown to its owner only;\n- accounts are created with the `register` operation, which hashes the password; `POST /users` is refused;\n- a user may update, delete, follow and unfollow with its own account only;\n- the password hash (`__password`) and the email (`__email`) are private fields: never sent to clients, never\n  taken from client input (`__` attributes are stripped from every input).",
       "properties": {
-        "__email": {
-          "description": "Email address: private, used to log in; shown to the owner only (see `toJSON`)",
-          "format": "email",
-          "type": "string"
-        },
-        "__password": {
-          "description": "Password hash (scrypt, or legacy bcrypt): private, see `register` and `changePassword`",
-          "type": "string"
-        },
         "bio": {
           "description": "User biography",
           "maxLength": 500,

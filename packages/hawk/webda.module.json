@@ -161,12 +161,9 @@
           },
           "description": "Api Key to use with hawk",
           "properties": {
-            "__secret": {
-              "description": "Secret that will stay within server",
-              "type": "string"
-            },
             "_user": {
               "description": "Default owner of the object",
+              "readOnly": true,
               "type": "string"
             },
             "algorithm": {
@@ -208,7 +205,6 @@
             }
           },
           "required": [
-            "__secret",
             "_user",
             "name",
             "uuid"
@@ -261,30 +257,6 @@
           },
           "description": "Api Key to use with hawk",
           "properties": {
-            "__secret": {
-              "description": "Secret that will stay within server",
-              "type": "string"
-            },
-            "_user": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {},
-                {
-                  "allOf": [
-                    {
-                      "description": "Resolve the primary key type: if T is a union of keys, returns `Pick<K, T>`;\nif T is a single key, returns `K[T]` directly."
-                    },
-                    {
-                      "additionalProperties": false,
-                      "type": "object"
-                    }
-                  ]
-                }
-              ],
-              "description": "Default owner of the object"
-            },
             "algorithm": {
               "default": "sha256",
               "description": "Algorithm to use with hawk",
@@ -324,8 +296,6 @@
             }
           },
           "required": [
-            "__secret",
-            "_user",
             "name",
             "uuid"
           ],

@@ -285,8 +285,9 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
   }
 
   /**
-   * Public representation of the model: its JSON form without `__`-prefixed
-   * (server-only) keys, at any depth. Dates are serialized as strings.
+   * Public representation of the model: its JSON form without its `@serverOnly`
+   * attributes, and without `__`-prefixed keys at any depth (the Webda 3
+   * spelling of server-only). Dates are serialized as strings.
    *
    * Implemented as a `JSON.parse(JSON.stringify(this))` round-trip, so circular
    * references throw, BigInt throws and Buffers become `{ type: "Buffer", data }`.
@@ -305,7 +306,13 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
       }
       return value;
     };
-    return strip(JSON.parse(JSON.stringify(this)));
+    const dto = strip(JSON.parse(JSON.stringify(this)));
+    // `@serverOnly` attributes are marked in the stored schema of the model
+    const stored = (this.constructor as any).Metadata?.Schemas?.Stored?.properties ?? {};
+    for (const name in stored) {
+      if (stored[name]?.serverOnly === true) delete dto[name];
+    }
+    return dto;
   }
 
   /**

@@ -141,3 +141,22 @@ export abstract class GenericOwner<T extends Keyed> {
 export class OwnedThing extends GenericOwner<Keyed> {
   name: string;
 }
+
+/** A model with a field that never leaves the server. */
+export class Account {
+  /** Plain data, present everywhere. */
+  login: string;
+  /**
+   * Only stored: never sent, never accepted.
+   * @serverOnly
+   */
+  passwordHash: string;
+  /**
+   * Sent, never accepted.
+   * @readOnly
+   */
+  lastLogin: string;
+  /** The Webda 3 prefixes mean nothing to the schemas. */
+  __legacy: string;
+  _legacy: string;
+}

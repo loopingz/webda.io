@@ -72,7 +72,8 @@ export function generateModelSchemas(declaration: ClassDeclaration, options: Mod
    * @returns the schema
    */
   const build = (mode: "dto-in" | "dto-out" | "output", explicit: Type | undefined, marker: string): JSONSchema7 => {
-    const converter = new SchemaConverter({ project, checker, mode });
+    // Stored is the only view with the `@serverOnly` properties
+    const converter = new SchemaConverter({ project, checker, mode, keepServerOnly: mode === "output" });
     const schema = explicit ? converter.fromType(explicit, declaration) : converter.fromNode(declaration);
     schema.$webda = marker;
     return schema;

@@ -45,7 +45,8 @@ import {
  * - the attributes of the model's static `getProtectedAttributes(context)` are removed, even when listed as writable:
  *   the caller context is passed, so a model can protect an attribute from some callers only (per-caller field
  *   write rules, see the Permissions documentation);
- * - the attributes the model schemas mark `readOnly` (`@readOnly` on the property) are removed: they are server-managed.
+ * - the attributes the model schemas mark `readOnly` (`@readOnly` on the property) are removed: they are server-managed;
+ * - the attributes the model marks `@serverOnly` are removed.
  * @param model - the model class
  * @param input - the client input
  * @param context - the caller context, handed to `getProtectedAttributes(context)`
@@ -59,6 +60,7 @@ export function sanitizeModelInput<T = any>(model: ModelClass<any>, input: T, co
   const writable = getClientWritableAttributes(model);
   const removed = new Set<string>([
     ...getReadOnlyAttributes(model),
+    ...getServerOnlyAttributes(model),
     ...(useModelMetadata(model)?.Relations?.behaviors ?? []).map(rel => rel.attribute),
     // Server-managed attributes (e.g. the owner of an OwnerModel) are never taken from client input
     ...getProtectedAttributes(model, context)
@@ -145,6 +147,24 @@ export function getReadOnlyAttributes(model: any): string[] {
     }
   }
   return [...names];
+}
+
+/**
+ * Attributes the stored schema of the model marks `serverOnly` (`@serverOnly` on the property): they are stored, and
+ * neither sent to clients nor taken from their input
+ * @param model - the model class
+ * @returns the attribute names
+ */
+export function getServerOnlyAttributes(model: any): string[] {
+  let stored: any;
+  try {
+    stored = useModelMetadata(model)?.Schemas?.Stored;
+  } catch {
+    return [];
+  }
+  return Object.entries(stored?.properties ?? {})
+    .filter(([, property]) => (property as any)?.serverOnly === true)
+    .map(([name]) => name);
 }
 
 /**

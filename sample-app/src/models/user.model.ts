@@ -73,10 +73,12 @@ export class User extends WebdaUser {
 export class Computer extends CoreModel {
   /**
    * User
+   * @readOnly
    */
   _user: ModelParent<User>;
   /**
    * Loan to
+   * @readOnly
    */
   _loanTo: ModelLink<User>;
   /**

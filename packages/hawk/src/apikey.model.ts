@@ -40,6 +40,7 @@ export default class ApiKey extends OwnerModel {
   algorithm: string = "sha256";
   /**
    * Secret that will stay within server
+   * @serverOnly
    */
   __secret: string;
   /**

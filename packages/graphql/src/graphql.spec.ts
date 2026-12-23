@@ -86,6 +86,7 @@ class Person extends CoreModel {
   name: string;
   email?: string;
   order?: number;
+  /** @readOnly */
   _company?: string;
   laptops?: { uuid: string; name: string }[];
   /** @returns the computers of the person (a 1:n relation) */

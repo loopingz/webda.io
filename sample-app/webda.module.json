@@ -1731,10 +1731,12 @@
           "properties": {
             "_loanTo": {
               "description": "Loan to",
+              "readOnly": true,
               "type": "string"
             },
             "_user": {
               "description": "User",
+              "readOnly": true,
               "type": "string"
             },
             "name": {
@@ -1761,14 +1763,6 @@
           "additionalProperties": false,
           "description": "Computer implementation",
           "properties": {
-            "_loanTo": {
-              "description": "Loan to",
-              "type": "string"
-            },
-            "_user": {
-              "description": "User",
-              "type": "string"
-            },
             "name": {
               "description": "Name",
               "type": "string"
@@ -1780,8 +1774,6 @@
             }
           },
           "required": [
-            "_loanTo",
-            "_user",
             "name",
             "uuid"
           ],
@@ -1795,10 +1787,12 @@
           "properties": {
             "_loanTo": {
               "description": "Loan to",
+              "readOnly": true,
               "type": "string"
             },
             "_user": {
               "description": "User",
+              "readOnly": true,
               "type": "string"
             },
             "name": {
@@ -3152,6 +3146,7 @@
           "properties": {
             "_user": {
               "description": "Default owner of the object",
+              "readOnly": true,
               "type": "string"
             },
             "content": {
@@ -3363,26 +3358,6 @@
           },
           "description": "A private note: its content is sealed end-to-end to the owner, the server only ever stores the envelope\n\nThe owner devices open `content` with their `KeyVault` (`@webda/sealed-client`).",
           "properties": {
-            "_user": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {},
-                {
-                  "allOf": [
-                    {
-                      "description": "Resolve the primary key type: if T is a union of keys, returns `Pick<K, T>`;\nif T is a single key, returns `K[T]` directly."
-                    },
-                    {
-                      "additionalProperties": false,
-                      "type": "object"
-                    }
-                  ]
-                }
-              ],
-              "description": "Default owner of the object"
-            },
             "content": {
               "WebdaBehavior": "Webda/Sealed",
               "anyOf": [
@@ -3408,7 +3383,6 @@
             }
           },
           "required": [
-            "_user",
             "content",
             "uuid"
           ],
@@ -5194,22 +5168,27 @@
           "properties": {
             "_avatar": {
               "description": "Define the user avatar if exists",
+              "readOnly": true,
               "type": "string"
             },
             "_escrowAttempts": {
               "description": "Escrow fetches counted since the last device registration (see {@link UserKeys.getEscrow})",
+              "readOnly": true,
               "type": "number"
             },
             "_lastEscrowAttemptAt": {
               "description": "Timestamp (ms) of the last counted escrow fetch",
+              "readOnly": true,
               "type": "number"
             },
             "_lastMfaAttemptAt": {
               "description": "Timestamp (ms) of the last counted MFA attempt",
+              "readOnly": true,
               "type": "number"
             },
             "_mfaAttempts": {
               "description": "MFA attempts counted since last success",
+              "readOnly": true,
               "type": "number"
             },
             "company": {
@@ -5291,26 +5270,6 @@
           },
           "description": "User model",
           "properties": {
-            "_avatar": {
-              "description": "Define the user avatar if exists",
-              "type": "string"
-            },
-            "_escrowAttempts": {
-              "description": "Escrow fetches counted since the last device registration (see {@link UserKeys.getEscrow})",
-              "type": "number"
-            },
-            "_lastEscrowAttemptAt": {
-              "description": "Timestamp (ms) of the last counted escrow fetch",
-              "type": "number"
-            },
-            "_lastMfaAttemptAt": {
-              "description": "Timestamp (ms) of the last counted MFA attempt",
-              "type": "number"
-            },
-            "_mfaAttempts": {
-              "description": "MFA attempts counted since last success",
-              "type": "number"
-            },
             "company": {
               "description": "Company the user belongs to",
               "type": "string"
@@ -5352,8 +5311,6 @@
             }
           },
           "required": [
-            "_escrowAttempts",
-            "_mfaAttempts",
             "company",
             "displayName",
             "name",
@@ -5463,22 +5420,27 @@
           "properties": {
             "_avatar": {
               "description": "Define the user avatar if exists",
+              "readOnly": true,
               "type": "string"
             },
             "_escrowAttempts": {
               "description": "Escrow fetches counted since the last device registration (see {@link UserKeys.getEscrow})",
+              "readOnly": true,
               "type": "number"
             },
             "_lastEscrowAttemptAt": {
               "description": "Timestamp (ms) of the last counted escrow fetch",
+              "readOnly": true,
               "type": "number"
             },
             "_lastMfaAttemptAt": {
               "description": "Timestamp (ms) of the last counted MFA attempt",
+              "readOnly": true,
               "type": "number"
             },
             "_mfaAttempts": {
               "description": "MFA attempts counted since last success",
+              "readOnly": true,
               "type": "number"
             },
             "company": {

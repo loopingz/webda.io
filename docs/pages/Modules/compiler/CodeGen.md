@@ -49,6 +49,20 @@ Removes `registerRequestFilter(this)` and `registerCORSFilter(this)` calls. Serv
 the request-filter or CORS-filter interfaces are now registered automatically from the
 `capabilities` section of `webda.module.json`.
 
+### `visibility`
+
+Webda 3 read the visibility of a model attribute from its name. Webda 4 generates the schemas of a model from
+its declaration, so the intent is written as an annotation. The module adds, in the models (classes extending
+a `*Model` class or tagged `@WebdaModel`):
+
+| Attribute | Added to its JSDoc |
+| --- | --- |
+| `_name` | `@readOnly`, unless it is `readonly` or already tagged |
+| `__name` | `@serverOnly`, unless already tagged or `@SchemaIgnore` |
+
+The attributes keep their name. Private, protected and static attributes are left alone: they are in no schema.
+See [Models](../../Concepts/Models/Models.md#attributes).
+
 ## How it works
 
 `WebdaMorpher` opens a ts-morph `Project` from `<appPath>/tsconfig.json`. Each module is a function

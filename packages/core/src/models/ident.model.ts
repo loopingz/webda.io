@@ -49,7 +49,10 @@ export class Ident extends Model {
   providerUid: string;
   /** Provider name */
   provider: string;
-  /** Owner */
+  /**
+   * Owner
+   * @readOnly
+   */
   _user: ModelLink<User>;
   /** Email asserted for this ident */
   email?: string;
@@ -57,17 +60,27 @@ export class Ident extends Model {
   verifiedAt?: Date;
   /** Last login with this ident */
   lastUsedAt?: Date;
-  /** Email sending throttle state */
+  /**
+   * Email sending throttle state
+   * @readOnly
+   */
   _throttle: IdentThrottle = {};
   /**
    * Login attempts counted since the last successful login
    *
    * Top-level so stores can increment it atomically (nested-path atomic operations are not portable)
+   * @readOnly
    */
   _loginAttempts: number = 0;
-  /** Timestamp (ms) of the last counted login attempt */
+  /**
+   * Timestamp (ms) of the last counted login attempt
+   * @readOnly
+   */
   _lastLoginAttemptAt?: number;
-  /** Provider profile */
+  /**
+   * Provider profile
+   * @serverOnly
+   */
   __profile?: any;
   /** Provider tokens, encrypted at rest (`await ident.tokens.get()`) */
   tokens: EncryptedField<IdentTokens>;

@@ -2527,7 +2527,8 @@
                   "type": "object"
                 }
               ],
-              "description": "Default owner of the object"
+              "description": "Default owner of the object",
+              "readOnly": true
             },
             "public": {
               "default": false,
@@ -2552,18 +2553,6 @@
           "additionalProperties": false,
           "description": "Abstract class to define an object with an owner\n\nThe owner is the user that created the object, set from the caller on create.\nThe owner is never taken from client input.",
           "properties": {
-            "_user": {
-              "allOf": [
-                {
-                  "description": "Resolve the primary key type: if T is a union of keys, returns `Pick<K, T>`;\nif T is a single key, returns `K[T]` directly."
-                },
-                {
-                  "additionalProperties": false,
-                  "type": "object"
-                }
-              ],
-              "description": "Default owner of the object"
-            },
             "public": {
               "default": false,
               "description": "Define if the object is publicly readable",
@@ -2576,7 +2565,6 @@
             }
           },
           "required": [
-            "_user",
             "uuid"
           ],
           "type": "object",
@@ -2597,7 +2585,8 @@
                   "type": "object"
                 }
               ],
-              "description": "Default owner of the object"
+              "description": "Default owner of the object",
+              "readOnly": true
             },
             "public": {
               "default": false,
@@ -3022,23 +3011,24 @@
           },
           "description": "An identity linked to a user: `<providerUid>:<provider>`",
           "properties": {
-            "__profile": {
-              "description": "Provider profile"
-            },
             "_lastLoginAttemptAt": {
               "description": "Timestamp (ms) of the last counted login attempt",
+              "readOnly": true,
               "type": "number"
             },
             "_loginAttempts": {
               "description": "Login attempts counted since the last successful login\n\nTop-level so stores can increment it atomically (nested-path atomic operations are not portable)",
+              "readOnly": true,
               "type": "number"
             },
             "_throttle": {
               "$ref": "#/definitions/IdentThrottle",
-              "description": "Email sending throttle state"
+              "description": "Email sending throttle state",
+              "readOnly": true
             },
             "_user": {
               "description": "Owner",
+              "readOnly": true,
               "type": "string"
             },
             "email": {
@@ -3108,25 +3098,6 @@
           },
           "description": "An identity linked to a user: `<providerUid>:<provider>`",
           "properties": {
-            "__profile": {
-              "description": "Provider profile"
-            },
-            "_lastLoginAttemptAt": {
-              "description": "Timestamp (ms) of the last counted login attempt",
-              "type": "number"
-            },
-            "_loginAttempts": {
-              "description": "Login attempts counted since the last successful login\n\nTop-level so stores can increment it atomically (nested-path atomic operations are not portable)",
-              "type": "number"
-            },
-            "_throttle": {
-              "$ref": "#/definitions/IdentThrottle",
-              "description": "Email sending throttle state"
-            },
-            "_user": {
-              "description": "Owner",
-              "type": "string"
-            },
             "email": {
               "description": "Email asserted for this ident",
               "type": "string"
@@ -3155,7 +3126,6 @@
             }
           },
           "required": [
-            "_user",
             "provider",
             "providerUid",
             "tokens"
@@ -3195,22 +3165,27 @@
           "description": "An identity linked to a user: `<providerUid>:<provider>`",
           "properties": {
             "__profile": {
-              "description": "Provider profile"
+              "description": "Provider profile",
+              "serverOnly": true
             },
             "_lastLoginAttemptAt": {
               "description": "Timestamp (ms) of the last counted login attempt",
+              "readOnly": true,
               "type": "number"
             },
             "_loginAttempts": {
               "description": "Login attempts counted since the last successful login\n\nTop-level so stores can increment it atomically (nested-path atomic operations are not portable)",
+              "readOnly": true,
               "type": "number"
             },
             "_throttle": {
               "$ref": "#/definitions/IdentThrottle",
-              "description": "Email sending throttle state"
+              "description": "Email sending throttle state",
+              "readOnly": true
             },
             "_user": {
               "description": "Owner",
+              "readOnly": true,
               "type": "string"
             },
             "email": {
@@ -3313,6 +3288,7 @@
           "properties": {
             "_user": {
               "description": "Default owner of the object",
+              "readOnly": true,
               "type": "string"
             },
             "public": {
@@ -3339,10 +3315,6 @@
           "additionalProperties": false,
           "description": "Owner model implementation",
           "properties": {
-            "_user": {
-              "description": "Default owner of the object",
-              "type": "string"
-            },
             "public": {
               "default": false,
               "description": "Define if the object is publicly readable",
@@ -3355,7 +3327,6 @@
             }
           },
           "required": [
-            "_user",
             "uuid"
           ],
           "type": "object",
@@ -3369,6 +3340,7 @@
           "properties": {
             "_user": {
               "description": "Default owner of the object",
+              "readOnly": true,
               "type": "string"
             },
             "public": {
@@ -4851,10 +4823,12 @@
           "properties": {
             "_avatar": {
               "description": "Define the user avatar if exists",
+              "readOnly": true,
               "type": "string"
             },
             "_escrowAttempts": {
               "description": "Escrow fetches counted since the last device registration (see {@link UserKeys.getEscrow})",
+              "readOnly": true,
               "type": "number"
             },
             "_groups": {
@@ -4866,14 +4840,17 @@
             },
             "_lastEscrowAttemptAt": {
               "description": "Timestamp (ms) of the last counted escrow fetch",
+              "readOnly": true,
               "type": "number"
             },
             "_lastMfaAttemptAt": {
               "description": "Timestamp (ms) of the last counted MFA attempt",
+              "readOnly": true,
               "type": "number"
             },
             "_mfaAttempts": {
               "description": "MFA attempts counted since last success",
+              "readOnly": true,
               "type": "number"
             },
             "_roles": {
@@ -5303,32 +5280,12 @@
           },
           "description": "Simple user offers groups and roles management\n\nGroups and roles are defined just as string, no\nmodels",
           "properties": {
-            "_avatar": {
-              "description": "Define the user avatar if exists",
-              "type": "string"
-            },
-            "_escrowAttempts": {
-              "description": "Escrow fetches counted since the last device registration (see {@link UserKeys.getEscrow})",
-              "type": "number"
-            },
             "_groups": {
               "description": "Groups for a user",
               "items": {
                 "type": "string"
               },
               "type": "array"
-            },
-            "_lastEscrowAttemptAt": {
-              "description": "Timestamp (ms) of the last counted escrow fetch",
-              "type": "number"
-            },
-            "_lastMfaAttemptAt": {
-              "description": "Timestamp (ms) of the last counted MFA attempt",
-              "type": "number"
-            },
-            "_mfaAttempts": {
-              "description": "MFA attempts counted since last success",
-              "type": "number"
             },
             "_roles": {
               "description": "Roles of the user",
@@ -5779,10 +5736,12 @@
           "properties": {
             "_avatar": {
               "description": "Define the user avatar if exists",
+              "readOnly": true,
               "type": "string"
             },
             "_escrowAttempts": {
               "description": "Escrow fetches counted since the last device registration (see {@link UserKeys.getEscrow})",
+              "readOnly": true,
               "type": "number"
             },
             "_groups": {
@@ -5794,14 +5753,17 @@
             },
             "_lastEscrowAttemptAt": {
               "description": "Timestamp (ms) of the last counted escrow fetch",
+              "readOnly": true,
               "type": "number"
             },
             "_lastMfaAttemptAt": {
               "description": "Timestamp (ms) of the last counted MFA attempt",
+              "readOnly": true,
               "type": "number"
             },
             "_mfaAttempts": {
               "description": "MFA attempts counted since last success",
+              "readOnly": true,
               "type": "number"
             },
             "_roles": {
@@ -6342,22 +6304,27 @@
           "properties": {
             "_avatar": {
               "description": "Define the user avatar if exists",
+              "readOnly": true,
               "type": "string"
             },
             "_escrowAttempts": {
               "description": "Escrow fetches counted since the last device registration (see {@link UserKeys.getEscrow})",
+              "readOnly": true,
               "type": "number"
             },
             "_lastEscrowAttemptAt": {
               "description": "Timestamp (ms) of the last counted escrow fetch",
+              "readOnly": true,
               "type": "number"
             },
             "_lastMfaAttemptAt": {
               "description": "Timestamp (ms) of the last counted MFA attempt",
+              "readOnly": true,
               "type": "number"
             },
             "_mfaAttempts": {
               "description": "MFA attempts counted since last success",
+              "readOnly": true,
               "type": "number"
             },
             "displayName": {
@@ -6782,26 +6749,6 @@
           },
           "description": "First basic model for User",
           "properties": {
-            "_avatar": {
-              "description": "Define the user avatar if exists",
-              "type": "string"
-            },
-            "_escrowAttempts": {
-              "description": "Escrow fetches counted since the last device registration (see {@link UserKeys.getEscrow})",
-              "type": "number"
-            },
-            "_lastEscrowAttemptAt": {
-              "description": "Timestamp (ms) of the last counted escrow fetch",
-              "type": "number"
-            },
-            "_lastMfaAttemptAt": {
-              "description": "Timestamp (ms) of the last counted MFA attempt",
-              "type": "number"
-            },
-            "_mfaAttempts": {
-              "description": "MFA attempts counted since last success",
-              "type": "number"
-            },
             "displayName": {
               "Frontend": true,
               "description": "Display name for this user",
@@ -7246,22 +7193,27 @@
           "properties": {
             "_avatar": {
               "description": "Define the user avatar if exists",
+              "readOnly": true,
               "type": "string"
             },
             "_escrowAttempts": {
               "description": "Escrow fetches counted since the last device registration (see {@link UserKeys.getEscrow})",
+              "readOnly": true,
               "type": "number"
             },
             "_lastEscrowAttemptAt": {
               "description": "Timestamp (ms) of the last counted escrow fetch",
+              "readOnly": true,
               "type": "number"
             },
             "_lastMfaAttemptAt": {
               "description": "Timestamp (ms) of the last counted MFA attempt",
+              "readOnly": true,
               "type": "number"
             },
             "_mfaAttempts": {
               "description": "MFA attempts counted since last success",
+              "readOnly": true,
               "type": "number"
             },
             "displayName": {

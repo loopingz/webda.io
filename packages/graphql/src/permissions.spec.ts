@@ -65,6 +65,7 @@ SecretChild.registerSerializer();
  */
 class Child extends OwnerModel {
   parent: string;
+  /** @serverOnly */
   __secret: string;
 }
 Child.registerSerializer();

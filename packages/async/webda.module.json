@@ -621,12 +621,9 @@
           "additionalProperties": false,
           "description": "Define here a model that can be used along with Store service",
           "properties": {
-            "__secretKey": {
-              "description": "Secret key to post feedback",
-              "type": "string"
-            },
             "_lastJobUpdate": {
               "description": "Last time the job was updated",
+              "readOnly": true,
               "type": "number"
             },
             "action": {
@@ -690,7 +687,6 @@
             }
           },
           "required": [
-            "__secretKey",
             "_lastJobUpdate",
             "job",
             "logs",
@@ -710,14 +706,6 @@
           "additionalProperties": false,
           "description": "Define here a model that can be used along with Store service",
           "properties": {
-            "__secretKey": {
-              "description": "Secret key to post feedback",
-              "type": "string"
-            },
-            "_lastJobUpdate": {
-              "description": "Last time the job was updated",
-              "type": "number"
-            },
             "action": {
               "description": "Expected action for the job\n\nIt should be a verb",
               "type": "string"
@@ -779,8 +767,6 @@
             }
           },
           "required": [
-            "__secretKey",
-            "_lastJobUpdate",
             "job",
             "logs",
             "results",
@@ -801,10 +787,12 @@
           "properties": {
             "__secretKey": {
               "description": "Secret key to post feedback",
+              "serverOnly": true,
               "type": "string"
             },
             "_lastJobUpdate": {
               "description": "Last time the job was updated",
+              "readOnly": true,
               "type": "number"
             },
             "action": {
@@ -989,12 +977,9 @@
           "additionalProperties": false,
           "description": "Operation called asynchronously",
           "properties": {
-            "__secretKey": {
-              "description": "Secret key to post feedback",
-              "type": "string"
-            },
             "_lastJobUpdate": {
               "description": "Last time the job was updated",
+              "readOnly": true,
               "type": "number"
             },
             "action": {
@@ -1081,7 +1066,6 @@
             }
           },
           "required": [
-            "__secretKey",
             "_lastJobUpdate",
             "context",
             "job",
@@ -1103,14 +1087,6 @@
           "additionalProperties": false,
           "description": "Operation called asynchronously",
           "properties": {
-            "__secretKey": {
-              "description": "Secret key to post feedback",
-              "type": "string"
-            },
-            "_lastJobUpdate": {
-              "description": "Last time the job was updated",
-              "type": "number"
-            },
             "action": {
               "description": "Expected action for the job\n\nIt should be a verb",
               "type": "string"
@@ -1195,8 +1171,6 @@
             }
           },
           "required": [
-            "__secretKey",
-            "_lastJobUpdate",
             "context",
             "job",
             "logLevel",
@@ -1219,10 +1193,12 @@
           "properties": {
             "__secretKey": {
               "description": "Secret key to post feedback",
+              "serverOnly": true,
               "type": "string"
             },
             "_lastJobUpdate": {
               "description": "Last time the job was updated",
+              "readOnly": true,
               "type": "number"
             },
             "action": {
@@ -1429,12 +1405,9 @@
           "additionalProperties": false,
           "description": "Define a Webda Async Action",
           "properties": {
-            "__secretKey": {
-              "description": "Secret key to post feedback",
-              "type": "string"
-            },
             "_lastJobUpdate": {
               "description": "Last time the job was updated",
+              "readOnly": true,
               "type": "number"
             },
             "action": {
@@ -1517,7 +1490,6 @@
             }
           },
           "required": [
-            "__secretKey",
             "_lastJobUpdate",
             "job",
             "logLevel",
@@ -1538,14 +1510,6 @@
           "additionalProperties": false,
           "description": "Define a Webda Async Action",
           "properties": {
-            "__secretKey": {
-              "description": "Secret key to post feedback",
-              "type": "string"
-            },
-            "_lastJobUpdate": {
-              "description": "Last time the job was updated",
-              "type": "number"
-            },
             "action": {
               "description": "Expected action for the job\n\nIt should be a verb",
               "type": "string"
@@ -1626,8 +1590,6 @@
             }
           },
           "required": [
-            "__secretKey",
-            "_lastJobUpdate",
             "job",
             "logLevel",
             "logs",
@@ -1649,10 +1611,12 @@
           "properties": {
             "__secretKey": {
               "description": "Secret key to post feedback",
+              "serverOnly": true,
               "type": "string"
             },
             "_lastJobUpdate": {
               "description": "Last time the job was updated",
+              "readOnly": true,
               "type": "number"
             },
             "action": {

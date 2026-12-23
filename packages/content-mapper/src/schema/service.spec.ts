@@ -68,11 +68,15 @@ describe("templatedDefaultOf", () => {
   });
 
   it("rejects invalid numeric expressions and non-template text", () => {
+    expect(templatedDefaultOf("", { type: "string" })).toBeUndefined();
+    expect(templatedDefaultOf('"bad" "${x}"', { type: "string" })).toBeUndefined();
     expect(templatedDefaultOf("twice keepAlive", { type: "number" })).toBeUndefined();
     expect(templatedDefaultOf("twice ${keepAlive}", { type: "number" })).toBeUndefined();
     expect(templatedDefaultOf("2 * 3", { type: "number" })).toBeUndefined();
     expect(templatedDefaultOf("(${keepAlive}", { type: "number" })).toBeUndefined();
+    expect(templatedDefaultOf("(${keepAlive} +)", { type: "number" })).toBeUndefined();
     expect(templatedDefaultOf("${keepAlive} +", { type: "number" })).toBeUndefined();
+    expect(templatedDefaultOf("${keepAlive} *", { type: "number" })).toBeUndefined();
     expect(templatedDefaultOf("${__proto__.polluted} + 1", { type: "number" })).toBeUndefined();
     expect(templatedDefaultOf("${constructor.name}", { type: "string" })).toBeUndefined();
     expect(templatedDefaultOf("${a.prototype}", { type: "string" })).toBeUndefined();

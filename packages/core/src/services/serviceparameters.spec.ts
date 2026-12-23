@@ -123,12 +123,17 @@ class ServiceParametersTest {
     assert.strictEqual(resolveTemplatedDefault("${__proto__.polluted}", "string", {}), undefined);
     assert.strictEqual(resolveTemplatedDefault("${constructor.name}", "string", {}), undefined);
     assert.strictEqual(resolveTemplatedDefault("${a.prototype}", "string", { a: {} }), undefined);
-    // Malformed expressions stay undefined
+    // Malformed expressions and incompatible types stay undefined
     assert.strictEqual(resolveTemplatedDefault("(${x}", "number", { x: 1 }), undefined);
     assert.strictEqual(resolveTemplatedDefault("${x} +", "number", { x: 1 }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("foo * ${x}", "number", { x: 1 }), undefined);
     assert.strictEqual(resolveTemplatedDefault("1 + 2", "number", {}), undefined);
+    assert.strictEqual(resolveTemplatedDefault("${bad()}", "string", {}), undefined);
     assert.strictEqual(resolveTemplatedDefault("${unterminated", "string", {}), undefined);
+    assert.strictEqual(resolveTemplatedDefault("${flag}", "boolean", { flag: "yes" }), undefined);
     assert.strictEqual(resolveTemplatedDefault("not ${flag}", "boolean", { flag: true }), undefined);
+    assert.deepStrictEqual(extractSchemaDefaults(undefined), {});
+    assert.deepStrictEqual(extractSchemaDefaults({}), {});
   }
 
   @test

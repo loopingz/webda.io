@@ -397,33 +397,18 @@ function normalizeServiceDefaults(
     if (literal) {
       propertySchema.default = sortJson(literal.value);
       delete propertySchema[DEFAULT_TEMPLATE_KEYWORD];
-      removeRequired(schema, property.name);
       continue;
     }
     const templated = templatedDefaultOf(tag.text, propertySchema);
     if (templated) {
       delete propertySchema.default;
       propertySchema[DEFAULT_TEMPLATE_KEYWORD] = templated.template;
-      removeRequired(schema, property.name);
       continue;
     }
     // Prose or wrong-type @default is documentation only: keep it out of JSON Schema `default`.
     delete propertySchema.default;
     delete propertySchema[DEFAULT_TEMPLATE_KEYWORD];
   }
-}
-
-/**
- * Remove a property name from `schema.required`, deleting `required` when empty.
- * @param schema - the object schema
- * @param name - the property name
- */
-function removeRequired(schema: JSONSchema7, name: string): void {
-  if (!schema.required) return;
-  const idx = schema.required.indexOf(name);
-  if (idx === -1) return;
-  schema.required.splice(idx, 1);
-  if (schema.required.length === 0) delete schema.required;
 }
 
 /**

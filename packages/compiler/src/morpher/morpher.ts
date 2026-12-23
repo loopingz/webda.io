@@ -8,6 +8,7 @@ import { useCoreHooks } from "./coreHooks.js";
 import { replaceModelStore } from "./modelStore.js";
 import { removeExpose } from "./expose.js";
 import { migrateServiceParameters } from "./serviceParameters.js";
+import { migrateCron } from "./cron.js";
 import { useLog, useWorkerOutput } from "@webda/workout";
 import { diffLines } from "diff";
 
@@ -70,7 +71,8 @@ export class WebdaMorpher {
     coreHooks: useCoreHooks,
     modelStore: replaceModelStore,
     expose: removeExpose,
-    serviceParameters: migrateServiceParameters
+    serviceParameters: migrateServiceParameters,
+    cron: migrateCron
   };
 
   /** Create a new WebdaMorpher.

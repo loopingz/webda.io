@@ -520,13 +520,6 @@ export type ServiceMetadata = {
    */
   Configuration?: string;
   /**
-   * Parameters set when the configuration leaves them undefined
-   *
-   * The `@default` of the parameters class written as JSON literals of the property type. A `@default` that is a
-   * description (`the unit name`) or a template is not listed: the `load()` of the parameters class computes it.
-   */
-  Defaults?: Record<string, unknown>;
-  /**
    * Capability names provided by this service, detected at compile-time.
    *
    * The compiler inspects which interfaces the service class implements.

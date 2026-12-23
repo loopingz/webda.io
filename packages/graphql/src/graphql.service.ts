@@ -238,7 +238,7 @@ export interface GraphQLContextExtension {
 export class GraphQLParameters extends DomainServiceParameters {
   /**
    * URL for the GraphQL endpoint
-   * @default /graphql
+   * @default "/graphql"
    */
   url: string;
   /**
@@ -249,7 +249,7 @@ export class GraphQLParameters extends DomainServiceParameters {
   maxOperationsPerRequest: number;
   /**
    * User model to expose
-   * @default User
+   * @default "User"
    */
   userModel: string;
   /**
@@ -260,11 +260,11 @@ export class GraphQLParameters extends DomainServiceParameters {
   /**
    * Expose the schema
    */
-  exposeGraphiQL: boolean;
+  exposeGraphiQL?: boolean;
   /**
    * Expose a aggregation of all available subscriptions
    */
-  globalSubscription: boolean;
+  globalSubscription?: boolean;
   /**
    * Operations exposed as GraphQL fields next to the model schema, with the operation transports' patterns:
    * `"*"`, `"Service.*"`, an exact id, `"!Id"` to exclude; `[]` exposes no operation

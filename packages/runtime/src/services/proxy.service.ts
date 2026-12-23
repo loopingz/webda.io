@@ -97,7 +97,7 @@ export class ProxyParameters extends ServiceParameters {
   /**
    * Helper to refuse any request if user is not auth
    */
-  requireAuthentication: boolean;
+  requireAuthentication?: boolean;
   /**
    * Add X-Forwarded-* headers
    *

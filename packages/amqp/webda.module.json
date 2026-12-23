@@ -82,9 +82,6 @@
         "type": "object",
         "title": "AMQPPubSubService"
       },
-      "Defaults": {
-        "subscription": ""
-      },
       "Configuration": "lib/pubsub.service:AMQPPubSubParameters"
     },
     "Webda/AMQPQueue": {
@@ -176,16 +173,6 @@
         ],
         "type": "object",
         "title": "AMQPQueue"
-      },
-      "Defaults": {
-        "idleDelayer": {
-          "type": "exponential",
-          "interval": 50
-        },
-        "maxConsumers": 10,
-        "maxIdleDelay": 250,
-        "push": true,
-        "workerParallelism": true
       },
       "Configuration": "lib/queue.service:AMQPQueueParameters"
     }

@@ -48,8 +48,7 @@ CryptoService.registerEncrypter("gcp", encrypter);
  */
 export class KMSServiceParameters extends ServiceParameters {
   /**
-   * Encryption key to use by default
-   * @default WEBDA_GCP_KMS_KEY env variable
+   * Encryption key to use by default (falls back to the `WEBDA_GCP_KMS_KEY` environment variable)
    */
   defaultKey?: string;
 

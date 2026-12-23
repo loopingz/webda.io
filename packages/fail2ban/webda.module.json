@@ -80,12 +80,6 @@
         "type": "object",
         "title": "CaptchaService"
       },
-      "Defaults": {
-        "minScore": 0.5,
-        "provider": "google",
-        "timeoutMs": 5000,
-        "tokenHeader": "x-captcha-token"
-      },
       "Configuration": "lib/captcha/captcha.service:CaptchaServiceParameters"
     },
     "Webda/Fail2BanService": {
@@ -156,7 +150,6 @@
             "description": "Matching criteria for a {@link Fail2BanRule}",
             "properties": {
               "countAllRequests": {
-                "default": false,
                 "description": "Count every matching request/operation regardless of status code (useful for rate limiting)",
                 "type": "boolean"
               },
@@ -278,10 +271,6 @@
         ],
         "type": "object",
         "title": "Fail2BanService"
-      },
-      "Defaults": {
-        "enabled": true,
-        "maxCacheEntries": 50000
       },
       "Configuration": "lib/fail2ban/fail2ban.service:Fail2BanServiceParameters",
       "commands": {

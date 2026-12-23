@@ -156,13 +156,13 @@ export class InvitationParameters extends ServiceParameters {
   /**
    * Name of the bean to use for Authentication
    *
-   * @default Authentication
+   * @default "Authentication"
    */
   authenticationService: string;
   /**
    * Notification service
    *
-   * @default Mailer
+   * @default "Mailer"
    */
   notificationService?: string;
   /**
@@ -203,7 +203,7 @@ export class InvitationParameters extends ServiceParameters {
   /**
    * Do not require a validation by the invitee
    */
-  autoAccept: boolean;
+  autoAccept?: boolean;
   /**
    * Email template to send to the user
    */

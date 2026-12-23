@@ -11,7 +11,6 @@
         "description": "Parameters for the GraphQL service",
         "properties": {
           "exposeGraphiQL": {
-            "default": false,
             "description": "Expose the schema",
             "type": "boolean"
           },
@@ -31,7 +30,6 @@
             "type": "array"
           },
           "globalSubscription": {
-            "default": false,
             "description": "Expose a aggregation of all available subscriptions",
             "type": "boolean"
           },
@@ -114,20 +112,6 @@
         ],
         "type": "object",
         "title": "GraphQLService"
-      },
-      "Defaults": {
-        "exposeMe": true,
-        "exposeOperations": [
-          "*"
-        ],
-        "maxOperationsPerRequest": 10,
-        "models": [
-          "*"
-        ],
-        "nameTransfomer": "camelCase",
-        "operationNaming": "mixed",
-        "operations": true,
-        "queryMethod": "PUT"
       },
       "Configuration": "lib/graphql.service:GraphQLParameters"
     }

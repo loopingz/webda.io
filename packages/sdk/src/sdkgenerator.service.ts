@@ -17,8 +17,7 @@ export class SdkGeneratorParameters extends ServiceParameters {
    */
   outDir: string;
   /**
-   * Operation id globs to include (`Task.*`, `Tasks.Query`, `Auth.*`)
-   * @default every operation
+   * Operation id globs to include (`Task.*`, `Tasks.Query`, `Auth.*`; defaults to every operation)
    */
   include?: string[];
   /**
@@ -40,13 +39,11 @@ export class SdkGeneratorParameters extends ServiceParameters {
    */
   sharedImports: string[];
   /**
-   * Exposures to describe in the manifest
-   * @default every configured transport service
+   * Exposures to describe in the manifest (defaults to every configured transport service)
    */
   transports?: Array<"rest" | "graphql" | "grpc">;
   /**
-   * Describe the `SyncService` in the manifest
-   * @default true when one is configured
+   * Describe the `SyncService` in the manifest (defaults to `true` when one is configured)
    */
   offline?: boolean;
   /**

@@ -12,8 +12,7 @@ import type { SQLiteHandle } from "./dbregistry.js";
  */
 export class SQLitePubSubParameters extends ServiceParameters implements SQLiteConnectionParameters {
   /**
-   * Channel name
-   * @default the service name lowercased
+   * Channel name (defaults to the service name lowercased)
    */
   channel?: string;
   /**

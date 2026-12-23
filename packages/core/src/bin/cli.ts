@@ -571,7 +571,7 @@ async function ensureServiceInConfig(app: Application, serviceName: string): Pro
             if (meta.Configuration) {
               configClass = (await importExport(join(resolve(app.getPath()), meta.Configuration))) || DefaultParams;
             }
-            installConfigurationFactories(constructor, configClass, meta.Schema, meta.Defaults);
+            installConfigurationFactories(constructor, configClass, meta.Schema);
           }
         }
         return;

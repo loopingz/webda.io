@@ -101,13 +101,6 @@
         "type": "object",
         "title": "AuditService"
       },
-      "Defaults": {
-        "exposeReadOperations": false,
-        "level": "all",
-        "operations": [
-          "*"
-        ]
-      },
       "Configuration": "lib/services/audit.model:AuditServiceParameters"
     },
     "Webda/Binary": {
@@ -130,8 +123,8 @@
         "description": "Parameters for BinaryService, defining model mappings and max upload size",
         "properties": {
           "maxFileSize": {
-            "default": "10 MB",
-            "description": "Define the maximum filesize to accept as direct upload\nGet the max file size in bytes",
+            "default": 10485760,
+            "description": "Define the maximum filesize to accept as direct upload (in bytes, or a size string like `\"10 MB\"`)\nGet the max file size in bytes",
             "returns": "the result number",
             "type": "number"
           },
@@ -167,9 +160,6 @@
         ],
         "type": "object",
         "title": "BinaryService"
-      },
-      "Defaults": {
-        "urlExpiry": 30
       },
       "Configuration": "lib/services/binary.service:BinaryParameters"
     },
@@ -223,7 +213,10 @@
             ]
           },
           "default": {
-            "default": "{ services: {}, parameters: {} }",
+            "default": {
+              "parameters": {},
+              "services": {}
+            },
             "description": "Default configuration to use"
           },
           "source": {
@@ -264,7 +257,6 @@
         "description": "Parameters for ConsoleLoggerService, adding output format configuration",
         "properties": {
           "addLogProducerLine": {
-            "default": false,
             "description": "Add file and line number of the log producer (if possible)",
             "type": "boolean"
           },
@@ -732,7 +724,6 @@
             "type": "string"
           },
           "autoCreate": {
-            "default": false,
             "description": "Create first set of key if does not exist",
             "type": "boolean"
           },
@@ -788,10 +779,6 @@
         ],
         "type": "object",
         "title": "CryptoService"
-      },
-      "Defaults": {
-        "symetricCipher": "aes-256-ctr",
-        "symetricKeyLength": 256
       },
       "Configuration": "lib/services/icryptoservice:CryptoServiceParameters",
       "commands": {
@@ -1010,15 +997,6 @@
         "type": "object",
         "title": "DomainService"
       },
-      "Defaults": {
-        "models": [
-          "*"
-        ],
-        "nameTransfomer": "camelCase",
-        "operationNaming": "mixed",
-        "operations": true,
-        "queryMethod": "PUT"
-      },
       "Configuration": "lib/services/domainservice.service:DomainServiceParameters"
     },
     "Webda/FeatureFlags": {
@@ -1036,7 +1014,6 @@
                 "type": "string"
               },
               "enabled": {
-                "default": false,
                 "description": "Global switch, default true",
                 "type": "boolean"
               },
@@ -1110,11 +1087,6 @@
         "type": "object",
         "title": "FeatureFlagsService"
       },
-      "Defaults": {
-        "defaultValue": false,
-        "flags": {},
-        "operations": {}
-      },
       "Configuration": "lib/services/featureflags.service:FeatureFlagsServiceParameters"
     },
     "Webda/FileConfiguration": {
@@ -1133,7 +1105,10 @@
             ]
           },
           "default": {
-            "default": "{ services: {}, parameters: {} }",
+            "default": {
+              "parameters": {},
+              "services": {}
+            },
             "description": "Default configuration to use"
           },
           "source": {
@@ -1174,7 +1149,6 @@
         "description": "Parameters for FileLoggerService, adding file path, format, and size limit",
         "properties": {
           "addLogProducerLine": {
-            "default": false,
             "description": "Add file and line number of the log producer (if possible)",
             "type": "boolean"
           },
@@ -1304,7 +1278,6 @@
             "type": "string"
           },
           "http2": {
-            "default": false,
             "description": "Enable HTTP/2 (default: true when key+cert provided)\nSet to false for HTTPS without HTTP/2",
             "type": "boolean"
           },
@@ -1313,13 +1286,12 @@
             "type": "string"
           },
           "port": {
-            "default": "the PORT environment variable, then 18080",
             "description": "Port to listen on\n\nWhen not set, the `PORT` environment variable is used (Knative, Cloud Run and most PaaS inject it),\nthen 18080. An explicit value always wins over the environment.",
             "type": "number"
           },
           "requestLimit": {
-            "default": "10Mb",
-            "description": "Will not try to parse request bigger than this\n\nThis parameter can be overriden by a direct call to\ngetHttpContext().getRawBody(xxx)",
+            "default": 10485760,
+            "description": "Will not try to parse request bigger than this (bytes, 10 MiB by default)\n\nThis parameter can be overriden by a direct call to\ngetHttpContext().getRawBody(xxx)",
             "type": "number"
           },
           "requestTimeout": {
@@ -1354,13 +1326,6 @@
         ],
         "type": "object",
         "title": "HttpServer"
-      },
-      "Defaults": {
-        "autoTls": false,
-        "clientCertHeaderFormat": "traefik",
-        "h2c": false,
-        "requestTimeout": 60000,
-        "shutdownGracePeriod": 10000
       },
       "Configuration": "lib/services/httpserver.service:HttpServerParameters",
       "commands": {
@@ -1398,7 +1363,10 @@
             ]
           },
           "default": {
-            "default": "{ services: {}, parameters: {} }",
+            "default": {
+              "parameters": {},
+              "services": {}
+            },
             "description": "Default configuration to use"
           },
           "source": {
@@ -1439,7 +1407,6 @@
         "description": "Parameters for MemoryLoggerService, adding a memory size limit",
         "properties": {
           "addLogProducerLine": {
-            "default": false,
             "description": "Add file and line number of the log producer (if possible)",
             "type": "boolean"
           },
@@ -1555,16 +1522,6 @@
         "type": "object",
         "title": "MemoryQueue"
       },
-      "Defaults": {
-        "expire": 30,
-        "idleDelayer": {
-          "type": "exponential",
-          "interval": 50
-        },
-        "maxConsumers": 10,
-        "maxIdleDelay": 250,
-        "workerParallelism": true
-      },
       "Configuration": "lib/queues/memoryqueue.service:MemoryQueueParameters"
     },
     "Webda/MemoryStore": {
@@ -1658,7 +1615,6 @@
             "type": "array"
           },
           "noCache": {
-            "default": false,
             "description": "Disable default memory cache",
             "type": "boolean"
           },
@@ -1711,17 +1667,6 @@
         ],
         "type": "object",
         "title": "MemoryStore"
-      },
-      "Defaults": {
-        "aggregationFallback": "warn",
-        "maxGroups": 10000,
-        "models": [
-          "Webda/RegistryEntry"
-        ],
-        "slowQueryLogLevel": "WARN",
-        "slowQueryMaxLength": 1024,
-        "slowQueryThreshold": 30000,
-        "strict": false
       },
       "Configuration": "lib/stores/memory.service:MemoryStoreParameters",
       "capabilities": [
@@ -1799,7 +1744,6 @@
             "type": "number"
           },
           "explicitModels": {
-            "default": false,
             "description": "Whether `models` was explicitly configured on the MigrationStore parameters",
             "internal": true,
             "type": "boolean"
@@ -1826,7 +1770,6 @@
             "type": "array"
           },
           "noCache": {
-            "default": false,
             "description": "Disable default memory cache",
             "type": "boolean"
           },
@@ -1896,22 +1839,6 @@
         "type": "object",
         "title": "MigrationStore"
       },
-      "Defaults": {
-        "aggregationFallback": "warn",
-        "autoStart": true,
-        "batchSize": 500,
-        "leaseDuration": 300000,
-        "maxGroups": 10000,
-        "models": [
-          "Webda/RegistryEntry"
-        ],
-        "slowQueryLogLevel": "WARN",
-        "slowQueryMaxLength": 1024,
-        "slowQueryThreshold": 30000,
-        "statusRefreshInterval": 5000,
-        "strict": false,
-        "verify": true
-      },
       "Configuration": "lib/stores/migrationstore.service:MigrationStoreParameters",
       "commands": {
         "migrate-store": {
@@ -1970,9 +1897,6 @@
         ],
         "type": "object",
         "title": "MultiNotificationService"
-      },
-      "Defaults": {
-        "multiple": false
       },
       "Configuration": "lib/services/notificationservice.service:MultiNotificationParameters"
     },
@@ -2039,13 +1963,6 @@
         "type": "object",
         "title": "OperationIdTransport"
       },
-      "Defaults": {
-        "operations": [
-          "*"
-        ],
-        "streamKeepAliveInterval": 20000,
-        "url": "/operations"
-      },
       "Configuration": "lib/rest/operationstransport.service:OperationIdTransportParameters"
     },
     "Webda/PrometheusService": {
@@ -2083,7 +2000,6 @@
             "description": "Labels to add"
           },
           "partitionHistogram": {
-            "default": false,
             "description": "Do not partition histogram with requests labels",
             "type": "boolean"
           },
@@ -2115,10 +2031,6 @@
         "type": "object",
         "title": "PrometheusService"
       },
-      "Defaults": {
-        "includeNodeMetrics": true,
-        "includeRequestMetrics": true
-      },
       "Configuration": "lib/services/prometheus.service:PrometheusParameters"
     },
     "Webda/RESTOperationsTransport": {
@@ -2129,8 +2041,7 @@
         "description": "Parameters for RESTOperationsTransport",
         "properties": {
           "exposeOpenAPI": {
-            "default": "true if debug false otherwise",
-            "description": "Expose the OpenAPI",
+            "description": "Expose the OpenAPI (defaults to true in debug mode, false otherwise)",
             "type": "boolean"
           },
           "nameTransformer": {
@@ -2216,17 +2127,6 @@
         "type": "object",
         "title": "RESTOperationsTransport"
       },
-      "Defaults": {
-        "nameTransformer": "camelCase",
-        "operations": [
-          "*"
-        ],
-        "queryMethod": "PUT",
-        "streamKeepAliveInterval": 20000,
-        "webSocketMaxPayload": 1048576,
-        "webSocketMaxQueuedBytes": 16777216,
-        "webSocketMaxQueuedMessages": 1000
-      },
       "Configuration": "lib/rest/restoperationstransport.service:RESTOperationsTransportParameters"
     },
     "Webda/RelationIntegrity": {
@@ -2266,11 +2166,6 @@
         "type": "object",
         "title": "RelationIntegrity"
       },
-      "Defaults": {
-        "concurrency": 10,
-        "enabled": true,
-        "maxDepth": 16
-      },
       "Configuration": "lib/services/relationintegrity.service:RelationIntegrityParameters"
     },
     "Webda/ResourceService": {
@@ -2291,8 +2186,7 @@
             "type": "string"
           },
           "folder": {
-            "default": "\".\" + url",
-            "description": "Folder to serve, a relative path is resolved from the application folder",
+            "description": "Folder to serve, a relative path is resolved from the application folder (defaults to `\".\" + url` after normalizing `url`)",
             "type": "string"
           },
           "index": {
@@ -2334,14 +2228,6 @@
         ],
         "type": "object",
         "title": "ResourceService"
-      },
-      "Defaults": {
-        "allowHiddenFiles": false,
-        "cacheControl": "public, max-age=31536000",
-        "indexCacheControl": "no-cache, no-store, must-revalidate",
-        "indexFallback": true,
-        "rootRedirect": false,
-        "url": "resources"
       },
       "Configuration": "lib/services/resource.service:ResourceServiceParameters"
     },
@@ -2432,7 +2318,6 @@
             }
           },
           "overrideWarning": {
-            "default": false,
             "description": "Display a WARNING if a route is overriden",
             "type": "boolean"
           },
@@ -2529,11 +2414,6 @@
         "type": "object",
         "title": "StoreClusterService"
       },
-      "Defaults": {
-        "leaseDuration": 15000,
-        "leaseName": "leader",
-        "renewInterval": 5000
-      },
       "Configuration": "lib/services/storecluster.service:StoreClusterServiceParameters"
     },
     "Webda/TokenService": {
@@ -2587,14 +2467,6 @@
         ],
         "type": "object",
         "title": "TokenService"
-      },
-      "Defaults": {
-        "accessTtl": 900,
-        "refreshGrace": 86400,
-        "refreshReuseInterval": 10,
-        "refreshTtl": 2592000,
-        "revocationCacheTtl": 10,
-        "revocationCheck": true
       },
       "Configuration": "lib/services/token.service:TokenServiceParameters"
     }

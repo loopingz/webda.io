@@ -45,7 +45,6 @@
                 "type": "string"
               },
               "deviceFlow": {
-                "default": false,
                 "description": "Device authorization grant allowed",
                 "type": "boolean"
               },
@@ -54,7 +53,6 @@
                 "type": "string"
               },
               "metadataDocument": {
-                "default": false,
                 "description": "Loaded from a Client ID Metadata Document",
                 "type": "boolean"
               },
@@ -70,7 +68,6 @@
                 "type": "array"
               },
               "registered": {
-                "default": false,
                 "description": "Registered dynamically (RFC 7591)",
                 "type": "boolean"
               },
@@ -242,22 +239,6 @@
         ],
         "type": "object",
         "title": "OAuthServer"
-      },
-      "Defaults": {
-        "clientMetadataCacheTtl": 3600,
-        "clientMetadataDocuments": true,
-        "clientMetadataTimeout": 5,
-        "codeTtl": 60,
-        "deviceCodeTtl": 600,
-        "devicePollInterval": 5,
-        "registrationIdleTtl": 7776000,
-        "registrationRateLimit": 20,
-        "registrationRateWindow": 3600,
-        "registrationUnusedTtl": 86400,
-        "rememberConsent": true,
-        "rememberConsentTtl": 7776000,
-        "resources": [],
-        "url": "/oauth"
       },
       "Configuration": "lib/parameters:OAuthServerParameters"
     }

@@ -44,12 +44,12 @@ const TLS_GATE_TIMEOUT = 30000;
 /** Parameters for the HTTP server including request limits, timeouts, TLS, and proxy settings */
 export class HttpServerParameters extends ServiceParameters {
   /**
-   * Will not try to parse request bigger than this
+   * Will not try to parse request bigger than this (bytes, 10 MiB by default)
    *
    * This parameter can be overriden by a direct call to
    * getHttpContext().getRawBody(xxx)
    *
-   * @default 10Mb
+   * @default 10485760
    */
   requestLimit?: number;
   /**
@@ -85,8 +85,6 @@ export class HttpServerParameters extends ServiceParameters {
    *
    * When not set, the `PORT` environment variable is used (Knative, Cloud Run and most PaaS inject it),
    * then 18080. An explicit value always wins over the environment.
-   *
-   * @default the PORT environment variable, then 18080
    */
   port?: number;
 

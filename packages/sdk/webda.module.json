@@ -41,8 +41,7 @@
             "type": "array"
           },
           "include": {
-            "default": "every operation",
-            "description": "Operation id globs to include (`Task.*`, `Tasks.Query`, `Auth.*`)",
+            "description": "Operation id globs to include (`Task.*`, `Tasks.Query`, `Auth.*`; defaults to every operation)",
             "items": {
               "type": "string"
             },
@@ -54,8 +53,7 @@
             "type": "boolean"
           },
           "offline": {
-            "default": "true when one is configured",
-            "description": "Describe the `SyncService` in the manifest",
+            "description": "Describe the `SyncService` in the manifest (defaults to `true` when one is configured)",
             "type": "boolean"
           },
           "outDir": {
@@ -79,8 +77,7 @@
             "type": "array"
           },
           "transports": {
-            "default": "every configured transport service",
-            "description": "Exposures to describe in the manifest",
+            "description": "Exposures to describe in the manifest (defaults to every configured transport service)",
             "items": {
               "enum": [
                 "rest",
@@ -109,14 +106,6 @@
         ],
         "type": "object",
         "title": "SdkGenerator"
-      },
-      "Defaults": {
-        "models": true,
-        "outDir": ".webda/sdk",
-        "sharedImports": [
-          "@webda/utils",
-          "@webda/ql"
-        ]
       },
       "Configuration": "lib/sdkgenerator.service:SdkGeneratorParameters",
       "commands": {

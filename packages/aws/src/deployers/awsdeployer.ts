@@ -72,9 +72,7 @@ export class AWSDeployerParameters extends ServiceParameters {
    */
   sessionToken?: string | SecretString;
   /**
-   * AWS_REGION to use
-   *
-   * @default the AWS_DEFAULT_REGION environment variable, then us-east-1
+   * AWS_REGION to use (defaults to the `AWS_DEFAULT_REGION` environment variable, then `us-east-1`)
    */
   region?: string;
   /**

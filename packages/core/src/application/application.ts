@@ -18,6 +18,7 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join, resolve, dirname, isAbsolute } from "node:path";
 import * as WebdaError from "../errors/errors.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
+import { extractSchemaDefaults } from "./parameters.js";
 import { isModelClass, type Model, type ModelClass, type Storable } from "@webda/models";
 import { JSONSchema7 } from "json-schema";
 import { InstanceCache } from "../cache/cache.js";
@@ -63,23 +64,21 @@ function defineOwnStatic(target: any, property: string, value: any, fallback: an
 /**
  * Install `filterParameters` and `createConfiguration` on a modda or bean class
  *
- * `createConfiguration` gives the `defaults` to the parameters object before its `load()`: `Parameters.load()` sets
- * the parameters that are not configured to them, so an override only has to compute the defaults that are not
- * literals.
+ * `createConfiguration` gives the literal (`default`) and templated (`x-webda-default`) defaults from `schema` to the
+ * parameters object before its `load()`: `Parameters.load()` sets the parameters that are not configured to them, so
+ * an override only has to compute defaults that depend on external state.
  *
  * Both are bound to `target`: a subclass that is not registered itself would otherwise inherit them and
  * have its own parameters filtered out by the parent schema. Such a subclass gets the parent configuration
  * class without filtering.
  * @param target - the modda or bean class
  * @param configurationClass - the parameters class to instantiate
- * @param schema - the parameters JSON schema, used to filter the parameters
- * @param defaults - the literal defaults of the parameters, `Defaults` of the service in `webda.module.json`
+ * @param schema - the parameters JSON schema, used to filter the parameters and supply defaults
  */
 export function installConfigurationFactories(
   target: any,
   configurationClass: new () => ServiceParameters = ServiceParameters,
-  schema?: JSONSchema7,
-  defaults?: Record<string, unknown>
+  schema?: JSONSchema7
 ) {
   const filterParameters = (params: any = {}) => {
     if (!schema?.properties) {
@@ -93,8 +92,9 @@ export function installConfigurationFactories(
     }
     return filteredParams;
   };
+  const { defaults, templates } = extractSchemaDefaults(schema);
   // A parameters class that does not extend Parameters handles its defaults itself
-  const withDefaults = (parameters: ServiceParameters) => parameters.setDefaults?.(defaults) ?? parameters;
+  const withDefaults = (parameters: ServiceParameters) => parameters.setDefaults?.(defaults, templates) ?? parameters;
   defineOwnStatic(target, "filterParameters", filterParameters, (params: any = {}) => params);
   defineOwnStatic(
     target,
@@ -924,12 +924,7 @@ export class Application {
             );
             continue;
           }
-          installConfigurationFactories(
-            this[section][key],
-            configurationClass,
-            info[section][key].Schema,
-            info[section][key].Defaults
-          );
+          installConfigurationFactories(this[section][key], configurationClass, info[section][key].Schema);
         }
       }
     };

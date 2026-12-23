@@ -133,14 +133,6 @@
         "type": "object",
         "title": "CloudEventsReceiver"
       },
-      "Defaults": {
-        "dedupe": false,
-        "dedupeSize": 10000,
-        "dedupeTtl": 3600000,
-        "requireAuthentication": false,
-        "strict": false,
-        "url": "/cloudevents"
-      },
       "Configuration": "lib/services/cloudeventsreceiver.service:CloudEventsReceiverParameters"
     },
     "Webda/KnativeBrokerPubSub": {
@@ -165,9 +157,9 @@
             "type": "string"
           },
           "brokerUrl": {
-            "default": "http://broker-ingress.knative-eventing.svc.cluster.local/${namespace}/${broker}",
             "description": "URL of the Broker ingress the events are posted to",
-            "type": "string"
+            "type": "string",
+            "x-webda-default": "http://broker-ingress.knative-eventing.svc.cluster.local/${namespace}/${broker}"
           },
           "headers": {
             "$ref": "#/definitions/Record%3Cstring%2C%20string%3E",
@@ -203,13 +195,6 @@
         ],
         "type": "object",
         "title": "KnativeBrokerPubSub"
-      },
-      "Defaults": {
-        "broker": "default",
-        "headers": {},
-        "namespace": "default",
-        "receiver": "CloudEventsReceiver",
-        "timeout": 30000
       },
       "Configuration": "lib/services/knativebrokerpubsub.service:KnativeBrokerPubSubParameters"
     }

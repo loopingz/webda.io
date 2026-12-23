@@ -70,9 +70,7 @@ export class CloudFormationDeployerParameters extends AWSDeployerParameters {
    */
   Format?: "JSON" | "YAML";
   /**
-   * Name of the CloudFormation stack
-   *
-   * @default the unit name
+   * Name of the CloudFormation stack (defaults to the unit name)
    */
   StackName?: string;
   /**

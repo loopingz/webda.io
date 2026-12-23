@@ -92,7 +92,6 @@
             "type": "array"
           },
           "noCache": {
-            "default": false,
             "description": "Disable default memory cache",
             "type": "boolean"
           },
@@ -143,19 +142,6 @@
         "type": "object",
         "title": "FireStore"
       },
-      "Defaults": {
-        "aggregationFallback": "warn",
-        "collections": {},
-        "compoundIndexes": [],
-        "maxGroups": 10000,
-        "models": [
-          "Webda/RegistryEntry"
-        ],
-        "slowQueryLogLevel": "WARN",
-        "slowQueryMaxLength": 1024,
-        "slowQueryThreshold": 30000,
-        "strict": false
-      },
       "Configuration": "lib/services/firestore.service:FireStoreParameters"
     },
     "Webda/GoogleCloudKMS": {
@@ -166,8 +152,7 @@
         "description": "Parameters for the KMS Service",
         "properties": {
           "defaultKey": {
-            "default": "WEBDA_GCP_KMS_KEY env variable",
-            "description": "Encryption key to use by default",
+            "description": "Encryption key to use by default (falls back to the `WEBDA_GCP_KMS_KEY` environment variable)",
             "type": "string"
           },
           "type": {
@@ -262,7 +247,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "type": "boolean"
               },
               "projectId": {
@@ -291,6 +275,7 @@
             "required": [
               "credentials",
               "eagerRefreshThresholdMillis",
+              "forceRefreshOnFailure",
               "transporter",
               "universeDomain"
             ],
@@ -310,7 +295,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "type": "boolean"
               },
               "projectId": {
@@ -364,6 +348,7 @@
             "required": [
               "credentials",
               "eagerRefreshThresholdMillis",
+              "forceRefreshOnFailure",
               "projectNumber",
               "transporter",
               "universeDomain"
@@ -410,7 +395,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "description": "Whether to attempt to refresh tokens on status 401/403 responses\neven if an attempt is made to refresh the token preemptively based\non the expiry_date.",
                 "type": "boolean"
               },
@@ -593,7 +577,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "type": "boolean"
               },
               "projectId": {
@@ -647,6 +630,7 @@
             "required": [
               "credentials",
               "eagerRefreshThresholdMillis",
+              "forceRefreshOnFailure",
               "projectNumber",
               "transporter",
               "universeDomain"
@@ -687,7 +671,6 @@
                 "type": "string"
               },
               "autoPaginate": {
-                "default": false,
                 "type": "boolean"
               },
               "bundleOptions": {
@@ -702,15 +685,12 @@
                 ]
               },
               "enableTelemetryLogging": {
-                "default": false,
                 "type": "boolean"
               },
               "enableTelemetryTracing": {
-                "default": false,
                 "type": "boolean"
               },
               "isBundling": {
-                "default": false,
                 "type": "boolean"
               },
               "longrunning": {
@@ -772,7 +752,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "type": "boolean"
               },
               "projectId": {
@@ -810,6 +789,7 @@
             "required": [
               "credentials",
               "eagerRefreshThresholdMillis",
+              "forceRefreshOnFailure",
               "scopes",
               "transporter",
               "universeDomain"
@@ -904,7 +884,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "type": "boolean"
               },
               "projectId": {
@@ -933,6 +912,7 @@
             "required": [
               "credentials",
               "eagerRefreshThresholdMillis",
+              "forceRefreshOnFailure",
               "transporter",
               "universeDomain"
             ],
@@ -969,7 +949,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "type": "boolean"
               },
               "projectId": {
@@ -998,6 +977,7 @@
             "required": [
               "credentials",
               "eagerRefreshThresholdMillis",
+              "forceRefreshOnFailure",
               "transporter",
               "universeDomain"
             ],
@@ -1012,7 +992,6 @@
             "additionalProperties": false,
             "properties": {
               "allowExcessMessages": {
-                "default": false,
                 "type": "boolean"
               },
               "maxBytes": {
@@ -1214,7 +1193,6 @@
               },
               "errorRedactor": {
                 "const": false,
-                "default": false,
                 "description": "An experimental error redactor.",
                 "experimental": true,
                 "remarks": "This does not replace the requirement for an active Data Loss Prevention (DLP) provider. For DLP suggestions, see:\n- https://cloud.google.com/sensitive-data-protection/docs/redacting-sensitive-data#dlp_deidentify_replace_infotype-nodejs\n- https://cloud.google.com/sensitive-data-protection/docs/infotypes-reference#credentials_and_secrets",
@@ -1255,7 +1233,6 @@
                 "type": "string"
               },
               "keepalive": {
-                "default": false,
                 "description": "A boolean to set request's keepalive.",
                 "type": "boolean"
               },
@@ -1375,7 +1352,6 @@
                 "type": "string"
               },
               "retry": {
-                "default": false,
                 "type": "boolean"
               },
               "retryConfig": {
@@ -1565,7 +1541,6 @@
                 ]
               },
               "useJWTAccessWithScope": {
-                "default": false,
                 "type": "boolean"
               }
             },
@@ -2302,7 +2277,6 @@
                 "description": "Method options properly parsed into an object"
               },
               "requestStream": {
-                "default": false,
                 "description": "Whether requests are streamed",
                 "type": "boolean"
               },
@@ -2311,7 +2285,6 @@
                 "type": "string"
               },
               "responseStream": {
-                "default": false,
                 "description": "Whether responses are streamed",
                 "type": "boolean"
               },
@@ -2626,7 +2599,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "type": "boolean"
               },
               "idTokenProvider": {
@@ -2664,6 +2636,7 @@
             "required": [
               "credentials",
               "eagerRefreshThresholdMillis",
+              "forceRefreshOnFailure",
               "idTokenProvider",
               "targetAudience",
               "transporter",
@@ -2689,7 +2662,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "type": "boolean"
               },
               "projectId": {
@@ -2743,6 +2715,7 @@
             "required": [
               "credentials",
               "eagerRefreshThresholdMillis",
+              "forceRefreshOnFailure",
               "projectNumber",
               "transporter",
               "universeDomain"
@@ -2785,7 +2758,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "description": "Whether to attempt to refresh tokens on status 401/403 responses\neven if an attempt is made to refresh the token preemptively based\non the expiry_date.",
                 "type": "boolean"
               },
@@ -2904,7 +2876,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "type": "boolean"
               },
               "projectId": {
@@ -2936,6 +2907,7 @@
             "required": [
               "credentials",
               "eagerRefreshThresholdMillis",
+              "forceRefreshOnFailure",
               "transporter",
               "universeDomain"
             ],
@@ -2986,7 +2958,6 @@
                 "type": "string"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "type": "boolean"
               },
               "gtoken": {
@@ -3046,7 +3017,6 @@
                 "type": "string"
               },
               "useJWTAccessWithScope": {
-                "default": false,
                 "description": "Whether to use self-signed JWTs when scopes are set. Ignored in\nnon-default universes, where self-signed JWTs are always used.",
                 "type": "boolean"
               }
@@ -3054,6 +3024,7 @@
             "required": [
               "credentials",
               "eagerRefreshThresholdMillis",
+              "forceRefreshOnFailure",
               "transporter",
               "universeDomain"
             ],
@@ -3107,14 +3078,14 @@
                 "type": "number"
               },
               "unsigned": {
-                "default": false,
                 "description": "Whether unsigned or not.",
                 "type": "boolean"
               }
             },
             "required": [
               "high",
-              "low"
+              "low",
+              "unsigned"
             ],
             "type": "object"
           },
@@ -3137,7 +3108,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "type": "boolean"
               },
               "projectId": {
@@ -3169,6 +3139,7 @@
             "required": [
               "credentials",
               "eagerRefreshThresholdMillis",
+              "forceRefreshOnFailure",
               "transporter",
               "universeDomain"
             ],
@@ -3206,7 +3177,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "type": "boolean"
               },
               "projectId": {
@@ -3235,6 +3205,7 @@
             "required": [
               "credentials",
               "eagerRefreshThresholdMillis",
+              "forceRefreshOnFailure",
               "transporter",
               "universeDomain"
             ],
@@ -3254,7 +3225,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "type": "boolean"
               },
               "projectId": {
@@ -3308,6 +3278,7 @@
             "required": [
               "credentials",
               "eagerRefreshThresholdMillis",
+              "forceRefreshOnFailure",
               "projectNumber",
               "transporter",
               "universeDomain"
@@ -3349,7 +3320,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "description": "Whether to attempt to refresh tokens on status 401/403 responses\neven if an attempt is made to refresh the token preemptively based\non the expiry_date.",
                 "type": "boolean"
               },
@@ -3464,13 +3434,11 @@
             "additionalProperties": false,
             "properties": {
               "destroyed": {
-                "default": false,
                 "description": "Is `true` after `readable.destroy()` has been called.",
                 "since": "v8.0.0",
                 "type": "boolean"
               },
               "readable": {
-                "default": false,
                 "description": "Is `true` if it is safe to call {@link read}, which means\nthe stream has not been destroyed or emitted `'error'` or `'end'`.",
                 "since": "v11.4.0",
                 "type": "boolean"
@@ -3490,6 +3458,8 @@
               }
             },
             "required": [
+              "destroyed",
+              "readable",
               "readableFlowing"
             ],
             "since": "v0.9.4",
@@ -3599,11 +3569,9 @@
                 "type": "number"
               },
               "minifyJson": {
-                "default": false,
                 "type": "boolean"
               },
               "numericEnums": {
-                "default": false,
                 "type": "boolean"
               },
               "protocol": {
@@ -3719,7 +3687,6 @@
                 "type": "number"
               },
               "objectMode": {
-                "default": false,
                 "type": "boolean"
               },
               "request": {},
@@ -3780,7 +3747,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "type": "boolean"
               },
               "projectId": {
@@ -3812,6 +3778,7 @@
             "required": [
               "credentials",
               "eagerRefreshThresholdMillis",
+              "forceRefreshOnFailure",
               "transporter",
               "universeDomain"
             ],
@@ -4188,7 +4155,6 @@
                 "type": "string"
               },
               "use_default_certificate_config": {
-                "default": false,
                 "description": "Specify whether the certificate config should be used from the default location.\nEither this or the certificate_config_location must be provided.\nThe certificate config file must be in the following JSON format:",
                 "type": "boolean"
               }
@@ -4836,16 +4802,6 @@
         "type": "object",
         "title": "GCPQueue"
       },
-      "Defaults": {
-        "idleDelayer": {
-          "type": "exponential",
-          "interval": 50
-        },
-        "maxConsumers": 10,
-        "maxIdleDelay": 250,
-        "mode": "consumer",
-        "workerParallelism": true
-      },
       "Configuration": "lib/services/queue.service:GCPQueueParameters"
     },
     "Webda/GoogleCloudStorage": {
@@ -4949,7 +4905,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "description": "Whether to attempt to refresh tokens on status 401/403 responses\neven if an attempt is made to refresh the token preemptively based\non the expiry_date.",
                 "type": "boolean"
               },
@@ -5060,24 +5015,20 @@
             "description": "This object is created internally and returned from {@link request}. It\nrepresents an _in-progress_ request whose header has already been queued. The\nheader is still mutable using the `setHeader(name, value)`, `getHeader(name)`, `removeHeader(name)` API. The actual header will\nbe sent along with the first data chunk or when calling `request.end()`.\n\nTo get the response, add a listener for `'response'` to the request object. `'response'` will be emitted from the request object when the response\nheaders have been received. The `'response'` event is executed with one\nargument which is an instance of {@link IncomingMessage}.\n\nDuring the `'response'` event, one can add listeners to the\nresponse object; particularly to listen for the `'data'` event.\n\nIf no `'response'` handler is added, then the response will be\nentirely discarded. However, if a `'response'` event handler is added,\nthen the data from the response object **must** be consumed, either by\ncalling `response.read()` whenever there is a `'readable'` event, or\nby adding a `'data'` handler, or by calling the `.resume()` method.\nUntil the data is consumed, the `'end'` event will not fire. Also, until\nthe data is read it will consume memory that can eventually lead to a\n'process out of memory' error.\n\nFor backward compatibility, `res` will only emit `'error'` if there is an `'error'` listener registered.\n\nSet `Content-Length` header to limit the response body size.\nIf `response.strictContentLength` is set to `true`, mismatching the `Content-Length` header value will result in an `Error` being thrown,\nidentified by `code:``'ERR_HTTP_CONTENT_LENGTH_MISMATCH'`.\n\n`Content-Length` value should be in bytes, not characters. Use `Buffer.byteLength()` to determine the length of the body in bytes.",
             "properties": {
               "aborted": {
-                "default": false,
                 "deprecated": true,
                 "description": "The `request.aborted` property will be `true` if the request has\nbeen aborted.",
                 "since": "v0.11.14",
                 "type": "boolean"
               },
               "chunkedEncoding": {
-                "default": false,
                 "type": "boolean"
               },
               "destroyed": {
-                "default": false,
                 "description": "Is `true` after `writable.destroy()` has been called.",
                 "since": "v8.0.0",
                 "type": "boolean"
               },
               "finished": {
-                "default": false,
                 "deprecated": true,
                 "type": "boolean"
               },
@@ -5106,36 +5057,40 @@
                 "type": "string"
               },
               "reusedSocket": {
-                "default": false,
                 "description": "When sending request through a keep-alive enabled agent, the underlying socket\nmight be reused. But if server closes connection at unfortunate time, client\nmay run into a 'ECONNRESET' error.\n\n```js\nimport http from 'node:http';\nconst agent = new http.Agent({ keepAlive: true });\n\n// Server has a 5 seconds keep-alive timeout by default\nhttp\n  .createServer((req, res) => {\n    res.write('hello\\n');\n    res.end();\n  })\n  .listen(3000);\n\nsetInterval(() => {\n  // Adapting a keep-alive agent\n  http.get('http://localhost:3000', { agent }, (res) => {\n    res.on('data', (data) => {\n      // Do nothing\n    });\n  });\n}, 5000); // Sending request on 5s interval so it's easy to hit idle timeout\n```\n\nBy marking a request whether it reused socket or not, we can do\nautomatic error retry base on it.\n\n```js\nimport http from 'node:http';\nconst agent = new http.Agent({ keepAlive: true });\n\nfunction retriableRequest() {\n  const req = http\n    .get('http://localhost:3000', { agent }, (res) => {\n      // ...\n    })\n    .on('error', (err) => {\n      // Check if retry is needed\n      if (req.reusedSocket &#x26;&#x26; err.code === 'ECONNRESET') {\n        retriableRequest();\n      }\n    });\n}\n\nretriableRequest();\n```",
                 "since": "v13.0.0, v12.16.0",
                 "type": "boolean"
               },
               "sendDate": {
-                "default": false,
                 "type": "boolean"
               },
               "shouldKeepAlive": {
-                "default": false,
                 "type": "boolean"
               },
               "useChunkedEncodingByDefault": {
-                "default": false,
                 "type": "boolean"
               },
               "writable": {
-                "default": false,
                 "description": "Is `true` if it is safe to call `writable.write()`, which means\nthe stream has not been destroyed, errored, or ended.",
                 "since": "v11.4.0",
                 "type": "boolean"
               }
             },
             "required": [
+              "aborted",
+              "chunkedEncoding",
+              "destroyed",
+              "finished",
               "host",
               "maxHeadersCount",
               "method",
               "path",
-              "protocol"
+              "protocol",
+              "reusedSocket",
+              "sendDate",
+              "shouldKeepAlive",
+              "useChunkedEncodingByDefault",
+              "writable"
             ],
             "since": "v0.1.17",
             "type": "object"
@@ -5436,7 +5391,6 @@
               },
               "errorRedactor": {
                 "const": false,
-                "default": false,
                 "description": "An experimental error redactor.",
                 "experimental": true,
                 "remarks": "This does not replace the requirement for an active Data Loss Prevention (DLP) provider. For DLP suggestions, see:\n- https://cloud.google.com/sensitive-data-protection/docs/redacting-sensitive-data#dlp_deidentify_replace_infotype-nodejs\n- https://cloud.google.com/sensitive-data-protection/docs/infotypes-reference#credentials_and_secrets",
@@ -5477,7 +5431,6 @@
                 "type": "string"
               },
               "keepalive": {
-                "default": false,
                 "description": "A boolean to set request's keepalive.",
                 "type": "boolean"
               },
@@ -5594,7 +5547,6 @@
                 "type": "string"
               },
               "retry": {
-                "default": false,
                 "type": "boolean"
               },
               "retryConfig": {
@@ -5713,7 +5665,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "description": "Whether to attempt to refresh tokens on status 401/403 responses\neven if an attempt is made to refresh the token preemptively based\non the expiry_date.",
                 "type": "boolean"
               },
@@ -5892,14 +5843,12 @@
             "description": "An `IncomingMessage` object is created by {@link Server} or {@link ClientRequest} and passed as the first argument to the `'request'` and `'response'` event respectively. It may be used to\naccess response\nstatus, headers, and data.\n\nDifferent from its `socket` value which is a subclass of `stream.Duplex`, the `IncomingMessage` itself extends `stream.Readable` and is created separately to\nparse and emit the incoming HTTP headers and payload, as the underlying socket\nmay be reused multiple times in case of keep-alive.",
             "properties": {
               "aborted": {
-                "default": false,
                 "deprecated": true,
                 "description": "The `message.aborted` property will be `true` if the request has\nbeen aborted.",
                 "since": "v10.1.0",
                 "type": "boolean"
               },
               "complete": {
-                "default": false,
                 "description": "The `message.complete` property will be `true` if a complete HTTP message has\nbeen received and successfully parsed.\n\nThis property is particularly useful as a means of determining if a client or\nserver fully transmitted a message before a connection was terminated:\n\n```js\nconst req = http.request({\n  host: '127.0.0.1',\n  port: 8080,\n  method: 'POST',\n}, (res) => {\n  res.resume();\n  res.on('end', () => {\n    if (!res.complete)\n      console.error(\n        'The connection was terminated while the message was still being sent');\n  });\n});\n```",
                 "since": "v0.3.0",
                 "type": "boolean"
@@ -5911,7 +5860,6 @@
                 "since": "v0.1.90"
               },
               "destroyed": {
-                "default": false,
                 "description": "Is `true` after `readable.destroy()` has been called.",
                 "since": "v8.0.0",
                 "type": "boolean"
@@ -5959,7 +5907,6 @@
                 "type": "array"
               },
               "readable": {
-                "default": false,
                 "description": "Is `true` if it is safe to call {@link read}, which means\nthe stream has not been destroyed or emitted `'error'` or `'end'`.",
                 "since": "v11.4.0",
                 "type": "boolean"
@@ -6009,7 +5956,10 @@
               }
             },
             "required": [
+              "aborted",
+              "complete",
               "connection",
+              "destroyed",
               "headers",
               "headersDistinct",
               "httpVersion",
@@ -6017,6 +5967,7 @@
               "httpVersionMinor",
               "rawHeaders",
               "rawTrailers",
+              "readable",
               "readableFlowing",
               "socket",
               "trailers",
@@ -6100,7 +6051,6 @@
                 "type": "number"
               },
               "forceRefreshOnFailure": {
-                "default": false,
                 "description": "Whether to attempt to refresh tokens on status 401/403 responses\neven if an attempt is made to refresh the token preemptively based\non the expiry_date.",
                 "type": "boolean"
               },
@@ -6219,13 +6169,11 @@
             "additionalProperties": false,
             "properties": {
               "destroyed": {
-                "default": false,
                 "description": "Is `true` after `readable.destroy()` has been called.",
                 "since": "v8.0.0",
                 "type": "boolean"
               },
               "readable": {
-                "default": false,
                 "description": "Is `true` if it is safe to call {@link read}, which means\nthe stream has not been destroyed or emitted `'error'` or `'end'`.",
                 "since": "v11.4.0",
                 "type": "boolean"
@@ -6245,6 +6193,8 @@
               }
             },
             "required": [
+              "destroyed",
+              "readable",
               "readableFlowing"
             ],
             "since": "v0.9.4",
@@ -6361,13 +6311,11 @@
             "description": "This class is an abstraction of a TCP socket or a streaming `IPC` endpoint\n(uses named pipes on Windows, and Unix domain sockets otherwise). It is also\nan `EventEmitter`.\n\nA `net.Socket` can be created by the user and used directly to interact with\na server. For example, it is returned by {@link createConnection},\nso the user can use it to talk to the server.\n\nIt can also be created by Node.js and passed to the user when a connection\nis received. For example, it is passed to the listeners of a `'connection'` event emitted on a {@link Server}, so the user can use\nit to interact with the client.",
             "properties": {
               "allowHalfOpen": {
-                "default": false,
                 "description": "If `false` then the stream will automatically end the writable side when the\nreadable side ends. Set initially by the `allowHalfOpen` constructor option,\nwhich defaults to `true`.\n\nThis can be changed manually to change the half-open behavior of an existing\n`Duplex` stream instance, but must be changed before the `'end'` event is emitted.",
                 "since": "v0.9.4",
                 "type": "boolean"
               },
               "readable": {
-                "default": false,
                 "description": "Is `true` if it is safe to call {@link read}, which means\nthe stream has not been destroyed or emitted `'error'` or `'end'`.",
                 "since": "v11.4.0",
                 "type": "boolean"
@@ -6386,14 +6334,16 @@
                 ]
               },
               "writable": {
-                "default": false,
                 "description": "Is `true` if it is safe to call `writable.write()`, which means\nthe stream has not been destroyed, errored, or ended.",
                 "since": "v11.4.0",
                 "type": "boolean"
               }
             },
             "required": [
-              "readableFlowing"
+              "allowHalfOpen",
+              "readable",
+              "readableFlowing",
+              "writable"
             ],
             "since": "v0.3.4",
             "type": "object"
@@ -6413,11 +6363,9 @@
             "description": "Content storage",
             "properties": {
               "default": {
-                "default": false,
                 "type": "boolean"
               },
               "register": {
-                "default": false,
                 "type": "boolean"
               }
             },
@@ -6497,7 +6445,6 @@
                 "type": "string"
               },
               "use_default_certificate_config": {
-                "default": false,
                 "description": "Specify whether the certificate config should be used from the default location.\nEither this or the certificate_config_location must be provided.\nThe certificate config file must be in the following JSON format:",
                 "type": "boolean"
               }
@@ -6738,7 +6685,6 @@
                 "type": "string"
               },
               "use_default_certificate_config": {
-                "default": false,
                 "description": "Specify whether the certificate config should be used from the default location.\nEither this or the certificate_config_location must be provided.\nThe certificate config file must be in the following JSON format:",
                 "type": "boolean"
               }
@@ -6994,8 +6940,8 @@
             "type": "string"
           },
           "maxFileSize": {
-            "default": "10 MB",
-            "description": "Define the maximum filesize to accept as direct upload\nGet the max file size in bytes",
+            "default": 10485760,
+            "description": "Define the maximum filesize to accept as direct upload (in bytes, or a size string like `\"10 MB\"`)\nGet the max file size in bytes",
             "returns": "the result number",
             "type": "number"
           },
@@ -7045,10 +6991,6 @@
         ],
         "type": "object",
         "title": "Storage"
-      },
-      "Defaults": {
-        "unauthenticated": false,
-        "urlExpiry": 30
       },
       "Configuration": "lib/services/storage.service:StorageParameters"
     }

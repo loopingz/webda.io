@@ -8,7 +8,7 @@
  *
  * There is no `loadParameters` generator: nothing in the framework calls
  * `loadParameters`. A service's parameters are built by `createConfiguration`,
- * which `Application` installs from the `Configuration` and `Defaults` entries
+ * which `Application` installs from the `Configuration` and `Schema` entries
  * of `webda.module.json`.
  */
 import { accessorsGenerator, type AccessorOptions } from "./generators/accessors.ts";

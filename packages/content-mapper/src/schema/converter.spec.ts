@@ -94,8 +94,8 @@ describe("SchemaConverter", () => {
     expect(schema.required).not.toContain("region");
   });
 
-  it("defaults a boolean to false", () => {
-    expect(properties.verbose.default).toBe(false);
+  it("does not synthesize default: false for untagged booleans in service schemas", () => {
+    expect(properties.verbose.default).toBeUndefined();
   });
 
   it("omits optional properties from required but keeps required ones", () => {

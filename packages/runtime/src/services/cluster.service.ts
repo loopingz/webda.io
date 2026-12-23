@@ -56,7 +56,7 @@ export class ClusterServiceParameters extends ServiceParameters {
   pubsub: string;
   /**
    * TTL
-   * @default twice keepAlive
+   * @default 2*${keepAlive}
    */
   ttl: number;
   /**

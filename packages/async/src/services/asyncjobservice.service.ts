@@ -79,13 +79,13 @@ export class AsyncJobServiceParameters extends ServiceParameters {
   localLaunch?: boolean;
   /**
    * Queue to post execution to
-   * @default AsyncActionsQueue
+   * @default "AsyncActionsQueue"
    */
   queue!: string;
   /**
    * URL to expose job status report hook
    *
-   * @default /async
+   * @default "/async"
    */
   url!: string;
   /**
@@ -140,14 +140,14 @@ export class AsyncJobServiceParameters extends ServiceParameters {
   /**
    * Model to use when launching async action
    *
-   * @default Webda/AsyncWebdaAction
+   * @default "Webda/AsyncWebdaAction"
    */
   asyncActionModel!: string;
 
   /**
    * Model to use when launching async operation
    *
-   * @default Webda/AsyncOperationAction
+   * @default "Webda/AsyncOperationAction"
    */
   asyncOperationModel!: string;
   /**

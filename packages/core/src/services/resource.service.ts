@@ -33,9 +33,7 @@ export class ResourceServiceParameters extends ServiceParameters {
    */
   declare url?: string;
   /**
-   * Folder to serve, a relative path is resolved from the application folder
-   *
-   * @default "." + url
+   * Folder to serve, a relative path is resolved from the application folder (defaults to `"." + url` after normalizing `url`)
    */
   folder?: string;
   /**
@@ -47,7 +45,7 @@ export class ResourceServiceParameters extends ServiceParameters {
   /**
    * Index file
    *
-   * @default index.html
+   * @default "index.html"
    */
   index?: string;
   /**

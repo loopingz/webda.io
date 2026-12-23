@@ -14,11 +14,9 @@
             "description": "Content storage",
             "properties": {
               "default": {
-                "default": false,
                 "type": "boolean"
               },
               "register": {
-                "default": false,
                 "type": "boolean"
               }
             },
@@ -73,8 +71,8 @@
             "type": "string"
           },
           "maxFileSize": {
-            "default": "10 MB",
-            "description": "Define the maximum filesize to accept as direct upload\nGet the max file size in bytes",
+            "default": 10485760,
+            "description": "Define the maximum filesize to accept as direct upload (in bytes, or a size string like `\"10 MB\"`)\nGet the max file size in bytes",
             "returns": "the result number",
             "type": "number"
           },
@@ -131,9 +129,6 @@
         ],
         "type": "object",
         "title": "AzureBlobBinary"
-      },
-      "Defaults": {
-        "urlExpiry": 30
       },
       "Configuration": "lib/services/blob.service:AzureBlobBinaryParameters"
     },
@@ -323,7 +318,6 @@
             "additionalProperties": false,
             "properties": {
               "external": {
-                "default": false,
                 "type": "boolean"
               },
               "targetPort": {
@@ -459,8 +453,8 @@
           },
           "credentials": {
             "$ref": "#/definitions/Record%3Cstring%2C%20RegistryCredentials%3E",
-            "default": "{}\n\nUse templates to read them from the environment: `{ \"ghcr.io\": { \"username\": \"${env.GHCR_USER}\", \"password\": \"${env.GHCR_TOKEN}\" } }`\n\n`password`, `identityToken` and `token` can be encrypted with `webda config encrypt`",
-            "description": "Credentials per registry host, they take precedence over `~/.docker/config.json`"
+            "default": {},
+            "description": "Credentials per registry host, they take precedence over `~/.docker/config.json`\n\nUse templates to read them from the environment: `{ \"ghcr.io\": { \"username\": \"${env.GHCR_USER}\", \"password\": \"${env.GHCR_TOKEN}\" } }`\n\n`password`, `identityToken` and `token` can be encrypted with `webda config encrypt`"
           },
           "crons": {
             "default": true,
@@ -497,8 +491,7 @@
             "type": "string"
           },
           "entrypoint": {
-            "default": "node <workdir>/node_modules/@webda/core/lib/bin/cli.js",
-            "description": "Entrypoint of the image",
+            "description": "Entrypoint of the image (defaults to `[\"node\", \"<workdir>/node_modules/@webda/core/lib/bin/cli.js\"]`)",
             "items": {
               "type": "string"
             },
@@ -560,14 +553,13 @@
             "description": "Log analytics"
           },
           "mtime": {
-            "default": "the SOURCE_DATE_EPOCH environment variable, or 0",
-            "description": "Modification time of the files and creation time of the image, in seconds",
+            "description": "Modification time of the files and creation time of the image, in seconds (defaults to the `SOURCE_DATE_EPOCH` environment variable, or `0`)",
             "type": "number"
           },
           "output": {
-            "default": ".webda/oci/${deployer.name}",
             "description": "Output of `container build`: an OCI layout folder, or a tar archive when ending with `.tar`\n\nRelative to the application folder. The folder keeps the downloaded base layers between builds.",
-            "type": "string"
+            "type": "string",
+            "x-webda-default": ".webda/oci/${deployer.name}"
           },
           "package": {
             "$ref": "#/definitions/PackageOptions",
@@ -657,30 +649,6 @@
         ],
         "type": "object",
         "title": "AzureContainerAppsDeployer"
-      },
-      "Defaults": {
-        "baseImage": "node:26-slim",
-        "cmd": [
-          "serve",
-          "--bind",
-          "0.0.0.0"
-        ],
-        "env": {
-          "NODE_ENV": "production"
-        },
-        "exposedPorts": [
-          "18080/tcp"
-        ],
-        "insecureRegistries": [],
-        "labels": {},
-        "package": {},
-        "platforms": [
-          "linux/amd64"
-        ],
-        "tags": [
-          "${git.version}"
-        ],
-        "workdir": "/app"
       },
       "Configuration": "lib/deployers/containerapps.service:AzureContainerAppsDeployerParameters",
       "capabilities": [
@@ -967,8 +935,8 @@
           },
           "credentials": {
             "$ref": "#/definitions/Record%3Cstring%2C%20RegistryCredentials%3E",
-            "default": "{}\n\nUse templates to read them from the environment: `{ \"ghcr.io\": { \"username\": \"${env.GHCR_USER}\", \"password\": \"${env.GHCR_TOKEN}\" } }`\n\n`password`, `identityToken` and `token` can be encrypted with `webda config encrypt`",
-            "description": "Credentials per registry host, they take precedence over `~/.docker/config.json`"
+            "default": {},
+            "description": "Credentials per registry host, they take precedence over `~/.docker/config.json`\n\nUse templates to read them from the environment: `{ \"ghcr.io\": { \"username\": \"${env.GHCR_USER}\", \"password\": \"${env.GHCR_TOKEN}\" } }`\n\n`password`, `identityToken` and `token` can be encrypted with `webda config encrypt`"
           },
           "customResources": {
             "anyOf": [
@@ -997,8 +965,7 @@
             "type": "string"
           },
           "entrypoint": {
-            "default": "node <workdir>/node_modules/@webda/core/lib/bin/cli.js",
-            "description": "Entrypoint of the image",
+            "description": "Entrypoint of the image (defaults to `[\"node\", \"<workdir>/node_modules/@webda/core/lib/bin/cli.js\"]`)",
             "items": {
               "type": "string"
             },
@@ -1056,14 +1023,13 @@
             "type": "number"
           },
           "mtime": {
-            "default": "the SOURCE_DATE_EPOCH environment variable, or 0",
-            "description": "Modification time of the files and creation time of the image, in seconds",
+            "description": "Modification time of the files and creation time of the image, in seconds (defaults to the `SOURCE_DATE_EPOCH` environment variable, or `0`)",
             "type": "number"
           },
           "output": {
-            "default": ".webda/oci/${deployer.name}",
             "description": "Output of `container build`: an OCI layout folder, or a tar archive when ending with `.tar`\n\nRelative to the application folder. The folder keeps the downloaded base layers between builds.",
-            "type": "string"
+            "type": "string",
+            "x-webda-default": ".webda/oci/${deployer.name}"
           },
           "package": {
             "$ref": "#/definitions/PackageOptions",
@@ -1168,30 +1134,6 @@
         ],
         "type": "object",
         "title": "AzureFunctionsDeployer"
-      },
-      "Defaults": {
-        "baseImage": "node:26-slim",
-        "cmd": [
-          "serve",
-          "--bind",
-          "0.0.0.0"
-        ],
-        "env": {
-          "NODE_ENV": "production"
-        },
-        "exposedPorts": [
-          "18080/tcp"
-        ],
-        "insecureRegistries": [],
-        "labels": {},
-        "package": {},
-        "platforms": [
-          "linux/amd64"
-        ],
-        "tags": [
-          "${git.version}"
-        ],
-        "workdir": "/app"
       },
       "Configuration": "lib/deployers/functions.service:AzureFunctionsDeployerParameters",
       "capabilities": [
@@ -1624,7 +1566,6 @@
             "type": "array"
           },
           "noCache": {
-            "default": false,
             "description": "Disable default memory cache",
             "type": "boolean"
           },
@@ -1693,17 +1634,6 @@
         ],
         "type": "object",
         "title": "CosmosStore"
-      },
-      "Defaults": {
-        "aggregationFallback": "warn",
-        "maxGroups": 10000,
-        "models": [
-          "Webda/RegistryEntry"
-        ],
-        "slowQueryLogLevel": "WARN",
-        "slowQueryMaxLength": 1024,
-        "slowQueryThreshold": 30000,
-        "strict": false
       },
       "Configuration": "lib/services/cosmos.service:CosmosStoreParameters"
     },
@@ -1898,15 +1828,6 @@
         ],
         "type": "object",
         "title": "ServiceBusQueue"
-      },
-      "Defaults": {
-        "idleDelayer": {
-          "type": "exponential",
-          "interval": 50
-        },
-        "maxConsumers": 10,
-        "maxIdleDelay": 250,
-        "workerParallelism": true
       },
       "Configuration": "lib/services/servicebus.service:ServiceBusQueueParameters"
     }

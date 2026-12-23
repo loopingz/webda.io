@@ -11,6 +11,8 @@ suite(import.meta.dirname, () => {
   morpher.project.addSourceFilesAtPaths([join(dir, "../models/*.ts"), join(dir, "../services/*.ts")]);
   // Typings the getUuid fixture relies on
   morpher.project.addSourceFileAtPath(join(dir, "../types/webda.d.ts"));
+  // Typings the coreHooks fixture relies on
+  morpher.project.addSourceFileAtPath(join(dir, "../types/core.d.ts"));
   readdirSync(dir)
     .filter(f => !f.includes(".output."))
     .forEach(file => {

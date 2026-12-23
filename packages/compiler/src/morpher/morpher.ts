@@ -4,6 +4,7 @@ import { removeFilterRegistrations } from "./capabilities.js";
 import { renameModelFiles, renameServiceFiles } from "./modelFiles.js";
 import { annotatePrefixedAttributes } from "./visibility.js";
 import { replaceGetUuid } from "./getUuid.js";
+import { useCoreHooks } from "./coreHooks.js";
 import { useLog, useWorkerOutput } from "@webda/workout";
 import { diffLines } from "diff";
 
@@ -62,7 +63,8 @@ export class WebdaMorpher {
     visibility: annotatePrefixedAttributes,
     modelFiles: renameModelFiles,
     serviceFiles: renameServiceFiles,
-    getUuid: replaceGetUuid
+    getUuid: replaceGetUuid,
+    coreHooks: useCoreHooks
   };
 
   /** Create a new WebdaMorpher.

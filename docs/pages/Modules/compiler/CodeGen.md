@@ -63,6 +63,26 @@ a `*Model` class or tagged `@WebdaModel`):
 The attributes keep their name. Private, protected and static attributes are left alone: they are in no schema.
 See [Models](../../Concepts/Models/Models.md#attributes).
 
+### `serviceParameters`
+
+Webda 3 called the `loadParameters()` of a service to create its parameters, and their constructor copied the
+configuration. Webda 4 never calls `loadParameters()`, so the defaults set this way are lost without an error. It creates
+the parameters class of the service without argument, then calls its `load()` with the configuration.
+
+| Before | After |
+| --- | --- |
+| `constructor(params) { super(params); ... }` on a parameters class | `load(params): this { super.load(params); ...; return this; }` |
+| `loadParameters(params) { return new MyParameters(params); }` on a service | `static Parameters = MyParameters;` |
+
+A constructor or a `loadParameters()` that does anything else is reported and left alone. The module also reports:
+
+- a parameters class that is not exported: Webda loads it by its name, export it.
+- parameters with an initial value, such as `size = 10`. In Webda 3 this value replaced the configured one, since
+  attributes are initialized after `super(params)`. The configuration now wins: check that it holds the value you want.
+
+A direct `new MyParameters(params)`, in a test for example, becomes `new MyParameters().load(params)`: the module does not
+change it.
+
 ## How it works
 
 `WebdaMorpher` opens a ts-morph `Project` from `<appPath>/tsconfig.json`. Each module is a function

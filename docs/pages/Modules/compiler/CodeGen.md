@@ -63,6 +63,31 @@ a `*Model` class or tagged `@WebdaModel`):
 The attributes keep their name. Private, protected and static attributes are left alone: they are in no schema.
 See [Models](../../Concepts/Models/Models.md#attributes).
 
+### `modelStore`
+
+Replaces the `store()` of a model by the static methods of the model.
+
+| Before | After |
+| --- | --- |
+| `Task.store().query("status = 'open'")` | `Task.query("status = 'open'")` |
+| `Task.store().iterate("status = 'open'")` | `Task.iterate("status = 'open'")` |
+
+The model only returns its own objects and those of its subclasses, where a store shared by several models returned all
+of them.
+
+Any other use is reported and left alone, because its behavior changes:
+
+| Use | Difference |
+| --- | --- |
+| `query(q, context)`, `iterate(q, context)` | The store filtered the objects by permission. The second argument is now the query parameters. |
+| A model declaring `getPermissionQuery()`, or a receiver such as `this` whose subclass declares it | The store applied it to every query, even without a context. The model methods do not. |
+| A query on `__type` or `__types` | Webda 4 stores the full identifier of the model in `__type`, and no `__types`. The model already filters on it: remove the condition. |
+| A query whose text is not known, such as a parameter | It may filter on `__type` or `__types`. |
+| `get(uuid)` | Returned `undefined` for an unknown uuid, where `Task.ref(uuid).get()` throws. |
+| `conditionalPatch(...)` | Returned `false` when the condition failed, where `Task.ref(uuid).patch(...)` throws. |
+| `create(data)` | Overwrote an existing object, where `Task.create(data)` throws. |
+| `queryAll(q)` | Has no equivalent: collect the objects of `Task.iterate(q)`. |
+
 ## How it works
 
 `WebdaMorpher` opens a ts-morph `Project` from `<appPath>/tsconfig.json`. Each module is a function

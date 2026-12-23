@@ -106,9 +106,9 @@ New: `audiences`, `hostedDomain`, `allowedEmailDomains`, `trustEmailVerification
 - Logged-out `StartVerification` and `StartRecovery` never reveal whether an email exists. They, and a `before` mode
   `Auth.Email.Register` without token, send at most one mail per `throttle.resendDelay` per address.
 - The user password is a `password` behavior (`user.password.set(...)`, `.verify(...)`), not methods of `User`.
-- Server-only fields: the REST/DomainService layer strips every `__`-prefixed key (any depth) and behavior attributes
-  from client input on create/update/patch, and an update keeps the stored behavior state. GraphQL create/update
-  mutations apply the same rules, and their generated input types omit `__` and behavior attributes.
+- Server-only fields: the REST/DomainService layer refuses the `@serverOnly` attributes and removes the behavior
+  attributes from client input on create/update/patch, and an update keeps the stored behavior state. GraphQL
+  create/update mutations apply the same rules, and their generated input types omit both.
 - `MemoryRepository` and `FileStore` return model instances for rows without an envelope.
 
 ## Data migration
@@ -146,4 +146,5 @@ Field map: `_failedLogin` -> `_loginAttempts`, `_lastFailedLogin` -> `_lastLogin
 ## Known issues
 
 - Access tokens stay valid until expiry after logout (a password change does end them).
-- `__`-prefixed fields are now server-only: an application that wrote them through REST must use an operation instead.
+- An attribute is server-only when it is marked `@serverOnly`, whatever its name (`webdac code` adds the annotation to
+  the `__` attributes): an application that wrote one through REST must use an operation instead.

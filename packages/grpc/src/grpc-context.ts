@@ -4,7 +4,7 @@ import { HttpContext, StreamingOperationContext, toPublicChunk } from "@webda/co
 import type { GrpcStream } from "./grpc-stream.js";
 
 /**
- * A gRPC message for a value: objects as they are, anything else as `{ value }`, `__` keys removed
+ * A gRPC message for a value in its public form: an object as it is, anything else as `{ value }`
  * @param value - an operation result or streamed chunk
  * @returns the message
  */

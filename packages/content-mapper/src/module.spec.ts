@@ -347,6 +347,36 @@ describe("module with a duplicated name", () => {
 });
 
 describe("module model aliases", () => {
+  it("warns about the `_` and `__` attributes that do not state their visibility", () => {
+    const dir = join(here, "..", "test", "visibility-fixture");
+    const session = openSession(join(dir, "tsconfig.json"), dir);
+    try {
+      const { module, errors, warnings } = generateWebdaModule(session.ctx, {
+        appPath: dir,
+        rootDir: join(dir, "src"),
+        outDir: join(dir, "lib"),
+        namespace: "Vis"
+      });
+      expect(errors).toEqual([]);
+      expect(warnings.map(warning => warning.replace(/^.*account\.model\.ts: /, "")).sort()).toEqual([
+        "Account.__password is sent to clients, the `__` prefix does not make it server-only. " +
+          "Add @serverOnly to its JSDoc (`webdac code` does it)",
+        "Account._lastLogin is accepted from clients, the `_` prefix does not make it read-only. " +
+          "Add @readOnly to its JSDoc or make it readonly (`webdac code` does it)",
+        "Credential.__hash is sent to clients, the `__` prefix does not make it server-only. " +
+          "Add @serverOnly to its JSDoc (`webdac code` does it)"
+      ]);
+      expect(warnings.every(warning => /account\.model\.ts: /.test(warning))).toBe(true);
+      // The stated ones are recorded for the runtime, in the model and in the behavior it holds
+      expect((module.models["Vis/Account"].Schemas as any).ServerOnly).toEqual({
+        properties: { __stated: { serverOnly: true }, credential: { $ref: "#/definitions/Credential" } },
+        definitions: { Credential: { properties: { __salt: { serverOnly: true } } } }
+      });
+    } finally {
+      session.dispose();
+    }
+  });
+
   it("collects every @WebdaAlias, completes the namespace and refuses an alias naming another model", () => {
     const dir = join(here, "..", "test", "alias-fixture");
     const session = openSession(join(dir, "tsconfig.json"), dir);

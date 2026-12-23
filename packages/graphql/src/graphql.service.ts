@@ -16,7 +16,7 @@ import {
   queryModelWithPermissions,
   countModelWithPermissions,
   type QueryTotal,
-  getClientWritableAttributes,
+  getServerOnlyAttributes,
   assertNoPrivateFields,
   assertFilterOnly,
   sanitizeQueryLiterals,
@@ -463,11 +463,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       if (!properties) {
         return { type: AnyScalarType, description: "Map" };
       }
-      // Private (`__`) fields are server-only, at any depth
-      const names = this.graphQLNames(
-        Object.keys(properties).filter(i => !i.startsWith("__")),
-        schema.title || defaultName
-      );
+      // `@serverOnly` attributes are not in the schema, at any depth
+      const names = this.graphQLNames(Object.keys(properties), schema.title || defaultName);
       for (const [i, field] of names) {
         const res = this.getGraphQLSchemaFromSchema(
           this.getJsonSchemaDefinition(<JSONSchema7>properties[i], schema.definitions),
@@ -577,7 +574,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    * @param defaultName - fallback name for generated types
    * @param webdaGraph - model relation graph (links, maps, queries, parent)
    * @param input - if true, generate input types (skip readonly fields, skip relation resolvers)
-   * @param writable - `_`-prefixed attributes the model accepts from clients (input types only)
+   * @param serverOnly - `@serverOnly` attributes of the model: they get no field, even as a relation of the graph
    * @returns map of field names to GraphQL field configs
    */
   getGraphQLFieldsFromSchema(
@@ -585,13 +582,17 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     defaultName: string,
     webdaGraph?: ModelGraph,
     input?: boolean,
-    writable: string[] = []
+    serverOnly: string[] = []
   ): any {
     const fields: GraphQLFieldConfigMap<any, any> = {};
     const skipFields: string[] = [];
     const attributeFilter =
       (skip = false) =>
       (info: { model: string; attribute: string }) => {
+        if (serverOnly.includes(info.attribute)) {
+          skipFields.push(info.attribute);
+          return false;
+        }
         if (!this.modelsMap[info.model] && skip) {
           skipFields.push(info.attribute);
           this.log("INFO", `Skipping field ${info.attribute} as model ${info.model} is not exposed`);
@@ -601,7 +602,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     if (webdaGraph && !input) {
       // In graphql parent should not be displayed
       const parent = webdaGraph.parent;
-      if (parent) {
+      if (parent && !serverOnly.includes(parent.attribute)) {
         fields[parent.attribute] = {
           type: this.modelsMap[parent.model],
           resolve: async (source, _args, context, info) => {
@@ -662,7 +663,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         }
       });
       for (const link of webdaGraph.polymorphicLinks ?? []) {
-        if (link.attribute.startsWith("__")) continue;
+        if (serverOnly.includes(link.attribute)) continue;
         const targets = (link.models ?? Object.keys(this.modelsMap)).filter(id => this.modelsMap[id]).sort();
         const name = `${defaultName}_${link.attribute}`;
         const union = targets.length
@@ -774,18 +775,15 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         };
       });
     }
-    // Private (`__`) fields are server-only: never part of an output or input type
+    // `@serverOnly` attributes are not in the schema: never part of an output or input type
     const properties = schema.properties ?? {};
-    const names = this.graphQLNames(
-      Object.keys(properties).filter(i => !i.startsWith("__")),
-      defaultName
-    );
+    const names = this.graphQLNames(Object.keys(properties), defaultName);
     for (const [i, field] of names) {
-      // Was initiated by the known graph; inputs never carry private or behavior attributes
+      // Was initiated by the known graph; inputs never carry read-only or behavior attributes
       if (
         fields[field] ||
         skipFields.includes(i) ||
-        (input && ((<JSONSchema7>properties[i]).readOnly || !isInputAttribute(i, webdaGraph, writable)))
+        (input && ((<JSONSchema7>properties[i]).readOnly || !isInputAttribute(i, webdaGraph)))
       ) {
         continue;
       }
@@ -805,7 +803,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
 
   /**
    * Parse the `filter` argument of a links or maps field: WebdaQL evaluated on the linked objects, which may not read
-   * private (`__`) fields
+   * their `@serverOnly` attributes
    * @param filter - the client filter
    * @param model - the model of the linked objects, for the sanitization of the literals
    * @returns the validator, undefined without filter
@@ -818,7 +816,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     }
     try {
       const validator = new WebdaQL.PartialValidator(filter);
-      assertNoPrivateFields(validator);
+      assertNoPrivateFields(validator, model);
       this.assertNoStatement(validator);
       // Evaluated on the linked objects as they are stored: its literals are sanitized like their texts were
       await sanitizeQueryLiterals(model, validator);
@@ -1023,7 +1021,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       this.log("INFO", "Add GraphQL type", name);
       const modelGraph = metadata.Relations;
       this.modelsMap[i] = new GraphQLObjectType({
-        fields: () => this.getGraphQLFieldsFromSchema(schema, name, modelGraph),
+        fields: () => this.getGraphQLFieldsFromSchema(schema, name, modelGraph, false, getServerOnlyAttributes(model)),
         name
       });
       const input = new GraphQLInputObjectType({
@@ -1032,7 +1030,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           name + "Input",
           modelGraph,
           true,
-          getClientWritableAttributes(model)
+          getServerOnlyAttributes(model)
         ),
         name: name + "Input"
       });
@@ -1488,7 +1486,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     }
     const resolved = this.getJsonSchemaDefinition(schema, schema.definitions);
     const properties = resolved.properties ?? {};
-    const names = Object.keys(properties).filter(name => !name.startsWith("__"));
+    const names = Object.keys(properties);
     if (resolved.type === "object" && names.length > 0 && names.every(name => GRAPHQL_NAME.test(name))) {
       const required = new Set(resolved.required ?? []);
       const args: GraphQLFieldConfigArgumentMap = {};

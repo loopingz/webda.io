@@ -14,7 +14,15 @@ import { GraphQLService } from "./graphql.service.js";
 /**
  * Model readable only by its owner (OwnerModel: permission query and canAct)
  */
-class Secret extends OwnerModel {}
+class Secret extends OwnerModel {
+  // What the compiler generates for `@serverOnly`
+  static Metadata: any = {
+    Identifier: "Test/Secret",
+    PrimaryKey: ["uuid"],
+    Relations: {},
+    Schemas: { ServerOnly: { properties: { __secret: { serverOnly: true } } } }
+  };
+}
 Secret.registerSerializer();
 
 /**

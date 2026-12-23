@@ -245,6 +245,11 @@ export interface ModelMetadata {
      * Schema for stored data validation
      */
     Stored?: JSONSchema7;
+    /**
+     * The `@serverOnly` attributes of the model, and the path to those of the behaviors and objects it holds:
+     * written when the model has any
+     */
+    ServerOnly?: JSONSchema7;
   };
   /**
    * If model have a short name

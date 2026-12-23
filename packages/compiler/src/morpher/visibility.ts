@@ -1,16 +1,45 @@
 import { ClassDeclaration, PropertyDeclaration, Scope, SourceFile, SyntaxKind } from "ts-morph";
 
 /**
- * Whether a class is a model: it extends a class named `*Model`, or is tagged `@WebdaModel`
+ * Framework models whose name does not end with `Model`
+ */
+const FRAMEWORK_MODELS = new Set(["User", "SimpleUser", "Ident", "RefreshToken"]);
+
+/**
+ * Whether a class is a model: it is tagged `@WebdaModel`, or one of its ancestors is, or is a class named `*Model`
+ * or a model of the framework (`class Admin extends User`)
  * @param declaration - the class
+ * @param depth - ancestors already walked
  * @returns true for a model
  */
-function isModel(declaration: ClassDeclaration): boolean {
-  const parent = declaration.getExtends()?.getExpression().getText().split(".").pop();
-  if (parent?.endsWith("Model")) {
+function isModel(declaration: ClassDeclaration, depth: number = 0): boolean {
+  if (declaration.getJsDocs().some(doc => doc.getTags().some(tag => tag.getTagName() === "WebdaModel"))) {
     return true;
   }
-  return declaration.getJsDocs().some(doc => doc.getTags().some(tag => tag.getTagName() === "WebdaModel"));
+  const parent = declaration.getExtends()?.getExpression().getText().split(".").pop();
+  if (!parent) {
+    return false;
+  }
+  if (parent.endsWith("Model") || FRAMEWORK_MODELS.has(parent)) {
+    return true;
+  }
+  // A class of the application extending another one: follow it when its declaration is known
+  let base: ClassDeclaration | undefined;
+  try {
+    base = declaration.getBaseClass();
+  } catch {
+    base = undefined;
+  }
+  return !!base && depth < 32 && isModel(base, depth + 1);
+}
+
+/**
+ * Whether a class is a behavior: it is tagged `@WebdaBehavior`
+ * @param declaration - the class
+ * @returns true for a behavior
+ */
+function isBehavior(declaration: ClassDeclaration): boolean {
+  return declaration.getJsDocs().some(doc => doc.getTags().some(tag => tag.getTagName() === "WebdaBehavior"));
 }
 
 /**
@@ -59,6 +88,9 @@ function tagEdit(property: PropertyDeclaration, tagName: string): Edit {
  *
  * The attributes keep their name. Private and protected attributes are left alone: they are in no schema.
  *
+ * A behavior (`@WebdaBehavior`) gets `@serverOnly` on its `__name` attributes: they are stored with the model holding
+ * it. Its `_name` attributes are left alone, as a client never writes the state of a behavior.
+ *
  * @param sourceFile - The ts-morph SourceFile to transform (modified in place)
  *
  * @example
@@ -81,7 +113,8 @@ function tagEdit(property: PropertyDeclaration, tagName: string): Edit {
 export function annotatePrefixedAttributes(sourceFile: SourceFile): void {
   const edits: Edit[] = [];
   for (const declaration of sourceFile.getDescendantsOfKind(SyntaxKind.ClassDeclaration)) {
-    if (!isModel(declaration)) continue;
+    const model = isModel(declaration);
+    if (!model && !isBehavior(declaration)) continue;
     for (const property of declaration.getProperties()) {
       const name = property.getName();
       if (!name.startsWith("_") || property.isStatic()) continue;
@@ -91,7 +124,7 @@ export function annotatePrefixedAttributes(sourceFile: SourceFile): void {
       if (tags.includes("serverOnly") || tags.includes("SchemaIgnore")) continue;
       if (name.startsWith("__")) {
         edits.push(tagEdit(property, "serverOnly"));
-      } else if (!property.isReadonly() && !tags.includes("readOnly") && !tags.includes("readonly")) {
+      } else if (model && !property.isReadonly() && !tags.includes("readOnly") && !tags.includes("readonly")) {
         edits.push(tagEdit(property, "readOnly"));
       }
     }

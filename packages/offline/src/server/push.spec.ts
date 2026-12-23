@@ -631,7 +631,7 @@ class PushTest extends SyncTest {
       assert.strictEqual(res.object.body, text);
       assert.notStrictEqual(stored.title, text, "the untagged attribute is still sanitized");
       assert.notStrictEqual(stored.tags[0], text);
-      // Private attributes and prototype keys are still stripped
+      // Server-only attributes and prototype keys are still stripped
       assert.strictEqual(stored.__private, undefined);
       assert.ok(!Object.hasOwn(stored, "constructor"));
     }

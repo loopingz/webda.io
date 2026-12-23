@@ -113,6 +113,15 @@ async function generateAt<T>(ModelClass: ModelClass<T>, options: GenerateOptions
     proto = Object.getPrototypeOf(proto);
   }
   const fieldNames = new Set<string>([...Object.keys(probe), ...protoFieldNames, ...Object.keys(metaMap)]);
+  // Attributes the server manages (`@readOnly`, `@serverOnly`), as the schemas of the model mark them
+  const schemas: Record<string, any> = (ModelClass as any).Metadata?.Schemas ?? {};
+  const serverManaged = new Set<string>(
+    Object.values(schemas).flatMap(schema =>
+      Object.entries<any>(schema?.properties ?? {})
+        .filter(([, property]) => property?.readOnly === true || property?.serverOnly === true)
+        .map(([name]) => name)
+    )
+  );
 
   const out: T[] = [];
   for (let i = 0; i < count; i++) {
@@ -142,8 +151,8 @@ async function generateAt<T>(ModelClass: ModelClass<T>, options: GenerateOptions
         relations.push({ fieldName, kind, opts });
         continue;
       }
-      // Internal fields are never inferred, even in strict mode
-      if (!kind && fieldName.startsWith("_")) continue;
+      // Server-managed attributes are never inferred, even in strict mode
+      if (!kind && serverManaged.has(fieldName)) continue;
       if (!kind && !options.strict) {
         kind = inferKind({
           fieldName,

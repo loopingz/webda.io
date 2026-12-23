@@ -68,7 +68,8 @@ class StreamingOperationContextTest {
   @test
   async writeSendsChunks() {
     const ctx = streaming(2);
-    assert.strictEqual(ctx.write({ a: 1, __hidden: true }), true);
+    // Like a model: sent as its public form
+    assert.strictEqual(ctx.write({ hidden: true, toDTO: () => ({ a: 1 }) }), true);
     assert.strictEqual(ctx.write({ a: 2 }), false, "backpressure from the transport");
     assert.deepStrictEqual(ctx.sent, [{ a: 1 }, { a: 2 }]);
     assert.strictEqual(ctx.getOutput(), undefined);
@@ -155,7 +156,12 @@ class StreamingOperationContextTest {
       null
     );
     assert.strictEqual(toPublicChunk(Symbol("s")), null);
-    assert.deepStrictEqual(toPublicChunk([1, { __b: 1, c: 2 }]), [1, { c: 2 }]);
-    assert.deepStrictEqual(toPublicChunk({ a: 1, __b: 2, c: { __d: 1, e: 2 } }), { a: 1, c: { e: 2 } });
+    // A value with a public form (a model) is sent as it, at any depth; the name of a key means nothing
+    assert.deepStrictEqual(toPublicChunk([1, { b: 1, toDTO: () => ({ c: 2 }) }]), [1, { c: 2 }]);
+    assert.deepStrictEqual(toPublicChunk({ a: 1, __b: 2, c: { d: 1, toDTO: () => ({ e: 2 }) } }), {
+      a: 1,
+      __b: 2,
+      c: { e: 2 }
+    });
   }
 }

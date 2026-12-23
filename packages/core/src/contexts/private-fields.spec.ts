@@ -1,6 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { WebdaApplicationTest } from "../test/application.js";
+import { User } from "../models/user.model.js";
 
 @suite
 class PrivateFieldsTest extends WebdaApplicationTest {
@@ -9,10 +10,25 @@ class PrivateFieldsTest extends WebdaApplicationTest {
   }
 
   @test
-  async writeStripsDoubleUnderscore() {
+  async writeSendsModelsWithoutTheirServerOnlyAttributes() {
     const ctx = await this.newContext();
-    ctx.write({ a: 1, __password: "x", password: { __hash: "h", changedAt: 2 } });
+    const user = new User({ uuid: "u1", displayName: "Alice" } as any);
+    user.password.setHash("the-hash", 2);
+    // Stored with its hash
+    assert.ok(JSON.stringify(user).includes("the-hash"));
+    ctx.write({ user, list: [user] });
     const body = JSON.parse(<string>ctx.getResponseBody());
-    assert.deepStrictEqual(body, { a: 1, password: { changedAt: 2 } });
+    // `Password.__hash` is `@serverOnly`: left out wherever the model is in what is written
+    assert.deepStrictEqual(body.user.password, { changedAt: 2 });
+    assert.deepStrictEqual(body.list[0].password, { changedAt: 2 });
+    assert.ok(!(<string>ctx.getResponseBody()).includes("the-hash"));
+  }
+
+  @test
+  async writeKeepsTheKeysOfPlainObjects() {
+    const ctx = await this.newContext();
+    // The name of a key means nothing: a `__` prefix does not hide it
+    ctx.write({ a: 1, __b: 2, c: { __d: 3 } });
+    assert.deepStrictEqual(JSON.parse(<string>ctx.getResponseBody()), { a: 1, __b: 2, c: { __d: 3 } });
   }
 }

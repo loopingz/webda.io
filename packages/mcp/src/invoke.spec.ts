@@ -81,7 +81,7 @@ class InvokeTest extends McpFixtureTest {
     registerFixture();
     (useService("Fixture" as any) as any).sparse = async function* sparse() {
       yield undefined;
-      yield { a: 1, __x: "s" };
+      yield { x: "s", toDTO: () => ({ a: 1 }) };
     };
     registerOperation("Fixture.Sparse", { service: "Fixture", method: "sparse", input: "void", output: "void" });
     const seen: unknown[] = [];

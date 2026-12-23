@@ -1,6 +1,5 @@
-import { callOperation, HttpContext, Session, SimpleOperationContext, WebdaError } from "@webda/core";
+import { callOperation, HttpContext, Session, SimpleOperationContext, toPublicChunk, WebdaError } from "@webda/core";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { JSONUtils } from "@webda/utils";
 import { useLog } from "@webda/workout";
 import type { ToolEntry } from "./tools.js";
 
@@ -72,8 +71,8 @@ export class McpOperationContext extends SimpleOperationContext {
       // Throwing ends callOperation's for-await loop, which calls the generator's return()
       throw new CancelledError();
     }
-    // Same public-audience filtering as OperationContext.write: `__` keys never leave the server
-    const chunk = output === undefined ? output : JSON.parse(JSONUtils.stringify(output, undefined, 0, true));
+    // Same public form as OperationContext.write: plain JSON, the models in it as their DTO
+    const chunk = toPublicChunk(output);
     this.chunks.push(chunk);
     try {
       this.onChunk?.(chunk, this.chunks.length);

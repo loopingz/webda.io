@@ -199,7 +199,11 @@ export class SyncTest extends WebdaApplicationTest {
       Relations: {},
       PrimaryKey: ["uuid"],
       Events: [],
-      Schemas: { Input: <any>NOTE_SCHEMA },
+      Schemas: {
+        Input: <any>NOTE_SCHEMA,
+        // What the compiler generates for `@serverOnly`
+        ServerOnly: <any>{ properties: { __secret: { serverOnly: true }, __private: { serverOnly: true } } }
+      },
       Actions: {},
       Import: "",
       Plural: "Notes",

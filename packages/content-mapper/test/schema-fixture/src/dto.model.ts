@@ -160,3 +160,36 @@ export class Account {
   __legacy: string;
   _legacy: string;
 }
+
+/** A credential held by a model, with a part that never leaves the server. */
+export class Credential {
+  /**
+   * Only stored.
+   * @serverOnly
+   */
+  hash?: string;
+  /** Sent. */
+  changedAt?: number;
+}
+
+/** A model writing its own stored form: its `@serverOnly` attributes are read from its declaration. */
+export class Vault {
+  /** Plain data. */
+  label: string;
+  /**
+   * Only stored.
+   * @serverOnly
+   */
+  secret: string;
+  /** Holds a server-only attribute. */
+  credential: Credential;
+  /** Holds none. */
+  tags: string[];
+
+  /**
+   * @returns the stored form
+   */
+  toJSON(): any {
+    return { ...this };
+  }
+}

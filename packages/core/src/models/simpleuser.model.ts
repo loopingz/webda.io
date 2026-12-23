@@ -17,14 +17,17 @@ export class SimpleUser extends User {
   }
   /**
    * Groups for a user
+   * @readOnly
    */
   _groups: string[] = [];
   /**
    * Roles of the user
+   * @readOnly
    */
   _roles: string[] = [];
   /**
    * Normal ident
+   * @readOnly
    */
   _idents: ModelRelated<Ident, User, "_user">;
   /**

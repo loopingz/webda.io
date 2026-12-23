@@ -1,4 +1,4 @@
-import { CoreModel } from "@webda/core";
+import { CoreModel, User } from "@webda/core";
 
 /**
  * A model written for Webda 3
@@ -45,7 +45,34 @@ export class Tagged {
   __secret: string;
 }
 
+/**
+ * A behavior written for Webda 3: its `__` attributes are stored with the model holding it
+ * @WebdaBehavior Demo/Credential
+ */
+export class Credential {
+  /**
+   * Hash
+   * @serverOnly
+   */
+  __hash?: string;
+  _changedAt?: number;
+  /** @serverOnly */
+  __stated?: string;
+}
+
 export class NotAModel {
   _field: string;
   __field: string;
+}
+
+/** Extends a model of the framework whose name does not end with Model */
+export class Admin extends User {
+  /** @readOnly */
+  _groups: string[];
+}
+
+/** Extends a model of the application, itself tagged */
+export class SuperAdmin extends Tagged {
+  /** @serverOnly */
+  __token: string;
 }

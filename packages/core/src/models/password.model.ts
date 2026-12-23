@@ -57,7 +57,10 @@ export const V3_PASSWORD_MAPPED = Symbol("v3PasswordMapped");
  * @WebdaBehavior Webda/Password
  */
 export class Password {
-  /** bcrypt hash, never output */
+  /**
+   * bcrypt hash, never output
+   * @serverOnly
+   */
   __hash?: string;
   /** Last change, ms since epoch */
   changedAt?: number;

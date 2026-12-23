@@ -620,8 +620,8 @@ export function getSanitizeModes(schema: any, root: any = schema): SanitizeModes
     // A mode is inherited by the items of an array and the values of a record, never by the properties of an object
     for (const [name, property] of Object.entries(node.properties ?? {})) {
       // A dot or a star in a name cannot be told from a path separator or a wildcard: such a property stays
-      // sanitized as text, like a private (`__`) one, which is never taken from a client
-      if (!name.includes(".") && name !== "*" && !name.startsWith("__")) {
+      // sanitized as text
+      if (!name.includes(".") && name !== "*") {
         visit(property, [...path, name]);
       }
     }

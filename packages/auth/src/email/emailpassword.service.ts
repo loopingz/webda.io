@@ -120,8 +120,8 @@ export class EmailPasswordParameters extends ServiceParameters {
 const DUMMY_HASH = "$2b$10$Loq148myoR.Yp2D2x5zkj.Z0FQq2afzaddIc2PGWzzdJCOEL.FZ4W";
 
 /**
- * Profile attributes a client may set: attributes of the user model input schema, minus behaviors, relations,
- * primary key fields and private (`_`-prefixed) fields
+ * Profile attributes a client may set: attributes of the user model input schema (so neither `@readOnly` nor
+ * `@serverOnly`), minus behaviors, relations and primary key fields
  * @param model - user model
  * @returns the allowed attribute names
  */
@@ -138,7 +138,7 @@ function allowedProfileKeys(model: any): Set<string> {
     ...(relations.parent ? [relations.parent.attribute] : [])
   ]);
   const props = Object.keys(meta?.Schemas?.Input?.properties ?? {});
-  return new Set(props.filter(k => !denied.has(k) && !k.startsWith("_")));
+  return new Set(props.filter(k => !denied.has(k)));
 }
 
 /**

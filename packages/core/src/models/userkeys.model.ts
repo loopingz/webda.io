@@ -264,7 +264,7 @@ function checkEscrows(escrows: Escrows, kid: string): Escrows {
  * recovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.
  *
  * Actions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, "keys.<action>")` (the user
- * only, for `User`). `__keyring` and `__escrows` are server-only: `getEscrow` is the only way out of an escrow, to the
+ * only, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the
  * owner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events
  * (`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be
  * known to have succeeded: every fetch counts and nothing resets the counter, the lockout decays after
@@ -287,10 +287,16 @@ export class UserKeys {
   /** Public keys, oldest first: the newest non-retired one is active */
   publicKeys: UserPublicKey[] = [];
 
-  /** Encrypted keyring, server-only */
+  /**
+   * Encrypted keyring
+   * @serverOnly
+   */
   __keyring?: KeyringBlob;
 
-  /** Escrows of the keyring key by kind, server-only */
+  /**
+   * Escrows of the keyring key by kind
+   * @serverOnly
+   */
   __escrows?: Escrows;
 
   /** Devices holding the keyring (metadata only) */

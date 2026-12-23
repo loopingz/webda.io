@@ -105,8 +105,7 @@ const TEAM_SCHEMA: any = {
     // A free-form value: the keyword covers it whole; it is ignored on a number
     meta: { type: "object", ...NONE },
     count: { type: "number", ...NONE },
-    owner: { type: "string", ...NONE },
-    __hash: { type: "string", ...NONE }
+    owner: { type: "string", ...NONE }
   },
   definitions: {
     Profile: {
@@ -157,7 +156,11 @@ function metadata(id: string, schema: any, relations: any = {}): any {
     Relations: relations,
     PrimaryKey: ["uuid"],
     Events: [],
-    Schemas: { Input: schema },
+    // `__hash` is `@serverOnly`: stored, and not part of the input schema
+    Schemas: {
+      Input: schema,
+      ServerOnly: { properties: { __hash: { serverOnly: true } } }
+    },
     Actions: {},
     Import: "",
     Plural: id.split("/").pop() + "s",
@@ -445,7 +448,7 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
     // A free-form attribute tagged `none` is stored as sent, at any depth: an explicit opt-in, its reader must never
     // render it as HTML
     assert.deepStrictEqual(stored.meta, { html: "<script>alert(1)</script>R&D", deep: { text: "<b>x</b>" } });
-    // Protected and private attributes are stripped, tagged or not
+    // Protected and server-only attributes are stripped
     assert.strictEqual(stored.owner, undefined);
     assert.strictEqual(stored.__hash, undefined);
     // A value that is not a text is never kept as sent: here the schema refuses it
@@ -559,6 +562,8 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
       mixed: "none",
       loose: "none",
       "either.text": "none",
+      // The name of a property means nothing
+      __private: "none",
       // A free-form value has no schema below to name a text: the mode covers it whole
       "open.**": "none"
     });

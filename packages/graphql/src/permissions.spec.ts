@@ -61,9 +61,16 @@ PubBase.registerSerializer();
 SecretChild.registerSerializer();
 
 /**
- * Owner-only children, with private fields
+ * Owner-only children, with a server-only attribute
  */
 class Child extends OwnerModel {
+  // What the compiler generates for `@serverOnly`
+  static Metadata: any = {
+    Identifier: "Test/Child",
+    PrimaryKey: ["uuid"],
+    Relations: {},
+    Schemas: { ServerOnly: { properties: { __secret: { serverOnly: true } } } }
+  };
   parent: string;
   /** @serverOnly */
   __secret: string;
@@ -174,7 +181,7 @@ describe("GraphQL permissions go through the core helper", () => {
     assert.deepStrictEqual((await Fragile.query("")).results, []);
   });
 
-  it("link and map filters cannot read private fields, unreadable elements are dropped", async () => {
+  it("link and map filters cannot read server-only attributes, unreadable elements are dropped", async () => {
     registerRepository(User as any, new MemoryRepository(User as any, ["uuid"]) as any);
     registerRepository(Child, new MemoryRepository(Child, ["uuid"]) as any);
     await Child.create({ uuid: "c-mine", parent: "p1", _user: "alice", __secret: "hunter2" } as any);
@@ -192,7 +199,7 @@ describe("GraphQL permissions go through the core helper", () => {
     const fields = svc.getGraphQLFieldsFromSchema({ type: "object", properties: {} }, "Parent", graph);
     const info: any = { fieldNodes: [] };
     const source = { children: ["c-mine", "c-bob", "c-missing"], favorite: "c-bob", mapped: [{ uuid: "c-mine" }] };
-    // Private fields in the filter: refused before anything is evaluated
+    // Server-only attributes in the filter: refused before anything is evaluated
     for (const filter of ["__secret = 'hunter2'", "__secret LIKE 'hunt%'", "uuid = 'c-mine' AND __secret = 'x'"]) {
       for (const attribute of ["children", "mapped"]) {
         const err = await error(() => fields[attribute].resolve(source, { filter }, alice, info));
@@ -214,21 +221,51 @@ describe("GraphQL permissions go through the core helper", () => {
     });
   });
 
-  it("output types leave private fields out, at any depth", () => {
+  it("types follow the schema, and server-only relations get no field", () => {
     const svc = service();
-    const fields = svc.getGraphQLFieldsFromSchema(
-      {
-        type: "object",
-        properties: {
-          name: { type: "string" },
-          __secret: { type: "string" },
-          password: { type: "object", properties: { __hash: { type: "string" }, changedAt: { type: "number" } } }
-        }
-      },
-      "Thing"
-    );
-    assert.deepStrictEqual(Object.keys(fields), ["name", "password"]);
+    svc.modelsMap = { "Test/Child": new GraphQLObjectType({ name: "Child", fields: {} }) };
+    // The schema of a model has no `@serverOnly` attribute, at any depth: the compiler leaves them out
+    const schema: any = {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        password: { type: "object", properties: { changedAt: { type: "number" } } }
+      }
+    };
+    // The relations come from the graph of the model, whatever its schema
+    const graph: any = {
+      parent: { attribute: "owner", model: "Test/Child" },
+      links: [
+        { attribute: "favorite", model: "Test/Child", type: "LINK" },
+        { attribute: "hidden", model: "Test/Child", type: "LINK" }
+      ],
+      maps: [{ attribute: "hiddenMap", model: "Test/Child", cascadeDelete: false }],
+      queries: [{ attribute: "hiddenQuery", model: "Test/Child" }],
+      polymorphicLinks: [{ attribute: "hiddenAny" }]
+    };
+    const all = svc.getGraphQLFieldsFromSchema(schema, "Thing", graph);
+    assert.deepStrictEqual(Object.keys(all).sort(), [
+      "favorite",
+      "hidden",
+      "hiddenAny",
+      "hiddenMap",
+      "hiddenQuery",
+      "name",
+      "owner",
+      "password"
+    ]);
+    const fields = svc.getGraphQLFieldsFromSchema(schema, "Other", graph, false, [
+      "owner",
+      "hidden",
+      "hiddenMap",
+      "hiddenQuery",
+      "hiddenAny"
+    ]);
+    assert.deepStrictEqual(Object.keys(fields).sort(), ["favorite", "name", "password"]);
     assert.deepStrictEqual(Object.keys((fields.password.type as GraphQLObjectType).getFields()), ["changedAt"]);
+    // The name of a property means nothing: it is exposed, with a single `_` as GraphQL reserves a leading `__`
+    const named = svc.getGraphQLFieldsFromSchema({ type: "object", properties: { __note: { type: "string" } } }, "N");
+    assert.deepStrictEqual(Object.keys(named), ["_note"]);
   });
 
   it("binary attributes expose no challenge", () => {

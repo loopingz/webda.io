@@ -1,15 +1,17 @@
 import { JSONUtils } from "@webda/utils";
 import { WebContext } from "./webcontext.js";
 import * as WebdaError from "../errors/errors.js";
+import { toOperationOutput } from "./output.js";
 
 /**
- * A value as clients may see it: plain JSON without `__` keys
+ * A value as a transport sends it: plain JSON, the models in it as their DTO (`toDTO()`, without their `@serverOnly`
+ * attributes)
  * @param value - an operation result or streamed chunk
  * @returns the copy (undefined stays undefined), or null when the value is not JSON-serializable (function, symbol)
  */
 export function toPublicChunk(value: unknown): unknown {
   if (value === undefined) return undefined;
-  const json = JSONUtils.stringify(value, undefined, 0, true);
+  const json = JSONUtils.stringify(toOperationOutput(value), undefined, 0);
   return json === undefined ? null : JSON.parse(json);
 }
 

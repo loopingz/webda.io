@@ -93,6 +93,9 @@ describe("permission-aware polymorphic links", () => {
 
   it("uses the active context, skips private/missing fields and constrained targets, and deduplicates aliases", async () => {
     const original = Source["Metadata"].Relations;
+    const schemas = Source["Metadata"].Schemas;
+    // `__private` is `@serverOnly`
+    Source["Metadata"].Schemas = { ServerOnly: { properties: { __private: { serverOnly: true } } } } as any;
     Source["Metadata"].Relations = {
       polymorphicLinks: [
         { attribute: "links", models: ["Poly/Target"] },
@@ -117,6 +120,7 @@ describe("permission-aware polymorphic links", () => {
       );
     } finally {
       Source["Metadata"].Relations = original;
+      Source["Metadata"].Schemas = schemas;
     }
   });
 

@@ -1362,7 +1362,7 @@
         "Output": {
           "$schema": "http://json-schema.org/draft-07/schema#",
           "additionalProperties": false,
-          "description": "User model representing blog authors and readers\n\nPermission model (see `canAct` below):\n- anyone may read a profile (username, name, bio, website); the email is shown to its owner only;\n- accounts are created with the `register` operation, which hashes the password; `POST /users` is refused;\n- a user may update, delete, follow and unfollow with its own account only;\n- the password hash (`__password`) and the email (`__email`) are private fields: never sent to clients, never\n  taken from client input (`__` attributes are stripped from every input).",
+          "description": "User model representing blog authors and readers\n\nPermission model (see `canAct` below):\n- anyone may read a profile (username, name, bio, website); the email is shown to its owner only;\n- accounts are created with the `register` operation, which hashes the password; `POST /users` is refused;\n- a user may update, delete, follow and unfollow with its own account only;\n- the password hash (`__password`) and the email (`__email`) are `@serverOnly`: never sent to clients, never\n  accepted from them (a client sending one is answered 400).",
           "properties": {
             "bio": {
               "description": "User biography",
@@ -1418,7 +1418,7 @@
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
           "additionalProperties": false,
-          "description": "User model representing blog authors and readers\n\nPermission model (see `canAct` below):\n- anyone may read a profile (username, name, bio, website); the email is shown to its owner only;\n- accounts are created with the `register` operation, which hashes the password; `POST /users` is refused;\n- a user may update, delete, follow and unfollow with its own account only;\n- the password hash (`__password`) and the email (`__email`) are private fields: never sent to clients, never\n  taken from client input (`__` attributes are stripped from every input).",
+          "description": "User model representing blog authors and readers\n\nPermission model (see `canAct` below):\n- anyone may read a profile (username, name, bio, website); the email is shown to its owner only;\n- accounts are created with the `register` operation, which hashes the password; `POST /users` is refused;\n- a user may update, delete, follow and unfollow with its own account only;\n- the password hash (`__password`) and the email (`__email`) are `@serverOnly`: never sent to clients, never\n  accepted from them (a client sending one is answered 400).",
           "properties": {
             "bio": {
               "description": "User biography",
@@ -1460,6 +1460,16 @@
         "Stored": {
           "$schema": "http://json-schema.org/draft-07/schema#",
           "$webda": "toJSON$return"
+        },
+        "ServerOnly": {
+          "properties": {
+            "__email": {
+              "serverOnly": true
+            },
+            "__password": {
+              "serverOnly": true
+            }
+          }
         }
       },
       "Actions": {
@@ -1753,7 +1763,7 @@
     "WebdaSample/User.register.output": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
-      "description": "User model representing blog authors and readers\n\nPermission model (see `canAct` below):\n- anyone may read a profile (username, name, bio, website); the email is shown to its owner only;\n- accounts are created with the `register` operation, which hashes the password; `POST /users` is refused;\n- a user may update, delete, follow and unfollow with its own account only;\n- the password hash (`__password`) and the email (`__email`) are private fields: never sent to clients, never\n  taken from client input (`__` attributes are stripped from every input).",
+      "description": "User model representing blog authors and readers\n\nPermission model (see `canAct` below):\n- anyone may read a profile (username, name, bio, website); the email is shown to its owner only;\n- accounts are created with the `register` operation, which hashes the password; `POST /users` is refused;\n- a user may update, delete, follow and unfollow with its own account only;\n- the password hash (`__password`) and the email (`__email`) are `@serverOnly`: never sent to clients, never\n  accepted from them (a client sending one is answered 400).",
       "properties": {
         "bio": {
           "description": "User biography",

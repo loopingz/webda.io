@@ -25,6 +25,11 @@ class GrpcNote extends CoreModel {
   }
 }
 GrpcNote.registerSerializer();
+// What the compiler generates for `@serverOnly`
+(GrpcNote as any).Metadata = {
+  ...(GrpcNote as any).Metadata,
+  Schemas: { ServerOnly: { properties: { __secret: { serverOnly: true } } } }
+};
 
 /**
  * The gRPC unary dispatch with the real core: a Query operation takes a filter, optionally with a field list

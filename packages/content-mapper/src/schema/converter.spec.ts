@@ -337,6 +337,33 @@ describe("model schemas", () => {
     expect(account.Output.required).not.toContain("passwordHash");
     expect(account.Input.required).not.toContain("passwordHash");
     expect(account.Stored.required).toContain("passwordHash");
+    // Recorded on their own for the runtime, whatever the name of the attributes
+    expect(account.ServerOnly).toEqual({ properties: { passwordHash: { serverOnly: true } } });
+    expect(Object.keys(account)).toEqual(["Output", "Input", "Stored", "ServerOnly"]);
+  });
+
+  it("writes no ServerOnly for a model without @serverOnly attribute", () => {
+    expect(invoice.ServerOnly).toBeUndefined();
+    expect(Object.keys(invoice)).toEqual(["Output", "Input", "Stored"]);
+  });
+
+  it("reads the @serverOnly attributes of a model with its own toJSON from its declaration", () => {
+    const vault = generateModelSchemas(classOf("dto.model.ts", "Vault"), {
+      project: session.ctx.project,
+      checker: session.ctx.checker
+    });
+    // The return type of `toJSON` says nothing of the attributes
+    expect(vault.Stored.$webda).toBe("toJSON$return");
+    expect(vault.Stored.properties).toBeUndefined();
+    expect(vault.ServerOnly).toEqual({
+      properties: { secret: { serverOnly: true }, credential: { $ref: "#/definitions/Credential" } },
+      definitions: { Credential: { properties: { hash: { serverOnly: true } } } }
+    });
+    // Neither sent nor accepted, in the model and in what it holds
+    for (const schema of [vault.Output, vault.Input]) {
+      expect(Object.keys(schema.properties!).sort()).toEqual(["credential", "label", "tags"]);
+      expect(Object.keys((schema.definitions!.Credential as any).properties)).toEqual(["changedAt"]);
+    }
   });
 
   it("uses toDto for Output and the class shape for Stored", () => {

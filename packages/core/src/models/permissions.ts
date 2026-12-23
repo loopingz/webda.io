@@ -1,5 +1,5 @@
 import { ComparisonExpression, LogicalExpression, projectFields, QueryValidator, type Expression } from "@webda/ql";
-import { Model } from "@webda/models";
+import { isServerOnlyPath, Model } from "@webda/models";
 import { useLog } from "@webda/workout";
 import { createHash } from "node:crypto";
 import { runWithContext } from "../contexts/execution.js";
@@ -8,6 +8,7 @@ import * as WebdaError from "../errors/errors.js";
 import { useModel } from "../application/hooks.js";
 import { useDynamicService, useModelMetadata } from "../core/hooks.js";
 import { getModelSanitizeModes, getSanitizeMode, sanitizeString } from "../contexts/sanitize.js";
+import { getServerOnlySchema } from "./visibility.js";
 import type { CryptoService } from "../services/cryptoservice.service.js";
 
 /**
@@ -400,14 +401,16 @@ export const MAX_REFILL_PAGES = 100;
 export const CONTINUATION_TOKEN_TTL_MS = 60 * 60 * 1000;
 
 /**
- * Refuse a client query that reads private (`__`-prefixed) fields, at any depth, in its filter or ORDER BY: a filter
- * on a private field (a password hash...) would reveal its value through which rows match. The field list of a
- * SELECT and the targets of an UPDATE SET are checked too.
+ * Refuse a client query that reads a `@serverOnly` attribute, of the model or of a behavior or object it holds, or
+ * anything below one, in its filter or ORDER BY: a filter on such a field (a password hash...) would reveal its value
+ * through which rows match. The field list of a SELECT and the targets of an UPDATE SET are checked too.
  * @param query - the parsed client query
- * @throws WebdaError.BadRequest when a field path has a `__`-prefixed segment
+ * @param model - the model the query runs on
+ * @throws WebdaError.BadRequest when a field path reads a server-only attribute
  */
-export function assertNoPrivateFields(query: QueryValidator): void {
-  const isPrivate = (path: string[]) => path.some(segment => segment.startsWith("__"));
+export function assertNoPrivateFields(query: QueryValidator, model: any): void {
+  const serverOnly = getServerOnlySchema(model);
+  const isPrivate = (path: string[]) => isServerOnlyPath(serverOnly, path);
   const visit = (expression: Expression): void => {
     if (expression instanceof LogicalExpression) {
       expression.children.forEach(visit);
@@ -540,7 +543,7 @@ export function assertSelectFields(model: any, query: QueryValidator): void {
       throw new WebdaError.BadRequest(`A selected field cannot have more than ${MAX_SELECT_DEPTH} segments`);
     }
     if (
-      segments.some(segment => segment === "constructor" || segment === "prototype") ||
+      segments.some(segment => segment === "__proto__" || segment === "constructor" || segment === "prototype") ||
       (allowed && !allowed.has(segments[0]))
     ) {
       throw new WebdaError.BadRequest(`Unknown field "${field}"`);
@@ -709,7 +712,7 @@ type ClientQuery = {
  */
 function checkClientQuery(model: any, query: string): QueryValidator {
   const client = new QueryValidator(query ?? "");
-  assertNoPrivateFields(client);
+  assertNoPrivateFields(client, model);
   assertQueryStatement(client);
   assertSelectFields(model, client);
   return client;
@@ -923,7 +926,7 @@ export async function countModelWithPermissions(
 /**
  * Query a model as the caller
  *
- * - the client query may not read private (`__`) fields (400), and its LIMIT is lowered to {@link MAX_QUERY_LIMIT};
+ * - the client query may not read `@serverOnly` attributes (400), and its LIMIT is lowered to {@link MAX_QUERY_LIMIT};
  * - the client query is a filter, optionally with a field list: DELETE, UPDATE and aggregations are refused (400,
  *   {@link assertQueryStatement});
  * - a model defining neither `canAct` form refuses every row: the store is not asked;

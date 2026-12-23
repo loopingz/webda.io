@@ -117,19 +117,23 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
     const operations = this.getOperations();
     const app = useApplication();
     const schemas: Record<string, any> = { ...(app.getSchemas?.() || {}) };
-    // Fold per-model input schemas into the flat schemas map so that `$ref`
-    // lookups like `WebdaSample/Post` resolve to a concrete message shape —
-    // `getSchemas()` only returns operation-level schemas, not model ones.
+    // The schemas of the models are not in `getSchemas()`, which only has the operation ones. A model gets two
+    // messages: `<Model>` from its output schema, what the operations return, and `<Model>Input` from its input
+    // schema, what they accept. One message from the input schema dropped the output-only fields from every
+    // response (creation date, binaries...) and typed the links as the union their input accepts.
+    const inputSchemas: Record<string, any> = {};
     const models = app.getModels?.() || {};
     for (const modelId of Object.keys(models)) {
-      const metadata = (models[modelId] as any)?.Metadata;
-      const inputSchema = metadata?.Schemas?.Input;
-      if (inputSchema && !schemas[modelId]) {
-        schemas[modelId] = inputSchema;
+      const modelSchemas = (models[modelId] as any)?.Metadata?.Schemas;
+      const outputSchema = modelSchemas?.Output ?? modelSchemas?.Input;
+      if (!outputSchema || schemas[modelId]) continue;
+      schemas[modelId] = outputSchema;
+      if (modelSchemas.Input && modelSchemas.Output) {
+        inputSchemas[modelId] = modelSchemas.Input;
       }
     }
 
-    const proto = generateProto(operations, schemas, this.parameters.packageName);
+    const proto = generateProto(operations, schemas, this.parameters.packageName, inputSchemas);
 
     // Ensure directory exists
     const dir = dirname(outPath);

@@ -100,4 +100,22 @@ suite(import.meta.dirname, () => {
       rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  test("check() runs a module on every file before the next module", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "morpher-order-"));
+    try {
+      writeFileSync(join(tmp, "tsconfig.json"), JSON.stringify({ include: ["*.ts"] }));
+      writeFileSync(join(tmp, "a.ts"), "export const a = 1;\n");
+      writeFileSync(join(tmp, "b.ts"), "export const b = 1;\n");
+      const morpher = new WebdaMorpher({ project: { tsConfigFilePath: join(tmp, "tsconfig.json") }, pretend: true });
+      const calls: string[] = [];
+      morpher.modules = Object.fromEntries(
+        ["updateImports", "capabilities"].map(name => [name, file => calls.push(`${name} ${file.getBaseName()}`)])
+      );
+      await morpher.check();
+      expect(calls).toEqual(["updateImports a.ts", "updateImports b.ts", "capabilities a.ts", "capabilities b.ts"]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

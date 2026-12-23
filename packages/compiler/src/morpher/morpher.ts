@@ -78,14 +78,19 @@ export class WebdaMorpher {
    */
   async check() {
     const sourceFiles = this.project.getSourceFiles();
-    useWorkerOutput().startProgress("check", sourceFiles.length, "Updating source files");
+    const modules = Object.keys(this.modules).filter(key => this.options.modules?.includes(key));
+    useWorkerOutput().startProgress("check", sourceFiles.length * modules.length, "Updating source files");
     const origins = new Map(
       sourceFiles.map(sourceFile => [sourceFile, { path: sourceFile.getFilePath(), text: sourceFile.getFullText() }])
     );
-    sourceFiles.forEach(sourceFile => {
-      this.update(sourceFile);
-      useWorkerOutput().incrementProgress();
-    });
+    // One module after the other on the whole project: a module relying on the types
+    // must not see the project while another one has moved only some of the files
+    for (const key of modules) {
+      for (const sourceFile of sourceFiles) {
+        this.modules[key](sourceFile);
+        useWorkerOutput().incrementProgress();
+      }
+    }
 
     // A module can rename a file, update its importers or load more files:
     // what to write is only known once every file is processed

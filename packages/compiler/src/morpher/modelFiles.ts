@@ -1,4 +1,12 @@
-import { ClassDeclaration, Node, Project, SourceFile, StringLiteral, SyntaxKind } from "ts-morph";
+import {
+  ClassDeclaration,
+  Node,
+  NoSubstitutionTemplateLiteral,
+  Project,
+  SourceFile,
+  StringLiteral,
+  SyntaxKind
+} from "ts-morph";
 import { useLog } from "@webda/workout";
 import { dirname, join, relative } from "node:path/posix";
 
@@ -87,16 +95,39 @@ function isExported(cls: ClassDeclaration): boolean {
 }
 
 /**
- * Whether a file declares a model, as `webdac build` classifies them
+ * Whether a file without a mapped suffix declares a model, as `webdac build` classifies them
  * @param sourceFile - file to check
  * @returns true when one of its exported classes is a model
  */
 function declaresModel(sourceFile: SourceFile): boolean {
+  if (SKIPPED_FILES.test(sourceFile.getFilePath())) return false;
   return sourceFile.getClasses().some(cls => {
     const tags = cls.getJsDocs().flatMap(doc => doc.getTags().map(tag => tag.getTagName()));
     if (tags.includes("WebdaIgnore") || !isExported(cls)) return false;
     return tags.includes("WebdaModel") || extendsModel(cls);
   });
+}
+
+/**
+ * Directory of the application: the one of its tsconfig
+ * @param project - project to migrate
+ * @returns the directory, undefined for a project without tsconfig
+ */
+function getRoot(project: Project): string | undefined {
+  const { configFilePath } = project.getCompilerOptions();
+  return typeof configFilePath === "string" ? dirname(configFilePath) : undefined;
+}
+
+/**
+ * Whether a path belongs to the application. ts-morph also loads the files the
+ * application imports from elsewhere, whose other importers are unknown.
+ * @param project - project to migrate
+ * @param path - path to check
+ * @returns true under the tsconfig directory, or when there is no tsconfig
+ */
+function isInApplication(project: Project, path: string): boolean {
+  const root = getRoot(project);
+  return root === undefined || path.startsWith(`${root}/`);
 }
 
 /**
@@ -106,7 +137,7 @@ function declaresModel(sourceFile: SourceFile): boolean {
  */
 function computeTarget(sourceFile: SourceFile): string | undefined {
   const path = sourceFile.getFilePath();
-  if (SKIPPED_FILES.test(path) || !declaresModel(sourceFile)) return undefined;
+  if (!isInApplication(sourceFile.getProject(), path) || !declaresModel(sourceFile)) return undefined;
   if (!path.endsWith(".ts")) {
     useLog("WARN", `${path} declares a model: only a '.ts' file can be renamed to '.model.ts'`);
     return undefined;
@@ -129,8 +160,11 @@ function computeTarget(sourceFile: SourceFile): string | undefined {
  * @param sourceFile - file to read
  * @returns the relative specifiers
  */
-function getRelativeSpecifiers(sourceFile: SourceFile): StringLiteral[] {
-  return sourceFile.getDescendantsOfKind(SyntaxKind.StringLiteral).filter(literal => {
+function getRelativeSpecifiers(sourceFile: SourceFile): (StringLiteral | NoSubstitutionTemplateLiteral)[] {
+  return [
+    ...sourceFile.getDescendantsOfKind(SyntaxKind.StringLiteral),
+    ...sourceFile.getDescendantsOfKind(SyntaxKind.NoSubstitutionTemplateLiteral)
+  ].filter(literal => {
     if (!/^\.\.?\//.test(literal.getLiteralValue())) return false;
     const parent = literal.getParent();
     if (Node.isCallExpression(parent)) {
@@ -148,6 +182,21 @@ function getRelativeSpecifiers(sourceFile: SourceFile): StringLiteral[] {
 }
 
 /**
+ * Report an imported model that is outside the application: it keeps its name
+ * @param project - project to migrate
+ * @param path - path of the imported file
+ */
+function reportOutsideModel(project: Project, path: string): void {
+  const loaded = project.getSourceFile(path);
+  const sourceFile = loaded ?? project.addSourceFileAtPathIfExists(path);
+  if (!sourceFile) return;
+  if (declaresModel(sourceFile)) {
+    useLog("WARN", `${path} declares a model outside the application: it is not renamed, nor are its imports updated`);
+  }
+  if (!loaded) sourceFile.forget();
+}
+
+/**
  * Point the relative specifiers of a file to the new name of the model files.
  * Quotes and extension stay as written.
  * @param sourceFile - file to update
@@ -159,8 +208,8 @@ function updateSpecifiers(sourceFile: SourceFile, plan: RenamePlan): void {
     const [, stem, extension = ""] = /^(.*?)(\.[jt]s)?$/.exec(literal.getLiteralValue())!;
     const path = join(dirname(sourceFile.getFilePath()), `${stem}.ts`);
     if (!plan.has(path)) {
-      const imported = project.addSourceFileAtPathIfExists(path);
-      plan.set(path, imported && computeTarget(imported));
+      plan.set(path, undefined);
+      if (!isInApplication(project, path)) reportOutsideModel(project, path);
     }
     if (plan.get(path)) {
       literal.setLiteralValue(`${stem}.model${extension}`);
@@ -174,9 +223,9 @@ function updateSpecifiers(sourceFile: SourceFile, plan: RenamePlan): void {
  * @returns the files added to the project
  */
 function addExcludedFiles(project: Project): SourceFile[] {
-  const { configFilePath, outDir } = project.getCompilerOptions();
-  if (typeof configFilePath !== "string") return [];
-  const root = dirname(configFilePath);
+  const { outDir } = project.getCompilerOptions();
+  const root = getRoot(project);
+  if (root === undefined) return [];
   const known = new Set(project.getSourceFiles());
   return project
     .addSourceFilesAtPaths([
@@ -199,7 +248,7 @@ function getPlan(project: Project): RenamePlan {
   if (!plan) {
     plan = new Map();
     plans.set(project, plan);
-    for (const sourceFile of project.getSourceFiles()) {
+    for (const sourceFile of project.getSourceFiles().filter(f => isInApplication(project, f.getFilePath()))) {
       plan.set(sourceFile.getFilePath(), computeTarget(sourceFile));
     }
     for (const sourceFile of addExcludedFiles(project)) {
@@ -222,7 +271,8 @@ function getPlan(project: Project): RenamePlan {
  * tagged `@WebdaModel` or deriving from a Webda model.
  *
  * Files that need a decision are reported and left alone: `index.ts`, whose
- * name importers rely on, a `.tsx` file, or a target that already exists.
+ * name importers rely on, a `.tsx` file, a target that already exists, or a
+ * model outside the directory of the tsconfig.
  *
  * @param sourceFile - The ts-morph SourceFile to transform (modified in place)
  *

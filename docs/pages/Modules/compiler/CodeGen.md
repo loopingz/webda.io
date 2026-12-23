@@ -78,9 +78,10 @@ extensions stay as written.
 A file is renamed when it exports a class tagged `@WebdaModel` or deriving from a Webda model. Importers excluded
 by the `tsconfig.json`, such as `*.spec.ts` files, are updated too.
 
-These files are reported and left alone: an `index.ts` declaring a model, a `.tsx` file, and a file whose new name
-is already taken. Not updated: `paths` aliases, imports made by other packages (`my-package/lib/models/task.js`),
-and paths written outside the TypeScript sources. Services need the `.service.ts` suffix, which this module does
+These files are reported and left alone: an `index.ts` declaring a model, a `.tsx` file, a file whose new name
+is already taken, and an imported model outside the directory of the `tsconfig.json`. Not updated: imports made by other packages (`my-package/lib/models/task.js`) and paths
+written outside the TypeScript sources. An `import()` through a `paths` alias must use quotes: with a template literal
+the command stops and writes nothing. Services need the `.service.ts` suffix, which this module does
 not add.
 
 ## How it works

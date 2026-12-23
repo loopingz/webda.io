@@ -57,10 +57,11 @@ suite("renameModelFiles", () => {
   /**
    * Run the module through the morpher on the temporary application
    * @param pretend - do not write
+   * @param app - directory of the application
    */
-  async function run(pretend: boolean = false) {
+  async function run(pretend: boolean = false, app: string = ".") {
     await new WebdaMorpher({
-      project: { tsConfigFilePath: join(tmp, "tsconfig.json") },
+      project: { tsConfigFilePath: join(tmp, app, "tsconfig.json") },
       modules: ["modelFiles"],
       pretend
     }).check();
@@ -82,6 +83,7 @@ suite("renameModelFiles", () => {
 
   test("turns the input fixture into the output fixture", () => {
     const project = new Project();
+    project.addSourceFilesAtPaths(join(FIXTURES, "../models/*.ts"));
     const sourceFile = project.addSourceFileAtPath(join(FIXTURES, "modelFiles.ts"));
     renameModelFiles(sourceFile);
     expect(sourceFile.getFullText()).toBe(readFileSync(join(FIXTURES, "modelFiles.output.ts"), "utf-8"));
@@ -89,7 +91,9 @@ suite("renameModelFiles", () => {
 
   test("leaves the output fixture unchanged", () => {
     const output = readFileSync(join(FIXTURES, "modelFiles.output.ts"), "utf-8");
-    const sourceFile = new Project().addSourceFileAtPath(join(FIXTURES, "modelFiles.output.ts"));
+    const project = new Project();
+    project.addSourceFilesAtPaths(join(FIXTURES, "../models/*.ts"));
+    const sourceFile = project.addSourceFileAtPath(join(FIXTURES, "modelFiles.output.ts"));
     renameModelFiles(sourceFile);
     expect(sourceFile.getFullText()).toBe(output);
   });
@@ -199,5 +203,50 @@ suite("renameModelFiles", () => {
     writeApp(APP);
     await run(true);
     expect(readApp()).toEqual(APP);
+  });
+
+  const MODEL = `import { CoreModel } from "@webda/core";\nexport class Shared extends CoreModel {}\n`;
+
+  test("leaves a model outside the application alone when an excluded file imports it", async () => {
+    const files = {
+      "app/tsconfig.json": APP["tsconfig.json"],
+      "app/src/index.ts": `export const app = true;\n`,
+      "app/src/x.spec.ts": `import { Shared } from "../../other/src/other";\nexport const x = Shared;\n`,
+      "other/src/other.ts": MODEL
+    };
+    writeApp(files);
+    await run(false, "app");
+    expect(readApp()).toEqual(files);
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0]).toContain("other/src/other.ts");
+  });
+
+  test("leaves a model outside the application alone when the application imports it", async () => {
+    const files = {
+      "app/tsconfig.json": APP["tsconfig.json"],
+      "app/src/a.ts": `import { Shared } from "../../shared/src/shared";\nimport { plain } from "../../shared/src/plain";\nexport const a = [Shared, plain];\n`,
+      "shared/src/plain.ts": `export const plain = true;\n`,
+      "shared/src/shared.ts": MODEL,
+      "shared/src/user.ts": `import { Shared } from "./shared";\nexport const user = Shared;\n`
+    };
+    writeApp(files);
+    await run(false, "app");
+    expect(readApp()).toEqual(files);
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0]).toContain("shared/src/shared.ts");
+  });
+
+  test("updates a dynamic import written as a template literal", async () => {
+    writeApp({
+      "tsconfig.json": APP["tsconfig.json"],
+      "src/lazy.ts": "export const lazy = () => import(`./task`);\nexport const text = `./task`;\n",
+      "src/task.ts": APP["src/task.ts"]
+    });
+    await run();
+    expect(readApp()).toEqual({
+      "tsconfig.json": APP["tsconfig.json"],
+      "src/lazy.ts": "export const lazy = () => import(`./task.model`);\nexport const text = `./task`;\n",
+      "src/task.model.ts": APP["src/task.ts"]
+    });
   });
 });

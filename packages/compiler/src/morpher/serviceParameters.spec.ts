@@ -49,6 +49,53 @@ suite("migrateServiceParameters", () => {
     expect(warnings()).toHaveLength(3);
   });
 
+  test("drops the question mark of an optional parameter that gets a default", () => {
+    const output = transform(`import { ServiceParameters } from "@webda/core";
+class A extends ServiceParameters {
+  constructor(params?: any) {
+    super(params);
+  }
+}
+class B extends ServiceParameters {
+  constructor(params?) {
+    super(params);
+  }
+}
+class C extends ServiceParameters {
+  constructor(params?: Options) {
+    super(params);
+  }
+}
+`);
+    expect(output).toBe(`import { ServiceParameters } from "@webda/core";
+class A extends ServiceParameters {
+  load(params: any = {}): this {
+    super.load(params);
+    return this;
+  }
+}
+class B extends ServiceParameters {
+  load(params = {}): this {
+    super.load(params);
+    return this;
+  }
+}
+class C extends ServiceParameters {
+  load(params?: Options): this {
+    super.load(params);
+    return this;
+  }
+}
+`);
+    expect(
+      new Project({ useInMemoryFileSystem: true })
+        .createSourceFile("out.ts", output)
+        .getPreEmitDiagnostics()
+        .map(d => d.getCode())
+    ).not.toContain(1015);
+    expect(transform(output)).toBe(output);
+  });
+
   test("does not default a parameter whose type may have required attributes", () => {
     expect(
       transform(`import { ServiceParameters } from "@webda/core";

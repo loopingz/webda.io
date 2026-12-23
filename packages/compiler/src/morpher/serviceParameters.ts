@@ -39,13 +39,16 @@ function convertConstructor(constructor: ConstructorDeclaration): TextEdit[] | u
 
   const type = parameter.getTypeNode()?.getText() ?? "any";
   const canDefault = !parameter.hasInitializer() && /^(any|(Deep)?Partial<.*>)$/s.test(type);
+  // A parameter cannot be optional and have a default value (TS1015)
+  const text = parameter.getText();
+  const declaration = canDefault ? `${parameter.hasQuestionToken() ? text.replace("?", "") : text} = {}` : text;
   const superCall = statements[0].getStart();
   const last = statements[statements.length - 1].getEnd();
   return [
     {
       start: constructor.getStart(),
       end: constructor.getBody()!.getStart(),
-      text: `load(${parameter.getText()}${canDefault ? " = {}" : ""}): this `
+      text: `load(${declaration}): this `
     },
     { start: superCall, end: superCall + "super".length, text: "super.load" },
     { start: last, end: last, text: `\n${statements[0].getIndentationText()}return this;` }

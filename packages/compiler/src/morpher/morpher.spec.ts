@@ -13,6 +13,8 @@ suite(import.meta.dirname, () => {
   morpher.project.addSourceFileAtPath(join(dir, "../types/webda.d.ts"));
   // Typings the coreHooks fixture relies on
   morpher.project.addSourceFileAtPath(join(dir, "../types/core.d.ts"));
+  // Typings the modelStore fixture relies on
+  morpher.project.addSourceFileAtPath(join(dir, "../types/coremodel.d.ts"));
   readdirSync(dir)
     .filter(f => !f.includes(".output."))
     .forEach(file => {

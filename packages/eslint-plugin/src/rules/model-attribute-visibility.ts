@@ -44,10 +44,8 @@ const rule: Rule.RuleModule = {
         if (node.accessibility === "private" || node.accessibility === "protected") {
           return;
         }
+        // A property definition is always in a class
         const enclosingClass = findEnclosingClass(node);
-        if (!enclosingClass) {
-          return;
-        }
         const jsDoc = (target: any) =>
           sourceCode
             .getCommentsBefore(target)

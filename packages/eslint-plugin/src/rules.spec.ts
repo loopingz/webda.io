@@ -246,7 +246,9 @@ describe("@webda/eslint-plugin rules", () => {
          _changedAt?: number;
        }`,
       `/** Not a behavior */
-       export class Holder { __hash?: string; }`
+       export class Holder { __hash?: string; }`,
+      // A class expression is neither a model nor a behavior
+      `const Holder = class { __hash?: string; };`
     ],
     invalid: [
       {

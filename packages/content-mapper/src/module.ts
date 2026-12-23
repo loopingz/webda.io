@@ -2016,7 +2016,7 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
         title: declaration.name?.text ?? object.className
       });
       if (schema) entry.Schema = schema;
-      if (object.section !== "deployers") {
+      if (schema && object.section !== "deployers") {
         const defaults = generateServiceDefaults(declaration, { project: ctx.project, checker: ctx.checker }, schema);
         if (defaults) entry.Defaults = defaults;
       }

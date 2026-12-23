@@ -6,7 +6,6 @@ import {
   useDynamicService,
   type MailerSendOptions
 } from "@webda/core";
-import type { ServicePartialParameters } from "@webda/core";
 import { TEMPLATE_NOT_FOUND, TemplateRenderer, type TemplateService } from "@webda/templates";
 import { convert } from "html-to-text";
 import juice from "juice";

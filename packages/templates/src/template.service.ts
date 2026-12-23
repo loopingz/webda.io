@@ -1,5 +1,4 @@
 import { Counter, Service, ServiceParameters, useCore } from "@webda/core";
-import type { ServicePartialParameters } from "@webda/core";
 import { stat } from "fs/promises";
 import { resolve } from "path";
 import { getTemplateEngine, listTemplateEngines, registerTemplateEngine } from "./engines.js";

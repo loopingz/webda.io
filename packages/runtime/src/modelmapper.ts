@@ -1,9 +1,8 @@
 import { useApplication, useModel } from "../application/hook";
 import type { ModelEvents } from "@webda/models";
-import { ModelClass, ServicePartialParameters } from "../internal/iapplication";
+import { ModelClass } from "../internal/iapplication";
 import { ModelRef } from "@webda/models";
 import { Service } from "../services/service";
-import { ServiceParameters } from "../interfaces";
 import { Model } from "@webda/models";
 
 /**

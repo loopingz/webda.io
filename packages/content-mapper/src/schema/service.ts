@@ -200,13 +200,15 @@ export function literalDefaultOf(text: string, property: JSONSchema7): { value: 
 export function generateServiceDefaults(
   declaration: ClassDeclaration,
   options: Pick<ServiceSchemaOptions, "checker" | "project" | "parametersBase">,
-  schema: JSONSchema7 | undefined
+  schema: JSONSchema7
 ): Record<string, unknown> | undefined {
-  const node = findParametersNode(declaration, options.checker, options.project, options.parametersBase);
-  if (!node || !schema?.properties) return undefined;
+  // A service with a schema has a parameters node, and its schema has properties: `type` at least
+  const node = findParametersNode(declaration, options.checker, options.project, options.parametersBase)!;
+  const properties = schema.properties as Record<string, JSONSchema7 | boolean | undefined>;
   const defaults: Record<string, unknown> = {};
   for (const property of options.checker.getPropertiesOfType(options.checker.getTypeAtLocation(node))) {
-    const propertySchema = schema.properties[property.name];
+    // Methods and accessors of the parameters class are not in the schema
+    const propertySchema = properties[property.name];
     if (typeof propertySchema !== "object") continue;
     const tag = readDocs(property, options.checker, options.project)
       .tags.filter(t => t.name === "default")

@@ -255,10 +255,8 @@ function isValidNumericTemplate(expr: string): boolean {
       return true;
     }
     if (expr.startsWith("${", pos)) {
+      // Precondition: `hasValidPlaceholders(expr)` already verified every `${...}` is closed and valid.
       const end = expr.indexOf("}", pos + 2);
-      if (end === -1) return false;
-      const inner = expr.slice(pos + 2, end);
-      if (!isValidPlaceholderPath(inner)) return false;
       placeholders++;
       pos = end + 1;
       return true;
@@ -333,8 +331,8 @@ export function templatedDefaultOf(text: string, property: JSONSchema7): { templ
   let expr = trimmed;
   if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
     try {
-      const parsed = JSON.parse(trimmed);
-      if (typeof parsed !== "string" || /[\r\n]/.test(parsed)) return undefined;
+      const parsed = JSON.parse(trimmed) as string;
+      if (/[\r\n]/.test(parsed)) return undefined;
       expr = parsed;
     } catch {
       return undefined;

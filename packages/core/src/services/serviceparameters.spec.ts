@@ -8,6 +8,7 @@ import {
   resolveTemplatedDefault
 } from "../application/parameters.js";
 import { ServiceParameters } from "./serviceparameters.js";
+import { HttpServerParameters } from "./httpserver.service.js";
 import * as assert from "assert";
 
 class TestParameters extends ServiceParameters {
@@ -82,16 +83,23 @@ class ServiceParametersTest {
     // Arithmetic, precedence, parentheses, unary, modulo and integer coercion
     assert.strictEqual(resolveTemplatedDefault("2*${keepAlive}", "number", { keepAlive: 30000 }), 60000);
     assert.strictEqual(resolveTemplatedDefault("1 + 2 * ${x}", "number", { x: 10 }), 21);
+    assert.strictEqual(resolveTemplatedDefault("${x} - 3", "number", { x: 10 }), 7);
     assert.strictEqual(resolveTemplatedDefault("(1 + 2) * ${x}", "number", { x: 10 }), 30);
     assert.strictEqual(resolveTemplatedDefault("(${x} + 1) / 2", "integer", { x: 4 }), 2);
     assert.strictEqual(resolveTemplatedDefault("(${x} + 1) / 2", "number", { x: 4 }), 2.5);
     assert.strictEqual(resolveTemplatedDefault("-${x} + 10", "number", { x: 3 }), 7);
     assert.strictEqual(resolveTemplatedDefault("+${x} % 4", "integer", { x: 11 }), 3);
     assert.strictEqual(resolveTemplatedDefault("2 * ${nested.val}", "number", { nested: { val: 7 } }), 14);
-    // Division by zero or non-numeric operand stays undefined
+    // Division by zero, non-finite, or non-numeric operand stays undefined
     assert.strictEqual(resolveTemplatedDefault("${x} / 0", "number", { x: 10 }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("2 * ${x}", "number", { x: Number.POSITIVE_INFINITY }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("2 * ${x}", "number", { x: { valueOf: () => Number.NaN } }), undefined);
     assert.strictEqual(resolveTemplatedDefault("2 * ${x}", "number", { x: "30" }), undefined);
     assert.strictEqual(resolveTemplatedDefault("2 * ${missing}", "number", {}), undefined);
+    assert.strictEqual(resolveTemplatedDefault("2 * ${x}", "number", { x: undefined }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("-${missing}", "number", {}), undefined);
+    assert.strictEqual(resolveTemplatedDefault("(${missing})", "number", {}), undefined);
+    assert.strictEqual(resolveTemplatedDefault("2 * ${unterminated", "number", { unterminated: 1 }), undefined);
     // String interpolation and unresolved external variables
     assert.strictEqual(resolveTemplatedDefault("./${url}", "string", { url: "resources" }), "./resources");
     assert.strictEqual(
@@ -106,7 +114,13 @@ class ServiceParametersTest {
     assert.strictEqual(resolveTemplatedDefault("${flag}", "boolean", { flag: true }), true);
     assert.strictEqual(resolveTemplatedDefault("${count}", "integer", { count: 3.9 }), 3);
     assert.strictEqual(resolveTemplatedDefault("${count}", "integer", { count: "4.7" }), 4);
+    assert.strictEqual(resolveTemplatedDefault("${count}", "integer", { count: "" }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("${count}", "integer", { count: "abc" }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("${count}", "number", { count: 4.5 }), 4.5);
+    assert.strictEqual(resolveTemplatedDefault("${count}", "number", { count: Number.POSITIVE_INFINITY }), undefined);
     assert.strictEqual(resolveTemplatedDefault("${count}", "number", { count: "4.5" }), 4.5);
+    assert.strictEqual(resolveTemplatedDefault("${count}", "number", { count: "" }), undefined);
+    assert.strictEqual(resolveTemplatedDefault("${count}", "number", { count: "abc" }), undefined);
     assert.strictEqual(resolveTemplatedDefault("${count}", "string", { count: 42 }), "42");
     const list = ["a", "b"];
     const resolvedList = resolveTemplatedDefault("${list}", "array", { list });
@@ -117,8 +131,10 @@ class ServiceParametersTest {
     assert.deepStrictEqual(resolvedObj, { a: 1 });
     assert.notStrictEqual(resolvedObj, obj);
     assert.deepStrictEqual(resolveTemplatedDefault("${obj}", undefined, { obj }), { a: 1 });
-    // Mixed ["string", "number"] evaluates arithmetic when numeric, else interpolates
-    assert.strictEqual(resolveTemplatedDefault("2*${x}", ["string", "number"], { x: 5 }), 10);
+    assert.strictEqual(resolveTemplatedDefault("${count}", undefined, { count: 42 }), 42);
+    // Mixed ["string", "number"] / ["string", "integer"] evaluates arithmetic when numeric, else interpolates
+    assert.strictEqual(resolveTemplatedDefault("(${x} + 1) / 2", ["string", "number"], { x: 4 }), 2.5);
+    assert.strictEqual(resolveTemplatedDefault("(${x} + 1) / 2", ["string", "integer"], { x: 4 }), 2);
     assert.strictEqual(resolveTemplatedDefault("${x}s", ["string", "number"], { x: 5 }), "5s");
     // Prototype keys are rejected
     assert.strictEqual(resolveTemplatedDefault("${__proto__.polluted}", "string", {}), undefined);
@@ -135,6 +151,10 @@ class ServiceParametersTest {
     assert.strictEqual(resolveTemplatedDefault("not ${flag}", "boolean", { flag: true }), undefined);
     assert.deepStrictEqual(extractSchemaDefaults(undefined), {});
     assert.deepStrictEqual(extractSchemaDefaults({}), {});
+    assert.deepStrictEqual(extractSchemaDefaults({ properties: { bad: true as any } }), {
+      defaults: undefined,
+      templates: undefined
+    });
   }
 
   @test
@@ -211,6 +231,14 @@ class ServiceParametersTest {
     // Object.prototype properties are still blocked, and Date is not coerced as a numeric operand
     assert.strictEqual(resolveTemplatedDefault("${toString}", "string", params as any), undefined);
     assert.strictEqual(resolveTemplatedDefault("2*${when}", "number", { when: new Date() }), undefined);
+    // HttpServerParameters.requestLimit accepts size strings, FileSize, numbers, and undefined
+    const httpParams = new HttpServerParameters();
+    httpParams.requestLimit = "10M";
+    assert.strictEqual(httpParams.requestLimit, 10 * 1024 * 1024);
+    httpParams.requestLimit = new FileSize("2 MB");
+    assert.strictEqual(httpParams.requestLimit, 2 * 1024 * 1024);
+    httpParams.requestLimit = undefined;
+    assert.strictEqual(httpParams.requestLimit, undefined);
   }
 
   @test

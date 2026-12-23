@@ -1420,13 +1420,9 @@ function isBareType(schema: JSONSchema7): boolean {
 function flattenBareTypes(branches: JSONSchema7[]): string[] {
   const types: string[] = [];
   for (const branch of branches) {
-    const type = branch.type;
-    if (Array.isArray(type)) {
-      for (const item of type) {
-        if (!types.includes(item)) types.push(item);
-      }
-    } else if (typeof type === "string" && !types.includes(type)) {
-      types.push(type);
+    const items = Array.isArray(branch.type) ? branch.type : [branch.type as string];
+    for (const item of items) {
+      if (!types.includes(item)) types.push(item);
     }
   }
   return types;

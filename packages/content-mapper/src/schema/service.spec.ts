@@ -94,6 +94,9 @@ describe("templatedDefaultOf", () => {
     expect(templatedDefaultOf("not ${otherFlag}", { type: "boolean" })).toBeUndefined();
     expect(templatedDefaultOf("${otherList}", { type: "array" })).toEqual({ template: "${otherList}" });
     expect(templatedDefaultOf("line1\n${a}", { type: "string" })).toBeUndefined();
+    expect(templatedDefaultOf('"line1\\n${a}"', { type: "string" })).toBeUndefined();
+    expect(templatedDefaultOf("${anyRef}", {})).toEqual({ template: "${anyRef}" });
+    expect(templatedDefaultOf("2*${limit}", { type: ["number", "string"] })).toEqual({ template: "2*${limit}" });
   });
 });
 

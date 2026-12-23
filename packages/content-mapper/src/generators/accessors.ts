@@ -190,7 +190,6 @@ function resolveRuntimeClass(ctx: AnalysisContext, typeNode: any): string | unde
  * @returns the unwrapped type, or undefined when multiple non-null members exist
  */
 function unwrapNullableType(type: any): any {
-  if (!type) return undefined;
   if (type.isUnionType?.()) {
     const nonNull = type.getTypes().filter((t: any) => !(t.flags & (TypeFlags.Undefined | TypeFlags.Null)));
     return nonNull.length === 1 ? nonNull[0] : undefined;
@@ -212,20 +211,17 @@ function autoSetterConstructor(
   const type = unwrapNullableType(ctx.checker.getTypeFromTypeNode(typeNode));
   const symbol = type?.getSymbol?.();
   if (!symbol || !(symbol.flags & SymbolFlags.Class)) return undefined;
-  const runtimeClass = symbol.name;
-  if (!runtimeClass || runtimeClass === "__type") return undefined;
 
   const ctorType = ctx.checker.getTypeOfSymbol(symbol);
   // 1 === SignatureKind.Construct
   const sigs = ctx.checker.getSignaturesOfType(ctorType, 1 as any);
   for (const sig of sigs) {
-    const declNode = (sig as any).declaration?.resolve?.(ctx.project) ?? (sig as any).declaration;
-    if (!declNode) continue;
-    const owner = (declNode as any).getSourceFile?.() ?? (declNode as any)._sourceFile;
+    const declNode = (sig as any).declaration?.resolve?.(ctx.project);
+    const owner = (declNode as any)?._sourceFile;
     if (!owner || !/@WebdaAutoSetter\b/.test(ctx.triviaOf(owner, declNode))) continue;
+    if (!(declNode as any).parameters?.length) continue;
     const param = ctx.checker.getParameterType(sig, 0);
-    if (!param) continue;
-    return { runtimeClass, paramType: ctx.checker.typeToString(param) };
+    return { runtimeClass: symbol.name, paramType: ctx.checker.typeToString(param) };
   }
   return undefined;
 }

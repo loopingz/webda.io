@@ -96,6 +96,25 @@ class C extends ServiceParameters {
     expect(transform(output)).toBe(output);
   });
 
+  test("drops the question mark of the parameter and not the one of a comment", () => {
+    const output = transform(`import { ServiceParameters } from "@webda/core";
+class A extends ServiceParameters {
+  constructor(/* why? */ params /* optional? */?: /* really? */ any) {
+    super(params);
+  }
+}
+`);
+    expect(output).toBe(`import { ServiceParameters } from "@webda/core";
+class A extends ServiceParameters {
+  load(/* why? */ params /* optional? */: /* really? */ any = {}): this {
+    super.load(params);
+    return this;
+  }
+}
+`);
+    expect(transform(output)).toBe(output);
+  });
+
   test("does not default a parameter whose type may have required attributes", () => {
     expect(
       transform(`import { ServiceParameters } from "@webda/core";

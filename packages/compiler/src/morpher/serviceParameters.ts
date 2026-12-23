@@ -40,16 +40,16 @@ function convertConstructor(constructor: ConstructorDeclaration): TextEdit[] | u
   const type = parameter.getTypeNode()?.getText() ?? "any";
   const canDefault = !parameter.hasInitializer() && /^(any|(Deep)?Partial<.*>)$/s.test(type);
   // A parameter cannot be optional and have a default value (TS1015)
-  const text = parameter.getText();
-  const declaration = canDefault ? `${parameter.hasQuestionToken() ? text.replace("?", "") : text} = {}` : text;
+  const questionToken = canDefault ? parameter.getQuestionTokenNode() : undefined;
+  const start = constructor.getStart();
+  const parenthesis = constructor.getFirstChildByKindOrThrow(SyntaxKind.CloseParenToken).getEnd();
   const superCall = statements[0].getStart();
   const last = statements[statements.length - 1].getEnd();
   return [
-    {
-      start: constructor.getStart(),
-      end: constructor.getBody()!.getStart(),
-      text: `load(${declaration}): this `
-    },
+    { start, end: start + "constructor".length, text: "load" },
+    ...(questionToken ? [{ start: questionToken.getStart(), end: questionToken.getEnd(), text: "" }] : []),
+    ...(canDefault ? [{ start: parameter.getEnd(), end: parameter.getEnd(), text: " = {}" }] : []),
+    { start: parenthesis, end: parenthesis, text: ": this" },
     { start: superCall, end: superCall + "super".length, text: "super.load" },
     { start: last, end: last, text: `\n${statements[0].getIndentationText()}return this;` }
   ];

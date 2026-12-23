@@ -37,9 +37,11 @@ Rewrites import paths to reflect package reorganizations between Webda versions.
 | `@webda/core:FileStore` | `@webda/fs` |
 | `@webda/core:WebdaQL` | `@webda/ql` |
 | `@webda/core:JSONUtils` | `@webda/utils` |
+| `@webda/core:UuidModel`, `ModelLink`, `ModelParent`, `ModelRelated`... | `@webda/models` |
 | `@webda/core:CoreModelDefinition` | `@webda/core:ModelClass` |
 | `@testdeck/mocha` | `@webda/test` |
 
+Aliases and `type` modifiers are kept. The package an import moves to must be in the dependencies of the application.
 An import whose names have all moved is removed; side-effect imports (`import "@webda/core"`) and
 default imports are left alone.
 

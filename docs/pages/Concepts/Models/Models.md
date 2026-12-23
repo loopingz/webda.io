@@ -79,8 +79,12 @@ export class User extends CoreModel {
 ```
 
 The transports build their contract from these schemas (the OpenAPI definition, the gRPC messages...). A
-`@serverOnly` attribute is removed from client input and from the default `toDTO()`; a model overriding
-`toDTO()` or `toJSON()` decides what it returns.
+`@serverOnly` attribute is left out of the default `toDTO()`; a model overriding `toDTO()` or `toJSON()`
+decides what it returns.
+
+A client sending a `@readOnly` or `@serverOnly` attribute is answered `400`: the attribute is not part of the
+input schema, which refuses unknown properties. A client that sends back an object it read must leave these
+attributes out.
 
 ### The `_` and `__` prefixes of Webda 3
 

@@ -714,12 +714,13 @@ class BlogSystemHTTPTest extends WebdaApplicationTest {
     assert.ok(!asAlice.body!.includes("__password"));
     const list = await this.routerHttp<any>({ method: "PUT", url: "/users", user: bob.uuid, body: { q: "" } });
     assert.ok(!list.body!.includes("__password") && !list.body!.includes(alice.email));
-    // Bob cannot change or delete Alice (readable, so 403), nor set her private fields
+    // Bob cannot change or delete Alice (readable, so 403), nor set her private fields: they are `@serverOnly`,
+    // so not part of the input schema, and refused before any permission is checked (400)
     for (const attempt of [
-      { method: "PATCH" as const, body: { name: "pwned" } },
-      { method: "PATCH" as const, body: { __password: "x", __email: "bob@evil.io" } },
-      { method: "PUT" as const, body: { uuid: alice.uuid, username: "alice", name: "pwned" } },
-      { method: "DELETE" as const, body: undefined }
+      { method: "PATCH" as const, body: { name: "pwned" }, status: 403 },
+      { method: "PATCH" as const, body: { __password: "x", __email: "bob@evil.io" }, status: 400 },
+      { method: "PUT" as const, body: { uuid: alice.uuid, username: "alice", name: "pwned" }, status: 403 },
+      { method: "DELETE" as const, body: undefined, status: 403 }
     ]) {
       const res = await this.routerHttp({
         method: attempt.method,
@@ -727,7 +728,7 @@ class BlogSystemHTTPTest extends WebdaApplicationTest {
         user: bob.uuid,
         body: attempt.body
       });
-      assert.strictEqual(res.statusCode, 403, `${attempt.method} ${res.body}`);
+      assert.strictEqual(res.statusCode, attempt.status, `${attempt.method} ${res.body}`);
     }
     assert.strictEqual((await this.routerHttp({ method: "DELETE", url: `/users/${alice.uuid}` })).statusCode, 403);
     // Alice still logs in with her password and keeps her name
@@ -741,12 +742,19 @@ class BlogSystemHTTPTest extends WebdaApplicationTest {
       (await this.routerHttp<any>({ method: "GET", url: `/users/${alice.uuid}` })).parsed.name,
       "alice name"
     );
-    // Alice edits herself; a `__` field in her own input is ignored
-    const own = await this.routerHttp<any>({
+    // Alice edits herself; a `@serverOnly` field in her own input is refused too
+    const refused = await this.routerHttp<any>({
       method: "PATCH",
       url: `/users/${alice.uuid}`,
       user: alice.uuid,
       body: { name: "Alice Renamed", __password: "x" }
+    });
+    assert.strictEqual(refused.statusCode, 400, refused.body);
+    const own = await this.routerHttp<any>({
+      method: "PATCH",
+      url: `/users/${alice.uuid}`,
+      user: alice.uuid,
+      body: { name: "Alice Renamed" }
     });
     assert.strictEqual(own.statusCode, 200, own.body);
     assert.strictEqual(own.parsed.name, "Alice Renamed");

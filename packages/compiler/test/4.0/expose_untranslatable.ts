@@ -24,7 +24,7 @@ export class Unknown extends CoreModel {}
 @Expose(restrict as any)
 export class Variable extends CoreModel {}
 
-/** Nothing would fail the build: a @Restrict does */
+/** Without a decorator */
 export class Static extends CoreModel {
   static Expose = { restrict: {} };
 }

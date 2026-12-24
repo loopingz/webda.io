@@ -64,6 +64,11 @@ const argv = yargs(process.argv.slice(2))
         describe: "Restrict every model without @Expose nor @Restrict when the expose module cannot tell what was exposed",
         type: "boolean",
         default: false
+    })
+        .option("accept-exposed", {
+        describe: "Take the models without @Expose nor @Restrict as exposed on purpose: the migration is finished",
+        type: "boolean",
+        default: false
     });
 })
     .command("lint", "Lint Webda project configuration, models, and operations", yargs => {
@@ -112,7 +117,8 @@ Fork(async () => {
         const morpher = new WebdaMorpher({
             project: { tsConfigFilePath: join(targetDir, "tsconfig.json") },
             modules: argv.module?.map(String),
-            restrictAll: argv.restrictAll
+            restrictAll: argv.restrictAll,
+            acceptExposed: argv.acceptExposed
         });
         await morpher.check();
         if (morpher.incomplete) {

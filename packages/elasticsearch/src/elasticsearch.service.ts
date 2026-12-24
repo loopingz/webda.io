@@ -631,7 +631,7 @@ export default class ElasticSearchService<
   ): Promise<K[]> {
     const model = this.checkIndex(index)._model;
     const hits = await this.searchUnchecked<K>(index, query, from);
-    const readable = await Promise.all(hits.map(hit => isModelActionAllowed(hit, context, "get", model)));
+    const readable = await Promise.all(hits.map(hit => isModelActionAllowed(hit, context, "get", model, "query")));
     return hits.filter((_hit, i) => readable[i]);
   }
 

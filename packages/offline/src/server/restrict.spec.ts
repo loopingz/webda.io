@@ -1,9 +1,20 @@
-import { Restrict } from "@webda/core";
+import { MemoryRepository, registerRepository, Restrict, useRepository } from "@webda/core";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { diff } from "@webda/versioning";
 import { Note, SyncTest, Tag } from "../../test/fixture.js";
 import { SyncService, SyncServiceParameters } from "./sync.service.js";
+
+/** Rows of a synced model whose own class is not served */
+@Restrict()
+class SecretNote extends Note {}
+/** Readable, never removed */
+@Restrict("delete", "patch")
+class KeptNote extends Note {}
+
+const SECRET = "33333333-3333-4333-8333-333333333333";
+const KEPT = "44444444-4444-4444-8444-444444444444";
+const MISSING = "55555555-5555-4555-8555-555555555555";
 
 /** `@Restrict` on the synced models: the sync serves the operations it stands for, not the domain ones */
 @suite
@@ -70,5 +81,45 @@ class SyncRestrictTest extends SyncTest {
     await this.restricted(Tag, [], () => assert.rejects(init, /Test\/Tag cannot be synced.*get and query/));
     await this.restricted(Tag, ["query"], () => assert.rejects(init, /Test\/Tag cannot be synced.*query/));
     await this.restricted(Tag, ["get"], () => assert.rejects(init, /Test\/Tag cannot be synced.*get/));
+  }
+
+  @test
+  async objectsOfARestrictedSubclass() {
+    const plain = await Note.create({ title: "plain" } as any);
+    // The rows of the subclasses are in the store of the synced model
+    const { storage } = (useRepository(Note) as any).repository;
+    for (const [uuid, model] of [
+      [SECRET, SecretNote],
+      [KEPT, KeptNote]
+    ] as [string, any][]) {
+      model.registerSerializer(true, `Test/${model.name}`);
+      registerRepository(model, new MemoryRepository(model, ["uuid"], undefined, storage));
+      await Object.assign(new model(), { uuid, title: uuid, _rev: 1 }).save();
+      await this.sync.touch("Test/Note", [uuid]);
+    }
+    assert.ok((await Note.ref(SECRET).get()) instanceof SecretNote);
+
+    const keys = (objects: any[]) => objects.map(object => (object.ref ?? object).key).sort();
+    const { objects } = await this.op("Sync.Snapshot", { scope: { model: "Test/Note" } });
+    assert.deepStrictEqual(keys(objects), [plain.uuid, KEPT].sort());
+    const { upserts, evicts } = await this.op("Sync.Pull", {
+      scopes: [{ model: "Test/Note" }],
+      cursor: this.sync.seqAt(Date.now() - 60000)
+    });
+    assert.deepStrictEqual(keys(upserts), [plain.uuid, KEPT].sort());
+    // A deleted object gives the same entry
+    assert.deepStrictEqual(evicts, [{ model: "Test/Note", key: SECRET }]);
+
+    const patch = diff({ title: "a" }, { title: "b" });
+    for (const op of ["patch", "delete"]) {
+      const { mutationId: _secret, ...answer } = await this.push(op, SECRET, patch);
+      const { mutationId: _missing, ...missing } = await this.push(op, MISSING, patch);
+      assert.deepStrictEqual(answer, missing, op);
+      // Served, but not for these operations
+      assert.strictEqual((await this.push(op, KEPT, patch)).error.code, "NOT_FOUND", op);
+    }
+    assert.strictEqual((await this.push("create", SECRET, { title: "b" })).error.code, "KEY_IN_USE");
+    assert.strictEqual((await Note.ref(SECRET).get()).title, SECRET);
+    assert.strictEqual((await Note.ref(KEPT).get()).title, KEPT);
   }
 }

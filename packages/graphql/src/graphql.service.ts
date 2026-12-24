@@ -27,7 +27,9 @@ import {
   isOperationEnabled,
   createOperationFilter,
   checkModelRestrictions,
+  isInstanceRestricted,
   isModelRestricted,
+  hasRestrictedSubclass,
   useInstanceStorage,
   runWithInstanceStorage,
   emitCoreEvent,
@@ -78,6 +80,7 @@ import {
   isInputAttribute,
   loadForAction,
   modelOperationError,
+  notFound,
   operationError
 } from "./mutations.js";
 import {
@@ -919,7 +922,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       }
     }
     // We already know the whole answer so no more request needed
-    if (!operation && (!filter || !filter.wasPartialMatch())) {
+    // unless the target may be of a subclass that restricts its reads: only its class tells
+    if (!operation && (!filter || !filter.wasPartialMatch()) && !hasRestrictedSubclass(model, "get")) {
       return res;
     }
     // Count the operation then and retrieve the model
@@ -1240,7 +1244,9 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           type: this.modelsMap[userGraph],
           resolve: async (_, _args, context: WebContext) => {
             this.countOperation(context);
-            return context.getCurrentUser();
+            const user = await context.getCurrentUser();
+            if (isInstanceRestricted(user, "get", model)) throw notFound();
+            return user;
           }
         };
         subscriptions["Me"] = {
@@ -1635,6 +1641,9 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         extensions: { code: "INTERNAL_SERVER_ERROR" }
       });
     }
+    if (isInstanceRestricted(user, "get", this.app.getModel(this.parameters.userModel))) {
+      throw notFound();
+    }
     return this.app.getModel(modelId);
   }
 
@@ -1770,7 +1779,9 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         result.results.map(r => (r.getUUID() === evt.object_id ? model.ref(evt.object_id).get() : r))
       );
       // The update may have removed the subscriber's access to the object
-      const allowed = await Promise.all(result.results.map(r => isModelActionAllowed(r, context, "get", model)));
+      const allowed = await Promise.all(
+        result.results.map(r => isModelActionAllowed(r, context, "get", model, "query"))
+      );
       result.results = result.results.filter((_r, i) => allowed[i]);
       return {
         continuationToken: result.continuationToken,
@@ -1790,7 +1801,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         if (
           queryInfo.eval(evt.object) &&
           !queryInfo.getOffset() &&
-          (await isModelActionAllowed(evt.object, context, "get", model))
+          (await isModelActionAllowed(evt.object, context, "get", model, "query"))
         ) {
           // Should check with the order by of the query to see if we need to recompute
           result = await runQuery();
@@ -1885,7 +1896,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
             return;
           }
         }
-        if (!object || !(await isModelActionAllowed(object, context, "get", model))) return;
+        if (!object || !(await isModelActionAllowed(object, context, "get", model, "query"))) return;
       }
       return { latestEventTime: Date.now(), [eventName]: publicCopy(evt) };
     };

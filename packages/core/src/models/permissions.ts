@@ -5,9 +5,10 @@ import { createHash } from "node:crypto";
 import { runWithContext } from "../contexts/execution.js";
 import type { IOperationContext } from "../contexts/icontext.js";
 import * as WebdaError from "../errors/errors.js";
-import { useModel } from "../application/hooks.js";
+import { useApplication, useModel } from "../application/hooks.js";
 import { useDynamicService, useModelMetadata } from "../core/hooks.js";
 import { getModelSanitizeModes, getSanitizeMode, sanitizeString } from "../contexts/sanitize.js";
+import { isInstanceRestricted, isModelRestricted } from "./restrict.js";
 import { getServerOnlySchema } from "./visibility.js";
 import type { CryptoService } from "../services/cryptoservice.service.js";
 
@@ -151,18 +152,26 @@ async function askPermission(
  * is none. `true` allows; anything else (`false`, a refusal reason string, `undefined`...) refuses, and so does a
  * `canAct` that throws.
  *
+ * An object whose own class, a subclass of `model`, restricts the operation with `@Restrict` is refused without asking.
+ *
  * @param object - the model instance (the new, unsaved object on create)
  * @param context - the caller context
  * @param action - the action name ("get", "create", "update", "delete", an action name or "attribute.action")
  * @param model - the model class (defaults to the object's class)
+ * @param operation - the operation `@Restrict` names, when it is not the action (`patch` asks for `update`, `query`
+ * for `get`)
  * @returns true when allowed, otherwise the refusal (a reason string or false)
  */
 export async function getModelPermission(
   object: any,
   context: IOperationContext,
   action: string,
-  model?: any
+  model?: any,
+  operation: string = action
 ): Promise<any> {
+  if (isInstanceRestricted(object, operation, model)) {
+    return false;
+  }
   return askPermission(staticCanAct(model, object), context, action, object);
 }
 
@@ -173,15 +182,17 @@ export async function getModelPermission(
  * @param context - the caller context
  * @param action - the action name
  * @param model - the model class (defaults to the object's class)
+ * @param operation - the operation `@Restrict` names, when it is not the action
  * @returns true when allowed
  */
 export async function isModelActionAllowed(
   object: any,
   context: IOperationContext,
   action: string,
-  model?: any
+  model?: any,
+  operation: string = action
 ): Promise<boolean> {
-  return (await getModelPermission(object, context, action, model)) === true;
+  return (await getModelPermission(object, context, action, model, operation)) === true;
 }
 
 /**
@@ -279,12 +290,16 @@ export async function checkModelReparent(model: any, object: any, input: any, co
  * caller who may read the object but not perform the action gets a `Forbidden`. On `"create"` the object does not
  * exist yet: a refusal is always a `Forbidden`.
  *
+ * An object whose own class, a subclass of `model`, restricts the operation with `@Restrict` is a missing object too:
+ * the operations of an exposed class do not reach what its subclasses keep out of the domain.
+ *
  * The refusal reason returned by `canAct` is logged, never sent to the client.
  *
  * @param object - the model instance
  * @param context - the caller context
  * @param action - the action name
  * @param model - the model class (defaults to the object's class)
+ * @param operation - the operation `@Restrict` names, when it is not the action (`patch` asks for `update`)
  * @throws WebdaError.NotFound when the caller may not read the object
  * @throws WebdaError.Forbidden when the caller may read the object but not perform the action
  */
@@ -292,8 +307,12 @@ export async function checkModelPermission(
   object: any,
   context: IOperationContext,
   action: string,
-  model?: any
+  model?: any,
+  operation: string = action
 ): Promise<void> {
+  if (isInstanceRestricted(object, operation, model)) {
+    throw new WebdaError.NotFound(NOT_FOUND_MESSAGE);
+  }
   const check = staticCanAct(model, object);
   const allowed = await askPermission(check, context, action, object);
   if (allowed === true) {
@@ -849,6 +868,29 @@ function subclassesOf(model: any, seen: Set<any> = new Set()): any[] {
 }
 
 /**
+ * Whether a subclass of the model restricts an operation the model serves, so that some of the objects reached through
+ * the model may have to be hidden
+ * @param model - a model class
+ * @param operation - the operation
+ * @returns true when at least one subclass restricts it
+ */
+export function hasRestrictedSubclass(model: any, operation: string): boolean {
+  if (typeof model !== "function" || isModelRestricted(model, operation)) {
+    return false;
+  }
+  let registered: any[] = [];
+  try {
+    // The metadata of a class may not name the subclasses of other modules
+    registered = Object.values(useApplication().getModels()).filter(
+      clazz => typeof clazz === "function" && clazz.prototype instanceof model
+    );
+  } catch {
+    // No application: the metadata only
+  }
+  return [...subclassesOf(model), ...registered].some(clazz => isModelRestricted(clazz, operation));
+}
+
+/**
  * Whether the `partial: false` statement of a model's permission query covers every `canAct` its rows are checked
  * with: a `canAct` overridden below the class declaring `getPermissionQuery` (a subclass adding restrictions while
  * inheriting the filter, or a subclass whose rows are reached through the model) can refuse rows the filter keeps
@@ -878,7 +920,9 @@ async function countClientQuery(model: any, prepared: ClientQuery | undefined): 
   if (
     prepared?.permission?.partial !== false ||
     typeof model.count !== "function" ||
-    !permissionQueryCoversCanAct(model)
+    !permissionQueryCoversCanAct(model) ||
+    // The store also counts the rows of the subclasses the query drops
+    hasRestrictedSubclass(model, "query")
   ) {
     return undefined;
   }
@@ -907,7 +951,8 @@ async function countClientQuery(model: any, prepared: ClientQuery | undefined): 
  * store count would count rows the caller cannot read and reveal them: a total is only given when the model's static
  * `getPermissionQuery(context)` returns `{ partial: false }`, its statement that the filter alone decides. The
  * statement only covers the `canAct` declared at or above the class declaring `getPermissionQuery`: no total is given
- * when the model or one of its subclasses overrides `canAct` below it (it may refuse rows the filter keeps).
+ * when the model or one of its subclasses overrides `canAct` below it (it may refuse rows the filter keeps), nor when a
+ * subclass restricts `query` with `@Restrict` (its rows are dropped from the results).
  *
  * @param model - the model class
  * @param query - the client query
@@ -931,7 +976,8 @@ export async function countModelWithPermissions(
  *   {@link assertQueryStatement});
  * - a model defining neither `canAct` form refuses every row: the store is not asked;
  * - the model's static `getPermissionQuery(context)` is ANDed into the query;
- * - every result is checked with the static `canAct(context, "get", row)` and refused ones are dropped. Refused rows
+ * - every result is checked with the static `canAct(context, "get", row)` and refused ones are dropped, like the rows
+ *   of a subclass that restricts `query` with `@Restrict`. Refused rows
  *   are replaced by continuing the scan (next store pages, asking only for the missing rows), within a budget of
  *   `SCAN_FACTOR` x LIMIT rows (between `MIN_SCANNED_ROWS` and `MAX_SCANNED_ROWS`) and {@link MAX_REFILL_PAGES}
  *   store pages. When the budget is spent, an empty page carries no token;
@@ -1002,9 +1048,7 @@ export async function queryModelWithPermissions<T = any>(
     const rows = res.results ?? [];
     scanned += rows.length;
     // Each row is checked with the queried class and, for a subclass row, its own class too
-    const readable = await Promise.all(
-      rows.map(async r => (await askPermission(staticCanAct(model, r), context, "get", r)) === true)
-    );
+    const readable = await Promise.all(rows.map(r => isModelActionAllowed(r, context, "get", model, "query")));
     results.push(...rows.filter((_r, i) => readable[i]));
     token = res.continuationToken;
     if (!token || results.length >= limit) {

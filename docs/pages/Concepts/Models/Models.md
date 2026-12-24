@@ -71,12 +71,39 @@ A restricted model cannot be reached through the model that links to it:
   whose target restricts `query` has no field. The type of a model with nothing left exposed is not in the schema;
 - a model is exposed or not by its own declaration: a child of a restricted parent keeps its routes, under the path of
   its parent (`/vaults/{pid.0}/drawers`). Restrict the child too if it must not be reachable;
-- the operations of an exposed parent class also apply to the objects of its subclasses, restricted ones included, when
-  they share a store: `Orders.Query` returns them, `Order.Get` and `Order.Delete` accept their key. Only the `canAct` of
-  the subclass stops them: refuse there what must not go through the parent, or restrict the parent.
+- the objects of a restricted subclass are not reached through its exposed parent, see below.
 
 `@webda/offline` refuses to start when a synced model restricts `get` or `query`, and rejects the mutations the model
 restricts (`create`, `patch`, `delete`).
+
+### Objects of a restricted subclass
+
+The operations of an exposed class also apply to the objects of its subclasses kept in the same store. When the class of
+the object restricts the operation, the object does not exist for it, on every transport:
+
+```typescript
+export class Order extends CoreModel {}
+
+@Restrict("delete")
+export class PaidOrder extends Order {}
+
+@Restrict
+export class DraftOrder extends Order {}
+```
+
+- `Order.Get`, `Order.Update`, `Order.Patch`, `Order.Delete` and the actions answer `404` for the key of a `DraftOrder`,
+  exactly like for a missing key. The key of a `PaidOrder` gets it from `Order.Delete` only;
+- `Orders.Query` leaves the `DraftOrder` out of its results, and reads further to fill the page. It leaves out the
+  classes that restrict `query`, not those that restrict only `get`;
+- a query on `Order` gives no total (`total` is absent, `null` in GraphQL) as soon as one of its subclasses restricts
+  `query`: the store would count the objects left out;
+- in GraphQL, a link, a parent or a polymorphic reference to such an object is `NOT_FOUND`, a list of links drops it, and
+  the subscriptions send neither the object nor its events;
+- `@webda/offline` never sends an object whose class restricts `get` or `query`: a client that had it removes it.
+
+The code of the application still reads them (`Order.query()`, `Order.ref(uuid).get()`), and what an `@Operation` or an
+action returns is its own choice. The checks of `@webda/core` made as a caller (`checkModelPermission`,
+`isModelActionAllowed`, `queryModelWithPermissions`) follow the rule.
 
 :::note
 esbuild (Vitest, tsx) generates a constructor that throws for a decorated subclass with a field declared without a value

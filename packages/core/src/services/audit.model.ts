@@ -422,7 +422,7 @@ export class AuditService extends Service<AuditServiceParameters> {
       try {
         // Same rule as every model operation: unreadable answers like a missing object, readable but refused is 403,
         // and a model without canAct is unreadable
-        await checkModelPermission(instance, context, "audit", modelClass);
+        await checkModelPermission(instance, context, "audit", modelClass, "get");
       } catch (err) {
         if (WebdaError.isNotFound(err) && this.hasReadPermission(context)) {
           // readPermission may see that the object exists

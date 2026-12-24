@@ -47,6 +47,10 @@ What to check:
   can only add restrictions: a class that is more exposed than its parent has no direct translation. Move the
   restriction to the subclasses, or exclude the parent with the `models` parameter of the `DomainService`
   (`["*", "!App/Parent"]`).
+- In Webda 3 the operations of an exposed parent also served the objects of its subclasses, whatever these restricted. In
+  Webda 4 an operation that the class of the object restricts answers `404`, a query leaves the object out, and a query
+  on a parent with a subclass restricting `query` has no total. See
+  [Objects of a restricted subclass](../Concepts/Models/Models.md#objects-of-a-restricted-subclass).
 - In GraphQL, Webda 3 did not apply `restrict.get` and `restrict.query` to the query fields. Webda 4 does, on the
   subscriptions and the relations too.
 - A child of a model that was not exposed had no REST route without `root`. In Webda 4 it has one: restrict it if it

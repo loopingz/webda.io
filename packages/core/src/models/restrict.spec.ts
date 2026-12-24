@@ -15,6 +15,7 @@ import { Router, RouterParameters } from "../rest/router.service.js";
 import { registerSchema } from "../schemas/hooks.js";
 import { DomainService, DomainServiceParameters } from "../services/domainservice.service.js";
 import { WebdaApplicationTest } from "../test/index.js";
+import { countModelWithPermissions, hasRestrictedSubclass } from "./permissions.js";
 import {
   checkModelRestrictions,
   getModelRestrictions,
@@ -80,7 +81,45 @@ class Door extends Open {
   lock = { open: () => ({ opened: true }), close: () => ({ closed: true }) };
 }
 
+/** Exposed parent of the classes below, its rows and theirs in one store */
+class Place extends Open {
+  // Not a field: it is not stored
+  get lock() {
+    return { open: () => ({ opened: true }), close: () => ({ closed: true }) };
+  }
+  static getPermissionQuery() {
+    return { query: "name != 'none'", partial: false };
+  }
+}
+
+/** Nothing of it is served */
+@Restrict()
+class HiddenPlace extends Place {}
+
+/** Read only */
+@Restrict("update", "delete", "archive", "lock.open")
+class FixedPlace extends Place {}
+
+/** The other write */
+@Restrict("patch")
+class PutPlace extends Place {}
+
+/** By key only */
+@Restrict("query")
+class UnlistedPlace extends Place {}
+
+/** By query only */
+@Restrict("get")
+class ListedPlace extends Place {}
+
+/** Restricts nothing */
+class PlainPlace extends Place {}
+
+const PLACES: Record<string, any> = { HiddenPlace, FixedPlace, PutPlace, UnlistedPlace, ListedPlace, PlainPlace };
+
 const MODELS: Record<string, any> = {
+  Place,
+  ...PLACES,
   City,
   Vault,
   SmallVault,
@@ -106,8 +145,8 @@ function metadata(name: string): any {
   return {
     Identifier: `WebdaDemo/${name}`,
     Ancestors: [],
-    Subclasses: [],
-    Relations: name === "Door" ? { behaviors: [{ attribute: "lock", behavior: "Test/Lock" }] } : {},
+    Subclasses: name === "Place" ? Object.values(PLACES) : [],
+    Relations: /^Door$|Place$/.test(name) ? { behaviors: [{ attribute: "lock", behavior: "Test/Lock" }] } : {},
     PrimaryKey: ["uuid"],
     Events: [],
     Schemas: { Input: { type: "object", properties: { uuid: { type: "string" }, name: { type: "string" } } } },
@@ -176,6 +215,11 @@ class RestrictTest extends WebdaApplicationTest {
       registerRepository(model, new MemoryRepository(model, ["uuid"]));
       await model.create({ uuid: "one", name: "first" });
     }
+    const places = new Map<string, string>();
+    for (const [name, model] of Object.entries({ Place, ...PLACES })) {
+      registerRepository(model, new MemoryRepository(model, ["uuid"], undefined, places));
+      await model.create({ uuid: name, name });
+    }
   }
 
   /**
@@ -199,6 +243,17 @@ class RestrictTest extends WebdaApplicationTest {
    * @returns the status code, 404 when no route answers
    */
   async status(method: HttpMethodType, url: string, body?: any): Promise<number> {
+    return (await this.request(method, url, body)).status;
+  }
+
+  /**
+   * Run a request through the router
+   * @param method - HTTP method
+   * @param url - URL
+   * @param body - request body
+   * @returns the status code, 404 when no route answers, with the body or the error message
+   */
+  async request(method: HttpMethodType, url: string, body?: any): Promise<{ status: number; answer: any }> {
     const http = new HttpContext("test.webda.io", method, url, "http", 80, {});
     if (body !== undefined) http.setBody(body);
     http.setClientIp("127.0.0.1");
@@ -207,9 +262,9 @@ class RestrictTest extends WebdaApplicationTest {
     try {
       await useRouter().execute(ctx);
     } catch (err) {
-      return (err as any).getResponseCode?.() ?? 500;
+      return { status: (err as any).getResponseCode?.() ?? 500, answer: (err as Error).message };
     }
-    return ctx.getResponseCode?.() ?? ctx.statusCode;
+    return { status: ctx.getResponseCode?.() ?? ctx.statusCode, answer: ctx.getResponseBody() };
   }
 
   @test
@@ -271,6 +326,73 @@ class RestrictTest extends WebdaApplicationTest {
   }
 
   @test
+  async objectsOfARestrictedSubclass() {
+    const requests: Record<string, [HttpMethodType, string, any?]> = {
+      get: ["GET", ""],
+      update: ["PUT", "", { name: "changed" }],
+      patch: ["PATCH", "", { name: "changed" }],
+      archive: ["PUT", "/archive", {}],
+      "lock.open": ["PUT", "/lock.open", {}],
+      "lock.close": ["PUT", "/lock.close", {}],
+      delete: ["DELETE", ""]
+    };
+    const restricted: Record<string, string[]> = {
+      Place: [],
+      PlainPlace: [],
+      HiddenPlace: Object.keys(requests),
+      FixedPlace: ["update", "archive", "lock.open", "delete"],
+      PutPlace: ["patch"],
+      UnlistedPlace: [],
+      ListedPlace: ["get"]
+    };
+    for (const [name, operations] of Object.entries(restricted)) {
+      for (const [operation, [method, path, body]] of Object.entries(requests)) {
+        const answer = await this.request(method, `/r/places/${name}${path}`, body);
+        if (operations.includes(operation)) {
+          const missing = await this.request(method, `/r/places/missing${path}`, body);
+          assert.strictEqual(missing.status, 404, operation);
+          assert.deepStrictEqual(answer, missing, `${operation} on ${name} answers like a missing key`);
+        } else {
+          assert.ok(answer.status < 300, `${operation} on ${name}: ${JSON.stringify(answer)}`);
+        }
+      }
+    }
+    // Nothing was written, and the code of the application still reaches them
+    assert.strictEqual((await Place.ref("HiddenPlace").get()).name, "HiddenPlace");
+    assert.strictEqual((await Place.ref("FixedPlace").get()).name, "changed", "by the patch it leaves open");
+  }
+
+  @test
+  async queriesDropARestrictedSubclass() {
+    const query = async (q: string, extra: any = {}) => {
+      const { status, answer } = await this.request("PUT", "/r/places", { q, ...extra });
+      assert.strictEqual(status, 200);
+      return typeof answer === "string" ? JSON.parse(answer) : answer;
+    };
+    const all = ["FixedPlace", "ListedPlace", "Place", "PlainPlace", "PutPlace"];
+    const ids = (page: any) => page.results.map((row: any) => row.uuid);
+    assert.deepStrictEqual(ids(await query("")).sort(), all);
+    // The missing rows are refilled: the size of the pages tells nothing
+    const seen: string[] = [];
+    let token: string | undefined;
+    do {
+      const page = await query(`LIMIT 2${token ? ` OFFSET "${token}"` : ""}`);
+      if (page.continuationToken) assert.strictEqual(page.results.length, 2);
+      seen.push(...ids(page));
+      token = page.continuationToken;
+    } while (token);
+    assert.deepStrictEqual(seen.sort(), all);
+    // A total would count the rows that were dropped
+    const context: any = { getCurrentUserId: () => "someone" };
+    assert.strictEqual(await countModelWithPermissions(Place, "", context), undefined);
+    assert.strictEqual((await countModelWithPermissions(PlainPlace, "", context))?.value, 1);
+    assert.strictEqual(hasRestrictedSubclass(Place, "query"), true);
+    // A parent whose metadata names no subclass: known from the models of the application
+    assert.strictEqual(hasRestrictedSubclass(Open, "query"), true);
+    assert.strictEqual(hasRestrictedSubclass(City, "query"), false);
+  }
+
+  @test
   async updateVerbs() {
     const attempt = async (plural: string, model: any) => {
       const results: Record<string, boolean> = {};
@@ -289,6 +411,8 @@ class RestrictTest extends WebdaApplicationTest {
   @test
   async operationById() {
     assert.strictEqual(await this.status("POST", "/ops/City.Get", { uuid: "one" }), 200);
+    assert.strictEqual(await this.status("POST", "/ops/Place.Get", { uuid: "PlainPlace" }), 200);
+    assert.strictEqual(await this.status("POST", "/ops/Place.Get", { uuid: "HiddenPlace" }), 404);
     for (const id of ["Vault.Get", "Vaults.Query", "Vault.Create", "Vault.Archive", "Order.Create", "Order.Archive"]) {
       assert.strictEqual(await this.status("POST", `/ops/${id}`, { uuid: "one" }), 404, id);
     }

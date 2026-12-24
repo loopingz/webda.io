@@ -246,7 +246,8 @@ export const use = (base: Base) => base.getUuid();
       expect(read(`aaa${suffix}.ts`)).toContain("this.getUUID()");
       expect(read(`base${suffix}.ts`)).toContain("this.getUuid()");
       expect(read("use.ts")).toContain("base.getUuid()");
-      expect(warnings()).toEqual([
+      // The other modules report too
+      expect(warnings().filter(warning => warning.includes("getUuid()"))).toEqual([
         expect.stringMatching(/base(\.model)?\.ts:4 .*Child, a subclass of Base/),
         expect.stringMatching(/use\.ts:2 .*Child, a subclass of Base/)
       ]);

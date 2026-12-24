@@ -17,6 +17,8 @@ suite(import.meta.dirname, () => {
   morpher.project.addSourceFileAtPath(join(dir, "../types/coremodel.d.ts"));
   readdirSync(dir)
     .filter(f => !f.includes(".output."))
+    // `expose` decides on the whole project, the fixtures of this one are unrelated: see expose.spec.ts
+    .filter(f => !f.startsWith("expose"))
     .forEach(file => {
       test(file, async () => {
         const output = morpher.update(join(dir, file));

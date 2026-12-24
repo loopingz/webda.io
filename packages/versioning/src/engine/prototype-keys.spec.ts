@@ -5,9 +5,8 @@ import { patch } from "./patch.js";
 import { reverse } from "./reverse.js";
 import { merge3 } from "./merge.js";
 
-/** Names every object inherits from `Object.prototype`; `merge3` leaves `constructor` out of what it merges */
-const METHODS = ["toString", "valueOf", "hasOwnProperty", "toLocaleString", "isPrototypeOf"];
-const INHERITED = [...METHODS, "constructor"];
+/** Names every object inherits from `Object.prototype` */
+const INHERITED = ["toString", "valueOf", "hasOwnProperty", "toLocaleString", "isPrototypeOf", "constructor"];
 
 /**
  * A document key named like a member of `Object.prototype` is an ordinary key: it is in the document only when
@@ -55,38 +54,32 @@ class PrototypeKeysTest {
     expect(Object.getPrototypeOf(patched.nested)).toBe(Object.prototype);
   }
 
-  @test({ name: "merges them" })
+  @test({ name: "leaves them out of a merge" })
   merges() {
-    for (const key of METHODS) {
-      // Removed by ours, untouched by theirs
-      expect(merge3({ [key]: "a" }, {}, { [key]: "a", y: 1 }), key).toEqual({
-        merged: { y: 1 },
-        conflicts: [],
-        clean: true
-      });
-      // The reproduction of the issue: ours removed it, theirs never had it
-      expect(merge3({ [key]: "a" }, {}, { y: 1 }), key).toEqual({ merged: { y: 1 }, conflicts: [], clean: true });
-      // Added by theirs
-      expect(merge3({}, { x: 1 }, { [key]: "b" }), key).toEqual({
-        merged: { x: 1, [key]: "b" },
-        conflicts: [],
-        clean: true
-      });
-      // Changed by ours, removed by theirs
-      const conflict = merge3({ [key]: "a" }, { [key]: "b" }, {});
-      expect(conflict.clean, key).toBe(false);
-      expect(conflict.conflicts, key).toEqual([
-        { path: `/${key}`, kind: "delete-modify", base: "a", ours: "b", theirs: undefined }
-      ]);
-      expect(conflict.merged, key).toEqual({ [key]: "b" });
-      // Same change on both sides, in an object that only one side has the key of
-      expect(merge3({ o: {} }, { o: { [key]: 1 } }, { o: { [key]: 1 } }).clean, key).toBe(true);
-      expect(merge3({ o: { [key]: 1 } }, { o: {} }, { o: {} }), key).toEqual({
-        merged: { o: {} },
-        conflicts: [],
-        clean: true
-      });
+    for (const key of [...INHERITED, "__proto__", "prototype", "propertyIsEnumerable"]) {
+      const doc = (extra: object = {}) => JSON.parse(JSON.stringify({ ...extra }).replace(/}$/, `,"${key}":"a"}`));
+      // On one side, on every side, changed, removed: never merged, never a conflict, never the inherited member
+      for (const [base, ours, theirs] of [
+        [doc({ x: 1 }), { x: 1 }, { x: 1, y: 1 }],
+        [{ x: 1 }, doc({ x: 1 }), { x: 1, y: 1 }],
+        [{ x: 1 }, { x: 1 }, doc({ x: 1, y: 1 })],
+        [doc({ x: 1 }), doc({ x: 1 }), doc({ x: 1, y: 1 })],
+        [doc({ x: 1 }), { x: 1 }, JSON.parse(`{"x":1,"y":1,"${key}":"changed"}`)]
+      ]) {
+        const result = merge3(base, ours, theirs);
+        expect(result, key).toEqual({ merged: { x: 1, y: 1 }, conflicts: [], clean: true });
+        expect(Object.keys(result.merged as object), key).toEqual(["x", "y"]);
+        expect(Object.getPrototypeOf(result.merged), key).toBe(Object.prototype);
+      }
+      // At any depth
+      const nested = merge3({ o: { x: 1 } }, { o: doc({ x: 2 }) }, { o: { x: 1 }, list: [doc({ n: 1 })] });
+      expect(nested.clean, key).toBe(true);
+      expect(Object.keys((nested.merged as any).o), key).toEqual(["x"]);
+      expect((nested.merged as any).o.x, key).toBe(2);
     }
+    // The merged object still converts to a string
+    expect(String(merge3({}, { toString: "x", valueOf: "y" }, { a: 1 }).merged)).toBe("[object Object]");
+    expect(({} as any).a).toBeUndefined();
   }
 
   @test({ name: "identifies array items by a key named like one" })
@@ -96,8 +89,9 @@ class PrototypeKeysTest {
     const ours = { items: [{ valueOf: "a", n: 2 }, { n: 0 }] };
     const delta = diff(base, ours, cfg);
     expect(patch(base, delta)).toEqual(ours);
+    // In a merge the items are found by this key, which the merged items do not keep
     const merged = merge3(base, ours, { items: [{ valueOf: "a", n: 1 }, { n: 0 }] }, cfg);
     expect(merged.conflicts).toEqual([]);
-    expect((merged.merged as any).items[0]).toEqual({ valueOf: "a", n: 2 });
+    expect((merged.merged as any).items[0]).toEqual({ n: 2 });
   }
 }

@@ -105,6 +105,19 @@ class Merge3ValuesScalarsTest {
     expect(r.clean).toBe(true);
     expect(r.merged).toEqual({ a: 2 });
     expect(({} as any).polluted).toBeUndefined();
+    // Also when only the side holding them changed: it is taken as a whole
+    const whole = merge3(base, ours, base);
+    expect(whole.merged).toEqual({ a: 1 });
+    expect(Object.keys(whole.merged)).toEqual(["a"]);
+    expect(Object.getPrototypeOf(whole.merged)).toBe(Object.prototype);
+    // Values that are not objects of the document are kept as they are
+    const when = new Date(0);
+    const dated = merge3(base, JSON.parse('{"a": 1, "toString": "x"}'), { a: 1, when } as any);
+    expect((dated.merged as any).when).toBe(when);
+    expect(Object.keys(dated.merged)).toEqual(["a", "when"]);
+    // A merge without such key answers the side it took, not a copy
+    const clean = { a: 1, list: [{ b: 1 }] };
+    expect(merge3(base, clean, base).merged).toBe(clean);
   }
 }
 

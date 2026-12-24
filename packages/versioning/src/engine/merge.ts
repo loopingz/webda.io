@@ -131,7 +131,8 @@ function mergeAt(
     const out: Record<string, unknown> = {};
     const allKeys = new Set([...Object.keys(base), ...Object.keys(ours), ...Object.keys(theirs)]);
     for (const k of allKeys) {
-      if (["__proto__", "constructor", "prototype"].includes(k)) {
+      // Never merged, so never a conflict: see `withoutUnsafeKeys`
+      if (isUnsafeKey(k)) {
         continue;
       }
       const childPath = `${path}/${escapeSeg(k)}`;
@@ -286,6 +287,44 @@ function mergeArraysById(
 }
 
 /**
+ * Whether a merged document may not hold this key: it shadows a member of `Object.prototype` (`__proto__`,
+ * `constructor`, `toString`, `valueOf`, `hasOwnProperty`...) or is `prototype`. An object holding one no longer
+ * converts to a string or answers `hasOwnProperty()`, for whoever reads the merged document.
+ * @param key - the key
+ * @returns true when the key is left out
+ */
+function isUnsafeKey(key: string): boolean {
+  return key === "prototype" || key in Object.prototype;
+}
+
+/**
+ * Remove the unsafe keys of a merged value, at any depth: a side taken as a whole (only one side changed) is not
+ * walked key by key by the merge.
+ * @param value - the merged value
+ * @returns the value itself when it holds no such key, a copy without them otherwise
+ */
+function withoutUnsafeKeys(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    const items = value.map(withoutUnsafeKeys);
+    return items.some((item, index) => item !== value[index]) ? items : value;
+  }
+  // Only the objects of a document: a Date or any other instance is kept as it is
+  const proto = isPlainObject(value) ? Object.getPrototypeOf(value) : undefined;
+  if (proto !== Object.prototype && proto !== null) return value;
+  const out: Record<string, unknown> = {};
+  let changed = false;
+  for (const [key, item] of Object.entries(value)) {
+    if (isUnsafeKey(key)) {
+      changed = true;
+      continue;
+    }
+    out[key] = withoutUnsafeKeys(item);
+    changed ||= out[key] !== item;
+  }
+  return changed ? out : value;
+}
+
+/**
  * Perform a 3-way merge of `base`, `ours`, and `theirs`.
  * @param base - common ancestor value
  * @param ours - our local value
@@ -295,7 +334,7 @@ function mergeArraysById(
  */
 export function merge3<T>(base: T, ours: T, theirs: T, cfg: VersioningConfig = {}): MergeResult<T> {
   const conflicts: Conflict[] = [];
-  const merged = mergeAt(base, ours, theirs, "", conflicts, cfg) as T;
+  const merged = withoutUnsafeKeys(mergeAt(base, ours, theirs, "", conflicts, cfg)) as T;
   return {
     merged,
     conflicts,

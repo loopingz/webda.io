@@ -233,4 +233,23 @@ export const all = [Shop.store().query("a"), Own.store().query("a")];
     expect(transform(source)).toBe(source);
     expect(warnings()).toEqual([]);
   });
+
+  test("leaves and reports the uses it cannot read", () => {
+    const source = `import { CoreModel } from "@webda/core";
+export class Task extends CoreModel {}
+export const early = () => Task.store().query(QUERY);
+const QUERY = "status = 'open'";
+export const count = Task.store().count();
+export const query = Task.store().query;
+export const commented = Task.store() /* all */.query("");
+export const named = (Task as any as { store(name: string): any }).store("tasks").query("");
+`;
+    expect(transform(source)).toBe(source);
+    expect(warnings()).toEqual([
+      expect.stringMatching(/:3 .*a part of the query is not known/),
+      expect.stringMatching(/:5 .*count\(\) has no equivalent with the same behavior/),
+      expect.stringMatching(/:6 .*query is not called/),
+      expect.stringMatching(/:7 .*a comment would be lost/)
+    ]);
+  });
 });

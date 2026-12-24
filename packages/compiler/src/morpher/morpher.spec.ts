@@ -126,4 +126,31 @@ suite(import.meta.dirname, () => {
       rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  test("tells an incomplete migration, and takes the option of the expose module", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "morpher-expose-"));
+    try {
+      const core = join(tmp, "node_modules", "@webda", "core");
+      mkdirSync(core, { recursive: true });
+      writeFileSync(join(core, "index.d.ts"), "export declare class CoreModel {}\n");
+      const options = { project: { tsConfigFilePath: join(tmp, "tsconfig.json") }, modules: ["expose"] };
+      writeFileSync(options.project.tsConfigFilePath, JSON.stringify({ include: ["*.ts"] }));
+      const file = join(tmp, "city.ts");
+      const source = `import { CoreModel } from "@webda/core";\nexport class City extends CoreModel {}\n`;
+      writeFileSync(file, source);
+
+      const morpher = new WebdaMorpher(options);
+      expect(morpher.incomplete).toBe(false);
+      await morpher.check();
+      expect(morpher.incomplete).toBe(true);
+      expect(readFileSync(file, "utf-8")).toBe(source);
+
+      const told = new WebdaMorpher({ ...options, restrictAll: true });
+      await told.check();
+      expect(told.incomplete).toBe(false);
+      expect(readFileSync(file, "utf-8")).toContain("@Restrict\nexport class City");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

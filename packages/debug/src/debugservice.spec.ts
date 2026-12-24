@@ -858,6 +858,86 @@ class DebugServiceSubscribeToEventsTest {
 
 @suite
 class DebugServiceDebugCommandTest {
+  /** Restore the TTY flags changed by a test */
+  restoreTty?: () => void;
+
+  /**
+   * Pretend stdout and stdin are (or are not) terminals
+   * @param stdout - whether stdout is a terminal
+   * @param stdin - whether stdin is a terminal
+   */
+  setTty(stdout: boolean, stdin: boolean) {
+    const previous = [
+      Object.getOwnPropertyDescriptor(process.stdout, "isTTY"),
+      Object.getOwnPropertyDescriptor(process.stdin, "isTTY")
+    ];
+    Object.defineProperty(process.stdout, "isTTY", { value: stdout, configurable: true });
+    Object.defineProperty(process.stdin, "isTTY", { value: stdin, configurable: true });
+    this.restoreTty = () => {
+      [process.stdout, process.stdin].forEach((stream, i) => {
+        delete (stream as any).isTTY;
+        if (previous[i]) Object.defineProperty(stream, "isTTY", previous[i]);
+      });
+    };
+  }
+
+  /** Restore the TTY flags */
+  afterEach() {
+    this.restoreTty?.();
+    this.restoreTty = undefined;
+  }
+
+  /**
+   * Run `debug` without `--web` and without a terminal: no TUI, no browser, still running
+   * @param stdout - whether stdout is a terminal
+   * @param stdin - whether stdin is a terminal
+   */
+  async debugWithoutTerminal(stdout: boolean, stdin: boolean) {
+    mockHttpServer = undefined;
+    this.setTty(stdout, stdin);
+    const service = new DebugService();
+    let opened = 0;
+    (service as any).openBrowser = () => opened++;
+    const logs: string[] = [];
+    (service as any).log = (level: string, ...args: any[]) => logs.push(`${level} ${args.join(" ")}`);
+    service.resolve();
+    let settled = false;
+    try {
+      const debugging = service.debug(0, 0, false);
+      debugging.then(() => (settled = true));
+      while (!logs.some(l => l.includes("Terminal UI disabled"))) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      await new Promise(resolve => setTimeout(resolve, 50));
+      assert.strictEqual((service as any).tui, undefined, "the TUI must not start without a terminal");
+      assert.strictEqual(opened, 0, "no browser without --web");
+      assert.strictEqual(settled, false, "debug() must not settle while the servers run");
+      assert.ok((service as any).server.listening);
+      const port = (service as any).listeningPort;
+      assert.deepStrictEqual(
+        logs.filter(l => l.includes("Terminal UI disabled")),
+        [
+          `INFO Terminal UI disabled: no terminal attached, the debug dashboard API keeps listening on 127.0.0.1:${port} (use --web to get the dashboard URL)`
+        ]
+      );
+      await service.stop();
+      await debugging;
+      assert.strictEqual(settled, true);
+    } finally {
+      await service.stop();
+    }
+  }
+
+  @test
+  async debugSkipsTheTuiWhenStdoutIsNotATerminal() {
+    await this.debugWithoutTerminal(false, true);
+  }
+
+  @test
+  async debugSkipsTheTuiWhenStdinIsNotATerminal() {
+    await this.debugWithoutTerminal(true, false);
+  }
+
   @test
   async debugStartsHttpServerAndDebugServer() {
     // Set up mock HttpServer
@@ -901,6 +981,7 @@ class DebugServiceDebugCommandTest {
   @test
   async debugEndsWhenTheTuiQuits() {
     mockHttpServer = undefined;
+    this.setTty(true, true);
     const service = new DebugService();
     service.resolve();
     try {
@@ -919,6 +1000,7 @@ class DebugServiceDebugCommandTest {
   @test
   async debugCancelStopsTheTui() {
     mockHttpServer = undefined;
+    this.setTty(true, true);
     const service = new DebugService();
     service.resolve();
     try {

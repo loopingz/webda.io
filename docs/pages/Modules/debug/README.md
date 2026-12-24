@@ -3,6 +3,10 @@ sidebar_label: "@webda/debug"
 ---
 # debug
 
+<!-- webda-video:webda-debug -->
+[![Webda Debug](https://i.ytimg.com/vi/cF5Qd0jb1To/hqdefault.jpg)](https://www.youtube.com/watch?v=cF5Qd0jb1To)
+<!-- /webda-video -->
+
 > Development debug server for Webda — live request log, real-time WebSocket event feed, log buffer, and an introspection API to inspect models, routes, services, and operations while `webda debug` is running.
 
 ## When to use it

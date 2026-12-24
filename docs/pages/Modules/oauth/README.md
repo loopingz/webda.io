@@ -3,6 +3,10 @@ sidebar_label: "@webda/oauth"
 ---
 # oauth
 
+<!-- webda-video:webda-oauth -->
+[![Webda OAuth](https://i.ytimg.com/vi/Yj9oue04LbM/hqdefault.jpg)](https://www.youtube.com/watch?v=Yj9oue04LbM)
+<!-- /webda-video -->
+
 [![npm](https://img.shields.io/npm/v/@webda/oauth)](https://www.npmjs.com/package/@webda/oauth)
 
 OAuth 2.1 authorization server for Webda applications. It lets a third-party client (the Webda CLI, an MCP client, any

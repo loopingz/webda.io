@@ -3,6 +3,10 @@ sidebar_label: "@webda/otel"
 ---
 # otel
 
+<!-- webda-video:webda-otel -->
+[![Webda OpenTelemetry](https://i.ytimg.com/vi/WUYRaiYOBNE/hqdefault.jpg)](https://www.youtube.com/watch?v=WUYRaiYOBNE)
+<!-- /webda-video -->
+
 > OpenTelemetry integration for Webda — exports traces, metrics, and logs to any OTLP-compatible backend (Jaeger, Prometheus, Grafana, Datadog, etc.) with zero instrumentation code.
 
 ## When to use it

@@ -3,6 +3,10 @@ sidebar_label: "@webda/utils"
 ---
 # utils
 
+<!-- webda-video:webda-utils -->
+[![Webda Utils](https://i.ytimg.com/vi/BizguOmklpE/hqdefault.jpg)](https://www.youtube.com/watch?v=BizguOmklpE)
+<!-- /webda-video -->
+
 > Common utility library for Node.js — `Throttler` for concurrent promise queues, `Duration` for human-readable time parsing, `FileUtils`/`JSONUtils`/`YAMLUtils` for filesystem and config helpers, `Debounce`, `WaitFor`, and more.
 
 ## When to use it

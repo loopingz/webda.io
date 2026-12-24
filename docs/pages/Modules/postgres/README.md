@@ -3,6 +3,10 @@ sidebar_label: "@webda/postgres"
 ---
 # postgres
 
+<!-- webda-video:webda-postgres -->
+[![Webda Postgres](https://i.ytimg.com/vi/eLybtYvd0ow/hqdefault.jpg)](https://www.youtube.com/watch?v=eLybtYvd0ow)
+<!-- /webda-video -->
+
 > PostgreSQL-backed Store for Webda — persists model instances as JSONB rows in Postgres with automatic table creation, view generation, and full WebdaQL query support.
 
 ## When to use it

@@ -3,6 +3,10 @@ sidebar_label: "@webda/workout"
 ---
 # workout
 
+<!-- webda-video:webda-workout -->
+[![Webda Workout](https://i.ytimg.com/vi/0nue8aKIZWY/hqdefault.jpg)](https://www.youtube.com/watch?v=0nue8aKIZWY)
+<!-- /webda-video -->
+
 > Structured logging and terminal interaction framework for Webda — `useLog()` for structured log emission, progress indicators, grouped output, `MemoryLogger` for test capture, and scoped log-level overrides via `AsyncLocalStorage`.
 
 ## When to use it

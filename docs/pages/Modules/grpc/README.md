@@ -3,6 +3,10 @@ sidebar_label: "@webda/grpc"
 ---
 # grpc
 
+<!-- webda-video:webda-grpc -->
+[![Webda gRPC](https://i.ytimg.com/vi/7U8lNqhHHcY/hqdefault.jpg)](https://www.youtube.com/watch?v=7U8lNqhHHcY)
+<!-- /webda-video -->
+
 > gRPC transport for Webda — exposes registered operations as gRPC services over HTTP/2, with auto-generated `.proto` files from the operation registry.
 
 ## When to use it

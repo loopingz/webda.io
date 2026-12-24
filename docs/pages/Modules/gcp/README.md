@@ -3,6 +3,10 @@ sidebar_label: "@webda/gcp"
 ---
 # gcp
 
+<!-- webda-video:webda-gcp -->
+[![Webda Google Cloud](https://i.ytimg.com/vi/qCatFx5sbsY/hqdefault.jpg)](https://www.youtube.com/watch?v=qCatFx5sbsY)
+<!-- /webda-video -->
+
 > Google Cloud Platform integration bundle for Webda — Firestore Store, Cloud Storage Binary, Cloud Pub/Sub, GCP Queue, and KMS encryption service in one package.
 
 ## When to use it

@@ -3,6 +3,10 @@ sidebar_label: "@webda/hawk"
 ---
 # hawk
 
+<!-- webda-video:webda-hawk -->
+[![Webda Hawk](https://i.ytimg.com/vi/syD3JKt0LDc/hqdefault.jpg)](https://www.youtube.com/watch?v=syD3JKt0LDc)
+<!-- /webda-video -->
+
 > Hawk HTTP authentication for Webda — HMAC-signed request authentication using API keys stored in a Webda Store, with optional session-bound dynamic keys.
 
 ## When to use it

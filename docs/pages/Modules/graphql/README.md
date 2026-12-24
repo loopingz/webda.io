@@ -3,6 +3,10 @@ sidebar_label: "@webda/graphql"
 ---
 # graphql
 
+<!-- webda-video:webda-graphql -->
+[![Webda GraphQL](https://i.ytimg.com/vi/I7cc028ouSQ/hqdefault.jpg)](https://www.youtube.com/watch?v=I7cc028ouSQ)
+<!-- /webda-video -->
+
 ## @webda/graphql
 
 Auto-generates a fully functional GraphQL API — queries, mutations, **and subscriptions** — from your Webda domain models. Zero hand-written SDL required.

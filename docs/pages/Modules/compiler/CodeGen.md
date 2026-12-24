@@ -85,9 +85,17 @@ a namespace (`@core.Expose()`) or from a file of the package (`@webda/core/lib/.
 A class without `@Expose` inherited the one of its parent, and so does `@Restrict`: a subclass of an exposed or of a
 restricted model gets nothing.
 
-A model nested under another one (`ModelParent<Vault>`) had a REST route only when its parent had one. An exposed model
-whose parent, or any parent above it, was not exposed gets a bare `@Restrict` too, and a warning: remove it if the
-model must be reachable, for instance through the GraphQL relations to it.
+An exposed model could have **no REST route** in Webda 3, without `root: true`: a model nested (`ModelParent<Vault>`) under
+one that had no route itself, and a subclass of a nested model. It gets a bare `@Restrict` too, so that no route is
+added, but Webda 3 did serve it another way, which is gone with it:
+
+- with `@webda/graphql`, its get and query fields at the root of the schema, its mutations and its subscriptions;
+- its operations by id (`Drawer.Create`...), that the async service could launch;
+- for a subclass of an exposed class, its objects through the operations of its parent class.
+
+Each of these models is reported as a warning, with what it loses, and the run ends with their number. The exit status
+stays 0, as none is more exposed than before. If the application uses one of them, remove its `@Restrict`, or replace it
+with the list the warning gives: this also adds REST routes that Webda 3 did not have, protected by `canAct` only.
 
 A model without `@Expose` that a store served under its own `expose` URL is restricted as well: Webda 4 has no such
 parameter. Remove its `@Restrict` to have the `DomainService` serve it.
@@ -99,13 +107,13 @@ status:
 
 - `@Expose` is left in place, which fails the build, for the `root` option, any other unknown option, a `restrict` that
   is not an object of `true` and `false` literals (variable, spread, computed key), a parent (`ModelParent`) that cannot
-  be found, and a class more exposed than its parent, as `@Restrict` is inherited;
+  be found, a base class that cannot be resolved, and a class more exposed than its parent, as `@Restrict` is inherited;
 - `@Restrict("TODO: ...")`, which fails the build, is written on a model that was not exposed while a subclass was, and
   on one with a `static Expose`. For the first, hiding the class would hide the subclass. Keep the class out another way
   **before** you delete the line: tag it `@WebdaIgnore` if it is never stored nor referenced, or exclude it in the
   [`models`](../../Concepts/Models/Models.md#exposure) parameter of the `DomainService` (`["*", "!MyApp/Base"]`).
   Deleting the line alone exposes the class;
-- a class whose base cannot be resolved may be a model: it is left as it is, and **Webda 4 exposes it if it is one**.
+- a class without decorator whose base cannot be resolved may be a model: it is left as it is, and **Webda 4 exposes it if it is one**.
   Install the types of its base and run the module again, or add `@Restrict`;
 - when the types of `@webda/core` cannot be resolved the module changes nothing: install the dependencies first.
 

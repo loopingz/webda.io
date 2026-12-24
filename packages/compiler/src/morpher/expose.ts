@@ -60,7 +60,7 @@ type ModelNode = {
   decorators: Decorator[];
   /** Exposure in Webda 3 */
   exposure: Exposure;
-  /** Exposed, but Webda 3 stopped before it: a parent it is nested under had no route */
+  /** Exposed, but Webda 3 gave it no route: see {@link hasRoute} */
   unreachable?: boolean;
   /** What its `@Restrict` keeps out in Webda 4, its ancestors included */
   restricted: "all" | "unknown" | string[];
@@ -82,6 +82,8 @@ type State = {
   hide: boolean;
   /** Something was reported that a person has to settle */
   incomplete: boolean;
+  /** Models exposed without a route in Webda 3, restricted by this module */
+  unreachable: number;
 };
 
 /**
@@ -189,10 +191,10 @@ function usesCore(sourceFile: SourceFile, name: string): boolean {
 type Report = (declaration: ClassDeclaration, message: string, node?: Node) => void;
 
 /**
- * The two kinds of reports: `warn` tells what was done, `fail` what is left to a person and keeps the run from
- * succeeding
+ * The two kinds of reports: `unreachable` tells a model that loses what Webda 3 served without a route, `fail` what is
+ * left to a person and keeps the run from succeeding
  */
-type Reports = { warn: Report; fail: Report };
+type Reports = { unreachable: Report; fail: Report };
 
 /**
  * Read the options of an `@Expose`
@@ -350,6 +352,13 @@ function readExposure(node: ModelNode, hide: boolean): { exposure: Exposure; rea
     return { exposure: "unknown", reason: "static Expose is not read by Webda 4" };
   }
   if (decorators.length) {
+    if (classKind(declaration) === "unresolved") {
+      const base = declaration.getExtends()!.getExpression().getText();
+      return {
+        exposure: "unknown",
+        reason: `what it extends (${base}) cannot be resolved: a ModelParent or a restriction it inherits would be missed`
+      };
+    }
     const options = decorators.length > 1 ? { reason: "it is there twice" } : readExpose(decorators[0]);
     return Array.isArray(options) ? { exposure: options } : { exposure: "unknown", ...options };
   }
@@ -410,8 +419,19 @@ function parentRelations(
 }
 
 /**
+ * The class a model extends, among those the compiler registers
+ * @param node - the model
+ * @returns the nearest one, undefined when there is none in the project
+ */
+function registeredParent(node: ModelNode): ModelNode | undefined {
+  let parent = node.parent;
+  while (parent && !isRegistered(parent.declaration)) parent = parent.parent;
+  return parent;
+}
+
+/**
  * Whether Webda 3 gave a route to a model: it walked from the roots to the exposed models nested under them, and stopped
- * at the first one that was not exposed
+ * at the first one that was not exposed. A subclass of a nested model was not listed under the parent it inherits
  * @param node - the model
  * @param nodes - the models of the project
  * @param seen - the models already met, a loop of parents has no root
@@ -421,8 +441,11 @@ function hasRoute(node: ModelNode, nodes: ModelNode[], seen: ModelNode[] = []): 
   if (node.exposure === "hidden" || seen.includes(node)) return false;
   const root = isRoot(node);
   if (root) return true;
+  if (classKind(node.declaration) === "unresolved") return undefined;
   const relations = parentRelations(node.declaration);
   if (!relations.length) return true;
+  const base = registeredParent(node);
+  if (base && parentRelations(base.declaration).length) return root === false ? false : undefined;
   const routes = relations.map(({ target }) => {
     if (!target) return undefined;
     const parent = nodes.find(candidate => candidate.declaration === target);
@@ -462,6 +485,36 @@ function hasExposedChild(node: ModelNode): boolean {
 }
 
 /**
+ * What a model that Webda 3 exposed without a route loses with a bare `@Restrict`, and how to choose otherwise
+ * @param node - the model
+ * @returns the message
+ */
+function describeUnreachable(node: ModelNode): string {
+  const { declaration } = node;
+  const name = classKey(declaration);
+  const base = registeredParent(node);
+  const nested = base && parentRelations(base.declaration).length > 0;
+  let exposed = base;
+  while (exposed?.exposure === "hidden") exposed = registeredParent(exposed);
+  const cause = nested
+    ? `it extends ${classKey(base.declaration)}, which has a ModelParent`
+    : `its parent ${parentRelations(declaration)
+        .map(relation => relation.name)
+        .join(", ")} had none`;
+  const alternative = node.exposure.length
+    ? `replace it with @Restrict(${(node.exposure as string[]).map(operation => `"${operation}"`).join(", ")})`
+    : "remove the @Restrict";
+  return (
+    `${name} is exposed, but Webda 3 gave it no REST route as ${cause}: it is restricted, which also removes what Webda 3 ` +
+    `did serve for it: its GraphQL get and query fields, mutations and subscriptions (with @webda/graphql), its ` +
+    `operations by id` +
+    (exposed ? `, and its objects through the operations of ${classKey(exposed.declaration)}` : "") +
+    `. If the application uses them, ${alternative}: this also adds REST routes that Webda 3 did not have, protected by ` +
+    `canAct only`
+  );
+}
+
+/**
  * Decide what to do on a model, its parent already decided
  * @param node - the model
  * @param reason - why its own `@Expose` cannot be translated
@@ -469,7 +522,7 @@ function hasExposedChild(node: ModelNode): boolean {
  * @param reports - reports on a class
  */
 function decide(node: ModelNode, reason: string | undefined, hide: boolean, reports: Reports): void {
-  const { fail, warn } = reports;
+  const { fail } = reports;
   const { declaration, exposure, decorators } = node;
   const name = classKey(declaration);
   const inherited = node.parent?.restricted ?? [];
@@ -505,14 +558,7 @@ function decide(node: ModelNode, reason: string | undefined, hide: boolean, repo
     return;
   }
   if (exposure === "hidden" || node.unreachable) {
-    if (node.unreachable) {
-      const parents = parentRelations(declaration).map(relation => relation.name);
-      warn(
-        declaration,
-        `${name} is exposed, but Webda 3 gave it no REST route as its parent ${parents.join(", ")} had none: it is ` +
-          `restricted. Remove the @Restrict if it must be reachable, or if the GraphQL relations to it must be kept`
-      );
-    }
+    if (node.unreachable && isRegistered(declaration)) reports.unreachable(declaration, describeUnreachable(node));
     if (decorators.length) node.plan = { remove: true };
     if (existing.length || inherited === "all" || !isRegistered(declaration)) return;
     if (!hide && !node.unreachable) return;
@@ -594,8 +640,7 @@ function reportUnresolvedClasses(files: SourceFile[], fail: Report): void {
  */
 function isDecorated(node: ModelNode): boolean {
   return (
-    node.declaration.getDecorators().some(decorator => /(^|\.)(Expose|Restrict)$/.test(decorator.getFullName())) ||
-    coreDecorators(node.declaration, "Restrict").length > 0 ||
+    ["Expose", "Restrict"].some(name => coreDecorators(node.declaration, name).length > 0) ||
     node.declaration.getStaticProperty("Expose") !== undefined ||
     (node.parent !== undefined && isDecorated(node.parent))
   );
@@ -631,7 +676,14 @@ function analyse(project: Project, state: State, options: ExposeOptions): void {
       state.incomplete ||= level === "ERROR";
       useLog(level, `${path}:${node.getStartLineNumber()} ${message}`);
     };
-  const reports: Reports = { warn: report("WARN"), fail: report("ERROR") };
+  const warn = report("WARN");
+  const reports: Reports = {
+    unreachable: (declaration, message) => {
+      if (added.includes(declaration.getSourceFile().getFilePath())) state.unreachable++;
+      warn(declaration, message);
+    },
+    fail: report("ERROR")
+  };
   reportUnresolvedClasses(files, reports.fail);
 
   const nodes = collectModels(project);
@@ -676,7 +728,7 @@ function analyse(project: Project, state: State, options: ExposeOptions): void {
   for (const node of nodes) decide(node, reasons.get(node), state.hide, reports);
   if (!state.hide) {
     for (const node of nodes.filter(
-      node => isRegistered(node.declaration) && !isDecorated(node) && !node.plan.restrict
+      node => isRegistered(node.declaration) && !isDecorated(node) && !node.plan.restrict && !reasons.get(node)
     )) {
       reports.fail(
         node.declaration,
@@ -704,6 +756,21 @@ function analyse(project: Project, state: State, options: ExposeOptions): void {
  */
 export function isExposeIncomplete(project: Project): boolean {
   return projects.get(project)?.incomplete === true;
+}
+
+/**
+ * Summary of the models that lose what Webda 3 served without a route, to end the run with: each one was reported among
+ * the other messages
+ * @param project - the project
+ * @returns the message, undefined when there is none
+ */
+export function summarizeExpose(project: Project): string | undefined {
+  const count = projects.get(project)?.unreachable;
+  if (!count) return undefined;
+  return (
+    `${count} exposed model(s) without a REST route in Webda 3 are now restricted: GraphQL, the operations by id and the ` +
+    `operations of their parent class no longer serve them. Review each "gave it no REST route" warning above`
+  );
 }
 
 /**
@@ -767,8 +834,8 @@ function updateImports(sourceFile: SourceFile, name: string | undefined): void {
  * What each class exposed is kept:
  * - `@Expose()` has nothing left to say and is removed;
  * - `@Expose({ restrict: { create: true } })` becomes `@Restrict("create")`;
- * - a model without `@Expose`, its own or inherited, gets `@Restrict`, and so does one that had no route because it was
- *   nested under a model without route.
+ * - a model without `@Expose`, its own or inherited, gets `@Restrict`, and so does one that had no route: nested under a
+ *   model without route, or extending a nested model.
  *
  * What cannot be translated is reported and left in place, so the build fails until it is migrated: removing it would
  * expose the operations it kept out. The run is then incomplete, see {@link isExposeIncomplete}.
@@ -798,7 +865,8 @@ export function migrateExpose(sourceFile: SourceFile, options: ExposeOptions = {
     plans: new Map(),
     exposures: new Map(),
     hide: false,
-    incomplete: false
+    incomplete: false,
+    unreachable: 0
   };
   projects.set(project, state);
   // First file of the project, or one added since

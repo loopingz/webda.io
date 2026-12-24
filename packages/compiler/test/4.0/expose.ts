@@ -133,3 +133,24 @@ export class District extends CoreModel {
 export class House extends CoreModel {
   district: ModelParent<District>;
 }
+
+/** Extends a nested model: not listed under the parent it inherits */
+@Expose()
+export class SubDistrict extends District {}
+
+/** Neither is it without its own decorator */
+export class PlainDistrict extends District {}
+
+/** Nested under a model without route */
+@Expose({ restrict: { delete: true } })
+export class Alley extends CoreModel {
+  district: ModelParent<SubDistrict>;
+}
+
+/** The class it extends is not registered: it is the first nested one */
+class BaseLane extends CoreModel {
+  city: ModelParent<City>;
+}
+
+@Expose()
+export class Lane extends BaseLane {}

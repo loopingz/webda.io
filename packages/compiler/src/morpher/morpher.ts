@@ -2,7 +2,7 @@ import { Project, ProjectOptions, SourceFile } from "ts-morph";
 import { updateImports } from "./imports.js";
 import { removeFilterRegistrations } from "./capabilities.js";
 import { annotatePrefixedAttributes } from "./visibility.js";
-import { isExposeIncomplete, migrateExpose } from "./expose.js";
+import { isExposeIncomplete, migrateExpose, summarizeExpose } from "./expose.js";
 import { useLog, useWorkerOutput } from "@webda/workout";
 import { diffLines } from "diff";
 
@@ -125,7 +125,10 @@ export class WebdaMorpher {
         }
       }
     });
-    return await Promise.all(p);
+    const result = await Promise.all(p);
+    const summary = summarizeExpose(this.project);
+    if (summary) useLog("WARN", summary);
+    return result;
   }
 
   /**

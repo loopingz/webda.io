@@ -236,6 +236,11 @@
               "users.authProvider"
             ]
           },
+          "cloudRunReadinessProbe": {
+            "default": false,
+            "description": "Also emit a `readinessProbe` on `healthPath` for Cloud Run, next to the startup probe\n\nCloud Run readiness probes are in Preview: the Service is then annotated with\n`run.googleapis.com/launch-stage: BETA`, and the project needs access to the feature. A failing\ninstance stops receiving new requests until it answers again. Ignored on Knative, which always\ngets the readiness probe, and without `healthPath` (Cloud Run has no TCP readiness probe).",
+            "type": "boolean"
+          },
           "containerConcurrency": {
             "default": 0,
             "description": "Hard limit of concurrent requests per replica, 0 for unlimited\n\nNode handles concurrency: do not set it to 1.",

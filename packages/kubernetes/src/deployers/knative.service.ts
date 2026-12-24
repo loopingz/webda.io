@@ -319,6 +319,17 @@ export class KnativeDeployerParameters extends ServiceParameters implements Kube
    */
   healthPath: string;
   /**
+   * Also emit a `readinessProbe` on `healthPath` for Cloud Run, next to the startup probe
+   *
+   * Cloud Run readiness probes are in Preview: the Service is then annotated with
+   * `run.googleapis.com/launch-stage: BETA`, and the project needs access to the feature. A failing
+   * instance stops receiving new requests until it answers again. Ignored on Knative, which always
+   * gets the readiness probe, and without `healthPath` (Cloud Run has no TCP readiness probe).
+   *
+   * @default false
+   */
+  cloudRunReadinessProbe: boolean;
+  /**
    * Traffic split between the revisions
    *
    * @default [{ "latestRevision": true, "percent": 100 }]
@@ -397,6 +408,7 @@ export class KnativeDeployerParameters extends ServiceParameters implements Kube
     this.envFrom ??= [];
     this.minScale ??= 0;
     this.containerConcurrency ??= 0;
+    this.cloudRunReadinessProbe ??= false;
     this.timeoutSeconds ??= 300;
     this.port ??= 8080;
     this.healthPath ??= "/healthz";
@@ -513,8 +525,13 @@ export function buildKnativeService(
     container.resources = params.resources;
   }
   if (params.healthPath) {
-    // Cloud Run has no readiness probe, its startup probe gates the first requests the same way
+    // Cloud Run gets a startup probe: it gates the first requests of an instance, but does not take a
+    // running instance out of rotation. Its readiness probe is still in Preview, so it is opt-in
     container[cloudRun ? "startupProbe" : "readinessProbe"] = { httpGet: { path: params.healthPath } };
+  }
+  const previewReadiness = cloudRun && params.cloudRunReadinessProbe && !!params.healthPath;
+  if (previewReadiness) {
+    container.readinessProbe = { httpGet: { path: params.healthPath } };
   }
 
   const labels: Record<string, string> = { "app.kubernetes.io/managed-by": "webda" };
@@ -528,6 +545,9 @@ export function buildKnativeService(
     } else {
       labels["networking.knative.dev/visibility"] = "cluster-local";
     }
+  }
+  if (previewReadiness) {
+    metadata.annotations = { ...metadata.annotations, "run.googleapis.com/launch-stage": "BETA" };
   }
 
   let containerConcurrency = params.containerConcurrency;

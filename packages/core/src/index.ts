@@ -84,6 +84,7 @@ export * from "./models/coremodel.model.js";
 export * from "./models/ownermodel.model.js";
 export * from "./models/rolemodel.model.js";
 export * from "./models/decorator.js";
+export * from "./models/restrict.js";
 export * from "./schemas/hooks.js";
 export * from "./queues/queueservice.js";
 export * from "./queues/pubsubservice.js";

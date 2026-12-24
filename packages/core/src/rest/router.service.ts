@@ -16,6 +16,7 @@ import { WebContext } from "../contexts/webcontext.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import type { Storable } from "@webda/models";
 import { getMetadata } from "@webda/decorators";
+import { isModelRestricted } from "../models/restrict.js";
 import { templateVariables } from "../templates/templates.js";
 import { emitCoreEvent, useCoreEvents } from "../events/events.js";
 import { useInstanceStorage } from "../core/instancestorage.js";
@@ -1389,9 +1390,20 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
     const operationSchemas = new Set(
       Object.values(useInstanceStorage().operations ?? {}).flatMap(op => [op.input, op.output])
     );
+    // `<model>.<action>.input` of an action `@Restrict` keeps out of the domain
+    const isRestrictedAction = (schema: string) =>
+      Object.keys(models).some(
+        id =>
+          models[id] &&
+          schema.startsWith(`${id}.`) &&
+          isModelRestricted(models[id], schema.substring(id.length + 1, schema.lastIndexOf(".")))
+      );
     // Copy all input/output from actions
     for (const i in schemas) {
       if (!(i.endsWith(".input") || i.endsWith(".output") || operationSchemas.has(i))) {
+        continue;
+      }
+      if (!operationSchemas.has(i) && isRestrictedAction(i)) {
         continue;
       }
       // @ts-ignore
@@ -1405,6 +1417,10 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
     }
     for (const i in models) {
       const model = models[i];
+      // Nothing of the model is in the domain: it is documented only when an operation of a service carries it
+      if (model && isModelRestricted(model) && !operationSchemas.has(i) && !operationSchemas.has(`${i}?`)) {
+        continue;
+      }
       let desc: JSONSchema7 = {
         type: "object"
       };

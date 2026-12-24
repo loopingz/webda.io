@@ -26,6 +26,85 @@ class OperationsTest {
   }
 
   @test
+  leavesOutWhatRestrictKeepsOutOfTheDomain() {
+    const Actions = {
+      create: {},
+      update: {},
+      get: {},
+      query: { global: true },
+      archive: {},
+      plain: {}
+    };
+    const Relations = { behaviors: [{ attribute: "approval", behavior: "App/Approval" }] };
+    const idsOf = (Restrict: any, parent?: any, RestrictReplace?: any) =>
+      Object.keys(
+        generateOperations({
+          models: {
+            ...(parent ? { "Lib/Base": { Restrict: parent, Relations: {}, Actions: {} } } : {}),
+            "App/Task": { Relations, Actions, Restrict, RestrictReplace, Ancestors: ["Lib/Base", "Lib/Unknown"] }
+          },
+          behaviors: { "App/Approval": { Actions: { set: {}, clear: {} } } },
+          schemas: {}
+        } as any as WebdaModule).operations
+      ).sort();
+    const all = idsOf(undefined);
+    assert.deepStrictEqual(all, [
+      "Task.Approval.Clear",
+      "Task.Approval.Set",
+      "Task.Archive",
+      "Task.Create",
+      "Task.Get",
+      "Task.Patch",
+      "Task.Plain",
+      "Task.Update",
+      "Tasks.Query"
+    ]);
+    const without = (...ids: string[]) => all.filter(id => !ids.includes(id));
+    assert.deepStrictEqual(idsOf(true), []);
+    assert.deepStrictEqual(idsOf(["update"]), without("Task.Update"));
+    assert.deepStrictEqual(idsOf(["patch"]), without("Task.Patch"));
+    assert.deepStrictEqual(
+      idsOf(["create", "query", "archive", "approval.set"]),
+      without("Task.Create", "Tasks.Query", "Task.Archive", "Task.Approval.Set")
+    );
+    // What a dependency declares on an ancestor
+    assert.deepStrictEqual(idsOf(["create"], ["get"]), without("Task.Create", "Task.Get"));
+    assert.deepStrictEqual(idsOf(["create"], true), []);
+    // Replaced: the ancestors no longer count
+    assert.deepStrictEqual(idsOf(["create"], ["get"], true), without("Task.Create"));
+    assert.deepStrictEqual(idsOf(["create"], true, true), without("Task.Create"));
+    // A value the compiler never writes discards nothing
+    for (const replace of ["true", 1, {}]) assert.deepStrictEqual(idsOf(["create"], true, replace), []);
+    assert.deepStrictEqual(idsOf([], true, true), []);
+    assert.deepStrictEqual(idsOf(undefined, true, true), []);
+    assert.deepStrictEqual(idsOf(true, ["get"], true), []);
+    // Replaced by an ancestor, below a restricted class
+    const belowReplacement = (Restrict?: string[], RestrictReplace: any = true) =>
+      Object.keys(
+        generateOperations({
+          models: {
+            "Lib/Base": { Restrict: true, Relations: {}, Actions: {} },
+            "Lib/Open": {
+              Restrict: ["delete", "get"],
+              RestrictReplace,
+              Relations: {},
+              Actions: {},
+              Ancestors: ["Lib/Base"]
+            },
+            "App/Task": { Relations, Actions, Restrict, Ancestors: ["Lib/Open", "Lib/Base"] }
+          },
+          behaviors: { "App/Approval": { Actions: { set: {}, clear: {} } } },
+          schemas: {}
+        } as any as WebdaModule).operations
+      )
+        .filter(id => /^Tasks?\./.test(id))
+        .sort();
+    assert.deepStrictEqual(belowReplacement(), without("Task.Get"));
+    assert.deepStrictEqual(belowReplacement(["create"]), without("Task.Get", "Task.Create"));
+    assert.deepStrictEqual(belowReplacement(undefined, false), []);
+  }
+
+  @test
   behaviorAttributeWithLeadingUnderscoreKeepsItsNameInThePath() {
     const mod = {
       models: {

@@ -1,4 +1,5 @@
 import { suite, test } from "@webda/test";
+import { MemoryRepository, registerRepository, UuidModel } from "@webda/models";
 import * as assert from "assert";
 import { escape } from "@webda/ql";
 import { WebdaApplicationTest } from "../test/index.js";
@@ -12,6 +13,7 @@ import * as WebdaError from "../errors/errors.js";
 import { useInstanceStorage } from "../core/instancestorage.js";
 import { runWithContext } from "../contexts/execution.js";
 import { emitCoreEvent } from "../events/events.js";
+import { Restrict } from "../models/restrict.js";
 import { AuditEntry, AuditService, AuditServiceParameters } from "./audit.model.js";
 
 /**
@@ -54,6 +56,26 @@ class RecordTargetService extends Service {
     throw new Error("touch failed");
   }
 }
+
+/** Everyone may do anything: only the exposure of the model stands between a caller and its audit */
+class OpenItem extends UuidModel {
+  static canAct(): boolean {
+    return true;
+  }
+}
+
+@Restrict()
+class HiddenItem extends OpenItem {}
+
+@Restrict("get")
+class UnreadableItem extends OpenItem {}
+
+@Restrict("delete")
+class KeptItem extends OpenItem {}
+
+/** Kept in the store of its exposed parent */
+@Restrict()
+class SecretItem extends OpenItem {}
 
 let counter = 0;
 
@@ -362,6 +384,61 @@ class AuditReadTest extends WebdaApplicationTest {
     } finally {
       app.getModelId = origGetModelId;
     }
+  }
+
+  @test
+  async modelOutOfTheDomain() {
+    await this.setupAudit({ level: "write", readPermission: "roles CONTAINS 'admin'" });
+    const app = useApplication() as any;
+    const models: Record<string, any> = { OpenItem, SecretItem, HiddenItem, UnreadableItem, KeptItem };
+    for (const [name, model] of Object.entries(models)) {
+      model.registerSerializer(true, `Audit${name}`);
+      app.addModel(`WebdaDemo/${name}`, model, {
+        Identifier: `WebdaDemo/${name}`,
+        Ancestors: [],
+        Subclasses: [],
+        Relations: {},
+        PrimaryKey: ["uuid"],
+        Events: [],
+        Schemas: {},
+        Actions: {},
+        Import: "",
+        Plural: `${name}s`,
+        Reflection: {}
+      });
+      registerRepository(model, new MemoryRepository(model, ["uuid"]));
+      await model.create({ uuid: "one" });
+      await this.seed({ subjectModel: `WebdaDemo/${name}`, subjectKey: "one", operationId: `${name}.Touch` });
+    }
+    // An object of a restricted subclass, reached through its exposed parent
+    const items = new Map<string, string>();
+    for (const [uuid, model] of Object.entries({ one: OpenItem, secret: SecretItem }) as [string, any][]) {
+      registerRepository(model, new MemoryRepository(model, ["uuid"], undefined, items));
+      await model.create({ uuid });
+    }
+    await this.seed({ subjectModel: "WebdaDemo/OpenItem", subjectKey: "secret", operationId: "SecretItem.Touch" });
+    const answer = (model: string, key: unknown, roles?: string[]) =>
+      this.call("Audit.Subject", { model, key }, { id: "anyone", roles }).then(
+        res => res.results.map((entry: any) => entry.operationId),
+        err => `${err.constructor.name}: ${err.message}`
+      );
+    // The operation answers for the models of the domain
+    assert.deepStrictEqual(await answer("WebdaDemo/OpenItem", "one"), ["OpenItem.Touch"]);
+    assert.deepStrictEqual(await answer("WebdaDemo/KeptItem", "one"), ["KeptItem.Touch"]);
+    const missing = await answer("WebdaDemo/OpenItem", "ghost");
+    assert.match(`${missing}`, /NotFound/);
+    assert.strictEqual(await answer("WebdaDemo/OpenItem", "secret"), missing);
+    // `readPermission` may know that it exists, and reads it under its own class
+    assert.match(`${await answer("WebdaDemo/OpenItem", "secret", ["admin"])}`, /^Forbidden: /);
+    assert.deepStrictEqual(await answer("WebdaDemo/SecretItem", "secret", ["admin"]), []);
+    const unknown = await answer("WebdaDemo/Nope", "one");
+    for (const model of ["WebdaDemo/HiddenItem", "WebdaDemo/UnreadableItem", "Webda/Ident"]) {
+      // An existing key, a missing one and an invalid one: exactly an unknown model
+      for (const key of ["one", "ghost", ""]) {
+        assert.strictEqual(await answer(model, key), unknown, `${model} ${JSON.stringify(key)}`);
+      }
+    }
+    assert.deepStrictEqual(await answer("WebdaDemo/HiddenItem", "one", ["admin"]), ["HiddenItem.Touch"]);
   }
 
   @test

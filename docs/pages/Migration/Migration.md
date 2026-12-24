@@ -18,6 +18,70 @@ The v3 to v4 guides cover the changes `webdac code` does not rewrite:
 - [Authentication](./Authentication-v3-to-v4.md)
 - [Cron](./Cron-v3-to-v4.md)
 
+## Exposure of the models
+
+Webda 3 exposed the models that had an `@Expose` decorator. Webda 4 exposes every model, except what
+[`@Restrict`](../Concepts/Models/Models.md#exposure) keeps out: **a model without `@Expose` becomes reachable** if it is
+migrated as is and its `canAct` allows it.
+
+| Webda 3                                                  | Webda 4                                                            |
+| -------------------------------------------------------- | ------------------------------------------------------------------ |
+| `@Expose()`                                              | nothing                                                            |
+| no `@Expose`                                             | `@Restrict`                                                        |
+| `restrict: { create: true }`                             | `@Restrict("create")`                                              |
+| `restrict: { update: true }`                             | `@Restrict("update", "patch")`                                     |
+| `restrict: { delete: true }`                             | `@Restrict("delete")`                                              |
+| `restrict: { get: true }`                                | `@Restrict("get")`                                                 |
+| `restrict: { query: true }`                              | `@Restrict("query")`                                               |
+| `restrict: { create: true, update: true, delete: true }` | `@Restrict("create", "update", "patch", "delete")`                 |
+| the five of them                                         | `@Restrict("create", "get", "update", "patch", "delete", "query")` |
+| on a subclass, less restricted than its parent           | `@Restrict.replace(...)` with its own restrictions                 |
+| `restrict: {}`, or only `false` values                   | nothing                                                            |
+| `root`                                                   | no equivalent                                                      |
+
+What to check:
+
+- The `expose` module of `webdac code` changes the project only once every model is decided, and exits with an error until
+  then: only the `@Expose` decorators tell what Webda 3 exposed. Do not remove them by hand on the models it does not
+  report. Once the migration is finished, run it with `--accept-exposed`, or leave it out. See
+  [CodeGen](../Modules/compiler/CodeGen.md).
+- `restrict.update` covered `PUT` and `PATCH`, which are two operations now: `"update"` alone leaves the patch exposed.
+- `restrict` never covered the actions: a list naming the generated operations leaves them exposed too. `@Restrict`
+  without list also removes the actions.
+- In Webda 3 a subclass inherited the `@Expose` of its parent, and its own `@Expose` replaced it. In Webda 4
+  `@Restrict` on a subclass adds to what it inherits. For a class that is more exposed than its parent, write
+  [`@Restrict.replace(...)`](../Concepts/Models/Models.md#replacing-the-inherited-restrictions) with its own list. It
+  needs at least one name: for a class without any restriction (`@Expose()`), move the restrictions of the parent to its
+  other subclasses, and exclude the parent with the `models` parameter of the `DomainService` (`["*", "!App/Parent"]`).
+- In Webda 3 the operations of an exposed parent also served the objects of its subclasses, whatever these restricted. In
+  Webda 4 an operation that the class of the object restricts answers `404`, a query leaves the object out, and a query
+  on a parent with a subclass restricting `query` has no total. See
+  [Objects of a restricted subclass](../Concepts/Models/Models.md#objects-of-a-restricted-subclass).
+- In GraphQL, Webda 3 did not apply `restrict.get` and `restrict.query` to the query fields. Webda 4 does, on the
+  subscriptions and the relations too.
+- Two kinds of models with `@Expose` had **no REST route** in Webda 3 without `root: true`: a child (`ModelParent`) of a
+  model without route, at any depth, and a subclass of a model that has a `ModelParent`. In Webda 4 they have one, under
+  the path of their parent: the URL and the OpenAPI document name the parent, and creating a child tells whether a parent
+  key exists when the `canAct` of the parent allows `get`. The `expose` module of `webdac code` writes a bare `@Restrict`
+  on them and reports each one, as this is a choice to make:
+  - **with `@Restrict`**, no route is added, but what Webda 3 did serve for these models is gone: with `@webda/graphql`,
+    their get and query fields at the root of the schema, the `create`, `update` and `delete` mutations their `@Expose`
+    left open, their subscriptions, and the relation fields of the other types to them; their operations by id
+    (`Drawer.Create`...), which the async service could launch; and, for a subclass, its objects through the operations
+    of its exposed parent;
+  - **without it**, all of this is served, and so are REST routes that Webda 3 did not have: `canAct` alone protects them.
+- A model without `@Expose` could be served by the `expose` URL of its store. Webda 4 has no such parameter, and the
+  `expose` module of `webdac code` restricts these models as the others: remove the `@Restrict` it wrote on them to have
+  the `DomainService` serve them, under its own URL.
+- `InvitationService` and the [debug API](../Modules/debug/README.md) do not follow the `@Restrict` of a model. The
+  debug API is a development tool: do not make it reachable in production.
+- An operations file (`.webda/operations.json`) exported before a model was restricted still lists its operations, and an
+  [`AsyncJobService`](../Modules/async/README.md) registers what the file lists. Rebuild it (`webdac build`) in the
+  application that exports it, then deploy the new file.
+- esbuild (Vitest, tsx) generates a constructor that throws for a decorated subclass with a field declared without a
+  value when `useDefineForClassFields` is `false`, the default below the `ES2022` target. Adding `@Restrict` can reveal
+  it in the tests: set the option to `true`. `webdac build` is not affected.
+
 ## `_` and `__` attributes
 
 Webda 3 treated `_name` as read-only and `__name` as server-only. Webda 4 does not read the name of an attribute:

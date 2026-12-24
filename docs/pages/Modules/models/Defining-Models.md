@@ -256,6 +256,10 @@ export class Category extends Model {
 // GET /categories/:slug
 ```
 
+## Exposure — `@Restrict`
+
+Every model is exposed on every transport by default. `@Restrict` keeps a model out, `@Restrict("create", "delete")` only the listed operations. See [Exposure](../../Concepts/Models/Models.md#exposure).
+
 ## Permission guard — `canAct`
 
 **Models deny every request by default.** The framework asks the static `canAct(context, action, object?)` of the model class before running an operation a client sent; the base implementation forwards to an instance `canAct(context, action)` when the model defines one, and refuses otherwise. Every exposed model must define one of the two forms:

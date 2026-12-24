@@ -7,6 +7,7 @@ import { useApplication } from "../application/hooks.js";
 import { useCore } from "../core/hooks.js";
 import type { Application } from "../application/application.js";
 import * as WebdaError from "../errors/errors.js";
+import { Restrict } from "../models/restrict.js";
 import { RelationIntegrity } from "./relationintegrity.service.js";
 
 /*
@@ -54,6 +55,37 @@ class RiBoard extends UuidModel {
 }
 class RiShelf extends UuidModel {
   pinned?: { uuid: string }[];
+}
+class RiTopic extends UuidModel {
+  owner?: string;
+}
+class RiNote extends UuidModel {
+  topic: string;
+}
+@Restrict()
+class RiSecretNote extends RiNote {}
+@Restrict()
+class RiVault extends UuidModel {
+  topic: string;
+}
+@Restrict("query")
+class RiUnlisted extends UuidModel {
+  topic: string;
+}
+@Restrict("delete")
+class RiKept extends UuidModel {
+  topic: string;
+}
+@Restrict()
+class RiCrate extends UuidModel {
+  topic: string;
+  cards?: { uuid: string }[];
+}
+class RiSeal extends UuidModel {
+  vault: string;
+}
+class RiRack extends UuidModel {
+  vaults?: { uuid: string }[];
 }
 /** A model without a primary key: no store registers a repository for it */
 class RiAlien {
@@ -184,6 +216,46 @@ const MODELS: [string, any, any][] = [
       ]
     }
   ],
+  ["RiTopic", RiTopic, {}],
+  ...(
+    [
+      ["RiNote", RiNote],
+      ["RiSecretNote", RiSecretNote],
+      ["RiUnlisted", RiUnlisted],
+      ["RiKept", RiKept]
+    ] as [string, any][]
+  ).map(([name, model]): [string, any, any] => [
+    name,
+    model,
+    { links: [{ attribute: "topic", model: `${NS}/RiTopic`, type: "LINK", onDelete: "RESTRICT" }] }
+  ]),
+  ["RiVault", RiVault, { links: [{ attribute: "topic", model: `${NS}/RiTopic`, type: "LINK", onDelete: "CASCADE" }] }],
+  [
+    "RiCrate",
+    RiCrate,
+    {
+      links: [
+        { attribute: "topic", model: `${NS}/RiTopic`, type: "LINK", onDelete: "CASCADE" },
+        { attribute: "cards", model: `${NS}/RiCard`, type: "LINKS_ARRAY", onDelete: "RESTRICT", ownership: "CONTAINS" }
+      ]
+    }
+  ],
+  ["RiSeal", RiSeal, { links: [{ attribute: "vault", model: `${NS}/RiVault`, type: "LINK", onDelete: "RESTRICT" }] }],
+  [
+    "RiRack",
+    RiRack,
+    {
+      links: [
+        {
+          attribute: "vaults",
+          model: `${NS}/RiVault`,
+          type: "LINKS_ARRAY",
+          onDelete: "RESTRICT",
+          ownership: "CONTAINS"
+        }
+      ]
+    }
+  ],
   // Its own dependent: a policy applies to it, but no store emits its deletes
   ["RiAlien", RiAlien, { parent: { attribute: "company", model: `${NS}/RiAlien` } }]
 ];
@@ -198,7 +270,7 @@ for (const [name, clazz] of MODELS) {
  */
 function addModels(app: Application): void {
   for (const [name, clazz, relations] of MODELS) {
-    const ancestors = clazz === RiSubProject ? [`${NS}/RiProject`] : [];
+    const ancestors = clazz === RiSubProject ? [`${NS}/RiProject`] : clazz === RiSecretNote ? [`${NS}/RiNote`] : [];
     app.addModel(`${NS}/${name}`, clazz, {
       Identifier: `${NS}/${name}`,
       Ancestors: ancestors,
@@ -220,9 +292,15 @@ function addModels(app: Application): void {
  */
 function registerRepositories(): void {
   const projects = new Map<string, string>();
+  const notes = new Map<string, string>();
   for (const [, clazz] of MODELS) {
     if (clazz === RiAlien) continue;
-    const storage = clazz === RiProject || clazz === RiSubProject ? projects : undefined;
+    const storage =
+      clazz === RiProject || clazz === RiSubProject
+        ? projects
+        : clazz === RiNote || clazz === RiSecretNote
+          ? notes
+          : undefined;
     const Repository = clazz === RiSession ? FlakyRepository : EventRepository;
     registerRepository(
       clazz,
@@ -327,6 +405,77 @@ class RelationIntegrityTest extends WebdaApplicationTest {
     await user.delete();
     assert.strictEqual(await exists(RiUser, "u1"), false);
     assert.strictEqual(await exists(RiSession, "s1"), false);
+  }
+
+  @test
+  async restrictNamesOnlyTheModelsAClientMayKnow() {
+    const generic = "Cannot delete: the object is still referenced";
+    const logs: string[] = [];
+    const log = this.integrity.log;
+    this.integrity.log = (level: any, ...args: any[]) => void logs.push(`${level} ${args.join(" ")}`);
+    try {
+      const refusal = async (model: any, uuid: string) => {
+        logs.length = 0;
+        const error = await useRepository(model)
+          .delete(uuid)
+          .then(
+            () => undefined,
+            (err: any) => err
+          );
+        assert.ok(error instanceof WebdaError.Conflict, `${error}`);
+        assert.strictEqual(error.getResponseCode(), 409);
+        return error.message;
+      };
+      // A client may know the referencing model: named, not logged
+      await RiTopic.create({ uuid: "t1" } as any);
+      for (const [name, model] of Object.entries({ RiNote, RiKept })) {
+        await (model as any).create({ uuid: "r1", topic: "t1" });
+        assert.strictEqual(
+          await refusal(RiTopic, "t1"),
+          `Cannot delete ${NS}/RiTopic t1: ${NS}/${name}.topic still references it`
+        );
+        assert.deepStrictEqual(logs, []);
+        await useRepository(model as any).delete("r1");
+      }
+      // Restricted, partly restricted, or an object of a restricted subclass: the detail goes to the log only
+      for (const [name, model] of Object.entries({ RiUnlisted, RiSecretNote })) {
+        await (model as any).create({ uuid: "r1", topic: "t1" });
+        assert.strictEqual(await refusal(RiTopic, "t1"), generic, name);
+        assert.strictEqual(logs.length, 1);
+        assert.match(
+          logs[0],
+          /^WARN Delete refused: "Cannot delete WebdaTest\/RiTopic t1: .*\.topic still references it"$/
+        );
+        await useRepository(model as any).delete("r1");
+      }
+      // Listed by the deleted object
+      await RiVault.create({ uuid: "v1", topic: "t1" } as any);
+      await RiRack.create({ uuid: "k1", vaults: [{ uuid: "v1" }] } as any);
+      assert.strictEqual(await refusal(RiRack, "k1"), generic);
+      // Refused deeper in the cascade: the restricted model is the one deleted
+      await RiSeal.create({ uuid: "s1", vault: "v1" } as any);
+      assert.strictEqual(await refusal(RiTopic, "t1"), generic);
+      assert.ok(logs[0].includes(`${NS}/RiVault v1: ${NS}/RiSeal.vault`), logs[0]);
+      // The same for the models it lists: a client may know the listed one only
+      await RiTopic.create({ uuid: "t3" } as any);
+      await RiCard.create({ uuid: "k3" } as any);
+      await RiCrate.create({ uuid: "c3", topic: "t3", cards: [{ uuid: "k3" }] } as any);
+      assert.strictEqual(await refusal(RiTopic, "t3"), generic);
+      assert.ok(logs[0].includes(`${NS}/RiCrate.cards still lists ${NS}/RiCard k3`), logs[0]);
+      // A key cannot forge a line of the log
+      await RiTopic.create({ uuid: "t2\nERROR forged" } as any);
+      await RiUnlisted.create({ uuid: "r2", topic: "t2\nERROR forged" } as any);
+      assert.strictEqual(await refusal(RiTopic, "t2\nERROR forged"), generic);
+      assert.ok(!logs[0].includes("\n") && logs[0].includes("t2\\nERROR forged"), logs[0]);
+      // Kept out of the domain by the framework, or unknown
+      const models = [useApplication<Application>().getModel("Webda/Ident"), undefined];
+      for (const model of models) {
+        assert.strictEqual(this.integrity["conflict"]("detail", model).message, generic);
+      }
+      assert.strictEqual(this.integrity["modelClass"](`${NS}/RiNobody`), undefined);
+    } finally {
+      this.integrity.log = log;
+    }
   }
 
   @test

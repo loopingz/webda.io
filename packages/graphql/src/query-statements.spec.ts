@@ -97,7 +97,7 @@ describe("GraphQL query arguments take a filter only", () => {
     await seed();
     const svc = service();
     svc.modelsMap = { "Test/Note": new GraphQLObjectType({ name: "Note", fields: {} }) };
-    (svc as any).app = { getModel: () => Note };
+    (svc as any).app = { getModel: () => Note, getModels: () => ({ "Test/Note": Note }) };
     const graph: any = {
       links: [{ attribute: "notes", model: "Test/Note", type: "LINKS_ARRAY" }],
       maps: [{ attribute: "mapped", model: "Test/Note", cascadeDelete: false }]

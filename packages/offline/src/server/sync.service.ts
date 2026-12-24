@@ -6,6 +6,8 @@ import {
   WebdaError,
   assertFilterOnly,
   checkModelPermission,
+  isInstanceRestricted,
+  isModelRestricted,
   assertNoPrivateFields,
   serializeSubjectKey,
   parseSubjectKey,
@@ -208,6 +210,11 @@ export class SyncService extends Service<SyncServiceParameters> {
       const schema: any = useApplication().getSchema(id);
       if (schema && !schema.properties?._rev) {
         throw new Error(`SyncService: model ${id} must declare _rev (implement Syncable)`);
+      }
+      // Pulls and snapshots are a query then a read of each object
+      const restricted = ["get", "query"].filter(operation => isModelRestricted(model, operation));
+      if (restricted.length) {
+        throw new Error(`SyncService: model ${id} cannot be synced, its @Restrict covers ${restricted.join(" and ")}`);
       }
       this.hook(id, model);
     }
@@ -476,12 +483,23 @@ export class SyncService extends Service<SyncServiceParameters> {
   }
 
   /**
+   * Whether the class of an object, a subclass of the synced model, leaves it readable: a sync is a query and a read
+   * @param object - the object
+   * @param modelId - the model it is reached through
+   * @returns false when its `@Restrict` covers `get` or `query`
+   */
+  protected isServed(object: any, modelId: string): boolean {
+    return !["get", "query"].some(operation => isInstanceRestricted(object, operation, useModel(modelId)));
+  }
+
+  /**
    * Check whether read
    * @param object - the object
    * @param modelId - the model it is reached through
    * @returns true when the current caller may read it
    */
   protected async canRead(object: any, modelId: string): Promise<boolean> {
+    if (!this.isServed(object, modelId)) return false;
     try {
       await checkModelPermission(object, useContext<OperationContext>(), "get", useModel(modelId));
       return true;
@@ -754,6 +772,9 @@ export class SyncService extends Service<SyncServiceParameters> {
       return this.rejected(mutationId, "NOT_SYNCED", `Model ${modelId} is not synced`);
     }
     const model: any = useModel(modelId);
+    if (["create", "patch", "delete"].includes(m.op) && isModelRestricted(model, m.op)) {
+      return this.rejected(mutationId, "FORBIDDEN", `Operation ${m.op} is not available on ${modelId}`);
+    }
     const fields = this.pkFields(modelId);
     const pk = parseSubjectKey(fields, m.ref.key);
     if (pk === undefined) {
@@ -791,10 +812,10 @@ export class SyncService extends Service<SyncServiceParameters> {
           throw err;
         }
       } else if (m.op === "patch" || m.op === "delete") {
-        if (!current) {
+        if (!current || !this.isServed(current, modelId)) {
           return m.op === "delete" ? { mutationId, status: "ok", rev: 0 } : this.conflict(mutationId, modelId);
         }
-        await checkModelPermission(current, context, m.op === "patch" ? "update" : "delete", model);
+        await checkModelPermission(current, context, m.op === "patch" ? "update" : "delete", model, m.op);
         if ((current._rev ?? 0) !== m.baseRev) {
           return this.guardedConflict(mutationId, modelId, current);
         }

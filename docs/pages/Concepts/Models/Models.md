@@ -8,11 +8,159 @@ The models define your business objects.
 
 They are stored within a `Store`.
 
-They are exposed as operations by a `DomainService` (its `models` parameter selects them, all by default) like `GraphQLService`, and over REST by `RESTOperationsTransport`.
+They are exposed as operations by a `DomainService` (its `models` parameter selects them, all by default) like `GraphQLService`, and over REST by `RESTOperationsTransport`. [`@Restrict`](#exposure) keeps a model, or some of its operations, out of all of them.
 
 They are close to a `POJO` but when attached to a Store, they are not truely POJO, similar to Hibernate.
 
 They also define the relations between different models.
+
+## Exposure
+
+Every model is exposed unless it says otherwise. `@Restrict` (from `@webda/core`) keeps a model or some of its
+operations out of the domain, so no transport serves them: REST, GraphQL, gRPC, MCP, operations by id, the exported
+operations and the generated SDK.
+
+```typescript
+import { Action, Restrict } from "@webda/core";
+import { UuidModel } from "@webda/models";
+
+// Nothing: no generated operation, no action
+@Restrict
+export class Vault extends UuidModel {}
+
+// Everything but these
+@Restrict("create", "delete", "archive")
+export class Order extends UuidModel {
+  @Action()
+  async archive() {}
+}
+```
+
+| Name                   | Operation              | REST                    | GraphQL                                                                                   |
+| ---------------------- | ---------------------- | ----------------------- | ----------------------------------------------------------------------------------------- |
+| `create`               | `Order.Create`         | `POST /orders`          | `createOrder`                                                                             |
+| `get`                  | `Order.Get`            | `GET /orders/{uuid}`    | `Order` query and subscription, `OrderEvents`, `Me` for the user model, links to an order |
+| `update`               | `Order.Update`         | `PUT /orders/{uuid}`    | `updateOrder`                                                                             |
+| `patch`                | `Order.Patch`          | `PATCH /orders/{uuid}`  | none: `updateOrder` is the `update` operation                                             |
+| `delete`               | `Order.Delete`         | `DELETE /orders/{uuid}` | `deleteOrder`                                                                             |
+| `query`                | `Orders.Query`         | `PUT /orders`           | `Orders` query and subscription, `OrdersEvents`, `ModelRelated` fields to orders          |
+| an action name         | `Order.Archive`        | its route               | its field                                                                                 |
+| `<attribute>.<action>` | `Order.Invoice.Attach` | its route               | its field                                                                                 |
+
+- `update` does not include `patch`: both write the object, restrict both to make it read-only.
+- The last form names the action of a [behavior](./Behaviors.md). `@Restrict` without list covers the behaviors, a list
+  leaves the ones it does not name exposed.
+- A name that is not an operation of the model fails the build and the start of the application, as an ignored typo
+  would leave the operation exposed. The arguments are string literals: the compiler reads them.
+- A subclass inherits the restrictions of its parents. Its own `@Restrict` adds to them and never removes any:
+  `@Restrict.replace(...)` does, see below.
+- The code of the application is not affected: `Order.create()`, `Order.query()`, `Order.ref(uuid).get()` work.
+
+`@Restrict` is independent of the other controls:
+
+- the `models` parameter of a `DomainService` selects among what the models leave exposed: listing a restricted model
+  does not expose it, and logs a warning;
+- [`canAct`](../../Modules/models/Permissions.md) still decides, per caller, on the operations that are left;
+- [feature flags](../Operations.md#feature-flags) hide operations that exist; a restricted operation does not exist;
+- a service `@Operation` that reads or writes the model is code of the application: it stays exposed;
+- an `InvitationService` serves its routes on the `model` it is configured with, restricted or not: `canAct` decides
+  there. It answers `404` for an object of a subclass that adds a bare `@Restrict`, except to a user answering an
+  invitation;
+- the [debug API](../../Modules/debug/README.md) describes every model. It is a development tool, not to be reachable in
+  production.
+
+### Replacing the inherited restrictions
+
+`@Restrict.replace(...)` states all the restrictions of a class. What it inherits is discarded:
+
+```typescript
+@Restrict("create", "update", "patch", "delete")
+export class Depot extends UuidModel {}
+
+// Restricts "delete" only: create, update and patch are served
+@Restrict.replace("delete")
+export class OpenDepot extends Depot {}
+
+// Restricts "delete" and "query"
+@Restrict("query")
+export class SubDepot extends OpenDepot {}
+```
+
+:::warning
+It can open what a parent closes, a bare `@Restrict` included, and everything it does not name is served: the actions
+too, and the operations the parent restricts later. Only `canAct` protects them. Prefer `@Restrict` when the subclass is
+not meant to be more exposed than its parent.
+:::
+
+- The parent does not change. Its operations serve the objects of the subclass as far as both allow: `Depot.Patch` still
+  does not exist, `OpenDepot.Patch` does. An exposed grandparent serves them too, except for `delete`.
+- The subclasses inherit the replaced restrictions, add to them with `@Restrict`, or replace them again.
+- It needs at least one name, and it is the only `@Restrict` of its class: anything else fails the build and the start of
+  the application. Exposing a subclass without any restriction is not possible when its parent has some.
+- It needs `webda.module.json` to be up to date: while the file still has restrictions built without the replacement, the
+  inherited ones apply and the start logs a warning. Run `webdac build`. It only reads the literal form
+  `@Restrict.replace("delete")`, not an alias of `Restrict`.
+
+### Relations to a restricted model
+
+A restricted model cannot be reached through the model that links to it:
+
+- in GraphQL, a link or a parent whose target restricts `get` keeps the key its attribute stores, and a `ModelRelated`
+  whose target restricts `query` has no field. The type of a model with nothing left exposed is not in the schema;
+- a model is exposed or not by its own declaration: a child of a restricted parent (`ModelParent`) keeps its routes,
+  under the path of its parent (`/vaults/{pid.0}/drawers`). Two things leak about the parent: its name, in the URL and
+  in the OpenAPI document, and which of its keys exist, as creating a child answers `404` for a missing parent. The
+  second only concerns the parents whose `canAct` allows `get` to the caller. **Restrict the child too** when the parent
+  must stay unknown;
+- the objects of a restricted subclass are not reached through its exposed parent, see below.
+
+`@webda/offline` refuses to start when a synced model restricts `get` or `query`, and rejects the mutations the model
+restricts (`create`, `patch`, `delete`).
+
+### Objects of a restricted subclass
+
+The operations of an exposed class also apply to the objects of its subclasses kept in the same store. When the class of
+the object restricts the operation, the object does not exist for it, on every transport:
+
+```typescript
+export class Order extends CoreModel {}
+
+@Restrict("delete")
+export class PaidOrder extends Order {}
+
+@Restrict
+export class DraftOrder extends Order {}
+```
+
+- `Order.Get`, `Order.Update`, `Order.Patch`, `Order.Delete` and the actions answer `404` for the key of a `DraftOrder`,
+  exactly like for a missing key. The key of a `PaidOrder` gets it from `Order.Delete` only;
+- `Orders.Query` leaves the `DraftOrder` out of its results, and reads further to fill the page. It leaves out the
+  classes that restrict `query`, not those that restrict only `get`;
+- a query on `Order` gives no total (`total` is absent, `null` in GraphQL) as soon as one of its subclasses restricts
+  `query`: the store would count the objects left out;
+- in GraphQL, a link, a parent or a polymorphic reference to such an object is `NOT_FOUND`, a list of links drops it, and
+  the subscriptions send neither the object nor its events;
+- `@webda/offline` never sends an object whose class restricts `get` or `query`: a client that had it removes it.
+
+The code of the application still reads them (`Order.query()`, `Order.ref(uuid).get()`), and what an `@Operation` or an
+action returns is its own choice. The checks of `@webda/core` made as a caller (`checkModelPermission`,
+`isModelActionAllowed`, `queryModelWithPermissions`) follow the rule.
+
+Three limits:
+
+- an [`ElasticSearchService`](../../Modules/elasticsearch/README.md) does not know the class of its documents: its
+  `search` returns the objects of a restricted subclass as instances of the index model, under the `canAct` of that model
+  only;
+- a query reads a limited number of rows to fill a page. When it has more restricted matches than this budget, the page
+  comes back short or empty: a client can learn "more than N hidden matches", as for the objects
+  [`canAct` hides](../../Modules/models/Permissions.md);
+- keys are shared by the classes of a store: creating an object with a key chosen by the client answers `409` when a
+  hidden object already has it. Use generated keys (`UuidModel`), or a separate store, when the keys must not be guessed.
+
+:::note
+esbuild (Vitest, tsx) generates a constructor that throws for a decorated subclass with a field declared without a value
+when `useDefineForClassFields` is `false`, the default below the `ES2022` target. Set it to `true`. `webdac build` is not affected.
+:::
 
 ## PrimaryKey, UID and UUID
 
@@ -56,11 +204,11 @@ The UUID is a application unique identifier, it contains the model name plus the
 The schemas of a model (what the APIs accept, what they return and what is stored) are generated from its
 declaration. Two annotations say who can read and write an attribute:
 
-| Annotation | Accepted from clients | Sent to clients | Stored |
-| --- | --- | --- | --- |
-| none | yes | yes | yes |
-| `@readOnly`, or the `readonly` modifier | no | yes | yes |
-| `@serverOnly` | no | no | yes |
+| Annotation                              | Accepted from clients | Sent to clients | Stored |
+| --------------------------------------- | --------------------- | --------------- | ------ |
+| none                                    | yes                   | yes             | yes    |
+| `@readOnly`, or the `readonly` modifier | no                    | yes             | yes    |
+| `@serverOnly`                           | no                    | no              | yes    |
 
 ```typescript
 export class User extends CoreModel {

@@ -43,6 +43,7 @@ function schemaFor(
   const models = { "App/Task": Task, "App/PullRequest": PullRequest };
   service.app = {
     getModel: id => models[id],
+    getModels: () => models,
     getModelId: object => (object.constructor as any).Metadata?.Identifier
   } as any;
   service.modelsMap = Object.fromEntries(

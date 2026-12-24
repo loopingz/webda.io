@@ -52,7 +52,8 @@ const CRUD_ACTIONS = new Set(["create", "update", "delete", "get", "query"]);
  * Generate operations from a WebdaModule
  *
  * This replicates at compile time what DomainService.initOperations() does at runtime.
- * It derives operations from model Actions metadata and service/bean operation schemas.
+ * It derives operations from model Actions metadata and service/bean operation schemas, without what `@Restrict`
+ * keeps out of the domain.
  *
  * @param mod The merged WebdaModule (including dependencies)
  * @returns OperationsExportFormat with operations and referenced schemas
@@ -77,6 +78,26 @@ export function generateOperations(mod: WebdaModule): OperationsExportFormat {
 }
 
 /**
+ * What `@Restrict` keeps out of the domain on a model: its own restrictions and those of its ancestors, which another
+ * module may declare, up to the nearest one that replaces them
+ * @param mod - the Webda module
+ * @param model - the model metadata
+ * @returns a predicate on the operation names
+ */
+export function restrictionsOf(mod: WebdaModule, model: ModelMetadata): (name: string) => boolean {
+  const names = new Set<string>();
+  // Nearest first
+  for (const current of [model, ...(model.Ancestors ?? []).map(ancestor => mod.models?.[ancestor])]) {
+    const restrict = current?.Restrict;
+    if (restrict === true) return () => true;
+    if (!Array.isArray(restrict)) continue;
+    restrict.forEach(name => names.add(name));
+    if (current?.RestrictReplace === true && restrict.length) break;
+  }
+  return name => names.has(name);
+}
+
+/**
  * Process operations for a single model
  * @param mod - the Webda module
  * @param modelKey - the model identifier
@@ -93,14 +114,16 @@ function processModelOperations(
   const plural = model.Plural || shortId + "s";
   const actions = model.Actions || {};
   const actionNames = Object.keys(actions);
+  const isRestricted = restrictionsOf(mod, model);
 
   const pkFields = model.PrimaryKey?.length ? model.PrimaryKey : ["uuid"];
 
-  // CRUD operations
-  for (const action of actionNames) {
-    if (!CRUD_ACTIONS.has(action)) {
-      continue;
-    }
+  // CRUD operations: update brings patch, each restricted by its own name
+  const crud = actionNames
+    .filter(action => CRUD_ACTIONS.has(action))
+    .flatMap(action => (action === "update" ? ["update", "patch"] : [action]))
+    .filter(action => !isRestricted(action));
+  for (const action of crud) {
     const capitalized = action.charAt(0).toUpperCase() + action.slice(1);
 
     switch (action) {
@@ -115,12 +138,9 @@ function processModelOperations(
           input: "uuidRequest",
           output: modelKey
         });
-        // Also add Patch operation
-        addOperation(result, `${shortId}.Patch`, {
-          input: "uuidRequest"
-        });
         addModelSchema(mod, modelKey, result);
         break;
+      case "patch":
       case "delete":
         addOperation(result, `${shortId}.${capitalized}`, {
           input: "uuidRequest"
@@ -143,7 +163,7 @@ function processModelOperations(
 
   // Custom action operations
   for (const action of actionNames) {
-    if (CRUD_ACTIONS.has(action)) {
+    if (CRUD_ACTIONS.has(action) || isRestricted(action)) {
       continue;
     }
     const capitalized = action.charAt(0).toUpperCase() + action.slice(1);
@@ -188,6 +208,7 @@ function processModelOperations(
   for (const relation of model.Relations?.behaviors ?? []) {
     const behavior = mod.behaviors?.[relation.behavior];
     for (const [action, metadata] of Object.entries(behavior?.Actions ?? {})) {
+      if (isRestricted(`${relation.attribute}.${action}`)) continue;
       const input = mod.schemas?.[`${relation.behavior}.${action}.input`] ?? { type: "object", properties: {} };
       const request = `${modelKey}.${relation.attribute}.${action}.request`;
       result.schemas[request] = actionRequestSchema(`${relation.behavior}.${action}`, input, pkFields);

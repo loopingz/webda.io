@@ -617,6 +617,9 @@ export default class ElasticSearchService<
    *
    * The model's `getPermissionQuery` is a WebdaQL filter, it cannot be sent to Elasticsearch: add the matching
    * Elasticsearch filter to the query to avoid short pages.
+   *
+   * The documents do not hold the class of their object: a hit of a subclass is an instance of the index model, so
+   * neither the `canAct` nor the `@Restrict` of the subclass applies to it.
    * @param index - the index name
    * @param query - a query string or an ES query body
    * @param from - offset of the first result

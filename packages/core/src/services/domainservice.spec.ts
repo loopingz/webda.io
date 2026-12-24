@@ -11,6 +11,7 @@ import {
 } from "./domainservice.service.js";
 import { getReadOnlyAttributes, getServerOnlyAttributes } from "../models/visibility.js";
 import { registerLoginMfa } from "../models/mfa.model.js";
+import { Restrict } from "../models/restrict.js";
 import { callOperation, canCallOperation, listOperations } from "../core/operations.js";
 import { OperationContext } from "../contexts/operationcontext.js";
 import * as WebdaError from "../errors/errors.js";
@@ -1185,6 +1186,48 @@ class DomainServiceTest extends WebdaApplicationTest {
           await assert.rejects(() => service.modelBehaviorAction(), WebdaError.NotFound);
         });
       } finally {
+        registerLoginMfa(undefined);
+      }
+    });
+  }
+
+  @test
+  async loginMfaOfARestrictedSubclass() {
+    await this.withPasswordBehavior(async (_run, User, uuid) => {
+      @Restrict("password.verify")
+      class LockedUser extends User {}
+      (LockedUser as any).Metadata = User.Metadata;
+      const service = new DomainService("DomainService", new DomainServiceParameters().load({}));
+      const attribute = "password";
+      registerLoginMfa({
+        model: useModelMetadata(User).Identifier,
+        attribute,
+        run: async (_mfa, _action, _method, next) => next()
+      });
+      const ref = User.ref;
+      try {
+        const call = async (stored: any, action: string) => {
+          User.ref = () => ({ get: async () => stored });
+          const ctx = new FakeOpContext();
+          await ctx.init();
+          await ctx.newSession();
+          ctx.setExtension("operationContext", { model: User, attribute, action, pkFields: ["uuid"] });
+          ctx.setParameters({ uuid });
+          ctx.getSession().login(uuid, "ident-1");
+          return runWithContext(ctx, () => service.modelBehaviorAction());
+        };
+        const password = { verify: async () => "verified", set: async () => "set" };
+        const user = Object.assign(new User(), { uuid, password });
+        const locked = Object.assign(new (LockedUser as any)(), { uuid, password });
+        assert.strictEqual(await call(user, "verify"), "verified");
+        // Restricted by the class of the stored object: as if it did not exist
+        await assert.rejects(
+          () => call(locked, "verify"),
+          (err: any) => err instanceof WebdaError.NotFound && err.message === "Object not found"
+        );
+        assert.strictEqual(await call(locked, "set"), "set");
+      } finally {
+        User.ref = ref;
         registerLoginMfa(undefined);
       }
     });

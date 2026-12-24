@@ -109,6 +109,8 @@ The total is **omitted** (no error: the client falls back to next/previous) when
 
 - the model has no permission check (every row is refused anyway);
 - `getPermissionQuery` is missing, returns `null`, or returns `partial: true` (or no `partial`);
+- a subclass whose rows the model's queries could return restricts `query` with
+  [`@Restrict`](../Models/Models.md#objects-of-a-restricted-subclass): the store would count the rows left out;
 - `canAct` is overridden below the class declaring `getPermissionQuery`, in the model itself or in a subclass whose
   rows the model's queries return: that `canAct` may refuse rows the inherited filter keeps. Re-declare
   `getPermissionQuery` in that class to state that it still matches;

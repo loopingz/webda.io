@@ -32,6 +32,7 @@ import {
   QUERY_TOTAL_SCHEMA,
   queryModelWithPermissions
 } from "../models/permissions.js";
+import { checkModelRestrictions, isInstanceRestricted, isModelRestricted } from "../models/restrict.js";
 import { getReadOnlyAttributes, getServerOnlyAttributes } from "../models/visibility.js";
 
 /**
@@ -222,6 +223,8 @@ export class DomainServiceParameters extends ServiceParameters {
    *
    * If model is prefixed with a ! it will be excluded
    *
+   * What a model declares with `@Restrict` stays out, even for a model listed here
+   *
    * @default ["*"]
    */
   models?: string[];
@@ -289,7 +292,7 @@ export type DomainServiceEvents = {
 /**
  * Domain Service expose all the models as Operations
  *
- * Model are exposed if they have a Expose decorator
+ * Every model its `models` parameter includes is exposed, except what `@Restrict` keeps out of the domain
  *
  * Children models Exposed should be under the first ModelRelated targetting them or the segment endpoint of Expose
  *
@@ -377,15 +380,17 @@ export class DomainService<
    * @param context - the caller context
    * @param action - the action
    * @param model - the model class (the static `canAct` asked)
+   * @param operation - the operation `@Restrict` names, when it is not the action
    */
   protected async checkPermission(
     object: Model,
     context: OperationContext,
     action: string,
-    model?: ModelClass<Model>
+    model?: ModelClass<Model>,
+    operation: string = action
   ): Promise<void> {
     try {
-      await checkModelPermission(object, context, action, model);
+      await checkModelPermission(object, context, action, model, operation);
     } catch (err) {
       if (WebdaError.isNotFound(err)) {
         const uuid: any = object.getPrimaryKey?.();
@@ -607,7 +612,7 @@ export class DomainService<
     const pk = this.resolveUpdateKey(input, pkFields, context.getParameters() ?? {});
     const object = await this.loadModel(model, pk);
     // Check on the stored object, before any client input is applied
-    await this.checkPermission(object, context, "update", model);
+    await this.checkPermission(object, context, "update", model, "patch");
     await this.checkReparent(model, object, input, context);
     await object.patch(input);
     return object;
@@ -739,12 +744,18 @@ export class DomainService<
 
   /**
    * Whether a model may be exposed: models of {@link INTERNAL_MODELS} and their subclasses need an explicit listing
-   * in the `models` parameter
+   * in the `models` parameter, and a model `@Restrict` leaves nothing of is never exposed
    * @param model - model class
    * @param identifier - model identifier
    * @returns true when the model may be exposed
    */
   isExposable(model: any, identifier: string): boolean {
+    if (isModelRestricted(model)) {
+      if (this.parameters.isExplicitlyIncluded(identifier)) {
+        this.log("WARN", `${identifier} is listed in models but its @Restrict keeps it out of the domain`);
+      }
+      return false;
+    }
     return !isInternalModel(model) || this.parameters.isExplicitlyIncluded(identifier);
   }
 
@@ -776,6 +787,7 @@ export class DomainService<
     }
 
     const models = app.getModels();
+    checkModelRestrictions(Object.values(models));
     for (const modelKey in models) {
       const model = models[modelKey];
       if (!model) {
@@ -805,7 +817,9 @@ export class DomainService<
         );
       } else if (!hasStaticPermissionCheck(model)) {
         // Instance form only: static actions are asked without object, so the base static refuses them all
-        const statics = Object.keys(Metadata.Actions ?? {}).filter(name => Metadata.Actions[name]?.global);
+        const statics = Object.keys(Metadata.Actions).filter(
+          name => Metadata.Actions[name]?.global && !isModelRestricted(model, name)
+        );
         if (statics.length) {
           this.log(
             "WARN",
@@ -820,6 +834,8 @@ export class DomainService<
       const queryModelName = naming === "singular" ? shortId : plural;
       const modelSchema = modelKey;
       const actionsName = Object.keys(Metadata.Actions);
+      // Generated operations an action replaces or `@Restrict` keeps out of the domain
+      const isGenerated = (name: string) => !actionsName.includes(name) && !isModelRestricted(model, name);
 
       // Build primary key schema for this model
       const pkSchemaName = `${modelKey}.primaryKey`;
@@ -860,45 +876,41 @@ export class DomainService<
       const pkPath = pkFields.map(f => `{${String(f)}}`).join("/");
 
       // CRUD operations
-      ["create", "update"]
-        .filter(k => !actionsName.includes(k))
-        .forEach(k => {
-          k = k.substring(0, 1).toUpperCase() + k.substring(1);
-          const id = `${itemModelName}.${k}`;
-          registerOperation(id, {
-            service: this.getName(),
-            method: k === "Create" ? "modelCreate" : "modelUpdate",
-            input: modelSchema + "?",
-            output: modelSchema,
-            summary: k === "Create" ? `Create a new ${shortId}` : `Update a ${shortId}`,
-            tags: [shortId],
-            rest: { method: k === "Create" ? "post" : "put", path: k === "Create" ? "" : pkPath },
-            context: {
-              model,
-              pkFields
-            }
-          });
+      ["create", "update"].filter(isGenerated).forEach(k => {
+        k = k.substring(0, 1).toUpperCase() + k.substring(1);
+        const id = `${itemModelName}.${k}`;
+        registerOperation(id, {
+          service: this.getName(),
+          method: k === "Create" ? "modelCreate" : "modelUpdate",
+          input: modelSchema + "?",
+          output: modelSchema,
+          summary: k === "Create" ? `Create a new ${shortId}` : `Update a ${shortId}`,
+          tags: [shortId],
+          rest: { method: k === "Create" ? "post" : "put", path: k === "Create" ? "" : pkPath },
+          context: {
+            model,
+            pkFields
+          }
         });
-      ["delete", "get"]
-        .filter(k => !actionsName.includes(k))
-        .forEach(k => {
-          k = k.substring(0, 1).toUpperCase() + k.substring(1);
-          const id = `${itemModelName}.${k}`;
-          registerOperation(id, {
-            service: this.getName(),
-            method: `model${k}`,
-            input: pkSchemaName,
-            output: k === "Get" ? modelSchema : "void",
-            summary: `${k === "Delete" ? "Delete" : "Retrieve"} a ${shortId}`,
-            tags: [shortId],
-            rest: { method: k === "Delete" ? "delete" : "get", path: pkPath },
-            context: {
-              model,
-              pkFields
-            }
-          });
+      });
+      ["delete", "get"].filter(isGenerated).forEach(k => {
+        k = k.substring(0, 1).toUpperCase() + k.substring(1);
+        const id = `${itemModelName}.${k}`;
+        registerOperation(id, {
+          service: this.getName(),
+          method: `model${k}`,
+          input: pkSchemaName,
+          output: k === "Get" ? modelSchema : "void",
+          summary: `${k === "Delete" ? "Delete" : "Retrieve"} a ${shortId}`,
+          tags: [shortId],
+          rest: { method: k === "Delete" ? "delete" : "get", path: pkPath },
+          context: {
+            model,
+            pkFields
+          }
         });
-      if (!actionsName.includes("query")) {
+      });
+      if (isGenerated("query")) {
         const id = `${queryModelName}.Query`;
         registerOperation(id, {
           service: this.getName(),
@@ -914,7 +926,7 @@ export class DomainService<
         });
       }
       // Add patch
-      if (!actionsName.includes("update")) {
+      if (!actionsName.includes("update") && !isModelRestricted(model, "patch")) {
         const id = `${itemModelName}.Patch`;
         registerOperation(id, {
           service: this.getName(),
@@ -933,7 +945,7 @@ export class DomainService<
       // Add all operations for Actions
       const actions = Metadata.Actions;
       Object.keys(actions)
-        .filter(k => !["create", "update", "delete", "get", "query"].includes(k))
+        .filter(k => !["create", "update", "delete", "get", "query"].includes(k) && !isModelRestricted(model, k))
         .forEach(name => {
           const id = `${itemModelName}.${name.substring(0, 1).toUpperCase() + name.substring(1)}`;
           const info: any = {
@@ -1021,6 +1033,9 @@ export class DomainService<
       }
       segments.set(attributeCap, behaviorRel.attribute);
       Object.keys(behaviorMeta.Actions || {}).forEach(actionName => {
+        if (isModelRestricted(model, `${behaviorRel.attribute}.${actionName}`)) {
+          return;
+        }
         const actionCap = actionName.substring(0, 1).toUpperCase() + actionName.substring(1);
         const id = `${name}.${attributeCap}.${actionCap}`;
         const inputSchema = `${behaviorRel.behavior}.${actionName}.input`;
@@ -1135,6 +1150,9 @@ export class DomainService<
         throw new WebdaError.Unauthorized("Own login MFA required");
       }
       instance = await runAsSystem(() => model.ref(session.userId).get());
+      if (isInstanceRestricted(instance, `${attribute}.${action}`, model)) {
+        throw new WebdaError.NotFound(NOT_FOUND_MESSAGE);
+      }
     } else {
       instance = await this.loadModel(model, uuid);
       await this.checkPermission(instance, context, `${attribute}.${action}`, model);

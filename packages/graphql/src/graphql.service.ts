@@ -26,6 +26,10 @@ import {
   readOperationBody,
   isOperationEnabled,
   createOperationFilter,
+  checkModelRestrictions,
+  isInstanceRestricted,
+  isModelRestricted,
+  hasRestrictedSubclass,
   useInstanceStorage,
   runWithInstanceStorage,
   emitCoreEvent,
@@ -76,6 +80,7 @@ import {
   isInputAttribute,
   loadForAction,
   modelOperationError,
+  notFound,
   operationError
 } from "./mutations.js";
 import {
@@ -107,12 +112,12 @@ type QueryResultWithTotal = {
 export interface GraphQLModelFields {
   /** GraphQL type of the model (its input type is `<type>Input`) */
   type: string;
-  /** Query field reading one object */
-  get: string;
+  /** Query field reading one object, absent when `get` is restricted (`@Restrict`) */
+  get?: string;
   /** Argument of `get` holding the primary key */
   key: string;
-  /** Query field querying the objects */
-  query: string;
+  /** Query field querying the objects, absent when `query` is restricted (`@Restrict`) */
+  query?: string;
   /** Mutation creating an object, absent when the model defines its own `create` action */
   create?: string;
   /** Mutation updating an object (merge), absent when the model defines its own `update` action */
@@ -593,16 +598,19 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           skipFields.push(info.attribute);
           return false;
         }
-        if (!this.modelsMap[info.model] && skip) {
+        // A relation read through the graph needs the operation it stands for: get, or query for a ModelRelated
+        const exposed = this.isReachable(info.model, skip ? "query" : "get");
+        if (!exposed && skip) {
           skipFields.push(info.attribute);
           this.log("INFO", `Skipping field ${info.attribute} as model ${info.model} is not exposed`);
         }
-        return this.modelsMap[info.model];
+        return exposed;
       };
     if (webdaGraph && !input) {
       // In graphql parent should not be displayed
       const parent = webdaGraph.parent;
-      if (parent && !serverOnly.includes(parent.attribute)) {
+      // A parent that is not exposed stays the key its schema describes, like a link
+      if (parent && !serverOnly.includes(parent.attribute) && this.isReachable(parent.model, "get")) {
         fields[parent.attribute] = {
           type: this.modelsMap[parent.model],
           resolve: async (source, _args, context, info) => {
@@ -664,7 +672,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       });
       for (const link of webdaGraph.polymorphicLinks ?? []) {
         if (serverOnly.includes(link.attribute)) continue;
-        const targets = (link.models ?? Object.keys(this.modelsMap)).filter(id => this.modelsMap[id]).sort();
+        const targets = (link.models ?? Object.keys(this.modelsMap)).filter(id => this.isReachable(id, "get")).sort();
         const name = `${defaultName}_${link.attribute}`;
         const union = targets.length
           ? this.namedType(
@@ -802,6 +810,19 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   }
 
   /**
+   * Whether the objects of a model can be read through the graph: the model has a type, and `@Restrict` leaves the
+   * operation that reads them
+   * @param id - the model id
+   * @param operation - the operation the field stands for
+   * @returns true when a field may resolve to its objects
+   */
+  protected isReachable(id: string, operation: "get" | "query"): boolean {
+    // `modelsMap` also holds the types of the query results
+    const model = this.app.getModels()[id];
+    return model !== undefined && this.modelsMap[id] !== undefined && !isModelRestricted(model, operation);
+  }
+
+  /**
    * Parse the `filter` argument of a links or maps field: WebdaQL evaluated on the linked objects, which may not read
    * their `@serverOnly` attributes
    * @param filter - the client filter
@@ -901,7 +922,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       }
     }
     // We already know the whole answer so no more request needed
-    if (!operation && (!filter || !filter.wasPartialMatch())) {
+    // unless the target may be of a subclass that restricts its reads: only its class tells
+    if (!operation && (!filter || !filter.wasPartialMatch()) && !hasRestrictedSubclass(model, "get")) {
       return res;
     }
     // Count the operation then and retrieve the model
@@ -995,6 +1017,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     this.namedTypes = new Map();
     this.operationPlacements = {};
     this.modelFields = {};
+    checkModelRestrictions(Object.values(models));
     // First pass: reserve every exposed model name (and its Input) before any type is built, so a nested
     // titled type of the same name fails whatever the model order
     const exposed: { i: string; model: any; metadata: any; schema: any; name: string }[] = [];
@@ -1087,57 +1110,64 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           }
         };
       }
+      // The subscriptions of an object need the operation reading it, those of the collection the query
+      const readable = !isModelRestricted(model, "get");
+      const queryable = !isModelRestricted(model, "query");
       // Retrieval
       const plural = this.transformName(lastSegment(metadata.Plural));
-      rootFields[plural] = {
-        type: this.getGraphQLQueryResult(this.modelsMap[i]),
-        args: {
-          query: {
-            type: GraphQLString,
-            defaultValue: ""
+      if (queryable) {
+        rootFields[plural] = {
+          type: this.getGraphQLQueryResult(this.modelsMap[i]),
+          args: {
+            query: {
+              type: GraphQLString,
+              defaultValue: ""
+            }
+          },
+          // WebdaQL: parsed, its literals sanitized per attribute by the query
+          extensions: { [RAW_ARGS]: ["query"] },
+          resolve: async (_, args, context) => {
+            // Same permission filtering as the DomainService query operation
+            return await this.queryModel(model, args.query || "", context);
+          },
+          subscribe: async (_source, args, context) => {
+            this.log("DEBUG", "Subscription called on", args);
+            return this.registerAsyncIteratorQuery(model, plural, args.query || "", context);
           }
-        },
-        // WebdaQL: parsed, its literals sanitized per attribute by the query
-        extensions: { [RAW_ARGS]: ["query"] },
-        resolve: async (_, args, context) => {
-          // Same permission filtering as the DomainService query operation
-          return await this.queryModel(model, args.query || "", context);
-        },
-        subscribe: async (_source, args, context) => {
-          this.log("DEBUG", "Subscription called on", args);
-          return this.registerAsyncIteratorQuery(model, plural, args.query || "", context);
-        }
-      };
+        };
+      }
       const uuidField = (metadata.PrimaryKey && metadata.PrimaryKey[0]) || "uuid";
       this.modelFields[i] = {
         type: name,
-        get: this.transformName(lastSegment(i)),
+        ...(readable ? { get: this.transformName(lastSegment(i)) } : {}),
         key: uuidField,
-        query: plural,
+        ...(queryable ? { query: plural } : {}),
         ...(mutations[`create${name}`] ? { create: `create${name}` } : {}),
         ...(mutations[`update${name}`] ? { update: `update${name}` } : {}),
         ...(mutations[`delete${name}`] ? { delete: `delete${name}` } : {})
       };
-      /**
-       * Subscription for a specific object
-       */
-      subscriptions[this.transformName(lastSegment(i))] = {
-        type: this.modelsMap[i],
-        args: {
-          [uuidField]: {
-            type: GraphQLString
+      if (readable) {
+        /**
+         * Subscription for a specific object
+         */
+        subscriptions[this.transformName(lastSegment(i))] = {
+          type: this.modelsMap[i],
+          args: {
+            [uuidField]: {
+              type: GraphQLString
+            }
+          },
+          subscribe: async (_source, args, context) => {
+            this.log("DEBUG", "Subscription called on", args);
+            // The payload is keyed by the field name: the default resolver reads it from there
+            return this.registerAsyncIterator(model, args[uuidField], context, this.transformName(lastSegment(i)));
           }
-        },
-        subscribe: async (_source, args, context) => {
-          this.log("DEBUG", "Subscription called on", args);
-          // The payload is keyed by the field name: the default resolver reads it from there
-          return this.registerAsyncIterator(model, args[uuidField], context, this.transformName(lastSegment(i)));
-        }
-      };
+        };
+      }
       const events = metadata.Events || [];
       const modelEvents: string[] = events;
       const instanceEvents: string[] = events;
-      if (modelEvents.length) {
+      if (queryable && modelEvents.length) {
         const eventTypes: GraphQLFieldConfigMap<unknown, unknown> = {};
         modelEvents.forEach(e => {
           eventTypes[e] = {
@@ -1157,7 +1187,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           }
         };
       }
-      if (instanceEvents.length) {
+      if (readable && instanceEvents.length) {
         const eventTypes: GraphQLFieldConfigMap<unknown, unknown> = {};
         instanceEvents.forEach(e => {
           eventTypes[e] = { type: AnyScalarType };
@@ -1186,33 +1216,37 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           }
         };
       }
-      /**
-       * Query for a specific object
-       */
-      rootFields[this.transformName(lastSegment(i))] = {
-        type: this.modelsMap[i],
-        args: {
-          [uuidField]: {
-            type: GraphQLString
+      if (readable) {
+        /**
+         * Query for a specific object
+         */
+        rootFields[this.transformName(lastSegment(i))] = {
+          type: this.modelsMap[i],
+          args: {
+            [uuidField]: {
+              type: GraphQLString
+            }
+          },
+          resolve: async (_source, args, context, _info) => {
+            this.countOperation(context);
+            return this.loadModelInstance(args[uuidField] || "", model, context);
           }
-        },
-        resolve: async (_source, args, context, _info) => {
-          this.countOperation(context);
-          return this.loadModelInstance(args[uuidField] || "", model, context);
-        }
-      };
+        };
+      }
     }
     // Expose the current user under me
     if (this.parameters.exposeMe) {
       const userGraph = this.app.completeNamespace(this.parameters.userModel);
       const model = this.app.getModel(this.parameters.userModel);
       const userMetadata = useModelMetadata(model);
-      if (this.modelsMap[userGraph] && userMetadata) {
+      if (this.modelsMap[userGraph] && userMetadata && !isModelRestricted(model, "get")) {
         rootFields[this.transformName("Me")] = {
           type: this.modelsMap[userGraph],
           resolve: async (_, _args, context: WebContext) => {
             this.countOperation(context);
-            return context.getCurrentUser();
+            const user = await context.getCurrentUser();
+            if (isInstanceRestricted(user, "get", model)) throw notFound();
+            return user;
           }
         };
         subscriptions["Me"] = {
@@ -1607,6 +1641,9 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         extensions: { code: "INTERNAL_SERVER_ERROR" }
       });
     }
+    if (isInstanceRestricted(user, "get", this.app.getModel(this.parameters.userModel))) {
+      throw notFound();
+    }
     return this.app.getModel(modelId);
   }
 
@@ -1742,7 +1779,9 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         result.results.map(r => (r.getUUID() === evt.object_id ? model.ref(evt.object_id).get() : r))
       );
       // The update may have removed the subscriber's access to the object
-      const allowed = await Promise.all(result.results.map(r => isModelActionAllowed(r, context, "get", model)));
+      const allowed = await Promise.all(
+        result.results.map(r => isModelActionAllowed(r, context, "get", model, "query"))
+      );
       result.results = result.results.filter((_r, i) => allowed[i]);
       return {
         continuationToken: result.continuationToken,
@@ -1762,7 +1801,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         if (
           queryInfo.eval(evt.object) &&
           !queryInfo.getOffset() &&
-          (await isModelActionAllowed(evt.object, context, "get", model))
+          (await isModelActionAllowed(evt.object, context, "get", model, "query"))
         ) {
           // Should check with the order by of the query to see if we need to recompute
           result = await runQuery();
@@ -1857,7 +1896,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
             return;
           }
         }
-        if (!object || !(await isModelActionAllowed(object, context, "get", model))) return;
+        if (!object || !(await isModelActionAllowed(object, context, "get", model, "query"))) return;
       }
       return { latestEventTime: Date.now(), [eventName]: publicCopy(evt) };
     };

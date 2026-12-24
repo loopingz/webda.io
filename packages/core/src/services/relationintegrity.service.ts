@@ -4,6 +4,8 @@ import { escape } from "@webda/ql";
 import { NotEnumerable } from "@webda/utils";
 import * as WebdaError from "../errors/errors.js";
 import { useApplication } from "../application/hooks.js";
+import { isModelRestricted } from "../models/restrict.js";
+import { isInternalModel } from "./domainservice.service.js";
 import { Service } from "./service.js";
 import { ServiceParameters } from "./serviceparameters.js";
 
@@ -388,8 +390,12 @@ export class RelationIntegrity<T extends RelationIntegrityParameters = RelationI
       if (dependent.onDelete !== "RESTRICT") continue;
       const found = await this.findDependents(dependent, uid, 1);
       if (found.length) {
-        throw new WebdaError.Conflict(
-          `Cannot delete ${name} ${uid}: ${dependent.model}.${dependent.attribute} still references it`
+        throw this.conflict(
+          `Cannot delete ${name} ${uid}: ${dependent.model}.${dependent.attribute} still references it`,
+          this.modelClass(dependent.model),
+          found[0].constructor,
+          // Reached by the cascade: the caller did not name it
+          ...(context ? [this.modelClass(name)] : [])
         );
       }
     }
@@ -405,8 +411,10 @@ export class RelationIntegrity<T extends RelationIntegrityParameters = RelationI
         const repo = this.repositoryOf(relation.model);
         for (const key of keys) {
           if (repo && (await repo.exists(key))) {
-            throw new WebdaError.Conflict(
-              `Cannot delete ${name} ${uid}: ${name}.${relation.attribute} still lists ${relation.model} ${key}`
+            throw this.conflict(
+              `Cannot delete ${name} ${uid}: ${name}.${relation.attribute} still lists ${relation.model} ${key}`,
+              this.modelClass(relation.model),
+              ...(context ? [this.modelClass(name)] : [])
             );
           }
         }
@@ -472,6 +480,36 @@ export class RelationIntegrity<T extends RelationIntegrityParameters = RelationI
         : new AggregateError(errors, `Cascade delete of ${[...identifiers][0]} ${uid} failed ${errors.length} times`);
     this.cascadeErrors.add(error);
     throw error;
+  }
+
+  /**
+   * Error refusing a delete. The message reaches the client: it names the models only when a client may know them all,
+   * the detail is logged otherwise.
+   * @param detail - the message naming the models
+   * @param models - the classes it names, undefined for an unknown one
+   * @returns the error
+   */
+  protected conflict(detail: string, ...models: any[]): WebdaError.Conflict {
+    const hidden = models.some(
+      model => !model || isInternalModel(model) || isModelRestricted(model, "get") || isModelRestricted(model, "query")
+    );
+    if (!hidden) return new WebdaError.Conflict(detail);
+    // Encoded: it holds the key, that a client may have chosen
+    this.log("WARN", "Delete refused:", JSON.stringify(detail));
+    return new WebdaError.Conflict("Cannot delete: the object is still referenced");
+  }
+
+  /**
+   * Class of a model
+   * @param identifier - a model
+   * @returns its class, undefined when it is unknown
+   */
+  protected modelClass(identifier: string): any {
+    try {
+      return useApplication().getModel(identifier);
+    } catch {
+      return undefined;
+    }
   }
 
   /**

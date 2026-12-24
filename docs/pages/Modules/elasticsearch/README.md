@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/elasticsearch"
 ---
+
 # elasticsearch
 
 <!-- webda-video:webda-elasticsearch -->
+
 [![Webda Elasticsearch](https://i.ytimg.com/vi/DzUfm_uZUUg/hqdefault.jpg)](https://www.youtube.com/watch?v=DzUfm_uZUUg)
 <!-- /webda-video -->
 
@@ -48,13 +50,13 @@ pnpm add @webda/elasticsearch
 }
 ```
 
-| Parameter | Type | Default | Required | Description |
-|---|---|---|---|---|
-| `client` | object | — | Yes | Elasticsearch `ClientOptions` passed directly to `@elastic/elasticsearch` Client constructor (e.g. `{ node, auth }`) |
-| `indexes` | object | `{}` | Yes | Map of index name → index configuration |
-| `indexes.<n>.model` | string | — | Yes | Fully qualified model name to index (e.g. `"MyApp/Post"`) |
-| `indexes.<n>.dateSplit.frequency` | string | `"monthly"` | No | Time-based index split: `yearly`, `monthly`, `weekly`, `daily`, or `hourly` |
-| `indexes.<n>.dateSplit.attribute` | string | — | No | Model attribute containing the date used for index partitioning |
+| Parameter                         | Type   | Default     | Required | Description                                                                                                          |
+| --------------------------------- | ------ | ----------- | -------- | -------------------------------------------------------------------------------------------------------------------- |
+| `client`                          | object | —           | Yes      | Elasticsearch `ClientOptions` passed directly to `@elastic/elasticsearch` Client constructor (e.g. `{ node, auth }`) |
+| `indexes`                         | object | `{}`        | Yes      | Map of index name → index configuration                                                                              |
+| `indexes.<n>.model`               | string | —           | Yes      | Fully qualified model name to index (e.g. `"MyApp/Post"`)                                                            |
+| `indexes.<n>.dateSplit.frequency` | string | `"monthly"` | No       | Time-based index split: `yearly`, `monthly`, `weekly`, `daily`, or `hourly`                                          |
+| `indexes.<n>.dateSplit.attribute` | string | —           | No       | Model attribute containing the date used for index partitioning                                                      |
 
 The service registers no route: search the indexes from your code with `search(index, query, from?, context?)`, which
 returns the hits loaded as instances of the index model, as the caller (the current context by default):
@@ -64,6 +66,14 @@ returns the hits loaded as instances of the index model, as the caller (the curr
 - hits are filtered after Elasticsearch answers, so a page can hold fewer hits than asked for, and `from` counts the
   Elasticsearch hits. The model's `getPermissionQuery` is WebdaQL and is not sent to Elasticsearch: add the matching
   Elasticsearch filter to your query (for example the owner field) to avoid short pages.
+
+:::warning
+The index of a model also holds the objects of its subclasses, and a document does not hold the class of its object: every
+hit is an instance of the index model. The `canAct` and the [`@Restrict`](../../Concepts/Models/Models.md#exposure) of a
+subclass are **not applied**: `search` returns the objects of a restricted subclass to a caller that the `canAct` of the
+index model allows. When a subclass is stricter than the index model, have the `canAct` of the index model refuse its
+objects from their attributes, or index the other subclasses instead of their parent.
+:::
 
 `searchUnchecked(index, query, from?)` returns every hit without permission check, for trusted code only (jobs,
 migrations), never with client input.

@@ -2,9 +2,28 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Checker } from "typescript/sync";
 import * as is from "typescript/ast/is";
 import { openSession, type Session } from "../context.ts";
 import { documentationOf } from "./jsdoc.ts";
+
+/** Levels of a lattice, each reachable twice from the one above */
+const DEPTH = 12;
+
+/**
+ * Interfaces declared twice over, both declarations extending the next level:
+ * the paths down double at each level.
+ * @param name - prefix of the types
+ * @param heritage - heritage of the bottom class
+ * @returns the source
+ */
+function lattice(name: string, heritage: string): string {
+  const levels = Array.from({ length: DEPTH }, (_, level) => {
+    const declaration = `export interface ${name}${level} extends ${name}${level + 1} {\n  zip: string;\n}\n`;
+    return declaration + declaration;
+  });
+  return `${levels.join("")}export class ${name}${DEPTH} ${heritage} {\n  zip: string;\n}\nexport class ${name} implements ${name}0 {\n  zip: string;\n}`;
+}
 
 /** Shapes whose heritage leads back, or not, to the member being documented */
 const SOURCE = `
@@ -88,6 +107,64 @@ export class Crate<T> implements Box<T[]> {
   value: T;
 }
 
+export interface Silent {
+  zip: string;
+  run(): void;
+}
+export interface Spoken {
+  /** Zip that only a later entry documents */
+  zip: string;
+  /** Run that only a later entry documents */
+  run(): void;
+}
+export class Accessors implements Silent, Spoken {
+  get zip(): string {
+    return "";
+  }
+  set zip(value: string) {}
+  run() {}
+}
+export class SilentBase {
+  zip: string;
+}
+export class BaseAccessors extends SilentBase implements Spoken {
+  get zip(): string {
+    return "";
+  }
+  set zip(value: string) {}
+  run() {}
+}
+export class Overloads implements Silent, Spoken {
+  zip: string;
+  run(value: string): void;
+  run(value: number): void;
+  run(value?: any) {}
+}
+export interface Twice extends Silent {
+  run(value: string): void;
+}
+export interface Twice extends Silent, Spoken {
+  run(value: number): void;
+}
+export class Overloaded implements Twice {
+  zip: string;
+  run(value?: any) {}
+}
+export interface SameTwice extends Silent {
+  zip: string;
+}
+export interface SameTwice extends Silent, Spoken {
+  zip: string;
+}
+export class Siblings implements SameTwice {
+  zip: string;
+  run() {}
+}
+export class Mapped implements Record<"zip", string>, Spoken {
+  zip: string;
+  run() {}
+}
+
 export interface Root {
   /** Zip from the root interface */
   zip: string;
@@ -99,6 +176,8 @@ export class Base implements Middle {
 export class Leaf extends Base {
   zip: string;
 }
+${lattice("Diamond", "")}
+${lattice("Knot", "implements Knot0")}
 `;
 
 let dir: string;
@@ -127,14 +206,15 @@ afterAll(() => {
  * Document a member of a class of the source.
  * @param className - the class declaring or inheriting the member
  * @param member - the member name
+ * @param used - checker the documentation is resolved with
  * @returns the documentation comment
  */
-function docOf(className: string, member: string): string {
+function docOf(className: string, member: string, used: Checker = session.ctx.checker): string {
   const { checker, project, sourceFiles } = session.ctx;
   const cls = sourceFiles[0].statements.find(node => is.isClassDeclaration(node) && node.name?.text === className);
   if (!cls || !is.isClassDeclaration(cls)) throw new Error(`class ${className} not found`);
   const type = checker.getDeclaredTypeOfSymbol(checker.getSymbolAtLocation(cls.name!)!);
-  return documentationOf(checker.getPropertyOfType(type, member)!, checker, project);
+  return documentationOf(checker.getPropertyOfType(type, member)!, used, project);
 }
 
 describe("documentationOf on a model that implements its own merged interface", () => {
@@ -185,5 +265,42 @@ describe("documentationOf on a chain without a cycle", () => {
   it("inherits through classes and interfaces", () => {
     expect(docOf("Base", "zip")).toBe("Zip from the root interface");
     expect(docOf("Leaf", "zip")).toBe("Zip from the root interface");
+  });
+});
+
+/** Heritage without a cycle: the expected values are those of the lookup before it detected cycles */
+describe("documentationOf on a member declared more than once", () => {
+  it("stops at the first implemented type holding the member", () => {
+    expect(docOf("Accessors", "zip")).toBe("");
+    expect(docOf("BaseAccessors", "zip")).toBe("");
+    expect(docOf("Overloads", "run")).toBe("");
+    expect(docOf("Overloaded", "run")).toBe("");
+    expect(docOf("Overloads", "zip")).toBe("");
+    expect(docOf("Siblings", "zip")).toBe("");
+    expect(docOf("Mapped", "zip")).toBe("");
+  });
+
+  it("goes on past an implemented type without the member", () => {
+    expect(docOf("BaseAccessors", "run")).toBe("Run that only a later entry documents");
+  });
+});
+
+describe("documentationOf on a lattice", () => {
+  it.each(["Diamond", "Knot"])("looks each member of %s up once", name => {
+    let lookups = 0;
+    const counting: Checker = Object.create(session.ctx.checker);
+    Object.defineProperty(counting, "getPropertyOfType", {
+      /**
+       * Count the lookup, then answer it
+       * @param args - the query arguments
+       * @returns the checker's answer
+       */
+      value: (...args: Parameters<Checker["getPropertyOfType"]>) => {
+        lookups++;
+        return session.ctx.checker.getPropertyOfType(...args);
+      }
+    });
+    expect(docOf(name, "zip", counting)).toBe("");
+    expect(lookups).toBeLessThan(5 * DEPTH);
   });
 });

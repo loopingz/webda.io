@@ -50,23 +50,58 @@ interface JSDocBlock {
   comment?: readonly CommentPart[];
 }
 
+/** What a lookup through the heritage of a member has already been through */
+interface Lookup {
+  /**
+   * Members being documented, from the requested one down to the current one:
+   * finding one of them again means the heritage leads back to it
+   */
+  path: Set<string>;
+  /**
+   * Members already found without documentation, not to be walked again
+   */
+  undocumented: Set<string>;
+}
+
 /**
  * The documentation comment for a symbol, as TypeScript 6 rendered it.
  * @param symbol - the symbol to document
  * @param checker - checker used to resolve link targets and base types
  * @param project - project used to resolve declaration handles
- * @param seen - declarations already looked at: heritage can lead back to
- * them, as when a class implements the interface it is merged with
  * @returns the comment text, empty when there is none
  */
-export function documentationOf(
-  symbol: TsSymbol,
-  checker: Checker,
-  project: Project,
-  seen: Set<Node> = new Set()
-): string {
+export function documentationOf(symbol: TsSymbol, checker: Checker, project: Project): string {
+  return lookUp(symbol, checker, project, { path: new Set(), undocumented: new Set() });
+}
+
+/**
+ * Document one member of a lookup, keeping track of where the lookup is.
+ * @param symbol - the member to document
+ * @param checker - checker used to resolve link targets and base types
+ * @param project - project used to resolve declaration handles
+ * @param lookup - what the lookup has been through
+ * @returns the comment text, empty when there is none
+ */
+function lookUp(symbol: TsSymbol, checker: Checker, project: Project, lookup: Lookup): string {
+  const key = keyOf(symbol);
+  if (lookup.undocumented.has(key)) return "";
+  lookup.path.add(key);
+  const text = ownOrInherited(symbol, checker, project, lookup);
+  lookup.path.delete(key);
+  if (!text) lookup.undocumented.add(key);
+  return text;
+}
+
+/**
+ * A member's own comment, or else the one of the member it inherits from.
+ * @param symbol - the member to document
+ * @param checker - checker used to resolve link targets and base types
+ * @param project - project used to resolve declaration handles
+ * @param lookup - what the lookup has been through
+ * @returns the comment text, empty when there is none
+ */
+function ownOrInherited(symbol: TsSymbol, checker: Checker, project: Project, lookup: Lookup): string {
   const declarations = declarationsOf(symbol, project);
-  for (const declaration of declarations) seen.add(declaration);
 
   const blocks: string[] = [];
   for (const declaration of declarations) {
@@ -81,9 +116,9 @@ export function documentationOf(
   // Nothing of its own: take the base declaration's documentation, which is
   // how a member that only carries tags is still described.
   for (const declaration of declarations) {
-    const inherited = baseSymbolOf(declaration.parent, symbol.name, checker, project, seen);
+    const inherited = baseSymbolOf(declaration.parent, symbol.name, checker, project, lookup.path);
     if (inherited) {
-      const text = documentationOf(inherited, checker, project, seen);
+      const text = lookUp(inherited, checker, project, lookup);
       if (text) return text;
     }
   }
@@ -224,14 +259,15 @@ function nameText(node: Node): string {
 /**
  * The same-named member on a declaration's base or implemented types.
  *
- * A base type can answer with a member already looked at, typically because it
+ * A base type can answer with a member being documented, typically because it
  * is merged with the class declaring that member. The search then carries on
  * with what the base type itself extends or implements.
  * @param owner - the class or interface declaring the member
  * @param name - the member name
  * @param checker - checker used to resolve heritage types
  * @param project - project used to resolve declaration handles
- * @param seen - declarations already looked at
+ * @param path - the members being documented
+ * @param searched - the types this search already went through
  * @returns the base member's symbol, when one exists
  */
 function baseSymbolOf(
@@ -239,9 +275,10 @@ function baseSymbolOf(
   name: string,
   checker: Checker,
   project: Project,
-  seen: Set<Node>
+  path: ReadonlySet<string>,
+  searched: Set<Node> = new Set()
 ): TsSymbol | undefined {
-  seen.add(owner);
+  searched.add(owner);
   const heritage = (owner as { heritageClauses?: readonly { types: readonly Node[] }[] }).heritageClauses;
   if (!heritage) return undefined;
 
@@ -250,17 +287,27 @@ function baseSymbolOf(
       const baseType = checker.getTypeAtLocation(typeNode);
       const member = checker.getPropertyOfType(baseType, name);
       if (!member) continue;
-      if (declarationsOf(member, project).some(declaration => !seen.has(declaration))) return member;
+      if (!path.has(keyOf(member))) return member;
       // An intersection has no symbol, hence no declarations to carry on with
       const baseSymbol = baseType.getSymbol();
       for (const base of baseSymbol ? declarationsOf(baseSymbol, project) : []) {
-        if (seen.has(base)) continue;
-        const further = baseSymbolOf(base, name, checker, project, seen);
+        if (searched.has(base)) continue;
+        const further = baseSymbolOf(base, name, checker, project, path, searched);
         if (further) return further;
       }
     }
   }
   return undefined;
+}
+
+/**
+ * Identify a member by what declares it, which is all its documentation
+ * depends on: every instantiation of a generic member shares one identity.
+ * @param symbol - the member
+ * @returns the identity
+ */
+function keyOf(symbol: TsSymbol): string {
+  return symbol.declarations.map(handle => `${handle.path}:${handle.index}`).join("|");
 }
 
 /**

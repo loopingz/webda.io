@@ -50,6 +50,16 @@ export interface IssuedTokens {
   expiresIn: number;
 }
 
+/**
+ * The tokens to answer a client, out of what {@link TokenService.issue} or {@link TokenService.refresh} returns:
+ * the refresh family, the session and the scope they also return are server-side bookkeeping
+ * @param issued - result of an issue or a refresh
+ * @returns the access token, the refresh token and the lifetime of the access token
+ */
+export function toIssuedTokens(issued: IssuedTokens): IssuedTokens {
+  return { accessToken: issued.accessToken, refreshToken: issued.refreshToken, expiresIn: issued.expiresIn };
+}
+
 /** Options of {@link TokenService.issue} */
 export interface IssueOptions {
   /** OAuth client */
@@ -389,7 +399,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
     if (hit && hit.until > now) return hit.entry;
     if ((this.revocationMisses.get(key) ?? 0) > now) return undefined;
     const ref = RevokedAccess.ref({ key } as any);
-    const entry = (await ref.exists()) ? await ref.get() : undefined;
+    const entry = await ref.getOrNull();
     if (entry && entry.expiresAt > now) {
       this.cacheHit(key, entry);
       return entry;

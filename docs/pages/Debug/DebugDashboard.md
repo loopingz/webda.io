@@ -14,6 +14,13 @@ Two front-ends read it:
 - the terminal UI, the default of `webda debug`;
 - the web dashboard, with `webda debug --web`.
 
+The terminal UI needs a terminal on both sides: standard output to draw on and standard input to read keys from.
+When either is missing — `webda debug > debug.log 2>&1`, a process manager, a container, CI — `webda debug` does
+not start it: the application server and the debug dashboard API keep running, logs are written as plain lines
+(to standard error unless `--log-stream stdout` is given) and one `INFO` line reports that the terminal UI is
+disabled. No browser is opened in that mode; pass `--web` (with `--no-open` on a machine without a browser) to
+get the dashboard URL.
+
 :::danger Upgrade @webda/debug
 
 `@webda/debug` releases up to **4.0.0-beta.5** have no session token, trust every `*.webda.io` origin and listen on

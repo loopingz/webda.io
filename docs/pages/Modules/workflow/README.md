@@ -3,6 +3,10 @@ sidebar_label: "@webda/workflow"
 ---
 # workflow
 
+<!-- webda-video:webda-workflow -->
+[![Webda Workflow](https://i.ytimg.com/vi/PA_PUdX_A_o/hqdefault.jpg)](https://www.youtube.com/watch?v=PA_PUdX_A_o)
+<!-- /webda-video -->
+
 > Durable workflows for Webda: a flow is a sequence of operations with control flow, that survives restarts, retries its tasks, sleeps and runs each step as the user who launched it.
 
 ## Install

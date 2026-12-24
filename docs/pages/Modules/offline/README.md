@@ -3,6 +3,10 @@ sidebar_label: "@webda/offline"
 ---
 # offline
 
+<!-- webda-video:webda-offline -->
+[![Webda Offline and Versioning](https://i.ytimg.com/vi/flddyZOW6ZU/hqdefault.jpg)](https://www.youtube.com/watch?v=flddyZOW6ZU)
+<!-- /webda-video -->
+
 > Offline replicas of Webda models: clients sync query-scoped sets of objects, edit them offline and push them back.
 > Conflicts are detected with a per-object revision (`_rev`) and merged client-side with `@webda/versioning`.
 

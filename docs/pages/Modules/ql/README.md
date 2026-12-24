@@ -3,6 +3,10 @@ sidebar_label: "@webda/ql"
 ---
 # ql
 
+<!-- webda-video:webda-ql -->
+[![WebdaQL](https://i.ytimg.com/vi/elfQjr2ss_M/hqdefault.jpg)](https://www.youtube.com/watch?v=elfQjr2ss_M)
+<!-- /webda-video -->
+
 ## @webda/ql — WebdaQL
 
 A structured query language (WQL) for filtering and paginating Webda Store results. WQL queries are parsed by an ANTLR4 grammar and translated to native backend queries by each Store implementation (in-memory, MongoDB, PostgreSQL, DynamoDB).

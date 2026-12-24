@@ -3,6 +3,10 @@ sidebar_label: "@webda/test"
 ---
 # test
 
+<!-- webda-video:webda-test -->
+[![Webda Test](https://i.ytimg.com/vi/ookGfkvxwNQ/hqdefault.jpg)](https://www.youtube.com/watch?v=ookGfkvxwNQ)
+<!-- /webda-video -->
+
 > Test harness for Webda applications — framework-agnostic `@suite`/`@test` decorators, automatic memory-log capture on failure, and helpers for wiring up services and stores in isolation (works with Vitest, Mocha, Jest, and Bun).
 
 ## When to use it

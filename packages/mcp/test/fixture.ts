@@ -184,7 +184,7 @@ export class McpFixtureService extends Service {
    * @returns an object carrying server-only fields
    */
   priv() {
-    return { a: 1, __x: "s", n: { __h: "h", ok: 2 } };
+    return { a: 1, n: { h: "h", toDTO: () => ({ ok: 2 }) } };
   }
 
   /**
@@ -192,7 +192,7 @@ export class McpFixtureService extends Service {
    * @yields chunks carrying server-only fields
    */
   async *privStream() {
-    yield { a: 1, __x: "s", n: { __h: "h", ok: 2 } };
+    yield { a: 1, n: { h: "h", toDTO: () => ({ ok: 2 }) } };
   }
 
   /**

@@ -205,26 +205,36 @@ There is no `"query"` or `"patch"` action: a query is filtered with `"get"` (see
 
 Every string of the request body is HTML-sanitized first (tags removed, entities escaped), except the attributes the model gives another mode with `@sanitize none`, `html` or `markdown` (see [Text sanitization](./Defining-Models.md#text-sanitization--sanitize)). The `markdown` mode needs the `micromark` and `micromark-util-decode-string` packages installed in the application (the build fails without them). The GraphQL mutations call the same model operations: their input is sanitized and validated the same way (see [@webda/graphql](../graphql/README.md)). The body is read once: the object validated against the operation input schema is the one handed to the authorizers and the one the model receives (`DomainService.getModelInput()`), so what is stored is what was validated. Do not override `getModelInput()` to read the raw body (`context.getInput({ raw: true })`): tag the attributes instead.
 
+The keys that reach a prototype (`__proto__`, `constructor`, `prototype`) or shadow a member of `Object.prototype` (`toString`, `valueOf`, `hasOwnProperty`...) are dropped from the body at any depth, on every transport: an object holding `toString` no longer converts to a string for the code that reads it later, so no stored object holds one. This only matters for free-form attributes (a map keyed by client strings): a declared attribute cannot have such a name.
+
 Then, before input reaches a model, the DomainService (and GraphQL) removes:
 
-- `__`-prefixed (private) attributes, at any depth;
-- `_`-prefixed (server-managed) **top-level** attributes: `_user`, `_roles`, `_groups`, `_creationDate`... (nested objects keep their `_` keys). A model that genuinely accepts one from clients lists it in its static `getClientWritableAttributes()`; the parent link of a create is kept (and checked against the parent);
+- the attributes marked `@serverOnly` in the model: they are only stored;
+- the attributes marked `@readOnly` in the model (or declared `readonly`): server-managed dates, roles and the like. The parent link of a create is kept (and checked against the parent);
 - behavior attributes (changed only through the behavior's actions);
-- the attributes returned by the model's optional static `getProtectedAttributes(context?)`, even when listed as writable. `OwnerModel` protects `_user`, so the owner can never be set or changed by a client. The caller context is passed, so the list can depend on who asks (see [Per-caller field rules](#per-caller-field-rules));
-- the attributes marked `@readOnly` in the model (read-only in its schemas): server-managed dates and the like.
+- the attributes returned by the model's optional static `getProtectedAttributes(context?)`. `OwnerModel` protects `_user`, so the owner can never be set or changed by a client. The caller context is passed, so the list can depend on who asks (see [Per-caller field rules](#per-caller-field-rules)).
+
+A `@readOnly` or `@serverOnly` attribute is not part of the input schema, so a client sending one is answered `400` before this step (see [Attribute visibility](../../Concepts/Models/Models.md#attributes)). The name of an attribute means nothing: a `_` or `__` prefix does not protect it, the annotation does. The build and the `webda/model-attribute-visibility` ESLint rule report a prefixed attribute without its annotation.
 
 ```typescript
 import { UuidModel } from "@webda/models";
 
 export class Theme extends UuidModel {
-  _color: string;
+  // Written by clients, whatever its name
+  color: string;
+  /**
+   * Set by the server
+   * @readOnly
+   */
+  publishedAt: Date;
+  /**
+   * Never sent, never accepted
+   * @serverOnly
+   */
+  signingKey: string;
 
   static canAct(): boolean {
     return true;
-  }
-
-  static getClientWritableAttributes(): string[] {
-    return ["_color"];
   }
 }
 ```
@@ -309,7 +319,7 @@ export class Draft extends UuidModel {
 
 A query (`<Plural>.Query`, the GraphQL list query, relation sub-queries and query subscriptions) is checked, then filtered:
 
-- a client query that reads a **private (`__`) field** at any depth, in its filter or its `ORDER BY` (`__hash = '...'`, `profile.__secret LIKE 'a%'`), is a `400`: matching rows would reveal the field value. The `filter` argument of GraphQL links and maps follows the same rule (`BAD_USER_INPUT`);
+- a client query that reads a **`@serverOnly` attribute** at any depth, in its filter or its `ORDER BY` (`passwordHash = '...'`, `profile.secret LIKE 'a%'`), is a `400`: matching rows would reveal the field value. The `filter` argument of GraphQL links and maps follows the same rule (`BAD_USER_INPUT`);
 - its `LIMIT` is capped at `MAX_QUERY_LIMIT` (1000);
 - a model defining neither `canAct` form gets an empty result: the store is not asked.
 
@@ -427,7 +437,7 @@ Without `getProtectedAttributes`, anyone allowed `"update"` could rewrite the AC
 
 ## Exposing fields conditionally — DTO pattern
 
-Permissions decide whether an object is returned, not which of its fields: `__`-prefixed fields are never sent (REST output, GraphQL types), and `toDTO()` can be overridden for other field-level rules. Every operation transport (REST, GraphQL, gRPC, MCP) answers a model returned by an operation, alone, in an array or in a plain object such as a query page, with its `toDTO()`, called as the caller (`useContext()` is the request context), so a DTO can depend on who asks.
+Permissions decide whether an object is returned, not which of its fields: `@serverOnly` attributes are never sent (they are left out of the default `toDTO()` and of the GraphQL types), and `toDTO()` can be overridden for other field-level rules. Every operation transport (REST, GraphQL, gRPC, MCP) answers a model returned by an operation, alone, in an array or in a plain object such as a query page, with its `toDTO()`, called as the caller (`useContext()` is the request context), so a DTO can depend on who asks.
 
 ## Verify
 

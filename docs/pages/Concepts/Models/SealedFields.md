@@ -4,6 +4,10 @@ sidebar_position: 6
 
 # Sealed fields
 
+<!-- webda-video:webda-sealed-client -->
+[![Webda Sealed Client](https://i.ytimg.com/vi/Yq6kQposINc/hqdefault.jpg)](https://www.youtube.com/watch?v=Yq6kQposINc)
+<!-- /webda-video -->
+
 A **sealed field** is a model attribute encrypted end-to-end to a user: the server writes it with the user's _public_ key and can never read it again. Only the devices of the recipient, holding the matching private key, open it. A database dump, a backup or a curious operator sees ciphertext only.
 
 ```typescript

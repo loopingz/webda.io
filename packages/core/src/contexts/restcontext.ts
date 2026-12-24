@@ -3,6 +3,7 @@ import type { OutgoingHttpHeaders, ServerResponse } from "node:http";
 import { JSONUtils } from "@webda/utils";
 import { HttpContext } from "./httpcontext.js";
 import { StreamingOperationContext } from "./streamingcontext.js";
+import { toOperationOutput } from "./output.js";
 import type { Session } from "../session/session.js";
 
 /** How the chunks of a streamed response are framed */
@@ -202,12 +203,12 @@ export class RestStreamingOperationContext extends StreamingOperationContext {
   }
 
   /**
-   * One JSON line or server-sent event per chunk, without its `__` keys. The first one waits for the response head
+   * One JSON line or server-sent event per chunk, the models in it as their DTO. The first one waits for the response head
    * (the session is saved first): the operation is asked to wait for `drained()`.
    * @override
    */
   protected sendChunk(chunk: any): boolean {
-    const json = JSONUtils.stringify(chunk, undefined, 0, true) ?? "null";
+    const json = JSONUtils.stringify(toOperationOutput(chunk), undefined, 0) ?? "null";
     const text = this.format === "sse" ? `data: ${json}\n\n` : `${json}\n`;
     if (this.started) {
       const flushed = this.response.write(text);

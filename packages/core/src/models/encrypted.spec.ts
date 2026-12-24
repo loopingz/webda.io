@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { WebdaApplicationTest } from "../test/application.js";
 import { useCrypto } from "../services/cryptoservice.service.js";
-import { JSONUtils } from "@webda/utils";
+import { toPublicChunk } from "../contexts/streamingcontext.js";
 import { EncryptedField } from "./encrypted.model.js";
 import { Ident } from "./ident.model.js";
 import { vi } from "vitest";
@@ -87,7 +87,8 @@ class EncryptedFieldTest extends WebdaApplicationTest {
     assert.ok(loaded.tokens instanceof EncryptedField);
     assert.deepStrictEqual(await loaded.tokens.get(), SECRET);
     // The ciphertext never reaches a public output
-    assert.ok(!JSONUtils.stringify(loaded, undefined, 0, true).includes(loaded.tokens.__ciphertext));
+    assert.ok(JSON.stringify(loaded).includes(loaded.tokens.__ciphertext));
+    assert.ok(!JSON.stringify(toPublicChunk(loaded)).includes(loaded.tokens.__ciphertext));
     // An ident built from plain data hydrates the behavior
     const copy = new Ident({ ...key, tokens: { __ciphertext: loaded.tokens.__ciphertext } } as any);
     assert.deepStrictEqual(await copy.tokens.get(), SECRET);

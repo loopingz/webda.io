@@ -20,6 +20,35 @@ class Task extends UuidModel {
   }
 }
 Task.registerSerializer();
+// What the compiler generates for `@serverOnly`, here and in the object the model holds
+(Task as any).Metadata = {
+  Schemas: {
+    ServerOnly: {
+      properties: { __secret: { serverOnly: true }, profile: { properties: { __hidden: { serverOnly: true } } } }
+    },
+    Stored: {
+      type: "object",
+      properties: {
+        uuid: { type: "string" },
+        title: { type: "string" },
+        status: { type: "string" },
+        priority: { type: "number" },
+        __secret: { type: "string", serverOnly: true },
+        // Not marked: its name alone does not protect it
+        __note: { type: "string" },
+        profile: {
+          type: "object",
+          properties: {
+            verified: { type: "boolean" },
+            level: { type: "number" },
+            name: { type: "string" },
+            __hidden: { type: "number", serverOnly: true }
+          }
+        }
+      }
+    }
+  }
+};
 
 /** A model whose metadata lists its fields, so SET targets are validated */
 class Listed extends UuidModel {
@@ -278,13 +307,18 @@ class BulkStatementsTest {
         "UPDATE SET __secret = 'x'",
         "UPDATE SET profile.__hidden = 1",
         "UPDATE SET profile.constructor = 1",
-        "UPDATE SET prototype = 1"
+        "UPDATE SET prototype = 1",
+        // The stored class of the object is written by the repository only
+        "UPDATE SET __type = 'Other'"
       ]) {
         await assert.rejects(() => repo.updateMany(statement), WebdaQLError, statement);
       }
       assert.deepStrictEqual(await this.uuids(repo), ["t1", "t2"]);
       assert.strictEqual(((await repo.get("t1")) as any).__secret, undefined);
       assert.strictEqual(({} as any).x, undefined);
+      // The name of a field means nothing: one the model does not mark `@serverOnly` is set
+      assert.strictEqual(await repo.updateMany("UPDATE SET __note = 'n' WHERE uuid = 't1'"), 1);
+      assert.strictEqual(((await repo.get("t1")) as any).__note, "n");
     }
     // The model fields, when its metadata lists them
     const listed = new MemoryRepository<typeof Listed>(Listed, ["uuid"]);
@@ -292,7 +326,9 @@ class BulkStatementsTest {
     assert.strictEqual(await listed.updateMany("UPDATE SET title = 'b', profile.name = 'n'"), 1);
     await assert.rejects(() => listed.updateMany("UPDATE SET unknown = 1"), /Unknown assignment field "unknown"/);
     assert.deepStrictEqual(listed.getAllowedFields()?.sort(), ["profile", "title", "uuid"]);
-    assert.strictEqual(new MemoryRepository<typeof Task>(Task, ["uuid"]).getAllowedFields(), undefined);
+    /** A model without metadata lists no field */
+    class Bare extends UuidModel {}
+    assert.strictEqual(new MemoryRepository<typeof Bare>(Bare, ["uuid"]).getAllowedFields(), undefined);
   }
 
   @test

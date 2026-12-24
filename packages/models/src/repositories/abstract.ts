@@ -23,6 +23,7 @@ import type {
   MetricSpec
 } from "../aggregation.js";
 import { ModelTypeResolver, useTypeResolver, WEBDA3_ROOT_IDENTIFIER } from "../types-resolver.js";
+import { isServerOnlyPath } from "../visibility.js";
 import type { QueryExecutionInfo, QueryMonitorOptions, QueryOperation } from "./monitoring.js";
 
 /**
@@ -455,8 +456,8 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
   /**
    * Parse a bulk statement and check it is of the expected type
    *
-   * For an UPDATE, every SET target is checked: no primary key field, no private (`__`) segment, no
-   * `constructor`/`prototype` segment, and a field of the model when its metadata lists them.
+   * For an UPDATE, every SET target is checked: no primary key field, no `@serverOnly` attribute, not the
+   * stored type (`__type`), no `constructor`/`prototype` segment, and a field of the model when its metadata lists them.
    * @param type - the expected statement type
    * @param statement - the statement string or its parsed form
    * @param params - values for the placeholders of a statement string
@@ -501,8 +502,12 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
         if (this.pks.includes(segments[0])) {
           throw new WebdaQL.WebdaQLError(`UPDATE cannot change the primary key field '${field}'`);
         }
-        if (segments.some(s => s.startsWith("__") || s in Object.prototype || s === "prototype")) {
-          throw new WebdaQL.WebdaQLError(`UPDATE cannot set the private field '${field}'`);
+        // `__type` is the stored class of the object: written by the repository only
+        if (segments[0] === "__type" || segments.some(s => s in Object.prototype || s === "prototype")) {
+          throw new WebdaQL.WebdaQLError(`UPDATE cannot set the reserved field '${field}'`);
+        }
+        if (isServerOnlyPath((this.model as any)?.Metadata?.Schemas?.ServerOnly, segments)) {
+          throw new WebdaQL.WebdaQLError(`UPDATE cannot set the server-only field '${field}'`);
         }
         // The same field twice, or a field and one of its children: the result would depend on the store
         if (

@@ -21,8 +21,8 @@ export const CRUD_METHODS = new Set([
   "modelQuery"
 ]);
 
-/** A valid GraphQL name */
-export const GRAPHQL_NAME = /^[_A-Za-z][_0-9A-Za-z]*$/;
+/** A valid GraphQL name: a leading `__` is reserved by GraphQL introspection */
+export const GRAPHQL_NAME = /^(?!__)[_A-Za-z][_0-9A-Za-z]*$/;
 
 /** Streamed chunks waiting for the subscriber above which the operation waits */
 const HIGH_WATER = 16;
@@ -102,7 +102,7 @@ export function graphqlPlacement(id: string, op: OperationDefinition): GraphQLPl
 }
 
 /**
- * A value as clients may see it: plain JSON without `__` keys
+ * A value as it is sent: plain JSON
  * @param value - an operation result or chunk
  * @returns the copy (null for undefined)
  */

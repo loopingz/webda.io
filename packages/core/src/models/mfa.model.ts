@@ -1,6 +1,7 @@
 import { Parameters } from "../application/parameters.js";
 import { useBehaviorParameters } from "../application/modelconfiguration.js";
 import crypto from "node:crypto";
+import { operationIdSegment } from "@webda/utils";
 import type { Session } from "../session/session.js";
 import { EncryptedField } from "./encrypted.model.js";
 import { Action } from "./decorator.js";
@@ -276,7 +277,10 @@ export class MFA {
   /** State of each configured second-factor method */
   factors: { [method: string]: FactorEntry } = {};
 
-  /** SHA-256 hashes of unused recovery codes, never output in clear text */
+  /**
+   * SHA-256 hashes of unused recovery codes, never output
+   * @serverOnly
+   */
   __recoveryCodes?: string[];
 
   /**
@@ -681,7 +685,7 @@ export class MFA {
     const owner = this.requireOwner();
     const attribute = (this as any).parent.attribute;
     const model = owner.constructor.Metadata.Identifier.split("/").pop();
-    return { owner, attribute, prefix: `${model}.${attribute[0].toUpperCase()}${attribute.slice(1)}` };
+    return { owner, attribute, prefix: `${model}.${operationIdSegment(attribute)}` };
   }
 
   /**

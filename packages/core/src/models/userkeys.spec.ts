@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { JSONUtils } from "@webda/utils";
+import { toPublicChunk } from "../contexts/streamingcontext.js";
 import { WebdaApplicationTest } from "../test/application.js";
 import { TestApplication } from "../test/objects.js";
 import { User } from "./user.model.js";
@@ -198,7 +198,7 @@ class UserKeysTest extends WebdaApplicationTest {
     assert.deepStrictEqual(keys.__keyring, m.keyring);
     assert.deepStrictEqual(keys.__escrows, m.escrows);
     // Server-only data never reaches a public output
-    const out = JSONUtils.stringify(await User.ref(alice).get(), undefined, 0, true);
+    const out = JSON.stringify(toPublicChunk(await User.ref(alice).get()));
     assert.ok(!out.includes(m.keyring.ct));
     assert.ok(!out.includes(m.escrows.password.ct));
     assert.ok(out.includes(m.pair.kid));

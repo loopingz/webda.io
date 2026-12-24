@@ -13,6 +13,7 @@ import {
   getModelSanitizeModes,
   getSanitizeMode,
   getSanitizeModes,
+  isUnsafeKey,
   sanitizeInput,
   sanitizeString,
   sanitizeMarkdown,
@@ -28,7 +29,7 @@ import { useDynamicService } from "../core/hooks.js";
 import type { Application } from "../application/application.js";
 import type { IOperationContext } from "../contexts/icontext.js";
 import * as WebdaError from "../errors/errors.js";
-import { DomainService, sanitizeModelInput, sanitizeModelText } from "./domainservice.service.js";
+import { copyClientInput, DomainService, sanitizeModelInput, sanitizeModelText } from "./domainservice.service.js";
 import { parse, postprocess, preprocess } from "micromark";
 
 /**
@@ -105,8 +106,7 @@ const TEAM_SCHEMA: any = {
     // A free-form value: the keyword covers it whole; it is ignored on a number
     meta: { type: "object", ...NONE },
     count: { type: "number", ...NONE },
-    owner: { type: "string", ...NONE },
-    __hash: { type: "string", ...NONE }
+    owner: { type: "string", ...NONE }
   },
   definitions: {
     Profile: {
@@ -157,7 +157,11 @@ function metadata(id: string, schema: any, relations: any = {}): any {
     Relations: relations,
     PrimaryKey: ["uuid"],
     Events: [],
-    Schemas: { Input: schema },
+    // `__hash` is `@serverOnly`: stored, and not part of the input schema
+    Schemas: {
+      Input: schema,
+      ServerOnly: { properties: { __hash: { serverOnly: true } } }
+    },
     Actions: {},
     Import: "",
     Plural: id.split("/").pop() + "s",
@@ -445,7 +449,7 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
     // A free-form attribute tagged `none` is stored as sent, at any depth: an explicit opt-in, its reader must never
     // render it as HTML
     assert.deepStrictEqual(stored.meta, { html: "<script>alert(1)</script>R&D", deep: { text: "<b>x</b>" } });
-    // Protected and private attributes are stripped, tagged or not
+    // Protected and server-only attributes are stripped
     assert.strictEqual(stored.owner, undefined);
     assert.strictEqual(stored.__hash, undefined);
     // A value that is not a text is never kept as sent: here the schema refuses it
@@ -559,6 +563,8 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
       mixed: "none",
       loose: "none",
       "either.text": "none",
+      // The name of a property means nothing
+      __private: "none",
       // A free-form value has no schema below to name a text: the mode covers it whole
       "open.**": "none"
     });
@@ -1051,6 +1057,28 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
       modes: { "a.constructor": "none" }
     });
     assert.deepStrictEqual(Object.keys(polluted.a), ["b"]);
+    // So is any key shadowing a member of Object.prototype, at any depth: an object holding `toString` no longer
+    // converts to a string, one holding `hasOwnProperty` no longer answers it
+    const shadowing = await sanitizeInput(
+      JSON.parse(
+        '{"toString":"x","ok":"<b>t</b>","map":{"valueOf":1,"hasOwnProperty":"h","isPrototypeOf":{},"toLocaleString":"l","propertyIsEnumerable":1,"__defineGetter__":1,"kept":"k"},"list":[{"toString":"x","n":1}]}'
+      )
+    );
+    assert.deepStrictEqual(shadowing, { ok: "t", map: { kept: "k" }, list: [{ n: 1 }] });
+    assert.strictEqual(String(shadowing.map), "[object Object]");
+    assert.strictEqual(shadowing.map.hasOwnProperty("kept"), true);
+    for (const key of ["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]) {
+      assert.strictEqual(isUnsafeKey(key), true, key);
+    }
+    for (const key of ["", "name", "tostring", "proto", "length", "then", "toJSON"]) {
+      assert.strictEqual(isUnsafeKey(key), false, key);
+    }
+    assert.deepStrictEqual(
+      copyClientInput(
+        JSON.parse('{"a":{"toString":"x","constructor":"c","b":[{"valueOf":1,"c":2}]},"__proto__":{"p":1}}')
+      ),
+      { a: { b: [{ c: 2 }] } }
+    );
     assert.strictEqual(await sanitizeInput("<b>text</b>"), "text");
     // The value is not modified: a copy is returned, with the shape it had
     const date = new Date(0);

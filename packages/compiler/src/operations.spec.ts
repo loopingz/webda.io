@@ -26,6 +26,68 @@ class OperationsTest {
   }
 
   @test
+  leavesOutWhatRestrictKeepsOutOfTheDomain() {
+    const Actions = {
+      create: {},
+      update: {},
+      get: {},
+      query: { global: true },
+      archive: {},
+      plain: {}
+    };
+    const Relations = { behaviors: [{ attribute: "approval", behavior: "App/Approval" }] };
+    const idsOf = (Restrict: any, parent?: any) =>
+      Object.keys(
+        generateOperations({
+          models: {
+            ...(parent ? { "Lib/Base": { Restrict: parent, Relations: {}, Actions: {} } } : {}),
+            "App/Task": { Relations, Actions, Restrict, Ancestors: ["Lib/Base", "Lib/Unknown"] }
+          },
+          behaviors: { "App/Approval": { Actions: { set: {}, clear: {} } } },
+          schemas: {}
+        } as any as WebdaModule).operations
+      ).sort();
+    const all = idsOf(undefined);
+    assert.deepStrictEqual(all, [
+      "Task.Approval.Clear",
+      "Task.Approval.Set",
+      "Task.Archive",
+      "Task.Create",
+      "Task.Get",
+      "Task.Patch",
+      "Task.Plain",
+      "Task.Update",
+      "Tasks.Query"
+    ]);
+    const without = (...ids: string[]) => all.filter(id => !ids.includes(id));
+    assert.deepStrictEqual(idsOf(true), []);
+    assert.deepStrictEqual(idsOf(["update"]), without("Task.Update"));
+    assert.deepStrictEqual(idsOf(["patch"]), without("Task.Patch"));
+    assert.deepStrictEqual(
+      idsOf(["create", "query", "archive", "approval.set"]),
+      without("Task.Create", "Tasks.Query", "Task.Archive", "Task.Approval.Set")
+    );
+    // What a dependency declares on an ancestor
+    assert.deepStrictEqual(idsOf(["create"], ["get"]), without("Task.Create", "Task.Get"));
+    assert.deepStrictEqual(idsOf(["create"], true), []);
+  }
+
+  @test
+  behaviorAttributeWithLeadingUnderscoreKeepsItsNameInThePath() {
+    const mod = {
+      models: {
+        "App/Job": { Relations: { behaviors: [{ attribute: "_outputs", behavior: "App/Files" }] }, Actions: {} }
+      },
+      behaviors: { "App/Files": { Actions: { attach: {} } } },
+      schemas: {}
+    } as any as WebdaModule;
+    const result = generateOperations(mod);
+    assert.strictEqual(result.operations["Job._outputs.Attach"], undefined);
+    assert.strictEqual(result.operations["Job.Outputs.Attach"].input, "App/Job._outputs.attach.request");
+    assert.strictEqual((result.operations["Job.Outputs.Attach"].rest as any).path, "{uuid}/_outputs.attach");
+  }
+
+  @test
   exportsDefaultQueriesAndBehaviorRouteVariants() {
     const mod = {
       models: {

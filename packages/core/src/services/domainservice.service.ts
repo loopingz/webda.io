@@ -1,4 +1,4 @@
-import { TransformCase, TransformCaseType } from "@webda/utils";
+import { operationIdSegment, TransformCase, TransformCaseType } from "@webda/utils";
 import { Service } from "./service.js";
 import { Application } from "../application/application.js";
 import type { ModelAction } from "../models/types.js";
@@ -6,7 +6,7 @@ import type { IOperationContext } from "../contexts/icontext.js";
 import { MFA, useLoginMfa } from "../models/mfa.model.js";
 import { useBehaviorParameters } from "../application/modelconfiguration.js";
 import { OperationContext } from "../contexts/operationcontext.js";
-import { getModelSanitizeModes, sanitizeInput } from "../contexts/sanitize.js";
+import { getModelSanitizeModes, isUnsafeKey, sanitizeInput } from "../contexts/sanitize.js";
 import { UuidModel, type Model, type ModelClass } from "@webda/models";
 import { runAsSystem, runWithContext, useContext } from "../contexts/execution.js";
 
@@ -32,32 +32,32 @@ import {
   QUERY_TOTAL_SCHEMA,
   queryModelWithPermissions
 } from "../models/permissions.js";
+import { checkModelRestrictions, isModelRestricted } from "../models/restrict.js";
+import { getReadOnlyAttributes, getServerOnlyAttributes } from "../models/visibility.js";
 
 /**
  * Remove from client input the attributes a client cannot write, before it reaches a model (REST, gRPC, MCP and
  * GraphQL). The HTML sanitization of the texts is done before, by the operation input (`context.getInput()`) or by
  * {@link sanitizeModelText}:
- * - `__`-prefixed (private) keys are removed at any depth;
- * - `_`-prefixed attributes are removed, unless the model lists them in its static `getClientWritableAttributes()`:
- *   by convention they are server-managed (`_user`, `_roles`, `_groups`, `_creationDate`...);
+ * - the attributes the model marks `@readOnly` are removed: they are server-managed;
+ * - the attributes the model marks `@serverOnly` are removed;
  * - Behavior-typed attributes (Metadata.Relations.behaviors) are removed: behavior state can only be changed through
  *   the behavior's own actions;
- * - the attributes of the model's static `getProtectedAttributes(context)` are removed, even when listed as writable:
- *   the caller context is passed, so a model can protect an attribute from some callers only (per-caller field
- *   write rules, see the Permissions documentation);
- * - the attributes the model schemas mark `readOnly` (`@readOnly` on the property) are removed: they are server-managed;
- * - the attributes the model marks `@serverOnly` are removed.
+ * - the attributes of the model's static `getProtectedAttributes(context)` are removed: the caller context is
+ *   passed, so a model can protect an attribute from some callers only (per-caller field write rules, see the
+ *   Permissions documentation).
+ *
+ * The name of an attribute means nothing: a `_` or `__` prefix does not protect it.
  * @param model - the model class
  * @param input - the client input
  * @param context - the caller context, handed to `getProtectedAttributes(context)`
  * @returns the sanitized input
  */
 export function sanitizeModelInput<T = any>(model: ModelClass<any>, input: T, context?: IOperationContext): T {
-  const out: any = stripPrivateFields(input);
+  const out: any = copyClientInput(input);
   if (!out || typeof out !== "object" || Array.isArray(out)) {
     return out;
   }
-  const writable = getClientWritableAttributes(model);
   const removed = new Set<string>([
     ...getReadOnlyAttributes(model),
     ...getServerOnlyAttributes(model),
@@ -66,9 +66,7 @@ export function sanitizeModelInput<T = any>(model: ModelClass<any>, input: T, co
     ...getProtectedAttributes(model, context)
   ]);
   // Object.fromEntries defines own properties: no client-chosen key is ever written or deleted dynamically
-  return Object.fromEntries(
-    Object.entries(out).filter(([key]) => !removed.has(key) && (!key.startsWith("_") || writable.includes(key)))
-  ) as T;
+  return Object.fromEntries(Object.entries(out).filter(([key]) => !removed.has(key))) as T;
 }
 
 /**
@@ -87,18 +85,8 @@ export async function sanitizeModelText<T = any>(model: ModelClass<any>, input: 
 }
 
 /**
- * `_`-prefixed attributes a model accepts from client input, declared by its optional static
- * `getClientWritableAttributes()`
- * @param model - the model class
- * @returns the attribute names
- */
-export function getClientWritableAttributes(model: any): string[] {
-  return typeof model?.getClientWritableAttributes === "function" ? (model.getClientWritableAttributes() ?? []) : [];
-}
-
-/**
  * Client input of a create (REST, gRPC, MCP and GraphQL): {@link sanitizeModelInput}, plus
- * - the parent link (`ModelParent` attribute, from the nested URL or the input) is kept even when `_`-prefixed, unless
+ * - the parent link (`ModelParent` attribute, from the nested URL or the input) is kept even when `@readOnly`, unless
  *   protected: the caller must then check the parent ({@link checkModelParent});
  * - a client `uuid` is dropped for `UuidModel`s: the key is always generated, so a create can neither target an
  *   existing object nor reveal that a uuid exists. Natural-key models keep the client key (an existing key is a 409).
@@ -127,47 +115,6 @@ export function prepareCreateInput<T = any>(model: ModelClass<any>, input: T, co
 }
 
 /**
- * Attributes the model schemas (Input, Output, Stored) mark `readOnly`: server-managed, never taken from client input
- * @param model - the model class
- * @returns the attribute names
- */
-export function getReadOnlyAttributes(model: any): string[] {
-  let schemas: Record<string, any> | undefined;
-  try {
-    schemas = useModelMetadata(model)?.Schemas;
-  } catch {
-    return [];
-  }
-  const names = new Set<string>();
-  for (const schema of Object.values(schemas ?? {})) {
-    for (const [name, property] of Object.entries((schema as any)?.properties ?? {})) {
-      if ((property as any)?.readOnly === true || (property as any)?.readonly === true) {
-        names.add(name);
-      }
-    }
-  }
-  return [...names];
-}
-
-/**
- * Attributes the stored schema of the model marks `serverOnly` (`@serverOnly` on the property): they are stored, and
- * neither sent to clients nor taken from their input
- * @param model - the model class
- * @returns the attribute names
- */
-export function getServerOnlyAttributes(model: any): string[] {
-  let stored: any;
-  try {
-    stored = useModelMetadata(model)?.Schemas?.Stored;
-  } catch {
-    return [];
-  }
-  return Object.entries(stored?.properties ?? {})
-    .filter(([, property]) => (property as any)?.serverOnly === true)
-    .map(([name]) => name);
-}
-
-/**
  * Attributes a model refuses from client input, declared by its optional static `getProtectedAttributes(context?)`
  *
  * The caller context is passed when the input comes from a client (REST, gRPC, MCP, GraphQL, offline sync), so the
@@ -182,21 +129,22 @@ export function getProtectedAttributes(model: any, context?: IOperationContext):
 }
 
 /**
- * Remove `__`-prefixed keys at any depth from client-supplied input, so private fields
- * (such as a password hash) can never be set through the REST/operations surface
+ * Deep copy of client input without the keys that reach a prototype (`__proto__`, `constructor`, `prototype`) or
+ * shadow a member of `Object.prototype` (`toString`, `valueOf`, `hasOwnProperty`...), at any depth: see
+ * {@link isUnsafeKey}
  * @param input - the client input
- * @returns a sanitized deep copy (non plain-object/array values are returned as is)
+ * @returns the copy (non plain-object/array values are returned as is)
  */
-export function stripPrivateFields<T = any>(input: T): T {
+export function copyClientInput<T = any>(input: T): T {
   if (Array.isArray(input)) {
-    return input.map(i => stripPrivateFields(i)) as any;
+    return input.map(i => copyClientInput(i)) as any;
   }
   if (input && typeof input === "object" && Object.getPrototypeOf(input) === Object.prototype) {
     // Object.fromEntries defines own properties: no dynamic assignment can reach a prototype
     return Object.fromEntries(
       Object.entries(input)
-        .filter(([k]) => !k.startsWith("__") && k !== "constructor" && k !== "prototype")
-        .map(([k, v]) => [k, stripPrivateFields(v)])
+        .filter(([k]) => !isUnsafeKey(k))
+        .map(([k, v]) => [k, copyClientInput(v)])
     ) as any;
   }
   return input;
@@ -275,6 +223,8 @@ export class DomainServiceParameters extends ServiceParameters {
    *
    * If model is prefixed with a ! it will be excluded
    *
+   * What a model declares with `@Restrict` stays out, even for a model listed here
+   *
    * @default ["*"]
    */
   models?: string[];
@@ -342,7 +292,7 @@ export type DomainServiceEvents = {
 /**
  * Domain Service expose all the models as Operations
  *
- * Model are exposed if they have a Expose decorator
+ * Every model its `models` parameter includes is exposed, except what `@Restrict` keeps out of the domain
  *
  * Children models Exposed should be under the first ModelRelated targetting them or the segment endpoint of Expose
  *
@@ -792,12 +742,18 @@ export class DomainService<
 
   /**
    * Whether a model may be exposed: models of {@link INTERNAL_MODELS} and their subclasses need an explicit listing
-   * in the `models` parameter
+   * in the `models` parameter, and a model `@Restrict` leaves nothing of is never exposed
    * @param model - model class
    * @param identifier - model identifier
    * @returns true when the model may be exposed
    */
   isExposable(model: any, identifier: string): boolean {
+    if (isModelRestricted(model)) {
+      if (this.parameters.isExplicitlyIncluded(identifier)) {
+        this.log("WARN", `${identifier} is listed in models but its @Restrict keeps it out of the domain`);
+      }
+      return false;
+    }
     return !isInternalModel(model) || this.parameters.isExplicitlyIncluded(identifier);
   }
 
@@ -829,6 +785,7 @@ export class DomainService<
     }
 
     const models = app.getModels();
+    checkModelRestrictions(Object.values(models));
     for (const modelKey in models) {
       const model = models[modelKey];
       if (!model) {
@@ -858,7 +815,9 @@ export class DomainService<
         );
       } else if (!hasStaticPermissionCheck(model)) {
         // Instance form only: static actions are asked without object, so the base static refuses them all
-        const statics = Object.keys(Metadata.Actions ?? {}).filter(name => Metadata.Actions[name]?.global);
+        const statics = Object.keys(Metadata.Actions ?? {}).filter(
+          name => Metadata.Actions[name]?.global && !isModelRestricted(model, name)
+        );
         if (statics.length) {
           this.log(
             "WARN",
@@ -873,6 +832,8 @@ export class DomainService<
       const queryModelName = naming === "singular" ? shortId : plural;
       const modelSchema = modelKey;
       const actionsName = Object.keys(Metadata.Actions);
+      // Generated operations an action replaces or `@Restrict` keeps out of the domain
+      const isGenerated = (name: string) => !actionsName.includes(name) && !isModelRestricted(model, name);
 
       // Build primary key schema for this model
       const pkSchemaName = `${modelKey}.primaryKey`;
@@ -913,45 +874,41 @@ export class DomainService<
       const pkPath = pkFields.map(f => `{${String(f)}}`).join("/");
 
       // CRUD operations
-      ["create", "update"]
-        .filter(k => !actionsName.includes(k))
-        .forEach(k => {
-          k = k.substring(0, 1).toUpperCase() + k.substring(1);
-          const id = `${itemModelName}.${k}`;
-          registerOperation(id, {
-            service: this.getName(),
-            method: k === "Create" ? "modelCreate" : "modelUpdate",
-            input: modelSchema + "?",
-            output: modelSchema,
-            summary: k === "Create" ? `Create a new ${shortId}` : `Update a ${shortId}`,
-            tags: [shortId],
-            rest: { method: k === "Create" ? "post" : "put", path: k === "Create" ? "" : pkPath },
-            context: {
-              model,
-              pkFields
-            }
-          });
+      ["create", "update"].filter(isGenerated).forEach(k => {
+        k = k.substring(0, 1).toUpperCase() + k.substring(1);
+        const id = `${itemModelName}.${k}`;
+        registerOperation(id, {
+          service: this.getName(),
+          method: k === "Create" ? "modelCreate" : "modelUpdate",
+          input: modelSchema + "?",
+          output: modelSchema,
+          summary: k === "Create" ? `Create a new ${shortId}` : `Update a ${shortId}`,
+          tags: [shortId],
+          rest: { method: k === "Create" ? "post" : "put", path: k === "Create" ? "" : pkPath },
+          context: {
+            model,
+            pkFields
+          }
         });
-      ["delete", "get"]
-        .filter(k => !actionsName.includes(k))
-        .forEach(k => {
-          k = k.substring(0, 1).toUpperCase() + k.substring(1);
-          const id = `${itemModelName}.${k}`;
-          registerOperation(id, {
-            service: this.getName(),
-            method: `model${k}`,
-            input: pkSchemaName,
-            output: k === "Get" ? modelSchema : "void",
-            summary: `${k === "Delete" ? "Delete" : "Retrieve"} a ${shortId}`,
-            tags: [shortId],
-            rest: { method: k === "Delete" ? "delete" : "get", path: pkPath },
-            context: {
-              model,
-              pkFields
-            }
-          });
+      });
+      ["delete", "get"].filter(isGenerated).forEach(k => {
+        k = k.substring(0, 1).toUpperCase() + k.substring(1);
+        const id = `${itemModelName}.${k}`;
+        registerOperation(id, {
+          service: this.getName(),
+          method: `model${k}`,
+          input: pkSchemaName,
+          output: k === "Get" ? modelSchema : "void",
+          summary: `${k === "Delete" ? "Delete" : "Retrieve"} a ${shortId}`,
+          tags: [shortId],
+          rest: { method: k === "Delete" ? "delete" : "get", path: pkPath },
+          context: {
+            model,
+            pkFields
+          }
         });
-      if (!actionsName.includes("query")) {
+      });
+      if (isGenerated("query")) {
         const id = `${queryModelName}.Query`;
         registerOperation(id, {
           service: this.getName(),
@@ -967,7 +924,7 @@ export class DomainService<
         });
       }
       // Add patch
-      if (!actionsName.includes("update")) {
+      if (!actionsName.includes("update") && !isModelRestricted(model, "patch")) {
         const id = `${itemModelName}.Patch`;
         registerOperation(id, {
           service: this.getName(),
@@ -986,7 +943,7 @@ export class DomainService<
       // Add all operations for Actions
       const actions = Metadata.Actions;
       Object.keys(actions)
-        .filter(k => !["create", "update", "delete", "get", "query"].includes(k))
+        .filter(k => !["create", "update", "delete", "get", "query"].includes(k) && !isModelRestricted(model, k))
         .forEach(name => {
           const id = `${itemModelName}.${name.substring(0, 1).toUpperCase() + name.substring(1)}`;
           const info: any = {
@@ -1045,6 +1002,9 @@ export class DomainService<
    * so transports can discover them with the same lookup logic used for
    * model-level operations.
    *
+   * `<Attribute>` is the {@link operationIdSegment} of the attribute name; the
+   * REST path and the dispatch context keep the real name.
+   *
    * The actual dispatch is deferred to `modelBehaviorAction`. This method
    * only wires the registry entries — it does not invoke behaviors.
    *
@@ -1056,13 +1016,24 @@ export class DomainService<
     const app = useApplication<Application>();
     const pkFields: string[] = Metadata.PrimaryKey?.length ? Metadata.PrimaryKey : ["uuid"];
     const pkPath = pkFields.map(field => `{${field}}`).join("/");
+    const segments = new Map<string, string>();
     (Metadata.Relations?.behaviors || []).forEach((behaviorRel: { attribute: string; behavior: string }) => {
       const behaviorMeta = app.getBehaviorMetadata(behaviorRel.behavior);
       if (!behaviorMeta) {
         return;
       }
-      const attributeCap = behaviorRel.attribute.substring(0, 1).toUpperCase() + behaviorRel.attribute.substring(1);
+      // The id keeps only the letters of the attribute (`_outputs` gives `Outputs`): two attributes can give the same
+      const attributeCap = operationIdSegment(behaviorRel.attribute);
+      if (segments.has(attributeCap)) {
+        throw new Error(
+          `${name}: behavior attributes "${segments.get(attributeCap)}" and "${behaviorRel.attribute}" both give the operation id ${name}.${attributeCap}, rename one of them`
+        );
+      }
+      segments.set(attributeCap, behaviorRel.attribute);
       Object.keys(behaviorMeta.Actions || {}).forEach(actionName => {
+        if (isModelRestricted(model, `${behaviorRel.attribute}.${actionName}`)) {
+          return;
+        }
         const actionCap = actionName.substring(0, 1).toUpperCase() + actionName.substring(1);
         const id = `${name}.${attributeCap}.${actionCap}`;
         const inputSchema = `${behaviorRel.behavior}.${actionName}.input`;

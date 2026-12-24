@@ -245,6 +245,11 @@ export interface ModelMetadata {
      * Schema for stored data validation
      */
     Stored?: JSONSchema7;
+    /**
+     * The `@serverOnly` attributes of the model, and the path to those of the behaviors and objects it holds:
+     * written when the model has any
+     */
+    ServerOnly?: JSONSchema7;
   };
   /**
    * If model have a short name
@@ -347,6 +352,14 @@ export interface ModelMetadata {
       featureFlag?: string | true;
     };
   };
+  /**
+   * Operations `@Restrict` keeps out of the domain, those of the ancestors of the same project included: `true` for
+   * all of them, or their names (`create`, `get`, `update`, `patch`, `delete`, `query`, an action, or
+   * `<attribute>.<action>` for a behavior)
+   *
+   * Only present when the model or an ancestor is restricted.
+   */
+  Restrict?: true | string[];
   /**
    * Methods marked `@Shared()`: copied into the frontend SDK by `@webda/sdk`
    *

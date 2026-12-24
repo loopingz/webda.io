@@ -10,6 +10,8 @@ export type ModelDefinition<T extends Model = Model> = ModelClass<T> & { Metadat
 
 /**
  * Expose parameters for the model
+ *
+ * @deprecated Options of the `@Expose` decorator of Webda 3, which does not exist anymore: use `@Restrict`
  */
 export interface ExposeParameters {
   /**
@@ -63,8 +65,8 @@ export interface IUser extends Model {
  *
  * @deprecated No framework path calls `attributePermission` anymore: it is a leftover of the v3 attribute proxy.
  * Per-field write rules go through the client input sanitization: the static `getProtectedAttributes(context?)`
- * of the model (per caller when it reads the context), `getClientWritableAttributes()` and `@readOnly`; per-field
- * read rules through `toDTO()`. See the Permissions documentation ("Client input" and "Per-caller field rules").
+ * of the model (per caller when it reads the context), `@readOnly` and `@serverOnly`; per-field read rules through
+ * `toDTO()`. See the Permissions documentation ("Client input" and "Per-caller field rules").
  */
 export interface IAttributeLevelPermissionModel extends IContextAware {
   /**

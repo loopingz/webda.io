@@ -19,6 +19,77 @@ The v3 to v4 guides cover the changes `webdac code` does not rewrite:
 - [Authentication](./Authentication-v3-to-v4.md)
 - [Cron](./Cron-v3-to-v4.md)
 
+## Exposure of the models
+
+Webda 3 exposed the models that had an `@Expose` decorator. Webda 4 exposes every model, except what
+[`@Restrict`](../Concepts/Models/Models.md#exposure) keeps out: **a model without `@Expose` becomes reachable** if it is
+migrated as is and its `canAct` allows it.
+
+| Webda 3                                                  | Webda 4                                                            |
+| -------------------------------------------------------- | ------------------------------------------------------------------ |
+| `@Expose()`                                              | nothing                                                            |
+| no `@Expose`                                             | `@Restrict`                                                        |
+| `restrict: { create: true }`                             | `@Restrict("create")`                                              |
+| `restrict: { update: true }`                             | `@Restrict("update", "patch")`                                     |
+| `restrict: { delete: true }`                             | `@Restrict("delete")`                                              |
+| `restrict: { get: true }`                                | `@Restrict("get")`                                                 |
+| `restrict: { query: true }`                              | `@Restrict("query")`                                               |
+| `restrict: { create: true, update: true, delete: true }` | `@Restrict("create", "update", "patch", "delete")`                 |
+| the five of them                                         | `@Restrict("create", "get", "update", "patch", "delete", "query")` |
+| `restrict: {}`, or only `false` values                   | nothing                                                            |
+| `root`                                                   | no equivalent                                                      |
+
+What to check:
+
+- `restrict.update` covered `PUT` and `PATCH`, which are two operations now: `"update"` alone leaves the patch exposed.
+- `restrict` never covered the actions: a list naming the generated operations leaves them exposed too. `@Restrict`
+  without list also removes the actions.
+- In Webda 3 a subclass inherited the `@Expose` of its parent, and its own `@Expose` replaced it. In Webda 4 a subclass
+  can only add restrictions: a class that is more exposed than its parent has no direct translation. Move the
+  restriction to the subclasses, or exclude the parent with the `models` parameter of the `DomainService`
+  (`["*", "!App/Parent"]`).
+- In GraphQL, Webda 3 did not apply `restrict.get` and `restrict.query` to the query fields. Webda 4 does, on the
+  subscriptions and the relations too.
+- A child of a model that was not exposed had no REST route without `root`. In Webda 4 it has one: restrict it if it
+  must not.
+
+## `_` and `__` attributes
+
+Webda 3 treated `_name` as read-only and `__name` as server-only. Webda 4 does not read the name of an attribute:
+only `@readOnly` (or the `readonly` modifier) and `@serverOnly` protect it, see
+[Attributes](../Concepts/Models/Models.md#attributes). `webdac code --module visibility` adds the annotations, and
+`webdac build` and the `webda/model-attribute-visibility` ESLint rule report the attributes left without one.
+
+What changes with it:
+
+- a `__name` attribute without `@serverOnly` is sent to clients, and a `_name` one without `@readOnly` is accepted
+  from them;
+- a client sending a `@readOnly` or `@serverOnly` attribute is answered `400` (Webda 3 ignored it);
+- `ctx.write(model)` and the chunks of a streamed operation send the `toDTO()` of the model: a model overriding
+  `toDTO()` starts from `super.toDTO()` to leave its `@serverOnly` attributes out;
+- `getClientWritableAttributes()` is no longer read: an attribute is writable unless annotated;
+- `stripPrivateFields()` and the fourth argument of `JSONUtils.stringify()` are removed;
+- gRPC messages keep their `_name` attributes;
+- an attribute named `__name` is exposed as `_name` in GraphQL, where `__` names are reserved;
+- `InvitationService` refuses to start when its `attribute` or `pendingAttribute` can be set by a client: annotate
+  them on the model.
+
+## `ref.get()` on a missing object
+
+Webda 3 returned `undefined` from `Model.ref(key).get()` and `link.get()` when the object did not exist. Webda 4
+throws a `ModelNotFoundError`, answered as a `404`. Code like this compiles, and its check is never reached:
+
+```typescript
+const project = await Project.ref(uuid).get();
+if (!project) {
+  // Webda 3 only
+}
+```
+
+Where a missing object is an expected case (create on first use, optional parent), call `getOrNull()`: it returns
+`null` instead of throwing. Where the object must exist, drop the check: the `404` is already the answer. See
+[Missing keys](../Concepts/Stores/Repositories.md#missing-keys).
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

@@ -3,6 +3,10 @@ sidebar_label: "@webda/core"
 ---
 # core
 
+<!-- webda-video:webda-core -->
+[![Webda Core](https://i.ytimg.com/vi/xNaS_a7BxiI/hqdefault.jpg)](https://www.youtube.com/watch?v=xNaS_a7BxiI)
+<!-- /webda-video -->
+
 The runtime engine of the [webda.io](https://webda.io) framework. It manages the full lifecycle of a Webda application: loading configuration, instantiating services, routing HTTP requests, managing sessions, and providing cross-cutting concerns like logging, metrics, and caching.
 
 ## Architecture

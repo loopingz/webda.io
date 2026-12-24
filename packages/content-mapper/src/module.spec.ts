@@ -347,6 +347,36 @@ describe("module with a duplicated name", () => {
 });
 
 describe("module model aliases", () => {
+  it("warns about the `_` and `__` attributes that do not state their visibility", () => {
+    const dir = join(here, "..", "test", "visibility-fixture");
+    const session = openSession(join(dir, "tsconfig.json"), dir);
+    try {
+      const { module, errors, warnings } = generateWebdaModule(session.ctx, {
+        appPath: dir,
+        rootDir: join(dir, "src"),
+        outDir: join(dir, "lib"),
+        namespace: "Vis"
+      });
+      expect(errors).toEqual([]);
+      expect(warnings.map(warning => warning.replace(/^.*account\.model\.ts: /, "")).sort()).toEqual([
+        "Account.__password is sent to clients, the `__` prefix does not make it server-only. " +
+          "Add @serverOnly to its JSDoc (`webdac code` does it)",
+        "Account._lastLogin is accepted from clients, the `_` prefix does not make it read-only. " +
+          "Add @readOnly to its JSDoc or make it readonly (`webdac code` does it)",
+        "Credential.__hash is sent to clients, the `__` prefix does not make it server-only. " +
+          "Add @serverOnly to its JSDoc (`webdac code` does it)"
+      ]);
+      expect(warnings.every(warning => /account\.model\.ts: /.test(warning))).toBe(true);
+      // The stated ones are recorded for the runtime, in the model and in the behavior it holds
+      expect((module.models["Vis/Account"].Schemas as any).ServerOnly).toEqual({
+        properties: { __stated: { serverOnly: true }, credential: { $ref: "#/definitions/Credential" } },
+        definitions: { Credential: { properties: { __salt: { serverOnly: true } } } }
+      });
+    } finally {
+      session.dispose();
+    }
+  });
+
   it("collects every @WebdaAlias, completes the namespace and refuses an alias naming another model", () => {
     const dir = join(here, "..", "test", "alias-fixture");
     const session = openSession(join(dir, "tsconfig.json"), dir);
@@ -365,6 +395,51 @@ describe("module model aliases", () => {
         "Garden/Shrub: @WebdaAlias Garden/Tree is the identifier of another model"
       ]);
       expect(buildModelAliases(classOf(session, "garden.model.ts", "Tree"), "Garden")).toEqual([]);
+    } finally {
+      session.dispose();
+    }
+  });
+});
+
+describe("module restrictions", () => {
+  it("records what @Restrict covers and refuses what it cannot apply", () => {
+    const dir = join(here, "..", "test", "restrict-fixture");
+    const session = openSession(join(dir, "tsconfig.json"), dir);
+    try {
+      const { module, errors } = generateWebdaModule(session.ctx, {
+        appPath: dir,
+        rootDir: join(dir, "src"),
+        outDir: join(dir, "lib"),
+        namespace: "Town"
+      });
+      const restrict = (name: string) => module.models[`Town/${name}`].Restrict;
+      // No decorator, no key: committed modules stay byte-identical
+      expect(module.models["Town/City"]).not.toHaveProperty("Restrict");
+      expect(restrict("Vault")).toBe(true);
+      expect(restrict("Safe")).toBe(true);
+      expect(restrict("Order")).toEqual(["create", "delete", "archive", "lock.open"]);
+      // Inherited, and only added to
+      expect(restrict("SmallVault")).toBe(true);
+      expect(restrict("PlainOrder")).toEqual(["create", "delete", "archive", "lock.open"]);
+      expect([...(restrict("SubOrder") as string[])].sort()).toEqual([
+        "archive",
+        "create",
+        "delete",
+        "lock.open",
+        "query"
+      ]);
+      const reported = errors
+        .filter(error => error.includes("@Restrict"))
+        .map(error => error.replace(/^.*town\.model\.ts: /, ""));
+      const names = "create, get, update, patch, delete, query, lock.open, lock.close";
+      expect(reported).toEqual([
+        `@Restrict of Town/Typo: unknown operation "creat", use one of ${names}`,
+        `@Restrict of Town/Typo: unknown operation "lock.brake", use one of ${names}`,
+        `@Restrict of Town/Typo: unknown operation "Delete", use one of ${names}`,
+        "@Restrict of Town/Computed: NAME is not a string literal",
+        "@Restrict of Town/Computed: ...[NAME] is not a string literal",
+        "@Restrict of NotAModel has no effect, the class is not a model"
+      ]);
     } finally {
       session.dispose();
     }

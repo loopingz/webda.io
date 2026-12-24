@@ -3,6 +3,10 @@ sidebar_label: "@webda/runtime"
 ---
 # runtime
 
+<!-- webda-video:webda-runtime -->
+[![Webda Runtime](https://i.ytimg.com/vi/mxvBtsk26qo/hqdefault.jpg)](https://www.youtube.com/watch?v=mxvBtsk26qo)
+<!-- /webda-video -->
+
 > Webda runtime service bundle — cluster coordination, proxy, invitation system, version endpoint, and core utility models bundled for use in any Webda deployment.
 
 ## When to use it

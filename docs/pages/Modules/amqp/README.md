@@ -3,6 +3,10 @@ sidebar_label: "@webda/amqp"
 ---
 # amqp
 
+<!-- webda-video:webda-amqp -->
+[![Webda AMQP](https://i.ytimg.com/vi/sU9MRTbJU7w/hqdefault.jpg)](https://www.youtube.com/watch?v=sU9MRTbJU7w)
+<!-- /webda-video -->
+
 > RabbitMQ-backed Queue and Pub/Sub services for Webda — drop-in replacements for in-memory transports when you need durable, cross-process messaging.
 
 ## When to use it

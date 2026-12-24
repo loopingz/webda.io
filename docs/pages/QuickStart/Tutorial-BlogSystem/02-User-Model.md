@@ -9,7 +9,7 @@ sidebar_label: "02 — User Model"
 
 **Files touched:** `src/models/User.model.ts`.
 
-**Concepts:** `UuidModel`, JSDoc validation, private `__` fields, `canAct` (static and instance forms), static and instance `@Operation`s, model events.
+**Concepts:** `UuidModel`, JSDoc validation, `@serverOnly` attributes, `canAct` (static and instance forms), static and instance `@Operation`s, model events.
 
 ## Walkthrough
 
@@ -255,7 +255,7 @@ ALICE=dc07c3d6-debc-4812-9a63-aadd6ac43b8a   # your value
 ```
 
 :::note Differences from `sample-apps/blog-system`
-The finished `sample-apps/blog-system/src/models/User.model.ts` uses Node's built-in `node:crypto` `scrypt` for `setPassword()` (with `bcryptjs` fallback in `verifyPassword()`) and preserves own properties plus `[WEBDA_STORAGE]` in `toJSON()` so stores can persist `__password` and `__email` (the public serializer strips `__`-prefixed fields from HTTP responses).
+The finished `sample-apps/blog-system/src/models/User.model.ts` uses Node's built-in `node:crypto` `scrypt` for `setPassword()` (with `bcryptjs` fallback in `verifyPassword()`) and preserves own properties plus `[WEBDA_STORAGE]` in `toJSON()` so stores can persist `__password` and `__email` (both are marked `@serverOnly`, so they are left out of HTTP responses).
 :::
 
 **Log in later** with the same cookie jar:

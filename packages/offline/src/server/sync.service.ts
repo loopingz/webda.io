@@ -6,6 +6,7 @@ import {
   WebdaError,
   assertFilterOnly,
   checkModelPermission,
+  isModelRestricted,
   assertNoPrivateFields,
   serializeSubjectKey,
   parseSubjectKey,
@@ -208,6 +209,11 @@ export class SyncService extends Service<SyncServiceParameters> {
       const schema: any = useApplication().getSchema(id);
       if (schema && !schema.properties?._rev) {
         throw new Error(`SyncService: model ${id} must declare _rev (implement Syncable)`);
+      }
+      // Pulls and snapshots are a query then a read of each object
+      const restricted = ["get", "query"].filter(operation => isModelRestricted(model, operation));
+      if (restricted.length) {
+        throw new Error(`SyncService: model ${id} cannot be synced, its @Restrict covers ${restricted.join(" and ")}`);
       }
       this.hook(id, model);
     }
@@ -464,7 +470,7 @@ export class SyncService extends Service<SyncServiceParameters> {
         throw new WebdaError.BadRequest("Query syntax error");
       }
       assertFilterOnly(validator);
-      assertNoPrivateFields(validator);
+      assertNoPrivateFields(validator, useModel(scope.model));
       const parsed: any = validator.getQuery();
       if (parsed.limit !== undefined || parsed.offset || parsed.orderBy?.length) {
         throw new WebdaError.BadRequest("Scope query cannot contain LIMIT, OFFSET or ORDER BY");
@@ -754,6 +760,9 @@ export class SyncService extends Service<SyncServiceParameters> {
       return this.rejected(mutationId, "NOT_SYNCED", `Model ${modelId} is not synced`);
     }
     const model: any = useModel(modelId);
+    if (["create", "patch", "delete"].includes(m.op) && isModelRestricted(model, m.op)) {
+      return this.rejected(mutationId, "FORBIDDEN", `Operation ${m.op} is not available on ${modelId}`);
+    }
     const fields = this.pkFields(modelId);
     const pk = parseSubjectKey(fields, m.ref.key);
     if (pk === undefined) {

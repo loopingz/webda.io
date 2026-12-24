@@ -3,6 +3,10 @@ sidebar_label: "@webda/aws"
 ---
 # aws
 
+<!-- webda-video:webda-aws -->
+[![Webda AWS](https://i.ytimg.com/vi/Ch9tUM02EW4/hqdefault.jpg)](https://www.youtube.com/watch?v=Ch9tUM02EW4)
+<!-- /webda-video -->
+
 > AWS integration bundle for Webda — DynamoDB Store, S3 Binary, SQS Queue, CloudWatch Logger, Secrets Manager, Lambda server, Route53, and Lambda/CloudFormation deployers in one package.
 
 ## When to use it

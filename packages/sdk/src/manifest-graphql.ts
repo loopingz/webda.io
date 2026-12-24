@@ -20,7 +20,7 @@ interface ModelFields {
   /**
    * Get
    */
-  get: string;
+  get?: string;
   /**
    * Key
    */
@@ -28,7 +28,7 @@ interface ModelFields {
   /**
    * Query
    */
-  query: string;
+  query?: string;
   /**
    * Create
    */

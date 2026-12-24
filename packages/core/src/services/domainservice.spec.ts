@@ -5,13 +5,11 @@ import bcrypt from "bcryptjs";
 import {
   DomainServiceParameters,
   DomainService,
-  stripPrivateFields,
+  copyClientInput,
   sanitizeModelInput,
-  prepareCreateInput,
-  getReadOnlyAttributes,
-  getServerOnlyAttributes,
-  getClientWritableAttributes
+  prepareCreateInput
 } from "./domainservice.service.js";
+import { getReadOnlyAttributes, getServerOnlyAttributes } from "../models/visibility.js";
 import { registerLoginMfa } from "../models/mfa.model.js";
 import { callOperation, canCallOperation, listOperations } from "../core/operations.js";
 import { OperationContext } from "../contexts/operationcontext.js";
@@ -387,22 +385,21 @@ class DomainServiceTest extends WebdaApplicationTest {
   }
 
   @test
-  stripPrivateFieldsHelper() {
-    assert.deepStrictEqual(stripPrivateFields({ a: 1, __b: 2, c: { __d: 1, e: [{ __f: 1, g: 2 }, 3] }, h: null }), {
-      a: 1,
-      c: { e: [{ g: 2 }, 3] },
-      h: null
-    });
-    assert.deepStrictEqual(stripPrivateFields({ p: { __hash: "x" } }), { p: {} });
-    assert.strictEqual(stripPrivateFields("x"), "x");
-    // Prototype pollution vectors are dropped
-    const polluted = stripPrivateFields(
+  copyClientInputHelper() {
+    // The name of a key means nothing: a copy keeps the `_` and `__` keys
+    const input = { a: 1, __b: 2, c: { __d: 1, e: [{ _f: 1, g: 2 }, 3] }, h: null };
+    const copy = copyClientInput(input);
+    assert.deepStrictEqual(copy, input);
+    assert.notStrictEqual(copy.c, input.c);
+    assert.strictEqual(copyClientInput("x"), "x");
+    // Prototype pollution vectors are dropped, at any depth
+    const polluted = copyClientInput(
       JSON.parse('{"a":1,"constructor":{"x":1},"prototype":{"y":1},"n":{"__proto__":{"polluted":true},"ok":1}}')
     );
     assert.deepStrictEqual(polluted, { a: 1, n: { ok: 1 } });
     assert.strictEqual(({} as any).polluted, undefined);
     assert.strictEqual(Object.getPrototypeOf(polluted.n), Object.prototype);
-    assert.strictEqual(stripPrivateFields(undefined), undefined);
+    assert.strictEqual(copyClientInput(undefined), undefined);
   }
 
   /**
@@ -455,16 +452,13 @@ class DomainServiceTest extends WebdaApplicationTest {
     const stored: any = await User.ref(uuid).get();
     assert.ok(await bcrypt.compare("original-pass", stored.password.__hash));
     assert.strictEqual(stored.password.changedAt, 1);
-    assert.strictEqual(stored.__foo, undefined);
     return stored;
   }
 
   @test
   async behaviorAttributesNotClientWritablePatch() {
     await this.withPasswordBehavior(async (run, User, uuid) => {
-      await run({ uuid, displayName: "Patched", __foo: "x", password: { changedAt: 1, __hash: "h" } }, s =>
-        s.modelPatch()
-      );
+      await run({ uuid, displayName: "Patched", password: { changedAt: 1, __hash: "h" } }, s => s.modelPatch());
       const stored = await this.assertPasswordIntact(User, uuid);
       assert.strictEqual(stored.displayName, "Patched");
     });
@@ -1198,9 +1192,6 @@ class DomainServiceTest extends WebdaApplicationTest {
 
   @test
   async helpersAndKeysFromTheBody() {
-    assert.deepStrictEqual(getClientWritableAttributes({ getClientWritableAttributes: () => ["_roles"] }), ["_roles"]);
-    assert.deepStrictEqual(getClientWritableAttributes({ getClientWritableAttributes: () => undefined }), []);
-    assert.deepStrictEqual(getClientWritableAttributes(undefined), []);
     // A schema without properties declares no read-only attribute
     assert.deepStrictEqual(
       getReadOnlyAttributes({
@@ -1214,17 +1205,22 @@ class DomainServiceTest extends WebdaApplicationTest {
       ["createdAt"]
     );
 
-    // `@serverOnly` attributes are marked in the stored schema, and are never taken from client input
+    // The compiler records the `@serverOnly` attributes in the `ServerOnly` schema: never taken from client input
     const account = {
       Metadata: {
         Schemas: {
           Input: { type: "object" },
-          Stored: { type: "object", properties: { passwordHash: { serverOnly: true }, name: { type: "string" } } }
+          Stored: { type: "object", properties: { passwordHash: { serverOnly: true }, name: { type: "string" } } },
+          // An object holding a server-only attribute is not one itself
+          ServerOnly: { properties: { passwordHash: { serverOnly: true }, keys: { properties: { k: {} } } } }
         }
       }
     };
     assert.deepStrictEqual(getServerOnlyAttributes(account), ["passwordHash"]);
     assert.deepStrictEqual(getServerOnlyAttributes(null), []);
+    // Metadata without schemas
+    assert.deepStrictEqual(getReadOnlyAttributes({ Metadata: {} }), []);
+    assert.deepStrictEqual(getServerOnlyAttributes({ Metadata: {} }), []);
     assert.deepStrictEqual(getServerOnlyAttributes({ Metadata: { Schemas: {} } }), []);
     assert.deepStrictEqual(sanitizeModelInput(account as any, { passwordHash: "h", name: "n" }), { name: "n" });
 
@@ -1313,6 +1309,45 @@ class DomainServiceTest extends WebdaApplicationTest {
       app.getBehaviorMetadata = getBehaviorMetadata;
     }
     assert.strictEqual(Object.keys(useInstanceStorage().operations!).length, before);
+  }
+
+  @test
+  async behaviorAttributeWithLeadingUnderscoreRegistersItsOperations() {
+    const { Brand } = this.setupBrandRepo();
+    const service = new DomainService("DomainService", new DomainServiceParameters().load({}));
+    const app: any = useApplication();
+    const getBehaviorMetadata = app.getBehaviorMetadata;
+    app.getBehaviorMetadata = () => ({ Actions: { attach: {} } });
+    const operations = useInstanceStorage().operations!;
+    const Metadata = (attributes: string[]) => ({
+      Identifier: "WebdaDemo/UnderscoreJob",
+      Relations: { behaviors: attributes.map(attribute => ({ attribute, behavior: "WebdaDemo/Files" })) }
+    });
+    try {
+      service.addBehaviorOperations(Brand as any, Metadata(["_outputs", "__my_files"]), "UnderscoreJob");
+      // The id is built from the letters of the attribute, the path and the dispatch keep its real name
+      const attach = operations["UnderscoreJob.Outputs.Attach"];
+      assert.strictEqual((attach.context as any).attribute, "_outputs");
+      assert.strictEqual((attach.context as any).restPath, "{uuid}/_outputs.attach");
+      assert.strictEqual((attach.rest as any).path, "{uuid}/_outputs.attach");
+      assert.strictEqual(attach.summary, "Attach on UnderscoreJob._outputs");
+      assert.strictEqual((operations["UnderscoreJob.MyFiles.Attach"].context as any).attribute, "__my_files");
+      // Two attributes giving the same id are refused instead of one replacing the other
+      assert.throws(
+        () => service.addBehaviorOperations(Brand as any, Metadata(["outputs", "_outputs"]), "UnderscoreJob"),
+        /UnderscoreJob: behavior attributes "outputs" and "_outputs" both give the operation id UnderscoreJob\.Outputs/
+      );
+      // No letter to build an id from
+      assert.throws(
+        () => service.addBehaviorOperations(Brand as any, Metadata(["_1"]), "UnderscoreJob"),
+        /"_1" contains no ASCII letter/
+      );
+    } finally {
+      app.getBehaviorMetadata = getBehaviorMetadata;
+      Object.keys(operations)
+        .filter(id => id.startsWith("UnderscoreJob"))
+        .forEach(id => delete operations[id]);
+    }
   }
 
   @test

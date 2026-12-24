@@ -16,7 +16,7 @@ function crypto(): { encrypt(data: any): Promise<string>; decrypt(token: string)
 /**
  * A model field encrypted at rest with the CryptoService
  *
- * Only the ciphertext is stored (`__ciphertext`, server-only: `__` keys never reach a public output). The value is
+ * Only the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is
  * JSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with
  * that key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService
  * keeps the old key.
@@ -32,7 +32,10 @@ function crypto(): { encrypt(data: any): Promise<string>; decrypt(token: string)
  * @WebdaBehavior Webda/Encrypted
  */
 export class EncryptedField<T = any> {
-  /** Encrypted value (a JWT wrapping the AES ciphertext), never output */
+  /**
+   * Encrypted value (a JWT wrapping the AES ciphertext), never output
+   * @serverOnly
+   */
   __ciphertext?: string;
 
   /**

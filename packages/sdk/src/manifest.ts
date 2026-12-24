@@ -1,6 +1,7 @@
 import {
   RESTOperationsTransport,
   getOperationStreaming,
+  isModelRestricted,
   listFullOperations,
   useApplication,
   useCore,
@@ -434,6 +435,8 @@ export class SdkManifestBuilder {
     for (const modelClass of Object.values(allModels)) {
       const metadata: any = (modelClass as any)?.Metadata;
       if (!metadata || !app.isFinalModel(metadata.Identifier)) continue;
+      // Nothing of the model is in the domain: its shape does not go to the clients either
+      if (isModelRestricted(modelClass)) continue;
       // `isFinalModel` only accepts a registered identifier
       const id: string = metadata.Identifier;
       const output = metadata.Schemas?.Output ?? metadata.Schemas?.Input;

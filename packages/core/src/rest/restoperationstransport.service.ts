@@ -1,5 +1,5 @@
 import { bind, QueryValidator } from "@webda/ql";
-import { TransformCase, TransformCaseType } from "@webda/utils";
+import { operationIdSegment, TransformCase, TransformCaseType } from "@webda/utils";
 import { OperationsTransport, OperationsTransportParameters } from "../services/operationstransport.js";
 import { OperationDefinition } from "../core/icore.js";
 import { OpenAPIWebdaDefinition } from "./irest.js";
@@ -26,6 +26,7 @@ import { hasSchema } from "../schemas/hooks.js";
 import { QUERY_DESCRIPTION, QUERY_RESULTS_DESCRIPTION, QUERY_TOTAL_SCHEMA } from "../models/permissions.js";
 import type { ModelClass } from "@webda/models";
 import type { ModelAction } from "../models/types.js";
+import { isModelRestricted } from "../models/restrict.js";
 import type { ModelGraphBehaviorDefinition, ModelMetadata } from "@webda/compiler";
 import { bindRestInput, resolveInputSchema, inputSchemaToOpenAPI } from "./binding.js";
 
@@ -1013,6 +1014,10 @@ export class RESTOperationsTransport<
 
     const hasUpdate = operations[updateOpId] !== undefined;
     const hasPatch = operations[patchOpId] !== undefined;
+    // The other verb must not serve what `@Restrict` keeps out of the domain
+    const model = useApplication().getModels()[identifier];
+    const servesPut = hasUpdate || !model || !isModelRestricted(model, "update");
+    const servesPatch = hasPatch || !model || !isModelRestricted(model, "patch");
     const describe = (operationId: string, verb: "Update" | "Patch") => ({
       tags: [shortId],
       operationId,
@@ -1051,8 +1056,8 @@ export class RESTOperationsTransport<
     const updateInfo = hasUpdate ? describe(updateOpId, "Update") : undefined;
     const patchInfo = hasPatch ? describe(patchOpId, "Patch") : undefined;
     const openapi: OpenAPIWebdaDefinition = {
-      put: updateInfo ?? servedBy(patchInfo!),
-      patch: patchInfo ?? servedBy(updateInfo!)
+      ...(servesPut ? { put: updateInfo ?? servedBy(patchInfo!) } : {}),
+      ...(servesPatch ? { patch: patchInfo ?? servedBy(updateInfo!) } : {})
     };
 
     // Use the update op's declared REST path so URL params match the PK fields.
@@ -1063,7 +1068,7 @@ export class RESTOperationsTransport<
     // (modelUpdate's load() already merges, which is patch semantics).
     this.addRoute(
       `${prefix}/${pathSuffix}`,
-      ["PUT", "PATCH"],
+      [...(servesPut ? ["PUT" as const] : []), ...(servesPatch ? ["PATCH" as const] : [])],
       (context: WebContext) => {
         this.clearParentParameters(context);
         const method = context.getHttpContext().getMethod();
@@ -1247,7 +1252,7 @@ export class RESTOperationsTransport<
     if (!behaviorMeta) {
       return;
     }
-    const attributeCap = behavior.attribute.substring(0, 1).toUpperCase() + behavior.attribute.substring(1);
+    const attributeCap = operationIdSegment(behavior.attribute);
 
     const ops = useInstanceStorage().operations;
     Object.keys(behaviorMeta.Actions || {}).forEach(actionName => {

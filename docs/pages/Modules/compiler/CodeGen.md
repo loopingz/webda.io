@@ -53,16 +53,22 @@ the request-filter or CORS-filter interfaces are now registered automatically fr
 
 ### `visibility`
 
-Webda 3 read the visibility of a model attribute from its name. Webda 4 generates the schemas of a model from
-its declaration, so the intent is written as an annotation. The module adds, in the models (classes extending
-a `*Model` class or tagged `@WebdaModel`):
+Webda 3 read the visibility of a model attribute from its name. In Webda 4 the name means nothing, to the schemas
+and at runtime: the intent is written as an annotation. The module adds, in the models (classes extending a
+`*Model` class, a model of the framework such as `User`, or a class tagged `@WebdaModel`, and the classes extending
+those):
 
 | Attribute | Added to its JSDoc |
 | --- | --- |
 | `_name` | `@readOnly`, unless it is `readonly` or already tagged |
 | `__name` | `@serverOnly`, unless already tagged or `@SchemaIgnore` |
 
+In a `@WebdaBehavior` class only the `__name` attributes are annotated: a client never writes the state of a
+behavior.
+
 The attributes keep their name. Private, protected and static attributes are left alone: they are in no schema.
+Run it before deploying on Webda 4: an attribute without annotation is sent to clients and accepted from them.
+`webdac build` warns about each prefixed attribute left without annotation.
 See [Models](../../Concepts/Models/Models.md#attributes).
 
 ### `modelFiles`

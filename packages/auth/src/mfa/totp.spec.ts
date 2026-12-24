@@ -142,6 +142,9 @@ class TotpTest extends AuthTest {
     const confirmed: any = await this.op("User.Mfa.Confirm", { method: "totp", code: confirmCode }, ctx);
     assert.ok(Array.isArray(confirmed.recoveryCodes));
     assert.strictEqual(confirmed.recoveryCodes.length, 10);
+    // New tokens, without their refresh family
+    assert.ok(confirmed.accessToken && confirmed.refreshToken && confirmed.expiresIn);
+    assert.strictEqual("family" in confirmed, false);
     assert.ok(this.events.includes("Authentication.MfaEnabled"));
 
     // Session is verified and amr includes totp
@@ -760,6 +763,7 @@ class TotpTest extends AuthTest {
     assert.strictEqual(stepUp.status, "ok");
     assert.ok(stepUp.accessToken);
     assert.ok(stepUp.refreshToken);
+    assert.strictEqual("family" in stepUp, false);
     const claims = await useService("TokenService").verifyAccess(stepUp.accessToken);
     assert.strictEqual(claims.fam, tokens.family);
     assert.ok(claims.mfaAt >= before);

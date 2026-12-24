@@ -223,13 +223,7 @@ export class InvitationParameters extends ServiceParameters {
     }
     this.mapFields ??= [];
     this.multiple ??= true;
-    if (!this.attribute.startsWith("_")) {
-      throw new Error(`Attribute '${this.attribute}' needs to start with a _ to be only modified by server`);
-    }
     this.pendingAttribute ??= `${this.attribute}Pending`;
-    if (!this.pendingAttribute.startsWith("_")) {
-      throw new Error(`Attribute '${this.pendingAttribute}' needs to start with a _ to be only modified by server`);
-    }
     if (this.autoAccept && !this.multiple) {
       throw new Error(`You cannot have multiple=false with autoAccept=true`);
     }
@@ -292,6 +286,14 @@ export class InvitationService<
     );
     this.model = useModel(this.parameters.model);
     const Metadata = useModelMetadata(this.model as any);
+    // The invitations are written by this service only: a client must not be able to send them
+    for (const attribute of [this.parameters.attribute, this.parameters.pendingAttribute]) {
+      if (Object.keys(Metadata.Schemas?.Input?.properties ?? {}).includes(attribute)) {
+        throw new Error(
+          `Attribute '${attribute}' of ${this.parameters.model} can be set by a client: make it @readOnly or @serverOnly`
+        );
+      }
+    }
     const url = this.getParameters().url || `/${Metadata.Plural}`;
     // Register routes
     this.addRoute(`${url}/{uuid}/invitations`, ["GET", "POST", "PUT", "DELETE"], this.invite, {

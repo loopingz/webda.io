@@ -60,8 +60,8 @@ export class UserEvents<T extends User> {
  * - anyone may read a profile (username, name, bio, website); the email is shown to its owner only;
  * - accounts are created with the `register` operation, which hashes the password; `POST /users` is refused;
  * - a user may update, delete, follow and unfollow with its own account only;
- * - the password hash (`__password`) and the email (`__email`) are private fields: never sent to clients, never
- *   taken from client input (`__` attributes are stripped from every input).
+ * - the password hash (`__password`) and the email (`__email`) are `@serverOnly`: never sent to clients, never
+ *   accepted from them (a client sending one is answered 400).
  */
 export class User extends UuidModel {
   /**
@@ -181,9 +181,9 @@ export class User extends UuidModel {
   /**
    * JSON form of the user, written by the stores and sent in the responses
    *
-   * The stores serialize models through `toJSON`: it must keep every field, private ones included, or they are not
-   * persisted (the password hash, the email, the dates). The responses strip the `__` fields (public audience of
-   * `JSONUtils.stringify`), so they never leave the server. The owner also gets its email as `email`: derived for
+   * The stores serialize models through `toJSON`: it must keep every field, server-only ones included, or they are
+   * not persisted (the password hash, the email, the dates). The responses send `toDTO()`, which removes the
+   * `@serverOnly` attributes from it, so they never leave the server. The owner also gets its email as `email`: derived for
    * the current viewer, never taken from a stored copy.
    * @returns the user fields
    */

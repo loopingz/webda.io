@@ -3,6 +3,10 @@ sidebar_label: "@webda/content-mapper"
 ---
 # content-mapper
 
+<!-- webda-video:webda-content-mapper -->
+[![Webda Content Mapper](https://i.ytimg.com/vi/O7_G_ooptQA/hqdefault.jpg)](https://www.youtube.com/watch?v=O7_G_ooptQA)
+<!-- /webda-video -->
+
 Webda's compile-time code generation, as a [TypeScript 7.1 content mapper](https://webda.io/contribute/TypeScript%207%20Content%20Mappers).
 
 TypeScript 7 removed custom emit transformers, `ts-patch` and language-service plugins. This package replaces them

@@ -3,6 +3,10 @@ sidebar_label: "@webda/cloudevents"
 ---
 # cloudevents
 
+<!-- webda-video:webda-cloudevents -->
+[![Webda CloudEvents](https://i.ytimg.com/vi/1WjYG0GWJew/hqdefault.jpg)](https://www.youtube.com/watch?v=1WjYG0GWJew)
+<!-- /webda-video -->
+
 > CloudEvents v1.0 producer and consumer utilities for Webda — receive CloudEvents over HTTP (`CloudEventsReceiver`), publish and consume through a Knative Eventing Broker (`KnativeBrokerPubSub`), validate, emit and subscribe with the `Subscription` filters.
 
 ## When to use it

@@ -167,7 +167,7 @@ The compiler writes `"x-webda-sanitize": "<mode>"` on the property in the model 
 - on a free-form value (`any`, `unknown`, `Record<string, unknown>`, an array of those), whose content no schema describes, the mode applies to every text of the value, at any depth (a JSON document from a third-party editor, a drawing scene). Use it only for data that is never rendered as HTML;
 - on any other type the tag is ignored: an object with declared properties is tagged attribute by attribute (tag the attributes of a nested object or of the items of an array of objects), and in a union of a text and something else only the text takes the mode;
 - the text is validated as it is stored: `@pattern`, `@maxLength`... see the sanitized text, which for `none` is what the client sent. A text kept as sent can hold `<script>`: escape it wherever it is rendered, and constrain it with `@pattern` when it must not hold control characters;
-- private (`__`), server-managed (`_`), protected and `@readOnly` attributes are still removed from client input, tagged or not (see [Client input](./Permissions.md#client-input));
+- `@serverOnly`, `@readOnly` and protected attributes are still removed from client input, tagged or not (see [Client input](./Permissions.md#client-input));
 - a mode this version does not know is sanitized like `text`.
 
 #### `html`
@@ -255,6 +255,10 @@ export class Category extends Model {
 // PUT /categories (query)
 // GET /categories/:slug
 ```
+
+## Exposure — `@Restrict`
+
+Every model is exposed on every transport by default. `@Restrict` keeps a model out, `@Restrict("create", "delete")` only the listed operations. See [Exposure](../../Concepts/Models/Models.md#exposure).
 
 ## Permission guard — `canAct`
 

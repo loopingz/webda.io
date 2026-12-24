@@ -16,6 +16,7 @@ import type { Repository } from "./repositories/repository.js";
 import { ObjectSerializer, registerSerializer, type SerializerContext } from "@webda/serialize";
 import { LoadParameters } from "./types.js";
 import { RepositoryStorageClassMixIn } from "./repositories/hooks.js";
+import { stripServerOnly } from "./visibility.js";
 
 /**
  * Make all properties optional except those in K.
@@ -285,9 +286,9 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
   }
 
   /**
-   * Public representation of the model: its JSON form without its `@serverOnly`
-   * attributes, and without `__`-prefixed keys at any depth (the Webda 3
-   * spelling of server-only). Dates are serialized as strings.
+   * Public representation of the model: its JSON form without the `@serverOnly`
+   * attributes, its own and those of the behaviors and objects it holds. Dates
+   * are serialized as strings.
    *
    * Implemented as a `JSON.parse(JSON.stringify(this))` round-trip, so circular
    * references throw, BigInt throws and Buffers become `{ type: "Buffer", data }`.
@@ -295,24 +296,8 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
    * @returns the DTO
    */
   toDTO(): SelfDTO<this> {
-    const strip = (value: any): any => {
-      if (Array.isArray(value)) return value.map(strip);
-      if (value && typeof value === "object") {
-        const out: any = {};
-        for (const [k, v] of Object.entries(value)) {
-          if (!k.startsWith("__")) out[k] = strip(v);
-        }
-        return out;
-      }
-      return value;
-    };
-    const dto = strip(JSON.parse(JSON.stringify(this)));
-    // `@serverOnly` attributes are marked in the stored schema of the model
-    const stored = (this.constructor as any).Metadata?.Schemas?.Stored?.properties ?? {};
-    for (const name in stored) {
-      if (stored[name]?.serverOnly === true) delete dto[name];
-    }
-    return dto;
+    // The compiler records the `@serverOnly` attributes of the model in its `ServerOnly` schema
+    return stripServerOnly(JSON.parse(JSON.stringify(this)), (this.constructor as any).Metadata?.Schemas?.ServerOnly);
   }
 
   /**

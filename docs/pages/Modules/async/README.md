@@ -3,6 +3,10 @@ sidebar_label: "@webda/async"
 ---
 # async
 
+<!-- webda-video:webda-async -->
+[![Webda Async](https://i.ytimg.com/vi/xBqizkSvY9w/hqdefault.jpg)](https://www.youtube.com/watch?v=xBqizkSvY9w)
+<!-- /webda-video -->
+
 > Durable asynchronous job orchestration for Webda — queue a service method call, track its status, and optionally schedule it for later execution.
 
 ## When to use it

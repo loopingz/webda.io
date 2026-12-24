@@ -223,8 +223,10 @@ class RESTOperationsTransportTest extends WebdaApplicationTest {
     app.behaviors[behavior] = { metadata: { Actions: { multi: { methods: ["POST", "PATCH"] }, fallback: {} } } };
     operations["Legacy.Payload.Multi"] = operation("Legacy.Payload.Multi");
     operations["Legacy.Payload.Fallback"] = operation("Legacy.Payload.Fallback");
+    operations["Legacy.Outputs.Fallback"] = operation("Legacy.Outputs.Fallback");
     try {
       transport.exposeBehaviorRoutes("/legacy", "Legacy", "", "", { behavior, attribute: "payload" });
+      transport.exposeBehaviorRoutes("/legacy", "Legacy", "", "", { behavior, attribute: "_outputs" });
       const doc: any = useRouter().exportOpenAPI();
       assert.strictEqual(doc.paths["/legacy/global"].put.operationId, "Legacy.Global");
       assert.strictEqual(doc.paths["/legacy/{uuid}/instance"].put.operationId, "Legacy.Instance");
@@ -232,6 +234,8 @@ class RESTOperationsTransportTest extends WebdaApplicationTest {
       assert.strictEqual(doc.paths["/legacy/{uuid}/payload.multi"].post.operationId, "Legacy.Payload.Multi");
       assert.strictEqual(doc.paths["/legacy/{uuid}/payload.multi"].patch.operationId, undefined);
       assert.ok(doc.paths["/legacy/{uuid}/payload.fallback"].put);
+      // The route keeps the attribute name, the operation id only its letters
+      assert.strictEqual(doc.paths["/legacy/{uuid}/_outputs.fallback"].put.operationId, "Legacy.Outputs.Fallback");
       const schemaName = "Legacy.OptionalBody";
       app.getSchemas()[schemaName] = { type: "object", properties: { optional: { type: "string" } } };
       registerSchema(schemaName, app.getSchemas()[schemaName], true);

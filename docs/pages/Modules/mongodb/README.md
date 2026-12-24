@@ -3,6 +3,10 @@ sidebar_label: "@webda/mongodb"
 ---
 # mongodb
 
+<!-- webda-video:webda-mongodb -->
+[![Webda MongoDB](https://i.ytimg.com/vi/WbnMr1OhmRM/hqdefault.jpg)](https://www.youtube.com/watch?v=WbnMr1OhmRM)
+<!-- /webda-video -->
+
 > MongoDB-backed Store for Webda — persists any model to MongoDB using the JSONB document model, with full query, pagination, and update-condition support.
 
 ## When to use it

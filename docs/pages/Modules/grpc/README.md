@@ -3,6 +3,10 @@ sidebar_label: "@webda/grpc"
 ---
 # grpc
 
+<!-- webda-video:webda-grpc -->
+[![Webda gRPC](https://i.ytimg.com/vi/7U8lNqhHHcY/hqdefault.jpg)](https://www.youtube.com/watch?v=7U8lNqhHHcY)
+<!-- /webda-video -->
+
 > gRPC transport for Webda — exposes registered operations as gRPC services over HTTP/2, with auto-generated `.proto` files from the operation registry.
 
 ## When to use it
@@ -70,6 +74,27 @@ export class PostService extends Service {
 //    grpcurl -plaintext -d '{"title":"Hello"}' localhost:50051 webda.PostService/CreatePost
 ```
 
+## Generated messages
+
+`webdac build` writes one message per schema the operations use. A model gets two:
+
+- `<Model>`, from its output schema: what `Get`, `Create`, `Update`, `Patch` and `Query` return, with the
+  fields the server sets (creation date, binaries...).
+- `<Model>Input`, from its input schema: what `Create`, `Update` and `Patch` accept.
+
+```proto
+service TaskService {
+  rpc Create(TaskInput) returns (Task);
+  rpc Get(TaskPrimaryKey) returns (Task);
+}
+```
+
+- A link to another model (`ModelLink`, the owner of an `OwnerModel`...) is a `string`: its key.
+- A field is in a message when it is in the schema the message comes from: mark it `@readOnly` to keep it
+  out of `<Model>Input`.
+- A union with a single scalar type among its members (`string | null`) is that scalar. Any other union, and
+  an object without declared properties, is a `google.protobuf.Struct`.
+
 ## Partial query results
 
 A Query RPC takes a WebdaQL filter, or `SELECT title, status WHERE ...` to get only those fields plus the primary
@@ -85,7 +110,7 @@ and input messages reach the operation as they are received. Request metadata is
 signatures, and for the same `async *connect(frames)` served as a WebSocket by the REST transport.
 
 Messages are the JSON-equivalent objects of the operation: a chunk that is not an object is sent as `{ value }` and
-`__`-prefixed keys never leave the server. A compressed message ends the call with `UNIMPLEMENTED`, a message over
+a model is sent as its `toDTO()`, without its `@serverOnly` attributes. A compressed message ends the call with `UNIMPLEMENTED`, a message over
 4 MiB (`GRPC_MAX_MESSAGE_SIZE`) with `RESOURCE_EXHAUSTED`, and one that cannot be decoded with `INVALID_ARGUMENT`. When
 the client cancels, the generator's `return()` is called so its `finally` runs; an operation that throws
 `OperationCancelledError` while the client is still connected ends with `CANCELLED`.

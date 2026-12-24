@@ -64,12 +64,23 @@ export interface LintOptions {
 }
 
 /**
+ * Sections of a dependency module merged by default
+ */
+const MERGED_SECTIONS = ["moddas", "deployers", "schemas", "models"] as const;
+
+/**
  * Scan a single `node_modules` directory for `webda.module.json` files
  * @param dir - the `node_modules` directory path
  * @param mod - the module object to merge into
  * @param seen - set of already-visited directories
+ * @param sections - the sections to merge
  */
-function scanNodeModules(dir: string, mod: WebdaModule, seen: Set<string>): void {
+function scanNodeModules(
+  dir: string,
+  mod: WebdaModule,
+  seen: Set<string>,
+  sections: readonly (keyof WebdaModule)[]
+): void {
   if (!existsSync(dir)) return;
   const scan = (current: string, depth: number = 0) => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
@@ -96,9 +107,9 @@ function scanNodeModules(dir: string, mod: WebdaModule, seen: Set<string>): void
       if (!existsSync(modFile)) continue;
       try {
         const depMod = FileUtils.load(modFile, "json") as WebdaModule;
-        for (const section of ["moddas", "deployers", "schemas", "models"] as const) {
-          if (depMod[section]) {
-            (mod as any)[section] = { ...(mod as any)[section], ...depMod[section] };
+        for (const section of sections) {
+          if ((depMod as any)[section]) {
+            (mod as any)[section] = { ...(mod as any)[section], ...(depMod as any)[section] };
           }
         }
         if (depMod.capabilities) {
@@ -116,12 +127,17 @@ function scanNodeModules(dir: string, mod: WebdaModule, seen: Set<string>): void
  * Scan `node_modules` up the directory tree and merge dependency `webda.module.json` metadata
  * @param projectPath - the project root path
  * @param mod - the module object to merge into
+ * @param sections - the sections to merge
  */
-export function mergeDependencyModules(projectPath: string, mod: WebdaModule): void {
+export function mergeDependencyModules(
+  projectPath: string,
+  mod: WebdaModule,
+  sections: readonly (keyof WebdaModule)[] = MERGED_SECTIONS
+): void {
   const seen = new Set<string>();
   let current = resolve(projectPath);
   while (true) {
-    scanNodeModules(join(current, "node_modules"), mod, seen);
+    scanNodeModules(join(current, "node_modules"), mod, seen, sections);
     const parent = resolve(join(current, ".."));
     if (parent === current) break;
     current = parent;

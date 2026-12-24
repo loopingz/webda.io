@@ -1,5 +1,9 @@
 # Authentication
 
+<!-- webda-video:webda-auth -->
+[![Webda Auth](https://i.ytimg.com/vi/JCDOtp-yYhE/hqdefault.jpg)](https://www.youtube.com/watch?v=JCDOtp-yYhE)
+<!-- /webda-video -->
+
 `@webda/auth` provides login, registration, account linking, password recovery and token issuing for Webda applications.
 It replaces the v3 `Authentication` service (see the [v3 to v4 migration guide](../Migration/Authentication-v3-to-v4.md)).
 

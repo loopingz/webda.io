@@ -3,6 +3,10 @@ sidebar_label: "@webda/cache"
 ---
 # cache
 
+<!-- webda-video:webda-cache -->
+[![Webda Cache](https://i.ytimg.com/vi/RLiodiA8hzY/hqdefault.jpg)](https://www.youtube.com/watch?v=RLiodiA8hzY)
+<!-- /webda-video -->
+
 > Method-level caching decorator library for Webda — annotate any method with `@ProcessCache` or `@ObjectCache` to add TTL, LRU, and statistics-aware memoization with no boilerplate.
 
 ## When to use it

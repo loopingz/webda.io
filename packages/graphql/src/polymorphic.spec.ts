@@ -35,13 +35,15 @@ const referenceSchema: any = {
 function schemaFor(
   links: ModelLinksAny | any[] | undefined | null,
   relations = graph,
-  exposed = ["App/Task", "App/PullRequest"]
+  exposed = ["App/Task", "App/PullRequest"],
+  serverOnly: string[] = []
 ) {
   const service: GraphQLService = Object.create(GraphQLService.prototype);
   (service as any).countOperation = () => {};
   const models = { "App/Task": Task, "App/PullRequest": PullRequest };
   service.app = {
     getModel: id => models[id],
+    getModels: () => models,
     getModelId: object => (object.constructor as any).Metadata?.Identifier
   } as any;
   service.modelsMap = Object.fromEntries(
@@ -57,7 +59,7 @@ function schemaFor(
   );
   const report = new GraphQLObjectType({
     name: "Report",
-    fields: () => service.getGraphQLFieldsFromSchema(referenceSchema, "Report", relations)
+    fields: () => service.getGraphQLFieldsFromSchema(referenceSchema, "Report", relations, false, serverOnly)
   });
   return new GraphQLSchema({
     query: new GraphQLObjectType({
@@ -124,12 +126,13 @@ describe("polymorphic GraphQL relations", () => {
     expect(union.resolveType({})).toBeUndefined();
   });
 
-  it("reads raw references, defaults absent collections, and hides private relation attributes", async () => {
+  it("reads raw references, defaults absent collections, and hides server-only relation attributes", async () => {
     const relations = {
       polymorphicLinks: [...graph.polymorphicLinks, { attribute: "__private", models: ["App/Task"] }]
     };
     for (const value of [undefined, null, [], [{ model: "App/Task", key: "t", rel: "opaque" }]]) {
-      const schema = schemaFor(value, relations);
+      // `__private` is `@serverOnly`
+      const schema = schemaFor(value, relations, undefined, ["__private"]);
       expect(printSchema(schema)).not.toContain("__private");
       const result = await graphql({ schema, source: `{ report { links { model key rel } } }` });
       expect(result.errors).toBeUndefined();

@@ -496,9 +496,10 @@ class GraphQLSanitizeTest extends WebdaApplicationTest {
       "POST",
       "/graphql",
       `{"query": "mutation ($anything: Object) { sanitizeEcho(anything: $anything) }",
-        "variables": {"anything": {"__proto__": {"polluted": true}, "constructor": "c", "prototype": {}, "ok": "<b>t</b>"}}}`
+        "variables": {"anything": {"__proto__": {"polluted": true}, "constructor": "c", "prototype": {}, "toString": "s", "nested": {"valueOf": 1, "n": 1}, "ok": "<b>t</b>"}}}`
     );
-    assert.deepStrictEqual(polluted.data.sanitizeEcho.anything, { ok: "t" });
+    // ... and so are the keys shadowing a member of Object.prototype
+    assert.deepStrictEqual(polluted.data.sanitizeEcho.anything, { nested: { n: 1 }, ok: "t" });
     assert.strictEqual(({} as any).polluted, undefined);
   }
 

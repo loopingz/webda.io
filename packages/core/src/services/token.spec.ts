@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { WebdaApplicationTest } from "../test/application.js";
 import { Session } from "../session/session.js";
-import { InvalidTarget, TokenInvalid, TokenService } from "./token.service.js";
+import { InvalidTarget, toIssuedTokens, TokenInvalid, TokenService } from "./token.service.js";
 import { RefreshToken } from "../models/refreshtoken.model.js";
 import { RevokedAccess } from "../models/revokedaccess.model.js";
 import { useService } from "../core/hooks.js";
@@ -51,6 +51,13 @@ class TokenServiceTest extends WebdaApplicationTest {
     const tokens = await this.service.issue(s);
     assert.strictEqual(tokens.expiresIn, 900);
     assert.ok(s.refreshFamily);
+    // The family is returned to the server code, and is not part of what a client is answered
+    assert.strictEqual(tokens.family, s.refreshFamily);
+    assert.deepStrictEqual(toIssuedTokens(tokens), {
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      expiresIn: 900
+    });
     const claims = await this.service.verifyAccess(tokens.accessToken);
     assert.strictEqual(claims.sub, "u1");
     assert.strictEqual(claims.fam, s.refreshFamily);

@@ -30,6 +30,81 @@ class ProtoGeneratorTest {
   }
 
   @test
+  unionsWithOneScalarType() {
+    const result = generateProto(
+      { "Task.Create": { input: "MyApp/Task" } },
+      {
+        "MyApp/Task": {
+          type: "object",
+          properties: {
+            // Input schema of a ModelLink: a key, anything, or an object
+            owner: { anyOf: [{ type: "string" }, {}, { allOf: [{}, { type: "object" }] }] },
+            count: { oneOf: [{ type: "integer" }, { type: "null" }] },
+            mixed: { anyOf: [{ type: "string" }, { type: "number" }] },
+            objects: { anyOf: [{ $ref: "#/definitions/A" }, { $ref: "#/definitions/B" }] },
+            owners: { type: "array", items: { anyOf: [{ type: "string" }, { type: "object" }] } }
+          }
+        }
+      }
+    );
+    assert.ok(result.includes("optional string owner = 1;"), result);
+    assert.ok(result.includes("optional int32 count = 2;"), result);
+    // No single scalar type: still a Struct
+    assert.ok(result.includes("optional google.protobuf.Struct mixed = 3;"), result);
+    assert.ok(result.includes("optional google.protobuf.Struct objects = 4;"), result);
+    assert.ok(result.includes("repeated string owners = 5;"), result);
+  }
+
+  @test
+  inputAndOutputMessagesOfAModel() {
+    const output: JSONSchema7 = {
+      type: "object",
+      properties: { _user: { type: "string" }, createdAt: { type: "string" }, title: { type: "string" } },
+      required: ["title", "createdAt"]
+    };
+    const input: JSONSchema7 = {
+      type: "object",
+      properties: { _user: { anyOf: [{ type: "string" }, {}] }, title: { type: "string" } },
+      required: ["title"]
+    };
+    const result = generateProto(
+      {
+        "Task.Create": { input: "MyApp/Task?", output: "MyApp/Task" },
+        "Task.Get": { input: "uuidRequest", output: "MyApp/Task" },
+        "Task.Query": { input: "searchRequest", output: "MyApp/TaskQueryResult" }
+      },
+      {
+        "MyApp/Task": output,
+        uuidRequest: { type: "object", properties: { uuid: { type: "string" } }, required: ["uuid"] },
+        searchRequest: { type: "object", properties: { query: { type: "string" } } },
+        "MyApp/TaskQueryResult": {
+          type: "object",
+          properties: { results: { type: "array", items: { $ref: "#/definitions/MyApp/Task" } } }
+        }
+      },
+      "webda",
+      { "MyApp/Task": input }
+    );
+    // What the operations return: every output field, the link as its key
+    assert.match(
+      result,
+      /message Task \{\n {2}optional string _user = 1;\n {2}string createdAt = 2;\n {2}string title = 3;\n\}/
+    );
+    // What they accept
+    assert.match(result, /message TaskInput \{\n {2}optional string _user = 1;\n {2}string title = 2;\n\}/);
+    assert.ok(result.includes("rpc Create(TaskInput) returns (Task);"), result);
+    assert.ok(result.includes("rpc Get(UuidRequest) returns (Task);"), result);
+    assert.ok(result.includes("repeated Task results = 1;"), result);
+    // Without input schemas the model message serves both ways, as before
+    const single = generateProto(
+      { "Task.Create": { input: "MyApp/Task?", output: "MyApp/Task" } },
+      { "MyApp/Task": output }
+    );
+    assert.ok(single.includes("rpc Create(Task) returns (Task);"), single);
+    assert.ok(!single.includes("TaskInput"), single);
+  }
+
+  @test
   crudOperationsWithInputOutput() {
     const schemas: Record<string, JSONSchema7> = {
       "MyApp/Post": {

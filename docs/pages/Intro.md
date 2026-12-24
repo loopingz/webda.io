@@ -1,5 +1,9 @@
 # Webda
 
+<!-- webda-video:what-is-webda -->
+[![What is Webda](https://i.ytimg.com/vi/D3egEabhIKc/hqdefault.jpg)](https://www.youtube.com/watch?v=D3egEabhIKc)
+<!-- /webda-video -->
+
 Build TypeScript applications around your domain models. Webda provides services, storage integrations, authentication, and transports such as REST, GraphQL, and gRPC.
 
 ## Choose your path

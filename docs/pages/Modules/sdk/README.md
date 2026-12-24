@@ -3,6 +3,10 @@ sidebar_label: "@webda/sdk"
 ---
 # sdk
 
+<!-- webda-video:webda-sdk -->
+[![Webda SDK](https://i.ytimg.com/vi/wK7jrqwiN4k/hqdefault.jpg)](https://www.youtube.com/watch?v=wK7jrqwiN4k)
+<!-- /webda-video -->
+
 > A typed frontend SDK generated from the models and operations of a Webda application: TypeScript types, a typed
 > operation caller, per-model clients with a normalized cache, relation navigation and model methods shared with the
 > frontend (`@Shared`).

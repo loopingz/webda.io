@@ -11,6 +11,9 @@
  * | `Output` | `dto-out`  | what the API returns                     |
  * | `Stored` | `output`   | what is persisted                        |
  *
+ * A fourth entry, `ServerOnly`, is written for a model with `@serverOnly`
+ * attributes: see `serveronly.ts`.
+ *
  * Each is taken from an explicit `fromDto` / `toDto` / `toJSON` when the
  * model declares one, and derived from the class shape otherwise. Which of
  * the two applied is recorded in `$webda` and is part of the committed
@@ -21,6 +24,7 @@ import { SignatureKind } from "typescript/sync";
 import type { Checker, Project, Signature, Type } from "typescript/sync";
 import type { ClassDeclaration, Node } from "typescript/ast";
 import { SchemaConverter } from "./converter.ts";
+import { pruneServerOnly } from "./serveronly.ts";
 import type { JSONSchema7 } from "./types.ts";
 
 /** The three views of a model, as recorded in `webda.module.json`. */
@@ -31,6 +35,11 @@ export interface ModelSchemas {
   Output: JSONSchema7;
   /** What is persisted. */
   Stored: JSONSchema7;
+  /**
+   * The `@serverOnly` attributes of the model and the path to those of the behaviors and objects it holds, when it
+   * has any. Read from the declared shape: a model overriding `toJSON()` keeps them.
+   */
+  ServerOnly?: JSONSchema7;
 }
 
 /** What is needed to convert a model. */
@@ -45,7 +54,8 @@ export interface ModelSchemaOptions {
  * Generate a model's Input, Output and Stored schemas.
  * @param declaration - the model class
  * @param options - project and checker
- * @returns the three schemas, each carrying its `$webda` provenance marker
+ * @returns the three schemas, each carrying its `$webda` provenance marker, and `ServerOnly` when the model has
+ * `@serverOnly` attributes
  */
 export function generateModelSchemas(declaration: ClassDeclaration, options: ModelSchemaOptions): ModelSchemas {
   const { checker, project } = options;
@@ -83,6 +93,13 @@ export function generateModelSchemas(declaration: ClassDeclaration, options: Mod
   const fromDto = signatureOf("fromDto");
   const toJSON = signatureOf("toJSON");
 
+  const Stored = build(
+    "output",
+    toJSON && checker.getReturnTypeOfSignature(toJSON),
+    toJSON ? "toJSON$return" : "toJSON$auto"
+  );
+  // The return type of an explicit `toJSON` says nothing of the attributes of the class: read them from its shape
+  const ServerOnly = pruneServerOnly(toJSON ? build("output", undefined, "toJSON$auto") : Stored);
   return {
     Output: build("dto-out", toDto && checker.getReturnTypeOfSignature(toDto), toDto ? "toDto$return" : "toDto$auto"),
     Input: build(
@@ -90,11 +107,8 @@ export function generateModelSchemas(declaration: ClassDeclaration, options: Mod
       fromDto && firstParameterType(fromDto, declaration, options),
       fromDto ? "fromDto$param" : "fromDto$auto"
     ),
-    Stored: build(
-      "output",
-      toJSON && checker.getReturnTypeOfSignature(toJSON),
-      toJSON ? "toJSON$return" : "toJSON$auto"
-    )
+    Stored,
+    ...(ServerOnly ? { ServerOnly } : {})
   };
 }
 

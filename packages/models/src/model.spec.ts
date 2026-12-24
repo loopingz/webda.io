@@ -107,21 +107,22 @@ class ModelTest {
   }
 
   @test
-  toDTOStripsPrivate() {
+  toDTOKeepsWhatTheModelDoesNotMark() {
+    // The name of an attribute means nothing: a `_` or `__` prefix does not hide it
     const model = new TestModel();
     Object.assign(model, { id: "1", name: "n", __secret: "s", nested: { __hash: "h", ok: 1 } });
     const dto: any = model.toDTO();
-    assert.strictEqual(dto.__secret, undefined);
-    assert.deepStrictEqual(dto.nested, { ok: 1 });
+    assert.strictEqual(dto.__secret, "s");
+    assert.deepStrictEqual(dto.nested, { __hash: "h", ok: 1 });
     assert.strictEqual(dto.name, "n");
   }
 
   @test
   toDTOStripsServerOnly() {
-    // `@serverOnly` attributes are marked in the stored schema of the model
+    // The compiler records the `@serverOnly` attributes of the model in its `ServerOnly` schema
     class Account extends TestModel {
       static Metadata: any = {
-        Schemas: { Stored: { properties: { passwordHash: { type: "string", serverOnly: true }, name: {} } } }
+        Schemas: { ServerOnly: { properties: { passwordHash: { serverOnly: true } } } }
       };
     }
     const model = new Account();
@@ -135,11 +136,35 @@ class ModelTest {
   }
 
   @test
-  toDTOStripsPrivateInArrays() {
-    const model = new TestModel();
-    Object.assign(model, { id: "1", items: [{ __hash: "h", ok: 1 }, "plain", [{ __deep: true, kept: 2 }]] });
+  toDTOStripsServerOnlyAtAnyDepth() {
+    // A behavior or an object the model holds marks its own `@serverOnly` attributes
+    class Holder extends TestModel {
+      static Metadata: any = {
+        Schemas: {
+          ServerOnly: {
+            properties: {
+              password: { $ref: "#/definitions/Password" },
+              items: { items: { $ref: "#/definitions/Item" } }
+            },
+            definitions: {
+              Password: { properties: { hash: { serverOnly: true } } },
+              Item: { properties: { token: { serverOnly: true } } }
+            }
+          }
+        }
+      };
+    }
+    const model = new Holder();
+    Object.assign(model, {
+      id: "1",
+      password: { hash: "h", changedAt: 1 },
+      items: [{ token: "t", ok: 1 }, "plain", { ok: 2 }]
+    });
     const dto: any = model.toDTO();
-    assert.deepStrictEqual(dto.items, [{ ok: 1 }, "plain", [{ kept: 2 }]]);
+    assert.deepStrictEqual(dto.password, { changedAt: 1 });
+    assert.deepStrictEqual(dto.items, [{ ok: 1 }, "plain", { ok: 2 }]);
+    // The stored form keeps them
+    assert.strictEqual(JSON.parse(JSON.stringify(model)).password.hash, "h");
   }
 
   @test

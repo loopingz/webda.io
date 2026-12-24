@@ -26,6 +26,7 @@ import * as is from "typescript/ast/is";
 import { SymbolFlags } from "typescript/sync";
 import type { Symbol as TsSymbol, Type } from "typescript/sync";
 import {
+  chainExtends,
   classTree,
   dependencyModelName,
   discoverWebdaObjects,
@@ -208,6 +209,8 @@ export interface ModelEntry {
    * Actions
    */
   Actions: Record<string, Record<string, unknown>>;
+  /** Operations `@Restrict` keeps out of the domain, `true` for all: only when the model or an ancestor has some. */
+  Restrict?: true | string[];
   /** `@Shared()` methods, only when the model declares some. */
   Shared?: Record<string, SharedMethodEntry>;
   /**
@@ -348,8 +351,9 @@ export interface ModuleResult {
    */
   errors: string[];
   /**
-   * Problems that do not prevent the build, such as a service defining a
-   * `loadParameters()` nothing calls. The caller logs them.
+   * Problems that do not prevent the build: a service defining a
+   * `loadParameters()` nothing calls, a `_` or `__` attribute of a model
+   * without `@readOnly` or `@serverOnly`. The caller logs them.
    */
   warnings: string[];
 }
@@ -483,6 +487,50 @@ function hasOperationDecorator(ctx: AnalysisContext, method: Node): boolean {
  */
 function isStaticMember(node: Node): boolean {
   return ((node as any).modifiers ?? []).some((modifier: Node) => modifier.kind === SyntaxKind.StaticKeyword);
+}
+
+/**
+ * The attributes of a model or a behavior named like the server-managed ones of Webda 3 (`_name` read-only,
+ * `__name` server-only) that do not state it: the name of an attribute means nothing, so `__name` would be sent to
+ * clients and `_name` taken from them.
+ *
+ * Private and protected attributes are in no schema. In a behavior only `__name` is reported: a client never
+ * writes the state of a behavior.
+ * @param declaration - the model or behavior class
+ * @param fileName - its file, for the message
+ * @param model - false for a behavior
+ * @returns one warning per attribute
+ */
+function visibilityWarnings(declaration: ClassDeclaration, fileName: string, model: boolean): string[] {
+  const warnings: string[] = [];
+  const className = declaration.name?.text ?? "class";
+  for (const member of declaration.members) {
+    const name: unknown = (member as any).name?.text;
+    if (!is.isPropertyDeclaration(member) || typeof name !== "string" || !name.startsWith("_")) continue;
+    const modifiers: Node[] = (member as any).modifiers ?? [];
+    const has = (kind: SyntaxKind) => modifiers.some(modifier => modifier.kind === kind);
+    if (has(SyntaxKind.StaticKeyword) || has(SyntaxKind.PrivateKeyword) || has(SyntaxKind.ProtectedKeyword)) {
+      continue;
+    }
+    if (findTag(member, "serverOnly") || findTag(member, "SchemaIgnore")) continue;
+    if (name.startsWith("__")) {
+      warnings.push(
+        `${fileName}: ${className}.${name} is sent to clients, the \`__\` prefix does not make it server-only. ` +
+          `Add @serverOnly to its JSDoc (\`webdac code\` does it)`
+      );
+    } else if (
+      model &&
+      !has(SyntaxKind.ReadonlyKeyword) &&
+      !findTag(member, "readOnly") &&
+      !findTag(member, "readonly")
+    ) {
+      warnings.push(
+        `${fileName}: ${className}.${name} is accepted from clients, the \`_\` prefix does not make it read-only. ` +
+          `Add @readOnly to its JSDoc or make it readonly (\`webdac code\` does it)`
+      );
+    }
+  }
+  return warnings;
 }
 
 /**
@@ -764,6 +812,101 @@ export function buildModelActions(
   decoratedInstanceMethods(ctx, cls).forEach(processMethod);
   decoratedStaticMethods(ctx, cls).forEach(processMethod);
   return actions;
+}
+
+/** Operations the domain generates for every model, `MODEL_OPERATIONS` of `@webda/core`. */
+const MODEL_OPERATIONS = ["create", "get", "update", "patch", "delete", "query"];
+
+/**
+ * The `@Restrict` decorators of a class, those of its ancestors excluded.
+ * @param ctx - analysis context
+ * @param cls - the class
+ * @returns true when everything is restricted, the names otherwise (undefined without decorator), and the arguments
+ * that are not string literals
+ */
+function declaredRestrictions(
+  ctx: AnalysisContext,
+  cls: Node
+): { restrict: true | string[] | undefined; unreadable: string[] } {
+  const decorators = decoratorsOf(cls).filter(decorator => decoratorName(ctx, decorator) === "Restrict");
+  const names: string[] = [];
+  const unreadable: string[] = [];
+  let everything = false;
+  for (const { expression } of decorators) {
+    const args: any[] = is.isCallExpression(expression) ? [...((expression as any).arguments ?? [])] : [];
+    everything ||= args.length === 0;
+    for (const arg of args) {
+      if (is.isStringLiteral(arg) || is.isNoSubstitutionTemplateLiteral(arg)) names.push(arg.text);
+      else unreadable.push(text(ctx, arg));
+    }
+  }
+  return { restrict: everything || (decorators.length ? names : undefined), unreadable };
+}
+
+/**
+ * A model's `Restrict`: what `@Restrict` keeps out of the domain, on the class and on its ancestors.
+ *
+ * A declaration file holds no decorator: the restrictions of a dependency's model are in its own module.
+ * @param ctx - analysis context
+ * @param cls - the model class
+ * @returns true for everything, else the names in declaration order; undefined when nothing is restricted
+ */
+export function buildModelRestrictions(ctx: AnalysisContext, cls: ClassDeclaration): true | string[] | undefined {
+  const declared = classTree(ctx, cls)
+    .flatMap((type: Type) => declarationsOf(ctx, type.getSymbol()))
+    .filter(declaration => is.isClassDeclaration(declaration))
+    .map(declaration => declaredRestrictions(ctx, declaration).restrict);
+  if (declared.includes(true)) return true;
+  const names = [...new Set(declared.flatMap(names => (Array.isArray(names) ? names : [])))];
+  return names.length ? names : undefined;
+}
+
+/**
+ * Check the `@Restrict` decorators of the project: an argument that cannot be read or that names nothing would
+ * otherwise leave an operation exposed.
+ *
+ * The actions of a behavior declared by a dependency are not known here: the compiler checks them, see
+ * `checkRestrictedBehaviors` of `@webda/compiler`.
+ * @param ctx - analysis context
+ * @param module - the module generated so far, its models and behaviors filled
+ * @param models - the models of the project
+ * @returns one error per problem
+ */
+function restrictErrors(ctx: AnalysisContext, module: WebdaModuleJson, models: ModelTarget[]): string[] {
+  const errors: string[] = [];
+  for (const sf of ctx.sourceFiles) {
+    if (sf.fileName.endsWith(".spec.ts")) continue;
+    for (const declaration of sf.statements) {
+      if (!is.isClassDeclaration(declaration)) continue;
+      const { restrict, unreadable } = declaredRestrictions(ctx, declaration);
+      if (restrict === undefined) continue;
+      const target = models.find(model => model.declaration === declaration);
+      const name = target?.object.name ?? declaration.name?.text ?? "class";
+      if (!chainExtends(ctx, classTree(ctx, declaration), "@webda/models", "Model")) {
+        errors.push(`${sf.fileName}: @Restrict of ${name} has no effect, the class is not a model`);
+        continue;
+      }
+      for (const argument of unreadable) {
+        errors.push(`${sf.fileName}: @Restrict of ${name}: ${argument} is not a string literal`);
+      }
+      if (restrict === true) continue;
+      const known = [...MODEL_OPERATIONS, ...Object.keys(buildModelActions(ctx, declaration))];
+      const elsewhere: string[] = [];
+      for (const { attribute, behavior } of module.models[name]?.Relations.behaviors ?? []) {
+        const actions = module.behaviors[behavior]?.Actions;
+        if (actions) known.push(...Object.keys(actions).map(action => `${attribute}.${action}`));
+        else elsewhere.push(`${attribute}.`);
+      }
+      for (const operation of restrict) {
+        if (known.includes(operation) || elsewhere.some(prefix => operation.startsWith(prefix))) continue;
+        errors.push(
+          `${sf.fileName}: @Restrict of ${name}: unknown operation "${operation}", use one of ` +
+            [...new Set([...known, ...elsewhere.map(prefix => `${prefix}<action>`)])].join(", ")
+        );
+      }
+    }
+  }
+  return errors;
 }
 
 /** Options of {@link buildModelShared}. */
@@ -1956,6 +2099,7 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     if (object.section === "models") {
       const entry = module.models[object.name];
       if (!entry) continue;
+      warnings.push(...visibilityWarnings(declaration, object.fileName, true));
       try {
         entry.Schemas = generateModelSchemas(declaration, { project: ctx.project, checker: ctx.checker }) as any;
         // Specialize each property rather than mutating shared generic schema definitions.
@@ -2045,6 +2189,7 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
   for (const { sf, declaration } of behaviorClasses(ctx)) {
     const identifier = behaviorIdentifier(declaration, namespace)!;
     const exportName = exportedName(ctx, sf, declaration)!;
+    warnings.push(...visibilityWarnings(declaration, sf.fileName, false));
     try {
       module.behaviors[identifier] = {
         Identifier: identifier,
@@ -2055,6 +2200,12 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     } catch (error) {
       errors.push(error instanceof Error ? error.message : String(error));
     }
+  }
+  errors.push(...restrictErrors(ctx, module, models));
+  for (const { object, declaration } of models) {
+    const entry = module.models[object.name];
+    const restrict = entry && buildModelRestrictions(ctx, declaration);
+    if (restrict) entry.Restrict = restrict;
   }
   for (const { object, declaration } of discovered) {
     if (object.section !== "moddas" && object.section !== "beans") continue;

@@ -8,7 +8,6 @@ const { storage } = vi.hoisted(() => ({
 vi.mock("@webda/core", async importOriginal => ({
   ...(await importOriginal<any>()),
   useModelMetadata: (model: any) => model.__meta,
-  getClientWritableAttributes: () => undefined,
   useCore: () => ({ getServices: () => storage.services }),
   useInstanceStorage: () => storage
 }));
@@ -282,11 +281,16 @@ describe("GraphQL named types", () => {
     expect(svc.getGraphQLSchemaFromSchema({ type: "string", format: "date-time" }, "DT")?.type).toBe(DateScalar);
     expect(svc.getGraphQLSchemaFromSchema({ type: "object" }, "MapNoProps")?.type).toBe(AnyScalarType);
     expect(
-      svc.getGraphQLSchemaFromSchema(
-        { type: "object", properties: { __priv: { type: "string" }, nulled: { type: "null" } } },
-        "MapEmptyProps"
-      )?.type
+      svc.getGraphQLSchemaFromSchema({ type: "object", properties: { nulled: { type: "null" } } }, "MapEmptyProps")
+        ?.type
     ).toBe(AnyScalarType);
+    // A leading `__` is reserved by GraphQL introspection: the property is exposed with a single `_`
+    const reserved: any = svc.getGraphQLSchemaFromSchema(
+      { type: "object", properties: { __note: { type: "string" }, plain: { type: "string" } } },
+      "ReservedName"
+    )?.type;
+    expect(Object.keys(reserved.getFields())).toEqual(["_note", "plain"]);
+    expect(reserved.getFields()._note.resolve({ __note: "n" })).toBe("n");
     const fields = svc.getGraphQLFieldsFromSchema(
       { type: "object", properties: { ok: { type: "string" }, nulled: { type: "null" } } },
       "WithNullField"
@@ -495,7 +499,7 @@ describe("GraphQL schema generation without the optional parts", () => {
     const type = (name: string) => new GraphQLObjectType({ name, fields: { uuid: { type: GraphQLString } } });
     svc.modelsMap = { "Test/Folder": type("Folder"), "Test/User": type("User"), "Test/Tag": type("Tag") };
     const classes: any = { "Test/Folder": { id: "Folder" }, "Test/User": { id: "User" }, "Test/Tag": { id: "Tag" } };
-    (svc as any).app = { getModel: (id: string) => classes[id] };
+    (svc as any).app = { getModel: (id: string) => classes[id], getModels: () => classes };
     const single: any[] = [];
     const listed: any[] = [];
     (svc as any).loadModelInstance = async (uuid: string, model: any) => {

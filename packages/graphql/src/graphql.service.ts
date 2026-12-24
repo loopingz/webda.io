@@ -16,7 +16,7 @@ import {
   queryModelWithPermissions,
   countModelWithPermissions,
   type QueryTotal,
-  getClientWritableAttributes,
+  getServerOnlyAttributes,
   assertNoPrivateFields,
   assertFilterOnly,
   sanitizeQueryLiterals,
@@ -26,6 +26,8 @@ import {
   readOperationBody,
   isOperationEnabled,
   createOperationFilter,
+  checkModelRestrictions,
+  isModelRestricted,
   useInstanceStorage,
   runWithInstanceStorage,
   emitCoreEvent,
@@ -107,12 +109,12 @@ type QueryResultWithTotal = {
 export interface GraphQLModelFields {
   /** GraphQL type of the model (its input type is `<type>Input`) */
   type: string;
-  /** Query field reading one object */
-  get: string;
+  /** Query field reading one object, absent when `get` is restricted (`@Restrict`) */
+  get?: string;
   /** Argument of `get` holding the primary key */
   key: string;
-  /** Query field querying the objects */
-  query: string;
+  /** Query field querying the objects, absent when `query` is restricted (`@Restrict`) */
+  query?: string;
   /** Mutation creating an object, absent when the model defines its own `create` action */
   create?: string;
   /** Mutation updating an object (merge), absent when the model defines its own `update` action */
@@ -463,11 +465,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       if (!properties) {
         return { type: AnyScalarType, description: "Map" };
       }
-      // Private (`__`) fields are server-only, at any depth
-      const names = this.graphQLNames(
-        Object.keys(properties).filter(i => !i.startsWith("__")),
-        schema.title || defaultName
-      );
+      // `@serverOnly` attributes are not in the schema, at any depth
+      const names = this.graphQLNames(Object.keys(properties), schema.title || defaultName);
       for (const [i, field] of names) {
         const res = this.getGraphQLSchemaFromSchema(
           this.getJsonSchemaDefinition(<JSONSchema7>properties[i], schema.definitions),
@@ -577,7 +576,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    * @param defaultName - fallback name for generated types
    * @param webdaGraph - model relation graph (links, maps, queries, parent)
    * @param input - if true, generate input types (skip readonly fields, skip relation resolvers)
-   * @param writable - `_`-prefixed attributes the model accepts from clients (input types only)
+   * @param serverOnly - `@serverOnly` attributes of the model: they get no field, even as a relation of the graph
    * @returns map of field names to GraphQL field configs
    */
   getGraphQLFieldsFromSchema(
@@ -585,23 +584,30 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     defaultName: string,
     webdaGraph?: ModelGraph,
     input?: boolean,
-    writable: string[] = []
+    serverOnly: string[] = []
   ): any {
     const fields: GraphQLFieldConfigMap<any, any> = {};
     const skipFields: string[] = [];
     const attributeFilter =
       (skip = false) =>
       (info: { model: string; attribute: string }) => {
-        if (!this.modelsMap[info.model] && skip) {
+        if (serverOnly.includes(info.attribute)) {
+          skipFields.push(info.attribute);
+          return false;
+        }
+        // A relation read through the graph needs the operation it stands for: get, or query for a ModelRelated
+        const exposed = this.isReachable(info.model, skip ? "query" : "get");
+        if (!exposed && skip) {
           skipFields.push(info.attribute);
           this.log("INFO", `Skipping field ${info.attribute} as model ${info.model} is not exposed`);
         }
-        return this.modelsMap[info.model];
+        return exposed;
       };
     if (webdaGraph && !input) {
       // In graphql parent should not be displayed
       const parent = webdaGraph.parent;
-      if (parent) {
+      // A parent that is not exposed stays the key its schema describes, like a link
+      if (parent && !serverOnly.includes(parent.attribute) && this.isReachable(parent.model, "get")) {
         fields[parent.attribute] = {
           type: this.modelsMap[parent.model],
           resolve: async (source, _args, context, info) => {
@@ -662,8 +668,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         }
       });
       for (const link of webdaGraph.polymorphicLinks ?? []) {
-        if (link.attribute.startsWith("__")) continue;
-        const targets = (link.models ?? Object.keys(this.modelsMap)).filter(id => this.modelsMap[id]).sort();
+        if (serverOnly.includes(link.attribute)) continue;
+        const targets = (link.models ?? Object.keys(this.modelsMap)).filter(id => this.isReachable(id, "get")).sort();
         const name = `${defaultName}_${link.attribute}`;
         const union = targets.length
           ? this.namedType(
@@ -774,18 +780,15 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         };
       });
     }
-    // Private (`__`) fields are server-only: never part of an output or input type
+    // `@serverOnly` attributes are not in the schema: never part of an output or input type
     const properties = schema.properties ?? {};
-    const names = this.graphQLNames(
-      Object.keys(properties).filter(i => !i.startsWith("__")),
-      defaultName
-    );
+    const names = this.graphQLNames(Object.keys(properties), defaultName);
     for (const [i, field] of names) {
-      // Was initiated by the known graph; inputs never carry private or behavior attributes
+      // Was initiated by the known graph; inputs never carry read-only or behavior attributes
       if (
         fields[field] ||
         skipFields.includes(i) ||
-        (input && ((<JSONSchema7>properties[i]).readOnly || !isInputAttribute(i, webdaGraph, writable)))
+        (input && ((<JSONSchema7>properties[i]).readOnly || !isInputAttribute(i, webdaGraph)))
       ) {
         continue;
       }
@@ -804,8 +807,21 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   }
 
   /**
+   * Whether the objects of a model can be read through the graph: the model has a type, and `@Restrict` leaves the
+   * operation that reads them
+   * @param id - the model id
+   * @param operation - the operation the field stands for
+   * @returns true when a field may resolve to its objects
+   */
+  protected isReachable(id: string, operation: "get" | "query"): boolean {
+    // `modelsMap` also holds the types of the query results
+    const model = this.app.getModels()[id];
+    return model !== undefined && this.modelsMap[id] !== undefined && !isModelRestricted(model, operation);
+  }
+
+  /**
    * Parse the `filter` argument of a links or maps field: WebdaQL evaluated on the linked objects, which may not read
-   * private (`__`) fields
+   * their `@serverOnly` attributes
    * @param filter - the client filter
    * @param model - the model of the linked objects, for the sanitization of the literals
    * @returns the validator, undefined without filter
@@ -818,7 +834,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     }
     try {
       const validator = new WebdaQL.PartialValidator(filter);
-      assertNoPrivateFields(validator);
+      assertNoPrivateFields(validator, model);
       this.assertNoStatement(validator);
       // Evaluated on the linked objects as they are stored: its literals are sanitized like their texts were
       await sanitizeQueryLiterals(model, validator);
@@ -997,6 +1013,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     this.namedTypes = new Map();
     this.operationPlacements = {};
     this.modelFields = {};
+    checkModelRestrictions(Object.values(models));
     // First pass: reserve every exposed model name (and its Input) before any type is built, so a nested
     // titled type of the same name fails whatever the model order
     const exposed: { i: string; model: any; metadata: any; schema: any; name: string }[] = [];
@@ -1023,7 +1040,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       this.log("INFO", "Add GraphQL type", name);
       const modelGraph = metadata.Relations;
       this.modelsMap[i] = new GraphQLObjectType({
-        fields: () => this.getGraphQLFieldsFromSchema(schema, name, modelGraph),
+        fields: () => this.getGraphQLFieldsFromSchema(schema, name, modelGraph, false, getServerOnlyAttributes(model)),
         name
       });
       const input = new GraphQLInputObjectType({
@@ -1032,7 +1049,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           name + "Input",
           modelGraph,
           true,
-          getClientWritableAttributes(model)
+          getServerOnlyAttributes(model)
         ),
         name: name + "Input"
       });
@@ -1089,57 +1106,64 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           }
         };
       }
+      // The subscriptions of an object need the operation reading it, those of the collection the query
+      const readable = !isModelRestricted(model, "get");
+      const queryable = !isModelRestricted(model, "query");
       // Retrieval
       const plural = this.transformName(lastSegment(metadata.Plural));
-      rootFields[plural] = {
-        type: this.getGraphQLQueryResult(this.modelsMap[i]),
-        args: {
-          query: {
-            type: GraphQLString,
-            defaultValue: ""
+      if (queryable) {
+        rootFields[plural] = {
+          type: this.getGraphQLQueryResult(this.modelsMap[i]),
+          args: {
+            query: {
+              type: GraphQLString,
+              defaultValue: ""
+            }
+          },
+          // WebdaQL: parsed, its literals sanitized per attribute by the query
+          extensions: { [RAW_ARGS]: ["query"] },
+          resolve: async (_, args, context) => {
+            // Same permission filtering as the DomainService query operation
+            return await this.queryModel(model, args.query || "", context);
+          },
+          subscribe: async (_source, args, context) => {
+            this.log("DEBUG", "Subscription called on", args);
+            return this.registerAsyncIteratorQuery(model, plural, args.query || "", context);
           }
-        },
-        // WebdaQL: parsed, its literals sanitized per attribute by the query
-        extensions: { [RAW_ARGS]: ["query"] },
-        resolve: async (_, args, context) => {
-          // Same permission filtering as the DomainService query operation
-          return await this.queryModel(model, args.query || "", context);
-        },
-        subscribe: async (_source, args, context) => {
-          this.log("DEBUG", "Subscription called on", args);
-          return this.registerAsyncIteratorQuery(model, plural, args.query || "", context);
-        }
-      };
+        };
+      }
       const uuidField = (metadata.PrimaryKey && metadata.PrimaryKey[0]) || "uuid";
       this.modelFields[i] = {
         type: name,
-        get: this.transformName(lastSegment(i)),
+        ...(readable ? { get: this.transformName(lastSegment(i)) } : {}),
         key: uuidField,
-        query: plural,
+        ...(queryable ? { query: plural } : {}),
         ...(mutations[`create${name}`] ? { create: `create${name}` } : {}),
         ...(mutations[`update${name}`] ? { update: `update${name}` } : {}),
         ...(mutations[`delete${name}`] ? { delete: `delete${name}` } : {})
       };
-      /**
-       * Subscription for a specific object
-       */
-      subscriptions[this.transformName(lastSegment(i))] = {
-        type: this.modelsMap[i],
-        args: {
-          [uuidField]: {
-            type: GraphQLString
+      if (readable) {
+        /**
+         * Subscription for a specific object
+         */
+        subscriptions[this.transformName(lastSegment(i))] = {
+          type: this.modelsMap[i],
+          args: {
+            [uuidField]: {
+              type: GraphQLString
+            }
+          },
+          subscribe: async (_source, args, context) => {
+            this.log("DEBUG", "Subscription called on", args);
+            // The payload is keyed by the field name: the default resolver reads it from there
+            return this.registerAsyncIterator(model, args[uuidField], context, this.transformName(lastSegment(i)));
           }
-        },
-        subscribe: async (_source, args, context) => {
-          this.log("DEBUG", "Subscription called on", args);
-          // The payload is keyed by the field name: the default resolver reads it from there
-          return this.registerAsyncIterator(model, args[uuidField], context, this.transformName(lastSegment(i)));
-        }
-      };
+        };
+      }
       const events = metadata.Events || [];
       const modelEvents: string[] = events;
       const instanceEvents: string[] = events;
-      if (modelEvents.length) {
+      if (queryable && modelEvents.length) {
         const eventTypes: GraphQLFieldConfigMap<unknown, unknown> = {};
         modelEvents.forEach(e => {
           eventTypes[e] = {
@@ -1159,7 +1183,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           }
         };
       }
-      if (instanceEvents.length) {
+      if (readable && instanceEvents.length) {
         const eventTypes: GraphQLFieldConfigMap<unknown, unknown> = {};
         instanceEvents.forEach(e => {
           eventTypes[e] = { type: AnyScalarType };
@@ -1188,28 +1212,30 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           }
         };
       }
-      /**
-       * Query for a specific object
-       */
-      rootFields[this.transformName(lastSegment(i))] = {
-        type: this.modelsMap[i],
-        args: {
-          [uuidField]: {
-            type: GraphQLString
+      if (readable) {
+        /**
+         * Query for a specific object
+         */
+        rootFields[this.transformName(lastSegment(i))] = {
+          type: this.modelsMap[i],
+          args: {
+            [uuidField]: {
+              type: GraphQLString
+            }
+          },
+          resolve: async (_source, args, context, _info) => {
+            this.countOperation(context);
+            return this.loadModelInstance(args[uuidField] || "", model, context);
           }
-        },
-        resolve: async (_source, args, context, _info) => {
-          this.countOperation(context);
-          return this.loadModelInstance(args[uuidField] || "", model, context);
-        }
-      };
+        };
+      }
     }
     // Expose the current user under me
     if (this.parameters.exposeMe) {
       const userGraph = this.app.completeNamespace(this.parameters.userModel);
       const model = this.app.getModel(this.parameters.userModel);
       const userMetadata = useModelMetadata(model);
-      if (this.modelsMap[userGraph] && userMetadata) {
+      if (this.modelsMap[userGraph] && userMetadata && !isModelRestricted(model, "get")) {
         rootFields[this.transformName("Me")] = {
           type: this.modelsMap[userGraph],
           resolve: async (_, _args, context: WebContext) => {
@@ -1488,7 +1514,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     }
     const resolved = this.getJsonSchemaDefinition(schema, schema.definitions);
     const properties = resolved.properties ?? {};
-    const names = Object.keys(properties).filter(name => !name.startsWith("__"));
+    const names = Object.keys(properties);
     if (resolved.type === "object" && names.length > 0 && names.every(name => GRAPHQL_NAME.test(name))) {
       const required = new Set(resolved.required ?? []);
       const args: GraphQLFieldConfigArgumentMap = {};

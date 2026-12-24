@@ -3,6 +3,10 @@ sidebar_label: "@webda/mock"
 ---
 # mock
 
+<!-- webda-video:webda-mock -->
+[![Webda Mock](https://i.ytimg.com/vi/yIR6VCHrleY/hqdefault.jpg)](https://www.youtube.com/watch?v=yIR6VCHrleY)
+<!-- /webda-video -->
+
 > Coherent mock-data generation for `@webda/models` classes — decorator-driven field population with deterministic seeding, multi-model graph support, and optional AI-generated text.
 
 ## When to use it

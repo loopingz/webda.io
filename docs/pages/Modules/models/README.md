@@ -3,6 +3,10 @@ sidebar_label: "@webda/models"
 ---
 # models
 
+<!-- webda-video:webda-models -->
+[![Webda Models](https://i.ytimg.com/vi/-dOG46t-KZg/hqdefault.jpg)](https://www.youtube.com/watch?v=-dOG46t-KZg)
+<!-- /webda-video -->
+
 ## @webda/models
 
 The domain model layer for Webda applications. Provides the base `Model` and `UuidModel` classes, relationship types (`BelongTo`, `Contains`, `OneToMany`, `ManyToMany`), primary key definitions and lifecycle events. Model operations use the `@Operation` decorator of `@webda/core`.

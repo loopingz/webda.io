@@ -458,6 +458,19 @@
           ],
           "type": "object",
           "$webda": "toJSON$return"
+        },
+        "ServerOnly": {
+          "properties": {
+            "__binary": {
+              "serverOnly": true
+            },
+            "__data": {
+              "serverOnly": true
+            },
+            "__dataUpdated": {
+              "serverOnly": true
+            }
+          }
         }
       },
       "Actions": {},

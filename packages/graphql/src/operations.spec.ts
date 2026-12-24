@@ -360,6 +360,12 @@ class GraphQLOperationsTest extends WebdaApplicationTest {
       assert.strictEqual(res.errors?.[0].message, "Invalid e-mail address: +tag@x.com");
       assert.strictEqual(res.errors?.[0].extensions?.code, "INVALID_EMAIL");
       assert.strictEqual(errorLogs("+tag@x.com").length, 0, "not a server error");
+      service.crash = async () => {
+        throw Object.assign(new Error("foreign secret"), { getResponseCode: () => 400 });
+      };
+      const masked = await this.run("mutation { fixtureCrash }");
+      assert.strictEqual(masked.errors?.[0].message, "Internal server error");
+      assert.strictEqual(masked.errors?.[0].extensions?.code, "INTERNAL_SERVER_ERROR");
     } finally {
       service.crash = crash;
     }

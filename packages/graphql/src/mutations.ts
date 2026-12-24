@@ -15,6 +15,7 @@ import {
   sanitizeModelText,
   scopeAuthorizer,
   scopeMatches,
+  InvalidEmail,
   useInstanceStorage,
   useModelMetadata,
   validateOperationInput,
@@ -70,10 +71,9 @@ export async function asGraphQL<T>(check: () => Promise<T>): Promise<T> {
 
 /**
  * The GraphQL error of a failed operation: NotFound → NOT_FOUND, Forbidden/Unauthorized → PERMISSION_DENIED,
- * BadRequest → BAD_USER_INPUT (with the `details` REST answers, e.g. the validation errors), any other 4xx
- * WebdaError keeps its message (OPERATION_REFUSED), as does any other error with a 4xx `getResponseCode()` (its
- * `getCode()` when it has one); everything else is
- * logged and reported as a generic INTERNAL_SERVER_ERROR so internal details never reach the client
+ * InvalidEmail → INVALID_EMAIL, BadRequest → BAD_USER_INPUT (with the `details` REST answers, e.g. the validation
+ * errors), any other 4xx WebdaError keeps its message (OPERATION_REFUSED); everything else is logged and reported as a
+ * generic INTERNAL_SERVER_ERROR so internal details never reach the client
  * @param err - what the operation threw
  * @returns the error to report
  */
@@ -87,6 +87,9 @@ export function operationError(err: unknown): GraphQLError {
   if (err instanceof WebdaError.Forbidden || err instanceof WebdaError.Unauthorized) {
     return permissionDenied();
   }
+  if (err instanceof InvalidEmail) {
+    return new GraphQLError(err.message, { extensions: { code: err.getCode() } });
+  }
   if (err instanceof WebdaError.BadRequest) {
     return new GraphQLError(err.message, {
       extensions: { code: "BAD_USER_INPUT", ...(err.details === undefined ? {} : { details: err.details }) }
@@ -94,14 +97,6 @@ export function operationError(err: unknown): GraphQLError {
   }
   if (err instanceof WebdaError.CodeError && err.getResponseCode() >= 400 && err.getResponseCode() < 500) {
     return new GraphQLError(err.message, { extensions: { code: "OPERATION_REFUSED" } });
-  }
-  // Any other error meant for the client, such as the `InvalidEmail` of `@webda/models`
-  const foreign = err as { getResponseCode?: () => unknown; getCode?: () => string };
-  const status = typeof foreign?.getResponseCode === "function" ? foreign.getResponseCode() : undefined;
-  if (typeof status === "number" && status >= 400 && status < 500) {
-    return new GraphQLError((err as Error).message, {
-      extensions: { code: foreign.getCode?.() ?? "OPERATION_REFUSED" }
-    });
   }
   useLog("ERROR", "GraphQL operation failed:", err);
   return new GraphQLError("Internal server error", { extensions: { code: "INTERNAL_SERVER_ERROR" } });

@@ -1,7 +1,7 @@
 import { describe, it } from "vitest";
 import * as assert from "assert";
 import { GraphQLError } from "graphql";
-import { ModelNotFoundError, runWithInstanceStorage, WebdaError } from "@webda/core";
+import { InvalidEmail, ModelNotFoundError, runWithInstanceStorage, WebdaError } from "@webda/core";
 import {
   asGraphQL,
   createFromInput,
@@ -279,15 +279,19 @@ describe("GraphQL mutations", () => {
     });
   });
 
-  it("reports an error carrying a 4xx status as a client error", () => {
-    const status = (code: unknown) => Object.assign(new Error("foreign"), { getResponseCode: () => code });
-    assert.deepStrictEqual(operationError(status(400)).extensions, { code: "OPERATION_REFUSED" });
-    assert.strictEqual(operationError(status(400)).message, "foreign");
-    for (const code of [500, 302, "400", undefined]) {
-      assert.strictEqual(operationError(status(code)).message, "Internal server error");
+  it("recognises InvalidEmail and masks a foreign error claiming a 4xx status", () => {
+    const invalid = operationError(new InvalidEmail("+tag@x.com"));
+    assert.strictEqual(invalid.message, "Invalid e-mail address: +tag@x.com");
+    assert.deepStrictEqual(invalid.extensions, { code: "INVALID_EMAIL" });
+    const foreign = Object.assign(new Error("secret"), { getResponseCode: () => 400, getCode: () => "FOREIGN" });
+    for (const error of [foreign, new Error("secret")]) {
+      const masked = operationError(error);
+      assert.strictEqual(masked.message, "Internal server error");
+      assert.deepStrictEqual(masked.extensions, { code: "INTERNAL_SERVER_ERROR" });
     }
-    // A missing model keeps its own answer
-    assert.strictEqual(operationError(new ModelNotFoundError("k1")).extensions.code, "NOT_FOUND");
+    const missing = operationError(new ModelNotFoundError("k1"));
+    assert.strictEqual(missing.message, "Object not found");
+    assert.deepStrictEqual(missing.extensions, { code: "NOT_FOUND" });
   });
 
   it("propagates unexpected errors and maps 4xx CodeErrors and broken metadata", async () => {

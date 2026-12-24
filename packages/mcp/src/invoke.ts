@@ -1,4 +1,12 @@
-import { callOperation, HttpContext, Session, SimpleOperationContext, toPublicChunk, WebdaError } from "@webda/core";
+import {
+  callOperation,
+  HttpContext,
+  Session,
+  SimpleOperationContext,
+  toPublicChunk,
+  WebdaError,
+  InvalidEmail
+} from "@webda/core";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { useLog } from "@webda/workout";
 import type { ToolEntry } from "./tools.js";
@@ -265,14 +273,14 @@ export function errorToToolResult(err: unknown): CallToolResult {
   if (WebdaError.isNotFound(err)) {
     return { isError: true, content: [{ type: "text", text: `NOT_FOUND: ${err.message}` }] };
   }
-  // A WebdaError, or any other error meant for the client such as the `InvalidEmail` of `@webda/models`
-  const client = err as { getResponseCode?: () => unknown; getCode?: () => string; message?: string };
-  const status = typeof client?.getResponseCode === "function" ? client.getResponseCode() : undefined;
-  if (typeof status === "number" && status >= 400 && status < 500) {
-    return {
-      isError: true,
-      content: [{ type: "text", text: `${client.getCode?.() ?? "CLIENT_ERROR"}: ${client.message}` }]
-    };
+  if (err instanceof InvalidEmail) {
+    return { isError: true, content: [{ type: "text", text: `${err.getCode()}: ${err.message}` }] };
+  }
+  if (err instanceof WebdaError.CodeError) {
+    const code = err.getResponseCode();
+    if (code >= 400 && code < 500) {
+      return { isError: true, content: [{ type: "text", text: `${err.getCode()}: ${err.message}` }] };
+    }
   }
   useLog("ERROR", "MCP tool call failed", err);
   return { isError: true, content: [{ type: "text", text: "Internal error" }] };

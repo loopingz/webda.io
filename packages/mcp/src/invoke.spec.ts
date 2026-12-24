@@ -151,20 +151,13 @@ class InvokeTest extends McpFixtureTest {
   }
 
   @test
-  nonWebdaErrorsFollowTheirResponseCode() {
-    // A 4xx is a client error, with or without getCode
+  nonWebdaErrorsWithResponseCodeAreMasked() {
+    // Duck-typed getResponseCode without getCode must not throw inside the handler
     const foreign = Object.assign(new Error("foreign"), { getResponseCode: () => 400 });
     assert.deepStrictEqual(errorToToolResult(foreign), {
       isError: true,
-      content: [{ type: "text", text: "CLIENT_ERROR: foreign" }]
+      content: [{ type: "text", text: "Internal error" }]
     });
-    for (const code of [500, 302, "400", undefined]) {
-      const other = Object.assign(new Error("secret"), { getResponseCode: () => code });
-      assert.deepStrictEqual(errorToToolResult(other), {
-        isError: true,
-        content: [{ type: "text", text: "Internal error" }]
-      });
-    }
   }
 
   @test
@@ -186,9 +179,14 @@ class InvokeTest extends McpFixtureTest {
         isError: true,
         content: [{ type: "text", text: "INVALID_EMAIL: Invalid e-mail address: +tag@x.com" }]
       });
-      assert.deepStrictEqual(await invoke(new Error("secret")), {
+      const internal = { isError: true, content: [{ type: "text" as const, text: "Internal error" }] };
+      assert.deepStrictEqual(await invoke(new Error("secret")), internal);
+      // The message of a foreign error is not disclosed, whatever status it claims
+      const foreign = Object.assign(new Error("secret"), { getResponseCode: () => 400, getCode: () => "FOREIGN" });
+      assert.deepStrictEqual(await invoke(foreign), internal);
+      assert.deepStrictEqual(await invoke(new ModelNotFoundError("k1")), {
         isError: true,
-        content: [{ type: "text", text: "Internal error" }]
+        content: [{ type: "text", text: "NOT_FOUND: Not found: k1" }]
       });
     } finally {
       service.echo = echo;

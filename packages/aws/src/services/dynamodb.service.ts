@@ -8,6 +8,7 @@ import {
 import { DynamoDBDocument } from "@aws-sdk/lib-dynamodb";
 import {
   Command,
+  Email,
   EventRepository,
   InstanceCache,
   MemoryRepository,
@@ -267,12 +268,16 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     if (!this.pks.includes(KEY_ATTRIBUTE)) {
       delete data[KEY_ATTRIBUTE];
     }
-    const instance = new model({}) as InstanceType<T>;
-    if (typeof (instance as any).load === "function") {
-      (instance as any).load(data);
-    } else {
-      Object.assign(instance as any, data);
-    }
+    // A stored item: an old value of an `Email` attribute that is not an address still loads
+    const instance = Email.lenient(() => {
+      const item = new model({}) as InstanceType<T>;
+      if (typeof (item as any).load === "function") {
+        (item as any).load(data);
+      } else {
+        Object.assign(item as any, data);
+      }
+      return item;
+    });
     if (type) {
       Object.defineProperty(instance, TYPE_ATTRIBUTE, {
         // The current identifier of a legacy type, the stored value when it is unknown or ambiguous

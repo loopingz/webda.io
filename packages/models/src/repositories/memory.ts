@@ -374,14 +374,16 @@ export class MemoryRepository<
     if (!clazz) {
       throw new Error(`Row of type '${__type}' does not belong to ${(this.model as any)?.Metadata?.Identifier}`);
     }
-    // A constructor assigning its data is part of the load
-    const instance: any = Email.lenient(() => new clazz(data));
-    if (typeof instance.load === "function") {
-      instance.load(data);
-    } else {
-      Object.assign(instance, data);
-    }
-    return instance;
+    // A stored row: an old value of an `Email` attribute that is not an address still loads
+    return Email.lenient(() => {
+      const instance = new clazz(data);
+      if (typeof instance.load === "function") {
+        instance.load(data);
+      } else {
+        Object.assign(instance, data);
+      }
+      return instance;
+    });
   }
 
   /**

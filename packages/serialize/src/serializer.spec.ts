@@ -1277,3 +1277,28 @@ class Serializer {
     assert.deepStrictEqual(context.serializeRaw(obj), { a: 1 });
   }
 }
+
+class Scalar {
+  constructor(public text: string) {}
+}
+
+@suite("Scalar serializer")
+class ScalarSerializerTest {
+  @test
+  writesTheValueAloneAtAnyDepth() {
+    const context = new SerializerContext();
+    context.registerSerializer("Scalar", {
+      constructorType: Scalar,
+      scalar: true,
+      serializer: (s: Scalar) => ({ value: s.text }),
+      deserializer: (v: any) => v
+    } as any);
+    const one = new Scalar("a");
+    // The same instance twice is written twice, not as a reference
+    // Only the array and the object around them have metadata
+    assert.deepStrictEqual(context.serializeRaw({ list: [one, one], nested: { one } }), {
+      $serializer: { list: { type: "array" }, type: "object" },
+      value: { list: ["a", "a"], nested: { one: "a" } }
+    });
+  }
+}

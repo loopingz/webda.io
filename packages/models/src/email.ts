@@ -1,3 +1,5 @@
+import { registerSerializer } from "@webda/serialize";
+
 /**
  * How a mail provider reads the local part of the addresses of its domains
  */
@@ -81,7 +83,7 @@ function isLocalPart(local: string): boolean {
 }
 
 /**
- * String form of a refused value, kept by a lenient instance
+ * String form of a refused value
  * @param value - any value
  * @returns `String(value)`, or an empty string when the value has no string form
  */
@@ -126,8 +128,10 @@ function parse(value: unknown): { address: string; local: string; domain: string
 export class Email {
   /** False only for an instance created inside `Email.lenient` from a value that is not an address */
   readonly valid: boolean;
-  /** Lowercase address, or the original input when not valid */
+  /** Lowercase address, or the string form of the original input when not valid */
   #address: string;
+  /** Original input when not valid, to be stored back unchanged */
+  #original: unknown;
   /** Local part, empty when not valid */
   #local: string;
   /** Domain, empty when not valid */
@@ -147,6 +151,7 @@ export class Email {
     if (!parsed && !lenientDepth) throw new InvalidEmail(input);
     this.valid = parsed !== undefined;
     this.#address = parsed?.address ?? asString(input);
+    this.#original = parsed ? undefined : value instanceof Email ? value.toJSON() : value;
     this.#local = parsed?.local ?? "";
     this.#domain = parsed?.domain ?? "";
   }
@@ -162,7 +167,7 @@ export class Email {
 
   /**
    * The address
-   * @returns the lowercase address, or the original input when not valid
+   * @returns the lowercase address, or the string form of the original input when not valid
    */
   toString(): string {
     return this.#address;
@@ -170,10 +175,10 @@ export class Email {
 
   /**
    * The value stored and sent
-   * @returns same as `toString()`
+   * @returns the lowercase address; when not valid, the original input unchanged, which may not be a string
    */
   toJSON(): string {
-    return this.#address;
+    return this.valid ? this.#address : (this.#original as string);
   }
 
   /**
@@ -287,6 +292,19 @@ export class Email {
     }
   }
 }
+
+// Stored as its plain string wherever it is held: attribute, array or nested object
+registerSerializer(
+  "@webda/models/value/Email",
+  {
+    constructorType: Email,
+    scalar: true,
+    serializer: (email: Email) => ({ value: email.toJSON() }),
+    // Never called: no metadata is written. An `Email` attribute is rebuilt by its accessor
+    deserializer: (value: any) => value
+  },
+  true
+);
 
 Email.registerProvider({ domains: ["gmail.com", "googlemail.com"], ignore: ".", canonicalDomain: "gmail.com" });
 Email.registerProvider({ domains: ["proton.me", "protonmail.com", "protonmail.ch", "pm.me"], ignore: "._" });

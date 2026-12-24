@@ -1,6 +1,6 @@
 import { MemoryRepository, StoreNotFoundError, UpdateConditionFailError } from "@webda/core";
 import type { CountResult, ModelClass } from "@webda/core";
-import { ModelNotFoundError, WEBDA3_ROOT_IDENTIFIER } from "@webda/models";
+import { Email, ModelNotFoundError, WEBDA3_ROOT_IDENTIFIER } from "@webda/models";
 import * as WebdaQL from "@webda/ql";
 import type { AggregationQuery, AggregationResult } from "@webda/ql";
 import { SQLComparisonExpression } from "./comparison.js";
@@ -386,12 +386,16 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     const typed = typeof __type === "string" && __type !== "";
     // A row loads as the class its type resolves to (a Webda 3 form included): a subclass row as the subclass
     const clazz: any = (typed && this.findModelClass(__type)) || this.model;
-    const instance = new clazz({}) as InstanceType<T>;
-    if (typeof (instance as any).load === "function") {
-      (instance as any).load(data);
-    } else {
-      Object.assign(instance as any, data);
-    }
+    // A stored row: an old value of an `Email` attribute that is not an address still loads
+    const instance = Email.lenient(() => {
+      const item = new clazz({}) as InstanceType<T>;
+      if (typeof (item as any).load === "function") {
+        (item as any).load(data);
+      } else {
+        Object.assign(item as any, data);
+      }
+      return item;
+    });
     if (__type !== undefined) {
       Object.defineProperty(instance, "__type", {
         // The current identifier of a legacy type, the stored value when it is unknown or ambiguous

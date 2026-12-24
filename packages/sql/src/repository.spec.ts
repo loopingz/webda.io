@@ -3,6 +3,7 @@ import { StoreNotFoundError, UpdateConditionFailError } from "@webda/core";
 import type { SQLClient, SQLDialect } from "./dialect.js";
 import { sqlString } from "./dialect.js";
 import { SQLRepository } from "./repository.js";
+import { Email, InvalidEmail } from "@webda/models";
 
 /** A dialect that tags every fragment so the repository assembly can be read in the SQL */
 class TagDialect implements SQLDialect {
@@ -366,5 +367,42 @@ describe("SQLRepository", () => {
         WebdaQL.toAggregationQuery({ groupBy: ["status"], metrics: { n: { count: "*" } } })
       )
     ).rejects.toThrow(/exceeds 1 groups/);
+  });
+});
+
+/** A model with a validated attribute, as the content mapper generates it */
+class Contact {
+  uuid!: string;
+  address?: Email;
+  set email(value: string) {
+    this.address = new Email(value);
+  }
+  load(data: any) {
+    Object.assign(this, data);
+    return this;
+  }
+}
+
+describe("SQLRepository Email leniency", () => {
+  const row = JSON.stringify({ uuid: "a", email: "Not An Email" });
+  const repository = () =>
+    new SQLRepository(
+      Contact as any,
+      ["uuid"],
+      { query: async () => ({ rows: [{ data: row, uuid: "a" }], rowCount: 1 }) } as SQLClient,
+      "contacts",
+      undefined,
+      undefined,
+      undefined,
+      new TagDialect()
+    );
+
+  it("loads an old invalid value from a row, and only from a row", async () => {
+    const read: any = await repository().get("a");
+    expect(read.address.valid).toBe(false);
+    const found: any = (await repository().query("")).results[0];
+    expect(found.address.valid).toBe(false);
+    expect(() => new Contact().load({ email: "Not An Email" })).toThrow(InvalidEmail);
+    await expect(repository().create({ uuid: "b", email: "nope" })).rejects.toThrow(InvalidEmail);
   });
 });

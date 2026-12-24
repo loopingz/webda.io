@@ -234,13 +234,16 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     const typed = typeof __type === "string" && __type !== "";
     // A document loads as the class its type resolves to (a Webda 3 form included): a subclass row as the subclass
     const clazz: any = (typed && this.findModelClass(__type)) || this.model;
-    // A constructor assigning its data is part of the load
-    const instance = Email.lenient(() => new clazz(data)) as InstanceType<T>;
-    if (typeof (instance as any).load === "function") {
-      (instance as any).load(data);
-    } else {
-      Object.assign(instance as any, data);
-    }
+    // A stored document: an old value of an `Email` attribute that is not an address still loads
+    const instance = Email.lenient(() => {
+      const item = new clazz(data);
+      if (typeof item.load === "function") {
+        item.load(data);
+      } else {
+        Object.assign(item, data);
+      }
+      return item as InstanceType<T>;
+    });
     Object.defineProperty(instance, "__type", {
       // The current identifier of a legacy type, the stored value when it is unknown or ambiguous
       value: typed ? this.currentTypeOf(instance, __type) : (this.model as any).Metadata?.Identifier,

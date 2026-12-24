@@ -122,6 +122,10 @@ class EmailAttributeTest extends WebdaApplicationTest {
       const loaded = await EmailFixture.ref(uuid).get();
       assert.strictEqual(loaded.email!.valid, false);
       assert.strictEqual(loaded.email!.toString(), String(email));
+      await EmailFixture.getRepository().update(loaded as any);
+      assert.strictEqual(JSON.parse(this.storage.get(uuid)!).value.email, email);
+      await EmailFixture.getRepository().patch(uuid, { backup: "a@b.co" } as any);
+      assert.strictEqual(JSON.parse(this.storage.get(uuid)!).value.email, email);
     }
   }
 
@@ -130,8 +134,8 @@ class EmailAttributeTest extends WebdaApplicationTest {
     this.storage.set("assigned", JSON.stringify({ uuid: "assigned", __type: ASSIGNED, email: "Not An Email" }));
     const loaded = await AssignedEmailFixture.ref("assigned").get();
     assert.strictEqual(loaded.email!.valid, false);
-    const direct = AssignedEmailFixture.deserialize({ email: "Not An Email" }) as AssignedEmailFixture;
-    assert.strictEqual(direct.email!.valid, false);
+    // Outside of a store read, the same data is refused
+    assert.throws(() => AssignedEmailFixture.deserialize({ email: "Not An Email" }), InvalidEmail);
     assert.throws(() => new AssignedEmailFixture({ email: "Not An Email" }), InvalidEmail);
   }
 
@@ -140,16 +144,66 @@ class EmailAttributeTest extends WebdaApplicationTest {
     this.storage.set("closed", JSON.stringify({ uuid: "closed", __type: MODEL, email: "Not An Email" }));
     await EmailFixture.ref("closed").get();
     assert.throws(() => new Email("bad"), InvalidEmail);
-    // A load failing half way closes the scope too
-    assert.throws(
-      () =>
-        new EmailFixture().load({
-          get email(): any {
-            throw new Error("boom");
-          }
-        } as any),
-      /boom/
-    );
+    // A read failing half way closes the scope too
+    this.storage.set("boom", JSON.stringify({ uuid: "boom", __type: ASSIGNED, explode: 1 }));
+    await assert.rejects(() => AssignedEmailFixture.ref("boom").get(), /explode/);
     assert.throws(() => new Email("bad"), InvalidEmail);
+  }
+
+  @test
+  async createRefusesInvalid() {
+    for (const model of [EmailFixture, AssignedEmailFixture]) {
+      for (const email of ["nope", "", 42]) {
+        await assert.rejects(() => model.getRepository().create({ uuid: "refused", email } as any), InvalidEmail);
+        assert.strictEqual(this.storage.has("refused"), false);
+      }
+    }
+  }
+
+  @test
+  loadRefusesInvalid() {
+    assert.throws(() => new EmailFixture().load({ email: "nope" } as any), InvalidEmail);
+    assert.throws(() => EmailFixture.deserialize({ email: "nope" }, new EmailFixture()), InvalidEmail);
+  }
+
+  @test
+  async patchRefusesInvalid() {
+    const repo = EmailFixture.getRepository();
+    await repo.create({ uuid: "patched", email: "a@b.co" } as any);
+    const stored = this.storage.get("patched");
+    await assert.rejects(() => repo.patch("patched", { email: "nope" } as any), InvalidEmail);
+    await assert.rejects(() => EmailFixture.ref("patched").patch({ email: "nope" } as any), InvalidEmail);
+    assert.strictEqual(this.storage.get("patched"), stored);
+    // A legacy record: the invalid value stays when another attribute is patched, and can be replaced by a valid one
+    this.storage.set("old", JSON.stringify({ uuid: "old", __type: MODEL, email: "Not An Email" }));
+    await assert.rejects(() => repo.patch("old", { email: "Not An Email" } as any), InvalidEmail);
+    await EmailFixture.ref("old").patch({ backup: "c@d.co" } as any);
+    assert.strictEqual(JSON.parse(this.storage.get("old")!).value.email, "Not An Email");
+    await repo.patch("old", { email: "New@b.co" } as any);
+    assert.strictEqual(JSON.parse(this.storage.get("old")!).value.email, "new@b.co");
+  }
+
+  @test
+  async nestedValuesAreStoredAsStrings() {
+    class Holder {
+      email = new Email("Held@b.co");
+    }
+    const shared = new Email("Shared@b.co");
+    const m = new EmailFixture() as any;
+    m.uuid = "nested";
+    m.email = shared;
+    m.others = [shared, shared, new Email("Other@b.co")];
+    m.contact = { email: shared };
+    m.holder = new Holder();
+    await EmailFixture.getRepository().create(m);
+    const row = JSON.parse(this.storage.get("nested")!);
+    assert.deepStrictEqual(row.value.others, ["shared@b.co", "shared@b.co", "other@b.co"]);
+    assert.deepStrictEqual(row.value.contact, { email: "shared@b.co" });
+    assert.deepStrictEqual(row.value.holder, { email: "held@b.co" });
+    assert.strictEqual(row.value.email, "shared@b.co");
+    assert.ok(!JSON.stringify(row.$serializer).includes('Email"}'), JSON.stringify(row.$serializer));
+    const loaded = (await EmailFixture.ref("nested").get()) as any;
+    assert.deepStrictEqual(loaded.others, ["shared@b.co", "shared@b.co", "other@b.co"]);
+    assert.deepStrictEqual(loaded.contact, { email: "shared@b.co" });
   }
 }

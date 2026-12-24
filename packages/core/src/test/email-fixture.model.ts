@@ -10,6 +10,10 @@ export class EmailFixture extends UuidModel {
   email?: Email;
   /** Address that can be set to null */
   backup?: Email | null;
+  /** Addresses held in an array: no accessor */
+  others?: Email[];
+  /** Address held in a nested object: no accessor */
+  contact?: { email: Email };
 }
 
 /**
@@ -27,5 +31,10 @@ export class AssignedEmailFixture extends UuidModel {
   constructor(data?: any) {
     super(data);
     Object.assign(this, data);
+  }
+
+  /** Fails any load of a row holding it */
+  set explode(_value: unknown) {
+    throw new Error("explode");
   }
 }

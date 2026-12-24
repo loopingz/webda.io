@@ -1,5 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
+import { serialize, serializeRaw } from "@webda/serialize";
 import { Email, InvalidEmail } from "./email.js";
 import type { DTO, SelfDTO, SelfSerialized } from "./types.js";
 
@@ -154,7 +155,10 @@ class EmailTest {
 
     const number = Email.lenient(() => new Email(12 as any));
     assert.strictEqual(number.valid, false);
-    assert.strictEqual(number.toJSON(), "12");
+    // The stored value is kept as it is, its string form is for reading
+    assert.strictEqual(number.toJSON(), 12);
+    assert.strictEqual(number.toString(), "12");
+    assert.strictEqual(Email.lenient(() => new Email(number)).toJSON(), 12);
     assert.strictEqual(Email.lenient(() => new Email(" A@B.co ")).toString(), "a@b.co");
     // Not valid even when its string form reads as an address
     const list = Email.lenient(() => new Email(["a@b.co"] as any));
@@ -206,6 +210,18 @@ class EmailTest {
     const copy = Email.lenient(() => new Email(list));
     assert.strictEqual(copy.valid, false);
     assert.strictEqual(copy.toString(), list.toString());
+  }
+
+  @test
+  serializedAsItsStringAtAnyDepth() {
+    const e = new Email("A@b.co");
+    const number = Email.lenient(() => new Email(42 as any));
+    assert.strictEqual(serialize(e), '"a@b.co"');
+    // No serializer metadata, and no reference when the same instance appears twice
+    assert.deepStrictEqual(serializeRaw({ list: [e, e, number], nested: { email: e }, again: e }), {
+      $serializer: { list: { type: "array" }, type: "object" },
+      value: { list: ["a@b.co", "a@b.co", 42], nested: { email: "a@b.co" }, again: "a@b.co" }
+    });
   }
 
   @test

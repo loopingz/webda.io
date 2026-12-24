@@ -36,12 +36,12 @@ class OperationsTest {
       plain: {}
     };
     const Relations = { behaviors: [{ attribute: "approval", behavior: "App/Approval" }] };
-    const idsOf = (Restrict: any, parent?: any) =>
+    const idsOf = (Restrict: any, parent?: any, RestrictReplace?: any) =>
       Object.keys(
         generateOperations({
           models: {
             ...(parent ? { "Lib/Base": { Restrict: parent, Relations: {}, Actions: {} } } : {}),
-            "App/Task": { Relations, Actions, Restrict, Ancestors: ["Lib/Base", "Lib/Unknown"] }
+            "App/Task": { Relations, Actions, Restrict, RestrictReplace, Ancestors: ["Lib/Base", "Lib/Unknown"] }
           },
           behaviors: { "App/Approval": { Actions: { set: {}, clear: {} } } },
           schemas: {}
@@ -70,6 +70,14 @@ class OperationsTest {
     // What a dependency declares on an ancestor
     assert.deepStrictEqual(idsOf(["create"], ["get"]), without("Task.Create", "Task.Get"));
     assert.deepStrictEqual(idsOf(["create"], true), []);
+    // Replaced: the ancestors no longer count
+    assert.deepStrictEqual(idsOf(["create"], ["get"], true), without("Task.Create"));
+    assert.deepStrictEqual(idsOf(["create"], true, true), without("Task.Create"));
+    // A value the compiler never writes discards nothing
+    for (const replace of ["true", 1, {}]) assert.deepStrictEqual(idsOf(["create"], true, replace), []);
+    assert.deepStrictEqual(idsOf([], true, true), []);
+    assert.deepStrictEqual(idsOf(undefined, true, true), []);
+    assert.deepStrictEqual(idsOf(true, ["get"], true), []);
   }
 
   @test

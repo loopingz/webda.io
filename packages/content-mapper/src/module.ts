@@ -211,6 +211,11 @@ export interface ModelEntry {
   Actions: Record<string, Record<string, unknown>>;
   /** Operations `@Restrict` keeps out of the domain, `true` for all: only when the model or an ancestor has some. */
   Restrict?: true | string[];
+  /**
+   * `Restrict` holds all the restrictions of the model, those of its other ancestors are discarded: the class or an
+   * ancestor of the project has `@Restrict.replace`. A reader that ignores it adds the lists, which restricts more.
+   */
+  RestrictReplace?: true;
   /** `@Shared()` methods, only when the model declares some. */
   Shared?: Record<string, SharedMethodEntry>;
   /**
@@ -818,17 +823,33 @@ export function buildModelActions(
 const MODEL_OPERATIONS = ["create", "get", "update", "patch", "delete", "query"];
 
 /**
+ * Which decorator of the family of `@Restrict` a decorator is
+ * @param ctx - analysis context
+ * @param decorator - the decorator
+ * @returns "replace" for `@Restrict.replace`, undefined for another decorator
+ */
+function restrictKind(ctx: AnalysisContext, decorator: any): "add" | "replace" | undefined {
+  if (decoratorName(ctx, decorator) === "Restrict") return "add";
+  const { expression } = decorator;
+  const callee = is.isCallExpression(expression) ? (expression as any).expression : expression;
+  return is.isPropertyAccessExpression(callee) && text(ctx, callee).replace(/\s/g, "") === "Restrict.replace"
+    ? "replace"
+    : undefined;
+}
+
+/**
  * The `@Restrict` decorators of a class, those of its ancestors excluded.
  * @param ctx - analysis context
  * @param cls - the class
- * @returns true when everything is restricted, the names otherwise (undefined without decorator), and the arguments
- * that are not string literals
+ * @returns true when everything is restricted, the names otherwise (undefined without decorator); whether they replace
+ * the inherited ones; the arguments that are not string literals; why the decorators cannot apply together
  */
 function declaredRestrictions(
   ctx: AnalysisContext,
   cls: Node
-): { restrict: true | string[] | undefined; unreadable: string[] } {
-  const decorators = decoratorsOf(cls).filter(decorator => decoratorName(ctx, decorator) === "Restrict");
+): { restrict: true | string[] | undefined; replace: boolean; unreadable: string[]; invalid?: string } {
+  const decorators = decoratorsOf(cls).filter(decorator => restrictKind(ctx, decorator));
+  const replaces = decorators.some(decorator => restrictKind(ctx, decorator) === "replace");
   const names: string[] = [];
   const unreadable: string[] = [];
   let everything = false;
@@ -840,25 +861,45 @@ function declaredRestrictions(
       else unreadable.push(text(ctx, arg));
     }
   }
-  return { restrict: everything || (decorators.length ? names : undefined), unreadable };
+  let invalid: string | undefined;
+  if (replaces && decorators.length > 1) invalid = "it must be the only @Restrict of the class";
+  else if (replaces && everything) invalid = "name what stays restricted";
+  return {
+    restrict: everything || (decorators.length ? names : undefined),
+    // The build fails otherwise: nothing is discarded on doubt
+    replace: replaces && !invalid && !unreadable.length,
+    unreadable,
+    invalid
+  };
 }
 
 /**
- * A model's `Restrict`: what `@Restrict` keeps out of the domain, on the class and on its ancestors.
+ * A model's `Restrict`: what `@Restrict` keeps out of the domain, on the class and on its ancestors, up to the nearest
+ * one with `@Restrict.replace`.
  *
  * A declaration file holds no decorator: the restrictions of a dependency's model are in its own module.
  * @param ctx - analysis context
  * @param cls - the model class
- * @returns true for everything, else the names in declaration order; undefined when nothing is restricted
+ * @returns `Restrict`: true for everything, else the names in declaration order; `RestrictReplace` when a replacement
+ * was met; empty when nothing is restricted
  */
-export function buildModelRestrictions(ctx: AnalysisContext, cls: ClassDeclaration): true | string[] | undefined {
-  const declared = classTree(ctx, cls)
-    .flatMap((type: Type) => declarationsOf(ctx, type.getSymbol()))
-    .filter(declaration => is.isClassDeclaration(declaration))
-    .map(declaration => declaredRestrictions(ctx, declaration).restrict);
-  if (declared.includes(true)) return true;
-  const names = [...new Set(declared.flatMap(names => (Array.isArray(names) ? names : [])))];
-  return names.length ? names : undefined;
+export function buildModelRestrictions(
+  ctx: AnalysisContext,
+  cls: ClassDeclaration
+): Pick<ModelEntry, "Restrict" | "RestrictReplace"> {
+  const names = new Set<string>();
+  let replaced = false;
+  for (const type of classTree(ctx, cls) as Type[]) {
+    const declared = declarationsOf(ctx, type.getSymbol())
+      .filter(declaration => is.isClassDeclaration(declaration))
+      .map(declaration => declaredRestrictions(ctx, declaration));
+    if (declared.some(({ restrict }) => restrict === true)) return { Restrict: true };
+    declared.forEach(({ restrict }) => Array.isArray(restrict) && restrict.forEach(name => names.add(name)));
+    replaced = declared.some(({ replace }) => replace);
+    if (replaced) break;
+  }
+  if (!names.size) return {};
+  return { Restrict: [...names], ...(replaced ? { RestrictReplace: true } : {}) };
 }
 
 /**
@@ -878,7 +919,7 @@ function restrictErrors(ctx: AnalysisContext, module: WebdaModuleJson, models: M
     if (sf.fileName.endsWith(".spec.ts")) continue;
     for (const declaration of sf.statements) {
       if (!is.isClassDeclaration(declaration)) continue;
-      const { restrict, unreadable } = declaredRestrictions(ctx, declaration);
+      const { restrict, unreadable, invalid } = declaredRestrictions(ctx, declaration);
       if (restrict === undefined) continue;
       const target = models.find(model => model.declaration === declaration);
       const name = target?.object.name ?? declaration.name?.text ?? "class";
@@ -886,6 +927,7 @@ function restrictErrors(ctx: AnalysisContext, module: WebdaModuleJson, models: M
         errors.push(`${sf.fileName}: @Restrict of ${name} has no effect, the class is not a model`);
         continue;
       }
+      if (invalid) errors.push(`${sf.fileName}: @Restrict.replace of ${name}: ${invalid}`);
       for (const argument of unreadable) {
         errors.push(`${sf.fileName}: @Restrict of ${name}: ${argument} is not a string literal`);
       }
@@ -2204,8 +2246,7 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
   errors.push(...restrictErrors(ctx, module, models));
   for (const { object, declaration } of models) {
     const entry = module.models[object.name];
-    const restrict = entry && buildModelRestrictions(ctx, declaration);
-    if (restrict) entry.Restrict = restrict;
+    if (entry) Object.assign(entry, buildModelRestrictions(ctx, declaration));
   }
   for (const { object, declaration } of discovered) {
     if (object.section !== "moddas" && object.section !== "beans") continue;

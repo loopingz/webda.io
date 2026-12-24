@@ -53,6 +53,46 @@ export class PlainOrder extends Order {}
 export class SubOrder extends Order {}
 
 /** @WebdaModel */
+@Restrict.replace("delete", "archive")
+export class OpenOrder extends Order {}
+
+/** @WebdaModel */
+export class PlainOpenOrder extends OpenOrder {}
+
+/** @WebdaModel */
+@Restrict("query")
+export class SubOpenOrder extends OpenOrder {}
+
+/** @WebdaModel */
+@Restrict.replace("get")
+export class LastOrder extends SubOpenOrder {}
+
+/** @WebdaModel */
+@Restrict.replace("delete")
+export class OpenVault extends Vault {}
+
+/** @WebdaModel */
+@Restrict.replace()
+export class EmptyReplace extends Order {}
+
+/** @WebdaModel */
+@Restrict.replace
+export class BareReplace extends Order {}
+
+/** @WebdaModel */
+@Restrict("query")
+@Restrict.replace("delete")
+export class BothOrder extends Order {}
+
+/** @WebdaModel */
+@Restrict.replace("delete", "drop")
+export class TypoReplace extends Order {}
+
+/** @WebdaModel */
+@Restrict.replace(NAME)
+export class ComputedReplace extends Order {}
+
+/** @WebdaModel */
 @Restrict("creat", "lock.brake", "Delete")
 export class Typo extends Model {
   lock: Lock;
@@ -64,3 +104,6 @@ export class Computed extends Model {}
 
 @Restrict()
 export class NotAModel {}
+
+@Restrict.replace("delete")
+export class NotAModelEither {}

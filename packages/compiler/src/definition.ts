@@ -361,6 +361,11 @@ export interface ModelMetadata {
    */
   Restrict?: true | string[];
   /**
+   * `Restrict` holds all the restrictions of the model, those of its other ancestors are discarded: the class or an
+   * ancestor of the same project has `@Restrict.replace`. Always with a list in `Restrict`
+   */
+  RestrictReplace?: true;
+  /**
    * Methods marked `@Shared()`: copied into the frontend SDK by `@webda/sdk`
    *
    * Only present when the model declares some.

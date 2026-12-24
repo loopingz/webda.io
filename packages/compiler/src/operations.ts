@@ -79,15 +79,21 @@ export function generateOperations(mod: WebdaModule): OperationsExportFormat {
 
 /**
  * What `@Restrict` keeps out of the domain on a model: its own restrictions and those of its ancestors, which another
- * module may declare
+ * module may declare, up to the nearest one that replaces them
  * @param mod - the Webda module
  * @param model - the model metadata
  * @returns a predicate on the operation names
  */
 export function restrictionsOf(mod: WebdaModule, model: ModelMetadata): (name: string) => boolean {
-  const declared = [model, ...(model.Ancestors ?? []).map(ancestor => mod.models?.[ancestor])].map(m => m?.Restrict);
-  if (declared.includes(true)) return () => true;
-  const names = new Set(declared.flatMap(restrict => (Array.isArray(restrict) ? restrict : [])));
+  const names = new Set<string>();
+  // Nearest first
+  for (const current of [model, ...(model.Ancestors ?? []).map(ancestor => mod.models?.[ancestor])]) {
+    const restrict = current?.Restrict;
+    if (restrict === true) return () => true;
+    if (!Array.isArray(restrict)) continue;
+    restrict.forEach(name => names.add(name));
+    if (current?.RestrictReplace === true && restrict.length) break;
+  }
   return name => names.has(name);
 }
 

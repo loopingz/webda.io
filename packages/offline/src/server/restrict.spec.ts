@@ -12,6 +12,11 @@ class SecretNote extends Note {}
 @Restrict("delete", "patch")
 class KeptNote extends Note {}
 
+/** Synced, below a class that is not */
+@Restrict.replace("delete")
+class ShownNote extends SecretNote {}
+
+const SHOWN = "66666666-6666-4666-8666-666666666666";
 const SECRET = "33333333-3333-4333-8333-333333333333";
 const KEPT = "44444444-4444-4444-8444-444444444444";
 const MISSING = "55555555-5555-4555-8555-555555555555";
@@ -90,7 +95,8 @@ class SyncRestrictTest extends SyncTest {
     const { storage } = (useRepository(Note) as any).repository;
     for (const [uuid, model] of [
       [SECRET, SecretNote],
-      [KEPT, KeptNote]
+      [KEPT, KeptNote],
+      [SHOWN, ShownNote]
     ] as [string, any][]) {
       model.registerSerializer(true, `Test/${model.name}`);
       registerRepository(model, new MemoryRepository(model, ["uuid"], undefined, storage));
@@ -101,12 +107,12 @@ class SyncRestrictTest extends SyncTest {
 
     const keys = (objects: any[]) => objects.map(object => (object.ref ?? object).key).sort();
     const { objects } = await this.op("Sync.Snapshot", { scope: { model: "Test/Note" } });
-    assert.deepStrictEqual(keys(objects), [plain.uuid, KEPT].sort());
+    assert.deepStrictEqual(keys(objects), [plain.uuid, KEPT, SHOWN].sort());
     const { upserts, evicts } = await this.op("Sync.Pull", {
       scopes: [{ model: "Test/Note" }],
       cursor: this.sync.seqAt(Date.now() - 60000)
     });
-    assert.deepStrictEqual(keys(upserts), [plain.uuid, KEPT].sort());
+    assert.deepStrictEqual(keys(upserts), [plain.uuid, KEPT, SHOWN].sort());
     // A deleted object gives the same entry
     assert.deepStrictEqual(evicts, [{ model: "Test/Note", key: SECRET }]);
 

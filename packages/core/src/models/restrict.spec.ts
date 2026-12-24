@@ -135,12 +135,47 @@ class ListedPlace extends Place {}
 /** Restricts nothing */
 class PlainPlace extends Place {}
 
+/** Served again, through its exposed grandparent too: its parent restricts everything */
+@Restrict.replace("delete")
+class ShownPlace extends HiddenPlace {}
+
+/** Read only */
+@Restrict("create", "update", "patch", "delete")
+class Depot extends Open {}
+
+/** Looser than its parent, explicitly */
+@Restrict.replace("delete")
+class OpenDepot extends Depot {}
+
+/** Declares nothing: as its replaced parent */
+class PlainDepot extends OpenDepot {}
+
+/** Adds to the replaced set */
+@Restrict("query")
+class SubDepot extends OpenDepot {}
+
+/** Replaces again */
+@Restrict.replace("get", "archive")
+class LastDepot extends SubDepot {}
+
+/** Out of a parent that restricts everything */
+@Restrict.replace("delete")
+class Kiosk extends Vault {}
+
 /** Child of any place */
 class Box extends Open {
   place: string;
 }
 
-const PLACES: Record<string, any> = { HiddenPlace, FixedPlace, PutPlace, UnlistedPlace, ListedPlace, PlainPlace };
+const PLACES: Record<string, any> = {
+  HiddenPlace,
+  FixedPlace,
+  PutPlace,
+  UnlistedPlace,
+  ListedPlace,
+  PlainPlace,
+  ShownPlace
+};
 
 const MODELS: Record<string, any> = {
   Place,
@@ -159,7 +194,13 @@ const MODELS: Record<string, any> = {
   PutOnly,
   Frozen,
   Compiled,
-  Door
+  Door,
+  Depot,
+  OpenDepot,
+  PlainDepot,
+  SubDepot,
+  LastDepot,
+  Kiosk
 };
 for (const model of Object.values(MODELS)) {
   model.registerSerializer(true, `Restrict${model.name}`);
@@ -359,6 +400,60 @@ class RestrictTest extends WebdaApplicationTest {
   }
 
   @test
+  async replacedRestrictions() {
+    const all = this.operationsOf("City", "Cities");
+    const without = (...names: string[]) => all.filter(name => !names.includes(name));
+    assert.deepStrictEqual(this.operationsOf("Depot"), without("Create", "Update", "Patch", "Delete"));
+    assert.deepStrictEqual(this.operationsOf("OpenDepot"), without("Delete"));
+    assert.deepStrictEqual(this.operationsOf("PlainDepot"), without("Delete"));
+    assert.deepStrictEqual(this.operationsOf("SubDepot"), without("Delete", "Query"));
+    assert.deepStrictEqual(this.operationsOf("LastDepot"), without("Get", "Archive"));
+    assert.deepStrictEqual(this.operationsOf("Kiosk"), without("Delete"));
+
+    const writes: [HttpMethodType, string][] = [
+      ["POST", ""],
+      ["PUT", "/one"],
+      ["PATCH", "/one"]
+    ];
+    for (const [method, path] of writes) {
+      const body = { name: "changed" };
+      // The replacement opens nothing on the parent
+      assert.strictEqual(await this.status(method, `/r/depots${path}`, body), 404, `${method} depots`);
+      for (const plural of ["openDepots", "plainDepots", "subDepots", "kiosks"]) {
+        const status = await this.status(method, `/r/${plural}${path}`, body);
+        assert.ok(status < 300, `${method} ${plural}: ${status}`);
+      }
+    }
+    for (const plural of ["depots", "openDepots", "plainDepots", "subDepots", "kiosks"]) {
+      assert.strictEqual(await this.status("GET", `/r/${plural}/one`), 200, plural);
+      assert.strictEqual(await this.status("DELETE", `/r/${plural}/one`), 404, plural);
+      const query = await this.status("PUT", `/r/${plural}`, { q: "" });
+      assert.strictEqual(query, plural === "subDepots" ? 404 : 200, plural);
+    }
+    const { paths } = useRouter().exportOpenAPI(true);
+    const verbs = (path: string) => Object.keys(paths[path]).filter(key => key !== "parameters");
+    assert.deepStrictEqual(verbs("/r/depots/{uuid}"), ["get"]);
+    assert.deepStrictEqual(verbs("/r/openDepots/{uuid}").sort(), ["get", "patch", "put"]);
+  }
+
+  @test
+  async objectsOfAReplacingSubclass() {
+    // The parent serves what both leave open: its own restrictions, then those of the class of the object
+    const rows = new Map<string, string>();
+    for (const model of [Depot, OpenDepot, LastDepot]) {
+      registerRepository(model, new MemoryRepository(model, ["uuid"], undefined, rows));
+      await model.create({ uuid: model.name, name: "first" } as any);
+    }
+    assert.strictEqual(await this.status("GET", "/r/depots/OpenDepot"), 200);
+    assert.strictEqual(await this.status("PATCH", "/r/depots/OpenDepot", { name: "x" }), 404);
+    assert.strictEqual(await this.status("PATCH", "/r/openDepots/OpenDepot", { name: "x" }), 200);
+    assert.deepStrictEqual(
+      await this.request("GET", "/r/depots/LastDepot"),
+      await this.request("GET", "/r/depots/missing")
+    );
+  }
+
+  @test
   async objectsOfARestrictedSubclass() {
     const requests: Record<string, [HttpMethodType, string, any?]> = {
       get: ["GET", ""],
@@ -376,7 +471,8 @@ class RestrictTest extends WebdaApplicationTest {
       FixedPlace: ["update", "archive", "lock.open", "delete"],
       PutPlace: ["patch"],
       UnlistedPlace: [],
-      ListedPlace: ["get"]
+      ListedPlace: ["get"],
+      ShownPlace: ["delete"]
     };
     for (const [name, operations] of Object.entries(restricted)) {
       for (const [operation, [method, path, body]] of Object.entries(requests)) {
@@ -402,7 +498,7 @@ class RestrictTest extends WebdaApplicationTest {
       assert.strictEqual(status, 200);
       return typeof answer === "string" ? JSON.parse(answer) : answer;
     };
-    const all = ["FixedPlace", "ListedPlace", "Place", "PlainPlace", "PutPlace"];
+    const all = ["FixedPlace", "ListedPlace", "Place", "PlainPlace", "PutPlace", "ShownPlace"];
     const ids = (page: any) => page.results.map((row: any) => row.uuid);
     assert.deepStrictEqual(ids(await query("")).sort(), all);
     // The missing rows are refilled: the size of the pages tells nothing
@@ -583,6 +679,72 @@ class RestrictTest extends WebdaApplicationTest {
     // A value the compiler never writes hides rather than exposes
     (Listed as any).Metadata = { ...metadata("Listed"), Restrict: "create" };
     assert.ok(isModelRestricted(Listed));
+  }
+
+  @test
+  async invalidReplacement() {
+    const refuses = (clazz: any, message: RegExp) => {
+      clazz.Metadata = metadata("Wrong");
+      assert.throws(() => checkModelRestrictions([clazz]), message);
+      // Even unchecked, what it inherits stays
+      assert.ok(isModelRestricted(clazz, "create"), `${message}`);
+    };
+    @Restrict("create")
+    class Base extends Open {}
+    (Base as any).Metadata = metadata("Base");
+
+    @((Restrict.replace as any)())
+    class Empty extends Base {}
+    refuses(Empty, /@Restrict\.replace of WebdaDemo\/Wrong: name what stays restricted/);
+    @(Restrict.replace as any)
+    class Bare extends Base {}
+    refuses(Bare, /name what stays restricted/);
+    @Restrict("get")
+    @Restrict.replace("delete")
+    class Before extends Base {}
+    refuses(Before, /it must be the only @Restrict of the class/);
+    @Restrict.replace("delete")
+    @Restrict("get")
+    class After extends Base {}
+    refuses(After, /it must be the only @Restrict of the class/);
+    @Restrict.replace("delete")
+    @Restrict.replace("get")
+    class Twice extends Base {}
+    refuses(Twice, /it must be the only @Restrict of the class/);
+
+    @Restrict.replace("delete", "drop")
+    class Unknown extends Base {}
+    (Unknown as any).Metadata = metadata("Unknown");
+    assert.throws(() => checkModelRestrictions([Unknown]), /WebdaDemo\/Unknown: unknown operation "drop"/);
+  }
+
+  @test
+  async replacementAndModuleMetadata() {
+    @Restrict("create")
+    class Base extends Open {}
+    @Restrict.replace("delete")
+    class Child extends Base {}
+    const restrictions = (built: any) => {
+      (Child as any).Metadata = { ...metadata("Child"), ...built };
+      const restricted = getModelRestrictions(Child);
+      return restricted === true || [...restricted].sort();
+    };
+    assert.deepStrictEqual(restrictions({}), ["delete"]);
+    assert.deepStrictEqual(restrictions({ Restrict: ["delete"], RestrictReplace: true }), ["delete"]);
+    // Built before the replacement, or a value the compiler never writes: what is inherited stays
+    for (const built of [
+      { Restrict: ["create", "query"] },
+      { Restrict: ["query"], RestrictReplace: "true" },
+      { Restrict: ["query"], RestrictReplace: 1 }
+    ]) {
+      assert.deepStrictEqual(restrictions(built), ["create", "delete", "query"], JSON.stringify(built));
+    }
+    assert.strictEqual(restrictions({ Restrict: true, RestrictReplace: true }), true);
+    assert.strictEqual(restrictions({ Restrict: "delete", RestrictReplace: true }), true);
+    // The module alone never discards anything
+    class Plain extends Base {}
+    (Plain as any).Metadata = { ...metadata("Plain"), Restrict: ["delete"], RestrictReplace: true };
+    assert.deepStrictEqual([...(getModelRestrictions(Plain) as Set<string>)].sort(), ["create", "delete"]);
   }
 
   @test

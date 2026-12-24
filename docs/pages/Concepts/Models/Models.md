@@ -113,6 +113,17 @@ The code of the application still reads them (`Order.query()`, `Order.ref(uuid).
 action returns is its own choice. The checks of `@webda/core` made as a caller (`checkModelPermission`,
 `isModelActionAllowed`, `queryModelWithPermissions`) follow the rule.
 
+Three limits:
+
+- an [`ElasticSearchService`](../../Modules/elasticsearch/README.md) does not know the class of its documents: its
+  `search` returns the objects of a restricted subclass as instances of the index model, under the `canAct` of that model
+  only;
+- a query reads a limited number of rows to fill a page. When it has more restricted matches than this budget, the page
+  comes back short or empty: a client can learn "more than N hidden matches", as for the objects
+  [`canAct` hides](../../Modules/models/Permissions.md);
+- keys are shared by the classes of a store: creating an object with a key chosen by the client answers `409` when a
+  hidden object already has it. Use generated keys (`UuidModel`), or a separate store, when the keys must not be guessed.
+
 :::note
 esbuild (Vitest, tsx) generates a constructor that throws for a decorated subclass with a field declared without a value
 when `useDefineForClassFields` is `false`, the default below the `ES2022` target. Set it to `true`. `webdac build` is not affected.

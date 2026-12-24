@@ -54,10 +54,16 @@ What to check:
   [Objects of a restricted subclass](../Concepts/Models/Models.md#objects-of-a-restricted-subclass).
 - In GraphQL, Webda 3 did not apply `restrict.get` and `restrict.query` to the query fields. Webda 4 does, on the
   subscriptions and the relations too.
-- A child (`ModelParent`) of a model that was not exposed had no REST route without `root`, at any depth. In Webda 4 it
-  has one, under the path of its parent: the URL and the OpenAPI document name the parent, and creating a child tells
-  whether a parent key exists when the `canAct` of the parent allows `get`. Put `@Restrict` on the child too if it must
-  not be reachable.
+- Two kinds of models with `@Expose` had **no REST route** in Webda 3 without `root: true`: a child (`ModelParent`) of a
+  model without route, at any depth, and a subclass of a model that has a `ModelParent`. In Webda 4 they have one, under
+  the path of their parent: the URL and the OpenAPI document name the parent, and creating a child tells whether a parent
+  key exists when the `canAct` of the parent allows `get`. The `expose` module of `webdac code` writes a bare `@Restrict`
+  on them and reports each one, as this is a choice to make:
+  - **with `@Restrict`**, no route is added, but what Webda 3 did serve for these models is gone: with `@webda/graphql`,
+    their get and query fields at the root of the schema, their `create`, `update` and `delete` mutations and their
+    subscriptions; their operations by id (`Drawer.Create`...), which the async service could launch; and, for a subclass,
+    its objects through the operations of its exposed parent;
+  - **without it**, all of this is served, and so are REST routes that Webda 3 did not have: `canAct` alone protects them.
 - A model without `@Expose` could be served by the `expose` URL of its store. Webda 4 has no such parameter, and the
   `expose` module of `webdac code` restricts these models as the others: remove the `@Restrict` it wrote on them to have
   the `DomainService` serve them, under its own URL.

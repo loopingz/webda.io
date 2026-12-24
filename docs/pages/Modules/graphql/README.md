@@ -113,7 +113,7 @@ The request is not sanitized as a whole: every **argument** is, once GraphQL has
 | WebdaQL `query` and `filter` arguments | Not sanitized: the query is parsed, and its string literals are sanitized per attribute, like on the other transports (see the model documentation, Text sanitization, Queries) |
 | Anything else: keys (`uuid`), the arguments of a field another service adds | As text: tags removed, `&`, `<`, `>` escaped |
 
-The keys that reach a prototype (`__proto__`, `constructor`, `prototype`) are removed from every argument. A field added through the `Webda.GraphQL.Schema` event gets the same treatment without doing anything: no argument reaches a resolver unsanitized. A resolver that must sanitize an argument itself names it in the field `extensions` (`webdaRawArgs: ["name"]`).
+The keys that reach a prototype (`__proto__`, `constructor`, `prototype`) or shadow a member of `Object.prototype` (`toString`, `valueOf`, `hasOwnProperty`...) are removed from every argument. A field added through the `Webda.GraphQL.Schema` event gets the same treatment without doing anything: no argument reaches a resolver unsanitized. A resolver that must sanitize an argument itself names it in the field `extensions` (`webdaRawArgs: ["name"]`).
 
 The endpoint executes documents sent by `POST` (one per request, no batching) and over the WebSocket protocol; a `GET` only serves GraphiQL.
 

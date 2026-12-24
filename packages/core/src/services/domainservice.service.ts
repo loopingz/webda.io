@@ -6,7 +6,7 @@ import type { IOperationContext } from "../contexts/icontext.js";
 import { MFA, useLoginMfa } from "../models/mfa.model.js";
 import { useBehaviorParameters } from "../application/modelconfiguration.js";
 import { OperationContext } from "../contexts/operationcontext.js";
-import { getModelSanitizeModes, sanitizeInput } from "../contexts/sanitize.js";
+import { getModelSanitizeModes, isUnsafeKey, sanitizeInput } from "../contexts/sanitize.js";
 import { UuidModel, type Model, type ModelClass } from "@webda/models";
 import { runAsSystem, runWithContext, useContext } from "../contexts/execution.js";
 
@@ -128,8 +128,9 @@ export function getProtectedAttributes(model: any, context?: IOperationContext):
 }
 
 /**
- * Deep copy of client input without the keys that reach a prototype (`__proto__`, `constructor`, `prototype`), at
- * any depth
+ * Deep copy of client input without the keys that reach a prototype (`__proto__`, `constructor`, `prototype`) or
+ * shadow a member of `Object.prototype` (`toString`, `valueOf`, `hasOwnProperty`...), at any depth: see
+ * {@link isUnsafeKey}
  * @param input - the client input
  * @returns the copy (non plain-object/array values are returned as is)
  */
@@ -141,7 +142,7 @@ export function copyClientInput<T = any>(input: T): T {
     // Object.fromEntries defines own properties: no dynamic assignment can reach a prototype
     return Object.fromEntries(
       Object.entries(input)
-        .filter(([k]) => k !== "__proto__" && k !== "constructor" && k !== "prototype")
+        .filter(([k]) => !isUnsafeKey(k))
         .map(([k, v]) => [k, copyClientInput(v)])
     ) as any;
   }

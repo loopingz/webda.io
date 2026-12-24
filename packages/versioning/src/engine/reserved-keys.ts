@@ -24,7 +24,10 @@ function mapKeys(value: unknown, rename: (key: string) => string, prototype: obj
   if (value !== null && typeof value === "object" && (proto === Object.prototype || proto === null)) {
     const out: Record<string, unknown> = Object.create(prototype);
     for (const [key, item] of Object.entries(value)) {
-      // An own data property: assigning `__proto__` would invoke its inherited setter
+      // Never part of a versioned document: jsondiffpatch assigns the keys of a delta, and whoever copies the
+      // patched document with an assignment would replace the prototype of its copy
+      if (key === "__proto__") continue;
+      // An own data property, whatever the key
       Object.defineProperty(out, rename(key), {
         value: mapKeys(item, rename, prototype),
         enumerable: true,

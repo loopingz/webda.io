@@ -131,8 +131,7 @@ function mergeAt(
     const out: Record<string, unknown> = {};
     const allKeys = new Set([...Object.keys(base), ...Object.keys(ours), ...Object.keys(theirs)]);
     for (const k of allKeys) {
-      // Never merged, so never a conflict: see `withoutUnsafeKeys`
-      if (isUnsafeKey(k)) {
+      if (["__proto__", "constructor", "prototype"].includes(k)) {
         continue;
       }
       const childPath = `${path}/${escapeSeg(k)}`;
@@ -287,41 +286,32 @@ function mergeArraysById(
 }
 
 /**
- * Whether a merged document may not hold this key: it shadows a member of `Object.prototype` (`__proto__`,
- * `constructor`, `toString`, `valueOf`, `hasOwnProperty`...) or is `prototype`. An object holding one no longer
- * converts to a string or answers `hasOwnProperty()`, for whoever reads the merged document.
- * @param key - the key
- * @returns true when the key is left out
- */
-function isUnsafeKey(key: string): boolean {
-  return key === "prototype" || key in Object.prototype;
-}
-
-/**
- * Remove the unsafe keys of a merged value, at any depth: a side taken as a whole (only one side changed) is not
- * walked key by key by the merge.
+ * Remove the own `__proto__` keys of a merged value, at any depth: a side taken as a whole (only one side changed)
+ * is not walked key by key by the merge, and whoever copies the merged document with an assignment would replace
+ * the prototype of its copy. `diff` and `patch` leave the key out too.
  * @param value - the merged value
  * @returns the value itself when it holds no such key, a copy without them otherwise
  */
-function withoutUnsafeKeys(value: unknown): unknown {
+function withoutProtoKeys(value: unknown): unknown {
   if (Array.isArray(value)) {
-    const items = value.map(withoutUnsafeKeys);
+    const items = value.map(withoutProtoKeys);
     return items.some((item, index) => item !== value[index]) ? items : value;
   }
   // Only the objects of a document: a Date or any other instance is kept as it is
   const proto = isPlainObject(value) ? Object.getPrototypeOf(value) : undefined;
   if (proto !== Object.prototype && proto !== null) return value;
-  const out: Record<string, unknown> = {};
   let changed = false;
+  const entries: [string, unknown][] = [];
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    if (isUnsafeKey(key)) {
+    if (key === "__proto__") {
       changed = true;
       continue;
     }
-    out[key] = withoutUnsafeKeys(item);
-    changed ||= out[key] !== item;
+    const cleaned = withoutProtoKeys(item);
+    changed ||= cleaned !== item;
+    entries.push([key, cleaned]);
   }
-  return changed ? out : value;
+  return changed ? Object.fromEntries(entries) : value;
 }
 
 /**
@@ -334,7 +324,7 @@ function withoutUnsafeKeys(value: unknown): unknown {
  */
 export function merge3<T>(base: T, ours: T, theirs: T, cfg: VersioningConfig = {}): MergeResult<T> {
   const conflicts: Conflict[] = [];
-  const merged = withoutUnsafeKeys(mergeAt(base, ours, theirs, "", conflicts, cfg)) as T;
+  const merged = withoutProtoKeys(mergeAt(base, ours, theirs, "", conflicts, cfg)) as T;
   return {
     merged,
     conflicts,

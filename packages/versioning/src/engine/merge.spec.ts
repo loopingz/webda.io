@@ -105,14 +105,19 @@ class Merge3ValuesScalarsTest {
     expect(r.clean).toBe(true);
     expect(r.merged).toEqual({ a: 2 });
     expect(({} as any).polluted).toBeUndefined();
-    // Also when only the side holding them changed: it is taken as a whole
-    const whole = merge3(base, ours, base);
-    expect(whole.merged).toEqual({ a: 1 });
-    expect(Object.keys(whole.merged)).toEqual(["a"]);
+    // A side taken as a whole (only it changed) loses its `__proto__` key too, at any depth
+    const whole = merge3(
+      base,
+      JSON.parse('{"a": 1, "__proto__": {"polluted": true}, "o": [{"__proto__": 1, "b": 1}]}'),
+      base
+    );
+    expect(whole.merged).toEqual({ a: 1, o: [{ b: 1 }] });
+    expect(Object.keys(whole.merged)).toEqual(["a", "o"]);
+    expect(Object.keys((whole.merged as any).o[0])).toEqual(["b"]);
     expect(Object.getPrototypeOf(whole.merged)).toBe(Object.prototype);
     // Values that are not objects of the document are kept as they are
     const when = new Date(0);
-    const dated = merge3(base, JSON.parse('{"a": 1, "toString": "x"}'), { a: 1, when } as any);
+    const dated = merge3(base, JSON.parse('{"a": 1, "__proto__": {}}'), { a: 1, when } as any);
     expect((dated.merged as any).when).toBe(when);
     expect(Object.keys(dated.merged)).toEqual(["a", "when"]);
     // A merge without such key answers the side it took, not a copy

@@ -173,6 +173,10 @@ A relation carries a **delete policy**: what happens to a model when the model i
 | `SET_NULL` | Remove the attribute of each dependent (a single link) or the item (a link array or map)    |
 | `NONE`     | Do nothing                                                                                  |
 
+The `409` names the referencing model and its attribute, except when a client must not know them: the model is internal
+to the framework or [restricted](../../Concepts/Models/Models.md#exposure) (`get`, `query` or everything). The message is
+then a generic one, and the detail is logged.
+
 The default comes from the relation kind:
 
 | Relation                                                            | Default policy                                           |

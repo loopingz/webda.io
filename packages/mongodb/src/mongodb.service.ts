@@ -1,6 +1,5 @@
 import {
   Command,
-  Email,
   EventRepository,
   InstanceCache,
   MemoryRepository,
@@ -234,16 +233,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     const typed = typeof __type === "string" && __type !== "";
     // A document loads as the class its type resolves to (a Webda 3 form included): a subclass row as the subclass
     const clazz: any = (typed && this.findModelClass(__type)) || this.model;
-    // A stored document: an old value of an `Email` attribute that is not an address still loads
-    const instance = Email.lenient(() => {
-      const item = new clazz(data);
-      if (typeof item.load === "function") {
-        item.load(data);
-      } else {
-        Object.assign(item, data);
-      }
-      return item as InstanceType<T>;
-    });
+    const instance = this.hydrateStored(clazz, data, data);
     Object.defineProperty(instance, "__type", {
       // The current identifier of a legacy type, the stored value when it is unknown or ambiguous
       value: typed ? this.currentTypeOf(instance, __type) : (this.model as any).Metadata?.Identifier,
@@ -328,6 +318,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     const key = this.getPrimaryKey(data).toString();
     const collection = await this.getCollection();
     const filter = this.getFilter(key, conditionField, condition);
+    data = this.coerceEmails(data);
     let res;
     if (this.declaredType(data)) {
       res = await collection.replaceOne(filter, this.toDocument(data, key));
@@ -351,7 +342,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
   /** @override */
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getPrimaryKey(primaryKey).toString();
-    const $set = JSON.parse(JSON.stringify(data));
+    const $set = JSON.parse(JSON.stringify(this.coerceEmails(data)));
     delete $set._id;
     delete $set.__type;
     // One atomic pipeline: the fields are merged at the top level and a legacy type gets its current identifier.

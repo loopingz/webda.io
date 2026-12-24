@@ -1,6 +1,6 @@
 import { MemoryRepository, StoreNotFoundError, UpdateConditionFailError } from "@webda/core";
 import type { CountResult, ModelClass } from "@webda/core";
-import { Email, ModelNotFoundError, WEBDA3_ROOT_IDENTIFIER } from "@webda/models";
+import { ModelNotFoundError, WEBDA3_ROOT_IDENTIFIER } from "@webda/models";
 import * as WebdaQL from "@webda/ql";
 import type { AggregationQuery, AggregationResult } from "@webda/ql";
 import { SQLComparisonExpression } from "./comparison.js";
@@ -386,16 +386,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     const typed = typeof __type === "string" && __type !== "";
     // A row loads as the class its type resolves to (a Webda 3 form included): a subclass row as the subclass
     const clazz: any = (typed && this.findModelClass(__type)) || this.model;
-    // A stored row: an old value of an `Email` attribute that is not an address still loads
-    const instance = Email.lenient(() => {
-      const item = new clazz({}) as InstanceType<T>;
-      if (typeof (item as any).load === "function") {
-        (item as any).load(data);
-      } else {
-        Object.assign(item as any, data);
-      }
-      return item;
-    });
+    const instance = this.hydrateStored(clazz, data);
     if (__type !== undefined) {
       Object.defineProperty(instance, "__type", {
         // The current identifier of a legacy type, the stored value when it is unknown or ambiguous
@@ -443,7 +434,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   /** @override */
   async update(data: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getPrimaryKey(data).toString();
-    const args: any[] = [this.toStoredJSON(data), key];
+    const args: any[] = [this.toStoredJSON(this.coerceEmails(data)), key];
     const d = this.dialect;
     // Plain data keeps the stored type: a write through a parent repository never re-types a subclass row; a legacy
     // form of it is written as the current identifier
@@ -466,7 +457,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const d = this.dialect;
     const args: any[] = [];
-    const merged = d.shallowMerge("data", data ?? {}, args);
+    const merged = d.shallowMerge("data", this.coerceEmails(data) ?? {}, args);
     args.push(key);
     const keyParam = args.length;
     let q = `UPDATE ${this.table} SET data = ${merged} WHERE uuid=${d.placeholder(keyParam)}`;

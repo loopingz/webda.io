@@ -22,8 +22,22 @@ import { Repository, WEBDA_TEST } from "./repository.js";
 import { TypeIndexedMap } from "./typeindexedmap.js";
 
 import { ModelNotFoundError } from "../errors.js";
-import { Email } from "../email.js";
+import { Email, InvalidEmail } from "../email.js";
 export { TypeIndexedMap } from "./typeindexedmap.js";
+
+/**
+ * Whether assigning a property of an instance runs an accessor
+ * @param prototype - prototype of the class
+ * @param key - property name
+ * @returns true when a setter is declared for it, `Object.prototype` excepted
+ */
+function hasSetter(prototype: any, key: string): boolean {
+  for (let current = prototype; current && current !== Object.prototype; current = Object.getPrototypeOf(current)) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+    if (descriptor) return descriptor.set !== undefined;
+  }
+  return false;
+}
 
 /**
  * Parsed query structure expected from the WebdaQL parser.
@@ -374,9 +388,22 @@ export class MemoryRepository<
     if (!clazz) {
       throw new Error(`Row of type '${__type}' does not belong to ${(this.model as any)?.Metadata?.Identifier}`);
     }
-    // A stored row: an old value of an `Email` attribute that is not an address still loads
+    return this.hydrateStored(clazz, data, data);
+  }
+
+  /**
+   * Build the instance of a row read from a store
+   *
+   * Every repository turning a stored row into a model goes through it: a value written before its attribute was
+   * validated (an `Email` that is not an address) still loads.
+   * @param clazz - the class of the row
+   * @param data - the stored fields
+   * @param init - the constructor argument
+   * @returns the model instance
+   */
+  protected hydrateStored(clazz: any, data: any, init: any = {}): InstanceType<T> {
     return Email.lenient(() => {
-      const instance = new clazz(data);
+      const instance = new clazz(init);
       if (typeof instance.load === "function") {
         instance.load(data);
       } else {
@@ -384,6 +411,42 @@ export class MemoryRepository<
       }
       return instance;
     });
+  }
+
+  /**
+   * Validate and normalise the `Email` values of data a store writes without building a model
+   *
+   * Each key having an accessor on the model is assigned to a scratch instance: when the accessor yields an `Email`,
+   * the value to write is its string. Every other key is left as it is, whatever its accessor does.
+   * @param data - a patch, or the plain object of an update
+   * @returns the data to write: `data` itself when nothing changes, a copy otherwise
+   * @throws InvalidEmail when a value of an `Email` attribute is not an address
+   */
+  protected coerceEmails<D>(data: D): D {
+    const prototype = (this.model as any)?.prototype;
+    // An instance of the model was validated when its values were assigned
+    if (!data || typeof data !== "object" || data instanceof this.model) return data;
+    let scratch: any;
+    let result: any = data;
+    for (const key of Object.keys(data)) {
+      const value = (data as any)[key];
+      if (value === undefined || value === null || !hasSetter(prototype, key)) continue;
+      scratch ??= new (this.model as any)({});
+      let coerced: unknown;
+      try {
+        scratch[key] = value;
+        coerced = scratch[key];
+      } catch (err) {
+        if (err instanceof InvalidEmail) throw err;
+        continue;
+      }
+      if (!(coerced instanceof Email)) continue;
+      if (result === data) {
+        result = Object.create(Object.getPrototypeOf(data), Object.getOwnPropertyDescriptors(data));
+      }
+      result[key] = coerced.toJSON();
+    }
+    return result;
   }
 
   /**

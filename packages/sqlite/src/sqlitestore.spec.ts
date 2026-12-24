@@ -1,4 +1,11 @@
-import { EventRepository, MemoryRepository, UpdateConditionFailError, useModel } from "@webda/core";
+import {
+  Email,
+  EventRepository,
+  InvalidEmail,
+  MemoryRepository,
+  UpdateConditionFailError,
+  useModel
+} from "@webda/core";
 import {
   checkAggregation,
   checkCount,
@@ -18,6 +25,37 @@ import { join } from "node:path";
 import { __resetDatabases } from "./dbregistry.js";
 import { SQLiteDialect } from "./dialect.js";
 import SQLiteStore, { SQLiteStoreParameters } from "./sqlitestore.service.js";
+
+/** A model with accessors, as the content mapper generates them */
+class Contact extends Row {
+  set email(value: any) {
+    this.address = value === undefined || value === null || value instanceof Email ? value : new Email(value);
+  }
+
+  get email(): any {
+    return this.address;
+  }
+
+  set when(value: any) {
+    this.date = new Date(value);
+  }
+
+  get when(): any {
+    return this.date;
+  }
+
+  set picky(_value: any) {
+    throw new Error("picky");
+  }
+
+  /**
+   * @returns the stored form
+   */
+  toJSON() {
+    const { address, date, ...data } = this;
+    return { ...data, ...(address === undefined ? {} : { email: address }), ...(date ? { when: date } : {}) };
+  }
+}
 
 /**
  * The SQLite store suite: run once in memory and once on a file (the two @suite subclasses)
@@ -184,6 +222,48 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
     assert.strictEqual(row._lastUpdate, undefined);
     await repo.delete("a", "n", 5);
     await assert.rejects(() => repo.get("a"), /Not found/);
+  }
+
+  @test
+  async emailWritesAreValidatedAndNormalised() {
+    const repo = this.repo(Contact);
+    const stored = async () =>
+      JSON.parse((await this.client().query(`SELECT data FROM smoke_idents WHERE uuid=?1`, ["c"])).rows[0].data);
+    await repo.create({ uuid: "c", email: "A@b.co", note: "n" });
+    assert.strictEqual((await stored()).email, "a@b.co");
+    const before = await stored();
+    for (const write of [
+      () => repo.patch("c", { email: "nope", note: "changed" }),
+      () => repo.update({ uuid: "c", email: "nope" }),
+      () => repo.setAttribute("c", "email" as any, "nope" as any),
+      () => repo.ref("c" as any).patch({ email: "" } as any),
+      () => repo.upsert({ uuid: "c", email: "nope" } as any)
+    ]) {
+      await assert.rejects(write, InvalidEmail);
+      assert.deepStrictEqual(await stored(), before);
+    }
+    const data = { email: " Jane@X.com " };
+    await repo.patch("c", data);
+    assert.strictEqual((await stored()).email, "jane@x.com");
+    assert.strictEqual(data.email, " Jane@X.com ", "the data of the caller is not changed");
+    await repo.setAttribute("c", "email" as any, " Set@X.com " as any);
+    assert.strictEqual((await stored()).email, "set@x.com");
+    await repo.patch("c", { email: new Email("Instance@x.com") });
+    assert.strictEqual((await stored()).email, "instance@x.com");
+    // Attributes that are not an Email keep their value, even when their accessor refuses it
+    const when = new Date("2020-01-02T03:04:05.000Z");
+    await repo.patch("c", { when, note: " Raw@X.com ", picky: "refused by the setter" });
+    const row = await stored();
+    assert.strictEqual(row.when, when.toISOString());
+    assert.strictEqual(row.note, " Raw@X.com ");
+    assert.strictEqual(row.picky, "refused by the setter");
+    // undefined is not part of a JSON patch: the value stays, null is written
+    await repo.patch("c", { email: undefined });
+    assert.strictEqual((await stored()).email, "instance@x.com");
+    await repo.patch("c", { email: null });
+    assert.strictEqual((await stored()).email, null);
+    await repo.update({ uuid: "c", email: " Updated@X.com " });
+    assert.strictEqual((await stored()).email, "updated@x.com");
   }
 
   @test

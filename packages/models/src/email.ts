@@ -115,6 +115,32 @@ function parse(value: unknown): { address: string; local: string; domain: string
   return { address, local, domain };
 }
 
+/** Classes whose instances are stored as their string */
+const storedAsString = new Set<Function>();
+
+/**
+ * Register a class of addresses so its instances are stored as their plain string wherever they are held: attribute,
+ * array or nested object
+ *
+ * Serializers are looked up by the exact class, so a subclass is registered when first instantiated.
+ * @param clazz - `Email` or a subclass
+ */
+function storeAsString(clazz: Function): void {
+  if (storedAsString.has(clazz)) return;
+  storedAsString.add(clazz);
+  registerSerializer(
+    `@webda/models/value/Email${storedAsString.size > 1 ? `/${clazz.name}` : ""}`,
+    {
+      constructorType: clazz as any,
+      scalar: true,
+      serializer: (email: any) => ({ value: email.toJSON() }),
+      // Never called: no metadata is written. An `Email` attribute is rebuilt by its accessor
+      deserializer: (value: any) => value
+    },
+    true
+  );
+}
+
 /**
  * An e-mail address
  *
@@ -154,6 +180,7 @@ export class Email {
     this.#original = parsed ? undefined : value instanceof Email ? value.toJSON() : value;
     this.#local = parsed?.local ?? "";
     this.#domain = parsed?.domain ?? "";
+    storeAsString(new.target);
   }
 
   /**
@@ -293,18 +320,7 @@ export class Email {
   }
 }
 
-// Stored as its plain string wherever it is held: attribute, array or nested object
-registerSerializer(
-  "@webda/models/value/Email",
-  {
-    constructorType: Email,
-    scalar: true,
-    serializer: (email: Email) => ({ value: email.toJSON() }),
-    // Never called: no metadata is written. An `Email` attribute is rebuilt by its accessor
-    deserializer: (value: any) => value
-  },
-  true
-);
+storeAsString(Email);
 
 Email.registerProvider({ domains: ["gmail.com", "googlemail.com"], ignore: ".", canonicalDomain: "gmail.com" });
 Email.registerProvider({ domains: ["proton.me", "protonmail.com", "protonmail.ch", "pm.me"], ignore: "._" });

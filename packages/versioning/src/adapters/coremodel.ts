@@ -26,7 +26,7 @@
  *
  * @module
  */
-import type { UuidModel } from "@webda/models";
+import { Email, type UuidModel } from "@webda/models";
 
 import { diff as coreDiff } from "../engine/diff.js";
 import { patch as corePatch } from "../engine/patch.js";
@@ -63,10 +63,13 @@ function fromPlain<T extends UuidModel>(source: T, plain: Record<string, unknown
   const Ctor = source.constructor as new (data?: Partial<T>) => T;
   // Pass plain to the constructor so uuid (and other constructor-initialised
   // fields) are picked up immediately.
-  const fresh = new Ctor(plain as Partial<T>);
-  // Then call load() so any custom per-field deserializers run.
-  fresh.load(plain as any);
-  return fresh;
+  // The snapshot is a stored record: an old value of an `Email` attribute that is not an address is kept
+  return Email.lenient(() => {
+    const fresh = new Ctor(plain as Partial<T>);
+    // Then call load() so any custom per-field deserializers run.
+    fresh.load(plain as any);
+    return fresh;
+  });
 }
 
 /**

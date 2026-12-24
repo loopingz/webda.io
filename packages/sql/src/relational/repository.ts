@@ -1040,7 +1040,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
 
   /** @override */
   async update(data: any, conditionField?: any, condition?: any): Promise<void> {
-    const json = this.toJSONRecord(data);
+    const json = this.toJSONRecord(this.coerceEmails(data));
     await this.writeRow(data, this.mapping.toRow(json, this.modelIdentifier(), false), conditionField, condition);
   }
 
@@ -1048,7 +1048,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
     // The same JSON round trip as create and update: relation instances serialize through their toJSON, undefined
     // values are not patched
-    const json: Record<string, unknown> = JSON.parse(JSON.stringify(data ?? {}));
+    const json: Record<string, unknown> = JSON.parse(JSON.stringify(this.coerceEmails(data) ?? {}));
     // An enumerable `__type` of plain data is never trusted
     delete json.__type;
     const keyValues = this.getPrimaryKey(primaryKey, true) as Record<string, unknown>;

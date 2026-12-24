@@ -8,7 +8,6 @@ import {
 import { DynamoDBDocument } from "@aws-sdk/lib-dynamodb";
 import {
   Command,
-  Email,
   EventRepository,
   InstanceCache,
   MemoryRepository,
@@ -268,16 +267,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     if (!this.pks.includes(KEY_ATTRIBUTE)) {
       delete data[KEY_ATTRIBUTE];
     }
-    // A stored item: an old value of an `Email` attribute that is not an address still loads
-    const instance = Email.lenient(() => {
-      const item = new model({}) as InstanceType<T>;
-      if (typeof (item as any).load === "function") {
-        (item as any).load(data);
-      } else {
-        Object.assign(item as any, data);
-      }
-      return item;
-    });
+    const instance = this.hydrateStored(model, data);
     if (type) {
       Object.defineProperty(instance, TYPE_ATTRIBUTE, {
         // The current identifier of a legacy type, the stored value when it is unknown or ambiguous
@@ -383,7 +373,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     const key = this.getKey(data);
     const params: any = {
       TableName: this.table,
-      Item: this.toItem(data),
+      Item: this.toItem(this.coerceEmails(data)),
       ConditionExpression: "attribute_exists(#k)",
       ExpressionAttributeNames: { "#k": KEY_ATTRIBUTE }
     };
@@ -406,7 +396,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   /** @override */
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getKey(primaryKey);
-    const object = cleanObject(data);
+    const object = cleanObject(this.coerceEmails(data));
     const sets: string[] = [];
     const ExpressionAttributeValues = {};
     const ExpressionAttributeNames = { "#k": KEY_ATTRIBUTE };

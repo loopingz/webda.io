@@ -1,6 +1,5 @@
 import { DocumentReference, FieldValue, Firestore, OrderByDirection, Timestamp } from "@google-cloud/firestore";
 import {
-  Email,
   EventRepository,
   InstanceCache,
   MemoryRepository,
@@ -224,16 +223,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
    */
   protected fromFirestore(data: any): InstanceType<T> {
     data = giveDatesBack(data);
-    // A stored document: an old value of an `Email` attribute that is not an address still loads
-    const instance = Email.lenient(() => {
-      const item = new this.model({}) as InstanceType<T>;
-      if (typeof (item as any).load === "function") {
-        (item as any).load(data);
-      } else {
-        Object.assign(item as any, data);
-      }
-      return item;
-    });
+    const instance = this.hydrateStored(this.model, data);
     return instance;
   }
 
@@ -316,7 +306,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     conditionField?: string,
     condition?: any
   ): Promise<void> {
-    const update = toFirestore(data);
+    const update = toFirestore(this.coerceEmails(data));
     const docRef = this.getDocumentRef(primaryKey);
     await this.firestore.runTransaction(async t => {
       const doc = await t.get(docRef);

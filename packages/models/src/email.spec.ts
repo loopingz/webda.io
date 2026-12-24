@@ -183,11 +183,15 @@ class EmailTest {
 
   @test
   canonicalFormMustBeAnAddress() {
-    for (const value of ["a.+x@b.com", "a._.b@corp-underscore.test"]) {
+    try {
       Email.registerProvider({ domains: ["corp-underscore.test"], ignore: "_" });
-      assert.strictEqual(Email.isValid(value), false, value);
-      assert.throws(() => new Email(value), InvalidEmail, value);
-      assert.strictEqual(Email.lenient(() => new Email(value)).valid, false, value);
+      for (const value of ["a.+x@b.com", "a._.b@corp-underscore.test"]) {
+        assert.strictEqual(Email.isValid(value), false, value);
+        assert.throws(() => new Email(value), InvalidEmail, value);
+        assert.strictEqual(Email.lenient(() => new Email(value)).valid, false, value);
+      }
+    } finally {
+      Email.registerProvider({ domains: ["corp-underscore.test"], ignore: "" });
     }
   }
 
@@ -221,6 +225,18 @@ class EmailTest {
     assert.deepStrictEqual(serializeRaw({ list: [e, e, number], nested: { email: e }, again: e }), {
       $serializer: { list: { type: "array" }, type: "object" },
       value: { list: ["a@b.co", "a@b.co", 42], nested: { email: "a@b.co" }, again: "a@b.co" }
+    });
+  }
+
+  @test
+  subclassSerializedAsItsString() {
+    class Work extends Email {}
+    class Office extends Work {}
+    const work = new Work("A@b.co");
+    assert.strictEqual(serialize(work), '"a@b.co"');
+    assert.deepStrictEqual(serializeRaw({ list: [work, new Office("C@b.co")], work }), {
+      $serializer: { list: { type: "array" }, type: "object" },
+      value: { list: ["a@b.co", "c@b.co"], work: "a@b.co" }
     });
   }
 

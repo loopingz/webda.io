@@ -1,4 +1,13 @@
-import { EventRepository, WebdaError, useApplication, useCore, useModel, useRepository } from "@webda/core";
+import {
+  Email,
+  EventRepository,
+  InvalidEmail,
+  WebdaError,
+  useApplication,
+  useCore,
+  useModel,
+  useRepository
+} from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test";
 import { RelationalRepository, SQLRepository, SchemaDriftError } from "@webda/sql";
 import {
@@ -61,6 +70,35 @@ export class SQLiteRelationalStoreTest extends WebdaApplicationTest {
    */
   async columns(table: string, store: SQLiteRelationalStore = this.store): Promise<string[]> {
     return (await store.getClient()!.query(`PRAGMA table_info("${table}")`)).rows.map(r => r.name);
+  }
+
+  @test
+  async emailWritesAreValidatedAndNormalised() {
+    // The accessor the content mapper would generate for `email: Email`
+    Object.defineProperty(RelUser.prototype, "email", {
+      configurable: true,
+      get() {
+        return this.address;
+      },
+      set(value: any) {
+        this.address = value === undefined || value instanceof Email ? value : new Email(value);
+      }
+    });
+    try {
+      const repo: any = useRepository(RelUser as any);
+      const stored = async () =>
+        (await this.store.getClient()!.query(`SELECT email FROM rel_user WHERE uuid='u'`)).rows[0].email;
+      await repo.create({ uuid: "u" });
+      await repo.patch("u", { email: " Jane@X.com " });
+      assert.strictEqual(await stored(), "jane@x.com");
+      await assert.rejects(() => repo.patch("u", { email: "nope" }), InvalidEmail);
+      await assert.rejects(() => repo.update({ uuid: "u", email: "nope" }), InvalidEmail);
+      assert.strictEqual(await stored(), "jane@x.com");
+      await repo.update({ uuid: "u", email: " John@X.com " });
+      assert.strictEqual(await stored(), "john@x.com");
+    } finally {
+      delete (RelUser.prototype as any).email;
+    }
   }
 
   @test

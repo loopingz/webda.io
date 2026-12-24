@@ -1,5 +1,6 @@
 import {
   Command,
+  Email,
   EventRepository,
   InstanceCache,
   MemoryRepository,
@@ -233,7 +234,8 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     const typed = typeof __type === "string" && __type !== "";
     // A document loads as the class its type resolves to (a Webda 3 form included): a subclass row as the subclass
     const clazz: any = (typed && this.findModelClass(__type)) || this.model;
-    const instance = new clazz(data) as InstanceType<T>;
+    // A constructor assigning its data is part of the load
+    const instance = Email.lenient(() => new clazz(data)) as InstanceType<T>;
     if (typeof (instance as any).load === "function") {
       (instance as any).load(data);
     } else {

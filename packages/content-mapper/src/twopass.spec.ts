@@ -287,4 +287,47 @@ describe("runTwoPass generator diagnostics", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("coerces a model attribute typed with a value type of @webda/models", async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const dir = mkdtempSync(join(tmpdir(), "webda-email-"));
+    try {
+      writeFileSync(
+        join(dir, "tsconfig.json"),
+        JSON.stringify({
+          compilerOptions: {
+            target: "ES2022",
+            module: "NodeNext",
+            moduleResolution: "NodeNext",
+            strict: true,
+            skipLibCheck: true,
+            noEmit: true
+          },
+          include: ["src/**/*"]
+        })
+      );
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "module" }));
+      // The built package: the @WebdaAutoSetter tag has to survive in its .d.ts
+      mkdirSync(join(dir, "node_modules", "@webda"), { recursive: true });
+      symlinkSync(join(here, "..", "..", "models"), join(dir, "node_modules", "@webda", "models"), "dir");
+      mkdirSync(join(dir, "src"), { recursive: true });
+      writeFileSync(
+        join(dir, "src", "contact.model.ts"),
+        [
+          `import { Email, UuidModel } from "@webda/models";`,
+          `export class Contact extends UuidModel {`,
+          `  email?: Email;`,
+          `}`
+        ].join("\n")
+      );
+      const res = runTwoPass({ configFile: join(dir, "tsconfig.json"), rootDir: join(dir, "src") });
+      expect(res.diagnostics).toEqual([]);
+      const text = res.injected.get(join(dir, "src", "contact.model.ts").replace(/\\/g, "/"));
+      expect(text).toContain("value instanceof Email ? value : new Email(value as any)");
+      expect(text).toContain("set email(value: string | Email | undefined)");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

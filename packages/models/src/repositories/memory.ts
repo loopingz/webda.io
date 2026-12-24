@@ -22,6 +22,7 @@ import { Repository, WEBDA_TEST } from "./repository.js";
 import { TypeIndexedMap } from "./typeindexedmap.js";
 
 import { ModelNotFoundError } from "../errors.js";
+import { Email } from "../email.js";
 export { TypeIndexedMap } from "./typeindexedmap.js";
 
 /**
@@ -373,7 +374,8 @@ export class MemoryRepository<
     if (!clazz) {
       throw new Error(`Row of type '${__type}' does not belong to ${(this.model as any)?.Metadata?.Identifier}`);
     }
-    const instance = new clazz(data);
+    // A constructor assigning its data is part of the load
+    const instance: any = Email.lenient(() => new clazz(data));
     if (typeof instance.load === "function") {
       instance.load(data);
     } else {

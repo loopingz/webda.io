@@ -131,7 +131,8 @@ function mergeAt(
     const out: Record<string, unknown> = {};
     const allKeys = new Set([...Object.keys(base), ...Object.keys(ours), ...Object.keys(theirs)]);
     for (const k of allKeys) {
-      if (["__proto__", "constructor", "prototype"].includes(k)) {
+      // Never merged, so never a conflict: see `withoutUnsafeKeys`
+      if (isUnsafeKey(k)) {
         continue;
       }
       const childPath = `${path}/${escapeSeg(k)}`;
@@ -286,15 +287,26 @@ function mergeArraysById(
 }
 
 /**
- * Remove the own `__proto__` keys of a merged value, at any depth: a side taken as a whole (only one side changed)
- * is not walked key by key by the merge, and whoever copies the merged document with an assignment would replace
- * the prototype of its copy. `diff` and `patch` leave the key out too.
+ * Whether a merged document may not hold this key: it shadows a member of `Object.prototype` (`__proto__`,
+ * `constructor`, `toString`, `valueOf`, `hasOwnProperty`...) or is `prototype`. An object holding one no longer
+ * converts to a string or answers `hasOwnProperty()` for whoever reads the merged document, and no document
+ * should hold one: the framework refuses them in client input.
+ * @param key - the key
+ * @returns true when the key is left out
+ */
+function isUnsafeKey(key: string): boolean {
+  return key === "prototype" || key in Object.prototype;
+}
+
+/**
+ * Remove the unsafe keys of a merged value, at any depth: a side taken as a whole (only one side changed) is not
+ * walked key by key by the merge.
  * @param value - the merged value
  * @returns the value itself when it holds no such key, a copy without them otherwise
  */
-function withoutProtoKeys(value: unknown): unknown {
+function withoutUnsafeKeys(value: unknown): unknown {
   if (Array.isArray(value)) {
-    const items = value.map(withoutProtoKeys);
+    const items = value.map(withoutUnsafeKeys);
     return items.some((item, index) => item !== value[index]) ? items : value;
   }
   // Only the objects of a document: a Date or any other instance is kept as it is
@@ -303,11 +315,11 @@ function withoutProtoKeys(value: unknown): unknown {
   let changed = false;
   const entries: [string, unknown][] = [];
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    if (key === "__proto__") {
+    if (isUnsafeKey(key)) {
       changed = true;
       continue;
     }
-    const cleaned = withoutProtoKeys(item);
+    const cleaned = withoutUnsafeKeys(item);
     changed ||= cleaned !== item;
     entries.push([key, cleaned]);
   }
@@ -324,7 +336,7 @@ function withoutProtoKeys(value: unknown): unknown {
  */
 export function merge3<T>(base: T, ours: T, theirs: T, cfg: VersioningConfig = {}): MergeResult<T> {
   const conflicts: Conflict[] = [];
-  const merged = withoutProtoKeys(mergeAt(base, ours, theirs, "", conflicts, cfg)) as T;
+  const merged = withoutUnsafeKeys(mergeAt(base, ours, theirs, "", conflicts, cfg)) as T;
   return {
     merged,
     conflicts,

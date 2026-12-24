@@ -184,4 +184,26 @@ export class Drawer extends CoreModel {
       rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  test("check() does not write a file a module rewrote with the same content", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "morpher-same-"));
+    try {
+      const file = join(tmp, "a.ts");
+      writeFileSync(file, "export const a = 1;\n");
+      writeFileSync(join(tmp, "tsconfig.json"), JSON.stringify({ include: ["*.ts"] }));
+      const morpher = new WebdaMorpher({ project: { tsConfigFilePath: join(tmp, "tsconfig.json") } });
+      const saved: string[] = [];
+      morpher.modules = {
+        same: sourceFile => {
+          sourceFile.replaceWithText(sourceFile.getFullText());
+          sourceFile.save = async () => void saved.push(sourceFile.getBaseName());
+        }
+      };
+      (morpher as any).options.modules = ["same"];
+      await morpher.check();
+      expect(saved).toEqual([]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

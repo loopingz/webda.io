@@ -57,4 +57,16 @@ suite("morpher helpers", () => {
     applyEdits(sourceFile, []);
     expect(sourceFile.getFullText()).toBe("first + b + last();");
   });
+
+  test("createSubclassLookup names the first matching subclass, even without a name", () => {
+    const { get } = load({
+      "a.ts": "export class A {}\nexport class B {}",
+      "b.ts":
+        `import { A, B } from "./a";\nexport class First extends A {}\nexport class Second extends A {}\n` +
+        `export default class extends B {}`
+    });
+    const find = createSubclassLookup(cls => cls.getExtends() !== undefined);
+    expect(find(get("A"))).toBe("First");
+    expect(find(get("B"))).toBe("an anonymous class");
+  });
 });

@@ -17,6 +17,7 @@ import {
   serializeRaw,
   SerializerContext
 } from "@webda/serialize";
+import { jsonStringValue } from "@webda/ql";
 import { AbstractRepository } from "./abstract.js";
 import { Repository, WEBDA_TEST } from "./repository.js";
 import { TypeIndexedMap } from "./typeindexedmap.js";
@@ -168,9 +169,8 @@ export class MemoryRepository<
     condition?: any
   ) {
     if (conditionField) {
-      // Two `Email` of the same address are equal, as their stored strings are
-      const stored = (value: any) => (value instanceof Email ? value.toJSON() : value);
-      if (stored((item as any)[conditionField as string]) !== stored(condition)) {
+      // Value types (two `Email` of the same address) compare as the strings they are stored as
+      if (jsonStringValue((item as any)[conditionField as string]) !== jsonStringValue(condition)) {
         throw new Error(`Condition failed: ${conditionField as string} !== ${condition}`);
       }
     }
@@ -1024,7 +1024,9 @@ export class MemoryRepository<
     itemWriteCondition: any
   ): void {
     if (
-      (Array.isArray(item) && index < item.length && item[index][itemWriteConditionField] === itemWriteCondition) ||
+      (Array.isArray(item) &&
+        index < item.length &&
+        jsonStringValue(item[index][itemWriteConditionField]) === jsonStringValue(itemWriteCondition)) ||
       !itemWriteCondition
     ) {
       return;

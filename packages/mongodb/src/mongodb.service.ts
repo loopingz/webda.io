@@ -279,7 +279,8 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
       if (/^(_id|\$)/.test(field)) {
         throw new Error("Invalid condition field");
       }
-      filter[field] = { $eq: condition instanceof Date ? condition.toISOString() : condition };
+      // A value type (an `Email`) is compared with the string it is stored as: BSON does not call `toJSON`
+      filter[field] = { $eq: condition instanceof Date ? condition.toISOString() : WebdaQL.jsonStringValue(condition) };
     }
     return filter;
   }
@@ -457,7 +458,9 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
       }
       params = this.withUpdateDate({ $set: { [`${prop}.${index}`]: value } });
       if (itemWriteCondition !== undefined) {
-        filter[`${prop}.${index}.${String(itemWriteConditionField)}`] = { $eq: itemWriteCondition };
+        filter[`${prop}.${index}.${String(itemWriteConditionField)}`] = {
+          $eq: WebdaQL.jsonStringValue(itemWriteCondition)
+        };
       }
     }
     const res = await (await this.getCollection()).updateOne(filter, params);
@@ -484,7 +487,9 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     }
     const filter: any = { _id: key };
     if (itemWriteCondition !== undefined) {
-      filter[`${prop}.${index}.${String(itemWriteConditionField)}`] = { $eq: itemWriteCondition };
+      filter[`${prop}.${index}.${String(itemWriteConditionField)}`] = {
+        $eq: WebdaQL.jsonStringValue(itemWriteCondition)
+      };
     }
     const col = await this.getCollection();
     // MongoDB cannot remove an array element by index: unset it then pull the null

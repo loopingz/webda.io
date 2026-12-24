@@ -239,11 +239,10 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
       return;
     }
     const current = data?.[field] instanceof Timestamp ? data[field].toDate().toISOString() : data?.[field];
-    if (condition instanceof Date) {
-      condition = condition.toISOString();
-    }
-    if (current !== condition) {
-      throw new UpdateConditionFailError(uid as any, field, condition);
+    // A value type (an `Email`) is compared with the string it is stored as
+    const expected = condition instanceof Date ? condition.toISOString() : WebdaQL.jsonStringValue(condition);
+    if (current !== expected) {
+      throw new UpdateConditionFailError(uid as any, field, expected);
     }
   }
 

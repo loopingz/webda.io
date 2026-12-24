@@ -290,10 +290,9 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     params.ExpressionAttributeNames ??= {};
     params.ExpressionAttributeValues ??= {};
     params.ExpressionAttributeNames["#cf"] = field;
-    if (writeCondition instanceof Date) {
-      writeCondition = serializeDate(writeCondition);
-    }
-    params.ExpressionAttributeValues[":cf"] = writeCondition;
+    // A value type (an `Email`) is compared with the string it is stored as: the marshaller does not call `toJSON`
+    params.ExpressionAttributeValues[":cf"] =
+      writeCondition instanceof Date ? serializeDate(writeCondition) : WebdaQL.jsonStringValue(writeCondition);
     params.ConditionExpression = params.ConditionExpression
       ? `${params.ConditionExpression} AND #cf = :cf`
       : "#cf = :cf";
@@ -613,7 +612,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       params.UpdateExpression = `SET #col[${index}] = :item`;
       ExpressionAttributeValues[":item"] = cleanObject(item);
       if (itemWriteCondition !== undefined) {
-        ExpressionAttributeValues[":condValue"] = itemWriteCondition;
+        ExpressionAttributeValues[":condValue"] = WebdaQL.jsonStringValue(itemWriteCondition);
         ExpressionAttributeNames["#field"] = itemWriteConditionField;
         params.ConditionExpression += ` AND #col[${index}].#field = :condValue`;
       }
@@ -654,7 +653,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       ExpressionAttributeNames
     };
     if (itemWriteCondition !== undefined) {
-      params.ExpressionAttributeValues = { ":condValue": itemWriteCondition };
+      params.ExpressionAttributeValues = { ":condValue": WebdaQL.jsonStringValue(itemWriteCondition) };
       ExpressionAttributeNames["#field"] = itemWriteConditionField;
       params.ConditionExpression += ` AND #col[${index}].#field = :condValue`;
     }

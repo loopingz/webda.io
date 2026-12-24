@@ -75,6 +75,16 @@ export class RepositoryTest {
   }
 
   @test
+  async writeConditionsCompareValueTypesByTheirJsonString() {
+    const repo = new MemoryRepository(EmailContact, ["uuid"]);
+    EmailContact.registerSerializer();
+    await repo.create({ uuid: "v", name: "jane@x.com" } as any);
+    const value = { toJSON: () => "jane@x.com" };
+    await repo.patch("v", { email: "a@x.com" } as any, "name" as any, value);
+    await assert.rejects(() => repo.patch("v", {} as any, "name" as any, { toJSON: () => "bob@x.com" }));
+  }
+
+  @test
   async emailConformance() {
     await checkEmail(new MemoryRepository(EmailContact, ["uuid"]));
   }

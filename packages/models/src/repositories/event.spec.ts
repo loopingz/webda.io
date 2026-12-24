@@ -17,6 +17,7 @@ class EventRepositoryTest extends RepositoryTest {
   testExpectations: Record<string, Record<string, number>> = {
     // Runs on its own memory repository
     emailConformance: {},
+    writeConditionsCompareValueTypesByTheirJsonString: {},
     testModelCRUD: {
       Create: 1,
       Created: 1,

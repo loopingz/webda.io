@@ -1134,4 +1134,21 @@ export class SQLiteRelationalRepositoryTest extends WebdaApplicationTest {
         err instanceof WebdaError.Conflict && /^Rel\/Tag: unique constraint (dba_uq|label) violated$/.test(err.message)
     );
   }
+
+  @test
+  async junctionConditionsAcceptAValueType() {
+    await this.seedTargets();
+    const repo = this.repo(RelPost);
+    await repo.create({ uuid: "p1", title: "T", tags: ["t1", "t2"] });
+    const tag = (uuid: string) => ({ toJSON: () => uuid });
+    const upsert = (expected: string) =>
+      repo.upsertItemToCollection("p1", "tags" as any, "t1" as any, 0, "uuid" as any, tag(expected));
+    const remove = (expected: string) =>
+      repo.deleteItemFromCollection("p1", "tags" as any, 0, "uuid" as any, tag(expected));
+    await upsert("t1");
+    await assert.rejects(() => upsert("t2"), UpdateConditionFailError);
+    await assert.rejects(() => remove("t2"), UpdateConditionFailError);
+    await remove("t1");
+    assert.strictEqual(((await repo.get("p1")) as any).tags.length, 1);
+  }
 }

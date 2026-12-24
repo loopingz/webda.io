@@ -1062,8 +1062,11 @@ export class ComparisonExpression<T extends ComparisonOperator = ComparisonOpera
    * @override
    */
   eval(target: any): boolean {
-    // A value type (see `jsonStringValue`) compares as the string it is serialized to
-    let left = jsonStringValue(ComparisonExpression.getAttributeValue(target, this.attribute));
+    let left = ComparisonExpression.getAttributeValue(target, this.attribute);
+    // A value type (see `jsonStringValue`) compares as the string it is serialized to; presence needs no value
+    if (this.operator !== "IS NULL" && this.operator !== "IS NOT NULL") {
+      left = jsonStringValue(left);
+    }
     // WebdaQL has no date literal: a date compared with a string compares as its ISO 8601 form, the way it is
     // serialized; comparisons with numbers keep the native Date behavior
     if (

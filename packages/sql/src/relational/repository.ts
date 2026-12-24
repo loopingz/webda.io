@@ -1260,7 +1260,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
           const p = (i: number) => this.dialect.placeholder(i);
           let q = `UPDATE ${this.q(table.name)} SET ${this.q(targetColumn)} = ${p(1)} WHERE ${this.q(position)} = ${p(2)} AND ${this.ownerCondition(table, owner, args)}`;
           if (itemWriteCondition !== undefined) {
-            args.push(itemWriteCondition);
+            args.push(WebdaQL.jsonStringValue(itemWriteCondition));
             q += ` AND ${this.q(targetColumn)} = ${this.dialect.placeholder(args.length)}`;
           }
           const res = await this.run(tx, q, args);
@@ -1296,7 +1296,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     const sets = [`${this.q(column)} = ${this.sql.columnJsonSetItem(column, 1, index)}`, ...this.lastUpdateSet(args)];
     let q = `UPDATE ${this.q(this.table)} SET ${sets.join(", ")} WHERE ${this.pkCondition(primaryKey, args)}`;
     if (itemWriteCondition !== undefined) {
-      args.push(itemWriteCondition);
+      args.push(WebdaQL.jsonStringValue(itemWriteCondition));
       q += ` AND ${this.sql.columnJsonItemCondition(column, index!, String(itemWriteConditionField), args.length)}`;
     }
     const res = await this.execute(q, args);
@@ -1327,7 +1327,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
         const args: unknown[] = [index];
         let q = `DELETE FROM ${this.q(table.name)} WHERE ${position} = ${this.dialect.placeholder(1)} AND ${this.ownerCondition(table, owner, args)}`;
         if (itemWriteCondition !== undefined) {
-          args.push(itemWriteCondition);
+          args.push(WebdaQL.jsonStringValue(itemWriteCondition));
           q += ` AND ${this.q(targetColumn)} = ${this.dialect.placeholder(args.length)}`;
         }
         const res = await this.run(tx, q, args);
@@ -1350,7 +1350,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     const sets = [`${this.q(column)} = ${this.sql.columnJsonRemoveItem(column, index)}`, ...this.lastUpdateSet(args)];
     let q = `UPDATE ${this.q(this.table)} SET ${sets.join(", ")} WHERE ${this.pkCondition(primaryKey, args)}`;
     if (itemWriteCondition !== undefined) {
-      args.push(itemWriteCondition);
+      args.push(WebdaQL.jsonStringValue(itemWriteCondition));
       q += ` AND ${this.sql.columnJsonItemCondition(column, index, String(itemWriteConditionField), args.length)}`;
     }
     const res = await this.execute(q, args);

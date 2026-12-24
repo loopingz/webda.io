@@ -798,4 +798,31 @@ class QueryTest {
     assert.strictEqual(matches("emails CONTAINS 'jane@x.com'"), true);
     assert.strictEqual(matches("emails CONTAINS 'eve@x.com'"), false);
   }
+
+  @test
+  aThrowingToJsonIsNotAnError() {
+    // An unset relation link: its toJSON throws
+    const unset = {
+      toJSON: () => {
+        throw new Error("Relation key is not initialized");
+      },
+      toString: () => "x"
+    };
+    const matches = (query: string) => new WebdaQL.QueryValidator(query).eval({ link: unset, links: [unset] });
+    assert.strictEqual(matches("link IS NULL"), false);
+    assert.strictEqual(matches("link IS NOT NULL"), true);
+    assert.strictEqual(matches("link IN ['x']"), false);
+    assert.strictEqual(matches("link = 'x'"), true);
+    assert.strictEqual(matches("link != 'x'"), false);
+    assert.strictEqual(matches("links CONTAINS 'x'"), false);
+  }
+
+  @test
+  isNullDoesNotConvertTheValue() {
+    let calls = 0;
+    const value = { toJSON: () => (calls++, "x") };
+    assert.strictEqual(new WebdaQL.QueryValidator("a IS NOT NULL").eval({ a: value }), true);
+    assert.strictEqual(new WebdaQL.QueryValidator("a IS NULL").eval({ a: value }), false);
+    assert.strictEqual(calls, 0);
+  }
 }

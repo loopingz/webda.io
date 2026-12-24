@@ -97,19 +97,23 @@ function appendNull(out: string): string {
  * The string a value type stands for
  *
  * Rule: any object that is not a `Date`, not an array, and has a `toJSON` function returning a string (an `Email`,
- * a relation link) is that string. Queries compare and bind it as such, without depending on its class.
+ * a relation link) is that string. Queries compare and bind it as such, and repositories compare write conditions
+ * with it, without depending on its class. An object whose `toJSON` throws (an unset relation link) is kept as is.
  *
  * @param value - the runtime value
  * @returns the string, or the value unchanged when the rule does not apply
- * @internal
  */
 export function jsonStringValue<T>(value: T): T | string {
   const candidate = value as any;
   if (typeof candidate?.toJSON !== "function" || candidate instanceof Date || Array.isArray(candidate)) {
     return value;
   }
-  const json = candidate.toJSON();
-  return typeof json === "string" ? json : value;
+  try {
+    const json = candidate.toJSON();
+    return typeof json === "string" ? json : value;
+  } catch {
+    return value;
+  }
 }
 
 /**

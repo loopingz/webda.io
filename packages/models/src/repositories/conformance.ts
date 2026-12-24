@@ -672,7 +672,27 @@ export async function checkEmail(repo: Repository<any>): Promise<void> {
   await repo.patch("jane", { name: "by instance" }, "email" as any, jane);
   await repo.patch("jane", { name: "by string" }, "email" as any, "jane+a@x.com");
   await assert.rejects(() => repo.patch("jane", { name: "refused" }, "email" as any, bob));
-  const stored: any = await repo.get("jane");
+  let stored: any = await repo.get("jane");
   assert.strictEqual(stored.name, "by string");
   assert.strictEqual(String(stored.email), "jane+a@x.com");
+
+  // Conditions on collection items
+  const item = (address: string, label: string) => ({ address, label }) as any;
+  const upsert = (value: any, index?: number, expected?: any) =>
+    repo.upsertItemToCollection("jane", "aliases" as any, value, index, "address" as any, expected);
+  const remove = (expected: any) =>
+    repo.deleteItemFromCollection("jane", "aliases" as any, 0, "address" as any, expected);
+  await upsert(item("jane+a@x.com", "first"));
+  await upsert(item("jane+a@x.com", "by instance"), 0, jane);
+  await assert.rejects(() => upsert(item("jane+a@x.com", "refused"), 0, bob));
+  stored = await repo.get("jane");
+  assert.strictEqual(stored.aliases[0].label, "by instance");
+  await assert.rejects(() => remove(bob));
+  await remove(jane);
+  stored = await repo.get("jane");
+  assert.strictEqual(stored.aliases.length, 0);
+
+  await assert.rejects(() => repo.delete("jane", "email" as any, bob));
+  await repo.delete("jane", "email" as any, jane);
+  assert.strictEqual(await repo.exists("jane"), false);
 }

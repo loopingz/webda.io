@@ -561,7 +561,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     const d = this.dialect;
     let q = `UPDATE ${this.table} SET data = ${d.setCollectionItem(attr, 2, index, this.updatedAt())} WHERE uuid=${d.placeholder(1)}`;
     if (itemWriteCondition !== undefined) {
-      args.push(itemWriteCondition);
+      args.push(WebdaQL.jsonStringValue(itemWriteCondition));
       q += ` AND ${d.collectionItemCondition(attr, index, String(itemWriteConditionField), args.length)}`;
     }
     const res = await this.execute(q, args);
@@ -588,7 +588,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     const d = this.dialect;
     let q = `UPDATE ${this.table} SET data = ${d.removeCollectionItem(attr, index, this.updatedAt())} WHERE uuid=${d.placeholder(1)}`;
     if (itemWriteCondition !== undefined) {
-      args.push(itemWriteCondition);
+      args.push(WebdaQL.jsonStringValue(itemWriteCondition));
       q += ` AND ${d.collectionItemCondition(attr, index, String(itemWriteConditionField), args.length)}`;
     }
     const res = await this.execute(q, args);

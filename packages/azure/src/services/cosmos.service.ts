@@ -308,10 +308,9 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
       field === "_etag"
         ? document._etag
         : field.split(".").reduce((value, key) => value?.[key], this.fromDocument(document) as any);
-    if (
-      (actual instanceof Date ? actual.toISOString() : actual) !==
-      (expected instanceof Date ? expected.toISOString() : expected)
-    ) {
+    // The document is read as a model: dates and value types (an `Email`) compare as their stored strings
+    const stored = (value: any) => (value instanceof Date ? value.toISOString() : QL.jsonStringValue(value));
+    if (stored(actual) !== stored(expected)) {
       throw new UpdateConditionFailError(primaryKey, field, expected);
     }
   }

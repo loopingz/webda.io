@@ -2959,6 +2959,12 @@
             "{ title: string; body: string; }"
           ]
         },
+        "_user": {
+          "type": "ModelLink",
+          "typeParameters": [
+            "User"
+          ]
+        },
         "public": {
           "type": "boolean"
         },
@@ -3391,6 +3397,216 @@
         },
         "Stored": {
           "$schema": "http://json-schema.org/draft-07/schema#",
+          "WebdaModel": true,
+          "additionalProperties": false,
+          "definitions": {
+            "JsonWebKey": {
+              "additionalProperties": false,
+              "description": "JSON Web Key (RFC 7517): same members as the DOM `JsonWebKey`, so DOM values are assignable",
+              "properties": {
+                "alg": {
+                  "description": "Alg",
+                  "type": "string"
+                },
+                "crv": {
+                  "description": "Crv",
+                  "type": "string"
+                },
+                "d": {
+                  "description": "D",
+                  "type": "string"
+                },
+                "dp": {
+                  "description": "Dp",
+                  "type": "string"
+                },
+                "dq": {
+                  "description": "Dq",
+                  "type": "string"
+                },
+                "e": {
+                  "description": "E",
+                  "type": "string"
+                },
+                "ext": {
+                  "default": false,
+                  "description": "Whether ext is enabled",
+                  "type": "boolean"
+                },
+                "k": {
+                  "description": "K",
+                  "type": "string"
+                },
+                "key_ops": {
+                  "description": "Key ops",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "kty": {
+                  "description": "Kty",
+                  "type": "string"
+                },
+                "n": {
+                  "description": "N",
+                  "type": "string"
+                },
+                "oth": {
+                  "description": "Oth",
+                  "items": {
+                    "$ref": "#/definitions/content%232%24epk%24oth%5B%5D"
+                  },
+                  "type": "array"
+                },
+                "p": {
+                  "description": "P",
+                  "type": "string"
+                },
+                "q": {
+                  "description": "Q",
+                  "type": "string"
+                },
+                "qi": {
+                  "description": "Qi",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "Use",
+                  "type": "string"
+                },
+                "x": {
+                  "description": "X",
+                  "type": "string"
+                },
+                "y": {
+                  "description": "Y",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "Partial<SealedEnvelope>": {
+              "additionalProperties": false,
+              "description": "Make all properties in T optional",
+              "properties": {
+                "ct": {
+                  "type": "string"
+                },
+                "epk": {
+                  "$ref": "#/definitions/JsonWebKey"
+                },
+                "iv": {
+                  "type": "string"
+                },
+                "kid": {
+                  "type": "string"
+                },
+                "v": {
+                  "const": 1,
+                  "type": "number"
+                }
+              },
+              "type": "object"
+            },
+            "SealedEnvelope": {
+              "additionalProperties": false,
+              "description": "Sealed value envelope: ECDH-ES (ephemeral key `epk`) + HKDF-SHA-256 + AES-256-GCM",
+              "properties": {
+                "ct": {
+                  "type": "string"
+                },
+                "epk": {
+                  "$ref": "#/definitions/JsonWebKey"
+                },
+                "iv": {
+                  "type": "string"
+                },
+                "kid": {
+                  "type": "string"
+                },
+                "v": {
+                  "const": 1,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "ct",
+                "epk",
+                "iv",
+                "kid",
+                "v"
+              ],
+              "type": "object"
+            },
+            "content#1$epk$oth[]": {
+              "additionalProperties": false,
+              "properties": {
+                "d": {
+                  "type": "string"
+                },
+                "r": {
+                  "type": "string"
+                },
+                "t": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "content#2$epk$oth[]": {
+              "additionalProperties": false,
+              "properties": {
+                "d": {
+                  "type": "string"
+                },
+                "r": {
+                  "type": "string"
+                },
+                "t": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "description": "A private note: its content is sealed end-to-end to the owner, the server only ever stores the envelope\n\nThe owner devices open `content` with their `KeyVault` (`@webda/sealed-client`).",
+          "properties": {
+            "_user": {
+              "description": "Default owner of the object",
+              "readOnly": true,
+              "type": "string"
+            },
+            "content": {
+              "WebdaBehavior": "Webda/Sealed",
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SealedEnvelope"
+                },
+                {
+                  "$ref": "#/definitions/Partial%3CSealedEnvelope%3E"
+                }
+              ],
+              "description": "Sealed to the owner: `await note.content.seal({ title, body })`",
+              "x-webda-sealed": true
+            },
+            "public": {
+              "default": false,
+              "description": "Define if the object is publicly readable",
+              "type": "boolean"
+            },
+            "uuid": {
+              "description": "UUID of the model",
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          "required": [
+            "_user",
+            "content",
+            "uuid"
+          ],
+          "type": "object",
           "$webda": "toJSON$return"
         }
       },
@@ -5059,6 +5275,9 @@
         "locale": {
           "type": "string"
         },
+        "email": {
+          "type": "Email"
+        },
         "uuid": {
           "type": "string"
         }
@@ -5324,6 +5543,195 @@
         },
         "Stored": {
           "$schema": "http://json-schema.org/draft-07/schema#",
+          "additionalProperties": false,
+          "definitions": {
+            "Record<string, any>": {
+              "WebdaBehavior": "Webda/UserKeys",
+              "additionalProperties": {},
+              "description": "Construct a type with a set of properties K of type T",
+              "type": "object"
+            },
+            "StoredBinaryInfo<{ width: number; height: number; }>": {
+              "WebdaBehavior": "Webda/Binary",
+              "additionalProperties": false,
+              "description": "The file information of a binary attached to a model, as stored and as sent to clients: without the `challenge`\n(the proof of possession, see {@link BinaryFileInfo})",
+              "properties": {
+                "hash": {
+                  "description": "Hash of the binary",
+                  "type": "string"
+                },
+                "metadata": {
+                  "$ref": "#/definitions/profilePicture%24metadata",
+                  "description": "Metadatas stored along with the binary"
+                },
+                "mimetype": {
+                  "description": "Mimetype",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Name of the file",
+                  "type": "string"
+                },
+                "size": {
+                  "description": "Size of the file",
+                  "type": "number"
+                }
+              },
+              "readOnly": true,
+              "required": [
+                "mimetype",
+                "name",
+                "size"
+              ],
+              "type": "object"
+            },
+            "StoredBinaryInfo<{}>": {
+              "additionalProperties": false,
+              "description": "The file information of a binary attached to a model, as stored and as sent to clients: without the `challenge`\n(the proof of possession, see {@link BinaryFileInfo})",
+              "properties": {
+                "hash": {
+                  "description": "Hash of the binary",
+                  "type": "string"
+                },
+                "metadata": {
+                  "$ref": "#/definitions/images%5B%5D%24metadata",
+                  "description": "Metadatas stored along with the binary"
+                },
+                "mimetype": {
+                  "description": "Mimetype",
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Name of the file",
+                  "type": "string"
+                },
+                "size": {
+                  "description": "Size of the file",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "mimetype",
+                "name",
+                "size"
+              ],
+              "type": "object"
+            },
+            "images[]$metadata": {
+              "additionalProperties": false,
+              "type": "object"
+            },
+            "profilePicture$metadata": {
+              "additionalProperties": false,
+              "properties": {
+                "height": {
+                  "type": "number"
+                },
+                "width": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "height",
+                "width"
+              ],
+              "type": "object"
+            }
+          },
+          "description": "User model",
+          "properties": {
+            "_avatar": {
+              "description": "Define the user avatar if exists",
+              "readOnly": true,
+              "type": "string"
+            },
+            "_escrowAttempts": {
+              "description": "Escrow fetches counted since the last device registration (see {@link UserKeys.getEscrow})",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_lastEscrowAttemptAt": {
+              "description": "Timestamp (ms) of the last counted escrow fetch",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_lastMfaAttemptAt": {
+              "description": "Timestamp (ms) of the last counted MFA attempt",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_mfaAttempts": {
+              "description": "MFA attempts counted since last success",
+              "readOnly": true,
+              "type": "number"
+            },
+            "company": {
+              "description": "Company the user belongs to",
+              "type": "string"
+            },
+            "displayName": {
+              "Frontend": true,
+              "description": "Display name for this user",
+              "optional": true,
+              "type": "string"
+            },
+            "email": {
+              "description": "Contain main user email if exists",
+              "format": "email",
+              "maxLength": 254,
+              "type": "string",
+              "x-webda-sanitize": "none"
+            },
+            "images": {
+              "WebdaBehavior": "Webda/BinariesImpl",
+              "description": "Images",
+              "items": {
+                "$ref": "#/definitions/StoredBinaryInfo%3C%7B%7D%3E"
+              },
+              "readOnly": true,
+              "type": "array"
+            },
+            "keys": {
+              "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
+              "description": "End-to-end encryption keys: public keys, encrypted keyring and its escrows, devices"
+            },
+            "locale": {
+              "description": "Contains the locale of the user if known",
+              "type": "string"
+            },
+            "mfa": {
+              "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
+              "description": "Multi-Factor Authentication credentials"
+            },
+            "name": {
+              "description": "User's display name",
+              "type": "string"
+            },
+            "password": {
+              "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
+              "description": "Password credential"
+            },
+            "profilePicture": {
+              "$ref": "#/definitions/StoredBinaryInfo%3C%7B%20width%3A%20number%3B%20height%3A%20number%3B%20%7D%3E",
+              "description": "Profile picture"
+            },
+            "uuid": {
+              "description": "UUID of the model",
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          "required": [
+            "_escrowAttempts",
+            "_mfaAttempts",
+            "company",
+            "displayName",
+            "images",
+            "name",
+            "profilePicture",
+            "uuid"
+          ],
+          "type": "object",
           "$webda": "toJSON$return"
         }
       },

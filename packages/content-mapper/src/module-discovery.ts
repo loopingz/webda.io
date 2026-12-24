@@ -17,6 +17,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { SyntaxKind } from "typescript/ast";
 import * as is from "typescript/ast/is";
 import type { AnalysisContext } from "./plan.ts";
 import { classPropertiesInTs6Order } from "./property-order.ts";
@@ -587,6 +588,10 @@ export interface ReflectedAttribute {
  *
  * Properties keyed by a symbol, carrying `@ignore`, or marked not-enumerable
  * are excluded, matching the original.
+ *
+ * An attribute the content mapper turned into accessors is one for the models
+ * extending the class from another package too: they only see the get/set pair
+ * of the `.d.ts`. The `| undefined` its getter gained from the `?` is dropped.
  * @param ctx - analysis context
  * @param sf - file declaring the class
  * @param cls - the class declaration
@@ -606,7 +611,8 @@ export function reflectAttributes(ctx: AnalysisContext, sf: any, cls: any): Reco
 
     const declaration = property.valueDeclaration ?? property.declarations?.[0];
     const member = declaration?.resolve(ctx.project);
-    if (!member || !is.isPropertyDeclaration(member)) continue;
+    const accessor = member && is.isGetAccessorDeclaration(member) && isAccessorPair(ctx, property);
+    if (!member || !(accessor || is.isPropertyDeclaration(member))) continue;
 
     const owner = (member as any).getSourceFile?.() ?? (member as any)._sourceFile ?? sf;
     const nameNode = (member as any).name;
@@ -615,7 +621,15 @@ export function reflectAttributes(ctx: AnalysisContext, sf: any, cls: any): Reco
     if (/@ignore\b/.test(ctx.triviaOf(owner, member))) continue;
     if ((member as any).modifiers?.some((modifier: any) => /NotEnumerable/.test(ctx.textOf(owner, modifier)))) continue;
 
-    const typeNode = (member as any).type;
+    if (accessor && !owner.isDeclarationFile) continue;
+
+    let typeNode = (member as any).type;
+    let text = typeNode && ctx.textOf(owner, typeNode);
+    if (accessor && typeNode && is.isUnionTypeNode(typeNode)) {
+      const kept = typeNode.types.filter(part => part.kind !== SyntaxKind.UndefinedKeyword);
+      text = kept.map(part => ctx.textOf(owner, part)).join(" | ");
+      if (kept.length === 1) typeNode = kept[0];
+    }
     if (!typeNode) {
       reflection[name] = { type: "any" };
       continue;
@@ -633,11 +647,23 @@ export function reflectAttributes(ctx: AnalysisContext, sf: any, cls: any): Reco
       continue;
     }
 
-    const text = ctx.textOf(owner, typeNode);
     reflection[name] = text.endsWith("[]") ? { type: "Array", typeParameters: [text.slice(0, -2)] } : { type: text };
   }
 
   return reflection;
+}
+
+/**
+ * Whether a property has both a getter and a setter.
+ * @param ctx - analysis context
+ * @param property - the property symbol
+ * @returns true when it can be read and assigned
+ */
+function isAccessorPair(ctx: AnalysisContext, property: any): boolean {
+  return (property.declarations ?? []).some((declaration: any) => {
+    const node = declaration.resolve(ctx.project);
+    return !!node && is.isSetAccessorDeclaration(node);
+  });
 }
 
 /**

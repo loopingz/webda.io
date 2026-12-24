@@ -133,6 +133,44 @@ describe.each([false, true])("models extending a class with generated accessors 
 
   const address = { type: "string", format: "email", maxLength: 254 };
 
+  it("stores the shape of the class, inherited accessors included", () => {
+    for (const [name, own] of [
+      ["Employee", ["company"]],
+      ["Manager", ["company", "level"]]
+    ] as const) {
+      const { Stored } = describeModel(name).schemas;
+      expect(Stored.$webda).toBe("toJSON$return");
+      expect(Stored.type).toBe("object");
+      expect(Object.keys(Stored.properties!)).toEqual(
+        expect.arrayContaining(["backup", "email", "name", "seenAt", "size", ...own])
+      );
+      expect(Stored.properties!.email).toMatchObject({ ...address, description: "Contact address" });
+      expect(Stored.properties!.seenAt).toMatchObject({ type: "string", format: "date-time" });
+      expect(Stored.required).toEqual(expect.arrayContaining(["name", ...own]));
+      expect(Stored.required).not.toContain("email");
+      expect(Stored.required).not.toContain("seenAt");
+    }
+  });
+
+  it("keeps the return type an author wrote", () => {
+    const { Stored } = describeModel("Explicit").schemas;
+    expect(Stored.$webda).toBe("toJSON$return");
+    expect(Object.keys(Stored.properties!)).toEqual(["only"]);
+    // Hidden by the generated method of a class in between
+    expect(Object.keys(describeModel("Entry").schemas.Stored.properties!)).toEqual(["summary"]);
+    // Written as `any`: it says nothing, as before
+    expect(describeModel("Free").schemas.Stored).toEqual({
+      $schema: "http://json-schema.org/draft-07/schema#",
+      $webda: "toJSON$return"
+    });
+  });
+
+  it("stores the shape of a class with no other toJSON", () => {
+    const { Stored } = describeModel("Plain").schemas;
+    expect(Stored.$webda).toBe("toJSON$auto");
+    expect(Object.keys(Stored.properties!).sort()).toEqual(["at", "extra"]);
+  });
+
   it("accepts what the value type accepts, not any string", () => {
     const { Input } = describeModel("Employee").schemas;
     expect(Input.properties!.email).toMatchObject({ ...address, "x-webda-sanitize": "none" });
@@ -156,5 +194,23 @@ describe.each([false, true])("models extending a class with generated accessors 
     // `Size` is not built from the assigned value (no @WebdaAutoSetter)
     expect(Input.properties!.size.type).toEqual(["number", "string"]);
     expect(Input.properties!.initials).toBeUndefined();
+  });
+
+  it("reflects the inherited accessor pairs as attributes", () => {
+    const { reflection } = describeModel("Manager");
+    expect(reflection).toMatchObject({
+      email: { type: "Email" },
+      backup: { type: "Email | null" },
+      seenAt: { type: "Date" },
+      tags: { type: "Set", typeParameters: ["string"] },
+      name: { type: "string" },
+      company: { type: "string" },
+      level: { type: "number" }
+    });
+    // Getter-only: not an attribute
+    expect(reflection.initials).toBeUndefined();
+    // An accessor written in the sources of the package is not a generated one
+    expect(describeModel("Local").reflection.mine).toBeUndefined();
+    expect(describeModel("Local").reflection.email).toEqual({ type: "Email" });
   });
 });

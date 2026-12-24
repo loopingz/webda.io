@@ -303,6 +303,22 @@ class EmailAttributeTest extends WebdaApplicationTest {
   }
 
   @test
+  async intendedFullUpdateSendingBackALegacyInvalidAddressIsRefused() {
+    // Intended: such a row loads and can be saved by the server, but an address sent by a client is always validated
+    const uuid = "00000000-0000-4000-8000-000000000001";
+    this.storage.set(uuid, JSON.stringify({ uuid, __type: MODEL, email: "Not An Email" }));
+    const row = this.storage.get(uuid);
+    const refused = await this.operation("Update", { email: "Not An Email" }, uuid);
+    assert.strictEqual(refused.status, 400, refused.error?.message);
+    assert.match(refused.error.message, /email/, "refused for the address");
+    assert.strictEqual(this.storage.get(uuid), row, "the row is unchanged");
+    // The way out for the client: a valid address
+    const fixed = await this.operation("Update", { email: "Valid@X.com" }, uuid);
+    assert.strictEqual(fixed.status, 200, fixed.error?.message);
+    assert.strictEqual(this.stored(uuid).email, "valid@x.com");
+  }
+
+  @test
   async scopeClosed() {
     this.storage.set("closed", JSON.stringify({ uuid: "closed", __type: MODEL, email: "Not An Email" }));
     await EmailFixture.ref("closed").get();

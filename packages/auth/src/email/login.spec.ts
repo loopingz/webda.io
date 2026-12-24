@@ -33,6 +33,12 @@ class EmailLoginTest extends EmailTest {
     assert.strictEqual(again.status, "ok");
     assert.strictEqual(JSON.stringify(again).includes("__hash"), false);
     assert.strictEqual(JSON.stringify(again).includes("password"), false);
+    // The refresh family is server-side bookkeeping: only the tokens are answered
+    const answered = ["accessToken", "expiresIn", "refreshToken", "status", "user"];
+    assert.deepStrictEqual(Object.keys(res).sort(), answered);
+    assert.deepStrictEqual(Object.keys(again).sort(), answered);
+    const refreshed: any = await this.op("Auth.Refresh", { refreshToken: again.refreshToken });
+    assert.deepStrictEqual(Object.keys(refreshed).sort(), ["accessToken", "expiresIn", "refreshToken"]);
   }
 
   @test

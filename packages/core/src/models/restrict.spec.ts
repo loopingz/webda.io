@@ -4,9 +4,12 @@ import { MemoryRepository, registerRepository, UuidModel } from "@webda/models";
 import type { Application } from "../application/application.js";
 import { useApplication } from "../application/hooks.js";
 import { HttpContext, type HttpMethodType } from "../contexts/httpcontext.js";
+import { runWithContext } from "../contexts/execution.js";
+import { OperationContext } from "../contexts/operationcontext.js";
 import { WebContext } from "../contexts/webcontext.js";
 import type { Core } from "../core/core.js";
 import { useCore, useDynamicService } from "../core/hooks.js";
+import { useInstanceStorage } from "../core/instancestorage.js";
 import { callOperation, listFullOperations, listOperations } from "../core/operations.js";
 import { useRouter } from "../rest/hooks.js";
 import { OperationIdTransport, OperationIdTransportParameters } from "../rest/operationstransport.service.js";
@@ -132,6 +135,11 @@ class ListedPlace extends Place {}
 /** Restricts nothing */
 class PlainPlace extends Place {}
 
+/** Child of any place */
+class Box extends Open {
+  place: string;
+}
+
 const PLACES: Record<string, any> = { HiddenPlace, FixedPlace, PutPlace, UnlistedPlace, ListedPlace, PlainPlace };
 
 const MODELS: Record<string, any> = {
@@ -140,6 +148,7 @@ const MODELS: Record<string, any> = {
   Safe,
   Tray,
   ShutTray,
+  Box,
   City,
   Vault,
   SmallVault,
@@ -168,14 +177,15 @@ function metadata(name: string): any {
     Subclasses: name === "Place" ? Object.values(PLACES) : [],
     Relations: {
       ...(/^Door$|Place$/.test(name) ? { behaviors: [{ attribute: "lock", behavior: "Test/Lock" }] } : {}),
-      ...(name.endsWith("Tray") ? { parent: { attribute: "safe", model: "WebdaDemo/Safe" } } : {})
+      ...(name.endsWith("Tray") ? { parent: { attribute: "safe", model: "WebdaDemo/Safe" } } : {}),
+      ...(name === "Box" ? { parent: { attribute: "place", model: "WebdaDemo/Place" } } : {})
     },
     PrimaryKey: ["uuid"],
     Events: [],
     Schemas: { Input: { type: "object", properties: { uuid: { type: "string" }, name: { type: "string" } } } },
     Actions: { archive: { method: "PUT" }, rebuild: { global: true, method: "PUT" } },
     Import: "",
-    Plural: name === "City" ? "Cities" : `${name}s`,
+    Plural: name === "City" ? "Cities" : name === "Box" ? "Boxes" : `${name}s`,
     Reflection: {},
     ...(name === "Compiled" ? { Restrict: ["create"] } : {})
   };
@@ -435,6 +445,64 @@ class RestrictTest extends WebdaApplicationTest {
     );
     // The remedy: restrict the child
     assert.strictEqual(await this.status("POST", "/r/safes/one/shutTrays", { uuid: "t3", name: "t3" }), 404);
+  }
+
+  @test
+  async parentOfARestrictedSubclass() {
+    // `HiddenPlace` hides everything and `ListedPlace` its `get`: neither can be told from a missing parent
+    const missing = await this.request("POST", "/r/places/missing/boxes", { name: "b1" });
+    assert.strictEqual(missing.status, 404);
+    for (const parent of ["HiddenPlace", "ListedPlace"]) {
+      assert.deepStrictEqual(await this.request("POST", `/r/places/${parent}/boxes`, { name: "b1" }), missing);
+    }
+    assert.strictEqual(await this.status("POST", "/r/places/PlainPlace/boxes", { name: "b1" }), 200);
+    // Moving a child to another parent
+    await Box.create({ uuid: "b1", name: "b1", place: "PlainPlace" } as any);
+    for (const operation of ["Box.Patch", "Box.Update"]) {
+      const move = (place: string) => this.request("POST", `/ops/${operation}`, { uuid: "b1", name: "b1", place });
+      const unknown = await move("missing");
+      assert.strictEqual(unknown.status, 404, operation);
+      for (const parent of ["HiddenPlace", "ListedPlace"]) {
+        assert.deepStrictEqual(await move(parent), unknown, `${operation} to ${parent}`);
+      }
+      const { status, answer } = await move("FixedPlace");
+      assert.ok(status < 300, `${operation}: ${status} ${answer}`);
+      assert.strictEqual((await Box.ref("b1").get()).place, "FixedPlace");
+      await Box.ref("b1").patch({ place: "PlainPlace" } as any);
+    }
+  }
+
+  @test
+  async operationOfAModelInstance() {
+    const { operations } = useInstanceStorage();
+    operations["Relic.Archive"] = {
+      id: "Relic.Archive",
+      model: "WebdaDemo/Place",
+      method: "archive",
+      static: false,
+      input: "uuidRequest",
+      output: "void"
+    } as any;
+    const archive = (uuid: string) =>
+      runWithContext(new OperationContext(), async () => {
+        const context = new OperationContext();
+        await context.init();
+        context.setParameters({ uuid });
+        context.newSession();
+        await callOperation(context, "Relic.Archive");
+        return context.getOutput();
+      }).then(
+        output => output,
+        (err: any) => `${err.getResponseCode?.()} ${err.message}`
+      );
+    assert.match(`${await archive("PlainPlace")}`, /archived/);
+    const missing = await archive("missing");
+    assert.match(`${missing}`, /^404 /);
+    // Restricted entirely, or by the name of the method
+    for (const name of ["HiddenPlace", "FixedPlace"]) {
+      assert.strictEqual(await archive(name), missing, name);
+    }
+    delete operations["Relic.Archive"];
   }
 
   @test

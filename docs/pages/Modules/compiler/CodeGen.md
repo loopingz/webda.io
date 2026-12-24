@@ -115,6 +115,7 @@ These keep the module from changing anything. Settle them, then run it again:
   `true` and `false` literals (variable, spread, computed key), a `static Expose`, a parent (`ModelParent`) that cannot
   be found, a base class that cannot be resolved, or a class more exposed than its parent, as `@Restrict` is inherited.
   Make it readable, or replace it with the `@Restrict` the class needs;
+  For the class more exposed than its parent, see below;
 - the models that depend on such a class, as they extend it or are nested under it: they are reported as not decided
   because of it, and settled with it;
 - a model with neither decorator, when nothing tells whether it was exposed: see below.
@@ -131,6 +132,25 @@ The others do not:
 - a class without decorator whose base cannot be resolved may be a model: it is left as it is, and **Webda 4 exposes it
   if it is one**. Install the types of its base **before** the migration, or add `@Restrict`;
 - when the types of `@webda/core` cannot be resolved the module changes nothing: install the dependencies first.
+
+**A subclass more exposed than its parent.** In Webda 3 its own `@Expose` replaced the one of its parent. The module never
+writes the equivalent, `@Restrict.replace(...)`, as it opens what the parent closes: it reports the class and changes
+nothing. If it must stay more exposed, replace its `@Expose` by hand, and keep the one of the parent for the module:
+
+```typescript
+@Expose({ restrict: { create: true, delete: true } })
+export class Depot extends CoreModel {}
+
+@Restrict.replace("delete") // was @Expose({ restrict: { delete: true } })
+export class OpenDepot extends Depot {}
+```
+
+The module does not read `@Restrict.replace` either. It leaves it in place, but takes the class for one without decorator:
+
+- it can report that the class has neither `@Expose` nor `@Restrict`, in a finished migration too. Review the other
+  models it names, then run it with `--accept-exposed`;
+- it can add a `@Restrict` next to it, as with `--restrict-all`. The build refuses the two together: delete that
+  `@Restrict`.
 
 A `@Restrict` with a list of operations is taken as the decision of who wrote it: the module neither changes the class
 nor checks that it had a route.

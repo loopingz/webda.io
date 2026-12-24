@@ -65,20 +65,19 @@ transports: a route or an action reading a key sent by a client answers `404`, G
 found. Webda 3 returned `undefined`: a check like `if (!item)` after `get()` is never reached.
 
 ```typescript
-import { ModelNotFoundError } from "@webda/core";
-
-// When a missing key is expected
-if (await Post.ref(id).exists()) {
-  const post = await Post.ref(id).get();
+// When a missing key is expected: the object, or null
+const post = await Post.ref(id).getOrNull();
+if (!post) {
+  // create it, answer a default, ...
 }
-// or, in one read
-const post = await Post.ref(id)
-  .get()
-  .catch(err => {
-    if (err instanceof ModelNotFoundError) return undefined;
-    throw err;
-  });
+// When only its existence matters
+if (await Post.ref(id).exists()) {
+}
 ```
+
+`getOrNull()` exists on a reference (`Model.ref(key)`) and on a link (`post.author`), where it also answers `null` for
+a link that points to nothing. It reads the object once, and only a `ModelNotFoundError` becomes `null`: any other
+failure is thrown.
 
 `WebdaError.isNotFound(err)` is true for a `ModelNotFoundError` and for a `WebdaError.NotFound`. A write on a missing
 key (`patch`, `incrementAttributes`, ...) throws `StoreNotFoundError`, as before.

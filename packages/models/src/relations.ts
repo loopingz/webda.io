@@ -13,6 +13,7 @@ import {
 import type { JSONed, Helpers, PropertyPaths, PropertyPathType, NumericPropertyPaths } from "./types.js";
 import type { Repository } from "./repositories/repository.js";
 import { useRepository } from "./repositories/hooks.js";
+import { ModelNotFoundError } from "./errors.js";
 import * as WebdaQL from "@webda/ql";
 import type { QueryParameters, WebdaQLString } from "@webda/ql";
 
@@ -39,6 +40,22 @@ export function assignNonSymbols(target: any, source: any) {
   Object.keys(source).forEach(key => {
     target[key] = source[key];
   });
+}
+
+/**
+ * Answer `null` for an object that does not exist
+ * @param read - the read of the object
+ * @returns the object, or null when the read fails on a `ModelNotFoundError`
+ */
+async function nullIfNotFound<T>(read: Promise<T>): Promise<T | null> {
+  try {
+    return await read;
+  } catch (err) {
+    if (err instanceof ModelNotFoundError) {
+      return null;
+    }
+    throw err;
+  }
 }
 
 /**
@@ -155,6 +172,18 @@ export class ModelRef<T extends Storable> {
    */
   get(): Promise<T> {
     return this.getRepository().get(this.getKey()) as Promise<T>;
+  }
+
+  /**
+   * Get the model referenced by the key, or `null` when it does not exist
+   *
+   * `get()` rejects with a `ModelNotFoundError` on a missing key: use this one when a missing object is an
+   * expected case (create on first use, optional parent). It reads the object once, where `exists()` then
+   * `get()` reads it twice. Any other failure is still thrown.
+   * @returns the resolved model instance, or null
+   */
+  getOrNull(): Promise<T | null> {
+    return nullIfNotFound(this.get());
   }
 
   /**
@@ -462,6 +491,19 @@ export class ModelLink<T extends Storable> implements ModelLinker {
       throw new Error("Relation key is not initialized");
     }
     return (await useRepository(this[RelationModel]).get(this[RelationKey])) as T;
+  }
+
+  /**
+   * Resolve the link, or `null` when it points to nothing or to an object that does not exist
+   *
+   * `get()` rejects in both cases. Any other failure is still thrown.
+   * @returns the linked model instance, or null
+   */
+  async getOrNull(): Promise<T | null> {
+    if (!this[RelationKey]) {
+      return null;
+    }
+    return nullIfNotFound(this.get());
   }
 
   /**

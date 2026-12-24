@@ -39,6 +39,22 @@ What changes with it:
 - `InvitationService` refuses to start when its `attribute` or `pendingAttribute` can be set by a client: annotate
   them on the model.
 
+## `ref.get()` on a missing object
+
+Webda 3 returned `undefined` from `Model.ref(key).get()` and `link.get()` when the object did not exist. Webda 4
+throws a `ModelNotFoundError`, answered as a `404`. Code like this compiles, and its check is never reached:
+
+```typescript
+const project = await Project.ref(uuid).get();
+if (!project) {
+  // Webda 3 only
+}
+```
+
+Where a missing object is an expected case (create on first use, optional parent), call `getOrNull()`: it returns
+`null` instead of throwing. Where the object must exist, drop the check: the `404` is already the answer. See
+[Missing keys](../Concepts/Stores/Repositories.md#missing-keys).
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

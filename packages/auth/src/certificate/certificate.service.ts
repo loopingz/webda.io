@@ -275,7 +275,7 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
     this.cache.delete(providerUid);
     const ident: Ident | undefined = await runAsSystem(async () => {
       const ref = useAuthentication().getIdentModel().ref(Ident.key(providerUid, this.providerName));
-      return (await ref.exists()) ? ref.get() : undefined;
+      return (await ref.getOrNull()) ?? undefined;
     });
     const userId = ident?.getUser()?.toString();
     if (!ident || !userId) {

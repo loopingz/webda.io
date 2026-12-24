@@ -119,6 +119,29 @@ class RelationsTest {
   }
 
   @test
+  async getOrNull() {
+    const repo = new MemoryRepository<typeof TestSimpleModel>(TestSimpleModel, ["uuid"]);
+    registerRepository(TestSimpleModel, repo);
+    const model = new TestSimpleModel({ name: "Test", age: 10 });
+    model.setPrimaryKey("test");
+    await repo.create(model);
+    // The object when it exists
+    assert.strictEqual((await TestSimpleModel.ref("test").getOrNull())?.name, "Test");
+    assert.ok((await new ModelLink(TestSimpleModel).set("test").getOrNull()) instanceof TestSimpleModel);
+    // null when it does not, where get() rejects
+    assert.strictEqual(await TestSimpleModel.ref("missing").getOrNull(), null);
+    assert.strictEqual(await new ModelLink(TestSimpleModel).set("missing").getOrNull(), null);
+    // A link that points to nothing has nothing to return
+    assert.strictEqual(await new ModelLink(TestSimpleModel).getOrNull(), null);
+    // Any other failure is not "missing"
+    repo.get = async () => {
+      throw new Error("Connection lost");
+    };
+    await assert.rejects(() => TestSimpleModel.ref("test").getOrNull(), /Connection lost/);
+    await assert.rejects(() => new ModelLink(TestSimpleModel).set("test").getOrNull(), /Connection lost/);
+  }
+
+  @test
   async modelLinksArray() {
     const repo = new MemoryRepository<typeof TestSimpleModel>(TestSimpleModel, ["uuid"]);
     registerRepository(TestSimpleModel, repo);

@@ -342,4 +342,58 @@ class A {
     migrateCron(sourceFile);
     expect(warnings()).toHaveLength(1);
   });
+
+  test("reports a Cron imported then exported by another file", () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile("/node_modules/@webda/core/index.d.ts", "export declare const Cron: any;");
+    project.createSourceFile("/barrel.ts", `import { Cron } from "@webda/core";\nexport { Cron };`);
+    const source = `import { Cron } from "./barrel";\nclass A {\n  @Cron("* * * * *")\n  async run() {}\n}\n`;
+    const sourceFile = project.createSourceFile("/test.ts", source);
+    migrateCron(sourceFile);
+    expect(sourceFile.getFullText()).toBe(source);
+    expect(warnings()).toEqual([expect.stringMatching(/A\.run is not migrated: import it from @webda\/core/)]);
+  });
+
+  test.each([
+    ["null", "null", "filter: any", "{ filter: null }"],
+    ["a union of literals", "MODE", "mode: string", "{ mode: MODE }"]
+  ])("names a single argument that is not an object: %s", (_, argument, parameter, input) => {
+    const source = (value: string) =>
+      `declare const MODE: "fast" | "full";\n` +
+      service(`@Operation()\n  @Cron("* * * * *", "", ${value})\n  async run(${parameter}) {}`);
+    expect(transform(source(argument))).toEqual({ output: source(input), reports: [] });
+  });
+
+  test.each([
+    [
+      "several parameters have no value",
+      `"* * * * *"`,
+      "full: boolean, region: string",
+      "full, region are required and have"
+    ],
+    [
+      "its object has a method",
+      `"* * * * *", "", { full() {} }`,
+      "full: any",
+      "its object does not name the parameters"
+    ]
+  ])("reports when %s", (_, args, parameters, reason) => {
+    const source = service(`@Operation()\n  @Cron(${args})\n  async run(${parameters}) {}`);
+    expect(transform(source)).toEqual({
+      output: source,
+      reports: [expect.stringContaining(`@Cron of MyService.run is not migrated: ${reason}`)]
+    });
+  });
+
+  test("migrates a shorthand input as an input, and a class without name", () => {
+    const shorthand =
+      `const full = true;\n` +
+      service(`@Operation()\n  @Cron("* * * * *", "", { full })\n  async run(full: boolean) {}`);
+    expect(transform(shorthand)).toEqual({ output: shorthand, reports: [] });
+    const { output } = transform(
+      `import { Cron, Operation } from "@webda/core";\nexport default class {\n  @Cron("* * * * *")\n  async run() {}\n}\n`
+    );
+    expect(output).toContain(`@Operation({ hidden: true })\n  @Cron("* * * * *")`);
+    expect(logs("INFO")).toEqual([expect.stringContaining("class.run is now an operation")]);
+  });
 });

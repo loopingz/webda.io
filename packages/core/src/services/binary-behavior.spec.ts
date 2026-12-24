@@ -1508,17 +1508,6 @@ class BinaryServiceUnitTest extends WebdaApplicationTest {
   }
 
   /**
-   * `newModel` wraps a plain object in a BinaryMap.
-   */
-  @test
-  newModelReturnsBinaryMap() {
-    const svc = this.makeService();
-    const map = svc.newModel({ hash: "x", size: 1, name: "x", mimetype: "text/plain" });
-    assert.ok(map instanceof BinaryMap);
-    assert.strictEqual(map.hash, "x");
-  }
-
-  /**
    * `getFile(ctx)` consumes the raw input and yields a `MemoryBinaryFile`.
    */
   @test

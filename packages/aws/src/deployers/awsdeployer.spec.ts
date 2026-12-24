@@ -213,7 +213,6 @@ class AWSDeployerTest extends WebdaApplicationTest {
       deployer.hash("webda", "sha256", "base64"),
       createHash("sha256").update("webda").digest("base64")
     );
-    assert.strictEqual(deployer._replaceForAWS("Webda/Service/Test"), "Webda_Service_Test");
     assert.deepStrictEqual(deployer.getARNPolicy("123", "us-east-1")[0].Resource, ["arn:aws:logs:us-east-1:123:*"]);
     // Not prepared and without parameters
     const bare = new TestAWSDeployer("Bare", new AWSDeployerParameters().load({ type: "Test/Deployer" }));

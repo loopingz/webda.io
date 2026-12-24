@@ -77,10 +77,6 @@ export class GrpcStream<RequestType = any, ResponseType = any> {
    */
   private statusListener?: (status: number) => void;
   /**
-   * Request
-   */
-  private request: IncomingMessage | Http2ServerRequest;
-  /**
    * Response
    */
   private response: ServerResponse | Http2ServerResponse;
@@ -100,7 +96,6 @@ export class GrpcStream<RequestType = any, ResponseType = any> {
     res: ServerResponse | Http2ServerResponse,
     definition: GrpcMethodDef<RequestType, ResponseType>
   ) {
-    this.request = req;
     this.response = res;
     this.definition = definition;
 

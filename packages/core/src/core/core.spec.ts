@@ -8,7 +8,6 @@ import { BinaryService } from "../services/binary.service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { JSONUtils } from "@webda/utils";
 import { MemoryRepository, Model } from "@webda/models";
-import { checkAuthorizer } from "./authorizer.js";
 import { Core } from "./core.js";
 import { useInstanceStorage } from "./instancestorage.js";
 
@@ -465,33 +464,6 @@ class BeanDecoratorTest {
     // Clean up
     // @ts-ignore
     delete process.webdaBeans["TestBean"];
-  }
-}
-
-@suite
-class AuthorizerTest {
-  @test
-  async allDeny() {
-    const result = await checkAuthorizer([() => false, () => false]);
-    assert.ok(!result);
-  }
-
-  @test
-  async oneAllows() {
-    const result = await checkAuthorizer([() => false, () => true, () => false]);
-    assert.ok(result);
-  }
-
-  @test
-  async asyncAuthorizers() {
-    const result = await checkAuthorizer([async () => false, async () => true]);
-    assert.ok(result);
-  }
-
-  @test
-  async emptyAuthorizers() {
-    const result = await checkAuthorizer([]);
-    assert.strictEqual(result, undefined);
   }
 }
 

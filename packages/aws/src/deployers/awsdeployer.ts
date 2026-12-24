@@ -282,16 +282,6 @@ export abstract class AWSDeployer<T extends AWSDeployerParameters = AWSDeployerP
   }
 
   /**
-   * Replace / by _ as theses ID are not allowed in AWS
-   *
-   * @param id - to replace
-   * @returns the AWS compatible id
-   */
-  _replaceForAWS(id: string): string {
-    return id.replace(/\//g, "_");
-  }
-
-  /**
    * Get a certificate or create it
    *
    * @param domain - to get certificate for

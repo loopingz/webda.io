@@ -30,7 +30,6 @@ export * from "./core/asyncqueue.js";
 export * from "./core/core.js";
 export * from "./core/hooks.js";
 export * from "./cache/cache.js";
-export * from "./stores/istore.js";
 export * from "./stores/memory.service.js";
 export {
   MemoryRepository,
@@ -152,7 +151,6 @@ export * from "./templates/templates.js";
 
 export * from "./services/iservice.js";
 export * from "./application/iconfiguration.js";
-export * from "./application/iapplication.js";
 export * from "./models/types.js";
 export * from "./cache/cache.js";
 export * from "./services/featureflags.js";

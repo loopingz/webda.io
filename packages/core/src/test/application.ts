@@ -112,8 +112,6 @@ export class WebdaApplicationTest extends WebdaAsyncStorageTest {
     // Reset any prometheus
     // @ts-ignore
     PrometheusService.nodeMetricsRegistered = false;
-    // @ts-ignore
-    PrometheusService.requestMetricsRegistered = false;
     register.clear();
     const core = await this.buildWebda();
     if (init) {

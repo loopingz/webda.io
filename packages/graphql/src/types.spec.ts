@@ -499,7 +499,7 @@ describe("GraphQL schema generation without the optional parts", () => {
     const type = (name: string) => new GraphQLObjectType({ name, fields: { uuid: { type: GraphQLString } } });
     svc.modelsMap = { "Test/Folder": type("Folder"), "Test/User": type("User"), "Test/Tag": type("Tag") };
     const classes: any = { "Test/Folder": { id: "Folder" }, "Test/User": { id: "User" }, "Test/Tag": { id: "Tag" } };
-    (svc as any).app = { getModel: (id: string) => classes[id] };
+    (svc as any).app = { getModel: (id: string) => classes[id], getModels: () => classes };
     const single: any[] = [];
     const listed: any[] = [];
     (svc as any).loadModelInstance = async (uuid: string, model: any) => {

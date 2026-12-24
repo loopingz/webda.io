@@ -42,7 +42,7 @@
             "default": [
               "*"
             ],
-            "description": "List of models to include\n\nIf model is prefixed with a ! it will be excluded",
+            "description": "List of models to include\n\nIf model is prefixed with a ! it will be excluded\n\nWhat a model declares with `@Restrict` stays out, even for a model listed here",
             "items": {
               "type": "string"
             },

@@ -188,7 +188,7 @@ describe("GraphQL permissions go through the core helper", () => {
     await Child.create({ uuid: "c-bob", parent: "p1", _user: "bob", __secret: "hunter2" } as any);
     const svc = service();
     svc.modelsMap = { "Test/Child": new GraphQLObjectType({ name: "Child", fields: {} }) };
-    (svc as any).app = { getModel: () => Child };
+    (svc as any).app = { getModel: () => Child, getModels: () => ({ "Test/Child": Child }) };
     const graph: any = {
       links: [
         { attribute: "children", model: "Test/Child", type: "LINKS_ARRAY" },
@@ -224,6 +224,7 @@ describe("GraphQL permissions go through the core helper", () => {
   it("types follow the schema, and server-only relations get no field", () => {
     const svc = service();
     svc.modelsMap = { "Test/Child": new GraphQLObjectType({ name: "Child", fields: {} }) };
+    (svc as any).app = { getModels: () => ({ "Test/Child": Child }) };
     // The schema of a model has no `@serverOnly` attribute, at any depth: the compiler leaves them out
     const schema: any = {
       type: "object",

@@ -1,4 +1,5 @@
 import { createClassDecorator } from "@webda/decorators";
+import { useLog } from "@webda/workout";
 import { useApplication } from "../application/hooks.js";
 
 /**
@@ -14,6 +15,11 @@ export const MODEL_OPERATIONS = ["create", "get", "update", "patch", "delete", "
 export type ModelOperationName = (typeof MODEL_OPERATIONS)[number];
 
 /**
+ * Name `@Restrict` takes: a generated operation, or an action the types do not know
+ */
+type RestrictableName = ModelOperationName | (string & {});
+
+/**
  * What is restricted on a model: everything (`true`), or the operations of the set
  */
 export type ModelRestrictions = true | ReadonlySet<string>;
@@ -24,15 +30,40 @@ export type ModelRestrictions = true | ReadonlySet<string>;
 const RESTRICT_KEY = "webda.restrict";
 
 /**
+ * Decorator metadata key holding how a class declares them, one entry per decorator. The names of a replacement are
+ * also in {@link RESTRICT_KEY}: a reader that ignores this key adds them to the inherited ones.
+ */
+const RESTRICT_KIND_KEY = "webda.restrict.kind";
+
+/**
+ * Record a decorator of the family of `@Restrict`
+ *
+ * Kept at runtime too: a module file built before the decorator was added must not expose the model
+ * @param metadata - the decorator metadata of the class
+ * @param kind - the decorator
+ * @param operations - its arguments, none restricts everything
+ */
+function recordRestriction(metadata: DecoratorMetadataObject, kind: "add" | "replace", operations: string[]): void {
+  // Own keys only: the metadata of a subclass inherits from the one of its parent
+  const own = (key: string): any => (Object.hasOwn(metadata, key) ? metadata[key] : []);
+  const previous = own(RESTRICT_KEY);
+  metadata[RESTRICT_KEY] = operations.length && previous !== true ? [...previous, ...operations] : true;
+  metadata[RESTRICT_KIND_KEY] = [...own(RESTRICT_KIND_KEY), kind];
+}
+
+/**
  * Keep a model, or some of its operations, out of the domain: no transport (REST, GraphQL, gRPC, MCP...) serves them.
  *
  * - `@Restrict()` restricts everything: the generated operations and the actions, those of the behaviors included;
  * - `@Restrict("create", "delete")` restricts the listed operations only: the generated ones ({@link MODEL_OPERATIONS}),
  *   the actions by name, and the actions of a behavior attribute as `<attribute>.<action>`.
  *
- * An unknown name fails the build and the start of the application. The restrictions are inherited: a subclass can add
- * some, not remove any. They hold for its objects reached through an exposed parent: a restricted operation answers as
- * if the object did not exist. The server code is not affected: repositories, queries and references keep working.
+ * An unknown name fails the build and the start of the application. The restrictions are inherited: `@Restrict` on a
+ * subclass adds to them. `@Restrict.replace("delete")` states all the restrictions of the class instead, whatever it
+ * inherits: it can open what a parent closes, for the class and its own subclasses.
+ *
+ * They hold for its objects reached through an exposed parent: a restricted operation answers as if the object did not
+ * exist. The server code is not affected: repositories, queries and references keep working.
  *
  * The compiler reads the decorator into `webda.module.json`, so its arguments must be string literals.
  *
@@ -41,12 +72,22 @@ const RESTRICT_KEY = "webda.restrict";
  * export class City extends UuidModel {}
  * ```
  */
-export const Restrict = createClassDecorator(
-  (_value, context, ...operations: (ModelOperationName | (string & {}))[]) => {
-    // Also kept at runtime: a module file built before the decorator was added must not expose the model
-    const previous = Object.hasOwn(context.metadata, RESTRICT_KEY) ? context.metadata[RESTRICT_KEY] : [];
-    context.metadata[RESTRICT_KEY] =
-      operations.length && previous !== true ? [...(previous as string[]), ...operations] : true;
+export const Restrict = Object.assign(
+  createClassDecorator((_value, context, ...operations: RestrictableName[]) =>
+    recordRestriction(context.metadata, "add", operations)
+  ),
+  {
+    /**
+     * Restrict exactly the listed operations, discarding what the class inherits
+     *
+     * At least one name is needed: without any, the build and the start of the application fail. So does a class that
+     * also has `@Restrict`.
+     */
+    replace: createClassDecorator((_value, context, ...operations: RestrictableName[]) =>
+      recordRestriction(context.metadata, "replace", operations)
+    ) as (
+      ...operations: [RestrictableName, ...RestrictableName[]]
+    ) => (value: abstract new (...args: any[]) => any, context: ClassDecoratorContext) => void
   }
 );
 
@@ -66,6 +107,44 @@ function declaredRestrictions(clazz: any): (true | string[])[] {
 }
 
 /**
+ * How a class declares its restrictions
+ * @param clazz - a class
+ * @returns one entry per decorator
+ */
+function restrictionKinds(clazz: any): ("add" | "replace")[] {
+  const decorated = Object.hasOwn(clazz, Symbol.metadata) ? clazz[Symbol.metadata] : undefined;
+  return decorated && Object.hasOwn(decorated, RESTRICT_KIND_KEY) ? decorated[RESTRICT_KIND_KEY] : [];
+}
+
+/**
+ * Whether the module metadata of a class contradicts its `@Restrict.replace`: a module file built before it
+ * @param clazz - a class
+ * @returns true when the module gives restrictions and does not say that they replace the inherited ones
+ */
+function isReplacementUnbuilt(clazz: any): boolean {
+  const metadata = Object.hasOwn(clazz, "Metadata") ? clazz.Metadata : undefined;
+  return metadata?.Restrict !== undefined && !(Array.isArray(metadata.Restrict) && metadata.RestrictReplace === true);
+}
+
+/**
+ * Whether a class discards the restrictions it inherits
+ *
+ * It needs the decorator itself, alone and with names, and a module that agrees. In doubt the inherited restrictions
+ * stay: dropping them would expose operations.
+ * @param clazz - a class
+ * @returns true when they are discarded
+ */
+function replacesRestrictions(clazz: any): boolean {
+  const kinds = restrictionKinds(clazz);
+  return (
+    kinds.length === 1 &&
+    kinds[0] === "replace" &&
+    clazz[Symbol.metadata][RESTRICT_KEY] !== true &&
+    !isReplacementUnbuilt(clazz)
+  );
+}
+
+/**
  * A class and its ancestors
  * @param clazz - a class
  * @returns the classes, nearest first
@@ -80,15 +159,19 @@ function classChain(clazz: any): any[] {
 }
 
 /**
- * The restrictions of a model: its own `@Restrict` and those of its ancestors
+ * The restrictions of a model: its own `@Restrict` and those of its ancestors, up to the nearest class that replaces
+ * them with `@Restrict.replace`
  * @param model - the model class
  * @returns true when everything is restricted, the restricted names otherwise
  */
 export function getModelRestrictions(model: any): ModelRestrictions {
   const names = new Set<string>();
-  for (const declared of classChain(model).flatMap(declaredRestrictions)) {
-    if (declared === true) return true;
-    declared.forEach(name => names.add(name));
+  for (const clazz of classChain(model)) {
+    for (const declared of declaredRestrictions(clazz)) {
+      if (declared === true) return true;
+      declared.forEach(name => names.add(name));
+    }
+    if (replacesRestrictions(clazz)) break;
   }
   return names;
 }
@@ -146,15 +229,28 @@ export function isInstanceRestricted(object: any, operation: string, model: any)
 }
 
 /**
- * Refuse a `@Restrict` naming an operation that does not exist: ignored, a typo would leave the operation exposed
+ * Refuse a `@Restrict` naming an operation that does not exist: ignored, a typo would leave the operation exposed.
+ * Refuse a `@Restrict.replace` without name, or on a class that has another decorator of the family
  * @param models - the model classes
- * @throws Error listing the unknown names
+ * @throws Error listing the problems
  */
 export function checkModelRestrictions(models: Iterable<any>): void {
   const errors = new Set<string>();
+  const unbuilt = new Set<string>();
   for (const model of models) {
     if (!model) continue;
     for (const clazz of classChain(model)) {
+      const kinds = restrictionKinds(clazz);
+      if (kinds.includes("replace")) {
+        const label = clazz.Metadata?.Identifier ?? clazz.name;
+        if (kinds.length > 1) {
+          errors.add(`@Restrict.replace of ${label}: it must be the only @Restrict of the class`);
+        } else if (clazz[Symbol.metadata][RESTRICT_KEY] === true) {
+          errors.add(`@Restrict.replace of ${label}: name what stays restricted`);
+        } else if (isReplacementUnbuilt(clazz)) {
+          unbuilt.add(label);
+        }
+      }
       const names = declaredRestrictions(clazz).flatMap(declared => (declared === true ? [] : declared));
       if (!names.length) continue;
       // A static action belongs to the class that declares it: a subclass does not list it in its own actions
@@ -166,6 +262,9 @@ export function checkModelRestrictions(models: Iterable<any>): void {
         );
       }
     }
+  }
+  for (const label of unbuilt) {
+    useLog("WARN", `@Restrict.replace of ${label} is ignored, its module does not have it: run webdac build`);
   }
   if (errors.size) {
     throw new Error([...errors].join("\n"));

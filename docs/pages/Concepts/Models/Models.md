@@ -52,7 +52,8 @@ export class Order extends UuidModel {
   leaves the ones it does not name exposed.
 - A name that is not an operation of the model fails the build and the start of the application, as an ignored typo
   would leave the operation exposed. The arguments are string literals: the compiler reads them.
-- A subclass inherits the restrictions of its parents. Its own `@Restrict` adds to them and never removes any.
+- A subclass inherits the restrictions of its parents. Its own `@Restrict` adds to them and never removes any:
+  `@Restrict.replace(...)` does, see below.
 - The code of the application is not affected: `Order.create()`, `Order.query()`, `Order.ref(uuid).get()` work.
 
 `@Restrict` is independent of the other controls:
@@ -67,6 +68,37 @@ export class Order extends UuidModel {
   invitation;
 - the [debug API](../../Modules/debug/README.md) describes every model. It is a development tool, not to be reachable in
   production.
+
+### Replacing the inherited restrictions
+
+`@Restrict.replace(...)` states all the restrictions of a class. What it inherits is discarded:
+
+```typescript
+@Restrict("create", "update", "patch", "delete")
+export class Depot extends UuidModel {}
+
+// Restricts "delete" only: create, update and patch are served
+@Restrict.replace("delete")
+export class OpenDepot extends Depot {}
+
+// Restricts "delete" and "query"
+@Restrict("query")
+export class SubDepot extends OpenDepot {}
+```
+
+:::warning
+It can open what a parent closes, a bare `@Restrict` included, and everything it does not name is served: the actions
+too, and the operations the parent restricts later. Only `canAct` protects them. Prefer `@Restrict` when the subclass is
+not meant to be more exposed than its parent.
+:::
+
+- The parent does not change. Its operations serve the objects of the subclass as far as both allow: `Depot.Patch` still
+  does not exist, `OpenDepot.Patch` does. An exposed grandparent serves them too, except for `delete`.
+- The subclasses inherit the replaced restrictions, add to them with `@Restrict`, or replace them again.
+- It needs at least one name, and it is the only `@Restrict` of its class: anything else fails the build and the start of
+  the application. Exposing a subclass without any restriction is not possible when its parent has some.
+- It needs `webda.module.json` to be up to date: while the file still has restrictions built without the replacement, the
+  inherited ones apply and the start logs a warning. Run `webdac build`.
 
 ### Relations to a restricted model
 

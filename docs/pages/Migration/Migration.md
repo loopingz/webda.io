@@ -35,6 +35,7 @@ migrated as is and its `canAct` allows it.
 | `restrict: { query: true }`                              | `@Restrict("query")`                                               |
 | `restrict: { create: true, update: true, delete: true }` | `@Restrict("create", "update", "patch", "delete")`                 |
 | the five of them                                         | `@Restrict("create", "get", "update", "patch", "delete", "query")` |
+| on a subclass, less restricted than its parent           | `@Restrict.replace(...)` with its own restrictions                 |
 | `restrict: {}`, or only `false` values                   | nothing                                                            |
 | `root`                                                   | no equivalent                                                      |
 
@@ -47,10 +48,11 @@ What to check:
 - `restrict.update` covered `PUT` and `PATCH`, which are two operations now: `"update"` alone leaves the patch exposed.
 - `restrict` never covered the actions: a list naming the generated operations leaves them exposed too. `@Restrict`
   without list also removes the actions.
-- In Webda 3 a subclass inherited the `@Expose` of its parent, and its own `@Expose` replaced it. In Webda 4 a subclass
-  can only add restrictions: a class that is more exposed than its parent has no direct translation. Move the
-  restriction to the subclasses, or exclude the parent with the `models` parameter of the `DomainService`
-  (`["*", "!App/Parent"]`).
+- In Webda 3 a subclass inherited the `@Expose` of its parent, and its own `@Expose` replaced it. In Webda 4
+  `@Restrict` on a subclass adds to what it inherits. For a class that is more exposed than its parent, write
+  [`@Restrict.replace(...)`](../Concepts/Models/Models.md#replacing-the-inherited-restrictions) with its own list. It
+  needs at least one name: for a class without any restriction (`@Expose()`), move the restrictions of the parent to its
+  other subclasses, and exclude the parent with the `models` parameter of the `DomainService` (`["*", "!App/Parent"]`).
 - In Webda 3 the operations of an exposed parent also served the objects of its subclasses, whatever these restricted. In
   Webda 4 an operation that the class of the object restricts answers `404`, a query leaves the object out, and a query
   on a parent with a subclass restricting `query` has no total. See

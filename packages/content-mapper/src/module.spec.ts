@@ -428,17 +428,42 @@ describe("module restrictions", () => {
         "lock.open",
         "query"
       ]);
+      // Replaced: the list is the whole set, for its subclasses too
+      const entry = (name: string) => {
+        const { Restrict, RestrictReplace } = module.models[`Town/${name}`];
+        return { Restrict, RestrictReplace };
+      };
+      expect(entry("OpenOrder")).toEqual({ Restrict: ["delete", "archive"], RestrictReplace: true });
+      expect(entry("PlainOpenOrder")).toEqual({ Restrict: ["delete", "archive"], RestrictReplace: true });
+      expect(entry("SubOpenOrder")).toEqual({ Restrict: ["query", "delete", "archive"], RestrictReplace: true });
+      expect(entry("LastOrder")).toEqual({ Restrict: ["get"], RestrictReplace: true });
+      expect(entry("OpenVault")).toEqual({ Restrict: ["delete"], RestrictReplace: true });
+      expect(module.models["Town/Order"]).not.toHaveProperty("RestrictReplace");
+      // Refused, and nothing is discarded
+      expect(entry("EmptyReplace")).toEqual({ Restrict: true });
+      expect(entry("BareReplace")).toEqual({ Restrict: true });
+      for (const name of ["BothOrder", "ComputedReplace"]) {
+        expect(restrict(name)).toEqual(expect.arrayContaining(["create", "delete", "archive", "lock.open"]));
+        expect(module.models[`Town/${name}`]).not.toHaveProperty("RestrictReplace");
+      }
       const reported = errors
         .filter(error => error.includes("@Restrict"))
         .map(error => error.replace(/^.*town\.model\.ts: /, ""));
       const names = "create, get, update, patch, delete, query, lock.open, lock.close";
+      const orderNames = "create, get, update, patch, delete, query, archive, lock.open, lock.close";
       expect(reported).toEqual([
+        "@Restrict.replace of Town/EmptyReplace: name what stays restricted",
+        "@Restrict.replace of Town/BareReplace: name what stays restricted",
+        "@Restrict.replace of Town/BothOrder: it must be the only @Restrict of the class",
+        `@Restrict of Town/TypoReplace: unknown operation "drop", use one of ${orderNames}`,
+        "@Restrict of Town/ComputedReplace: NAME is not a string literal",
         `@Restrict of Town/Typo: unknown operation "creat", use one of ${names}`,
         `@Restrict of Town/Typo: unknown operation "lock.brake", use one of ${names}`,
         `@Restrict of Town/Typo: unknown operation "Delete", use one of ${names}`,
         "@Restrict of Town/Computed: NAME is not a string literal",
         "@Restrict of Town/Computed: ...[NAME] is not a string literal",
-        "@Restrict of NotAModel has no effect, the class is not a model"
+        "@Restrict of NotAModel has no effect, the class is not a model",
+        "@Restrict of NotAModelEither has no effect, the class is not a model"
       ]);
     } finally {
       session.dispose();

@@ -52,6 +52,18 @@ class Archive extends Open {
   }
 }
 
+/** Read only */
+@Restrict("create", "update", "patch", "delete")
+class Depot extends Open {}
+
+/** Looser than its parent, explicitly */
+@Restrict.replace("delete")
+class OpenDepot extends Depot {}
+
+/** Out of a parent that restricts everything */
+@Restrict.replace("delete")
+class Kiosk extends Vault {}
+
 /** Child of a restricted parent */
 class Drawer extends Open {
   vault?: string;
@@ -110,6 +122,9 @@ const MODELS: Record<string, { model: any; properties?: any; relations?: any; ac
   Ledger: { model: Ledger },
   Journal: { model: Journal },
   Archive: { model: Archive, actions: { archive: {} } },
+  Depot: { model: Depot },
+  OpenDepot: { model: OpenDepot },
+  Kiosk: { model: Kiosk },
   Drawer: {
     model: Drawer,
     properties: { vault: str },
@@ -233,6 +248,32 @@ class GraphQLRestrictTest extends WebdaApplicationTest {
       mutations.filter(name => /City|Vault|Archive/.test(name)),
       ["createCity", "deleteCity", "updateCity"]
     );
+  }
+
+  @test
+  async replacedRestrictions() {
+    const fields = (type?: GraphQLObjectType | null) =>
+      Object.keys(type?.getFields() ?? {})
+        .filter(name => /depot|kiosk/i.test(name))
+        .sort();
+    assert.deepStrictEqual(fields(this.schema.getMutationType()), [
+      "createKiosk",
+      "createOpenDepot",
+      "updateKiosk",
+      "updateOpenDepot"
+    ]);
+    assert.deepStrictEqual(fields(this.schema.getQueryType()), [
+      "Depot",
+      "Depots",
+      "Kiosk",
+      "Kiosks",
+      "OpenDepot",
+      "OpenDepots"
+    ]);
+    registerRepository(OpenDepot, new MemoryRepository(OpenDepot, ["uuid"]));
+    const source = `mutation { createOpenDepot(OpenDepot: { uuid: "d1", name: "d1" }) { name } }`;
+    const res = await graphql({ schema: this.schema, source, contextValue: await this.newContext() });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(res)), { data: { createOpenDepot: { name: "d1" } } });
   }
 
   @test

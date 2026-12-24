@@ -5,16 +5,44 @@ import { WebdaApplicationTest } from "../test/application.js";
 import { TestApplication } from "../test/objects.js";
 import { AssignedEmailFixture, EmailFixture } from "../test/email-fixture.model.js";
 import { useService } from "../core/hooks.js";
+import { callOperation } from "../core/operations.js";
+import { SimpleOperationContext } from "../contexts/simplecontext.js";
+import { generateModelSchemas, openSession, type JSONSchema7 } from "@webda/content-mapper";
+import * as is from "typescript/ast/is";
+import { fileURLToPath } from "node:url";
 
 const MODEL = "WebdaTest/EmailFixture";
 const ASSIGNED = "WebdaTest/AssignedEmailFixture";
+
+/**
+ * The Input schema the build would generate for the fixture model, from its source
+ * @returns the schema
+ */
+function fixtureInputSchema(): JSONSchema7 {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  const session = openSession(`${root}tsconfig.json`, root);
+  try {
+    const source = session.ctx.program.getSourceFile(`${root}src/test/email-fixture.model.ts`)!;
+    const declaration = source.statements.find(
+      statement => is.isClassDeclaration(statement) && statement.name?.text === "EmailFixture"
+    ) as any;
+    return generateModelSchemas(declaration, { project: session.ctx.project, checker: session.ctx.checker }).Input;
+  } finally {
+    session.dispose();
+  }
+}
+
+const INPUT_SCHEMA = fixtureInputSchema();
 
 @suite
 class EmailAttributeTest extends WebdaApplicationTest {
   getTestConfiguration() {
     return {
       parameters: { ignoreBeans: true },
-      services: { EmailStore: { type: "Webda/MemoryStore", models: [MODEL, ASSIGNED] } }
+      services: {
+        EmailStore: { type: "Webda/MemoryStore", models: [MODEL, ASSIGNED] },
+        DomainService: { type: "Webda/DomainService" }
+      }
     };
   }
 
@@ -31,14 +59,19 @@ class EmailAttributeTest extends WebdaApplicationTest {
         Relations: {},
         PrimaryKey: ["uuid"],
         Events: [],
-        Schemas: {},
+        Schemas: identifier === MODEL ? { Input: INPUT_SCHEMA } : {},
         Actions: {},
         Import: "",
-        Plural: `${identifier}s`,
+        Plural: `${identifier.split("/").pop()}s`,
         Reflection: {}
       } as any);
       clazz.registerSerializer(true, identifier);
     }
+    // Operations validate against the application schema registry
+    app.getSchemas()[MODEL] = INPUT_SCHEMA;
+    // Expose the fixture as if the application namespace were its own
+    const isFinalModel = app.isFinalModel.bind(app);
+    app.isFinalModel = (id: string) => id === MODEL || isFinalModel(id);
   }
 
   /**
@@ -46,6 +79,103 @@ class EmailAttributeTest extends WebdaApplicationTest {
    */
   get storage(): Map<string, string> {
     return (useService("EmailStore" as any) as any).storage;
+  }
+
+  /**
+   * Call a model operation of the fixture, as a transport would
+   * @param operation - `Create`, `Update` or `Patch`
+   * @param body - the request body
+   * @param uuid - key of an existing object
+   * @returns the HTTP status of the answer, the key of the object written and the error
+   */
+  async operation(
+    operation: string,
+    body: any,
+    uuid?: string
+  ): Promise<{ status: number; uuid?: string; error?: any }> {
+    const ctx = new SimpleOperationContext();
+    await ctx.init();
+    ctx.setInput(Buffer.from(JSON.stringify(body)));
+    if (uuid) {
+      ctx.setParameters({ uuid });
+    }
+    try {
+      await callOperation(ctx, `EmailFixture.${operation}`);
+      return { status: 200, uuid: JSON.parse(ctx.getOutput() as string).uuid };
+    } catch (error: any) {
+      // What the HTTP server and the REST transport answer
+      return { status: error?.getResponseCode?.() ?? 500, error };
+    }
+  }
+
+  /**
+   * @param uuid - key of the row
+   * @returns the stored attributes
+   */
+  stored(uuid: string): any {
+    return JSON.parse(this.storage.get(uuid)!).value;
+  }
+
+  @test
+  async operationsKeepTheAddressCharacters() {
+    const body = { email: "A&B@X.com", backup: "O'Brien&Co@X.com", others: ["C&D@X.com"] };
+    const created = await this.operation("Create", body);
+    assert.strictEqual(created.status, 200, created.error?.message);
+    const key = created.uuid!;
+    assert.strictEqual(this.stored(key).email, "a&b@x.com");
+    assert.strictEqual(this.stored(key).backup, "o'brien&co@x.com");
+    // Sent unescaped too. An array has no accessor: nothing lowercases its items
+    assert.deepStrictEqual(this.stored(key).others, ["C&D@X.com"]);
+    for (const operation of ["Patch", "Update"]) {
+      const res = await this.operation(operation, { email: `${operation}&Co@X.com` }, key);
+      assert.strictEqual(res.status, 200, res.error?.message);
+      assert.strictEqual(this.stored(key).email, `${operation.toLowerCase()}&co@x.com`);
+    }
+  }
+
+  @test
+  async operationsAnswer400ToAnInvalidAddress() {
+    const created = await this.operation("Create", { email: "a@b.co" });
+    assert.strictEqual(created.status, 200, created.error?.message);
+    const key = created.uuid!;
+    const kept = this.storage.get(key);
+    const size = this.storage.size;
+    for (const [email, caughtBySchema] of [
+      ["nope", true],
+      ["", true],
+      [`${"a".repeat(64)}@${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(58)}.com`, true],
+      // Accepted by the `email` format, refused by the setter
+      ["+tag@x.com", false],
+      ["a@x.123", false]
+    ] as const) {
+      for (const [operation, uuid] of [
+        ["Create", undefined],
+        ["Patch", key],
+        ["Update", key]
+      ] as const) {
+        const res = await this.operation(operation, { email }, uuid);
+        assert.strictEqual(res.status, 400, `${operation} ${email}: ${res.error?.message}`);
+        assert.strictEqual(!(res.error instanceof InvalidEmail), caughtBySchema, `${operation} ${email}`);
+        assert.strictEqual(this.storage.size, size, "nothing created");
+        assert.strictEqual(this.storage.get(key), kept);
+      }
+    }
+  }
+
+  @test
+  async operationsNeverStoreAnUnnormalisedAddress() {
+    const size = this.storage.size;
+    // The `email` format of the schema refuses the spaces the setter would trim
+    const refused = await this.operation("Create", { email: " Jane@X.com " });
+    assert.strictEqual(refused.status, 400);
+    assert.match(refused.error.message, /InvalidInput: \/email must match format "email"/);
+    assert.strictEqual(this.storage.size, size);
+    const { uuid } = await this.operation("Create", { email: "Jane@X.com" });
+    assert.strictEqual(this.stored(uuid!).email, "jane@x.com");
+    for (const operation of ["Patch", "Update"]) {
+      assert.strictEqual((await this.operation(operation, { email: " John@X.com " }, uuid)).status, 400);
+      assert.strictEqual(this.stored(uuid!).email, "jane@x.com");
+    }
   }
 
   @test

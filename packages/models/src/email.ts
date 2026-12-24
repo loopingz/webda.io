@@ -147,9 +147,12 @@ function storeAsString(clazz: Function): void {
  * Immutable. It is stored and sent as the trimmed, lowercased address, tag kept; it is compared by its canonical form,
  * which depends on the provider of its domain.
  *
+ * Client input reaches it as sent (`@sanitize none`): HTML sanitization would escape the `&` of a local part.
+ *
  * @type string
  * @format email
  * @maxLength 254
+ * @sanitize none
  */
 export class Email {
   /** False only for an instance created inside `Email.lenient` from a value that is not an address */

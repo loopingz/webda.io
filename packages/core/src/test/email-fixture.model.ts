@@ -14,6 +14,20 @@ export class EmailFixture extends UuidModel {
   others?: Email[];
   /** Address held in a nested object: no accessor */
   contact?: { email: Email };
+
+  /**
+   * @returns true: the operations of the spec are open to anyone
+   */
+  static canAct(): boolean {
+    return true;
+  }
+
+  /**
+   * @returns true: see the static method
+   */
+  async canAct(): Promise<boolean> {
+    return true;
+  }
 }
 
 /**

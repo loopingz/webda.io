@@ -39,7 +39,7 @@ import type {
 import { ModifierFlags, SyntaxKind } from "typescript/ast";
 import type { Expression, Node } from "typescript/ast";
 import * as is from "typescript/ast/is";
-import { applyDocs, SEALED_KEYWORD, SECRET_KEYWORD } from "./annotations.ts";
+import { applyDocs, SANITIZE_KEYWORD, SEALED_KEYWORD, SECRET_KEYWORD } from "./annotations.ts";
 import { SchemaConversionError, type JSONSchema7 } from "./types.ts";
 
 export { SECRET_KEYWORD };
@@ -1005,6 +1005,7 @@ export class SchemaConverter {
       if (branch.type === "null") branch.const = null;
     }
     liftSecret(definition);
+    liftSanitize(definition);
     this.simplifyUnion(definition);
     return { optional, decision: "keep" };
   }
@@ -1515,6 +1516,24 @@ function liftSecret(definition: JSONSchema7): void {
     delete branch[SECRET_KEYWORD];
   }
   if (secret !== undefined) definition[SECRET_KEYWORD] ??= secret;
+}
+
+/**
+ * Move the sanitization mode of union branches onto the union itself
+ *
+ * The runtime reads the mode of a text union (`Email | null`) on the union, while a class tagged `@sanitize` puts it
+ * on its branch. A mode already on the union comes from the property and wins over the ones of the branches.
+ * Otherwise the mode is only lifted when every branch but `null` names it: `string | Email` keeps the default.
+ * @param definition - schema carrying `anyOf`, mutated in place
+ */
+function liftSanitize(definition: JSONSchema7): void {
+  const values = definition.anyOf!.filter(branch => branch.type !== "null");
+  if (definition[SANITIZE_KEYWORD] === undefined) {
+    const mode = values[0]?.[SANITIZE_KEYWORD];
+    if (mode === undefined || values.some(branch => branch[SANITIZE_KEYWORD] !== mode)) return;
+    definition[SANITIZE_KEYWORD] = mode;
+  }
+  for (const branch of values) delete branch[SANITIZE_KEYWORD];
 }
 
 /** Keywords compared when deciding whether tuple elements share a shape. */

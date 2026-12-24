@@ -817,7 +817,7 @@ export class DomainService<
         );
       } else if (!hasStaticPermissionCheck(model)) {
         // Instance form only: static actions are asked without object, so the base static refuses them all
-        const statics = Object.keys(Metadata.Actions ?? {}).filter(
+        const statics = Object.keys(Metadata.Actions).filter(
           name => Metadata.Actions[name]?.global && !isModelRestricted(model, name)
         );
         if (statics.length) {

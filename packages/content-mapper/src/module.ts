@@ -854,7 +854,7 @@ function declaredRestrictions(
   const unreadable: string[] = [];
   let everything = false;
   for (const { expression } of decorators) {
-    const args: any[] = is.isCallExpression(expression) ? [...((expression as any).arguments ?? [])] : [];
+    const args: any[] = is.isCallExpression(expression) ? [...(expression as any).arguments] : [];
     everything ||= args.length === 0;
     for (const arg of args) {
       if (is.isStringLiteral(arg) || is.isNoSubstitutionTemplateLiteral(arg)) names.push(arg.text);

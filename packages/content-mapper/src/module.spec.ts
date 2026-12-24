@@ -446,12 +446,14 @@ describe("module restrictions", () => {
         expect(restrict(name)).toEqual(expect.arrayContaining(["create", "delete", "archive", "lock.open"]));
         expect(module.models[`Town/${name}`]).not.toHaveProperty("RestrictReplace");
       }
+      expect(restrict("House")).toEqual(["alarm.arm", "alarms.arm"]);
       const reported = errors
         .filter(error => error.includes("@Restrict"))
-        .map(error => error.replace(/^.*town\.model\.ts: /, ""));
+        .map(error => error.replace(/^.*(town\.model|anonymous)\.ts: /, ""));
       const names = "create, get, update, patch, delete, query, lock.open, lock.close";
       const orderNames = "create, get, update, patch, delete, query, archive, lock.open, lock.close";
       expect(reported).toEqual([
+        "@Restrict of class has no effect, the class is not a model",
         "@Restrict.replace of Town/EmptyReplace: name what stays restricted",
         "@Restrict.replace of Town/BareReplace: name what stays restricted",
         "@Restrict.replace of Town/BothOrder: it must be the only @Restrict of the class",
@@ -460,6 +462,9 @@ describe("module restrictions", () => {
         `@Restrict of Town/Typo: unknown operation "creat", use one of ${names}`,
         `@Restrict of Town/Typo: unknown operation "lock.brake", use one of ${names}`,
         `@Restrict of Town/Typo: unknown operation "Delete", use one of ${names}`,
+        // Of the behavior of a dependency: left to the compiler, which reads its module
+        '@Restrict of Town/House: unknown operation "alarms.arm", use one of create, get, update, patch, delete, ' +
+          "query, alarm.<action>",
         "@Restrict of Town/Computed: NAME is not a string literal",
         "@Restrict of Town/Computed: ...[NAME] is not a string literal",
         "@Restrict of NotAModel has no effect, the class is not a model",

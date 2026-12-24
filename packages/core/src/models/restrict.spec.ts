@@ -802,6 +802,11 @@ class RestrictTest extends WebdaApplicationTest {
       () => checkModelRestrictions([Typo]),
       /WebdaDemo\/Typo: unknown operation "creat", use one of create,/
     );
+    // A behavior no module declares has no action
+    class Gate extends Open {}
+    const Relations = { behaviors: [{ attribute: "lock", behavior: "Test/Nowhere" }] };
+    (Gate as any).Metadata = { ...metadata("Gate"), Relations, Restrict: ["lock.open"] };
+    assert.throws(() => checkModelRestrictions([Gate]), /WebdaDemo\/Gate: unknown operation "lock.open"/);
     // Known on the parent, unknown nowhere: the action of a parent may be static
     @Restrict("rebuild")
     class Parent extends Open {}

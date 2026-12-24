@@ -192,4 +192,93 @@ class SchemaReferenceTest {
       join(this.dir, "deployments", "B.yml")
     ]);
   }
+
+  @test
+  skipFilesThatAreNotDeployments() {
+    const manifest = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: app\n";
+    const untouched: Record<string, string> = {
+      // Kubernetes manifest, `resources` is also a deployment key
+      "resources.yml": manifest,
+      "limits.yaml": "apiVersion: v1\nresources:\n  limits: {}\n",
+      "kind.yaml": "kind: Deployment\nservices: {}\n",
+      // Multi-document files
+      "multi.yml": `---\n${manifest}---\n${manifest}`,
+      "deployments.yaml": "parameters: {}\n---\nservices: {}\n",
+      // Invalid YAML (the parser is tolerant: it is skipped as long as no deployment key is recovered)
+      "broken.yaml": "{ replicas: [1, 2\n  - }: :\n",
+      "tabs.yml": "metadata:\n\t- name: [\n",
+      // Without a mapping as root
+      "list.yml": "- parameters\n- services\n",
+      "empty.yaml": "# nothing yet\n",
+      // No deployment key
+      "values.yaml": "replicaCount: 2\nimage:\n  tag: latest\n",
+      "package.json": '{\n  "name": "chart"\n}\n',
+      "manifest.json": '{ "apiVersion": "v1", "kind": "List", "resources": {} }',
+      "array.json": '[{ "parameters": {} }]',
+      "invalid.jsonc": "{ invalid",
+      // A reference written by a previous build is not removed
+      "previous.yml": `# yaml-language-server: $schema=../.webda/deployment.schema.json\n${manifest}`,
+      "previous.json": '{ "$schema": "../.webda-deployment-schema.json", "kind": "List" }'
+    };
+    const deployments: Record<string, [string, string]> = {
+      "Production.yaml": [
+        "---\nservices:\n  db:\n    table: prod\n",
+        "# yaml-language-server: $schema=../.webda/deployment.schema.json\n---\nservices:\n  db:\n    table: prod\n"
+      ],
+      "Units.yml": ["units: []\n", "# yaml-language-server: $schema=../.webda/deployment.schema.json\nunits: []\n"],
+      "Models.json": ['{"models":{}}', '{"$schema": "../.webda/deployment.schema.json","models":{}}'],
+      "Resources.jsonc": ['{"resources":{}}', '{"$schema": "../.webda/deployment.schema.json","resources":{}}'],
+      "Empty.json": ["{}", '{ "$schema": "../.webda/deployment.schema.json" }'],
+      "Legacy.json": [
+        '{"$schema": "../.webda-deployment-schema.json"}',
+        '{"$schema": "../.webda/deployment.schema.json"}'
+      ]
+    };
+    for (const [name, content] of Object.entries(untouched)) {
+      writeFileSync(join(this.dir, "deployments", name), content);
+    }
+    for (const [name, [content]] of Object.entries(deployments)) {
+      writeFileSync(join(this.dir, "deployments", name), content);
+    }
+    // Deployments are `deployments/<name>` files, sub-folders are not read
+    mkdirSync(join(this.dir, "deployments", "k8s"));
+    writeFileSync(join(this.dir, "deployments", "k8s", "Nested.yaml"), "parameters: {}\n");
+    writeFileSync(join(this.dir, "deployments", "k8s", "Nested.json"), '{"parameters":{}}');
+    writeFileSync(join(this.dir, "webda.config.yaml"), "version: 4\n");
+
+    generateConfigurationSchemas(
+      getApplication(),
+      join(this.dir, ".webda", "config.schema.json"),
+      join(this.dir, ".webda", "deployment.schema.json"),
+      false,
+      join(this.dir, "webda.config.yaml"),
+      join(this.dir, "deployments")
+    );
+
+    for (const [name, content] of Object.entries(untouched)) {
+      assert.strictEqual(this.read(`deployments/${name}`), content, name);
+    }
+    for (const [name, [, expected]] of Object.entries(deployments)) {
+      assert.strictEqual(this.read(`deployments/${name}`), expected, name);
+    }
+    assert.strictEqual(this.read("deployments/k8s/Nested.yaml"), "parameters: {}\n");
+    assert.strictEqual(this.read("deployments/k8s/Nested.json"), '{"parameters":{}}');
+    // The main configuration file is not a deployment and keeps its reference
+    assert.strictEqual(
+      this.read("webda.config.yaml"),
+      "# yaml-language-server: $schema=.webda/config.schema.json\nversion: 4\n"
+    );
+  }
+
+  @test
+  yamlWithoutMappingIsIgnored() {
+    const schema = join(this.dir, ".webda", "deployment.schema.json");
+    const cases = ["", "# comment\n", "- a\n", "text\n", "a: 1\n---\nb: 2\n"];
+    const file = join(this.dir, "deployments", "Other.yaml");
+    for (const content of cases) {
+      writeFileSync(file, content);
+      assert.strictEqual(ensureSchemaReference(file, schema), false, JSON.stringify(content));
+      assert.strictEqual(readFileSync(file, "utf-8"), content);
+    }
+  }
 }

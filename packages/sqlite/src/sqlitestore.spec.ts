@@ -11,7 +11,9 @@ import {
   checkCount,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
+  checkEmail,
   checkTimestamps,
+  EmailContact,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
 import { AndExpression, escape, parse, PrependCondition, WebdaQLError } from "@webda/ql";
@@ -283,6 +285,11 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
     // Dotted targets are written as given
     await repo.updateMany("UPDATE SET nested.email = ' Raw@X.com ' WHERE uuid = 'b'");
     assert.strictEqual((await stored())[1].nested.email, " Raw@X.com ");
+  }
+
+  @test
+  async emailConformance() {
+    await checkEmail(this.repo(EmailContact));
   }
 
   @test

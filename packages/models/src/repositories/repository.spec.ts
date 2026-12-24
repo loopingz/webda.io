@@ -6,7 +6,7 @@ import { PrimaryKeyEquals, SelfJSONed, StorableClass, WEBDA_DIRTY, WEBDA_PRIMARY
 import { Model, UuidModel } from "../model.model.js";
 import { Repository, WEBDA_TEST } from "./repository";
 import { registerRepository, Repositories } from "./hooks";
-import { checkCreateWithoutPrimaryKey } from "./conformance";
+import { checkCreateWithoutPrimaryKey, checkEmail, EmailContact } from "./conformance";
 import { ModelNotFoundError } from "../errors.js";
 
 export class QueryDocument extends Model {
@@ -72,6 +72,11 @@ export class RepositoryTest {
     // We clear the repositories except QueryDocument
     await SubClassModel.getRepository()[WEBDA_TEST]?.clear();
     await TestModel.getRepository()[WEBDA_TEST]?.clear();
+  }
+
+  @test
+  async emailConformance() {
+    await checkEmail(new MemoryRepository(EmailContact, ["uuid"]));
   }
 
   @test

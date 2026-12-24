@@ -2,6 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { escape, WebdaQLError, type WebdaQLString } from "./webdaql-string.js";
 import { parse, QueryValidator } from "./query.js";
+import { bind } from "./bind.js";
 
 @suite
 class WebdaQLStringTest {
@@ -202,5 +203,14 @@ class WebdaQLStringTest {
         `Incorrectly matched other in round-trip for ${value}`
       );
     }
+  }
+
+  @test
+  bindEmbedsValueTypesAsTheirJsonString() {
+    const value = { toJSON: () => "jane@x.com", toString: () => "not used" };
+    assert.strictEqual(bind("email = ?", [value]), "email = 'jane@x.com'");
+    assert.strictEqual(bind("email IN ?", [[value]]), "email IN ['jane@x.com']");
+    assert.throws(() => bind("email = ?", [{ toString: () => "x" }]), /Cannot embed value of type object/);
+    assert.throws(() => bind("email = ?", [{ toJSON: () => ({}) }]), /Cannot embed value of type object/);
   }
 }

@@ -94,6 +94,25 @@ function appendNull(out: string): string {
 }
 
 /**
+ * The string a value type stands for
+ *
+ * Rule: any object that is not a `Date`, not an array, and has a `toJSON` function returning a string (an `Email`,
+ * a relation link) is that string. Queries compare and bind it as such, without depending on its class.
+ *
+ * @param value - the runtime value
+ * @returns the string, or the value unchanged when the rule does not apply
+ * @internal
+ */
+export function jsonStringValue<T>(value: T): T | string {
+  const candidate = value as any;
+  if (typeof candidate?.toJSON !== "function" || candidate instanceof Date || Array.isArray(candidate)) {
+    return value;
+  }
+  const json = candidate.toJSON();
+  return typeof json === "string" ? json : value;
+}
+
+/**
  * Numbers WebdaQL can write: an optional minus sign, digits and an optional decimal part
  */
 const NUMBER_LITERAL = /^-?\d+(\.\d+)?$/;
@@ -133,5 +152,7 @@ export function escapeValue(value: unknown): string {
     }
     return `[${parts.join(", ")}]`;
   }
+  const json = jsonStringValue(value);
+  if (typeof json === "string") return escapeValue(json);
   throw new WebdaQLError(`Cannot embed value of type ${typeof value} in a WebdaQL query`);
 }

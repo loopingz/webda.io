@@ -358,7 +358,9 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     if (writeCondition === undefined || writeCondition === null) {
       return ` AND ${this.fieldText(writeConditionField)} IS NULL`;
     }
-    const condition = writeCondition instanceof Date ? writeCondition.toISOString() : writeCondition;
+    // A value type (an `Email`) is compared with the string it is stored as
+    const condition =
+      writeCondition instanceof Date ? writeCondition.toISOString() : WebdaQL.jsonStringValue(writeCondition);
     params.push(condition);
     return ` AND ${this.fieldText(writeConditionField)}=${this.dialect.placeholder(params.length)}`;
   }

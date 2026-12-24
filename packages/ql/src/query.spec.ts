@@ -783,4 +783,19 @@ class QueryTest {
       "a = 1"
     );
   }
+
+  @test
+  valueTypesCompareByTheirJsonString() {
+    // A value type such as `Email`: not a string, serialized as one
+    const value = (address: string) => ({ toJSON: () => address, toString: () => address });
+    const target = { email: value("jane@x.com"), emails: [value("bob@x.com"), value("jane@x.com")] };
+    const matches = (query: string) => new WebdaQL.QueryValidator(query).eval(target);
+    assert.strictEqual(matches("email IN ['jane@x.com', 'bob@x.com']"), true);
+    assert.strictEqual(matches("email IN ['bob@x.com']"), false);
+    assert.strictEqual(matches("email = 'jane@x.com'"), true);
+    assert.strictEqual(matches("email != 'jane@x.com'"), false);
+    assert.strictEqual(matches("email LIKE 'jane%'"), true);
+    assert.strictEqual(matches("emails CONTAINS 'jane@x.com'"), true);
+    assert.strictEqual(matches("emails CONTAINS 'eve@x.com'"), false);
+  }
 }

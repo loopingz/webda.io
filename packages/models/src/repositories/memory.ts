@@ -168,7 +168,9 @@ export class MemoryRepository<
     condition?: any
   ) {
     if (conditionField) {
-      if ((item as any)[conditionField as string] !== condition) {
+      // Two `Email` of the same address are equal, as their stored strings are
+      const stored = (value: any) => (value instanceof Email ? value.toJSON() : value);
+      if (stored((item as any)[conditionField as string]) !== stored(condition)) {
         throw new Error(`Condition failed: ${conditionField as string} !== ${condition}`);
       }
     }

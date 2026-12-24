@@ -8,6 +8,8 @@ import {
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
   checkTimestamps,
+  checkEmail,
+  EmailContact,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
 import { EventRepository, MemoryRepository, UpdateConditionFailError, useCore, useModel } from "@webda/core";
@@ -312,6 +314,19 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
     await assert.rejects(() => events.updateMany("UPDATE SET unknown = 1"), /Unknown assignment field/);
     assert.strictEqual(await events.deleteMany("DELETE WHERE public = TRUE"), 1);
     assert.deepStrictEqual(seen, [], "bulk statements emit no per-object event");
+  }
+
+  @test
+  async emailConformance() {
+    const client = this.store!.getClient();
+    await client.query("DROP TABLE IF EXISTS email_rows");
+    try {
+      const repo = new PostgresRepository<any>(EmailContact as any, ["uuid"], client, "email_rows");
+      await repo.setupTable();
+      await checkEmail(repo as any);
+    } finally {
+      await client.query("DROP TABLE IF EXISTS email_rows");
+    }
   }
 
   @test

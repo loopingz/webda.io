@@ -1,4 +1,7 @@
 import * as assert from "node:assert";
+import { Email } from "../email.js";
+import { UuidModel } from "../model.model.js";
+import { WEBDA_STORAGE } from "../storable.js";
 import type { Repository } from "./repository.js";
 
 /**
@@ -590,4 +593,86 @@ export async function checkTimestamps(
   } finally {
     model.Metadata = metadata;
   }
+}
+
+/**
+ * Model of {@link checkEmail}
+ *
+ * Its accessor is written by hand, as the content mapper generates it: the packages running the check need no
+ * transformation.
+ *
+ * @WebdaIgnore
+ */
+export class EmailContact extends UuidModel {
+  /** A free attribute, written by the conditional writes */
+  name?: string;
+
+  /**
+   * Create a contact
+   * @param data - initial values
+   */
+  constructor(data?: any) {
+    super(data);
+    Object.assign(this, data);
+  }
+
+  /**
+   * The address
+   * @returns the address
+   */
+  get email(): Email | undefined {
+    return this[WEBDA_STORAGE]["email"];
+  }
+
+  /**
+   * Set the address
+   * @param value - the address, or an Email
+   */
+  set email(value: string | Email | undefined | null) {
+    this[WEBDA_STORAGE]["email"] = value === undefined || value === null ? value : new Email(value);
+  }
+
+  /**
+   * The stored form: the accessor is not an own field
+   * @returns the fields and the accessor values
+   */
+  toJSON(): this {
+    return { ...this, ...this[WEBDA_STORAGE] } as this;
+  }
+}
+
+/**
+ * Check a repository queries an `Email` attribute by its stored string: comparisons, ordering, bound `Email`
+ * parameters and `Email` write conditions
+ *
+ * The repository must be empty, of {@link EmailContact} and keyed by `uuid`.
+ * @param repo - the repository to check
+ */
+export async function checkEmail(repo: Repository<any>): Promise<void> {
+  EmailContact.registerSerializer();
+  const { bind } = await import("@webda/ql");
+  await repo.create({ uuid: "jane", email: " Jane+A@X.com " });
+  await repo.create({ uuid: "bob", email: "bob@x.com" });
+  const uuids = async (query: string) => (await repo.query(query)).results.map((r: any) => r.uuid);
+  const sorted = async (query: string) => (await uuids(query)).sort();
+
+  assert.deepStrictEqual(await uuids("email = 'jane+a@x.com'"), ["jane"]);
+  assert.deepStrictEqual(await sorted("email IN ['jane+a@x.com', 'bob@x.com']"), ["bob", "jane"]);
+  assert.deepStrictEqual(await uuids("email LIKE 'jane%'"), ["jane"]);
+  for (let i = 0; i < 2; i++) {
+    assert.deepStrictEqual(await uuids("ORDER BY email ASC"), ["bob", "jane"]);
+    assert.deepStrictEqual(await uuids("ORDER BY email DESC"), ["jane", "bob"]);
+  }
+
+  const jane = new Email("JANE+a@x.com");
+  const bob = new Email("bob@x.com");
+  assert.deepStrictEqual(await uuids(bind("email = ?", [jane])), ["jane"]);
+  assert.deepStrictEqual(await sorted(bind("email IN ?", [[jane, bob]])), ["bob", "jane"]);
+
+  await repo.patch("jane", { name: "by instance" }, "email" as any, jane);
+  await repo.patch("jane", { name: "by string" }, "email" as any, "jane+a@x.com");
+  await assert.rejects(() => repo.patch("jane", { name: "refused" }, "email" as any, bob));
+  const stored: any = await repo.get("jane");
+  assert.strictEqual(stored.name, "by string");
+  assert.strictEqual(String(stored.email), "jane+a@x.com");
 }

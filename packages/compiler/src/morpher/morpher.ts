@@ -46,6 +46,10 @@ type WebdaMorpherOptions = {
    * Restrict the models without decorator where the `expose` module cannot tell whether they were migrated
    */
   restrictAll?: boolean;
+  /**
+   * Take the models that nothing says Webda 3 exposed as exposed on purpose, in the `expose` module
+   */
+  acceptExposed?: boolean;
 };
 
 /** Applies a set of source migration modules (import moves, capability registrations) to project source files */
@@ -61,7 +65,8 @@ export class WebdaMorpher {
     updateImports: sourceFile => updateImports(sourceFile, replacePackages),
     capabilities: removeFilterRegistrations,
     visibility: annotatePrefixedAttributes,
-    expose: sourceFile => migrateExpose(sourceFile, { restrictAll: this.options.restrictAll })
+    expose: sourceFile =>
+      migrateExpose(sourceFile, { restrictAll: this.options.restrictAll, acceptExposed: this.options.acceptExposed })
   };
 
   /**

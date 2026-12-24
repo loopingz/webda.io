@@ -313,7 +313,7 @@ function withoutUnsafeKeys(value: unknown): unknown {
   if (proto !== Object.prototype && proto !== null) return value;
   const out: Record<string, unknown> = {};
   let changed = false;
-  for (const [key, item] of Object.entries(value)) {
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
     if (isUnsafeKey(key)) {
       changed = true;
       continue;

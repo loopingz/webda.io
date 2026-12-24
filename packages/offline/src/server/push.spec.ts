@@ -622,7 +622,7 @@ class PushTest extends SyncTest {
           ref: { model: "Test/Note", key },
           baseRev: 0,
           op: "create",
-          patch: { title: text, body: text, tags: [text], __private: "x", constructor: { a: 1 } }
+          patch: { title: text, body: text, tags: [text], __private: "x", constructor: { a: 1 }, toString: "x" }
         }
       ]);
       assert.strictEqual(res.status, "ok", JSON.stringify(res));
@@ -634,6 +634,8 @@ class PushTest extends SyncTest {
       // Server-only attributes and prototype keys are still stripped
       assert.strictEqual(stored.__private, undefined);
       assert.ok(!Object.hasOwn(stored, "constructor"));
+      assert.ok(!Object.hasOwn(stored, "toString"));
+      assert.ok(!Object.hasOwn(res.object, "toString"));
     }
     assert.strictEqual((await Note.ref(uuid.slice(0, -1) + "0").get()).title, "R&amp;D");
   }

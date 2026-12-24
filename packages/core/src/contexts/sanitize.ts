@@ -313,9 +313,18 @@ function getMode(patterns: ModePattern[], segments: string[]): string | undefine
 }
 
 /**
- * Keys never copied from client input: writing them could reach a prototype
+ * Whether a key is never copied from client input: `prototype`, or a key shadowing a member of `Object.prototype`
+ * (`__proto__`, `constructor`, `toString`, `valueOf`, `hasOwnProperty`...)
+ *
+ * Writing the first ones could reach a prototype. An object holding one of the others no longer converts to a
+ * string, compares or answers `hasOwnProperty()`, for whatever code reads it later: no stored object should hold
+ * one.
+ * @param key - the key of an object of the input
+ * @returns true when the key is dropped
  */
-const UNSAFE_KEYS = ["__proto__", "constructor", "prototype"];
+export function isUnsafeKey(key: string): boolean {
+  return key === "prototype" || key in Object.prototype;
+}
 
 /**
  * What a pass over an input found that it could not do
@@ -404,7 +413,7 @@ function sanitizeValue(
     if (prototype === Object.prototype || prototype === null) {
       const copy = Object.fromEntries(
         Object.entries(value)
-          .filter(([key]) => !UNSAFE_KEYS.includes(key))
+          .filter(([key]) => !isUnsafeKey(key))
           .map(([key, child]) => [key, sanitizeChild(child, key)])
       );
       return prototype === null ? Object.setPrototypeOf(copy, null) : copy;

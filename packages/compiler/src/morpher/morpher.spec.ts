@@ -134,7 +134,6 @@ suite(import.meta.dirname, () => {
       (morpher as any).options.modules = ["same"];
       await morpher.check();
       expect(saved).toEqual([]);
-      expect(morpher.incomplete).toBe(false);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

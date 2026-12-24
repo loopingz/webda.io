@@ -7,6 +7,7 @@ import { AssignedEmailFixture, EmailFixture } from "../test/email-fixture.model.
 import { useService } from "../core/hooks.js";
 import { callOperation } from "../core/operations.js";
 import { SimpleOperationContext } from "../contexts/simplecontext.js";
+import { getSanitizeModes } from "../contexts/sanitize.js";
 import { generateModelSchemas, openSession, type JSONSchema7 } from "@webda/content-mapper";
 import * as is from "typescript/ast/is";
 import { fileURLToPath } from "node:url";
@@ -15,24 +16,23 @@ const MODEL = "WebdaTest/EmailFixture";
 const ASSIGNED = "WebdaTest/AssignedEmailFixture";
 
 /**
- * The Input schema the build would generate for the fixture model, from its source
+ * The Input schema the build would generate for a class of the fixture file, from its source
+ * @param name - the class name
  * @returns the schema
  */
-function fixtureInputSchema(): JSONSchema7 {
+function fixtureInputSchema(name: string): JSONSchema7 {
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const session = openSession(`${root}tsconfig.json`, root);
   try {
     const source = session.ctx.program.getSourceFile(`${root}src/test/email-fixture.model.ts`)!;
     const declaration = source.statements.find(
-      statement => is.isClassDeclaration(statement) && statement.name?.text === "EmailFixture"
+      statement => is.isClassDeclaration(statement) && statement.name?.text === name
     ) as any;
     return generateModelSchemas(declaration, { project: session.ctx.project, checker: session.ctx.checker }).Input;
   } finally {
     session.dispose();
   }
 }
-
-const INPUT_SCHEMA = fixtureInputSchema();
 
 @suite
 class EmailAttributeTest extends WebdaApplicationTest {
@@ -48,6 +48,8 @@ class EmailAttributeTest extends WebdaApplicationTest {
 
   async tweakApp(app: TestApplication) {
     await super.tweakApp(app);
+    // Runs the compiler: in the hook, so a failure is reported by the suite rather than as a load error
+    const input = fixtureInputSchema("EmailFixture");
     for (const [identifier, clazz] of [
       [MODEL, EmailFixture],
       [ASSIGNED, AssignedEmailFixture]
@@ -59,7 +61,7 @@ class EmailAttributeTest extends WebdaApplicationTest {
         Relations: {},
         PrimaryKey: ["uuid"],
         Events: [],
-        Schemas: identifier === MODEL ? { Input: INPUT_SCHEMA } : {},
+        Schemas: identifier === MODEL ? { Input: input } : {},
         Actions: {},
         Import: "",
         Plural: `${identifier.split("/").pop()}s`,
@@ -68,7 +70,7 @@ class EmailAttributeTest extends WebdaApplicationTest {
       clazz.registerSerializer(true, identifier);
     }
     // Operations validate against the application schema registry
-    app.getSchemas()[MODEL] = INPUT_SCHEMA;
+    app.getSchemas()[MODEL] = input;
     // Expose the fixture as if the application namespace were its own
     const isFinalModel = app.isFinalModel.bind(app);
     app.isFinalModel = (id: string) => id === MODEL || isFinalModel(id);
@@ -118,19 +120,50 @@ class EmailAttributeTest extends WebdaApplicationTest {
 
   @test
   async operationsKeepTheAddressCharacters() {
-    const body = { email: "A&B@X.com", backup: "O'Brien&Co@X.com", others: ["C&D@X.com"] };
+    const body = { email: "A&B@X.com", backup: "O'Brien&Co@X.com" };
     const created = await this.operation("Create", body);
     assert.strictEqual(created.status, 200, created.error?.message);
     const key = created.uuid!;
     assert.strictEqual(this.stored(key).email, "a&b@x.com");
     assert.strictEqual(this.stored(key).backup, "o'brien&co@x.com");
-    // Sent unescaped too. An array has no accessor: nothing lowercases its items
-    assert.deepStrictEqual(this.stored(key).others, ["C&D@X.com"]);
     for (const operation of ["Patch", "Update"]) {
       const res = await this.operation(operation, { email: `${operation}&Co@X.com` }, key);
       assert.strictEqual(res.status, 200, res.error?.message);
       assert.strictEqual(this.stored(key).email, `${operation.toLowerCase()}&co@x.com`);
     }
+  }
+
+  @test
+  async knownLimitAddressesInArraysAndNestedObjectsAreStoredAsSent() {
+    // Known limit, not intended behaviour: no accessor is generated for these shapes, so nothing normalises them
+    const created = await this.operation("Create", { others: ["C&D@X.com"], contact: { email: "E&F@X.com" } });
+    assert.strictEqual(created.status, 200, created.error?.message);
+    assert.deepStrictEqual(this.stored(created.uuid!).others, ["C&D@X.com"]);
+    assert.deepStrictEqual(this.stored(created.uuid!).contact, { email: "E&F@X.com" });
+  }
+
+  @test
+  sanitizationModesOfNullableValueTypes() {
+    // The shapes the converter emits under `strictNullChecks`, which this package does not enable (see its spec)
+    const modes = getSanitizeModes({
+      type: "object",
+      properties: {
+        rawOrNull: {
+          anyOf: [
+            { type: "null", const: null },
+            { type: "object", "x-webda-sanitize": "none" }
+          ]
+        },
+        emailOrNull: {
+          anyOf: [
+            { type: "null", const: null },
+            { type: "string", format: "email", maxLength: 254 }
+          ],
+          "x-webda-sanitize": "none"
+        }
+      }
+    });
+    assert.deepStrictEqual(modes, { "rawOrNull.**": "none", emailOrNull: "none" });
   }
 
   @test

@@ -144,11 +144,6 @@ function storeAsString(clazz: Function): void {
 /**
  * An e-mail address
  *
- * Immutable. It is stored and sent as the trimmed, lowercased address, tag kept; it is compared by its canonical form,
- * which depends on the provider of its domain.
- *
- * Client input reaches it as sent (`@sanitize none`): HTML sanitization would escape the `&` of a local part.
- *
  * @type string
  * @format email
  * @maxLength 254
@@ -168,6 +163,10 @@ export class Email {
 
   /**
    * Create an e-mail address
+   *
+   * An instance is immutable. It is stored and sent as the trimmed, lowercased address, tag kept; it is compared by
+   * its canonical form, which depends on the provider of its domain. Client input reaches it as sent (`@sanitize
+   * none` on the class): HTML sanitization would escape the `&` of a local part.
    *
    * @WebdaAutoSetter
    * @param value - the address, or an existing Email

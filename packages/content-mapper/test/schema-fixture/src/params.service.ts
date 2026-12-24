@@ -52,6 +52,17 @@ export class Address {
 }
 
 /**
+ * A free-form value class.
+ *
+ * @type object
+ * @sanitize none
+ */
+export class Raw {
+  /** Not part of the schema. */
+  content: string;
+}
+
+/**
  * A class written as a number or a string, like `Duration`.
  *
  * @type number | string
@@ -169,6 +180,8 @@ export class BroadParameters extends ServiceParameters implements Retryable {
    * @sanitize html
    */
   richAddressOrNull?: Address | null;
+  /** A free-form value class that can be null. */
+  rawOrNull?: Raw | null;
   /** A class tagged with something else than JSON types. */
   opaque?: Opaque;
   /** Never reaches the schema. */

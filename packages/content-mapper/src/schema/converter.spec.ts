@@ -226,6 +226,17 @@ describe("SchemaConverter", () => {
     }
   });
 
+  it("leaves the sanitization mode on the branch of a union that is not a text", () => {
+    // The runtime reads the mode of a free-form branch on the branch only: moving it would lose it
+    expect(properties.rawOrNull).toEqual({
+      description: "A free-form value class that can be null.",
+      anyOf: [
+        { type: "null", const: null },
+        { type: "object", description: expect.any(String), "x-webda-sanitize": "none" }
+      ]
+    });
+  });
+
   it("reads only the leading type expression of a @type tag", () => {
     expect(properties.span).toEqual({
       type: ["number", "string"],

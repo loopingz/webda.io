@@ -1524,10 +1524,12 @@ function liftSecret(definition: JSONSchema7): void {
  * The runtime reads the mode of a text union (`Email | null`) on the union, while a class tagged `@sanitize` puts it
  * on its branch. A mode already on the union comes from the property and wins over the ones of the branches.
  * Otherwise the mode is only lifted when every branch but `null` names it: `string | Email` keeps the default.
+ * Only unions of texts are concerned: on a free-form branch (`Raw | null`) the runtime reads the mode of the branch.
  * @param definition - schema carrying `anyOf`, mutated in place
  */
 function liftSanitize(definition: JSONSchema7): void {
   const values = definition.anyOf!.filter(branch => branch.type !== "null");
+  if (values.some(branch => branch.type !== "string")) return;
   if (definition[SANITIZE_KEYWORD] === undefined) {
     const mode = values[0]?.[SANITIZE_KEYWORD];
     if (mode === undefined || values.some(branch => branch[SANITIZE_KEYWORD] !== mode)) return;

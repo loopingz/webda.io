@@ -95,25 +95,6 @@ function extendsModel(cls: ClassDeclaration, visited: Set<ClassDeclaration> = ne
 }
 
 /**
- * Whether a class is exported, by its own modifier or by a later statement
- * @param cls - class to check
- * @returns true when another file can import it
- */
-function isExported(cls: ClassDeclaration): boolean {
-  return (
-    cls.isExported() ||
-    cls
-      .getSourceFile()
-      .getExportDeclarations()
-      .some(
-        declaration =>
-          !declaration.hasModuleSpecifier() &&
-          declaration.getNamedExports().some(named => named.getName() === cls.getName())
-      )
-  );
-}
-
-/**
  * Whether a file without a mapped suffix exports a class of a kind
  * @param sourceFile - file to check
  * @param matches - whether a class is of this kind, from the class and its JSDoc tags
@@ -123,7 +104,7 @@ function declares(sourceFile: SourceFile, matches: (cls: ClassDeclaration, tags:
   if (SKIPPED_FILES.test(sourceFile.getFilePath())) return false;
   return sourceFile.getClasses().some(cls => {
     const tags = cls.getJsDocs().flatMap(doc => doc.getTags().map(tag => tag.getTagName()));
-    return !tags.includes("WebdaIgnore") && isExported(cls) && matches(cls, tags);
+    return !tags.includes("WebdaIgnore") && cls.isExported() && matches(cls, tags);
   });
 }
 

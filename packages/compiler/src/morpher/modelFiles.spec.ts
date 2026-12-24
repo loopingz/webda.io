@@ -81,6 +81,49 @@ suite("renameModelFiles", () => {
     );
   }
 
+  test("finds the models through the ways to import and export them", () => {
+    const model = (name: string) => `export declare class ${name} {}`;
+    const { "node_modules/@webda/core/index.d.ts": _index, ...files } = transform({
+      "node_modules/@webda/core/index.d.ts": `${model("CoreModel")}\n${model("Service")}\nexport default class {}`,
+      "barrel.ts": `export { CoreModel, Service, default as Anonymous } from "@webda/core";`,
+      // Not the name of a model: the default import tells nothing
+      "named.ts": `import Base from "@webda/core";\nexport class Named extends Base {}`,
+      "default.ts": `import CoreModel from "@webda/core/lib/models";\nexport class Default extends CoreModel {}`,
+      "reexported.ts": `import { CoreModel } from "./barrel";\nexport class Reexported extends CoreModel {}`,
+      "service.ts": `import { Service } from "./barrel";\nexport class Mailer extends Service {}`,
+      "anonymous.ts": `import { Anonymous } from "./barrel";\nexport class Other extends Anonymous {}`,
+      "later.ts": `import { CoreModel } from "@webda/core";\nclass Later extends CoreModel {}\nexport { Later };`,
+      "renamed.ts": `import { CoreModel } from "@webda/core";\nclass Local extends CoreModel {}\nexport { Local as Renamed };`,
+      "type.ts": `import { CoreModel } from "@webda/core";\nclass Local extends CoreModel {}\nexport type { Local };`,
+      "private.ts": `import { CoreModel } from "@webda/core";\nclass Local extends CoreModel {}\nconst x = 1;\nexport { x };`,
+      "elsewhere.ts": `import { CoreModel } from "@webda/core";\nclass Local extends CoreModel {}\nexport { x } from "./x";`,
+      "loop.ts": `export class A extends B {}\nexport class B extends A {}`
+    });
+    expect(Object.keys(files).sort()).toEqual([
+      "anonymous.ts",
+      "barrel.ts",
+      "default.model.ts",
+      "elsewhere.ts",
+      "later.model.ts",
+      "loop.ts",
+      "named.ts",
+      "private.ts",
+      "reexported.model.ts",
+      "renamed.model.ts",
+      "service.ts",
+      "type.model.ts"
+    ]);
+    expect(warnings()).toEqual([]);
+  });
+
+  test("ignores an import from outside the application that does not exist", async () => {
+    const user = `import { Gone } from "../../shared/gone";\nexport const user = Gone;\n`;
+    writeApp({ "app/tsconfig.json": JSON.stringify({ include: ["src/**/*"] }), "app/src/user.ts": user });
+    await run(false, "app");
+    expect(readFileSync(join(tmp, "app/src/user.ts"), "utf-8")).toBe(user);
+    expect(warnings()).toEqual([]);
+  });
+
   test("turns the input fixture into the output fixture", () => {
     const project = new Project();
     project.addSourceFilesAtPaths(join(FIXTURES, "../models/*.ts"));

@@ -417,7 +417,8 @@ export class MemoryRepository<
    * Validate and normalise the `Email` values of data a store writes without building a model
    *
    * Each key having an accessor on the model is assigned to a scratch instance: when the accessor yields an `Email`,
-   * the value to write is its string. Every other key is left as it is, whatever its accessor does.
+   * the value to write is its string. Every other key is left as it is, whatever its accessor does. A model whose
+   * constructor cannot build the scratch instance from no data is not coerced.
    * @param data - a patch, or the plain object of an update
    * @returns the data to write: `data` itself when nothing changes, a copy otherwise
    * @throws InvalidEmail when a value of an `Email` attribute is not an address
@@ -427,11 +428,17 @@ export class MemoryRepository<
     // An instance of the model was validated when its values were assigned
     if (!data || typeof data !== "object" || data instanceof this.model) return data;
     let scratch: any;
-    let result: any = data;
+    let descriptors: PropertyDescriptorMap | undefined;
     for (const key of Object.keys(data)) {
       const value = (data as any)[key];
       if (value === undefined || value === null || !hasSetter(prototype, key)) continue;
-      scratch ??= new (this.model as any)({});
+      if (!scratch) {
+        try {
+          scratch = new (this.model as any)({});
+        } catch {
+          return data;
+        }
+      }
       let coerced: unknown;
       try {
         scratch[key] = value;
@@ -441,12 +448,26 @@ export class MemoryRepository<
         continue;
       }
       if (!(coerced instanceof Email)) continue;
-      if (result === data) {
-        result = Object.create(Object.getPrototypeOf(data), Object.getOwnPropertyDescriptors(data));
-      }
-      result[key] = coerced.toJSON();
+      // Redefined, never assigned: the source property may be read only or have no setter
+      descriptors ??= Object.getOwnPropertyDescriptors(data);
+      descriptors[key] = { value: coerced.toJSON(), writable: true, enumerable: true, configurable: true };
     }
-    return result;
+    return descriptors ? Object.create(Object.getPrototypeOf(data), descriptors) : data;
+  }
+
+  /**
+   * {@link coerceEmails} for the SET assignments of an UPDATE a store writes without building a model
+   *
+   * Only top-level targets are attributes of the model: dotted ones are left as they are.
+   * @param assignments - the SET assignments
+   * @returns the assignments to write
+   * @throws InvalidEmail when a value of an `Email` attribute is not an address
+   */
+  protected coerceAssignments<A extends { field: string; value: unknown }>(assignments: A[]): A[] {
+    const data = Object.fromEntries(assignments.filter(a => !a.field.includes(".")).map(a => [a.field, a.value]));
+    const coerced: any = this.coerceEmails(data);
+    if (coerced === data) return assignments;
+    return assignments.map(a => (Object.hasOwn(coerced, a.field) ? { ...a, value: coerced[a.field] } : a));
   }
 
   /**

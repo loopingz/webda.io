@@ -267,6 +267,25 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
   }
 
   @test
+  async emailBulkUpdatesAreValidatedAndNormalised() {
+    const repo = this.repo(Contact);
+    const stored = async () =>
+      (await this.client().query(`SELECT data FROM smoke_idents ORDER BY uuid`, [])).rows.map((r: any) =>
+        JSON.parse(r.data)
+      );
+    await repo.create({ uuid: "a", email: "a@b.co" });
+    await repo.create({ uuid: "b", email: "b@b.co" });
+    assert.strictEqual(await repo.updateMany("UPDATE SET email = ' Jane@X.com ' WHERE uuid = 'a'"), 1);
+    assert.strictEqual((await stored())[0].email, "jane@x.com");
+    const before = await stored();
+    await assert.rejects(() => repo.updateMany("UPDATE SET email = 'nope', note = 'changed'"), InvalidEmail);
+    assert.deepStrictEqual(await stored(), before);
+    // Dotted targets are written as given
+    await repo.updateMany("UPDATE SET nested.email = ' Raw@X.com ' WHERE uuid = 'b'");
+    assert.strictEqual((await stored())[1].nested.email, " Raw@X.com ");
+  }
+
+  @test
   async repositoryDefaults() {
     const repo = this.repo();
     await repo.create({ uuid: "a", n: 1 });

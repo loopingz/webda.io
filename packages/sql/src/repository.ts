@@ -880,7 +880,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   async updateMany(statement: string | WebdaQL.Query, params?: WebdaQL.QueryParameters): Promise<number> {
     const parsed = await this.parseStatement("UPDATE", statement, params);
     const values: any[] = [];
-    const data = this.dialect.bulkAssign(this.table, parsed.assignments!, values);
+    const data = this.dialect.bulkAssign(this.table, this.coerceAssignments(parsed.assignments!), values);
     return (
       await this.execute(`UPDATE ${this.table} SET data = ${data} WHERE ${this.getStatementCondition(parsed)}`, values)
     ).rowCount;

@@ -718,7 +718,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     const filter = await this.getStatementFilter(parsed);
     if (!filter) return 0;
     const $set: Record<string, any> = {};
-    for (const { field, value } of parsed.assignments!) {
+    for (const { field, value } of this.coerceAssignments(parsed.assignments!)) {
       $set[field] = value;
     }
     return (await (await this.getCollection()).updateMany(filter, { $set })).matchedCount;

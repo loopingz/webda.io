@@ -1371,7 +1371,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     const args: unknown[] = [];
     const sets: string[] = [];
     const jsonColumns = new Set<string>();
-    for (const { field, value } of parsed.assignments!) {
+    for (const { field, value } of this.coerceAssignments(parsed.assignments!)) {
       const path = this.checkPath(field.split("."));
       const target = this.mapping.resolve(path);
       if (target.kind === "column") {

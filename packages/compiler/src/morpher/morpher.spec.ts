@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { suite, test, expect } from "vitest";
+import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { WebdaMorpher } from "./morpher.js";
 import { join, resolve } from "node:path";
 
@@ -56,6 +57,7 @@ suite(import.meta.dirname, () => {
         pretend: false
       });
       await writeMorpher.check();
+      expect(writeMorpher.incomplete).toBe(false);
       const updated = readFileSync(srcFile, "utf-8");
       expect(updated).toContain("* as WebdaQL");
       expect(updated).toContain('from "@webda/fs"');
@@ -70,7 +72,13 @@ suite(import.meta.dirname, () => {
       sf.save = async () => {
         throw new Error("disk full");
       };
+      const logger = new MemoryLogger(useWorkerOutput());
       await errMorpher.check();
+      logger.close();
+      // The command exits with an error, whatever the module, and names the file
+      expect(errMorpher.incomplete).toBe(true);
+      const errors = logger.getLogs().filter(l => l.log?.level === "ERROR");
+      expect(errors.map(l => l.log!.args.slice(0, 2))).toEqual([["Error saving", sf.getFilePath()]]);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
@@ -149,6 +157,29 @@ suite(import.meta.dirname, () => {
       await told.check();
       expect(told.incomplete).toBe(false);
       expect(readFileSync(file, "utf-8")).toContain("@Restrict\nexport class City");
+
+      // The models that lose what was served without a route: counted at the end, not a failure
+      writeFileSync(
+        join(core, "index.d.ts"),
+        "export declare class CoreModel {}\nexport type ModelParent<T> = T;\nexport declare const Expose: any;\n"
+      );
+      writeFileSync(
+        file,
+        `import { CoreModel, Expose, ModelParent } from "@webda/core";
+export class Vault extends CoreModel {}
+@Expose()
+export class Drawer extends CoreModel {
+  vault: ModelParent<Vault>;
+}
+`
+      );
+      const counted = new WebdaMorpher(options);
+      const logger = new MemoryLogger(useWorkerOutput());
+      await counted.check();
+      logger.close();
+      expect(counted.incomplete).toBe(false);
+      const logs = logger.getLogs().flatMap(l => (l.log ? [`${l.log.level} ${l.log.args.join(" ")}`] : []));
+      expect(logs.at(-1)).toMatch(/^WARN 1 exposed model\(s\) without a REST route in Webda 3 are now restricted/);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

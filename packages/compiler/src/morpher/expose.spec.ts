@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { Project } from "ts-morph";
 import { afterEach, beforeEach, expect, suite, test } from "vitest";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
-import { type ExposeOptions, isExposeIncomplete, migrateExpose } from "./expose.js";
+import { type ExposeOptions, isExposeIncomplete, migrateExpose, summarizeExpose } from "./expose.js";
 
 const FIXTURES = resolve(import.meta.dirname, "../../test/4.0");
 
@@ -107,7 +107,19 @@ suite("migrateExpose", () => {
     checkFixture("expose");
     expect(errors()).toEqual([]);
     expect(warnings()).toEqual(
-      ["Drawer", "Folder", "Sheet", "SmallDrawer", "Annex", "Badge", "Chicken", "Egg"].map(name =>
+      [
+        "Drawer",
+        "Folder",
+        "Sheet",
+        "SmallDrawer",
+        "Annex",
+        "Badge",
+        "Chicken",
+        "Egg",
+        "SubDistrict",
+        "PlainDistrict",
+        "Alley"
+      ].map(name =>
         expect.stringMatching(new RegExp(`/expose\\.ts:\\d+ ${name} is exposed, but Webda 3 gave it no REST route`))
       )
     );
@@ -477,6 +489,144 @@ export class C extends CoreModel {}
     expect(errors()).toEqual([expect.stringMatching(/@Expose of A is not migrated, it is not imported from @webda/)]);
     expect(files["a.ts"]).toContain("@Expose()\nexport class A");
     expect(files["a.ts"]).toContain("@Restrict\nexport class C");
+  });
+
+  test("tells what a model exposed without a route loses, and counts them", () => {
+    const project = projectOf({
+      "a.ts": `import { CoreModel, Expose, ModelParent } from "@webda/core";
+@Expose()
+export class City extends CoreModel {}
+@Expose()
+export class Drawer extends CoreModel {
+  city: ModelParent<City>;
+}
+@Expose({ restrict: { create: true, delete: true } })
+export class SubDrawer extends Drawer {}
+export class PlainDrawer extends Drawer {}
+@Expose()
+export class Leaf extends CoreModel {
+  drawer: ModelParent<SubDrawer>;
+}
+`
+    });
+    const { files, incomplete } = run(project);
+    expect(files["a.ts"]).toBe(`import { CoreModel, Restrict, ModelParent } from "@webda/core";
+export class City extends CoreModel {}
+export class Drawer extends CoreModel {
+  city: ModelParent<City>;
+}
+@Restrict
+export class SubDrawer extends Drawer {}
+@Restrict
+export class PlainDrawer extends Drawer {}
+@Restrict
+export class Leaf extends CoreModel {
+  drawer: ModelParent<SubDrawer>;
+}
+`);
+    // Nothing is more exposed than it was: told, not failed
+    expect(incomplete).toBe(false);
+    const [sub, plain, leaf] = reported("WARN");
+    for (const message of [sub, plain, leaf]) {
+      expect(message).toMatch(/GraphQL get and query fields, mutations and subscriptions .* operations by id/);
+      expect(message).toMatch(/adds REST routes that Webda 3 did not have/);
+    }
+    expect(sub).toMatch(/a\.ts:8 SubDrawer .* as it extends Drawer, which has a ModelParent/);
+    expect(sub).toMatch(/its objects through the operations of Drawer/);
+    expect(sub).toMatch(/replace it with @Restrict\("create", "delete"\)/);
+    expect(plain).toMatch(/PlainDrawer .* remove the @Restrict/);
+    expect(leaf).toMatch(/Leaf .* as its parent SubDrawer had none/);
+    expect(leaf).not.toMatch(/through the operations of/);
+    expect(summarizeExpose(project)).toMatch(/^3 exposed model\(s\) without a REST route/);
+    // Migrated: nothing left to tell
+    const migrated = projectOf(files);
+    expect(run(migrated).files).toEqual(files);
+    expect(summarizeExpose(migrated)).toBeUndefined();
+    expect(summarizeExpose(new Project({ useInMemoryFileSystem: true }))).toBeUndefined();
+  });
+
+  test("cannot tell the route of a subclass whose root option is not readable", () => {
+    const { files, incomplete } = run(
+      projectOf({
+        "a.ts": `import { CoreModel, Expose, ModelParent } from "@webda/core";
+@Expose()
+export class City extends CoreModel {}
+@Expose()
+export class Drawer extends CoreModel {
+  city: ModelParent<City>;
+}
+@Expose({ root: true })
+export class RootDrawer extends Drawer {}
+@Expose({ root: isRoot() })
+export class SubDrawer extends Drawer {}
+@Expose()
+export class Leaf extends CoreModel {
+  drawer: ModelParent<RootDrawer>;
+}
+@Expose()
+export class SubLeaf extends CoreModel {
+  drawer: ModelParent<SubDrawer>;
+}
+export class Vault extends CoreModel {}
+`
+      })
+    );
+    expect(incomplete).toBe(true);
+    expect(files["a.ts"]).toContain("@Expose({ root: true })\nexport class RootDrawer");
+    expect(files["a.ts"]).toContain("@Expose({ root: isRoot() })\nexport class SubDrawer");
+    expect(files["a.ts"]).toContain("}\nexport class Leaf");
+    expect(files["a.ts"]).toContain("@Expose()\nexport class SubLeaf");
+    expect(errors()).toEqual([
+      expect.stringMatching(/@Expose of RootDrawer is not migrated, root/),
+      expect.stringMatching(/@Expose of SubDrawer is not migrated, root/),
+      expect.stringMatching(/@Expose of SubLeaf is not migrated, it cannot be told whether/)
+    ]);
+  });
+
+  test("leaves the @Expose of a class whose base cannot be resolved", () => {
+    const sources = {
+      "a.ts": `import { CoreModel, Expose, ModelParent, Restrict } from "@webda/core";
+import { Base } from "missing";
+@Expose()
+export class A extends Base {}
+@Expose({ restrict: { create: true } })
+export class B extends A {}
+@Expose()
+export class Leaf extends CoreModel {
+  a: ModelParent<A>;
+}
+@Restrict
+export class C extends Base {}
+@Expose()
+export class D extends CoreModel {}
+`
+    };
+    const { files, incomplete } = run(projectOf(sources));
+    expect(incomplete).toBe(true);
+    expect(files["a.ts"]).toBe(sources["a.ts"].replace("@Expose()\nexport class D", "export class D"));
+    expect(errors()).toEqual([
+      expect.stringMatching(/a\.ts:3 @Expose of A is not migrated, what it extends \(Base\) cannot be resolved/),
+      expect.stringMatching(/a\.ts:5 @Expose of B is not migrated, what it extends \(A\) cannot be resolved/),
+      expect.stringMatching(/a\.ts:7 @Expose of Leaf is not migrated, it cannot be told whether/)
+    ]);
+  });
+
+  test("does not take the @Restrict of another package for the one of the framework", () => {
+    const { incomplete } = run(
+      projectOf({
+        "a.ts": `import { CoreModel, Expose, Restrict as Keep } from "@webda/core";
+import { Restrict } from "other";
+@Keep
+export class A extends CoreModel {}
+@Expose()
+export class B extends CoreModel {}
+@Restrict()
+export class C extends CoreModel {}
+`
+      })
+    );
+    expect(incomplete).toBe(true);
+    expect(errors()).toEqual([expect.stringMatching(/a\.ts:7 C has neither @Expose nor @Restrict/)]);
   });
 
   test("leaves a nested model alone once a person decided", () => {

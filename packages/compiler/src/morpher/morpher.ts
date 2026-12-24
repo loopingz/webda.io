@@ -6,7 +6,7 @@ import { annotatePrefixedAttributes } from "./visibility.js";
 import { replaceGetUuid } from "./getUuid.js";
 import { useCoreHooks } from "./coreHooks.js";
 import { replaceModelStore } from "./modelStore.js";
-import { isExposeIncomplete, migrateExpose } from "./expose.js";
+import { isExposeIncomplete, migrateExpose, summarizeExpose } from "./expose.js";
 import { migrateServiceParameters } from "./serviceParameters.js";
 import { migrateCron } from "./cron.js";
 import { useLog, useWorkerOutput } from "@webda/workout";
@@ -79,6 +79,11 @@ export class WebdaMorpher {
     cron: migrateCron
   };
 
+  /**
+   * A file could not be written: the project is partly migrated on disk
+   */
+  protected saveFailed = false;
+
   /** Create a new WebdaMorpher.
    * @param options - morpher configuration options
    */
@@ -88,11 +93,12 @@ export class WebdaMorpher {
   }
 
   /**
-   * Whether a module reported something it could not migrate and that a person has to settle
+   * Whether a file could not be saved, or a module reported something it could not migrate and that a person has to
+   * settle
    * @returns true when the migration is not complete
    */
   get incomplete(): boolean {
-    return isExposeIncomplete(this.project);
+    return this.saveFailed || isExposeIncomplete(this.project);
   }
 
   /**
@@ -142,11 +148,17 @@ export class WebdaMorpher {
             .save()
             // The previous file goes once the renamed one is written
             .then(() => (origin.path === path ? undefined : this.project.getFileSystem().delete(origin.path)))
-            .catch(e => useLog("ERROR", "Error saving", path, e))
+            .catch(e => {
+              this.saveFailed = true;
+              useLog("ERROR", "Error saving", path, e);
+            })
         );
       }
     }
-    return await Promise.all(p);
+    const result = await Promise.all(p);
+    const summary = summarizeExpose(this.project);
+    if (summary) useLog("WARN", summary);
+    return result;
   }
 
   /**

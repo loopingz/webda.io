@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { suite, test, expect } from "vitest";
+import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { WebdaMorpher } from "./morpher.js";
 import { join, resolve } from "node:path";
 
@@ -48,6 +49,7 @@ suite(import.meta.dirname, () => {
         pretend: false
       });
       await writeMorpher.check();
+      expect(writeMorpher.incomplete).toBe(false);
       const updated = readFileSync(srcFile, "utf-8");
       expect(updated).toContain("* as WebdaQL");
       expect(updated).toContain('from "@webda/fs"');
@@ -62,7 +64,13 @@ suite(import.meta.dirname, () => {
       sf.save = async () => {
         throw new Error("disk full");
       };
+      const logger = new MemoryLogger(useWorkerOutput());
       await errMorpher.check();
+      logger.close();
+      // The command exits with an error, whatever the module, and names the file
+      expect(errMorpher.incomplete).toBe(true);
+      const errors = logger.getLogs().filter(l => l.log?.level === "ERROR");
+      expect(errors.map(l => l.log!.args.slice(0, 2))).toEqual([["Error saving", sf.getFilePath()]]);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

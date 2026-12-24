@@ -64,6 +64,11 @@ export class WebdaMorpher {
     expose: sourceFile => migrateExpose(sourceFile, { restrictAll: this.options.restrictAll })
   };
 
+  /**
+   * A file could not be written: the project is partly migrated on disk
+   */
+  protected saveFailed = false;
+
   /** Create a new WebdaMorpher.
    * @param options - morpher configuration options
    */
@@ -73,11 +78,12 @@ export class WebdaMorpher {
   }
 
   /**
-   * Whether a module reported something it could not migrate and that a person has to settle
+   * Whether a file could not be saved, or a module reported something it could not migrate and that a person has to
+   * settle
    * @returns true when the migration is not complete
    */
   get incomplete(): boolean {
-    return isExposeIncomplete(this.project);
+    return this.saveFailed || isExposeIncomplete(this.project);
   }
 
   /**
@@ -108,7 +114,10 @@ export class WebdaMorpher {
           p.push(
             sourceFile
               .save()
-              .catch(e => useLog("ERROR", "Error saving", sourceFile.getFilePath(), e))
+              .catch(e => {
+                this.saveFailed = true;
+                useLog("ERROR", "Error saving", sourceFile.getFilePath(), e);
+              })
               .finally(() => {
                 useWorkerOutput().incrementProgress();
               })

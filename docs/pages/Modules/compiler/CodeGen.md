@@ -127,7 +127,8 @@ project. When a migrated application exposes all its models, leave the module ou
 
 `WebdaMorpher` opens a ts-morph `Project` from `<appPath>/tsconfig.json`. Each module is a function
 `(sourceFile: SourceFile) => void`, and only files whose text changed are saved. The command exits with a non-zero
-status when a module leaves something to settle.
+status when a module leaves something to settle, and when a file could not be saved: the error names it, and the other
+files are saved.
 
 ## Options
 

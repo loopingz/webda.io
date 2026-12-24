@@ -65,17 +65,40 @@ See [Models](../../Concepts/Models/Models.md#attributes).
 
 ### `expose`
 
-Removes the `@Expose()` decorators without options. The decorator is gone: a `DomainService` exposes every model that its
-`models` parameter includes.
+Webda 3 exposed the models that had an `@Expose` decorator. Webda 4 exposes every model, except what
+[`@Restrict`](../../Concepts/Models/Models.md#exposure) keeps out. The module keeps what each model exposed:
+
+| Webda 3 | Webda 4 |
+| --- | --- |
+| `@Expose()`, `@Expose({})`, `@Expose({ restrict: {} })` | removed |
+| `@Expose({ restrict: { create: true, delete: true } })` | `@Restrict("create", "delete")` |
+| `@Expose({ restrict: { update: true } })` | `@Restrict("update", "patch")`: it closed `PUT` and `PATCH` |
+| all five operations restricted | the list of the six operations: the actions were not restricted, they stay exposed |
+| no `@Expose` on a model | `@Restrict` |
+
+A **model** is a class tagged `@WebdaModel`, or one that extends a class named `*Model`, another model of the framework
+(`User`, `Ident`, `AsyncAction`...) or a model of the project. Classes that nothing registers are left alone: not
+exported, tagged `@WebdaIgnore`, or in a `*.spec.ts` or `*.test.ts` file.
+
+A class without `@Expose` inherited the one of its parent, and so does `@Restrict`: a subclass of an exposed or of a
+restricted model gets nothing.
+
+What cannot be translated is reported with its file and line, and fails the build until you migrate it:
+
+- `@Expose` is left in place for the `root` option, any other unknown option, a `restrict` that is not an object of
+  `true` and `false` literals (variable, spread, computed key), and a class more exposed than its parent, as
+  `@Restrict` is inherited;
+- `@Restrict("TODO: ...")` is written on a model that was not exposed while a subclass was, and on one with a
+  `static Expose`. For the first, hiding the class would hide the subclass. Tag the class `@WebdaIgnore` if it is never
+  stored nor referenced, or exclude it in the [`models`](../../Concepts/Models/Models.md#exposure) parameter of the
+  `DomainService` (`["*", "!MyApp/Base"]`).
+
+An exposed model whose `ModelParent` was not exposed is also reported: Webda 3 gave it no REST route, Webda 4 does.
 
 :::warning
-Two things that `@Expose` controlled need a manual migration:
-
-- **Models without `@Expose`** were not in the API. They are now, since `models` includes all of them by default. List
-  the models to expose in `models`, or exclude the others with `!MyApp/MyModel`.
-- **`@Expose({ restrict: { ... } })`** kept operations out of the API. Nothing replaces it: refuse these actions in the
-  `canAct()` of the model. The module reports these decorators and leaves them in place, so the build fails until they
-  are migrated.
+Run it once on the whole project, before you add models. A model without decorator is hidden only while the project
+uses `@Expose` and no `@Restrict`: later it is a model you want exposed. In a project without any `@Expose`, the module
+cannot tell a Webda 3 application that exposed nothing from a Webda 4 one, so it changes nothing and warns.
 :::
 
 ## How it works

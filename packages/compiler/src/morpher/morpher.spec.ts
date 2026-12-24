@@ -9,6 +9,8 @@ suite(import.meta.dirname, () => {
   const dir = resolve(import.meta.dirname + "/../../test/4.0");
   readdirSync(dir)
     .filter(f => !f.includes(".output."))
+    // `expose` decides on the whole project, the fixtures of this one are unrelated: see expose.spec.ts
+    .filter(f => !f.startsWith("expose"))
     .forEach(file => {
       test(file, async () => {
         const output = morpher.update(join(dir, file));

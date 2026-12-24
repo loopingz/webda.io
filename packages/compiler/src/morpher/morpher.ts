@@ -2,7 +2,7 @@ import { Project, ProjectOptions, SourceFile } from "ts-morph";
 import { updateImports } from "./imports.js";
 import { removeFilterRegistrations } from "./capabilities.js";
 import { annotatePrefixedAttributes } from "./visibility.js";
-import { removeExpose } from "./expose.js";
+import { migrateExpose } from "./expose.js";
 import { useLog, useWorkerOutput } from "@webda/workout";
 import { diffLines } from "diff";
 
@@ -57,7 +57,7 @@ export class WebdaMorpher {
     updateImports: sourceFile => updateImports(sourceFile, replacePackages),
     capabilities: removeFilterRegistrations,
     visibility: annotatePrefixedAttributes,
-    expose: removeExpose
+    expose: migrateExpose
   };
 
   /** Create a new WebdaMorpher.

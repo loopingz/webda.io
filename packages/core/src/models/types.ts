@@ -10,6 +10,8 @@ export type ModelDefinition<T extends Model = Model> = ModelClass<T> & { Metadat
 
 /**
  * Expose parameters for the model
+ *
+ * @deprecated Options of the `@Expose` decorator of Webda 3, which does not exist anymore: use `@Restrict`
  */
 export interface ExposeParameters {
   /**

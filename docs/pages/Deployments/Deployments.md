@@ -22,6 +22,12 @@ A deployment is a `deployments/<name>.(json|jsonc|yaml|yml)` file. `webdac build
 }
 ```
 
+A YAML deployment gets a `# yaml-language-server: $schema=../.webda/deployment.schema.json` first line instead.
+
+Other files of the `deployments/` folder, Kubernetes manifests for example, are never modified: the reference is only
+added to a file that sits directly in the folder, holds a single document whose root is an object without `apiVersion`
+nor `kind`, and is either empty or defines at least one of `parameters`, `services`, `models`, `resources` or `units`.
+
 ## Package a deployment
 
 A deployment is applied at runtime with `webda -d <deployment> serve`: the application reads

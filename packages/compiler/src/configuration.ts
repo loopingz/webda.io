@@ -1,4 +1,4 @@
-import { FileUtils, JSONUtils } from "@webda/utils";
+import { FileUtils, JSONUtils, YAMLUtils } from "@webda/utils";
 import { JSONSchema7 } from "json-schema";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep, resolve, isAbsolute } from "node:path";
@@ -41,6 +41,54 @@ function isManagedSchemaReference(current: string, schemaFile: string): boolean 
 }
 
 /**
+ * Root keys of a deployment, see the `Deployment` interface of `@webda/core`
+ */
+const DEPLOYMENT_KEYS = ["parameters", "services", "models", "resources", "units"];
+
+/**
+ * Root keys of a Kubernetes manifest, such a file is never a deployment
+ */
+const KUBERNETES_KEYS = ["apiVersion", "kind"];
+
+/**
+ * Parse the root of a JSON, JSONC or YAML document
+ *
+ * @param content - the document
+ * @param yaml - true to parse the document as YAML
+ * @returns the root if it is an object, undefined if the document cannot be parsed, contains
+ * several YAML documents or has any other root
+ */
+function parseRootObject(content: string, yaml: boolean): Record<string, any> | undefined {
+  let parsed: any;
+  try {
+    // A YAML stream of several documents is parsed as an array. The YAML parser is tolerant, as the one
+    // loading the deployments: it returns what it could read of an invalid document instead of throwing
+    parsed = yaml ? YAMLUtils.parse(content) : JSONUtils.parse(content);
+  } catch {
+    return undefined;
+  }
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : undefined;
+}
+
+/**
+ * Check if the root of a file of the `deployments` folder is a deployment
+ *
+ * This folder often contains other files, Kubernetes manifests for example. A deployment
+ * has no `apiVersion` nor `kind` key and, beside `$schema`, it is either empty or defines
+ * at least one of `parameters`, `services`, `models`, `resources` or `units`.
+ *
+ * @param root - the root object of the file
+ * @returns true if the file is a deployment
+ */
+export function isDeployment(root: Record<string, any>): boolean {
+  const keys = Object.keys(root).filter(key => key !== "$schema");
+  if (keys.some(key => KUBERNETES_KEYS.includes(key))) {
+    return false;
+  }
+  return keys.length === 0 || keys.some(key => DEPLOYMENT_KEYS.includes(key));
+}
+
+/**
  * Ensure a configuration or deployment file references its JSON schema
  *
  * - JSON/JSONC: the `$schema` property is added as first property, formatting and comments are kept
@@ -49,14 +97,27 @@ function isManagedSchemaReference(current: string, schemaFile: string): boolean 
  * The reference is relative to the file. An existing reference is only replaced if it is
  * managed by webda (stale path or legacy name), custom references are kept.
  *
+ * A file is left untouched if it cannot be parsed, if its root is not an object (which includes
+ * a YAML stream of several documents) or if `accept` rejects its root.
+ *
  * @param file - the configuration or deployment file
  * @param schemaFile - the schema file to reference
+ * @param accept - check the root object of the file before referencing the schema
  * @returns true if the file was updated
  */
-export function ensureSchemaReference(file: string, schemaFile: string): boolean {
+export function ensureSchemaReference(
+  file: string,
+  schemaFile: string,
+  accept: (root: Record<string, any>) => boolean = () => true
+): boolean {
   const reference = relative(dirname(file), schemaFile).split(sep).join("/");
-  if (/\.ya?ml$/.test(file)) {
-    const content = readFileSync(file, "utf-8");
+  const yaml = /\.ya?ml$/.test(file);
+  const content = readFileSync(file, "utf-8");
+  const parsed = parseRootObject(content, yaml);
+  if (!parsed || !accept(parsed)) {
+    return false;
+  }
+  if (yaml) {
     const match = YAML_MODELINE.exec(content);
     if (!match) {
       writeFileSync(file, `# yaml-language-server: $schema=${reference}\n${content}`);
@@ -68,14 +129,7 @@ export function ensureSchemaReference(file: string, schemaFile: string): boolean
     writeFileSync(file, content.replace(YAML_MODELINE, `# yaml-language-server: $schema=${reference}`));
     return true;
   }
-  const content = readFileSync(file, "utf-8");
-  let parsed: any;
-  try {
-    parsed = JSONUtils.parse(content);
-  } catch {
-    return false;
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || parsed.$schema === reference) {
+  if (parsed.$schema === reference) {
     return false;
   }
   if (parsed.$schema !== undefined) {
@@ -132,10 +186,12 @@ function insertSchemaProperty(content: string, reference: string): string {
 }
 
 /**
- * List the deployment files of a deployments folder
+ * List the configuration files of a deployments folder, sub-folders are ignored
+ *
+ * Any of them can be loaded as a deployment, {@link isDeployment} tells the other files apart
  *
  * @param deploymentsDir - the `deployments` folder
- * @returns the deployment files, empty if the folder does not exist
+ * @returns the files, empty if the folder does not exist
  */
 export function listDeploymentFiles(deploymentsDir: string): string[] {
   if (!existsSync(deploymentsDir)) {
@@ -409,10 +465,9 @@ export function generateConfigurationSchemas(
       ? join(projectDir, "deployments")
       : undefined;
   if (targetDeploymentsDir && existsSync(targetDeploymentsDir)) {
-    FileUtils.walkSync(targetDeploymentsDir, filePath => {
-      if (CONFIGURATION_EXTENSIONS.some(ext => filePath.endsWith(ext))) {
-        ensureSchemaReference(filePath, absDeploymentFilename);
-      }
-    });
+    // Deployments are the `deployments/<name>` files: sub-folders are not read
+    for (const filePath of listDeploymentFiles(targetDeploymentsDir)) {
+      ensureSchemaReference(filePath, absDeploymentFilename, isDeployment);
+    }
   }
 }

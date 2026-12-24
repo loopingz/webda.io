@@ -223,4 +223,61 @@ export class B {
     expect(transform(source)).toBe(source);
     expect(warnings()).toEqual([]);
   });
+
+  test("reads the parameters class of the installed framework", () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      "/node_modules/@webda/core/index.d.ts",
+      `export declare class ServiceParameters { load(params: any): this; }
+export declare class Service<T = any> { loadParameters(params: any): any; }
+export default class {}`
+    );
+    const constructor = (name: string, base: string) =>
+      `class ${name} extends ${base} {\n  constructor(params: any) {\n    super(params);\n  }\n}\n`;
+    const header = `import Anonymous, { Service, ServiceParameters } from "@webda/core";\n`;
+    const others = constructor("Mailer", "Service") + constructor("Other", "Anonymous");
+    const sourceFile = project.createSourceFile(
+      "/test.ts",
+      header + others + constructor("Options", "ServiceParameters")
+    );
+    migrateServiceParameters(sourceFile);
+    expect(sourceFile.getFullText()).toBe(
+      `${header}${others}class Options extends ServiceParameters {\n  load(params: any = {}): this {\n    super.load(params);\n    return this;\n  }\n}\n`
+    );
+    expect(warnings()).toEqual([]);
+  });
+
+  test("leaves a loadParameters() that does not create parameters from its argument", () => {
+    const bodies = ["return params;", "return new P();", "return new P({ ...params });"];
+    const source = `import { Service, ServiceParameters } from "@webda/core";
+export class P extends ServiceParameters {}
+export class Client {}
+${bodies.map((body, index) => `class S${index} extends Service {\n  loadParameters(params: any) {\n    ${body}\n  }\n}`).join("\n")}
+class NotParameters extends Service {
+  loadParameters(params: any) {
+    return new Client(params);
+  }
+}
+`;
+    expect(transform(source)).toBe(source);
+    expect(warnings()).toEqual(
+      bodies.map((_, index) => expect.stringContaining(`loadParameters() of S${index} is not migrated`))
+    );
+  });
+
+  test("reports the calls of a migrated loadParameters() only", () => {
+    transform(`import { Service, ServiceParameters } from "@webda/core";
+export class P extends ServiceParameters {}
+class S extends Service {
+  loadParameters(params: any) {
+    return new P(params);
+  }
+  reload(params: any) {
+    this.log("INFO", "reload");
+    this.parameters = this.loadParameters(params);
+  }
+}
+`);
+    expect(warnings()).toEqual([expect.stringMatching(/:9 this\.loadParameters\(\) is not replaced in S/)]);
+  });
 });

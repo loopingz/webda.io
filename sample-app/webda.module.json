@@ -5281,19 +5281,11 @@
               "type": "string"
             },
             "email": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "description": "An e-mail address",
-                  "format": "email",
-                  "maxLength": 254,
-                  "type": "string",
-                  "x-webda-sanitize": "none"
-                }
-              ],
-              "description": "Contain main user email if exists"
+              "description": "Contain main user email if exists",
+              "format": "email",
+              "maxLength": 254,
+              "type": "string",
+              "x-webda-sanitize": "none"
             },
             "keys": {
               "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",

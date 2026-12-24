@@ -40,6 +40,7 @@ import { ModifierFlags, SyntaxKind } from "typescript/ast";
 import type { Expression, Node } from "typescript/ast";
 import * as is from "typescript/ast/is";
 import { applyDocs, SANITIZE_KEYWORD, SEALED_KEYWORD, SECRET_KEYWORD } from "./annotations.ts";
+import { triviaOf } from "../context.ts";
 import { SchemaConversionError, type JSONSchema7 } from "./types.ts";
 
 export { SECRET_KEYWORD };
@@ -657,6 +658,10 @@ export class SchemaConverter {
    * For an input schema a getter-only property cannot be supplied at all; when
    * a setter exists its parameter type is the accepted one, which is what
    * makes the asymmetric accessors the content mapper generates meaningful.
+   *
+   * A value type (`Email`, `Duration`...) is built from what is assigned: the
+   * schema its class declares says what it accepts, when the raw parameter of
+   * its constructor would let any string through.
    * @param prop - the property symbol
    * @param declaration - its primary declaration
    * @param location - resolution context
@@ -674,9 +679,34 @@ export class SchemaConverter {
       if (!setter) return undefined;
       const parameter = (setter as unknown as { parameters: readonly Node[] }).parameters[0];
       if (!parameter) return undefined;
+      const read = this.checker.getTypeOfSymbolAtLocation(prop, location);
+      if (this.isValueType(read)) return read;
       return this.checker.getTypeAtLocation(parameter);
     }
     return this.checker.getTypeOfSymbolAtLocation(prop, location);
+  }
+
+  /**
+   * Whether an attribute holds a value type: a class whose constructor is
+   * tagged `@WebdaAutoSetter` and which declares its JSON type with `@type`.
+   * @param type - the type read from the attribute, possibly null or undefined
+   * @returns true for a value type
+   */
+  private isValueType(type: Type): boolean {
+    const members = (type.isUnionType() ? type.getTypes() : [type]).filter(
+      member => !(member.flags & (TypeFlags.Undefined | TypeFlags.Null))
+    );
+    if (members.length !== 1 || !members[0].isClassOrInterface() || !this.scalarTypeTag(members[0])) return false;
+    const declaration = this.declarationOf(members[0].getSymbol());
+    return (
+      !!declaration &&
+      is.isClassDeclaration(declaration) &&
+      declaration.members.some(
+        member =>
+          is.isConstructorDeclaration(member) &&
+          /@WebdaAutoSetter\b/.test(triviaOf(declaration.getSourceFile(), member))
+      )
+    );
   }
 
   /**

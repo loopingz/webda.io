@@ -485,6 +485,9 @@ export class DebugService extends Service<DebugServiceParameters> {
   /**
    * Start the application server, the debug server and the TUI or browser
    *
+   * Without `--web`, the TUI only starts when stdout and stdin are both terminals:
+   * otherwise the servers run alone, with no TUI and no browser.
+   *
    * @param port - Port for the debug dashboard API
    * @param servePort - Port for the application HTTP server
    * @param web - Disable TUI and open the web dashboard
@@ -513,6 +516,16 @@ export class DebugService extends Service<DebugServiceParameters> {
 
     // Launch TUI by default, unless --web is passed
     if (!web) {
+      // The TUI draws on stdout and reads its keys from stdin: without a terminal on both
+      // (redirected output, process manager, container, CI) it cannot run, so the servers
+      // keep running with plain logs until the service stops or the command is cancelled
+      if (!process.stdout.isTTY || !process.stdin.isTTY) {
+        this.log(
+          "INFO",
+          `Terminal UI disabled: no terminal attached, the debug dashboard API keeps listening on 127.0.0.1:${this.listeningPort} (use --web to get the dashboard URL)`
+        );
+        return;
+      }
       this.tui = new DebugTui(this.listeningPort, this.token);
       // Quitting the TUI ends the command
       this.tui.onStop = () => this.settle();

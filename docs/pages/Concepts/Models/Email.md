@@ -47,10 +47,18 @@ code `INVALID_EMAIL`) when the value is not an address:
 - one `@`, a local part of 1 to 64 characters without leading, trailing or double dots, no quoted form
 - a domain of at least two labels, the last one not all digits, no IP literal
 - 254 characters at most
+- what is left of the local part once the `+tag` and the characters its provider ignores are removed is itself a
+  valid local part: `+tag@x.com`, `...@gmail.com` and `a.+x@x.com` are refused
 
 Creating, updating, patching and loading data into a model (`load()`, `deserialize()`) all validate the attribute.
-Over an API, the input schema (`type: string`, `format: email`, `maxLength: 254`) is checked first and is slightly
-stricter: it refuses surrounding spaces that the constructor would trim. Both refusals answer `400`.
+
+An API operation checks its input schema (`type: string`, `format: email`, `maxLength: 254`) first, then the
+constructor. Each refuses values the other accepts, and both answer `400`:
+
+| Refused by       | For instance                                     | Error                                                                                           |
+| ---------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| the input schema | `nope`, `""`, an address with surrounding spaces | `BadRequest` (code `BAD_REQUEST`), message `... InvalidInput: /email must match format "email"` |
+| the constructor  | `+tag@x.com`, `a@x.123`                          | `InvalidEmail` (code `INVALID_EMAIL`)                                                           |
 
 ## What is stored and sent
 
@@ -121,8 +129,9 @@ contact.email.equals("Not An Email"); // false
 await contact.save(); // the value is written back unchanged
 ```
 
-Only reads from a store are lenient. Anything written is validated, so a client doing a full REST update that sends
-back the invalid address is refused with `400`. It has to send a valid address, or the application has to fix the row.
+Any value you assign or send is validated. A value loaded from the store and left unchanged is saved back as it was; a
+client that sends it back in a full REST update is assigning it, so it gets `400`. To repair the row, assign a valid
+address.
 
 ## Queries
 
@@ -135,6 +144,8 @@ await Contact.query(bind("email = ?", [new Email("Jane+News@Example.com")]));
 await Contact.query(bind("email IN ?", [["jane@example.com", "john@example.com"]]));
 ```
 
+Written by hand, a list is `email IN ['a@x.com', 'b@x.com']`.
+
 `email = 'Jane@Example.com'` matches nothing, as the stored value is lowercase. There is no query on the canonical
 form: `jane@example.com` does not find `jane+news@example.com`.
 
@@ -144,7 +155,7 @@ Only an attribute declared directly as `email: Email` (or `Email | null`) gets t
 `{ email: Email }`:
 
 - values received as operation input are stored as sent: not validated by the `Email` rules nor normalised
-- an array reloads as plain strings, not `Email` instances
+- arrays and nested objects reload with plain strings, not `Email` instances
 
 Build the values yourself (`new Email(value)`) before storing them.
 
@@ -171,6 +182,21 @@ Build the values yourself (`new Email(value)`) before storing them.
 - This version also fixes the stored schema of a model that subclasses a model of another package having value type
   attributes: that schema was empty. Released v3 SQL stores keep everything in the single `data` column and are not
   affected. A table created by the relational mode of a pre-release v4 build for such a model holds those attributes in
-  `_extra`: run a schema sync once with `schemaSync: "alter"` to add the columns, then save the rows again. The old
-  copy stays in `_extra` and would be read again if the attribute were cleared later, so remove it afterwards, for
-  instance `UPDATE "<table>" SET "_extra" = "_extra" - 'email'`.
+  `_extra`: run a schema sync once with `schemaSync: "alter"` to add the columns, then save every row again.
+
+The old copy stays in `_extra` after the rows are saved, and would be read again if the attribute were cleared later.
+Remove it with the statement of your database:
+
+```sql
+-- PostgreSQL
+UPDATE "<table>" SET "_extra" = "_extra" - 'email';
+
+-- SQLite
+UPDATE "<table>" SET "_extra" = json_remove("_extra", '$.email');
+```
+
+:::warning
+Back up the table first, and run the statement only after **every** row has been saved again: it has no `WHERE`, so a
+row not saved yet would lose its only copy. Repeat it for each attribute that moved to a column. Do not use the
+PostgreSQL statement on SQLite: there `-` is a subtraction, and it destroys the whole content of `_extra`.
+:::

@@ -128,7 +128,7 @@ named `_creationDate`, `creationDate`, `_lastUpdate` or `lastUpdate` without its
 ### E-mail addresses
 
 Type an address attribute as [`Email`](./Email.md) rather than `string`: it is validated, stored in lowercase and
-compared without its `+tag`. You still assign it a string.
+compared by its [canonical form](./Email.md#comparing-addresses). You still assign it a string.
 
 ```typescript
 export class Contact extends UuidModel {

@@ -188,13 +188,12 @@ function classifyToken(type: number): CompletionKind {
 /**
  * Check whether a token type is an identifier or keyword suitable for prefix matching
  *
- * @param type - ANTLR token type ID
+ * @param type - ANTLR token type ID, of a token of the query: not the end of input, which the caller leaves out,
+ *   nor a space, which the lexer skips
  * @returns true if token is identifier or keyword
  */
 function isIdentifierOrKeyword(type: number): boolean {
   if (type === WebdaQLParser.IDENTIFIER || type === WebdaQLParser.IDENTIFIER_WITH_NUMBER) return true;
-  // A space is never a token: the lexer skips it
-  if (type === Token.EOF) return false;
   return !PUNCTUATION_TOKENS.has(type) && !COMPARISON_TOKENS.has(type);
 }
 

@@ -259,8 +259,11 @@ class RestrictTest extends WebdaApplicationTest {
         );
       }
     }
-    assert.notStrictEqual(await this.status("POST", "/r/orders", { name: "new" }), 200);
-    assert.notStrictEqual(await this.status("DELETE", "/r/orders/one"), 204);
+    // Exactly a method the URL never had
+    const unknown = await this.status("DELETE", "/r/cities");
+    assert.strictEqual(unknown, 404);
+    assert.strictEqual(await this.status("POST", "/r/orders", { name: "new" }), unknown);
+    assert.strictEqual(await this.status("DELETE", "/r/orders/one"), unknown);
     assert.strictEqual(await this.status("PUT", "/r/orders/one/archive", {}), 404);
     assert.strictEqual(await this.status("GET", "/r/orders/one"), 200);
     assert.strictEqual((await Order.query("")).results.length, 1);

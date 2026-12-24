@@ -12,6 +12,7 @@ import {
   registerLoginMfa,
   type IAuthenticationService,
   type IssuedTokens,
+  toIssuedTokens,
   Operation,
   type ProviderInfo,
   type ResolvedIdentity,
@@ -702,7 +703,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       } as any);
     }
     this.metrics?.login?.inc({ provider });
-    return { status: "ok", user: userObj.toPublicEntry(), ...tokens };
+    return { status: "ok", user: userObj.toPublicEntry(), ...toIssuedTokens(tokens) };
   }
 
   /**
@@ -757,7 +758,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       await runAsSystem(() => tokens.revokeUser(user.getUUID()));
       // Confirming a factor proves it
       session.markMfaVerified([method!]);
-      return { ...result, ...(await runAsSystem(() => tokens.issue(session))) };
+      return { ...result, ...toIssuedTokens(await runAsSystem(() => tokens.issue(session))) };
     }
     if (verification) {
       // Completes a pending login, or steps up a logged session
@@ -826,7 +827,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     // Delegated tokens keep their client restrictions, they are not re-issued here
     const tokens =
       session.stateless && session.refreshFamily && !session.clientId
-        ? await runAsSystem(() => useService("TokenService").issue(session, session.refreshFamily))
+        ? toIssuedTokens(await runAsSystem(() => useService("TokenService").issue(session, session.refreshFamily)))
         : {};
     await this.emit("Authentication.MfaVerified", {
       context: ctx,
@@ -892,8 +893,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
    */
   @Operation({ id: "Auth.Refresh", rest: { method: "post", path: "auth/refresh" } })
   async refresh(refreshToken: string): Promise<IssuedTokens> {
-    const { session, ...tokens } = await runAsSystem(() => useService("TokenService").refresh(refreshToken));
-    return tokens;
+    return toIssuedTokens(await runAsSystem(() => useService("TokenService").refresh(refreshToken)));
   }
 
   /**

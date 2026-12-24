@@ -1,4 +1,4 @@
-import { TransformCase, TransformCaseType } from "@webda/utils";
+import { operationIdSegment, TransformCase, TransformCaseType } from "@webda/utils";
 import { Service } from "./service.js";
 import { Application } from "../application/application.js";
 import type { ModelAction } from "../models/types.js";
@@ -992,6 +992,9 @@ export class DomainService<
    * so transports can discover them with the same lookup logic used for
    * model-level operations.
    *
+   * `<Attribute>` is the {@link operationIdSegment} of the attribute name; the
+   * REST path and the dispatch context keep the real name.
+   *
    * The actual dispatch is deferred to `modelBehaviorAction`. This method
    * only wires the registry entries — it does not invoke behaviors.
    *
@@ -1003,12 +1006,20 @@ export class DomainService<
     const app = useApplication<Application>();
     const pkFields: string[] = Metadata.PrimaryKey?.length ? Metadata.PrimaryKey : ["uuid"];
     const pkPath = pkFields.map(field => `{${field}}`).join("/");
+    const segments = new Map<string, string>();
     (Metadata.Relations?.behaviors || []).forEach((behaviorRel: { attribute: string; behavior: string }) => {
       const behaviorMeta = app.getBehaviorMetadata(behaviorRel.behavior);
       if (!behaviorMeta) {
         return;
       }
-      const attributeCap = behaviorRel.attribute.substring(0, 1).toUpperCase() + behaviorRel.attribute.substring(1);
+      // The id keeps only the letters of the attribute (`_outputs` gives `Outputs`): two attributes can give the same
+      const attributeCap = operationIdSegment(behaviorRel.attribute);
+      if (segments.has(attributeCap)) {
+        throw new Error(
+          `${name}: behavior attributes "${segments.get(attributeCap)}" and "${behaviorRel.attribute}" both give the operation id ${name}.${attributeCap}, rename one of them`
+        );
+      }
+      segments.set(attributeCap, behaviorRel.attribute);
       Object.keys(behaviorMeta.Actions || {}).forEach(actionName => {
         const actionCap = actionName.substring(0, 1).toUpperCase() + actionName.substring(1);
         const id = `${name}.${attributeCap}.${actionCap}`;

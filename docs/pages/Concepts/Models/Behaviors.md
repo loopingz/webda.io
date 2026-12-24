@@ -76,6 +76,8 @@ Each `@Action` on a Behavior is exposed as a model-scoped operation:
 - Operation ID: `User.Mfa.Verify`
 - REST: `PUT /users/{uuid}/mfa.verify`
 
+The operation id is built from the letters of the attribute name: the leading characters that are not letters are dropped and the other separators camel-cased, so an attribute `_mfa` gives `User.Mfa.Verify` and `__second_factor` gives `User.SecondFactor.Verify`. The REST path and `canAct` keep the real name (`/users/{uuid}/_mfa.verify`, `canAct(ctx, "_mfa.verify")`). Two behavior attributes of a model giving the same id (`mfa` and `_mfa`) stop the application at startup with an error naming both.
+
 The path uses a dot-separator (`mfa.verify`) — not a nested slash — so the segment after the uuid identifies attribute and action together. Operations are registered in the same registry as model actions and binary actions, so GraphQL, gRPC, and CLI exposure happens automatically.
 
 The HTTP method default is `PUT`, overridable via `@Action({ rest: { method: "POST" } })`.

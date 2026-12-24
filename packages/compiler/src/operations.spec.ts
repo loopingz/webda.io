@@ -26,6 +26,21 @@ class OperationsTest {
   }
 
   @test
+  behaviorAttributeWithLeadingUnderscoreKeepsItsNameInThePath() {
+    const mod = {
+      models: {
+        "App/Job": { Relations: { behaviors: [{ attribute: "_outputs", behavior: "App/Files" }] }, Actions: {} }
+      },
+      behaviors: { "App/Files": { Actions: { attach: {} } } },
+      schemas: {}
+    } as any as WebdaModule;
+    const result = generateOperations(mod);
+    assert.strictEqual(result.operations["Job._outputs.Attach"], undefined);
+    assert.strictEqual(result.operations["Job.Outputs.Attach"].input, "App/Job._outputs.attach.request");
+    assert.strictEqual((result.operations["Job.Outputs.Attach"].rest as any).path, "{uuid}/_outputs.attach");
+  }
+
+  @test
   exportsDefaultQueriesAndBehaviorRouteVariants() {
     const mod = {
       models: {

@@ -121,4 +121,47 @@ export const other = { value: useCore() };
     expect(transform(source)).toBe(source);
     expect(warnings()).toEqual([expect.stringContaining("useCore is already used")]);
   });
+
+  test("ignores the get() and the getWebda() of something else than an imported class", () => {
+    const source = `import { Core } from "@webda/core";
+declare const make: () => any;
+export const all = [make().get(), missing.get(), Core];
+`;
+    expect(transform(source)).toBe(source);
+    expect(warnings()).toEqual([]);
+  });
+
+  test("replaces a call on a property, whatever the file imports", () => {
+    expect(
+      transform(`export class Mailer {
+  context: import("@webda/core").OperationContext;
+  send() {
+    this.context.getWebda().log("INFO", "a");
+  }
+}
+`)
+    ).toBe(`import { useCore } from "@webda/core";
+
+export class Mailer {
+  context: import("@webda/core").OperationContext;
+  send() {
+    useCore().log("INFO", "a");
+  }
+}
+`);
+  });
+
+  test.each([
+    ["a method of the same name", `declare const tools: any;`, `tools.useCore()`, true],
+    ["the hook itself", `import { useCore } from "@webda/core";`, `useCore.name`, true],
+    ["the hook of another module", `import { useCore } from "./hooks";`, `useCore()`, false],
+    ["another export under this name", `import { useContext as useCore } from "@webda/core";`, `useCore()`, false],
+    ["a name nothing declares", ``, `useCore()`, false]
+  ])("checks what the name of the hook is: %s", (_, declaration, use, isReplaced) => {
+    const output = transform(
+      `import { Core } from "@webda/core";\n${declaration}\nCore.get().log("INFO", "a");\n${use};\n`
+    );
+    expect(output.includes(`useCore().log("INFO", "a")`)).toBe(isReplaced);
+    expect(warnings()).toEqual(isReplaced ? [] : [expect.stringContaining("useCore is already used in this file")]);
+  });
 });

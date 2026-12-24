@@ -77,6 +77,42 @@ to keep them on every model. See [Creation and update dates](../Concepts/Models/
 The stores no longer write `_lastUpdate` by themselves in `incrementAttributes`, `upsertItemToCollection` and
 `deleteItemFromCollection`: they write the `@updatedAt` attribute of the model, when it tags one.
 
+## Input is validated against the model schema
+
+A request is checked against the input schema `webdac build` generates from the model: a payload Webda 3 let
+through can be answered `400 InvalidInput`. Two cases come up in a migration.
+
+**`/uuid must match format "uuid"`.** `UuidModel`, and so the core `User`, declares `uuid` with `@format uuid`. A
+model whose stored identifiers are not UUIDs redeclares the attribute, which drops the format:
+
+```typescript
+export class Customer extends UuidModel {
+  /** Identifier given by the billing system */
+  declare uuid: string;
+}
+```
+
+**`must NOT have additional properties`.** An object type accepts the keys it declares and no other. Say so in the
+type when an attribute takes free keys:
+
+```typescript
+export class Account extends UuidModel {
+  // Any key
+  settings: Record<string, any>;
+  // Known keys, and any other
+  preferences: { theme?: string; [key: string]: any };
+  // The same on a type declared elsewhere
+  profile: Profile & { [key: string]: any };
+  /**
+   * Or without touching the type
+   * @additionalProperties true
+   */
+  legacy: Profile;
+}
+```
+
+See [Open objects](../Concepts/Models/Models.md#open-objects).
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

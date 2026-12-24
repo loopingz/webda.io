@@ -743,6 +743,37 @@ describe("less travelled conversions", () => {
     expect(properties.lenient.additionalProperties).toBe(false);
   });
 
+  it("merges an intersection with a constituent that is only an index signature", () => {
+    // TypeScript accepts any other key: an `allOf` with the closed constituent would refuse them all
+    for (const name of ["anyKey", "keyFirst"]) {
+      expect(properties[name].allOf, name).toBeUndefined();
+      expect(properties[name].type, name).toBe("object");
+      expect(Object.keys(properties[name].properties!), name).toEqual(["maybe"]);
+      expect(properties[name].additionalProperties, name).toBeUndefined();
+    }
+  });
+
+  it("applies @additionalProperties to the object, not beside its reference", () => {
+    // Beside a `$ref` the keyword would not open the definition, and would close an open one on no property
+    expect(properties.opened.$ref).toBeUndefined();
+    expect(properties.opened).toMatchObject({
+      type: "object",
+      additionalProperties: true,
+      description: "A closed shared type, opened where it is used."
+    });
+    expect(Object.keys(properties.opened.properties!)).toEqual(["maybe"]);
+    expect(properties.closed.$ref).toBeUndefined();
+    expect(properties.closed.additionalProperties).toBe(false);
+    expect(Object.keys(properties.closed.properties!)).toEqual(["known"]);
+    expect(properties.closed.required).toEqual(["known"]);
+    // A reference to a schema this document does not define is left as written
+    expect(properties.elsewhere.$ref).toBe("#/definitions/Elsewhere");
+    expect(properties.elsewhere.additionalProperties).toBe(true);
+    // The shared definitions are left as declared
+    expect(shapes.definitions!.Lenient.additionalProperties).toBe(false);
+    expect(shapes.definitions!.Open.additionalProperties).toEqual({});
+  });
+
   it("drops a callable constituent from an intersection", () => {
     expect(properties.callable.allOf).toBeUndefined();
     expect(Object.keys(properties.callable.properties!)).toEqual(["maybe"]);

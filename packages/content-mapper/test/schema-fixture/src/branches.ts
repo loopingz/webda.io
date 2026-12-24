@@ -168,6 +168,26 @@ export interface Shapes {
   lenient: Lenient & { other?: number };
   /** An intersection with a callable member. */
   callable: Lenient & (() => void);
+  /** An intersection with a member that is only an index signature. */
+  anyKey: Partial<Lenient> & { [key: string]: any };
+  /** The same, the other way round. */
+  keyFirst: { [key: string]: number } & Lenient;
+  /**
+   * A closed shared type, opened where it is used.
+   * @additionalProperties true
+   */
+  opened: Lenient;
+  /**
+   * An open shared type, closed where it is used.
+   * @additionalProperties false
+   */
+  closed: Open;
+  /**
+   * A reference written by hand to a schema defined elsewhere.
+   * @ref #/definitions/Elsewhere
+   * @additionalProperties true
+   */
+  elsewhere: Lenient;
   /** A readonly tuple that is not a constant. */
   readonlyPair: readonly [string, number];
   /** An empty tuple. */

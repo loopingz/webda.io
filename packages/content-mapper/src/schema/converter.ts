@@ -599,6 +599,7 @@ export class SchemaConverter {
       const propPath = joinPath(path, prop.name);
       const outcome = this.property(propertyType, propSchema, propPath, location, depth + 1);
       applyDocs(propSchema, prop, this.checker, this.project);
+      if (propSchema.$ref && propSchema.additionalProperties !== undefined) this.inlineReference(propSchema);
       if (outcome.decision === "skip" || propSchema.SchemaIgnore === true) continue;
       // `@serverOnly`: the property is stored, and is neither sent nor accepted
       if (propSchema.serverOnly === true && !this.keepServerOnly) continue;
@@ -696,6 +697,21 @@ export class SchemaConverter {
     slot.$ref = `#/definitions/${encodeURIComponent(key)}`;
     // The property is what a consumer inspects, not the shared definition behind the `$ref`
     if (source[SEALED_KEYWORD]) slot[SEALED_KEYWORD] = true;
+  }
+
+  /**
+   * Replace the `$ref` of a property by a copy of the object it references, keeping the keywords of the property.
+   *
+   * `@additionalProperties` on a property is about the object: beside a `$ref` it would not open a closed
+   * definition, and would close an open one on no property at all. The shared definition is left as declared.
+   * @param slot - the schema of the property, holding a `$ref`
+   */
+  private inlineReference(slot: JSONSchema7): void {
+    const referenced = this.definitions[decodeURIComponent(slot.$ref!.replace("#/definitions/", ""))];
+    if (referenced?.type !== "object") return;
+    const { $ref: _ref, ...own } = slot;
+    for (const existing of Object.keys(slot)) delete slot[existing];
+    Object.assign(slot, referenced, own);
   }
 
   // ------------------------------------------------------------ dto modes --
@@ -1093,8 +1109,16 @@ export class SchemaConverter {
       const partPath = `${path}&${index}`;
       const part: JSONSchema7 = {};
 
-      if (member.isClassOrInterface() || this.checker.getPropertiesOfType(member).length > 0) {
+      // An object: it has properties, or only an index signature (`{ [key: string]: any }`), which is what
+      // opens the intersection to other keys
+      if (
+        member.isClassOrInterface() ||
+        this.checker.getPropertiesOfType(member).length > 0 ||
+        this.checker.getIndexTypeOfType(member, IndexKind.String)
+      ) {
         Object.assign(part, this.objectShape(member, partPath));
+        for (const [name, schema] of Object.entries(part.properties ?? {})) properties[name] ??= schema;
+        for (const name of part.required ?? []) required.add(name);
         if (part.additionalProperties !== false) closed = false;
       } else {
         const memberNode = this.declarationOf(member.getSymbol()) ?? this.targetNode;
@@ -1102,14 +1126,6 @@ export class SchemaConverter {
         mergeable = false;
       }
       parts.push(part);
-
-      if (part.type === "object" && part.properties) {
-        for (const [name, schema] of Object.entries(part.properties)) properties[name] ??= schema;
-        for (const name of part.required ?? []) required.add(name);
-        if (part.additionalProperties !== false) closed = false;
-      } else {
-        mergeable = false;
-      }
     }
 
     if (mergeable) {

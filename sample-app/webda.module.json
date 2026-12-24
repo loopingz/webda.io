@@ -2580,32 +2580,20 @@
             "students": {
               "description": "Students",
               "items": {
-                "allOf": [
-                  {
-                    "additionalProperties": false,
-                    "type": "object"
+                "additionalProperties": false,
+                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON.",
+                "properties": {
+                  "firstName": {
+                    "type": "string"
                   },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "firstName": {
-                        "type": "string"
-                      },
-                      "lastName": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "firstName"
-                    ],
-                    "type": "object"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "type": "object"
+                  "lastName": {
+                    "type": "string"
                   }
+                },
+                "required": [
+                  "firstName"
                 ],
-                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON."
+                "type": "object"
               },
               "type": "array"
             },
@@ -2644,32 +2632,20 @@
             "students": {
               "description": "Students",
               "items": {
-                "allOf": [
-                  {
-                    "additionalProperties": false,
-                    "type": "object"
+                "additionalProperties": false,
+                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON.",
+                "properties": {
+                  "firstName": {
+                    "type": "string"
                   },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "firstName": {
-                        "type": "string"
-                      },
-                      "lastName": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "firstName"
-                    ],
-                    "type": "object"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "type": "object"
+                  "lastName": {
+                    "type": "string"
                   }
+                },
+                "required": [
+                  "firstName"
                 ],
-                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON."
+                "type": "object"
               },
               "type": "array"
             },
@@ -2708,32 +2684,20 @@
             "students": {
               "description": "Students",
               "items": {
-                "allOf": [
-                  {
-                    "additionalProperties": false,
-                    "type": "object"
+                "additionalProperties": false,
+                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON.",
+                "properties": {
+                  "firstName": {
+                    "type": "string"
                   },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "firstName": {
-                        "type": "string"
-                      },
-                      "lastName": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "firstName"
-                    ],
-                    "type": "object"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "type": "object"
+                  "lastName": {
+                    "type": "string"
                   }
+                },
+                "required": [
+                  "firstName"
                 ],
-                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON."
+                "type": "object"
               },
               "type": "array"
             },
@@ -3835,37 +3799,25 @@
             "friends": {
               "description": "Friends",
               "items": {
-                "allOf": [
-                  {
-                    "additionalProperties": false,
-                    "type": "object"
+                "additionalProperties": false,
+                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON.",
+                "properties": {
+                  "email": {
+                    "type": "string"
                   },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "email": {
-                        "type": "string"
-                      },
-                      "firstName": {
-                        "type": "string"
-                      },
-                      "lastName": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "email",
-                      "firstName",
-                      "lastName"
-                    ],
-                    "type": "object"
+                  "firstName": {
+                    "type": "string"
                   },
-                  {
-                    "additionalProperties": false,
-                    "type": "object"
+                  "lastName": {
+                    "type": "string"
                   }
+                },
+                "required": [
+                  "email",
+                  "firstName",
+                  "lastName"
                 ],
-                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON."
+                "type": "object"
               },
               "type": "array"
             },
@@ -3924,37 +3876,25 @@
             "friends": {
               "description": "Friends",
               "items": {
-                "allOf": [
-                  {
-                    "additionalProperties": false,
-                    "type": "object"
+                "additionalProperties": false,
+                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON.",
+                "properties": {
+                  "email": {
+                    "type": "string"
                   },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "email": {
-                        "type": "string"
-                      },
-                      "firstName": {
-                        "type": "string"
-                      },
-                      "lastName": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "email",
-                      "firstName",
-                      "lastName"
-                    ],
-                    "type": "object"
+                  "firstName": {
+                    "type": "string"
                   },
-                  {
-                    "additionalProperties": false,
-                    "type": "object"
+                  "lastName": {
+                    "type": "string"
                   }
+                },
+                "required": [
+                  "email",
+                  "firstName",
+                  "lastName"
                 ],
-                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON."
+                "type": "object"
               },
               "type": "array"
             },
@@ -4013,37 +3953,25 @@
             "friends": {
               "description": "Friends",
               "items": {
-                "allOf": [
-                  {
-                    "additionalProperties": false,
-                    "type": "object"
+                "additionalProperties": false,
+                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON.",
+                "properties": {
+                  "email": {
+                    "type": "string"
                   },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "email": {
-                        "type": "string"
-                      },
-                      "firstName": {
-                        "type": "string"
-                      },
-                      "lastName": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "email",
-                      "firstName",
-                      "lastName"
-                    ],
-                    "type": "object"
+                  "firstName": {
+                    "type": "string"
                   },
-                  {
-                    "additionalProperties": false,
-                    "type": "object"
+                  "lastName": {
+                    "type": "string"
                   }
+                },
+                "required": [
+                  "email",
+                  "firstName",
+                  "lastName"
                 ],
-                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON."
+                "type": "object"
               },
               "type": "array"
             },

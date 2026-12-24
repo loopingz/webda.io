@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { ModelNotFoundError, registerOperation, Session, useService, WebdaError } from "@webda/core";
+import { InvalidEmail, ModelNotFoundError, registerOperation, Session, useService, WebdaError } from "@webda/core";
 import { McpFixtureTest, registerFixture } from "../test/fixture.js";
 import { CancelledError, errorToToolResult, runOperation, toToolResult, truncateUtf8 } from "./invoke.js";
 import { operationToTool } from "./tools.js";
@@ -151,13 +151,48 @@ class InvokeTest extends McpFixtureTest {
   }
 
   @test
-  nonWebdaErrorsWithResponseCodeAreMasked() {
-    // Duck-typed getResponseCode without getCode must not throw inside the handler
+  nonWebdaErrorsFollowTheirResponseCode() {
+    // A 4xx is a client error, with or without getCode
     const foreign = Object.assign(new Error("foreign"), { getResponseCode: () => 400 });
     assert.deepStrictEqual(errorToToolResult(foreign), {
       isError: true,
-      content: [{ type: "text", text: "Internal error" }]
+      content: [{ type: "text", text: "CLIENT_ERROR: foreign" }]
     });
+    for (const code of [500, 302, "400", undefined]) {
+      const other = Object.assign(new Error("secret"), { getResponseCode: () => code });
+      assert.deepStrictEqual(errorToToolResult(other), {
+        isError: true,
+        content: [{ type: "text", text: "Internal error" }]
+      });
+    }
+  }
+
+  @test
+  async toolInvocationReportsAnInvalidAddress() {
+    registerFixture();
+    const service: any = useService("Fixture" as any);
+    const echo = service.echo;
+    const invoke = async (error: Error) => {
+      service.echo = async () => {
+        throw error;
+      };
+      return runOperation("Fixture.Echo", { session: new Session(), input: { text: "hi" } }).then(
+        () => assert.fail("expected a failure"),
+        errorToToolResult
+      );
+    };
+    try {
+      assert.deepStrictEqual(await invoke(new InvalidEmail("+tag@x.com")), {
+        isError: true,
+        content: [{ type: "text", text: "INVALID_EMAIL: Invalid e-mail address: +tag@x.com" }]
+      });
+      assert.deepStrictEqual(await invoke(new Error("secret")), {
+        isError: true,
+        content: [{ type: "text", text: "Internal error" }]
+      });
+    } finally {
+      service.echo = echo;
+    }
   }
 
   @test

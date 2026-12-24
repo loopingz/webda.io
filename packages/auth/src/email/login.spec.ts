@@ -469,6 +469,46 @@ class EmailLoginTest extends EmailTest {
   }
 
   @test
+  async invalidEmailIsRefusedWhetherAnAccountHasItOrNot() {
+    // An account registered before addresses were validated
+    const storage: Map<string, string> = (useService("AuthStore" as any) as any).storage;
+    storage.set(
+      "known@localhost:email",
+      JSON.stringify({ __type: "Webda/Ident", providerUid: "known@localhost", provider: "email", _user: "someone" })
+    );
+    const lookup = vi.spyOn(this.email as any, "getIdent");
+    try {
+      const answers: any[] = [];
+      for (const email of ["known@localhost", "unknown@localhost"]) {
+        for (const call of [
+          () => this.op("Auth.Email.Register", { email, password: "longenough" }),
+          () => this.op("Auth.Email.StartVerification", { email }),
+          async () => {
+            const ctx = await this.ctx();
+            return this.inContext(ctx, () => (this.email as any).prepareLink(email, undefined));
+          },
+          async () => {
+            const ctx = await this.ctx();
+            return this.inContext(ctx, () => (this.email as any).prepareLink(email, "someone"));
+          }
+        ]) {
+          const err: any = await call().then(
+            () => assert.fail("accepted"),
+            e => e
+          );
+          answers.push([err.code, err.getResponseCode(), err.message]);
+        }
+      }
+      assert.strictEqual(answers[0][0], "INVALID_IDENT");
+      assert.strictEqual(answers[0][1], 400);
+      for (const answer of answers) assert.deepStrictEqual(answer, answers[0]);
+      assert.strictEqual(lookup.mock.calls.length, 0);
+    } finally {
+      lookup.mockRestore();
+    }
+  }
+
+  @test
   async loginWithAnInvalidEmailAnswersAsAWrongPassword() {
     await this.op("Auth.Email.Register", { email: "wp@x.com", password: "longenough" });
     const verify = vi.spyOn(Password.prototype, "verify");

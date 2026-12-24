@@ -1,6 +1,7 @@
 import { JSONSchema7 } from "json-schema";
 import { WebdaModule, ModelMetadata } from "./definition.js";
 import { useLog } from "@webda/workout";
+import { operationIdSegment } from "@webda/utils";
 
 /**
  * Format for exported operations
@@ -199,7 +200,7 @@ function processModelOperations(
           : route
             ? `${relation.attribute}/${route}`
             : `${relation.attribute}.${action}`;
-      addOperation(result, `${shortId}.${capitalize(relation.attribute)}.${capitalize(action)}`, {
+      addOperation(result, `${shortId}.${operationIdSegment(relation.attribute)}.${capitalize(action)}`, {
         input: request,
         output: mod.schemas?.[output] ? output : "void",
         rest: actionRest({ ...metadata, rest: { ...metadata.rest, path: suffix } }, action, input, pkFields),

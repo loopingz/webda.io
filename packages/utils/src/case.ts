@@ -56,3 +56,28 @@ export function TransformCase(name: string, newCase: TransformCaseType) {
   }
   return name;
 }
+
+/**
+ * Build the segment of an operation id from an attribute name
+ *
+ * An operation id only takes capitalised alphanumeric segments (`Job.Outputs.Attach`), while an attribute can be
+ * any identifier: its leading characters that are not letters are dropped, the remaining separators are
+ * camel-cased, and the result is capitalised (`_outputs` gives `Outputs`, `__my_files` gives `MyFiles`).
+ *
+ * The segment is only a name: it cannot be turned back into the attribute.
+ *
+ * @param name - The attribute name
+ * @returns The operation id segment
+ * @throws Error when the name contains no ASCII letter
+ */
+export function operationIdSegment(name: string): string {
+  const segment = name
+    .replace(/^[^A-Za-z]+/, "")
+    .split(/[^A-Za-z0-9]+/)
+    .map(part => part.substring(0, 1).toUpperCase() + part.substring(1))
+    .join("");
+  if (!segment) {
+    throw new Error(`Cannot build an operation id from "${name}": "${name}" contains no ASCII letter`);
+  }
+  return segment;
+}

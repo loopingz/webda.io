@@ -1312,6 +1312,45 @@ class DomainServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async behaviorAttributeWithLeadingUnderscoreRegistersItsOperations() {
+    const { Brand } = this.setupBrandRepo();
+    const service = new DomainService("DomainService", new DomainServiceParameters().load({}));
+    const app: any = useApplication();
+    const getBehaviorMetadata = app.getBehaviorMetadata;
+    app.getBehaviorMetadata = () => ({ Actions: { attach: {} } });
+    const operations = useInstanceStorage().operations!;
+    const Metadata = (attributes: string[]) => ({
+      Identifier: "WebdaDemo/UnderscoreJob",
+      Relations: { behaviors: attributes.map(attribute => ({ attribute, behavior: "WebdaDemo/Files" })) }
+    });
+    try {
+      service.addBehaviorOperations(Brand as any, Metadata(["_outputs", "__my_files"]), "UnderscoreJob");
+      // The id is built from the letters of the attribute, the path and the dispatch keep its real name
+      const attach = operations["UnderscoreJob.Outputs.Attach"];
+      assert.strictEqual((attach.context as any).attribute, "_outputs");
+      assert.strictEqual((attach.context as any).restPath, "{uuid}/_outputs.attach");
+      assert.strictEqual((attach.rest as any).path, "{uuid}/_outputs.attach");
+      assert.strictEqual(attach.summary, "Attach on UnderscoreJob._outputs");
+      assert.strictEqual((operations["UnderscoreJob.MyFiles.Attach"].context as any).attribute, "__my_files");
+      // Two attributes giving the same id are refused instead of one replacing the other
+      assert.throws(
+        () => service.addBehaviorOperations(Brand as any, Metadata(["outputs", "_outputs"]), "UnderscoreJob"),
+        /UnderscoreJob: behavior attributes "outputs" and "_outputs" both give the operation id UnderscoreJob\.Outputs/
+      );
+      // No letter to build an id from
+      assert.throws(
+        () => service.addBehaviorOperations(Brand as any, Metadata(["_1"]), "UnderscoreJob"),
+        /"_1" contains no ASCII letter/
+      );
+    } finally {
+      app.getBehaviorMetadata = getBehaviorMetadata;
+      Object.keys(operations)
+        .filter(id => id.startsWith("UnderscoreJob"))
+        .forEach(id => delete operations[id]);
+    }
+  }
+
+  @test
   async operationNamingModes() {
     const { Brand } = this.setupBrandRepo();
     const models = useApplication().getModels() as any;

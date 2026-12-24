@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import assert from "assert";
-import { TransformCase, TransformCaseType } from "./index.js";
+import { operationIdSegment, TransformCase, TransformCaseType } from "./index.js";
 
 @suite
 class CaseTest {
@@ -36,5 +36,21 @@ class CaseTest {
     assert.strictEqual(TransformCase("Users", t), "USERS");
     assert.strictEqual(TransformCase("Users_Test", t), "USERS_TEST");
     assert.strictEqual(TransformCase("UsersTest", t), "USERS_TEST");
+  }
+
+  @test
+  operationIdSegments() {
+    assert.strictEqual(operationIdSegment("outputs"), "Outputs");
+    assert.strictEqual(operationIdSegment("profilePicture"), "ProfilePicture");
+    // The leading characters that are not letters are dropped
+    assert.strictEqual(operationIdSegment("_outputs"), "Outputs");
+    assert.strictEqual(operationIdSegment("__my_files"), "MyFiles");
+    assert.strictEqual(operationIdSegment("$1files"), "Files");
+    // The other separators are camel-cased, digits are kept
+    assert.strictEqual(operationIdSegment("my-files_v2$"), "MyFilesV2");
+    assert.strictEqual(operationIdSegment("a_1b"), "A1b");
+    // Nothing to build a segment from
+    assert.throws(() => operationIdSegment("_1"), /"_1" contains no ASCII letter/);
+    assert.throws(() => operationIdSegment(""), /"" contains no ASCII letter/);
   }
 }

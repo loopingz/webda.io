@@ -1,5 +1,5 @@
 import { bind, QueryValidator } from "@webda/ql";
-import { TransformCase, TransformCaseType } from "@webda/utils";
+import { operationIdSegment, TransformCase, TransformCaseType } from "@webda/utils";
 import { OperationsTransport, OperationsTransportParameters } from "../services/operationstransport.js";
 import { OperationDefinition } from "../core/icore.js";
 import { OpenAPIWebdaDefinition } from "./irest.js";
@@ -1247,7 +1247,7 @@ export class RESTOperationsTransport<
     if (!behaviorMeta) {
       return;
     }
-    const attributeCap = behavior.attribute.substring(0, 1).toUpperCase() + behavior.attribute.substring(1);
+    const attributeCap = operationIdSegment(behavior.attribute);
 
     const ops = useInstanceStorage().operations;
     Object.keys(behaviorMeta.Actions || {}).forEach(actionName => {

@@ -1,5 +1,6 @@
 import { registerWebdaPackage } from "@webda/utils";
 export * from "./errors.js";
+export * from "./email.js";
 export * from "./model.model.js";
 export * from "./relations.js";
 export * from "./polymorphic.js";

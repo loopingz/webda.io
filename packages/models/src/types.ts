@@ -1,4 +1,5 @@
 import { Attributes, FilterAttributes, Merge } from "@webda/utils";
+import type { Email } from "./email.js";
 
 /** Any function signature. */
 type AnyMethod = (...args: any[]) => any;
@@ -88,7 +89,7 @@ export type DTO<T> = T extends { toDTO: () => infer R } ? R : SelfDTO<T>;
  * Deep DTO representation of objects, converting properties recursively and respecting `toDTO()` if available.
  * If `toDTO()` is present, its return type is used directly without further recursion.
  */
-export type SelfDTO<T> = T extends bigint
+export type SelfDTO<T> = T extends bigint | Email
   ? string
   : T extends Array<infer U>
     ? Array<SelfDTO<U>>
@@ -122,7 +123,7 @@ export type Serialized<T> = T extends { toJSON: () => infer R } ? R : SelfSerial
 /**
  * Deep serialization of objects into JSON-compatible shapes.
  */
-export type SelfSerialized<T> = T extends bigint
+export type SelfSerialized<T> = T extends bigint | Email
   ? string
   : T extends Array<infer U>
     ? Array<SelfSerialized<U>>

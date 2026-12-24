@@ -1,0 +1,208 @@
+import { suite, test } from "@webda/test";
+import * as assert from "node:assert";
+import { Email, InvalidEmail } from "./email.js";
+import type { DTO, SelfDTO, SelfSerialized } from "./types.js";
+
+/** An address of exactly `length` characters, with a 64 characters local part */
+function address(length: number): string {
+  const domain = ["b".repeat(63), "c".repeat(63)].join(".");
+  return `${"a".repeat(64)}@${domain}.${"d".repeat(length - 64 - 1 - domain.length - 1)}`;
+}
+
+// Type level: an Email is a string once it leaves the application
+const dto: SelfDTO<Email | undefined> = "x";
+const serialized: SelfSerialized<Email[]> = ["x"];
+const single: DTO<Email> = "x";
+
+@suite
+class EmailTest {
+  @test
+  normalises() {
+    const e = new Email("  Jane+CI@Example.COM ");
+    assert.strictEqual(e.valid, true);
+    assert.strictEqual(e.toString(), "jane+ci@example.com");
+    assert.strictEqual(e.canonical, "jane@example.com");
+    assert.strictEqual(e.local, "jane+ci");
+    assert.strictEqual(e.domain, "example.com");
+    assert.strictEqual(JSON.stringify({ e }), '{"e":"jane+ci@example.com"}');
+    assert.strictEqual(`${e}`, "jane+ci@example.com");
+    const copy = new Email(e);
+    assert.strictEqual(copy.toString(), e.toString());
+    assert.strictEqual(copy.equals(e), true);
+  }
+
+  @test
+  validTable() {
+    for (const value of [
+      "a@b.co",
+      "first.last@sub.example.org",
+      "o'brien@example.ie",
+      "a_b-c%d@x-y.io",
+      "x@xn--bcher-kva.example",
+      "!#$%&'*+-/=?^_`{|}~@example.com",
+      `${"a".repeat(64)}@b.co`,
+      `a@${"b".repeat(63)}.co`,
+      address(254)
+    ]) {
+      assert.strictEqual(Email.isValid(value), true, value);
+      assert.strictEqual(new Email(value).valid, true, value);
+    }
+    assert.strictEqual(address(254).length, 254);
+  }
+
+  @test
+  invalidTable() {
+    for (const value of [
+      "",
+      " ",
+      "a",
+      "a@",
+      "@b.co",
+      "a@b",
+      "a@@b.co",
+      "a b@c.co",
+      "a@b c.co",
+      ".a@b.co",
+      "a.@b.co",
+      "a..b@c.co",
+      "a@-b.co",
+      "a@b-.co",
+      "a@b.123",
+      "a@[127.0.0.1]",
+      '"a b"@c.co',
+      "a(comment)@b.co",
+      "a@b..co",
+      "a@b.co.",
+      "+tag@x.com",
+      "...@gmail.com",
+      `${"a".repeat(65)}@b.co`,
+      `a@${"b".repeat(64)}.co`,
+      address(255),
+      "a\n@b.co",
+      "a\u0000@b.co",
+      // Kelvin sign: lowercases to an ASCII "k", it must not pass for one
+      "\u212Aate@b.co",
+      "jos\u00e9@b.co"
+    ]) {
+      assert.strictEqual(Email.isValid(value), false, JSON.stringify(value));
+      assert.throws(() => new Email(value), InvalidEmail, JSON.stringify(value));
+    }
+    for (const value of [1, null, undefined, {}]) {
+      assert.strictEqual(Email.isValid(value), false, String(value));
+      assert.throws(() => new Email(value as any), InvalidEmail);
+    }
+  }
+
+  @test
+  providers() {
+    assert.strictEqual(Email.canonical("J.Doe+ci@googlemail.com"), "jdoe@gmail.com");
+    assert.strictEqual(Email.canonical("j.d_oe+x@pm.me"), "jdoe@pm.me");
+    assert.strictEqual(Email.canonical("j.d_oe@protonmail.ch"), "jdoe@protonmail.ch");
+    assert.notStrictEqual(Email.canonical("j.doe@proton.me"), Email.canonical("j.doe@protonmail.com"));
+    assert.strictEqual(Email.canonical("j-doe@proton.me"), "j-doe@proton.me");
+    assert.strictEqual(Email.canonical("j_doe@gmail.com"), "j_doe@gmail.com");
+    assert.strictEqual(Email.canonical("j.doe@outlook.com"), "j.doe@outlook.com");
+    assert.strictEqual(Email.canonical("a.b@mail.gmail.com"), "a.b@mail.gmail.com");
+    assert.strictEqual(Email.canonical(new Email("J.Doe@gmail.com")), "jdoe@gmail.com");
+    // The stored address keeps the provider-ignored characters
+    assert.strictEqual(new Email("J.Doe+ci@googlemail.com").toString(), "j.doe+ci@googlemail.com");
+    assert.throws(() => Email.canonical("nope"), InvalidEmail);
+    assert.throws(() => Email.lenient(() => Email.canonical("nope")), InvalidEmail);
+    assert.throws(() => Email.canonical(Email.lenient(() => new Email("nope"))), InvalidEmail);
+  }
+
+  @test
+  registerProvider() {
+    try {
+      Email.registerProvider({ domains: ["Corp.test"], ignore: ".", canonicalDomain: undefined });
+      assert.strictEqual(Email.canonical("a.b@corp.test"), "ab@corp.test");
+      Email.registerProvider({ domains: ["alias.test"], ignore: "", canonicalDomain: "Corp.test" });
+      assert.strictEqual(Email.canonical("ab@alias.test"), "ab@corp.test");
+    } finally {
+      Email.registerProvider({ domains: ["corp.test", "alias.test"], ignore: "" });
+    }
+    assert.strictEqual(Email.canonical("a.b@corp.test"), "a.b@corp.test");
+    assert.strictEqual(Email.canonical("ab@alias.test"), "ab@alias.test");
+  }
+
+  @test
+  equality() {
+    assert.strictEqual(new Email("Jane+a@x.com").equals("jane@X.com"), true);
+    assert.strictEqual(Email.equals("j.doe@gmail.com", "jdoe+z@googlemail.com"), true);
+    assert.strictEqual(Email.equals(new Email("a@b.co"), new Email("A@b.co")), true);
+    assert.strictEqual(Email.equals("a@b.co", "c@b.co"), false);
+    for (const other of [undefined, null, "nope"]) {
+      assert.strictEqual(new Email("a@b.co").equals(other), false, String(other));
+      assert.strictEqual(Email.equals("a@b.co", other), false, String(other));
+      assert.strictEqual(Email.equals(other, "a@b.co"), false, String(other));
+    }
+    assert.strictEqual(Email.equals(undefined, undefined), false);
+    assert.strictEqual(Email.equals("nope", "nope"), false);
+  }
+
+  @test
+  lenient() {
+    const e = Email.lenient(() => new Email("Not An Email"));
+    assert.strictEqual(e.valid, false);
+    assert.strictEqual(e.toJSON(), "Not An Email");
+    assert.strictEqual(e.toString(), "Not An Email");
+    assert.strictEqual(e.canonical, "not an email");
+    assert.strictEqual(e.local, "");
+    assert.strictEqual(e.domain, "");
+    assert.strictEqual(e.equals(e), false);
+    assert.throws(() => new Email(e), InvalidEmail);
+
+    const number = Email.lenient(() => new Email(12 as any));
+    assert.strictEqual(number.valid, false);
+    assert.strictEqual(number.toJSON(), "12");
+    assert.strictEqual(Email.lenient(() => new Email(" A@B.co ")).toString(), "a@b.co");
+    // Not valid even when its string form reads as an address
+    const list = Email.lenient(() => new Email(["a@b.co"] as any));
+    assert.strictEqual(list.valid, false);
+    assert.strictEqual(list.equals("a@b.co"), false);
+    assert.strictEqual(Email.equals("a@b.co", list), false);
+    assert.throws(() => Email.canonical(list), InvalidEmail);
+
+    assert.throws(() =>
+      Email.lenient(() => {
+        throw new Error("x");
+      })
+    );
+    assert.throws(() => new Email("bad"), InvalidEmail);
+
+    Email.lenient(() => {
+      Email.lenient(() => new Email("bad"));
+      assert.strictEqual(new Email("bad").valid, false);
+    });
+    assert.throws(() => new Email("bad"), InvalidEmail);
+  }
+
+  @test
+  errorMessage() {
+    const input = "x".repeat(300);
+    assert.throws(
+      () => new Email(input),
+      (err: InvalidEmail) => {
+        assert.ok(err instanceof InvalidEmail);
+        assert.ok(err.message.length < 140, err.message);
+        assert.ok(!err.message.includes("x".repeat(81)));
+        assert.strictEqual(err.code, "INVALID_EMAIL");
+        assert.strictEqual(err.getCode(), "INVALID_EMAIL");
+        assert.strictEqual(err.getResponseCode(), 400);
+        return true;
+      }
+    );
+  }
+
+  @test
+  set() {
+    const e = new Email("a@b.co");
+    assert.throws(() => e.set("c@d.co"), /Email is immutable/);
+    assert.strictEqual(e.toString(), "a@b.co");
+  }
+
+  @test
+  typeLevel() {
+    assert.deepStrictEqual([dto, ...serialized, single], ["x", "x", "x"]);
+  }
+}

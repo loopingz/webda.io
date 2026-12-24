@@ -55,13 +55,21 @@ interface JSDocBlock {
  * @param symbol - the symbol to document
  * @param checker - checker used to resolve link targets and base types
  * @param project - project used to resolve declaration handles
+ * @param seen - declarations already looked at: heritage can lead back to
+ * them, as when a class implements the interface it is merged with
  * @returns the comment text, empty when there is none
  */
-export function documentationOf(symbol: TsSymbol, checker: Checker, project: Project): string {
-  const declarations: Node[] = symbol.declarations.map(handle => handle.resolve(project)).filter(isNode);
+export function documentationOf(
+  symbol: TsSymbol,
+  checker: Checker,
+  project: Project,
+  seen: Set<Node> = new Set()
+): string {
+  const declarations = declarationsOf(symbol, project);
+  for (const declaration of declarations) seen.add(declaration);
 
   const blocks: string[] = [];
-  for (const declaration of unique(declarations)) {
+  for (const declaration of declarations) {
     for (const block of commentHavingNodes(declaration)) {
       if (!block.comment || block.comment.length === 0) continue;
       const rendered = renderComment(block.comment, checker, project);
@@ -72,10 +80,10 @@ export function documentationOf(symbol: TsSymbol, checker: Checker, project: Pro
 
   // Nothing of its own: take the base declaration's documentation, which is
   // how a member that only carries tags is still described.
-  for (const declaration of unique(declarations)) {
-    const inherited = baseSymbolOf(declaration, symbol.name, checker);
+  for (const declaration of declarations) {
+    const inherited = baseSymbolOf(declaration.parent, symbol.name, checker, project, seen);
     if (inherited) {
-      const text = documentationOf(inherited, checker, project);
+      const text = documentationOf(inherited, checker, project, seen);
       if (text) return text;
     }
   }
@@ -215,14 +223,25 @@ function nameText(node: Node): string {
 
 /**
  * The same-named member on a declaration's base or implemented types.
- * @param declaration - the member declaration
+ *
+ * A base type can answer with a member already looked at, typically because it
+ * is merged with the class declaring that member. The search then carries on
+ * with what the base type itself extends or implements.
+ * @param owner - the class or interface declaring the member
  * @param name - the member name
  * @param checker - checker used to resolve heritage types
+ * @param project - project used to resolve declaration handles
+ * @param seen - declarations already looked at
  * @returns the base member's symbol, when one exists
  */
-function baseSymbolOf(declaration: Node, name: string, checker: Checker): TsSymbol | undefined {
-  const owner = declaration.parent;
-  if (!owner) return undefined;
+function baseSymbolOf(
+  owner: Node,
+  name: string,
+  checker: Checker,
+  project: Project,
+  seen: Set<Node>
+): TsSymbol | undefined {
+  seen.add(owner);
   const heritage = (owner as { heritageClauses?: readonly { types: readonly Node[] }[] }).heritageClauses;
   if (!heritage) return undefined;
 
@@ -230,10 +249,28 @@ function baseSymbolOf(declaration: Node, name: string, checker: Checker): TsSymb
     for (const typeNode of clause.types) {
       const baseType = checker.getTypeAtLocation(typeNode);
       const member = checker.getPropertyOfType(baseType, name);
-      if (member) return member;
+      if (!member) continue;
+      if (declarationsOf(member, project).some(declaration => !seen.has(declaration))) return member;
+      // An intersection has no symbol, hence no declarations to carry on with
+      const baseSymbol = baseType.getSymbol();
+      for (const base of baseSymbol ? declarationsOf(baseSymbol, project) : []) {
+        if (seen.has(base)) continue;
+        const further = baseSymbolOf(base, name, checker, project, seen);
+        if (further) return further;
+      }
     }
   }
   return undefined;
+}
+
+/**
+ * The distinct declaration nodes of a symbol, in order.
+ * @param symbol - the symbol
+ * @param project - project used to resolve declaration handles
+ * @returns the declarations
+ */
+function declarationsOf(symbol: TsSymbol, project: Project): Node[] {
+  return unique(symbol.declarations.map(handle => handle.resolve(project)).filter(isNode));
 }
 
 /**

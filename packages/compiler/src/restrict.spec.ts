@@ -32,7 +32,9 @@ class RestrictTest {
                 ]
               }
             },
-            "App/City": {}
+            "App/City": {},
+            // Without relation nothing here declares it: reported by the content mapper
+            "App/Gate": { Restrict: ["lock.brake"] }
           },
           behaviors
         });

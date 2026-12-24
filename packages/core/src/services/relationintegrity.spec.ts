@@ -76,6 +76,11 @@ class RiUnlisted extends UuidModel {
 class RiKept extends UuidModel {
   topic: string;
 }
+@Restrict()
+class RiCrate extends UuidModel {
+  topic: string;
+  cards?: { uuid: string }[];
+}
 class RiSeal extends UuidModel {
   vault: string;
 }
@@ -225,6 +230,16 @@ const MODELS: [string, any, any][] = [
     { links: [{ attribute: "topic", model: `${NS}/RiTopic`, type: "LINK", onDelete: "RESTRICT" }] }
   ]),
   ["RiVault", RiVault, { links: [{ attribute: "topic", model: `${NS}/RiTopic`, type: "LINK", onDelete: "CASCADE" }] }],
+  [
+    "RiCrate",
+    RiCrate,
+    {
+      links: [
+        { attribute: "topic", model: `${NS}/RiTopic`, type: "LINK", onDelete: "CASCADE" },
+        { attribute: "cards", model: `${NS}/RiCard`, type: "LINKS_ARRAY", onDelete: "RESTRICT", ownership: "CONTAINS" }
+      ]
+    }
+  ],
   ["RiSeal", RiSeal, { links: [{ attribute: "vault", model: `${NS}/RiVault`, type: "LINK", onDelete: "RESTRICT" }] }],
   [
     "RiRack",
@@ -441,6 +456,12 @@ class RelationIntegrityTest extends WebdaApplicationTest {
       await RiSeal.create({ uuid: "s1", vault: "v1" } as any);
       assert.strictEqual(await refusal(RiTopic, "t1"), generic);
       assert.ok(logs[0].includes(`${NS}/RiVault v1: ${NS}/RiSeal.vault`), logs[0]);
+      // The same for the models it lists: a client may know the listed one only
+      await RiTopic.create({ uuid: "t3" } as any);
+      await RiCard.create({ uuid: "k3" } as any);
+      await RiCrate.create({ uuid: "c3", topic: "t3", cards: [{ uuid: "k3" }] } as any);
+      assert.strictEqual(await refusal(RiTopic, "t3"), generic);
+      assert.ok(logs[0].includes(`${NS}/RiCrate.cards still lists ${NS}/RiCard k3`), logs[0]);
       // A key cannot forge a line of the log
       await RiTopic.create({ uuid: "t2\nERROR forged" } as any);
       await RiUnlisted.create({ uuid: "r2", topic: "t2\nERROR forged" } as any);

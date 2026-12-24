@@ -423,8 +423,21 @@ class GraphQLRestrictTest extends WebdaApplicationTest {
       await assert.rejects(() => (this.service as any).getCurrentUserModel(context), /not found/);
       context.getCurrentUser = async () => new OldStreet();
       assert.strictEqual(await (this.service as any).getCurrentUserModel(context), OldStreet);
+      // The `Me` field, with an exposed user model
+      this.service.generateSchema();
+      const me = async (user: any) => {
+        const contextValue: any = await this.newContext();
+        contextValue.getCurrentUser = async () => user;
+        const res = await graphql({ schema: this.schema, source: "{ Me { name } }", contextValue });
+        return JSON.parse(JSON.stringify({ data: res.data, codes: res.errors?.map(error => error.extensions.code) }));
+      };
+      assert.deepStrictEqual((await me(Object.assign(new SecretStreet(), { name: "secret" }))).codes, ["NOT_FOUND"]);
+      assert.deepStrictEqual(await me(Object.assign(new OldStreet(), { name: "old" })), {
+        data: { Me: { name: "old" } }
+      });
     } finally {
       parameters.userModel = previous;
+      this.service.generateSchema();
     }
   }
 

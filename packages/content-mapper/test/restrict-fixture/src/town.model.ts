@@ -1,3 +1,4 @@
+import type { Alarm } from "../models/alarm.js";
 import { Model } from "../models/index.js";
 import { Action, Restrict } from "./decorators.js";
 
@@ -96,6 +97,15 @@ export class ComputedReplace extends Order {}
 @Restrict("creat", "lock.brake", "Delete")
 export class Typo extends Model {
   lock: Lock;
+}
+
+/**
+ * The behavior of a dependency: its actions are not known here
+ * @WebdaModel
+ */
+@Restrict("alarm.arm", "alarms.arm")
+export class House extends Model {
+  alarm: Alarm;
 }
 
 /** @WebdaModel */

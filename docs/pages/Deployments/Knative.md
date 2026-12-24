@@ -111,6 +111,7 @@ Every string accepts the deployment templates (`${package.version}`, `${git.shor
 | `resources`            | `{ limits?, requests? }`                              | —                                              | Compute resources of the container                                                                                                    |
 | `port`                 | number                                                | `8080`                                         | `containerPort`, injected as `PORT`                                                                                                   |
 | `healthPath`           | string                                                | `"/healthz"`                                   | Readiness probe path, `""` for a TCP probe                                                                                            |
+| `cloudRunReadinessProbe` | boolean                                               | `false`                                        | Cloud Run only: also emit a readiness probe on `healthPath` (Preview, see below)                                                      |
 | `traffic`              | `{ revisionName?, latestRevision?, percent, tag? }[]` | `[{ "latestRevision": true, "percent": 100 }]` | Traffic split, a `tag` gives the target its own URL                                                                                   |
 | `revisionSuffix`       | string                                                | `"${git.short}"`                               | Revision name `<name>-<suffix>`, `""` to let Knative generate it                                                                      |
 | `serviceAccountName`   | string                                                | —                                              | Service account of the pods                                                                                                           |
@@ -166,7 +167,9 @@ Differences with the Knative manifest, logged as warnings when a parameter is dr
 - `envFrom` is not supported: reference secrets with `template` (`valueFrom.secretKeyRef`) or mount them.
 - The deployer emits the health check as a `startupProbe` instead of a `readinessProbe`. It gates the first
   requests of a new instance, but unlike a readiness probe it never takes a running instance out of rotation.
-  Cloud Run readiness probes are in Preview and the deployer does not emit one.
+  Cloud Run readiness probes are in Preview: set `cloudRunReadinessProbe: true` to also emit a
+  `readinessProbe` on `healthPath`, with the `run.googleapis.com/launch-stage: BETA` annotation on the Service.
+  The project needs access to the Preview.
 - `visibility: "cluster-local"` becomes the `run.googleapis.com/ingress: internal` annotation.
 
 ## Scaling and cold starts

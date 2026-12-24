@@ -268,6 +268,29 @@ class KnativeDeployerTest extends WebdaApplicationTest {
   }
 
   @test
+  buildCloudRunReadinessProbe() {
+    // Preview opt-in: the readiness probe comes with the startup probe and the launch stage
+    const preview = buildKnativeService(
+      params({ platform: "cloudrun", cloudRunReadinessProbe: true, visibility: "cluster-local" })
+    );
+    assert.deepStrictEqual(preview.metadata.annotations, {
+      "run.googleapis.com/ingress": "internal",
+      "run.googleapis.com/launch-stage": "BETA"
+    });
+    const container = preview.spec.template.spec.containers[0];
+    assert.deepStrictEqual(container.startupProbe, { httpGet: { path: "/healthz" } });
+    assert.deepStrictEqual(container.readinessProbe, { httpGet: { path: "/healthz" } });
+    // Without a health path there is nothing to probe over HTTP
+    const tcp = buildKnativeService(params({ platform: "cloudrun", cloudRunReadinessProbe: true, healthPath: "" }));
+    assert.strictEqual(tcp.metadata.annotations, undefined);
+    assert.strictEqual(tcp.spec.template.spec.containers[0].readinessProbe, undefined);
+    // Knative already has its readiness probe and no launch stage
+    const knative = buildKnativeService(params({ cloudRunReadinessProbe: true }));
+    assert.strictEqual(knative.metadata.annotations, undefined);
+    assert.deepStrictEqual(knative.spec.template.spec.containers[0].readinessProbe, { httpGet: { path: "/healthz" } });
+  }
+
+  @test
   buildTriggers() {
     const service = buildKnativeService(params({ name: "My App", namespace: "apps" }));
     assert.deepStrictEqual(buildKnativeTriggers(params(), service), []);

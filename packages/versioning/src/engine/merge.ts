@@ -44,7 +44,7 @@ function deepEqual(a: unknown, b: unknown): boolean {
     const ka = Object.keys(a as object);
     if (ka.length !== Object.keys(b as object).length) return false;
     for (const k of ka) {
-      if (!(k in (b as object))) return false;
+      if (!Object.hasOwn(b as object, k)) return false;
       if (!deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])) {
         return false;
       }
@@ -135,9 +135,10 @@ function mergeAt(
         continue;
       }
       const childPath = `${path}/${escapeSeg(k)}`;
-      const inBase = k in base;
-      const inOurs = k in ours;
-      const inTheirs = k in theirs;
+      // Own keys: every object inherits `toString`, `constructor`..., a document holds them only as its own
+      const inBase = Object.hasOwn(base, k);
+      const inOurs = Object.hasOwn(ours, k);
+      const inTheirs = Object.hasOwn(theirs, k);
 
       if (inBase && !inOurs && inTheirs && !deepEqual(base[k], theirs[k])) {
         conflicts.push({
@@ -205,7 +206,7 @@ function mergeArraysById(
   const byId = (arr: unknown[]): Map<string, unknown> => {
     const m = new Map<string, unknown>();
     for (const item of arr) {
-      if (item != null && typeof item === "object" && idKey in (item as Record<string, unknown>)) {
+      if (item != null && typeof item === "object" && Object.hasOwn(item, idKey)) {
         const idVal = (item as Record<string, unknown>)[idKey];
         m.set(String(idVal), item);
       }

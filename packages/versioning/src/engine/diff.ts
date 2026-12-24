@@ -26,7 +26,7 @@ function makeJdp(cfg: VersioningConfig) {
       if (obj && typeof obj === "object") {
         for (const idKey of new Set(Object.values(arrayIds))) {
           const o = obj as Record<string, unknown>;
-          if (idKey in o && (typeof o[idKey] === "string" || typeof o[idKey] === "number")) {
+          if (Object.hasOwn(o, idKey) && (typeof o[idKey] === "string" || typeof o[idKey] === "number")) {
             return String(o[idKey]);
           }
         }
@@ -98,7 +98,8 @@ function extractLineHunks(
     const aObj = a as Record<string, unknown>;
     const bObj = b as Record<string, unknown>;
     for (const k of Object.keys(bObj)) {
-      if (k in aObj) {
+      // An own key: `toString` is in every object, and is a key of the document only when it holds it
+      if (Object.hasOwn(aObj, k)) {
         const res = extractLineHunks(aObj[k], bObj[k], cfg, `${path}/${escapePointer(k)}`);
         out[k] = res.bStripped;
         Object.assign(hunks, res.hunks);

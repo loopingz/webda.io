@@ -23,14 +23,14 @@ const HIDDEN_OPERATION = "@Operation({ hidden: true })";
 /**
  * Whether an identifier is imported from `@webda/core`
  * @param node - node to check
- * @param matches - condition on the import
+ * @param matches - condition on the import, false for any other declaration
  * @returns true for the import or its alias
  */
 function isCoreImport(node: Node, matches: (declaration: Node) => boolean): boolean {
   return (node.getSymbol()?.getDeclarations() ?? []).some(
     declaration =>
       matches(declaration) &&
-      CORE.test(declaration.getFirstAncestorByKind(SyntaxKind.ImportDeclaration)?.getModuleSpecifierValue() ?? "")
+      CORE.test(declaration.getFirstAncestorByKindOrThrow(SyntaxKind.ImportDeclaration).getModuleSpecifierValue())
   );
 }
 

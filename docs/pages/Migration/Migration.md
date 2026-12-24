@@ -18,6 +18,40 @@ The v3 to v4 guides cover the changes `webdac code` does not rewrite:
 - [Authentication](./Authentication-v3-to-v4.md)
 - [Cron](./Cron-v3-to-v4.md)
 
+## Exposure of the models
+
+Webda 3 exposed the models that had an `@Expose` decorator. Webda 4 exposes every model, except what
+[`@Restrict`](../Concepts/Models/Models.md#exposure) keeps out: **a model without `@Expose` becomes reachable** if it is
+migrated as is and its `canAct` allows it.
+
+| Webda 3                                                  | Webda 4                                                            |
+| -------------------------------------------------------- | ------------------------------------------------------------------ |
+| `@Expose()`                                              | nothing                                                            |
+| no `@Expose`                                             | `@Restrict`                                                        |
+| `restrict: { create: true }`                             | `@Restrict("create")`                                              |
+| `restrict: { update: true }`                             | `@Restrict("update", "patch")`                                     |
+| `restrict: { delete: true }`                             | `@Restrict("delete")`                                              |
+| `restrict: { get: true }`                                | `@Restrict("get")`                                                 |
+| `restrict: { query: true }`                              | `@Restrict("query")`                                               |
+| `restrict: { create: true, update: true, delete: true }` | `@Restrict("create", "update", "patch", "delete")`                 |
+| the five of them                                         | `@Restrict("create", "get", "update", "patch", "delete", "query")` |
+| `restrict: {}`, or only `false` values                   | nothing                                                            |
+| `root`                                                   | no equivalent                                                      |
+
+What to check:
+
+- `restrict.update` covered `PUT` and `PATCH`, which are two operations now: `"update"` alone leaves the patch exposed.
+- `restrict` never covered the actions: a list naming the generated operations leaves them exposed too. `@Restrict`
+  without list also removes the actions.
+- In Webda 3 a subclass inherited the `@Expose` of its parent, and its own `@Expose` replaced it. In Webda 4 a subclass
+  can only add restrictions: a class that is more exposed than its parent has no direct translation. Move the
+  restriction to the subclasses, or exclude the parent with the `models` parameter of the `DomainService`
+  (`["*", "!App/Parent"]`).
+- In GraphQL, Webda 3 did not apply `restrict.get` and `restrict.query` to the query fields. Webda 4 does, on the
+  subscriptions and the relations too.
+- A child of a model that was not exposed had no REST route without `root`. In Webda 4 it has one: restrict it if it
+  must not.
+
 ## `_` and `__` attributes
 
 Webda 3 treated `_name` as read-only and `__name` as server-only. Webda 4 does not read the name of an attribute:

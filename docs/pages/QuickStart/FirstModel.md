@@ -192,6 +192,7 @@ export class Category extends Model {
 ## Common mistakes
 
 - `@Model()` / `@Expose()` decorators and `CoreModel` are Webda v3 APIs: extend `Model` or `UuidModel`, no decorators.
+- Every model is exposed: add [`@Restrict`](../Concepts/Models/Models.md#exposure) to one that must stay internal.
 - Injecting a store (`@Inject("taskStore")`): use `Task.create`, `Task.ref(uuid).get()`, `Task.query(...)`.
 - Editing `webda.module.json` or `.webda/`: they are generated, change the model and run `npm run build`.
 

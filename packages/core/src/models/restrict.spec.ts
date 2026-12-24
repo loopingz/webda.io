@@ -1,6 +1,10 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
+import { generateWebdaModule, openSession } from "@webda/content-mapper";
 import { MemoryRepository, registerRepository, UuidModel } from "@webda/models";
+import { MemoryLogger, useWorkerOutput } from "@webda/workout";
+import { join } from "node:path";
+import * as town from "../../test/restrict/src/town.model.js";
 import type { Application } from "../application/application.js";
 import { useApplication } from "../application/hooks.js";
 import { HttpContext, type HttpMethodType } from "../contexts/httpcontext.js";
@@ -24,7 +28,8 @@ import {
   getModelRestrictions,
   isModelRestricted,
   MODEL_OPERATIONS,
-  Restrict
+  Restrict,
+  warnUnbuiltReplacements
 } from "./restrict.js";
 
 /** Everyone may do anything: only `@Restrict` stands between a client and the objects */
@@ -748,6 +753,47 @@ class RestrictTest extends WebdaApplicationTest {
   }
 
   @test
+  async moduleOlderThanTheDecorators() {
+    const logger = new MemoryLogger(useWorkerOutput());
+    const warnings = (clazz: any) => {
+      const before = logger.getLogs().length;
+      warnUnbuiltReplacements([clazz, clazz]);
+      return logger
+        .getLogs()
+        .slice(before)
+        .map(({ log }) => log!.args.join(" "));
+    };
+    try {
+      @Restrict("create")
+      class Base extends Open {}
+      @Restrict.replace("delete")
+      class Added extends Base {}
+      (Added as any).Metadata = { ...metadata("Added"), Restrict: ["create"] };
+      const [added, ...others] = warnings(Added);
+      assert.match(added, /^WebdaDemo\/Added keeps .* webdac build.*literal form @Restrict\.replace\("/);
+      assert.deepStrictEqual(others, [], "once");
+      (Added as any).Metadata = { ...metadata("Added"), Restrict: ["delete"], RestrictReplace: true };
+      class Child extends Added {}
+      (Child as any).Metadata = { ...metadata("Child"), Restrict: ["delete"], RestrictReplace: true };
+      assert.deepStrictEqual(warnings(Child), []);
+
+      // The module still says "replaced", the class adds to what it inherits
+      @Restrict("delete")
+      class Removed extends Base {}
+      (Removed as any).Metadata = { ...metadata("Removed"), Restrict: ["delete"], RestrictReplace: true };
+      assert.deepStrictEqual([...(getModelRestrictions(Removed) as Set<string>)].sort(), ["create", "delete"]);
+      const [removed] = warnings(Removed);
+      assert.match(removed, /^The module of WebdaDemo\/Removed has a replacement its class no longer has/);
+      // The checks shared with the services do not repeat them
+      const before = logger.getLogs().length;
+      checkModelRestrictions([Removed]);
+      assert.strictEqual(logger.getLogs().length, before);
+    } finally {
+      logger.close();
+    }
+  }
+
+  @test
   async unknownName() {
     @Restrict("creat" as any)
     class Typo extends UuidModel {}
@@ -772,6 +818,83 @@ class RestrictTest extends WebdaApplicationTest {
     } finally {
       delete models["WebdaDemo/Typo"];
     }
+  }
+}
+
+/** Models with the metadata the build writes for them: what a subclass inherits is copied into its own */
+@suite
+class RestrictGeneratedTest extends WebdaApplicationTest {
+  getTestConfiguration(): any {
+    return {
+      parameters: { ignoreBeans: true },
+      services: { DomainService: { type: "Webda/DomainService" } }
+    };
+  }
+
+  /** @returns the metadata of the models of the fixture, by name */
+  generate(): Record<string, any> {
+    const appPath = join(import.meta.dirname, "../../test/restrict");
+    const session = openSession(join(appPath, "tsconfig.json"), appPath);
+    try {
+      const { module, errors } = generateWebdaModule(session.ctx, {
+        appPath,
+        rootDir: join(appPath, "src"),
+        outDir: join(appPath, "lib"),
+        // The one of the test application: another one is not exposed
+        namespace: "WebdaDemo"
+      });
+      assert.deepStrictEqual(errors, []);
+      return module.models;
+    } finally {
+      session.dispose();
+    }
+  }
+
+  async tweakApp(app: any): Promise<void> {
+    await super.tweakApp(app);
+    for (const [id, metadata] of Object.entries(this.generate())) {
+      app.addModel(id, town[id.split("/")[1]], metadata);
+    }
+  }
+
+  @test
+  async startsWithRestrictedStaticActions() {
+    const metadata = (model: any) => model.Metadata;
+    assert.deepStrictEqual(metadata(town.Substation).Restrict, ["rebuild"]);
+    assert.deepStrictEqual(metadata(town.SmallYard).Restrict, ["rebuild"]);
+    assert.ok(!Object.hasOwn(town.Middle, "Metadata"));
+    const operationsOf = (name: string) =>
+      Object.keys(listOperations())
+        .filter(id => id.startsWith(`${name}.`) || id.startsWith(`${metadata(town[name]).Plural}.`))
+        .map(id => id.split(".")[1])
+        .sort();
+    const generated = ["Create", "Delete", "Get", "Patch", "Query", "Update"];
+    assert.deepStrictEqual(operationsOf("Station"), ["Archive", ...generated]);
+    // A static action is an operation of the class that declares it only: nothing to remove, the name is accepted
+    assert.ok(!("rebuild" in metadata(town.Substation).Actions));
+    assert.deepStrictEqual(operationsOf("Substation"), ["Archive", ...generated]);
+    assert.deepStrictEqual(operationsOf("ClosedStation"), generated);
+    assert.deepStrictEqual(operationsOf("Yard"), generated);
+    assert.deepStrictEqual(operationsOf("SmallYard"), generated);
+    // The replacement of a class that is not registered
+    assert.deepStrictEqual(operationsOf("Depot"), ["Get", "Query"]);
+    assert.deepStrictEqual(
+      operationsOf("OpenDepot"),
+      generated.filter(name => name !== "Delete")
+    );
+  }
+
+  @test
+  async stillRefusesUnknownNames() {
+    class Child extends town.Substation {}
+    (Child as any).Metadata = { ...(town.Substation as any).Metadata, Identifier: "Town/Child", Restrict: ["rebuilt"] };
+    assert.throws(() => checkModelRestrictions([Child]), /@Restrict of Town\/Child: unknown operation "rebuilt"/);
+    // Named by its own class when it is not registered
+    @Restrict("rebuilt")
+    class Between extends town.Substation {}
+    class Below extends Between {}
+    (Below as any).Metadata = { ...(town.Substation as any).Metadata, Identifier: "Town/Below" };
+    assert.throws(() => checkModelRestrictions([Below]), /@Restrict of Between: unknown operation "rebuilt"/);
   }
 }
 

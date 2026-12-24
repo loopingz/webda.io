@@ -229,6 +229,15 @@ export function isInstanceRestricted(object: any, operation: string, model: any)
 }
 
 /**
+ * Name of a class for the messages
+ * @param clazz - a class
+ * @returns its identifier, or its name when it is not registered: it would inherit the identifier of its parent
+ */
+function classLabel(clazz: any): string {
+  return (Object.hasOwn(clazz, "Metadata") && clazz.Metadata?.Identifier) || clazz.name;
+}
+
+/**
  * Refuse a `@Restrict` naming an operation that does not exist: ignored, a typo would leave the operation exposed.
  * Refuse a `@Restrict.replace` without name, or on a class that has another decorator of the family
  * @param models - the model classes
@@ -236,37 +245,57 @@ export function isInstanceRestricted(object: any, operation: string, model: any)
  */
 export function checkModelRestrictions(models: Iterable<any>): void {
   const errors = new Set<string>();
-  const unbuilt = new Set<string>();
   for (const model of models) {
     if (!model) continue;
     for (const clazz of classChain(model)) {
       const kinds = restrictionKinds(clazz);
       if (kinds.includes("replace")) {
-        const label = clazz.Metadata?.Identifier ?? clazz.name;
+        const label = classLabel(clazz);
         if (kinds.length > 1) {
           errors.add(`@Restrict.replace of ${label}: it must be the only @Restrict of the class`);
         } else if (clazz[Symbol.metadata][RESTRICT_KEY] === true) {
           errors.add(`@Restrict.replace of ${label}: name what stays restricted`);
-        } else if (isReplacementUnbuilt(clazz)) {
-          unbuilt.add(label);
         }
       }
       const names = declaredRestrictions(clazz).flatMap(declared => (declared === true ? [] : declared));
       if (!names.length) continue;
-      // A static action belongs to the class that declares it: a subclass does not list it in its own actions
-      const known = [...new Set([...getRestrictableOperations(model), ...getRestrictableOperations(clazz)])];
+      // A static action is an operation of the class that declares it only, but the build copies the names a class
+      // inherits into its metadata: they are known from the ancestors
+      const known = [...new Set([model, ...classChain(clazz)].flatMap(getRestrictableOperations))];
       for (const name of names.filter(name => !known.includes(name))) {
         errors.add(
-          `@Restrict of ${clazz.Metadata?.Identifier ?? clazz.name}: unknown operation "${name}", ` +
-            `use one of ${known.join(", ")}`
+          `@Restrict of ${classLabel(clazz)}: unknown operation "${name}", ` + `use one of ${known.join(", ")}`
         );
       }
     }
   }
-  for (const label of unbuilt) {
-    useLog("WARN", `@Restrict.replace of ${label} is ignored, its module does not have it: run webdac build`);
-  }
   if (errors.size) {
     throw new Error([...errors].join("\n"));
+  }
+}
+
+/**
+ * Warn about the models more restricted than their decorators say, as their module and their decorators disagree on a
+ * replacement
+ * @param models - the model classes
+ */
+export function warnUnbuiltReplacements(models: Iterable<any>): void {
+  for (const clazz of new Set([...models].filter(Boolean).flatMap(classChain))) {
+    const label = classLabel(clazz);
+    if (restrictionKinds(clazz).includes("replace")) {
+      if (isReplacementUnbuilt(clazz)) {
+        useLog(
+          "WARN",
+          `${label} keeps the restrictions it inherits, its module does not have its replacement: run webdac build. ` +
+            `The build only reads the literal form @Restrict.replace("<operation>")`
+        );
+      }
+    } else if (
+      Object.hasOwn(clazz, "Metadata") &&
+      clazz.Metadata?.RestrictReplace &&
+      !classChain(clazz).some(ancestor => restrictionKinds(ancestor).includes("replace"))
+    ) {
+      useLog("WARN", `The module of ${label} has a replacement its class no longer has: run webdac build`);
+    }
   }
 }

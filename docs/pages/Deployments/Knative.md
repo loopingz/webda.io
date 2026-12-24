@@ -164,7 +164,9 @@ Differences with the Knative manifest, logged as warnings when a parameter is dr
 - `containerConcurrency` is capped to 1000, and `0` is left out (the Cloud Run default is 80);
   `timeoutSeconds` is capped to 3600.
 - `envFrom` is not supported: reference secrets with `template` (`valueFrom.secretKeyRef`) or mount them.
-- The readiness probe becomes a startup probe, Cloud Run has no readiness probe.
+- The deployer emits the health check as a `startupProbe` instead of a `readinessProbe`. It gates the first
+  requests of a new instance, but unlike a readiness probe it never takes a running instance out of rotation.
+  Cloud Run readiness probes are in Preview and the deployer does not emit one.
 - `visibility: "cluster-local"` becomes the `run.googleapis.com/ingress: internal` annotation.
 
 ## Scaling and cold starts

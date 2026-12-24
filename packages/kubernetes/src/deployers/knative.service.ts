@@ -513,7 +513,8 @@ export function buildKnativeService(
     container.resources = params.resources;
   }
   if (params.healthPath) {
-    // Cloud Run has no readiness probe, its startup probe gates the first requests the same way
+    // Cloud Run gets a startup probe: it gates the first requests of an instance, but does not take a
+    // running instance out of rotation. Its readiness probe is still in Preview, so it is not emitted
     container[cloudRun ? "startupProbe" : "readinessProbe"] = { httpGet: { path: params.healthPath } };
   }
 

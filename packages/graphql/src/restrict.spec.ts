@@ -1,6 +1,14 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { CoreModel, Restrict, useService } from "@webda/core";
+import {
+  CoreModel,
+  EventRepository,
+  MemoryRepository,
+  registerRepository,
+  Restrict,
+  useCore,
+  useService
+} from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import { graphql, printSchema, validateSchema, type GraphQLObjectType, type GraphQLSchema } from "graphql";
@@ -49,17 +57,41 @@ class Drawer extends Open {
   vault?: string;
 }
 
+/** Exposed parent of the two classes below, their rows in its store */
+class Street extends Open {
+  static getPermissionQuery() {
+    return { query: "name != 'none'", partial: false };
+  }
+}
+
+/** Nothing of it is served */
+@Restrict
+class SecretStreet extends Street {}
+
+/** Read only */
+@Restrict("update", "delete")
+class OldStreet extends Street {}
+
 const str = { type: "string" };
 const strings = { type: "array", items: str };
 const MODELS: Record<string, { model: any; properties?: any; relations?: any; actions?: any }> = {
   City: {
     model: City,
-    properties: { vault: str, journals: strings, ledger: str, documents: { type: "array", items: { type: "object" } } },
+    properties: {
+      vault: str,
+      journals: strings,
+      ledger: str,
+      street: str,
+      streets: strings,
+      documents: { type: "array", items: { type: "object" } }
+    },
     relations: {
       links: [
         { attribute: "vault", model: "WebdaDemo/Vault", type: "LINK" },
         { attribute: "ledger", model: "WebdaDemo/Ledger", type: "LINK" },
-        { attribute: "journals", model: "WebdaDemo/Journal", type: "LINKS_ARRAY" }
+        { attribute: "journals", model: "WebdaDemo/Journal", type: "LINKS_ARRAY" },
+        { attribute: "street", model: "WebdaDemo/Street", type: "LINK" },
+        { attribute: "streets", model: "WebdaDemo/Street", type: "LINKS_ARRAY" }
       ],
       polymorphicLinks: [{ attribute: "documents" }],
       queries: [
@@ -70,6 +102,9 @@ const MODELS: Record<string, { model: any; properties?: any; relations?: any; ac
       ]
     }
   },
+  Street: { model: Street },
+  SecretStreet: { model: SecretStreet },
+  OldStreet: { model: OldStreet },
   Vault: { model: Vault, properties: { code: str } },
   SmallVault: { model: SmallVault, properties: { code: str } },
   Ledger: { model: Ledger },
@@ -223,6 +258,133 @@ class GraphQLRestrictTest extends WebdaApplicationTest {
         .filter((name: string) => /Vault|Ledger|Journal|City/.test(name)),
       ["City", "Journal"]
     );
+  }
+
+  /** Rows of a parent and its subclasses in one store, with the events of the parent */
+  async createStreets(): Promise<EventRepository<any>> {
+    const rows = new Map<string, string>();
+    const repository = new EventRepository(
+      Street,
+      ["uuid"],
+      new MemoryRepository(Street, ["uuid"], undefined, rows)
+    ) as any;
+    registerRepository(Street, repository);
+    for (const model of [SecretStreet, OldStreet]) {
+      registerRepository(model, new MemoryRepository(model, ["uuid"], undefined, rows));
+    }
+    await Street.create({ uuid: "plain", name: "plain" } as any);
+    await SecretStreet.create({ uuid: "secret", name: "secret" } as any);
+    await OldStreet.create({ uuid: "old", name: "old" } as any);
+    return repository;
+  }
+
+  @test
+  async objectsOfARestrictedSubclass() {
+    await this.createStreets();
+    await City.create({
+      uuid: "c2",
+      name: "two",
+      street: "secret",
+      // The second one carries the attributes the request selects: it needs no read
+      streets: ["plain", { uuid: "secret", name: "secret" }, "secret", "old"],
+      documents: [{ model: "WebdaDemo/Street", key: "secret" }]
+    } as any);
+    const run = async (source: string) => {
+      const res = await graphql({ schema: this.schema, source, contextValue: await this.newContext() });
+      return JSON.parse(JSON.stringify({ data: res.data, codes: res.errors?.map(error => error.extensions.code) }));
+    };
+    const missing = async (source: string) => {
+      const [answer, control] = [await run(source), await run(source.replaceAll("secret", "nobody"))];
+      assert.deepStrictEqual(control.codes, ["NOT_FOUND"], source);
+      assert.deepStrictEqual(answer, control, source);
+    };
+    await missing(`{ Street(uuid: "secret") { name } }`);
+    await missing(`mutation { updateStreet(uuid: "secret", Street: { name: "x" }) { name } }`);
+    await missing(`mutation { deleteStreet(uuid: "secret") { success } }`);
+    // Only the operations the class restricts
+    assert.deepStrictEqual((await run(`{ Street(uuid: "old") { name } }`)).data, { Street: { name: "old" } });
+    for (const source of [
+      `mutation { updateStreet(uuid: "old", Street: { name: "x" }) { name } }`,
+      `mutation { deleteStreet(uuid: "old") { success } }`
+    ]) {
+      assert.deepStrictEqual((await run(source)).codes, ["NOT_FOUND"], source);
+    }
+    // Queries and their total
+    const { Streets } = (await run(`{ Streets { results { uuid } total { value } } }`)).data;
+    assert.deepStrictEqual(Streets.results.map((street: any) => street.uuid).sort(), ["old", "plain"]);
+    assert.strictEqual(Streets.total, null);
+    // Relations
+    assert.deepStrictEqual((await run(`{ City(uuid: "c2") { street { name } } }`)).codes, ["NOT_FOUND"]);
+    assert.deepStrictEqual((await run(`{ City(uuid: "c2") { streets { uuid name } } }`)).data.City.streets, [
+      { uuid: "plain", name: "plain" },
+      { uuid: "old", name: "old" }
+    ]);
+    assert.deepStrictEqual(
+      (await run(`{ City(uuid: "c2") { documents { key target { ... on Street { name } } } } }`)).codes,
+      ["NOT_FOUND"]
+    );
+    assert.strictEqual((await SecretStreet.ref("secret").get()).name, "secret");
+  }
+
+  @test
+  async eventsOfARestrictedSubclass() {
+    const repository = await this.createStreets();
+    const context = await this.newContext();
+    // Which events a client may listen to is the choice of the store
+    (useCore().getModelStore(Street as any) as any).authorizeClientEvent = () => true;
+    // A read that received nothing stays pending for the next call
+    const reader = (iterator: AsyncIterator<any>) => {
+      let pending: Promise<any> | undefined;
+      return async () => {
+        pending ??= iterator.next().then(result => result.value);
+        const value = await Promise.race([pending, new Promise(resolve => setTimeout(() => resolve("nothing"), 100))]);
+        if (value !== "nothing") pending = undefined;
+        return value;
+      };
+    };
+    await assert.rejects(() => this.service.registerAsyncIterator(Street as any, "secret", context), /not found/);
+    await assert.rejects(
+      () => this.service.registerAsyncEventIterator(Street as any, "secret", ["Updated"], context, "StreetEvents"),
+      /not found/
+    );
+    const iterators = [
+      await this.service.registerAsyncEventIterator(Street as any, null, ["Updated"], context, "StreetsEvents"),
+      await this.service.registerAsyncIteratorQuery(Street as any, "Streets", "", context)
+    ];
+    const [events, query] = iterators.map(reader);
+    // The first values are the initial ones
+    await events();
+    const { Streets } = await query();
+    assert.deepStrictEqual(Streets.results.map((street: any) => street.uuid).sort(), ["old", "plain"]);
+    const emit = async (uuid: string, model: any) => {
+      const answers = [events(), query()];
+      await new Promise(resolve => setImmediate(resolve));
+      const object = await model.ref(uuid).get();
+      for (const event of ["Updated", "Created"]) {
+        await repository.emit(event as any, { object_id: uuid, object } as any);
+      }
+      return Promise.all(answers);
+    };
+    assert.deepStrictEqual(await emit("secret", SecretStreet), ["nothing", "nothing"]);
+    const received = await emit("old", OldStreet);
+    assert.ok(!received.includes("nothing"));
+    assert.ok(!JSON.stringify(received).includes("secret"));
+    for (const iterator of iterators) await iterator.return?.(undefined);
+  }
+
+  @test
+  async currentUserOfARestrictedSubclass() {
+    const parameters = (this.service as any).parameters;
+    const previous = parameters.userModel;
+    parameters.userModel = "WebdaDemo/Street";
+    try {
+      const context: any = { getCurrentUser: async () => new SecretStreet() };
+      await assert.rejects(() => (this.service as any).getCurrentUserModel(context), /not found/);
+      context.getCurrentUser = async () => new OldStreet();
+      assert.strictEqual(await (this.service as any).getCurrentUserModel(context), OldStreet);
+    } finally {
+      parameters.userModel = previous;
+    }
   }
 
   @test

@@ -31,7 +31,8 @@ const RESTRICT_KEY = "webda.restrict";
  *   the actions by name, and the actions of a behavior attribute as `<attribute>.<action>`.
  *
  * An unknown name fails the build and the start of the application. The restrictions are inherited: a subclass can add
- * some, not remove any. The server code is not affected: repositories, queries and references keep working.
+ * some, not remove any. They hold for its objects reached through an exposed parent: a restricted operation answers as
+ * if the object did not exist. The server code is not affected: repositories, queries and references keep working.
  *
  * The compiler reads the decorator into `webda.module.json`, so its arguments must be string literals.
  *
@@ -123,6 +124,25 @@ export function isModelRestricted(model: any, operation?: string): boolean {
   if (restrictions === true) return true;
   if (operation !== undefined) return restrictions.has(operation);
   return restrictions.size > 0 && getRestrictableOperations(model).every(name => restrictions.has(name));
+}
+
+/**
+ * Whether the class of an object keeps out of the domain an operation that the class it is reached through serves:
+ * the object is then a missing one for that operation
+ * @param object - the object
+ * @param operation - the operation name
+ * @param model - the class the object is reached through
+ * @returns true when the class of the object is another one and restricts the operation
+ */
+export function isInstanceRestricted(object: any, operation: string, model: any): boolean {
+  const own = object?.constructor;
+  return (
+    typeof own === "function" &&
+    model !== undefined &&
+    own !== model &&
+    isModelRestricted(own, operation) &&
+    !isModelRestricted(model, operation)
+  );
 }
 
 /**

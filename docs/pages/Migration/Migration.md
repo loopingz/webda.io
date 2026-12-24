@@ -48,10 +48,27 @@ What to check:
   can only add restrictions: a class that is more exposed than its parent has no direct translation. Move the
   restriction to the subclasses, or exclude the parent with the `models` parameter of the `DomainService`
   (`["*", "!App/Parent"]`).
+- In Webda 3 the operations of an exposed parent also served the objects of its subclasses, whatever these restricted. In
+  Webda 4 an operation that the class of the object restricts answers `404`, a query leaves the object out, and a query
+  on a parent with a subclass restricting `query` has no total. See
+  [Objects of a restricted subclass](../Concepts/Models/Models.md#objects-of-a-restricted-subclass).
 - In GraphQL, Webda 3 did not apply `restrict.get` and `restrict.query` to the query fields. Webda 4 does, on the
   subscriptions and the relations too.
-- A child of a model that was not exposed had no REST route without `root`. In Webda 4 it has one: restrict it if it
-  must not.
+- A child (`ModelParent`) of a model that was not exposed had no REST route without `root`, at any depth. In Webda 4 it
+  has one, under the path of its parent: the URL and the OpenAPI document name the parent, and creating a child tells
+  whether a parent key exists when the `canAct` of the parent allows `get`. Put `@Restrict` on the child too if it must
+  not be reachable.
+- A model without `@Expose` could be served by the `expose` URL of its store. Webda 4 has no such parameter, and the
+  `expose` module of `webdac code` restricts these models as the others: remove the `@Restrict` it wrote on them to have
+  the `DomainService` serve them, under its own URL.
+- `InvitationService` and the [debug API](../Modules/debug/README.md) do not follow the `@Restrict` of a model. The
+  debug API is a development tool: do not make it reachable in production.
+- An operations file (`.webda/operations.json`) exported before a model was restricted still lists its operations, and an
+  [`AsyncJobService`](../Modules/async/README.md) registers what the file lists. Rebuild it (`webdac build`) in the
+  application that exports it, then deploy the new file.
+- esbuild (Vitest, tsx) generates a constructor that throws for a decorated subclass with a field declared without a
+  value when `useDefineForClassFields` is `false`, the default below the `ES2022` target. Adding `@Restrict` can reveal
+  it in the tests: set the option to `true`. `webdac build` is not affected.
 
 ## `_` and `__` attributes
 

@@ -12,6 +12,8 @@ import { useContext } from "../contexts/execution.js";
 import type { OperationContext } from "../contexts/operationcontext.js";
 import { hasSchema, registerSchema } from "../schemas/hooks.js";
 import { parseSubjectKey, registerOperation, serializeSubjectKey, type OperationSubject } from "../core/operations.js";
+import { isModelRestricted } from "../models/restrict.js";
+import { isInternalModel } from "./domainservice.service.js";
 
 /**
  * Represents a single audit log entry
@@ -382,6 +384,8 @@ export class AuditService extends Service<AuditServiceParameters> {
    *
    * Allowed when the model's `canAct(context, "audit", subject)` is true. When the object
    * does not exist (deleted or never created), `readPermission` is required, otherwise 404.
+   * A model whose reads are kept out of the domain (`@Restrict`, or one of `INTERNAL_MODELS`) also requires
+   * `readPermission`: without it the answer is the one of an unknown model, whether the key exists or not.
    * @param model - model identifier, e.g. `WebdaSample/Post`
    * @param key - primary key: scalar, object of key fields, or canonical JSON array
    * @param limit - page size
@@ -397,7 +401,10 @@ export class AuditService extends Service<AuditServiceParameters> {
       throw new WebdaError.NotFound("Object not found");
     }
     const modelId = useApplication().getModelId(modelClass);
-    if (!modelId) {
+    if (
+      !modelId ||
+      ((isModelRestricted(modelClass, "get") || isInternalModel(modelClass)) && !this.hasReadPermission(context))
+    ) {
       throw new WebdaError.NotFound("Object not found");
     }
     const pkFields: string[] = useModelMetadata(modelClass)?.PrimaryKey ?? ["uuid"];
@@ -415,7 +422,7 @@ export class AuditService extends Service<AuditServiceParameters> {
       try {
         // Same rule as every model operation: unreadable answers like a missing object, readable but refused is 403,
         // and a model without canAct is unreadable
-        await checkModelPermission(instance, context, "audit", modelClass);
+        await checkModelPermission(instance, context, "audit", modelClass, "get");
       } catch (err) {
         if (WebdaError.isNotFound(err) && this.hasReadPermission(context)) {
           // readPermission may see that the object exists

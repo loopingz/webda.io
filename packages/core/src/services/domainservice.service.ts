@@ -32,7 +32,7 @@ import {
   QUERY_TOTAL_SCHEMA,
   queryModelWithPermissions
 } from "../models/permissions.js";
-import { checkModelRestrictions, isModelRestricted } from "../models/restrict.js";
+import { checkModelRestrictions, isInstanceRestricted, isModelRestricted } from "../models/restrict.js";
 import { getReadOnlyAttributes, getServerOnlyAttributes } from "../models/visibility.js";
 
 /**
@@ -380,15 +380,17 @@ export class DomainService<
    * @param context - the caller context
    * @param action - the action
    * @param model - the model class (the static `canAct` asked)
+   * @param operation - the operation `@Restrict` names, when it is not the action
    */
   protected async checkPermission(
     object: Model,
     context: OperationContext,
     action: string,
-    model?: ModelClass<Model>
+    model?: ModelClass<Model>,
+    operation: string = action
   ): Promise<void> {
     try {
-      await checkModelPermission(object, context, action, model);
+      await checkModelPermission(object, context, action, model, operation);
     } catch (err) {
       if (WebdaError.isNotFound(err)) {
         const uuid: any = object.getPrimaryKey?.();
@@ -610,7 +612,7 @@ export class DomainService<
     const pk = this.resolveUpdateKey(input, pkFields, context.getParameters() ?? {});
     const object = await this.loadModel(model, pk);
     // Check on the stored object, before any client input is applied
-    await this.checkPermission(object, context, "update", model);
+    await this.checkPermission(object, context, "update", model, "patch");
     await this.checkReparent(model, object, input, context);
     await object.patch(input);
     return object;
@@ -1148,6 +1150,9 @@ export class DomainService<
         throw new WebdaError.Unauthorized("Own login MFA required");
       }
       instance = await runAsSystem(() => model.ref(session.userId).get());
+      if (isInstanceRestricted(instance, `${attribute}.${action}`, model)) {
+        throw new WebdaError.NotFound(NOT_FOUND_MESSAGE);
+      }
     } else {
       instance = await this.loadModel(model, uuid);
       await this.checkPermission(instance, context, `${attribute}.${action}`, model);

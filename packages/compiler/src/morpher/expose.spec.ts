@@ -974,4 +974,194 @@ export class A extends CoreModel {}
     expect(transform(source)).toBe(source);
     expect(warnings()).toEqual([]);
   });
+
+  test("tells the ModelParent it cannot follow", () => {
+    const nested = (type: string, header = "", name = "Drawer") =>
+      `import { CoreModel, Expose, type ModelParent } from "@webda/core";\n${header}` +
+      `@Expose()\nexport class ${name} extends CoreModel {\n  parent: ${type};\n}\n`;
+    // Not a relation to a parent
+    expect(transform(nested("Set<string>"))).toContain(`"@webda/core";\nexport class Drawer`);
+    expect(errors()).toEqual([]);
+    // A parent that no file declares, is not a class, is not given, or comes from another package
+    for (const [type, header] of [
+      ["ModelParent<Missing>", ""],
+      ["ModelParent<string>", ""],
+      ["ModelParent", ""],
+      ["ModelParent<Foreign>", `import { Foreign } from "foreign";\n`]
+    ]) {
+      const source = nested(type, header);
+      const before = errors().length;
+      const { files, incomplete } = run(
+        projectOf(
+          { "test.ts": source },
+          {
+            "/node_modules/@webda/core/index.d.ts": CORE,
+            "/node_modules/foreign/index.d.ts": "export declare class Foreign {}"
+          }
+        )
+      );
+      expect(files["test.ts"], type).toBe(source);
+      expect(incomplete, type).toBe(true);
+      expect(errors()[before], type).toMatch(
+        /@Expose of Drawer is not migrated, it cannot be told whether Webda 3 gave/
+      );
+    }
+  });
+
+  test("does not decide on a subclass of a model whose route cannot be told", () => {
+    const source = `import { CoreModel, Expose, type ModelParent } from "@webda/core";
+@Expose()
+export class Drawer extends CoreModel {
+  vault: ModelParent<Missing>;
+}
+export class SmallDrawer extends Drawer {}
+`;
+    expect(transform(source)).toBe(source);
+    expect(errors()).toEqual([
+      expect.stringMatching(/@Expose of Drawer is not migrated, it cannot be told/),
+      expect.stringMatching(/SmallDrawer is not decided because of Drawer/),
+      expect.stringContaining("The expose module changed nothing")
+    ]);
+  });
+
+  test("gives no route to a model nested under one that is not registered", () => {
+    const output = transform(`import { CoreModel, Expose, type ModelParent } from "@webda/core";
+@Expose()
+class Vault extends CoreModel {}
+@Expose({ restrict: { create: true, update: true, delete: true } })
+export class Drawer extends CoreModel {
+  vault: ModelParent<Vault>;
+}
+`);
+    expect(output).toContain("@Restrict\nexport class Drawer");
+    // No mutation was left to lose
+    expect(warnings()).toEqual([expect.stringContaining("its get and query fields, its subscriptions")]);
+  });
+
+  test.each([
+    ["options kept in a variable", "@Expose(options)"],
+    ["a root option kept in a variable", "@Expose({ root })"],
+    ["a computed root option", "@Expose({ root: isRoot() })"],
+    ["a root option set to false", "@Expose({ root: false })"],
+    ["a spread", "@Expose({ ...options })"],
+    ["a static Expose", ""]
+  ])("does not decide on a model nested under one with %s", (_, decorator) => {
+    const source = `import { CoreModel, Expose, type ModelParent } from "@webda/core";
+${decorator}
+export class Vault extends CoreModel {
+  ${decorator ? "" : "static Expose = {};"}
+}
+@Expose()
+export class Drawer extends CoreModel {
+  vault: ModelParent<Vault>;
+}
+`;
+    expect(transform(source)).toBe(source);
+    expect(named()).toEqual(expect.arrayContaining(["Vault", "Drawer"]));
+  });
+
+  test("reads the @Expose inherited from a class without name", () => {
+    const files = transformAll({
+      "base.ts": `import { CoreModel, Expose } from "@webda/core";
+@Expose({ restrict: { delete: true } })
+export default class extends CoreModel {}
+`,
+      "test.ts": `import Base from "./base";\nexport class City extends Base {}\n`
+    });
+    expect(files["base.ts"]).toContain(`@Restrict("delete")\nexport default class`);
+    expect(files["test.ts"]).toBe(`import Base from "./base";\nexport class City extends Base {}\n`);
+    expect(errors()).toEqual([]);
+  });
+
+  test("keeps the restrictions that a person wrote with a constant or left to decide", () => {
+    const written = `import { CoreModel, Expose, Restrict } from "@webda/core";
+const DELETE = "delete";
+@Restrict(DELETE, "create")
+export class Vault extends CoreModel {}
+@Expose()
+export class City extends CoreModel {}
+`;
+    expect(transform(written)).toContain(`@Restrict(DELETE, "create")\nexport class Vault`);
+    expect(errors()).toEqual([]);
+    // Its parent is not decided either
+    const pending = `import { CoreModel, Expose, Restrict } from "@webda/core";
+@Expose(options)
+export class Base extends CoreModel {}
+@Restrict("TODO: decide what Webda 4 exposes of this class")
+export class Child extends Base {}
+`;
+    expect(transform(pending)).toBe(pending);
+    expect(named()).toEqual(["Base", "Child"]);
+  });
+
+  test("leaves a model a person restricted out of what depends on an undecided one", () => {
+    const source = `import { CoreModel, Expose, Restrict, type ModelParent } from "@webda/core";
+@Expose(options)
+export class Vault extends CoreModel {}
+@Restrict("get")
+export class Drawer extends CoreModel {
+  vault: ModelParent<Vault>;
+}
+`;
+    expect(transform(source)).toBe(source);
+    expect(named()).toEqual(["Vault"]);
+  });
+
+  test("waits for the parent that nothing tells about", () => {
+    const source = `import { CoreModel, Expose, Restrict, type ModelParent } from "@webda/core";
+export const kept = Restrict;
+export class Vault extends CoreModel {}
+@Expose()
+export class Drawer extends CoreModel {
+  vault: ModelParent<Vault>;
+}
+`;
+    expect(transform(source)).toBe(source);
+    expect(errors()).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("Vault has neither @Expose nor @Restrict"),
+        expect.stringContaining("Drawer is not decided because of Vault")
+      ])
+    );
+  });
+
+  test("warns when it cannot tell the route of a model accepted as exposed", () => {
+    const source = `import { CoreModel, Restrict, type ModelParent } from "@webda/core";
+@Restrict
+export class Secret extends CoreModel {}
+export class Drawer extends CoreModel {
+  vault: ModelParent<Missing>;
+}
+`;
+    const { files, incomplete } = run(projectOf({ "test.ts": source }), { acceptExposed: true });
+    expect(files["test.ts"]).toBe(source);
+    expect(incomplete).toBe(false);
+    expect(warnings()).toEqual([expect.stringMatching(/Drawer is left exposed .* or none, it cannot be told$/)]);
+  });
+
+  test("reports and counts a model once, whatever the files added later", () => {
+    const nested = (
+      vault: string,
+      drawer: string
+    ) => `import { CoreModel, Expose, type ModelParent } from "@webda/core";
+export class ${vault} extends CoreModel {}
+@Expose()
+export class ${drawer} extends CoreModel {
+  vault: ModelParent<${vault}>;
+}
+`;
+    const project = projectOf({});
+    migrateExpose(project.createSourceFile("a.ts", nested("Vault", "Drawer")));
+    expect(warnings()).toHaveLength(1);
+    expect(summarizeExpose(project)).toMatch(/^1 exposed model/);
+    // Not migrated yet when the second file is read
+    const first = project.createSourceFile("b.ts", nested("Safe", "Tray"));
+    const second = project.createSourceFile("c.ts", nested("Box", "Lid"));
+    migrateExpose(first);
+    project.createSourceFile("d.ts", `import { Expose } from "@webda/core";\nexport const kept = Expose;\n`);
+    migrateExpose(project.getSourceFileOrThrow("d.ts"));
+    migrateExpose(second);
+    expect(warnings().map(warning => /\d+ (\w+) is exposed/.exec(warning)?.[1])).toEqual(["Drawer", "Tray", "Lid"]);
+    expect(summarizeExpose(project)).toMatch(/^3 exposed model/);
+  });
 });

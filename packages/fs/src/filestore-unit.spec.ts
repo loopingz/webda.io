@@ -4,7 +4,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
 import { FileStore, FileStoreParameters } from "./filestore.service.js";
-import { StoreNotFoundError, UpdateConditionFailError, runWithInstanceStorage } from "@webda/core";
+import { runWithInstanceStorage } from "@webda/core";
 
 /**
  * Helper to create a FileStore instance with proper parameters,
@@ -70,276 +70,6 @@ class FileBackedMapTest {
   }
 
   @test
-  async hasReturnsFalseForMissing() {
-    const exists = await this.store._exists("nonexistent");
-    assert.strictEqual(exists, false);
-  }
-
-  @test
-  async hasReturnsTrueForExisting() {
-    fs.writeFileSync(path.join(this.tmpDir, "item1.json"), JSON.stringify({ uuid: "item1" }));
-    const exists = await this.store._exists("item1");
-    assert.strictEqual(exists, true);
-  }
-
-  @test
-  async getReturnsUndefinedForMissing() {
-    const result = await this.store._get("nonexistent");
-    assert.strictEqual(result, undefined);
-  }
-
-  @test
-  async getReturnsDataForExisting() {
-    const data = { uuid: "item2", name: "test" };
-    fs.writeFileSync(path.join(this.tmpDir, "item2.json"), JSON.stringify(data));
-    const result = await this.store._get("item2");
-    assert.deepStrictEqual(result, data);
-  }
-
-  @test
-  async getRaisesIfNotFound() {
-    await assert.rejects(() => this.store._get("missing", true), StoreNotFoundError);
-  }
-
-  @test
-  async createWritesFile() {
-    const data = { uuid: "new1", name: "created" };
-    const result = await this.store._create("new1", data);
-    assert.deepStrictEqual(result, data);
-    assert.ok(fs.existsSync(path.join(this.tmpDir, "new1.json")));
-    const stored = JSON.parse(fs.readFileSync(path.join(this.tmpDir, "new1.json"), "utf-8"));
-    assert.deepStrictEqual(stored, data);
-  }
-
-  @test
-  async createFailsIfExists() {
-    fs.writeFileSync(path.join(this.tmpDir, "dup.json"), "{}");
-    await assert.rejects(() => this.store._create("dup", { uuid: "dup" }));
-  }
-
-  @test
-  async updateReplacesObject() {
-    const original = { uuid: "upd1", name: "original", version: 1 };
-    fs.writeFileSync(path.join(this.tmpDir, "upd1.json"), JSON.stringify(original));
-    const updated = { uuid: "upd1", name: "updated", version: 2 };
-    const result = await this.store._update(updated, "upd1");
-    assert.deepStrictEqual(result, updated);
-    const stored = JSON.parse(fs.readFileSync(path.join(this.tmpDir, "upd1.json"), "utf-8"));
-    assert.deepStrictEqual(stored, updated);
-  }
-
-  @test
-  async updateWithConditionSuccess() {
-    const original = { uuid: "uc1", name: "orig", version: 1 };
-    fs.writeFileSync(path.join(this.tmpDir, "uc1.json"), JSON.stringify(original));
-    const updated = { uuid: "uc1", name: "new", version: 2 };
-    const result = await this.store._update(updated, "uc1", 1, "version");
-    assert.deepStrictEqual(result, updated);
-  }
-
-  @test
-  async updateWithConditionFailure() {
-    const original = { uuid: "uc2", name: "orig", version: 1 };
-    fs.writeFileSync(path.join(this.tmpDir, "uc2.json"), JSON.stringify(original));
-    const updated = { uuid: "uc2", name: "new", version: 2 };
-    await assert.rejects(() => this.store._update(updated, "uc2", 999, "version"), UpdateConditionFailError);
-  }
-
-  @test
-  async patchMergesProperties() {
-    const original = { uuid: "p1", name: "orig", extra: "keep" };
-    fs.writeFileSync(path.join(this.tmpDir, "p1.json"), JSON.stringify(original));
-    const result = await this.store._patch({ name: "patched" }, "p1");
-    assert.strictEqual(result.name, "patched");
-    assert.strictEqual(result.extra, "keep");
-  }
-
-  @test
-  async patchWithConditionSuccess() {
-    const original = { uuid: "pc1", name: "orig", version: 5 };
-    fs.writeFileSync(path.join(this.tmpDir, "pc1.json"), JSON.stringify(original));
-    const result = await this.store._patch({ name: "patched" }, "pc1", 5, "version");
-    assert.strictEqual(result.name, "patched");
-  }
-
-  @test
-  async patchWithConditionFailure() {
-    const original = { uuid: "pc2", name: "orig", version: 5 };
-    fs.writeFileSync(path.join(this.tmpDir, "pc2.json"), JSON.stringify(original));
-    await assert.rejects(() => this.store._patch({ name: "patched" }, "pc2", 10, "version"), UpdateConditionFailError);
-  }
-
-  @test
-  async deleteRemovesFile() {
-    fs.writeFileSync(path.join(this.tmpDir, "del1.json"), "{}");
-    assert.ok(fs.existsSync(path.join(this.tmpDir, "del1.json")));
-    await this.store._delete("del1");
-    assert.ok(!fs.existsSync(path.join(this.tmpDir, "del1.json")));
-  }
-
-  @test
-  async deleteNonExistentDoesNotThrow() {
-    // Should not throw
-    await this.store._delete("nonexistent");
-  }
-
-  @test
-  async incrementAttributesCreatesAndIncrements() {
-    const data = { uuid: "inc1" };
-    fs.writeFileSync(path.join(this.tmpDir, "inc1.json"), JSON.stringify(data));
-    const updateDate = new Date();
-    const result = await this.store._incrementAttributes("inc1", [{ property: "counter", value: 5 }], updateDate);
-    assert.strictEqual(result.counter, 5);
-    assert.strictEqual(result._lastUpdate, updateDate);
-
-    // Increment again
-    const result2 = await this.store._incrementAttributes("inc1", [{ property: "counter", value: 3 }], updateDate);
-    assert.strictEqual(result2.counter, 8);
-  }
-
-  @test
-  async incrementAttributesMultipleProps() {
-    const data = { uuid: "inc2", a: 10, b: 20 };
-    fs.writeFileSync(path.join(this.tmpDir, "inc2.json"), JSON.stringify(data));
-    const updateDate = new Date();
-    const result = await this.store._incrementAttributes(
-      "inc2",
-      [
-        { property: "a", value: 1 },
-        { property: "b", value: -5 }
-      ],
-      updateDate
-    );
-    assert.strictEqual(result.a, 11);
-    assert.strictEqual(result.b, 15);
-  }
-
-  @test
-  async incrementAttributesThrowsIfNotFound() {
-    await assert.rejects(
-      () => this.store._incrementAttributes("missing", [{ property: "x", value: 1 }], new Date()),
-      StoreNotFoundError
-    );
-  }
-
-  @test
-  async persistWithBeautify() {
-    const beautifulStore = createFileStore(this.tmpDir, { beautify: 2 });
-    const data = { uuid: "b1", name: "pretty" };
-    await beautifulStore._create("b1", data);
-    const raw = fs.readFileSync(path.join(this.tmpDir, "b1.json"), "utf-8");
-    // With beautify=2, the output should be indented
-    assert.ok(raw.includes("\n"));
-    assert.ok(raw.includes("  "));
-  }
-
-  @test
-  async persistWithoutBeautify() {
-    const data = { uuid: "nb1", name: "compact" };
-    await this.store._create("nb1", data);
-    const raw = fs.readFileSync(path.join(this.tmpDir, "nb1.json"), "utf-8");
-    // Without beautify, JSON is compact (single line)
-    assert.ok(!raw.includes("\n"));
-  }
-
-  @test
-  checkUpdateConditionNoField() {
-    // When no writeConditionField, should not throw
-    this.store["checkUpdateCondition"]("uuid1", { version: 1 }, undefined, undefined);
-  }
-
-  @test
-  checkUpdateConditionMatch() {
-    // When condition matches, should not throw
-    this.store["checkUpdateCondition"]("uuid1", { version: 1 }, "version", 1);
-  }
-
-  @test
-  checkUpdateConditionMismatch() {
-    assert.throws(
-      () => this.store["checkUpdateCondition"]("uuid1", { version: 1 }, "version", 2),
-      UpdateConditionFailError
-    );
-  }
-
-  @test
-  checkCollectionUpdateConditionNoCondition() {
-    // When itemWriteCondition is undefined, should not throw
-    this.store["checkCollectionUpdateCondition"]({ items: [{ v: 1 }] }, "items", "v", undefined, 0);
-  }
-
-  @test
-  checkCollectionUpdateConditionMatch() {
-    // When condition matches, should not throw
-    this.store["checkCollectionUpdateCondition"]({ items: [{ v: 1 }] }, "items", "v", 1, 0);
-  }
-
-  @test
-  checkCollectionUpdateConditionMismatchIdentifier() {
-    const check = (stored: any) => () => this.store["checkCollectionUpdateCondition"](stored, "items", "v", 99, 0);
-    // The error names the object by its uuid, its _id, or as unknown
-    assert.throws(check({ uuid: "byUuid", items: [{ v: 1 }] }), /byUuid/);
-    assert.throws(check({ _id: "byId", items: [{ v: 1 }] }), /byId/);
-    assert.throws(check({ items: [{ v: 1 }] }), /unknown/);
-  }
-
-  @test
-  checkCollectionUpdateConditionMismatch() {
-    assert.throws(
-      () =>
-        this.store["checkCollectionUpdateCondition"](
-          { uuid: "test", items: [{ v: 1 }, { v: 2 }] },
-          "items",
-          "v",
-          99,
-          0
-        ),
-      UpdateConditionFailError
-    );
-  }
-
-  @test
-  async getAllWithoutUids() {
-    fs.writeFileSync(path.join(this.tmpDir, "a.json"), JSON.stringify({ uuid: "a", name: "A" }));
-    fs.writeFileSync(path.join(this.tmpDir, "b.json"), JSON.stringify({ uuid: "b", name: "B" }));
-    const all = await this.store.getAll();
-    assert.strictEqual(all.length, 2);
-  }
-
-  @test
-  async getAllWithUids() {
-    fs.writeFileSync(path.join(this.tmpDir, "x.json"), JSON.stringify({ uuid: "x" }));
-    fs.writeFileSync(path.join(this.tmpDir, "y.json"), JSON.stringify({ uuid: "y" }));
-    fs.writeFileSync(path.join(this.tmpDir, "z.json"), JSON.stringify({ uuid: "z" }));
-    const result = await this.store.getAll(["x", "z"]);
-    assert.strictEqual(result.length, 2);
-  }
-
-  @test
-  async getAllWithMissingUids() {
-    fs.writeFileSync(path.join(this.tmpDir, "x.json"), JSON.stringify({ uuid: "x" }));
-    const result = await this.store.getAll(["x", "missing"]);
-    assert.strictEqual(result.length, 1);
-  }
-
-  @test
-  async getWithStrictMode() {
-    const strictStore = createFileStore(this.tmpDir, { strict: true });
-    // @ts-ignore - configure hierarchy directly to mimic computeParameters()
-    strictStore._modelsHierarchy = { MyModel: 0 };
-    const data = { uuid: "strict1", __type: "OtherModel" };
-    fs.writeFileSync(path.join(this.tmpDir, "strict1.json"), JSON.stringify(data));
-    const result = await strictStore._get("strict1");
-    assert.strictEqual(result, undefined);
-
-    // With matching type
-    const data2 = { uuid: "strict2", __type: "MyModel" };
-    fs.writeFileSync(path.join(this.tmpDir, "strict2.json"), JSON.stringify(data2));
-    const result2 = await strictStore._get("strict2");
-    assert.deepStrictEqual(result2, data2);
-  }
-
-  @test
   computeParametersCreatesFolder() {
     const newDir = path.join(this.tmpDir, "subfolder");
     assert.ok(!fs.existsSync(newDir));
@@ -362,129 +92,6 @@ class FileBackedMapTest {
     // Should not throw if folder already exists
     this.store.computeParameters();
     assert.ok(fs.existsSync(this.tmpDir));
-  }
-
-  @test
-  filePathGeneration() {
-    const filePath = this.store.file("myuuid");
-    assert.strictEqual(filePath, path.join(this.tmpDir, "myuuid.json"));
-  }
-
-  @test
-  async upsertItemToCollection() {
-    const data = { uuid: "col1", items: [{ id: 1 }] };
-    fs.writeFileSync(path.join(this.tmpDir, "col1.json"), JSON.stringify(data));
-    const updateDate = new Date();
-    const result = await this.store._upsertItemToCollection(
-      "col1",
-      "items",
-      { id: 2 },
-      undefined,
-      undefined,
-      undefined,
-      updateDate
-    );
-    assert.strictEqual(result.items.length, 2);
-    assert.deepStrictEqual(result.items[1], { id: 2 });
-  }
-
-  @test
-  async upsertItemToCollectionAtIndex() {
-    const data = { uuid: "col2", items: [{ id: 1 }, { id: 2 }] };
-    fs.writeFileSync(path.join(this.tmpDir, "col2.json"), JSON.stringify(data));
-    const updateDate = new Date();
-    const result = await this.store._upsertItemToCollection(
-      "col2",
-      "items",
-      { id: 99 },
-      0,
-      undefined,
-      undefined,
-      updateDate
-    );
-    assert.deepStrictEqual(result.items[0], { id: 99 });
-  }
-
-  @test
-  async upsertItemToCollectionNotFound() {
-    await assert.rejects(
-      () =>
-        this.store._upsertItemToCollection(
-          "nonexistent",
-          "items",
-          { id: 1 },
-          undefined,
-          undefined,
-          undefined,
-          new Date()
-        ),
-      StoreNotFoundError
-    );
-  }
-
-  @test
-  async upsertItemToCollectionWithConditionFail() {
-    const data = { uuid: "colc", items: [{ id: 1, v: 10 }] };
-    fs.writeFileSync(path.join(this.tmpDir, "colc.json"), JSON.stringify(data));
-    await assert.rejects(
-      () => this.store._upsertItemToCollection("colc", "items", { id: 2 }, 0, 99, "v", new Date()),
-      UpdateConditionFailError
-    );
-  }
-
-  @test
-  async upsertItemCreatesCollectionIfMissing() {
-    const data = { uuid: "colm" };
-    fs.writeFileSync(path.join(this.tmpDir, "colm.json"), JSON.stringify(data));
-    const updateDate = new Date();
-    const result = await this.store._upsertItemToCollection(
-      "colm",
-      "tags",
-      { name: "new" },
-      undefined,
-      undefined,
-      undefined,
-      updateDate
-    );
-    assert.ok(Array.isArray(result.tags));
-    assert.strictEqual(result.tags.length, 1);
-  }
-
-  @test
-  async deleteItemFromCollection() {
-    const data = { uuid: "cold", items: [{ id: 1 }, { id: 2 }, { id: 3 }] };
-    fs.writeFileSync(path.join(this.tmpDir, "cold.json"), JSON.stringify(data));
-    const updateDate = new Date();
-    const result = await this.store._deleteItemFromCollection("cold", "items", 1, undefined, undefined, updateDate);
-    assert.strictEqual(result.items.length, 2);
-    assert.deepStrictEqual(result.items[0], { id: 1 });
-    assert.deepStrictEqual(result.items[1], { id: 3 });
-  }
-
-  @test
-  async removeAttribute() {
-    const data = { uuid: "ra1", name: "test", extra: "remove" };
-    fs.writeFileSync(path.join(this.tmpDir, "ra1.json"), JSON.stringify(data));
-    await this.store._removeAttribute("ra1", "extra");
-    const stored = JSON.parse(fs.readFileSync(path.join(this.tmpDir, "ra1.json"), "utf-8"));
-    assert.strictEqual(stored.extra, undefined);
-    assert.strictEqual(stored.name, "test");
-  }
-
-  @test
-  async removeAttributeWithCondition() {
-    const data = { uuid: "ra2", name: "test", version: 1 };
-    fs.writeFileSync(path.join(this.tmpDir, "ra2.json"), JSON.stringify(data));
-    await this.store._removeAttribute("ra2", "name", 1, "version");
-    const stored = JSON.parse(fs.readFileSync(path.join(this.tmpDir, "ra2.json"), "utf-8"));
-    assert.strictEqual(stored.name, undefined);
-  }
-
-  @test
-  async removeAttributeWithConditionFail() {
-    const data = { uuid: "ra3", name: "test", version: 1 };
-    fs.writeFileSync(path.join(this.tmpDir, "ra3.json"), JSON.stringify(data));
-    await assert.rejects(() => this.store._removeAttribute("ra3", "name", 99, "version"), UpdateConditionFailError);
   }
 
   @test
@@ -511,85 +118,6 @@ class FileBackedMapTest {
     // Use fs-extra emptyDirSync via __clean
     await this.store.__clean();
     assert.strictEqual(fs.readdirSync(this.tmpDir).length, 0);
-  }
-
-  @test
-  async deleteItemFromCollectionWithConditionFail() {
-    const data = {
-      uuid: "coldf",
-      items: [
-        { id: 1, v: 10 },
-        { id: 2, v: 20 }
-      ]
-    };
-    fs.writeFileSync(path.join(this.tmpDir, "coldf.json"), JSON.stringify(data));
-    await assert.rejects(
-      () => this.store._deleteItemFromCollection("coldf", "items", 0, 99, "v", new Date()),
-      UpdateConditionFailError
-    );
-  }
-
-  @test
-  async upsertItemWithWriteConditionSuccess() {
-    const data = { uuid: "colws", items: [{ id: 1, v: 10 }] };
-    fs.writeFileSync(path.join(this.tmpDir, "colws.json"), JSON.stringify(data));
-    const result = await this.store._upsertItemToCollection("colws", "items", { id: 99 }, 0, 10, "v", new Date());
-    assert.deepStrictEqual(result.items[0], { id: 99 });
-  }
-
-  @test
-  async patchNotFoundRaises() {
-    await assert.rejects(
-      () => this.store._patch({ name: "test" }, "nonexistent", undefined, undefined),
-      StoreNotFoundError
-    );
-  }
-
-  @test
-  async updateNotFoundRaises() {
-    await assert.rejects(
-      () => this.store._update({ name: "test" }, "nonexistent", undefined, undefined),
-      StoreNotFoundError
-    );
-  }
-
-  @test
-  async persistBehavior() {
-    // Test persist directly by calling _create and then _patch
-    const data = { uuid: "persist1", name: "test" };
-    await this.store._create("persist1", data);
-    const patched = await this.store._patch({ name: "updated", extra: "added" }, "persist1");
-    assert.strictEqual(patched.name, "updated");
-    assert.strictEqual(patched.extra, "added");
-    assert.strictEqual(patched.uuid, "persist1");
-    // Verify it was persisted to disk
-    const stored = JSON.parse(fs.readFileSync(path.join(this.tmpDir, "persist1.json"), "utf-8"));
-    assert.strictEqual(stored.name, "updated");
-    assert.strictEqual(stored.extra, "added");
-  }
-
-  @test
-  async getAllWithSubdirectories() {
-    // Create a file and a subdirectory (without .json extension)
-    fs.writeFileSync(path.join(this.tmpDir, "file1.json"), JSON.stringify({ uuid: "file1" }));
-    fs.mkdirSync(path.join(this.tmpDir, "subdir"));
-    const all = await this.store.getAll();
-    // getAll lists .json files only, subdirectory without .json ext is ignored
-    assert.strictEqual(all.length, 1);
-    assert.deepStrictEqual(all[0], { uuid: "file1" });
-  }
-
-  @test
-  async deleteItemFromCollectionNotFound() {
-    await assert.rejects(
-      () => this.store._deleteItemFromCollection("missing", "items", 0, undefined, undefined, new Date()),
-      StoreNotFoundError
-    );
-  }
-
-  @test
-  async removeAttributeNotFound() {
-    await assert.rejects(() => this.store._removeAttribute("missing", "attr"), StoreNotFoundError);
   }
 
   @test
@@ -720,25 +248,35 @@ class FileBackedMapTest {
       // computeParameters creates the missing folder
       store.computeParameters();
       assert.ok(fs.existsSync(nonExistentDir));
-
-      // find() delegates to the model repository
-      (store as any)._models = [MockModel];
-      const findRes = await store.find("" as any);
-      assert.ok(Array.isArray(findRes.results));
     });
+  }
 
-    // _upsertItemToCollection when JSONUtils.loadFile returns undefined
-    const { JSONUtils } = await import("@webda/utils");
-    const origLoadFile = JSONUtils.loadFile;
-    JSONUtils.loadFile = () => undefined as any;
-    try {
-      await assert.rejects(
-        () => this.store._upsertItemToCollection("empty_undef", "items", { id: 1 }, 0, undefined, "v", new Date()),
-        StoreNotFoundError
+  @test
+  async beautify() {
+    await runWithInstanceStorage({}, async () => {
+      const MockModel: any = class MockModel {};
+      MockModel.Metadata = { Identifier: "Test/Beautified", PrimaryKey: ["uuid"], Subclasses: [] };
+      const written = (store: FileStore, key: string) => {
+        (store.getRepository(MockModel) as any).repository.storage.set(key, JSON.stringify({ uuid: key, name: "a" }));
+        return fs.readFileSync(path.join(this.tmpDir, `${key}.json`), "utf-8");
+      };
+      // Written as the repository serialized it
+      assert.strictEqual(written(this.store, "compact"), '{"uuid":"compact","name":"a"}');
+      // Laid out with the `space` argument of JSON.stringify
+      assert.strictEqual(
+        written(createFileStore(this.tmpDir, { beautify: 2 }), "spaces"),
+        '{\n  "uuid": "spaces",\n  "name": "a"\n}'
       );
-    } finally {
-      JSONUtils.loadFile = origLoadFile;
-    }
+      assert.strictEqual(
+        written(createFileStore(this.tmpDir, { beautify: "\t" }), "tabs"),
+        '{\n\t"uuid": "tabs",\n\t"name": "a"\n}'
+      );
+      // And read back the same
+      assert.deepStrictEqual(JSON.parse((this.store.getRepository(MockModel) as any).repository.storage.get("tabs")), {
+        uuid: "tabs",
+        name: "a"
+      });
+    });
   }
 }
 

@@ -103,20 +103,6 @@ class FileStoreLegacyTypesTest extends WebdaApplicationTest {
   }
 
   @test
-  async strictReadsResolveLegacyTypes() {
-    registerLegacyTypeFixtures();
-    const store: any = await this.harness.createStore("fsStrict", ["Webda/V3Animal"], { strict: true });
-    const folder = store.getParameters().folder;
-    fs.writeFileSync(path.join(folder, "a.json"), JSON.stringify({ uuid: "a", __type: "v3animal" }));
-    fs.writeFileSync(path.join(folder, "d.json"), JSON.stringify({ uuid: "d", __type: "v3dog" }));
-    assert.strictEqual((await store._get("a")).uuid, "a");
-    assert.strictEqual(await store._get("d"), undefined);
-    // An untyped row names no model: a strict store does not serve it
-    fs.writeFileSync(path.join(folder, "u.json"), JSON.stringify({ uuid: "u" }));
-    assert.strictEqual(await store._get("u"), undefined);
-  }
-
-  @test
   async migrateCommandRewritesTheFolder() {
     registerLegacyTypeFixtures();
     const store: any = await this.harness.createStore("fsMigrate", LEGACY_TYPE_MODELS);

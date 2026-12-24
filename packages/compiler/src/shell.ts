@@ -60,6 +60,14 @@ interface CodeArguments extends Arguments {
    * Module
    */
   module: string[];
+  /**
+   * Whether to restrict every model without decorator
+   */
+  restrictAll: boolean;
+  /**
+   * Whether the models without decorator are exposed on purpose
+   */
+  acceptExposed: boolean;
 }
 /**
  * Type guard for the "code" CLI command
@@ -110,10 +118,22 @@ const argv: Arguments = yargs(process.argv.slice(2))
       });
   })
   .command("code", "Migrate the application sources to the current Webda version", yargs => {
-    yargs.option("module", {
-      describe: "Run only these migration modules",
-      type: "array"
-    });
+    yargs
+      .option("module", {
+        describe: "Run only these migration modules",
+        type: "array"
+      })
+      .option("restrict-all", {
+        describe:
+          "Restrict every model without @Expose nor @Restrict when the expose module cannot tell what was exposed",
+        type: "boolean",
+        default: false
+      })
+      .option("accept-exposed", {
+        describe: "Take the models without @Expose nor @Restrict as exposed on purpose: the migration is finished",
+        type: "boolean",
+        default: false
+      });
   })
   .command("lint", "Lint Webda project configuration, models, and operations", yargs => {
     yargs
@@ -164,9 +184,14 @@ Fork(
     } else if (isCodeCommand(argv)) {
       const morpher = new WebdaMorpher({
         project: { tsConfigFilePath: join(targetDir, "tsconfig.json") },
-        modules: argv.module?.map(String)
+        modules: argv.module?.map(String),
+        restrictAll: argv.restrictAll,
+        acceptExposed: argv.acceptExposed
       });
       await morpher.check();
+      if (morpher.incomplete) {
+        throw new Error("The migration is not complete: settle the errors reported above before you deploy");
+      }
     } else if (isBuildCommand(argv)) {
       const project = new WebdaProject(targetDir, useWorkerOutput());
       project.on("compiling", () => {

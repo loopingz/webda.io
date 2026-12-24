@@ -42,7 +42,6 @@ export function updateImports(sourceFile: SourceFile, replacePackages: { [key: s
         // Rename within the module
         const [newPkg, namedImport] = replacements[i].split(":");
 
-        //original.remove();
         if (newPkg == pkg) {
           // Check if the identifier exists already
           const existingGlobalIdentifier = sourceFile
@@ -63,22 +62,36 @@ export function updateImports(sourceFile: SourceFile, replacePackages: { [key: s
             original.removeAlias();
           }
         } else {
+          const named = {
+            name: namedImport,
+            alias: original.getAliasNode()?.getText(),
+            isTypeOnly: original.isTypeOnly() || importDeclaration.isTypeOnly()
+          };
           original.remove();
           moved = true;
           // Move to another module
           const newDeclaration =
-            sourceFile.getImportDeclaration(newPkg) ||
+            sourceFile.getImportDeclaration(
+              d =>
+                d.getModuleSpecifierValue() === newPkg &&
+                !d.isTypeOnly() &&
+                (namedImport.startsWith("*") || !d.getNamespaceImport())
+            ) ||
             sourceFile.addImportDeclaration({
               moduleSpecifier: newPkg,
-              namedImports: namedImport.startsWith("*") ? undefined : [namedImport],
+              namedImports: namedImport.startsWith("*") ? undefined : [named],
               namespaceImport: namedImport.startsWith("*") ? namedImport.substring(1) : undefined
             });
           if (namedImport.startsWith("*")) {
             if (newDeclaration.getNamespaceImport() === undefined) {
               newDeclaration.setNamespaceImport(namedImport.substring(1));
             }
-          } else if (!newDeclaration.getNamedImports().find(n => n.getName() === namedImport)) {
-            newDeclaration.addNamedImport(namedImport);
+          } else if (
+            !newDeclaration
+              .getNamedImports()
+              .find(n => n.getName() === namedImport && n.getAliasNode()?.getText() === named.alias)
+          ) {
+            newDeclaration.addNamedImport(named);
           }
         }
       }

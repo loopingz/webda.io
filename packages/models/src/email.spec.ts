@@ -178,6 +178,37 @@ class EmailTest {
   }
 
   @test
+  canonicalFormMustBeAnAddress() {
+    for (const value of ["a.+x@b.com", "a._.b@corp-underscore.test"]) {
+      Email.registerProvider({ domains: ["corp-underscore.test"], ignore: "_" });
+      assert.strictEqual(Email.isValid(value), false, value);
+      assert.throws(() => new Email(value), InvalidEmail, value);
+      assert.strictEqual(Email.lenient(() => new Email(value)).valid, false, value);
+    }
+  }
+
+  @test
+  lenientNeverThrows() {
+    for (const value of [JSON.parse('{"toString":1}'), Object.create(null), JSON.parse('[{"toString":1}]')]) {
+      const e = Email.lenient(() => new Email(value));
+      assert.strictEqual(e.valid, false);
+      assert.strictEqual(typeof e.toString(), "string");
+      assert.strictEqual(typeof e.canonical, "string");
+      assert.throws(() => new Email(value), InvalidEmail);
+    }
+  }
+
+  @test
+  invalidInstanceStaysInvalid() {
+    // Its string form reads as an address
+    const list = Email.lenient(() => new Email(["a@b.co"] as any));
+    assert.throws(() => new Email(list), InvalidEmail);
+    const copy = Email.lenient(() => new Email(list));
+    assert.strictEqual(copy.valid, false);
+    assert.strictEqual(copy.toString(), list.toString());
+  }
+
+  @test
   errorMessage() {
     const input = "x".repeat(300);
     assert.throws(

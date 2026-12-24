@@ -60,7 +60,7 @@ const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
  * Canonical form of a valid address: tag removed, then the rule of the provider applied
  * @param local - lowercase local part
  * @param domain - lowercase domain
- * @returns the canonical address, or undefined when nothing is left of the local part
+ * @returns the canonical address, or undefined when what is left of the local part is not a valid one
  */
 function canonicalForm(local: string, domain: string): string | undefined {
   const rule = providers.get(domain);
@@ -68,7 +68,29 @@ function canonicalForm(local: string, domain: string): string | undefined {
   for (const character of rule?.ignore ?? "") {
     name = name.replaceAll(character, "");
   }
-  return name ? `${name}@${rule?.canonicalDomain ?? domain}` : undefined;
+  return isLocalPart(name) ? `${name}@${rule?.canonicalDomain ?? domain}` : undefined;
+}
+
+/**
+ * Whether a lowercase string is an accepted local part
+ * @param local - string to test
+ * @returns false when empty, too long, with a refused character or a misplaced dot
+ */
+function isLocalPart(local: string): boolean {
+  return LOCAL_PART.test(local) && !local.startsWith(".") && !local.endsWith(".") && !local.includes("..");
+}
+
+/**
+ * String form of a refused value, kept by a lenient instance
+ * @param value - any value
+ * @returns `String(value)`, or an empty string when the value has no string form
+ */
+function asString(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return "";
+  }
 }
 
 /**
@@ -84,9 +106,7 @@ function parse(value: unknown): { address: string; local: string; domain: string
   const address = trimmed.toLowerCase();
   const [local, domain, ...rest] = address.split("@");
   if (domain === undefined || rest.length) return undefined;
-  if (!LOCAL_PART.test(local) || local.startsWith(".") || local.endsWith(".") || local.includes("..")) {
-    return undefined;
-  }
+  if (!isLocalPart(local)) return undefined;
   const labels = domain.split(".");
   if (domain.length > 253 || labels.length < 2 || !labels.every(label => LABEL.test(label))) return undefined;
   if (/^[0-9]+$/.test(labels[labels.length - 1]) || !canonicalForm(local, domain)) return undefined;
@@ -122,10 +142,11 @@ export class Email {
    */
   constructor(value: string | Email) {
     const input = value instanceof Email ? value.toString() : value;
-    const parsed = parse(input);
+    // An invalid instance stays invalid, whatever its string form reads as
+    const parsed = value instanceof Email && !value.valid ? undefined : parse(input);
     if (!parsed && !lenientDepth) throw new InvalidEmail(input);
     this.valid = parsed !== undefined;
-    this.#address = parsed?.address ?? String(input);
+    this.#address = parsed?.address ?? asString(input);
     this.#local = parsed?.local ?? "";
     this.#domain = parsed?.domain ?? "";
   }

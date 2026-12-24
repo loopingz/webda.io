@@ -193,7 +193,8 @@ function classifyToken(type: number): CompletionKind {
  */
 function isIdentifierOrKeyword(type: number): boolean {
   if (type === WebdaQLParser.IDENTIFIER || type === WebdaQLParser.IDENTIFIER_WITH_NUMBER) return true;
-  if (type === WebdaQLParser.SPACE || type === Token.EOF) return false;
+  // A space is never a token: the lexer skips it
+  if (type === Token.EOF) return false;
   return !PUNCTUATION_TOKENS.has(type) && !COMPARISON_TOKENS.has(type);
 }
 
@@ -529,7 +530,8 @@ export function getCompletions(query: string, caret: number, options?: Completio
             });
           }
         }
-      } else if (ruleIndex === WebdaQLParser.RULE_parameter) {
+      } else {
+        // RULE_parameter, the last of PREFERRED_RULES
         items.push({ label: "?", insertText: "?", kind: "parameter", range });
         if (options?.parameters) {
           for (const p of options.parameters) {

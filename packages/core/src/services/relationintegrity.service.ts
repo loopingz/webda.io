@@ -494,7 +494,8 @@ export class RelationIntegrity<T extends RelationIntegrityParameters = RelationI
       model => !model || isInternalModel(model) || isModelRestricted(model, "get") || isModelRestricted(model, "query")
     );
     if (!hidden) return new WebdaError.Conflict(detail);
-    this.log("WARN", detail);
+    // Encoded: it holds the key, that a client may have chosen
+    this.log("WARN", "Delete refused:", JSON.stringify(detail));
     return new WebdaError.Conflict("Cannot delete: the object is still referenced");
   }
 

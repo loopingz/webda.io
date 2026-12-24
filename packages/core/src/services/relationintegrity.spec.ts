@@ -397,7 +397,7 @@ class RelationIntegrityTest extends WebdaApplicationTest {
     const generic = "Cannot delete: the object is still referenced";
     const logs: string[] = [];
     const log = this.integrity.log;
-    this.integrity.log = (level: any, ...args: any[]) => void logs.push(`${level} ${args[0]}`);
+    this.integrity.log = (level: any, ...args: any[]) => void logs.push(`${level} ${args.join(" ")}`);
     try {
       const refusal = async (model: any, uuid: string) => {
         logs.length = 0;
@@ -427,7 +427,10 @@ class RelationIntegrityTest extends WebdaApplicationTest {
         await (model as any).create({ uuid: "r1", topic: "t1" });
         assert.strictEqual(await refusal(RiTopic, "t1"), generic, name);
         assert.strictEqual(logs.length, 1);
-        assert.match(logs[0], /^WARN Cannot delete WebdaTest\/RiTopic t1: .*\.topic still references it$/);
+        assert.match(
+          logs[0],
+          /^WARN Delete refused: "Cannot delete WebdaTest\/RiTopic t1: .*\.topic still references it"$/
+        );
         await useRepository(model as any).delete("r1");
       }
       // Listed by the deleted object
@@ -438,6 +441,11 @@ class RelationIntegrityTest extends WebdaApplicationTest {
       await RiSeal.create({ uuid: "s1", vault: "v1" } as any);
       assert.strictEqual(await refusal(RiTopic, "t1"), generic);
       assert.ok(logs[0].includes(`${NS}/RiVault v1: ${NS}/RiSeal.vault`), logs[0]);
+      // A key cannot forge a line of the log
+      await RiTopic.create({ uuid: "t2\nERROR forged" } as any);
+      await RiUnlisted.create({ uuid: "r2", topic: "t2\nERROR forged" } as any);
+      assert.strictEqual(await refusal(RiTopic, "t2\nERROR forged"), generic);
+      assert.ok(!logs[0].includes("\n") && logs[0].includes("t2\\nERROR forged"), logs[0]);
       // Kept out of the domain by the framework, or unknown
       const models = [useApplication<Application>().getModel("Webda/Ident"), undefined];
       for (const model of models) {

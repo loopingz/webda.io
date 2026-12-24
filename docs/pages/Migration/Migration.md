@@ -41,6 +41,10 @@ migrated as is and its `canAct` allows it.
 
 What to check:
 
+- The `expose` module of `webdac code` changes the project only once every model is decided, and exits with an error until
+  then: only the `@Expose` decorators tell what Webda 3 exposed. Do not remove them by hand on the models it does not
+  report. Once the migration is finished, run it with `--accept-exposed`, or leave it out. See
+  [CodeGen](../Modules/compiler/CodeGen.md).
 - `restrict.update` covered `PUT` and `PATCH`, which are two operations now: `"update"` alone leaves the patch exposed.
 - `restrict` never covered the actions: a list naming the generated operations leaves them exposed too. `@Restrict`
   without list also removes the actions.
@@ -60,9 +64,10 @@ What to check:
   key exists when the `canAct` of the parent allows `get`. The `expose` module of `webdac code` writes a bare `@Restrict`
   on them and reports each one, as this is a choice to make:
   - **with `@Restrict`**, no route is added, but what Webda 3 did serve for these models is gone: with `@webda/graphql`,
-    their get and query fields at the root of the schema, their `create`, `update` and `delete` mutations and their
-    subscriptions; their operations by id (`Drawer.Create`...), which the async service could launch; and, for a subclass,
-    its objects through the operations of its exposed parent;
+    their get and query fields at the root of the schema, the `create`, `update` and `delete` mutations their `@Expose`
+    left open, their subscriptions, and the relation fields of the other types to them; their operations by id
+    (`Drawer.Create`...), which the async service could launch; and, for a subclass, its objects through the operations
+    of its exposed parent;
   - **without it**, all of this is served, and so are REST routes that Webda 3 did not have: `canAct` alone protects them.
 - A model without `@Expose` could be served by the `expose` URL of its store. Webda 4 has no such parameter, and the
   `expose` module of `webdac code` restricts these models as the others: remove the `@Restrict` it wrote on them to have

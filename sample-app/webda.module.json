@@ -5059,9 +5059,6 @@
         "locale": {
           "type": "string"
         },
-        "email": {
-          "type": "string"
-        },
         "uuid": {
           "type": "string"
         }
@@ -5203,7 +5200,10 @@
             },
             "email": {
               "description": "Contain main user email if exists",
-              "type": "string"
+              "format": "email",
+              "maxLength": 254,
+              "type": "string",
+              "x-webda-sanitize": "none"
             },
             "images": {
               "WebdaBehavior": "Webda/BinariesImpl",
@@ -5281,8 +5281,19 @@
               "type": "string"
             },
             "email": {
-              "description": "Contain main user email if exists",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "description": "An e-mail address",
+                  "format": "email",
+                  "maxLength": 254,
+                  "type": "string",
+                  "x-webda-sanitize": "none"
+                }
+              ],
+              "description": "Contain main user email if exists"
             },
             "keys": {
               "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
@@ -5321,192 +5332,6 @@
         },
         "Stored": {
           "$schema": "http://json-schema.org/draft-07/schema#",
-          "additionalProperties": false,
-          "definitions": {
-            "Record<string, any>": {
-              "WebdaBehavior": "Webda/UserKeys",
-              "additionalProperties": {},
-              "description": "Construct a type with a set of properties K of type T",
-              "type": "object"
-            },
-            "StoredBinaryInfo<{ width: number; height: number; }>": {
-              "WebdaBehavior": "Webda/Binary",
-              "additionalProperties": false,
-              "description": "The file information of a binary attached to a model, as stored and as sent to clients: without the `challenge`\n(the proof of possession, see {@link BinaryFileInfo})",
-              "properties": {
-                "hash": {
-                  "description": "Hash of the binary",
-                  "type": "string"
-                },
-                "metadata": {
-                  "$ref": "#/definitions/profilePicture%24metadata",
-                  "description": "Metadatas stored along with the binary"
-                },
-                "mimetype": {
-                  "description": "Mimetype",
-                  "type": "string"
-                },
-                "name": {
-                  "description": "Name of the file",
-                  "type": "string"
-                },
-                "size": {
-                  "description": "Size of the file",
-                  "type": "number"
-                }
-              },
-              "readOnly": true,
-              "required": [
-                "mimetype",
-                "name",
-                "size"
-              ],
-              "type": "object"
-            },
-            "StoredBinaryInfo<{}>": {
-              "additionalProperties": false,
-              "description": "The file information of a binary attached to a model, as stored and as sent to clients: without the `challenge`\n(the proof of possession, see {@link BinaryFileInfo})",
-              "properties": {
-                "hash": {
-                  "description": "Hash of the binary",
-                  "type": "string"
-                },
-                "metadata": {
-                  "$ref": "#/definitions/images%5B%5D%24metadata",
-                  "description": "Metadatas stored along with the binary"
-                },
-                "mimetype": {
-                  "description": "Mimetype",
-                  "type": "string"
-                },
-                "name": {
-                  "description": "Name of the file",
-                  "type": "string"
-                },
-                "size": {
-                  "description": "Size of the file",
-                  "type": "number"
-                }
-              },
-              "required": [
-                "mimetype",
-                "name",
-                "size"
-              ],
-              "type": "object"
-            },
-            "images[]$metadata": {
-              "additionalProperties": false,
-              "type": "object"
-            },
-            "profilePicture$metadata": {
-              "additionalProperties": false,
-              "properties": {
-                "height": {
-                  "type": "number"
-                },
-                "width": {
-                  "type": "number"
-                }
-              },
-              "required": [
-                "height",
-                "width"
-              ],
-              "type": "object"
-            }
-          },
-          "description": "User model",
-          "properties": {
-            "_avatar": {
-              "description": "Define the user avatar if exists",
-              "readOnly": true,
-              "type": "string"
-            },
-            "_escrowAttempts": {
-              "description": "Escrow fetches counted since the last device registration (see {@link UserKeys.getEscrow})",
-              "readOnly": true,
-              "type": "number"
-            },
-            "_lastEscrowAttemptAt": {
-              "description": "Timestamp (ms) of the last counted escrow fetch",
-              "readOnly": true,
-              "type": "number"
-            },
-            "_lastMfaAttemptAt": {
-              "description": "Timestamp (ms) of the last counted MFA attempt",
-              "readOnly": true,
-              "type": "number"
-            },
-            "_mfaAttempts": {
-              "description": "MFA attempts counted since last success",
-              "readOnly": true,
-              "type": "number"
-            },
-            "company": {
-              "description": "Company the user belongs to",
-              "type": "string"
-            },
-            "displayName": {
-              "Frontend": true,
-              "description": "Display name for this user",
-              "optional": true,
-              "type": "string"
-            },
-            "email": {
-              "description": "Contain main user email if exists",
-              "type": "string"
-            },
-            "images": {
-              "WebdaBehavior": "Webda/BinariesImpl",
-              "description": "Images",
-              "items": {
-                "$ref": "#/definitions/StoredBinaryInfo%3C%7B%7D%3E"
-              },
-              "readOnly": true,
-              "type": "array"
-            },
-            "keys": {
-              "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
-              "description": "End-to-end encryption keys: public keys, encrypted keyring and its escrows, devices"
-            },
-            "locale": {
-              "description": "Contains the locale of the user if known",
-              "type": "string"
-            },
-            "mfa": {
-              "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
-              "description": "Multi-Factor Authentication credentials"
-            },
-            "name": {
-              "description": "User's display name",
-              "type": "string"
-            },
-            "password": {
-              "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
-              "description": "Password credential"
-            },
-            "profilePicture": {
-              "$ref": "#/definitions/StoredBinaryInfo%3C%7B%20width%3A%20number%3B%20height%3A%20number%3B%20%7D%3E",
-              "description": "Profile picture"
-            },
-            "uuid": {
-              "description": "UUID of the model",
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          "required": [
-            "_escrowAttempts",
-            "_mfaAttempts",
-            "company",
-            "displayName",
-            "images",
-            "name",
-            "profilePicture",
-            "uuid"
-          ],
-          "type": "object",
           "$webda": "toJSON$return"
         }
       },

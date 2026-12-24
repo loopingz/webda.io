@@ -4,7 +4,7 @@ import { User } from "./user.model.js";
 import { SimpleUser } from "./simpleuser.model.js";
 import { UserKeys } from "./userkeys.model.js";
 import { WebdaApplicationTest } from "../test/application";
-import { MemoryRepository, ModelLink, registerRepository, WEBDA_STORAGE } from "@webda/models";
+import { Email, InvalidEmail, MemoryRepository, ModelLink, registerRepository, WEBDA_STORAGE } from "@webda/models";
 import { ResourceAcl } from "./aclmodel.js";
 import { EncryptedField } from "./encrypted.model.js";
 import { Ident, InvalidIdent } from "./ident.model.js";
@@ -54,6 +54,21 @@ class UserTest extends WebdaApplicationTest {
   async userCov() {
     const user = await User.create({}, false);
     assert.deepStrictEqual(user.getRoles(), []);
+  }
+
+  @test
+  async emailAttribute() {
+    const user: any = new User();
+    user.email = "Jane@X.com";
+    assert.ok(user.email instanceof Email);
+    assert.strictEqual(user.getEmail(), "jane@x.com");
+    assert.strictEqual(user.toPublicEntry().email, "jane@x.com");
+    assert.throws(() => (user.email = "nope"), InvalidEmail);
+    assert.strictEqual(user.getEmail(), "jane@x.com");
+    user.email = undefined;
+    assert.strictEqual(user.getEmail(), undefined);
+    assert.strictEqual(user.toPublicEntry().email, undefined);
+    assert.strictEqual(new User({ email: "Jane+A@X.com" } as any).getEmail(), "jane+a@x.com");
   }
 
   @test
@@ -199,7 +214,7 @@ class UserTest extends WebdaApplicationTest {
     ident.setUser(u);
     assert.strictEqual(ident.getUser().toString(), "u-cov");
     assert.strictEqual(ident.getEmail(), undefined);
-    ident.email = "explicit@test.com";
+    (ident as any).email = "explicit@test.com";
     assert.strictEqual(ident.getEmail(), "explicit@test.com");
     assert.strictEqual(await ident.canAct(unmaskedCtx, "get"), "You can't act on this ident");
     unmaskedCtx.getSession().login("u-cov", "id1");

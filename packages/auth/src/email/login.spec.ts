@@ -1,6 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { Ident } from "@webda/core";
+import { vi } from "vitest";
+import { Ident, Password, useService } from "@webda/core";
 import { EmailTest } from "../test/emailtest.js";
 import { AccountExists, InvalidCredentials, PasswordPolicyError, Throttled } from "../errors.js";
 
@@ -149,7 +150,7 @@ class EmailLoginTest extends EmailTest {
     assert.notStrictEqual(res.user.uuid, "forced");
     assert.strictEqual(res.user.displayName, "S");
     const user: any = await this.auth.getUserModel().ref(res.user.uuid).get();
-    assert.strictEqual(user.email, "s@x.com");
+    assert.strictEqual(user.getEmail(), "s@x.com");
     assert.ok(await user.password.verify("longenough"));
     assert.strictEqual(user._foo, undefined);
   }
@@ -430,5 +431,151 @@ class EmailLoginTest extends EmailTest {
       (await this.op<any[]>("Auth.Providers")).filter(p => p.name !== "google"),
       [{ name: "email", type: "password" }]
     );
+  }
+
+  @test
+  async registerRefusesAnInvalidEmail() {
+    const users = (await this.auth.getUserModel().query("")).results.length;
+    // Same answer as the inputs refused before the address was validated
+    const refused = await this.op("Auth.Email.Register", { email: "", password: "longenough" }).catch(e => e);
+    assert.strictEqual(refused.code, "INVALID_IDENT");
+    for (const mode of ["after", "none", "before"] as const) {
+      this.email.getParameters().verification = mode;
+      const err: any = await this.op("Auth.Email.Register", { email: "Nope", password: "longenough" }).catch(e => e);
+      assert.strictEqual(err.code, refused.code, mode);
+      assert.strictEqual(err.getResponseCode(), 400);
+      assert.ok(!/nope/i.test(err.message));
+    }
+    await this.email.flushMails();
+    assert.ok(!(await Ident.ref(Ident.key("nope", "email")).exists()));
+    assert.strictEqual((await this.auth.getUserModel().query("")).results.length, users);
+    assert.strictEqual(this.mailer.sent.length, 0);
+  }
+
+  @test
+  async startVerificationRefusesAnInvalidEmail() {
+    const logged = await this.ctx();
+    await this.op("Auth.Email.Register", { email: "svi@x.com", password: "longenough" }, logged);
+    await this.email.flushMails();
+    this.mailer.sent = [];
+    for (const ctx of [undefined, logged]) {
+      for (const email of ["", "Nope"]) {
+        await assert.rejects(() => this.op("Auth.Email.StartVerification", { email }, ctx), { code: "INVALID_IDENT" });
+      }
+    }
+    await this.email.flushMails();
+    assert.strictEqual(this.mailer.sent.length, 0);
+    assert.ok(!(await Ident.ref(Ident.key("nope", "email")).exists()));
+  }
+
+  @test
+  async loginWithAnInvalidEmailAnswersAsAWrongPassword() {
+    await this.op("Auth.Email.Register", { email: "wp@x.com", password: "longenough" });
+    const verify = vi.spyOn(Password.prototype, "verify");
+    try {
+      const wrong = await this.op("Auth.Email.Login", { email: "wp@x.com", password: "badbadbad" }).catch(e => e);
+      const checks = verify.mock.calls.length;
+      const invalid = await this.op("Auth.Email.Login", { email: "nope", password: "badbadbad" }).catch(e => e);
+      assert.strictEqual(invalid.code, code(InvalidCredentials));
+      assert.strictEqual(invalid.message, wrong.message);
+      assert.strictEqual(invalid.getResponseCode(), wrong.getResponseCode());
+      // The dummy hash is checked too
+      assert.strictEqual(checks, 1);
+      assert.strictEqual(verify.mock.calls.length, 2);
+    } finally {
+      verify.mockRestore();
+    }
+  }
+
+  @test
+  async tagAndDotsStillNameOtherAccounts() {
+    await this.op("Auth.Email.Register", { email: "J.Doe+a@gmail.com", password: "longenough" });
+    assert.ok(await Ident.ref(Ident.key("j.doe+a@gmail.com", "email")).exists());
+    for (const email of ["jdoe@gmail.com", "j.doe@gmail.com", "jdoe+a@gmail.com"]) {
+      await rejectsWith(() => this.op("Auth.Email.Login", { email, password: "longenough" }), InvalidCredentials);
+    }
+    const res: any = await this.op("Auth.Email.Register", { email: "jdoe@gmail.com", password: "longenough" });
+    assert.strictEqual(res.status, "ok");
+  }
+
+  @test
+  async identsReturnStrings() {
+    const ctx = await this.ctx();
+    await this.op("Auth.Email.Register", { email: "Ids@X.com", password: "longenough" }, ctx);
+    const [ident] = await this.inContext(ctx, () => this.auth.idents());
+    assert.strictEqual(ident.email, "ids@x.com");
+  }
+
+  @test
+  async unlinkedEventHasAStringEmail() {
+    const ctx = await this.ctx();
+    await this.op("Auth.Email.Register", { email: "ul@x.com", password: "longenough" }, ctx);
+    await this.inContext(ctx, () =>
+      this.auth.complete({
+        provider: "google",
+        providerUid: "ul1",
+        email: "UL@x.com",
+        emailVerified: false,
+        amr: ["oauth"]
+      })
+    );
+    let event: any;
+    this.auth.on("Authentication.Unlinked", evt => {
+      event = evt;
+    });
+    await this.op("Auth.Unlink", { provider: "google", providerUid: "ul1" }, ctx);
+    assert.strictEqual(event.ident.email, "ul@x.com");
+  }
+
+  @test
+  async legacyInvalidEmailStillLogsInAndRecovers() {
+    // An account registered before the address was validated, as its raw rows
+    const storage: Map<string, string> = (useService("AuthStore" as any) as any).storage;
+    const hash = new Password();
+    await hash.set("longenough");
+    storage.set(
+      "legacy1",
+      JSON.stringify({
+        uuid: "legacy1",
+        __type: "Webda/User",
+        email: "root@localhost",
+        displayName: "Root",
+        password: { __hash: hash.__hash }
+      })
+    );
+    storage.set(
+      "root@localhost:email",
+      JSON.stringify({
+        __type: "Webda/Ident",
+        providerUid: "root@localhost",
+        provider: "email",
+        _user: "legacy1",
+        email: "root@localhost"
+      })
+    );
+    const ctx = await this.ctx();
+    const res: any = await this.op("Auth.Email.Login", { email: "Root@localhost", password: "longenough" }, ctx);
+    assert.strictEqual(res.status, "ok");
+    assert.strictEqual(res.user.email, "root@localhost");
+    assert.strictEqual(ctx.getCurrentUserId(), "legacy1");
+    const [ident] = await this.inContext(ctx, () => this.auth.idents());
+    assert.strictEqual(ident.email, "root@localhost");
+    // Both save the user again
+    await this.op("Auth.Password.Change", { current: "longenough", next: "longenough2" }, ctx);
+    await this.op("Auth.Password.StartRecovery", { email: "root@localhost" });
+    await this.email.flushMails();
+    assert.strictEqual(this.mailer.sent[0].to, "root@localhost");
+    await this.op("Auth.Password.Recover", { token: this.tokenOf(this.lastMailUrl()), password: "brandnewpass" });
+    const again: any = await this.op("Auth.Email.Login", { email: "root@localhost", password: "brandnewpass" });
+    assert.strictEqual(again.status, "ok");
+    assert.strictEqual((await this.auth.getUserModel().ref("legacy1").get()).getEmail(), "root@localhost");
+  }
+
+  @test
+  async recoveryOfAnInvalidEmailRevealsNothing() {
+    assert.strictEqual(await this.op("Auth.Password.StartRecovery", { email: "nope" }), undefined);
+    assert.strictEqual(await this.op("Auth.Password.StartRecovery", { email: "unknown@x.com" }), undefined);
+    await this.email.flushMails();
+    assert.strictEqual(this.mailer.sent.length, 0);
   }
 }

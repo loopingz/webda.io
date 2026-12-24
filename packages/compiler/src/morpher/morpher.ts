@@ -2,7 +2,7 @@ import { Project, ProjectOptions, SourceFile } from "ts-morph";
 import { updateImports } from "./imports.js";
 import { removeFilterRegistrations } from "./capabilities.js";
 import { annotatePrefixedAttributes } from "./visibility.js";
-import { migrateExpose } from "./expose.js";
+import { isExposeIncomplete, migrateExpose } from "./expose.js";
 import { useLog, useWorkerOutput } from "@webda/workout";
 import { diffLines } from "diff";
 
@@ -42,6 +42,10 @@ type WebdaMorpherOptions = {
    * List of modules to check
    */
   modules?: string[];
+  /**
+   * Restrict the models without decorator where the `expose` module cannot tell whether they were migrated
+   */
+  restrictAll?: boolean;
 };
 
 /** Applies a set of source migration modules (import moves, capability registrations) to project source files */
@@ -57,7 +61,7 @@ export class WebdaMorpher {
     updateImports: sourceFile => updateImports(sourceFile, replacePackages),
     capabilities: removeFilterRegistrations,
     visibility: annotatePrefixedAttributes,
-    expose: migrateExpose
+    expose: sourceFile => migrateExpose(sourceFile, { restrictAll: this.options.restrictAll })
   };
 
   /** Create a new WebdaMorpher.
@@ -66,6 +70,14 @@ export class WebdaMorpher {
   constructor(protected options: WebdaMorpherOptions = {}) {
     this.project = new Project(options.project);
     this.options.modules ??= Object.keys(this.modules);
+  }
+
+  /**
+   * Whether a module reported something it could not migrate and that a person has to settle
+   * @returns true when the migration is not complete
+   */
+  get incomplete(): boolean {
+    return isExposeIncomplete(this.project);
   }
 
   /**

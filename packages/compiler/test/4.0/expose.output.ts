@@ -73,6 +73,54 @@ class Internal extends CoreModel {}
 export class Ignored extends CoreModel {}
 
 /** Its parent had no route */
+@Restrict
 export class Drawer extends CoreModel {
   vault: ModelParent<Vault>;
+}
+
+/** Nor has it, at any depth */
+@Restrict
+export class Folder extends CoreModel {
+  drawer?: ModelParent<Drawer>;
+}
+
+@Restrict
+export class Sheet extends CoreModel {
+  folder: ModelParent<Folder>;
+}
+
+/** Inherits the parent it is nested under */
+export class SmallDrawer extends Drawer {}
+
+/** Inherits its exposure, not its parent */
+@Restrict
+export class Annex extends City {
+  vault: ModelParent<Vault>;
+}
+
+/** No model of the framework was exposed */
+@Restrict
+export class Badge extends CoreModel {
+  user: ModelParent<User>;
+}
+
+/** Nested under each other, none is a root */
+@Restrict
+export class Chicken extends CoreModel {
+  egg: ModelParent<Egg>;
+}
+
+@Restrict
+export class Egg extends CoreModel {
+  chicken: ModelParent<Chicken>;
+}
+
+/** Its parent had a route */
+export class District extends CoreModel {
+  city: ModelParent<City>;
+}
+
+@Restrict("delete")
+export class House extends CoreModel {
+  district: ModelParent<District>;
 }

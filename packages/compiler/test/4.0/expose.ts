@@ -86,3 +86,50 @@ export class Ignored extends CoreModel {}
 export class Drawer extends CoreModel {
   vault: ModelParent<Vault>;
 }
+
+/** Nor has it, at any depth */
+@Expose({ restrict: { create: true } })
+export class Folder extends CoreModel {
+  drawer?: ModelParent<Drawer>;
+}
+
+@Expose()
+export class Sheet extends CoreModel {
+  folder: ModelParent<Folder>;
+}
+
+/** Inherits the parent it is nested under */
+export class SmallDrawer extends Drawer {}
+
+/** Inherits its exposure, not its parent */
+export class Annex extends City {
+  vault: ModelParent<Vault>;
+}
+
+/** No model of the framework was exposed */
+@Expose()
+export class Badge extends CoreModel {
+  user: ModelParent<User>;
+}
+
+/** Nested under each other, none is a root */
+@Expose()
+export class Chicken extends CoreModel {
+  egg: ModelParent<Egg>;
+}
+
+@Expose()
+export class Egg extends CoreModel {
+  chicken: ModelParent<Chicken>;
+}
+
+/** Its parent had a route */
+@Expose()
+export class District extends CoreModel {
+  city: ModelParent<City>;
+}
+
+@Expose({ restrict: { delete: true } })
+export class House extends CoreModel {
+  district: ModelParent<District>;
+}

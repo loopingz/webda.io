@@ -1,13 +1,4 @@
-import {
-  ClassDeclaration,
-  Decorator,
-  Expression,
-  ImportSpecifier,
-  Node,
-  Project,
-  SourceFile,
-  SyntaxKind
-} from "ts-morph";
+import { ClassDeclaration, Decorator, ImportSpecifier, Node, Project, SourceFile, SyntaxKind } from "ts-morph";
 import { useLog } from "@webda/workout";
 
 /**
@@ -69,6 +60,8 @@ type ModelNode = {
   decorators: Decorator[];
   /** Exposure in Webda 3 */
   exposure: Exposure;
+  /** Exposed, but Webda 3 stopped before it: a parent it is nested under had no route */
+  unreachable?: boolean;
   /** What its `@Restrict` keeps out in Webda 4, its ancestors included */
   restricted: "all" | "unknown" | string[];
   plan: Plan;
@@ -87,6 +80,19 @@ type State = {
   exposures: Map<string, Exposure>;
   /** Hide the models without `@Expose`: the project was not migrated when it was first read */
   hide: boolean;
+  /** Something was reported that a person has to settle */
+  incomplete: boolean;
+};
+
+/**
+ * Options of the module
+ */
+export type ExposeOptions = {
+  /**
+   * Restrict the models without decorator where the module cannot tell whether they were migrated: a project without
+   * any `@Expose` nor `@Restrict`, or with both
+   */
+  restrictAll?: boolean;
 };
 
 /**
@@ -104,6 +110,15 @@ function classKey(declaration: ClassDeclaration): string {
 }
 
 /**
+ * Whether an import is one of `@webda/core`, or of one of its files
+ * @param specifier - the module specifier
+ * @returns true for `@webda/core`
+ */
+function isCore(specifier: string): boolean {
+  return specifier === "@webda/core" || specifier.startsWith("@webda/core/");
+}
+
+/**
  * Named imports of `@webda/core`
  * @param sourceFile - the file
  * @param name - the exported name
@@ -112,7 +127,7 @@ function classKey(declaration: ClassDeclaration): string {
 function coreImports(sourceFile: SourceFile, name: string): ImportSpecifier[] {
   return sourceFile
     .getImportDeclarations()
-    .filter(declaration => declaration.getModuleSpecifierValue() === "@webda/core")
+    .filter(declaration => isCore(declaration.getModuleSpecifierValue()))
     .flatMap(declaration => declaration.getNamedImports())
     .filter(named => named.getName() === name);
 }
@@ -127,20 +142,57 @@ function localName(named: ImportSpecifier): string {
 }
 
 /**
+ * Ways to write an export of `@webda/core` in a file
+ * @param sourceFile - the file
+ * @param name - the exported name
+ * @returns the names, qualified by their namespace for `import * as`
+ */
+function coreNames(sourceFile: SourceFile, name: string): string[] {
+  const namespaces = sourceFile
+    .getImportDeclarations()
+    .filter(declaration => isCore(declaration.getModuleSpecifierValue()))
+    .flatMap(declaration => declaration.getNamespaceImport()?.getText() ?? []);
+  return [...coreImports(sourceFile, name).map(localName), ...namespaces.map(namespace => `${namespace}.${name}`)];
+}
+
+/**
  * Decorators of a class imported from `@webda/core`
  * @param declaration - the class
  * @param name - the exported name of the decorator
  * @returns the decorators
  */
 function coreDecorators(declaration: ClassDeclaration, name: string): Decorator[] {
-  const names = coreImports(declaration.getSourceFile(), name).map(localName);
-  return declaration.getDecorators().filter(decorator => names.includes(decorator.getName()));
+  const names = coreNames(declaration.getSourceFile(), name);
+  return declaration.getDecorators().filter(decorator => names.includes(decorator.getFullName()));
+}
+
+/**
+ * Whether a file uses an export of `@webda/core`
+ * @param sourceFile - the file
+ * @param name - the exported name
+ * @returns true when it is imported, or read from the namespace
+ */
+function usesCore(sourceFile: SourceFile, name: string): boolean {
+  if (coreImports(sourceFile, name).length) return true;
+  const names = coreNames(sourceFile, name);
+  return (
+    names.length > 0 &&
+    sourceFile
+      .getDescendantsOfKind(SyntaxKind.PropertyAccessExpression)
+      .some(expression => names.includes(expression.getText()))
+  );
 }
 
 /**
  * Report something on a class, at the position of a node (the class by default)
  */
-type Warn = (declaration: ClassDeclaration, message: string, node?: Node) => void;
+type Report = (declaration: ClassDeclaration, message: string, node?: Node) => void;
+
+/**
+ * The two kinds of reports: `warn` tells what was done, `fail` what is left to a person and keeps the run from
+ * succeeding
+ */
+type Reports = { warn: Report; fail: Report };
 
 /**
  * Read the options of an `@Expose`
@@ -184,38 +236,52 @@ function propertyName(property: Node): string | undefined {
 }
 
 /**
- * The classes an `extends` names: the class, or the ones given to a mixin
- * @param heritage - the expression after `extends`
+ * What a class is: a model, something else, or a class whose base cannot be resolved
+ */
+type ClassKind = "model" | "other" | "unresolved";
+
+/**
+ * The classes a class extends: the ones its `extends` names, those given to a mixin included, and the ones it resolves to
+ * @param declaration - the class
  * @returns the names, with their declaration when it is found
  */
-function heritageClasses(heritage: Expression): { name: string; declaration?: ClassDeclaration }[] {
+function baseClasses(declaration: ClassDeclaration): { name: string; declaration?: ClassDeclaration }[] {
+  const heritage = declaration.getExtends()?.getExpression();
+  if (!heritage) return [];
   const identifiers = Node.isIdentifier(heritage) ? [heritage] : heritage.getDescendantsOfKind(SyntaxKind.Identifier);
-  return identifiers.map(identifier => {
+  const classOf = (declarations: Node[] = []) => declarations.find(node => Node.isClassDeclaration(node));
+  const named = identifiers.map(identifier => {
     const symbol = identifier.getSymbol();
-    const declarations = (symbol?.getAliasedSymbol() ?? symbol)?.getDeclarations() ?? [];
-    return { name: identifier.getText(), declaration: declarations.find(node => Node.isClassDeclaration(node)) };
+    const found = classOf((symbol?.getAliasedSymbol() ?? symbol)?.getDeclarations());
+    return { name: found?.getName() ?? identifier.getText(), declaration: found };
   });
+  // A mixin kept in a variable names no class
+  const resolved = declaration
+    .getType()
+    .getBaseTypes()
+    .flatMap(type => (type.isIntersection() ? type.getIntersectionTypes() : [type]))
+    .flatMap(type => classOf(type.getSymbol()?.getDeclarations()) ?? [])
+    .map(found => ({ name: found.getName() ?? "", declaration: found }));
+  return [...named, ...resolved];
 }
 
 /**
- * Whether a class is a model: tagged `@WebdaModel`, or extending a model of Webda or of the project
+ * Tell the models apart: tagged `@WebdaModel`, or extending a model of Webda or of the project
  * @param declaration - the class
- * @returns true for a model
+ * @returns what it is
  */
-function isModel(declaration: ClassDeclaration): boolean {
-  if (hasTag(declaration, "WebdaModel")) return true;
+function classKind(declaration: ClassDeclaration): ClassKind {
+  if (hasTag(declaration, "WebdaModel")) return "model";
   const heritage = declaration.getExtends()?.getExpression();
-  if (!heritage) return false;
-  return heritageClasses(heritage).some(parent => {
+  if (!heritage) return "other";
+  const kinds = baseClasses(declaration).map(({ name, declaration: base }): ClassKind => {
     // A class of the project is what it extends, whatever its name
-    if (parent.declaration && !parent.declaration.getSourceFile().isDeclarationFile())
-      return isModel(parent.declaration);
-    return (
-      parent.name.endsWith("Model") ||
-      FRAMEWORK_MODELS.includes(parent.name) ||
-      (parent.declaration !== undefined && isModel(parent.declaration))
-    );
+    const own = base && !base.getSourceFile().isDeclarationFile();
+    if (!own && (name.endsWith("Model") || FRAMEWORK_MODELS.includes(name))) return "model";
+    return base ? classKind(base) : "other";
   });
+  if (kinds.includes("model")) return "model";
+  return kinds.includes("unresolved") || heritage.getType().isAny() ? "unresolved" : "other";
 }
 
 /**
@@ -238,10 +304,9 @@ function collectModels(project: Project): ModelNode[] {
   const add = (declaration: ClassDeclaration): ModelNode => {
     let node = nodes.get(declaration);
     if (node) return node;
-    const heritage = declaration.getExtends()?.getExpression();
-    const parent = (heritage ? heritageClasses(heritage) : [])
+    const parent = baseClasses(declaration)
       .map(candidate => candidate.declaration)
-      .find(candidate => candidate && isProjectFile(candidate.getSourceFile()) && isModel(candidate));
+      .find(candidate => candidate && isProjectFile(candidate.getSourceFile()) && classKind(candidate) === "model");
     const parentNode = parent && add(parent);
     node = {
       declaration,
@@ -258,7 +323,7 @@ function collectModels(project: Project): ModelNode[] {
   };
   for (const sourceFile of project.getSourceFiles().filter(isProjectFile)) {
     for (const declaration of sourceFile.getClasses()) {
-      if (isModel(declaration) || coreDecorators(declaration, "Expose").length) add(declaration);
+      if (classKind(declaration) === "model" || coreDecorators(declaration, "Expose").length) add(declaration);
     }
   }
   return [...nodes.values()];
@@ -276,20 +341,103 @@ function isProjectFile(sourceFile: SourceFile): boolean {
 /**
  * What Webda 3 exposed of a model: its own `@Expose`, else the one it inherits, else nothing
  * @param node - the model, its parent already read
+ * @param hide - a model without decorator was not exposed
  * @returns the exposure, and why its own `@Expose` cannot be translated
  */
-function readExposure(node: ModelNode): { exposure: Exposure; reason?: string } {
-  if (node.declaration.getStaticProperty("Expose")) {
+function readExposure(node: ModelNode, hide: boolean): { exposure: Exposure; reason?: string } {
+  const { declaration, decorators, parent } = node;
+  if (declaration.getStaticProperty("Expose")) {
     return { exposure: "unknown", reason: "static Expose is not read by Webda 4" };
   }
-  if (!node.decorators.length) return { exposure: node.parent?.exposure ?? "hidden" };
-  const options = node.decorators.length > 1 ? { reason: "it is there twice" } : readExpose(node.decorators[0]);
-  return Array.isArray(options) ? { exposure: options } : { exposure: "unknown", ...options };
+  if (decorators.length) {
+    const options = decorators.length > 1 ? { reason: "it is there twice" } : readExpose(decorators[0]);
+    return Array.isArray(options) ? { exposure: options } : { exposure: "unknown", ...options };
+  }
+  if (declaration.getDecorators().some(decorator => decorator.getName() === "Expose")) {
+    return { exposure: "unknown", reason: "it is not imported from @webda/core" };
+  }
+  // Partly migrated: hidden by a bare @Restrict, or left exposed
+  const restrict = coreDecorators(declaration, "Restrict");
+  if (restrict.length) return { exposure: restrict.some(decorator => decorator.getArguments().length) ? [] : "hidden" };
+  return { exposure: parent?.exposure ?? (hide ? "hidden" : []) };
 }
 
 /**
- * Whether the compiler registers a class as a model: exported, not `@WebdaIgnore`, not in a test. Nothing exposes the
- * others
+ * Whether a model was a root of the domain by the option of its `@Expose`, or of the one it inherits
+ * @param node - the model
+ * @returns true or false, undefined when the options cannot be read
+ */
+function isRoot(node: ModelNode): boolean | undefined {
+  const [decorator] = node.decorators;
+  if (!decorator) return node.parent ? isRoot(node.parent) : node.exposure === "unknown" ? undefined : false;
+  const [options] = decorator.getArguments();
+  if (!options) return false;
+  if (!Node.isObjectLiteralExpression(options)) return undefined;
+  const root = options.getProperties().find(option => propertyName(option) === "root");
+  if (root) {
+    const value = Node.isPropertyAssignment(root) ? root.getInitializer() : undefined;
+    return Node.isTrueLiteral(value) || (Node.isFalseLiteral(value) ? false : undefined);
+  }
+  return options.getProperties().every(option => propertyName(option) !== undefined) ? false : undefined;
+}
+
+/**
+ * The `ModelParent` attributes of a model, those of its ancestors included
+ * @param declaration - the class
+ * @returns the class each one names, undefined when it is not found
+ */
+function parentRelations(
+  declaration: ClassDeclaration
+): { attribute: string; name: string; target?: ClassDeclaration }[] {
+  const own = declaration.getProperties().flatMap(property => {
+    const type = property.getTypeNode();
+    if (property.isStatic() || !Node.isTypeReference(type)) return [];
+    if (type.getTypeName().getText().split(".").pop() !== "ModelParent") return [];
+    const argument = type.getTypeArguments()[0];
+    const symbol = Node.isTypeReference(argument) ? argument.getTypeName().getSymbol() : undefined;
+    const declarations = (symbol?.getAliasedSymbol() ?? symbol)?.getDeclarations() ?? [];
+    return [
+      {
+        attribute: property.getName(),
+        name: argument?.getText() ?? "?",
+        target: declarations.find(node => Node.isClassDeclaration(node))
+      }
+    ];
+  });
+  const bases = new Set(baseClasses(declaration).flatMap(({ declaration: base }) => base ?? []));
+  const inherited = [...bases].flatMap(parentRelations).filter(({ attribute }) => !declaration.getProperty(attribute));
+  return [...own, ...inherited];
+}
+
+/**
+ * Whether Webda 3 gave a route to a model: it walked from the roots to the exposed models nested under them, and stopped
+ * at the first one that was not exposed
+ * @param node - the model
+ * @param nodes - the models of the project
+ * @param seen - the models already met, a loop of parents has no root
+ * @returns true or false, undefined when it cannot be told
+ */
+function hasRoute(node: ModelNode, nodes: ModelNode[], seen: ModelNode[] = []): boolean | undefined {
+  if (node.exposure === "hidden" || seen.includes(node)) return false;
+  const root = isRoot(node);
+  if (root) return true;
+  const relations = parentRelations(node.declaration);
+  if (!relations.length) return true;
+  const routes = relations.map(({ target }) => {
+    if (!target) return undefined;
+    const parent = nodes.find(candidate => candidate.declaration === target);
+    if (parent) return isRegistered(target) ? hasRoute(parent, nodes, [...seen, node]) : false;
+    // The packages of Webda 3 exposed none of their models
+    return /\/node_modules\/@webda\//.test(target.getSourceFile().getFilePath()) ? false : undefined;
+  });
+  if (routes.every(route => route === true)) return true;
+  // Without a readable `root`, the model may have been one
+  return root === false && routes.every(route => route === false) ? false : undefined;
+}
+
+/**
+ * Whether the compiler registers a class as a model: exported, not `@WebdaIgnore`, not in a `*.spec.ts`. Nothing exposes
+ * the others
  * @param declaration - the class
  * @returns true when it is registered
  */
@@ -297,7 +445,7 @@ function isRegistered(declaration: ClassDeclaration): boolean {
   return (
     declaration.isExported() &&
     !hasTag(declaration, "WebdaIgnore") &&
-    !/\.(spec|test)\.[mc]?tsx?$/.test(declaration.getSourceFile().getBaseName())
+    !declaration.getSourceFile().getBaseName().endsWith(".spec.ts")
   );
 }
 
@@ -308,7 +456,8 @@ function isRegistered(declaration: ClassDeclaration): boolean {
  */
 function hasExposedChild(node: ModelNode): boolean {
   return node.children.some(
-    child => (child.exposure !== "hidden" && isRegistered(child.declaration)) || hasExposedChild(child)
+    child =>
+      (child.exposure !== "hidden" && !child.unreachable && isRegistered(child.declaration)) || hasExposedChild(child)
   );
 }
 
@@ -317,9 +466,10 @@ function hasExposedChild(node: ModelNode): boolean {
  * @param node - the model
  * @param reason - why its own `@Expose` cannot be translated
  * @param hide - hide the models Webda 3 did not expose
- * @param warn - reports on a class
+ * @param reports - reports on a class
  */
-function decide(node: ModelNode, reason: string | undefined, hide: boolean, warn: Warn): void {
+function decide(node: ModelNode, reason: string | undefined, hide: boolean, reports: Reports): void {
+  const { fail, warn } = reports;
   const { declaration, exposure, decorators } = node;
   const name = classKey(declaration);
   const inherited = node.parent?.restricted ?? [];
@@ -335,7 +485,7 @@ function decide(node: ModelNode, reason: string | undefined, hide: boolean, warn
   if (reason) {
     node.restricted = "unknown";
     const options = decorators.map(decorator => decorator.getText().replace(/\s+/g, " ")).join(" ");
-    warn(
+    fail(
       declaration,
       `@Expose of ${name} is not migrated, ${reason}. Replace it with @Restrict, naming the operations to keep out` +
         (options ? `: ${options}` : ""),
@@ -350,32 +500,43 @@ function decide(node: ModelNode, reason: string | undefined, hide: boolean, warn
     node.restricted = "unknown";
     return;
   }
-  if (exposure === "hidden") {
-    if (!hide || existing.length || inherited === "all" || !isRegistered(declaration)) return;
+  if (existing.length && decorators.length) {
+    fail(declaration, `${name} has both @Expose and @Restrict: remove @Expose`, decorators[0]);
+    return;
+  }
+  if (exposure === "hidden" || node.unreachable) {
+    if (node.unreachable) {
+      const parents = parentRelations(declaration).map(relation => relation.name);
+      warn(
+        declaration,
+        `${name} is exposed, but Webda 3 gave it no REST route as its parent ${parents.join(", ")} had none: it is ` +
+          `restricted. Remove the @Restrict if it must be reachable, or if the GraphQL relations to it must be kept`
+      );
+    }
+    if (decorators.length) node.plan = { remove: true };
+    if (existing.length || inherited === "all" || !isRegistered(declaration)) return;
+    if (!hide && !node.unreachable) return;
     if (!hasExposedChild(node)) {
-      node.plan = { restrict: [] };
+      node.plan.restrict = [];
       node.restricted = "all";
       return;
     }
-    node.plan = { restrict: [UNDECIDED] };
-    warn(
+    node.plan.restrict = [UNDECIDED];
+    fail(
       declaration,
-      `${name} was not exposed but its subclasses are: a @Restrict would hide them too. The one written on it fails the ` +
-        `build: remove it, then tag the class @WebdaIgnore if it is never stored nor referenced, or exclude it in the ` +
-        `models parameter of the DomainService ("!<namespace>/${name}")`
+      `${name} was not reachable but its subclasses are: a @Restrict would hide them too. The one written on it fails ` +
+        `the build until you decide. First keep the class out another way: tag it @WebdaIgnore if it is never stored ` +
+        `nor referenced, or exclude it in the models parameter of the DomainService ("!<namespace>/${name}"). Only then ` +
+        `delete the @Restrict: deleting it without that exposes ${name}`
     );
     return;
   }
   if (!decorators.length) return;
-  if (existing.length) {
-    warn(declaration, `${name} has both @Expose and @Restrict: remove @Expose`, decorators[0]);
-    return;
-  }
   const looser =
     inherited === "all" || inherited === "unknown" || inherited.some(operation => !exposure.includes(operation));
   if (looser) {
     node.restricted = "unknown";
-    warn(
+    fail(
       declaration,
       `@Expose of ${name} is not migrated, its parent ${classKey(node.parent!.declaration)} is more restricted and ` +
         `@Restrict is inherited. Move the @Restrict of the parent to its other subclasses`,
@@ -388,81 +549,161 @@ function decide(node: ModelNode, reason: string | undefined, hide: boolean, warn
 }
 
 /**
- * Report the exposed children of a model Webda 3 did not expose: they had no REST route
- * @param nodes - the models
- * @param warn - reports on a class
+ * Whether the types of `@webda/core` are missing: a model could not be told from another class
+ * @param files - the files of the project
+ * @returns the file of an import that is not resolved, undefined when they are there
  */
-function reportUnreachableChildren(nodes: ModelNode[], warn: Warn): void {
-  for (const { declaration, exposure } of nodes) {
-    if (exposure === "hidden") continue;
-    for (const property of declaration.getProperties()) {
-      const type = property.getTypeNode();
-      if (!Node.isTypeReference(type) || type.getTypeName().getText() !== "ModelParent") continue;
-      const target = type.getTypeArguments()[0];
-      const symbol = Node.isTypeReference(target) ? target.getTypeName().getSymbol() : undefined;
-      const parents = (symbol?.getAliasedSymbol() ?? symbol)?.getDeclarations() ?? [];
-      if (!nodes.some(node => node.exposure === "hidden" && parents.includes(node.declaration))) continue;
-      warn(
-        declaration,
-        `${classKey(declaration)} is exposed and its parent was not: Webda 3 gave it no REST route, Webda 4 does. Add ` +
-          `@Restrict if it must not be reachable`,
-        property
-      );
+function findUnresolvedCore(files: SourceFile[]): SourceFile | undefined {
+  const imports = files
+    .flatMap(file => file.getImportDeclarations())
+    .filter(declaration => isCore(declaration.getModuleSpecifierValue()));
+  const main = imports.filter(declaration => declaration.getModuleSpecifierValue() === "@webda/core");
+  const missing = imports.filter(declaration => !declaration.getModuleSpecifierSourceFile());
+  // A file of the package may be gone from the installed version: its classes are reported one by one
+  const unresolved = main.length || missing.length < imports.length ? main.filter(d => missing.includes(d)) : missing;
+  return unresolved[0]?.getSourceFile();
+}
+
+/**
+ * Report the classes that may be models: their base cannot be resolved
+ * @param files - the files of the project
+ * @param fail - reports on a class
+ */
+function reportUnresolvedClasses(files: SourceFile[], fail: Report): void {
+  for (const declaration of files.flatMap(file => file.getClasses())) {
+    if (
+      !isRegistered(declaration) ||
+      hasTag(declaration, "WebdaModda") ||
+      ["Expose", "Restrict"].some(name => coreDecorators(declaration, name).length) ||
+      classKind(declaration) !== "unresolved"
+    ) {
+      continue;
     }
+    fail(
+      declaration,
+      `${classKey(declaration)} extends ${declaration.getExtends()!.getExpression().getText()}, which cannot be resolved: ` +
+        `if it is a model, Webda 4 exposes it. Install the types of its base and run the module again, or add @Restrict`
+    );
   }
+}
+
+/**
+ * Whether a model without decorator inherits one, which already says what is exposed of it
+ * @param node - the model
+ * @returns true when it is itself decorated, or one of its ancestors
+ */
+function isDecorated(node: ModelNode): boolean {
+  return (
+    node.declaration.getDecorators().some(decorator => /(^|\.)(Expose|Restrict)$/.test(decorator.getFullName())) ||
+    coreDecorators(node.declaration, "Restrict").length > 0 ||
+    node.declaration.getStaticProperty("Expose") !== undefined ||
+    (node.parent !== undefined && isDecorated(node.parent))
+  );
 }
 
 /**
  * Decide what to do on the classes of the files of a project that were not read yet
  * @param project - the project, these files unchanged by this module
  * @param state - what is known of the project, updated
+ * @param options - the options of the module
  */
-function analyse(project: Project, state: State): void {
+function analyse(project: Project, state: State, options: ExposeOptions): void {
   const files = project.getSourceFiles().filter(isProjectFile);
   const added = files.map(file => file.getFilePath() as string).filter(path => !state.plans.has(path));
   added.forEach(path => state.plans.set(path, new Map()));
-  const uses = (name: string) => files.some(file => coreImports(file, name).length > 0);
-  const nodes = collectModels(project);
-  const keyOf = (node: ModelNode) => `${node.declaration.getSourceFile().getFilePath()}#${classKey(node.declaration)}`;
-  const warn: Warn = (declaration, message, node = declaration) => {
-    const path = declaration.getSourceFile().getFilePath();
-    if (added.includes(path)) useLog("WARN", `${path}:${node.getStartLineNumber()} ${message}`);
+  const failProject = (message: string) => {
+    state.incomplete = true;
+    useLog("ERROR", message);
   };
-  if (!uses("Expose") && !state.hide) {
-    if (nodes.length && !uses("Restrict")) {
-      useLog(
-        "WARN",
-        "No @Expose in the project: Webda 4 exposes every model. If this is a Webda 3 application, add @Restrict to " +
-          "the models to keep out"
-      );
-    }
+  const unresolved = findUnresolvedCore(files);
+  if (unresolved) {
+    failProject(
+      `${unresolved.getFilePath()}: the types of @webda/core cannot be resolved, the expose module cannot tell the ` +
+        `models from the other classes and changes nothing. Install the dependencies of the project and run it again`
+    );
     return;
   }
-  // With both, the project is partly migrated: a class without decorator is an exposed one
-  state.hide ||= !uses("Restrict");
+  const report =
+    (level: "WARN" | "ERROR"): Report =>
+    (declaration, message, node = declaration) => {
+      const path = declaration.getSourceFile().getFilePath();
+      if (!added.includes(path)) return;
+      state.incomplete ||= level === "ERROR";
+      useLog(level, `${path}:${node.getStartLineNumber()} ${message}`);
+    };
+  const reports: Reports = { warn: report("WARN"), fail: report("ERROR") };
+  reportUnresolvedClasses(files, reports.fail);
+
+  const nodes = collectModels(project);
+  const usesRestrict = files.some(file => usesCore(file, "Restrict"));
+  const usesExpose =
+    files.some(file => usesCore(file, "Expose")) || nodes.some(node => node.declaration.getStaticProperty("Expose"));
+  if (!usesExpose && !state.hide) {
+    if (usesRestrict) {
+      useLog("INFO", "No @Expose is left in the project: it is already migrated, the expose module changes nothing");
+      return;
+    }
+    if (!nodes.some(node => isRegistered(node.declaration))) return;
+    if (!options.restrictAll) {
+      failProject(
+        "The project has neither @Expose nor @Restrict: Webda 4 exposes all its models, and the expose module cannot tell " +
+          "whether Webda 3 did. If the project is not migrated yet, run the module with --restrict-all to restrict them " +
+          "all. If they are all meant to be exposed there is nothing to do: leave this module out of the next runs"
+      );
+      return;
+    }
+  }
+  // With both, the project is partly migrated: a model without decorator may be one that was exposed
+  state.hide ||= !usesRestrict || options.restrictAll === true;
+  const keyOf = (node: ModelNode) => `${node.declaration.getSourceFile().getFilePath()}#${classKey(node.declaration)}`;
   const reasons = new Map<ModelNode, string | undefined>();
   for (const node of nodes) {
-    const { exposure, reason } = readExposure(node);
+    const { exposure, reason } = readExposure(node, state.hide);
     node.exposure = state.exposures.get(keyOf(node)) ?? exposure;
     state.exposures.set(keyOf(node), node.exposure);
     reasons.set(node, reason);
   }
-  for (const node of nodes) decide(node, reasons.get(node), state.hide, warn);
-  if (state.hide) {
-    reportUnreachableChildren(nodes, warn);
-    const kept = nodes.some(node => node.decorators.length && !node.plan.remove);
-    if (kept && !uses("Restrict") && !nodes.some(node => node.plan.restrict)) {
-      // Without any @Restrict left behind, the next run would take the models migrated by this one for hidden ones
-      useLog("WARN", "No @Expose is removed until those reported are migrated");
-      return;
+  for (const node of nodes) {
+    if (node.exposure === "hidden" || node.exposure === "unknown") continue;
+    // Once migrated, a model without @Expose is what a person or the first run made of it
+    if (!node.decorators.length && (!state.hide || coreDecorators(node.declaration, "Restrict").length)) continue;
+    const route = hasRoute(node, nodes);
+    node.unreachable = route === false;
+    if (route === undefined && !reasons.get(node)) {
+      reasons.set(node, "it cannot be told whether Webda 3 gave a route to its ModelParent, and so to it");
     }
-  } else {
-    useLog("WARN", "The project has both @Expose and @Restrict: the models without decorator are left exposed");
+  }
+  for (const node of nodes) decide(node, reasons.get(node), state.hide, reports);
+  if (!state.hide) {
+    for (const node of nodes.filter(
+      node => isRegistered(node.declaration) && !isDecorated(node) && !node.plan.restrict
+    )) {
+      reports.fail(
+        node.declaration,
+        `${classKey(node.declaration)} has neither @Expose nor @Restrict while the project has both: it is left exposed. ` +
+          `Add @Restrict if Webda 3 did not expose it, or run the module with --restrict-all to restrict all these models`
+      );
+    }
+  }
+  const kept = nodes.some(node => node.decorators.length && !node.plan.remove);
+  if (kept && !usesRestrict && !nodes.some(node => node.plan.restrict)) {
+    // Without any @Restrict left behind, the next run would take the models migrated by this one for hidden ones
+    failProject("No @Expose is removed until those reported are migrated");
+    return;
   }
   for (const { declaration, plan } of nodes) {
     const path = declaration.getSourceFile().getFilePath();
     if (added.includes(path) && (plan.remove || plan.restrict)) state.plans.get(path)!.set(classKey(declaration), plan);
   }
+}
+
+/**
+ * Whether the module left something to settle in a project, that can leave a model exposed or the build failing
+ * @param project - the project
+ * @returns true when it reported an error
+ */
+export function isExposeIncomplete(project: Project): boolean {
+  return projects.get(project)?.incomplete === true;
 }
 
 /**
@@ -494,7 +735,7 @@ function updateImports(sourceFile: SourceFile, name: string | undefined): void {
     const specifier = coreImports(sourceFile, "Expose").find(named => localName(named) === local);
     if (used || !specifier) continue;
     const declaration = specifier.getImportDeclaration();
-    if (missing) {
+    if (missing && declaration.getModuleSpecifierValue() === "@webda/core") {
       specifier.replaceWithText(structure.alias ? `Restrict as ${structure.alias}` : "Restrict");
       missing = false;
     } else if (declaration.getNamedImports().length > 1 || declaration.getDefaultImport()) {
@@ -526,12 +767,14 @@ function updateImports(sourceFile: SourceFile, name: string | undefined): void {
  * What each class exposed is kept:
  * - `@Expose()` has nothing left to say and is removed;
  * - `@Expose({ restrict: { create: true } })` becomes `@Restrict("create")`;
- * - a model without `@Expose`, its own or inherited, gets `@Restrict`.
+ * - a model without `@Expose`, its own or inherited, gets `@Restrict`, and so does one that had no route because it was
+ *   nested under a model without route.
  *
  * What cannot be translated is reported and left in place, so the build fails until it is migrated: removing it would
- * expose the operations it kept out.
+ * expose the operations it kept out. The run is then incomplete, see {@link isExposeIncomplete}.
  *
  * @param sourceFile - The ts-morph SourceFile to transform (modified in place)
+ * @param options - The options of the module
  *
  * @example
  * ```typescript
@@ -547,14 +790,19 @@ function updateImports(sourceFile: SourceFile, name: string | undefined): void {
  * export class Secret extends CoreModel {}
  * ```
  */
-export function migrateExpose(sourceFile: SourceFile): void {
+export function migrateExpose(sourceFile: SourceFile, options: ExposeOptions = {}): void {
   if (!isProjectFile(sourceFile)) return;
   const project = sourceFile.getProject();
   const path = sourceFile.getFilePath();
-  const state: State = projects.get(project) ?? { plans: new Map(), exposures: new Map(), hide: false };
+  const state: State = projects.get(project) ?? {
+    plans: new Map(),
+    exposures: new Map(),
+    hide: false,
+    incomplete: false
+  };
   projects.set(project, state);
   // First file of the project, or one added since
-  if (!state.plans.has(path)) analyse(project, state);
+  if (!state.plans.has(path)) analyse(project, state, options);
   const classes = state.plans.get(path);
   // Applied once: the plan is the one of the file before the change
   state.plans.set(path, new Map());

@@ -3,9 +3,20 @@ import { join, resolve } from "node:path";
 import { Project } from "ts-morph";
 import { afterEach, beforeEach, expect, suite, test } from "vitest";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
-import { migrateExpose } from "./expose.js";
+import { type ExposeOptions, isExposeIncomplete, migrateExpose } from "./expose.js";
 
 const FIXTURES = resolve(import.meta.dirname, "../../test/4.0");
+
+/** What the module reads of the types of the framework */
+const CORE = `export declare class CoreModel {}
+export declare class User extends CoreModel {}
+export type ModelParent<T> = { model: T };
+export declare const Expose: any;
+export declare const Restrict: any;
+export declare const Action: any;
+export declare const Bean: any;
+export declare class Service {}
+`;
 
 suite("migrateExpose", () => {
   let logger: MemoryLogger;
@@ -18,11 +29,46 @@ suite("migrateExpose", () => {
     logger.close();
   });
 
-  const warnings = () =>
+  const reported = (...levels: string[]) =>
     logger
       .getLogs()
-      .filter(l => l.log?.level === "WARN")
+      .filter(l => levels.includes(l.log!.level))
       .map(l => l.log!.args.join(" "));
+  const warnings = () => reported("WARN", "ERROR");
+  const errors = () => reported("ERROR");
+
+  /**
+   * A project with the types of the framework
+   * @param sources - content of the files, by name
+   * @param types - content of the other declaration files, by path
+   * @returns the project
+   */
+  function projectOf(
+    sources: Record<string, string>,
+    types: Record<string, string> = { "/node_modules/@webda/core/index.d.ts": CORE }
+  ): Project {
+    const project = new Project({ useInMemoryFileSystem: true });
+    for (const [path, source] of Object.entries(types)) {
+      project.getFileSystem().writeFileSync(path, source);
+    }
+    Object.entries(sources).forEach(([name, source]) => project.createSourceFile(name, source));
+    return project;
+  }
+
+  /**
+   * Run the module on a project
+   * @param project - the project
+   * @param options - the options of the module
+   * @returns the migrated contents, by name, and whether something is left to settle
+   */
+  function run(project: Project, options?: ExposeOptions): { files: Record<string, string>; incomplete: boolean } {
+    const sources = project.getSourceFiles().filter(file => !file.isDeclarationFile());
+    sources.forEach(file => migrateExpose(file, options));
+    return {
+      files: Object.fromEntries(sources.map(file => [file.getBaseName(), file.getFullText()])),
+      incomplete: isExposeIncomplete(project)
+    };
+  }
 
   /**
    * Run the module on a project
@@ -30,10 +76,7 @@ suite("migrateExpose", () => {
    * @returns the migrated contents
    */
   function transformAll(sources: Record<string, string>): Record<string, string> {
-    const project = new Project({ useInMemoryFileSystem: true });
-    const files = Object.entries(sources).map(([name, source]) => project.createSourceFile(name, source));
-    files.forEach(migrateExpose);
-    return Object.fromEntries(files.map(file => [file.getBaseName(), file.getFullText()]));
+    return run(projectOf(sources)).files;
   }
 
   /**
@@ -50,7 +93,8 @@ suite("migrateExpose", () => {
   function checkFixture(name: string) {
     const expected = readFileSync(join(FIXTURES, `${name}.output.ts`), "utf-8");
     for (const file of [`${name}.ts`, `${name}.output.ts`]) {
-      const sourceFile = new Project().addSourceFileAtPath(join(FIXTURES, file));
+      const project = projectOf({ [file]: readFileSync(join(FIXTURES, file), "utf-8") });
+      const sourceFile = project.getSourceFileOrThrow(file);
       migrateExpose(sourceFile);
       expect(sourceFile.getFullText(), file).toBe(expected);
       // Twice in the same project
@@ -61,15 +105,26 @@ suite("migrateExpose", () => {
 
   test("keeps what every model exposed", () => {
     checkFixture("expose");
-    expect(warnings()).toEqual([expect.stringMatching(/expose\.ts:\d+ Drawer is exposed and its parent was not/)]);
+    expect(errors()).toEqual([]);
+    expect(warnings()).toEqual(
+      ["Drawer", "Folder", "Sheet", "SmallDrawer", "Annex", "Badge", "Chicken", "Egg"].map(name =>
+        expect.stringMatching(new RegExp(`/expose\\.ts:\\d+ ${name} is exposed, but Webda 3 gave it no REST route`))
+      )
+    );
   });
 
   test("reports what it cannot translate and leaves it in place", () => {
     checkFixture("expose_untranslatable");
-    const reported = warnings()
+    const names = errors()
       .filter(warning => /expose_untranslatable\.ts:\d+ /.test(warning))
-      .map(warning => warning.replace(/^.*\.ts:\d+ (@Expose of )?/, "").replace(/( is not migrated)?[.,:] .*$/, ""));
-    expect(reported).toEqual([
+      .map(warning =>
+        warning
+          .replace(/^.*\.ts:\d+ (@Expose of )?/, "")
+          .replace(/( is not migrated)?[.,:] .*$/, "")
+          .replace(/ was not .*$/, "")
+      );
+    expect(names).toEqual([
+      "Orphan extends Missing",
       "Root",
       "Shorthand",
       "Spread",
@@ -79,7 +134,9 @@ suite("migrateExpose", () => {
       "Variable",
       "Static",
       "Reopened",
-      "Base was not exposed but its subclasses are"
+      "Base",
+      "Lost",
+      "SubCity"
     ]);
   });
 
@@ -220,18 +277,235 @@ export class E extends CoreModel {}
     expect(warnings()).toEqual([
       expect.stringMatching(/@Expose of D is not migrated, its parent B/),
       expect.stringMatching(/E has both/),
-      expect.stringMatching(/both @Expose and @Restrict/)
+      expect.stringMatching(/test\.ts:2 A has neither @Expose nor @Restrict/)
     ]);
   });
 
-  test("reports a project that exposes its models without saying so", () => {
+  test("asks when nothing tells a Webda 3 project from a migrated one", () => {
     const source = `import { CoreModel } from "@webda/core";\nexport class A extends CoreModel {}\n`;
-    expect(transform(source)).toBe(source);
-    expect(warnings()).toEqual([expect.stringMatching(/No @Expose in the project/)]);
+    expect(run(projectOf({ "a.ts": source }))).toEqual({ files: { "a.ts": source }, incomplete: true });
+    expect(errors()).toEqual([expect.stringMatching(/neither @Expose nor @Restrict.*--restrict-all/)]);
+    // Nothing to protect
+    const other = { "a.ts": `import { Service } from "@webda/core";\nexport class A extends Service {}\n` };
+    expect(run(projectOf(other))).toEqual({ files: other, incomplete: false });
+    // Told to
+    const restricted = run(projectOf({ "a.ts": source }), { restrictAll: true });
+    expect(restricted).toEqual({
+      files: {
+        "a.ts": `import { CoreModel, Restrict } from "@webda/core";\n@Restrict\nexport class A extends CoreModel {}\n`
+      },
+      incomplete: false
+    });
+    expect(errors().length).toBe(1);
+  });
+
+  test("never restricts a migrated project again", () => {
+    const migrated = {
+      "a.ts": `import { CoreModel, Restrict } from "@webda/core";
+export class A extends CoreModel {}
+@Restrict
+export class B extends CoreModel {}
+`
+    };
+    for (const options of [{}, { restrictAll: true }]) {
+      expect(run(projectOf(migrated), options)).toEqual({ files: migrated, incomplete: false });
+    }
+    expect(reported("INFO")).toHaveLength(2);
+    expect(reported("INFO")[0]).toMatch(/already migrated/);
+    // Every model was exposed: nothing is left to tell it was migrated, the second run asks and changes nothing
+    const first = run(
+      projectOf({
+        "a.ts": `import { CoreModel, Expose } from "@webda/core";\n@Expose()\nexport class A extends CoreModel {}\n`
+      })
+    );
+    expect(first.incomplete).toBe(false);
+    expect(run(projectOf(first.files))).toEqual({ files: first.files, incomplete: true });
+  });
+
+  test("settles a partly migrated project only when told to", () => {
+    const sources = {
+      "a.ts": `import { CoreModel, Expose, Restrict } from "@webda/core";
+export class A extends CoreModel {}
+export class SubA extends A {}
+@Restrict
+export class B extends CoreModel {}
+@Expose()
+export class C extends CoreModel {}
+`
+    };
+    const first = run(projectOf(sources));
+    expect(first.incomplete).toBe(true);
+    expect(first.files["a.ts"]).toBe(`import { CoreModel, Restrict } from "@webda/core";
+export class A extends CoreModel {}
+export class SubA extends A {}
+@Restrict
+export class B extends CoreModel {}
+export class C extends CoreModel {}
+`);
+    expect(errors().map(error => /:\d+ (\w+) has neither/.exec(error)?.[1])).toEqual(["A", "SubA"]);
+    const all = run(projectOf(sources), { restrictAll: true });
+    expect(all.incomplete).toBe(false);
+    expect(all.files["a.ts"]).toContain("@Restrict\nexport class A extends");
+    expect(all.files["a.ts"]).toContain("}\nexport class SubA");
+  });
+
+  test("restricts the models whatever the project imports of the framework", () => {
+    const { files, incomplete } = run(
+      projectOf(
+        {
+          "a.ts": `import * as core from "@webda/core";
+@core.Expose({ restrict: { create: true } })
+export class A extends core.CoreModel {}
+@core.Expose
+export class B extends core.CoreModel {}
+export class C extends core.CoreModel {}
+`,
+          "b.ts": `import { Expose } from "@webda/core/lib/models/coremodel";
+import { CoreModel as CM } from "@webda/core";
+@Expose({ restrict: { get: true } })
+export class D extends CM {}
+export class E extends CM {}
+const Base = mixin(CM);
+export class F extends Base {}
+function mixin<T extends new (...args: any[]) => object>(base: T) {
+  return class extends base {};
+}
+`,
+          // The compiler registers what this file exports
+          "c.test.ts": `import { CoreModel } from "@webda/core";
+export class G extends CoreModel {}
+`
+        },
+        {
+          "/node_modules/@webda/core/index.d.ts": CORE,
+          "/node_modules/@webda/core/lib/models/coremodel.d.ts": CORE
+        }
+      )
+    );
+    expect(files).toEqual({
+      "a.ts": `import * as core from "@webda/core";
+import { Restrict } from "@webda/core";
+
+@Restrict("create")
+export class A extends core.CoreModel {}
+export class B extends core.CoreModel {}
+@Restrict
+export class C extends core.CoreModel {}
+`,
+      "b.ts": `import { CoreModel as CM, Restrict } from "@webda/core";
+@Restrict("get")
+export class D extends CM {}
+@Restrict
+export class E extends CM {}
+const Base = mixin(CM);
+@Restrict
+export class F extends Base {}
+function mixin<T extends new (...args: any[]) => object>(base: T) {
+  return class extends base {};
+}
+`,
+      "c.test.ts": `import { CoreModel, Restrict } from "@webda/core";
+@Restrict
+export class G extends CoreModel {}
+`
+    });
+    expect(incomplete).toBe(false);
+    expect(warnings()).toEqual([]);
+  });
+
+  test("refuses to run without the types of the framework", () => {
+    for (const source of [
+      `import { CoreModel as CM, Expose } from "@webda/core";
+@Expose()
+export class A extends CM {}
+export class B extends CM {}
+`,
+      `import { Expose } from "@webda/core/lib/models/coremodel";\n@Expose()\nexport class A {}\n`
+    ]) {
+      expect(run(projectOf({ "a.ts": source }, {}))).toEqual({ files: { "a.ts": source }, incomplete: true });
+    }
+    expect(errors()).toEqual(
+      Array(2).fill(expect.stringMatching(/a\.ts: the types of @webda\/core cannot be resolved/))
+    );
+  });
+
+  test("reports the classes whose base cannot be resolved, on every run", () => {
+    const sources = {
+      "a.ts": `import { CoreModel, Expose } from "@webda/core";
+import { Base, OtherModel } from "missing";
+import { Typed } from "typed";
+@Expose()
+export class A extends CoreModel {}
+export class B extends Base {}
+export class SubB extends B {}
+export class C extends OtherModel {}
+export class D extends Typed {}
+class Internal extends Base {}
+/** @WebdaModda */
+export class Bean extends Base {}
+/** @WebdaIgnore */
+export class Ignored extends Base {}
+export class Plain {}
+export class Failure extends Error {}
+`
+    };
+    const types = {
+      "/node_modules/@webda/core/index.d.ts": CORE,
+      "/node_modules/typed/index.d.ts": `import { Lost } from "nowhere";\nexport declare class Typed extends Lost {}\n`
+    };
+    const first = run(projectOf(sources, types));
+    const names = () => errors().map(error => /a\.ts:\d+ (\w+) extends/.exec(error)?.[1]);
+    expect(names()).toEqual(["B", "SubB", "D"]);
+    expect(first.incomplete).toBe(true);
+    expect(first.files["a.ts"]).toContain("@Restrict\nexport class C extends OtherModel");
+    const second = run(projectOf(first.files, types));
+    expect(second).toEqual({ files: first.files, incomplete: true });
+    expect(names()).toEqual(["B", "SubB", "D", "B", "SubB", "D"]);
+  });
+
+  test("does not take the @Expose of another package for the one of the framework", () => {
+    const source = `import { CoreModel, Expose as E } from "@webda/core";
+import { Expose } from "./reexport";
+@Expose()
+export class A extends CoreModel {}
+@E()
+export class B extends CoreModel {}
+export class C extends CoreModel {}
+`;
+    const { files, incomplete } = run(projectOf({ "a.ts": source }));
+    expect(incomplete).toBe(true);
+    expect(errors()).toEqual([expect.stringMatching(/@Expose of A is not migrated, it is not imported from @webda/)]);
+    expect(files["a.ts"]).toContain("@Expose()\nexport class A");
+    expect(files["a.ts"]).toContain("@Restrict\nexport class C");
+  });
+
+  test("leaves a nested model alone once a person decided", () => {
+    const sources = {
+      "a.ts": `import { CoreModel, Expose, ModelParent, Restrict } from "@webda/core";
+@Restrict
+export class Vault extends CoreModel {}
+@Restrict("create")
+export class Drawer extends CoreModel {
+  vault: ModelParent<Vault>;
+}
+@Expose()
+export class Shelf extends CoreModel {
+  vault: ModelParent<Vault>;
+}
+@Expose({ root: true })
+export class Root extends CoreModel {}
+`
+    };
+    const { files } = run(projectOf(sources));
+    expect(files["a.ts"]).toBe(sources["a.ts"].replace("@Expose()", "@Restrict"));
+    expect(warnings()).toEqual([
+      expect.stringMatching(/Shelf is exposed, but Webda 3 gave it no REST route/),
+      expect.stringMatching(/@Expose of Root is not migrated, root has no equivalent/)
+    ]);
   });
 
   test("handles the files added after the first run", () => {
-    const project = new Project({ useInMemoryFileSystem: true });
+    const project = projectOf({});
     const source = `import { CoreModel, Expose } from "@webda/core";\n@Expose()\nexport class A extends CoreModel {}\n`;
     const first = project.createSourceFile("a.ts", source);
     migrateExpose(first);

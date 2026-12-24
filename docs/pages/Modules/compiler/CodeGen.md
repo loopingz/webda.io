@@ -24,6 +24,7 @@ Once, when you move an application from an older Webda version. Commit first: it
 webdac code                            # run every migration module
 webdac code --module updateImports     # run only one module
 webdac code --appPath ../my-app        # migrate another application
+webdac code --restrict-all             # see the expose module
 ```
 
 ## Migration modules
@@ -78,39 +79,62 @@ Webda 3 exposed the models that had an `@Expose` decorator. Webda 4 exposes ever
 
 A **model** is a class tagged `@WebdaModel`, or one that extends a class named `*Model`, another model of the framework
 (`User`, `Ident`, `AsyncAction`...) or a model of the project. Classes that nothing registers are left alone: not
-exported, tagged `@WebdaIgnore`, or in a `*.spec.ts` or `*.test.ts` file.
+exported, tagged `@WebdaIgnore`, or in a `*.spec.ts` file. `Expose` is recognised whether it is imported by name, through
+a namespace (`@core.Expose()`) or from a file of the package (`@webda/core/lib/...`).
 
 A class without `@Expose` inherited the one of its parent, and so does `@Restrict`: a subclass of an exposed or of a
 restricted model gets nothing.
 
-What cannot be translated is reported with its file and line, and fails the build until you migrate it:
+A model nested under another one (`ModelParent<Vault>`) had a REST route only when its parent had one. An exposed model
+whose parent, or any parent above it, was not exposed gets a bare `@Restrict` too, and a warning: remove it if the
+model must be reachable, for instance through the GraphQL relations to it.
 
-- `@Expose` is left in place for the `root` option, any other unknown option, a `restrict` that is not an object of
-  `true` and `false` literals (variable, spread, computed key), and a class more exposed than its parent, as
-  `@Restrict` is inherited;
-- `@Restrict("TODO: ...")` is written on a model that was not exposed while a subclass was, and on one with a
-  `static Expose`. For the first, hiding the class would hide the subclass. Tag the class `@WebdaIgnore` if it is never
-  stored nor referenced, or exclude it in the [`models`](../../Concepts/Models/Models.md#exposure) parameter of the
-  `DomainService` (`["*", "!MyApp/Base"]`).
+A model without `@Expose` that a store served under its own `expose` URL is restricted as well: Webda 4 has no such
+parameter. Remove its `@Restrict` to have the `DomainService` serve it.
 
-An exposed model whose `ModelParent` was not exposed is also reported: Webda 3 gave it no REST route, Webda 4 does.
+#### What is left to you
 
-:::warning
-Run it once on the whole project, before you add models. A model without decorator is hidden only while the project
-uses `@Expose` and no `@Restrict`: later it is a model you want exposed. In a project without any `@Expose`, the module
-cannot tell a Webda 3 application that exposed nothing from a Webda 4 one, so it changes nothing and warns.
-:::
+What the module cannot settle is reported as an error, with its file and line, and `webdac code` exits with a non-zero
+status:
+
+- `@Expose` is left in place, which fails the build, for the `root` option, any other unknown option, a `restrict` that
+  is not an object of `true` and `false` literals (variable, spread, computed key), a parent (`ModelParent`) that cannot
+  be found, and a class more exposed than its parent, as `@Restrict` is inherited;
+- `@Restrict("TODO: ...")`, which fails the build, is written on a model that was not exposed while a subclass was, and
+  on one with a `static Expose`. For the first, hiding the class would hide the subclass. Keep the class out another way
+  **before** you delete the line: tag it `@WebdaIgnore` if it is never stored nor referenced, or exclude it in the
+  [`models`](../../Concepts/Models/Models.md#exposure) parameter of the `DomainService` (`["*", "!MyApp/Base"]`).
+  Deleting the line alone exposes the class;
+- a class whose base cannot be resolved may be a model: it is left as it is, and **Webda 4 exposes it if it is one**.
+  Install the types of its base and run the module again, or add `@Restrict`;
+- when the types of `@webda/core` cannot be resolved the module changes nothing: install the dependencies first.
+
+#### Running it again
+
+Once `@Expose` is gone, a model without decorator is an exposed one. The module looks at what the whole project uses:
+
+| `@Expose` | `@Restrict` | The project | What the module does |
+| --- | --- | --- | --- |
+| yes | no | not migrated | the migration above |
+| no | yes | migrated | nothing, and says so |
+| yes | yes | partly migrated | migrates the `@Expose` that are left, and reports each model without decorator as an error: it is left exposed |
+| no | no | a Webda 3 application that exposed nothing, or a migrated one that exposes everything | nothing, and exits with an error |
+
+`--restrict-all` settles the last two: every model without decorator gets `@Restrict`. It has no effect on a migrated
+project. When a migrated application exposes all its models, leave the module out of the later runs (`--module`).
 
 ## How it works
 
 `WebdaMorpher` opens a ts-morph `Project` from `<appPath>/tsconfig.json`. Each module is a function
-`(sourceFile: SourceFile) => void`, and only files whose text changed are saved.
+`(sourceFile: SourceFile) => void`, and only files whose text changed are saved. The command exits with a non-zero
+status when a module leaves something to settle.
 
 ## Options
 
 | Flag | Description |
 |------|-------------|
 | `--module <name>` | Run only these module(s). Repeatable. |
+| `--restrict-all` | `expose` module: restrict every model without decorator when nothing tells whether it was exposed |
 | `--appPath` | Path to the app directory (default: `.`) |
 
 ## Verify

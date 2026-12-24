@@ -81,6 +81,23 @@ class Door extends Open {
   lock = { open: () => ({ opened: true }), close: () => ({ closed: true }) };
 }
 
+/** Restricted parent, by relation, of the two models below */
+@Restrict()
+class Safe extends Open {
+  static canAct(_context?: any, _action?: string, safe?: Safe): boolean {
+    return safe?.name !== "closed";
+  }
+}
+
+/** Exposed by its own declaration */
+class Tray extends Open {
+  safe: string;
+}
+
+/** Out of the domain by its own declaration too */
+@Restrict()
+class ShutTray extends Tray {}
+
 /** Exposed parent of the classes below, its rows and theirs in one store */
 class Place extends Open {
   // Not a field: it is not stored
@@ -120,6 +137,9 @@ const PLACES: Record<string, any> = { HiddenPlace, FixedPlace, PutPlace, Unliste
 const MODELS: Record<string, any> = {
   Place,
   ...PLACES,
+  Safe,
+  Tray,
+  ShutTray,
   City,
   Vault,
   SmallVault,
@@ -146,7 +166,10 @@ function metadata(name: string): any {
     Identifier: `WebdaDemo/${name}`,
     Ancestors: [],
     Subclasses: name === "Place" ? Object.values(PLACES) : [],
-    Relations: /^Door$|Place$/.test(name) ? { behaviors: [{ attribute: "lock", behavior: "Test/Lock" }] } : {},
+    Relations: {
+      ...(/^Door$|Place$/.test(name) ? { behaviors: [{ attribute: "lock", behavior: "Test/Lock" }] } : {}),
+      ...(name.endsWith("Tray") ? { parent: { attribute: "safe", model: "WebdaDemo/Safe" } } : {})
+    },
     PrimaryKey: ["uuid"],
     Events: [],
     Schemas: { Input: { type: "object", properties: { uuid: { type: "string" }, name: { type: "string" } } } },
@@ -390,6 +413,28 @@ class RestrictTest extends WebdaApplicationTest {
     // A parent whose metadata names no subclass: known from the models of the application
     assert.strictEqual(hasRestrictedSubclass(Open, "query"), true);
     assert.strictEqual(hasRestrictedSubclass(City, "query"), false);
+  }
+
+  @test
+  async childOfARestrictedParent() {
+    await Safe.create({ uuid: "closed", name: "closed" } as any);
+    // The child keeps its routes, under a path naming the parent
+    const paths = Object.keys(useRouter().exportOpenAPI(true).paths).filter(path => /safe|tray/i.test(path));
+    assert.ok(paths.includes("/r/safes/{pid.0}/trays"), paths.join(", "));
+    assert.ok(!paths.some(path => /shutTray/i.test(path)));
+    assert.strictEqual(await this.status("GET", "/r/safes/one"), 404);
+    // Creating a child tells which parents exist, among those `canAct` lets the caller read
+    assert.strictEqual(await this.status("POST", "/r/safes/one/trays", { uuid: "t1", name: "t1" }), 200);
+    const missing = await this.request("POST", "/r/safes/missing/trays", { uuid: "t2", name: "t2" });
+    assert.strictEqual(missing.status, 404);
+    assert.deepStrictEqual(await this.request("POST", "/r/safes/closed/trays", { uuid: "t2", name: "t2" }), missing);
+    assert.deepStrictEqual(
+      (await Tray.query("")).results.map(tray => tray.name).sort(),
+      ["first", "t1"],
+      "only the child of the readable parent"
+    );
+    // The remedy: restrict the child
+    assert.strictEqual(await this.status("POST", "/r/safes/one/shutTrays", { uuid: "t3", name: "t3" }), 404);
   }
 
   @test

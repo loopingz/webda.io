@@ -61,7 +61,12 @@ export class Order extends UuidModel {
   does not expose it, and logs a warning;
 - [`canAct`](../../Modules/models/Permissions.md) still decides, per caller, on the operations that are left;
 - [feature flags](../Operations.md#feature-flags) hide operations that exist; a restricted operation does not exist;
-- a service `@Operation` that reads or writes the model is code of the application: it stays exposed.
+- a service `@Operation` that reads or writes the model is code of the application: it stays exposed;
+- an `InvitationService` serves its routes on the `model` it is configured with, restricted or not: `canAct` decides
+  there. It answers `404` for an object of a subclass that adds a bare `@Restrict`, except to a user answering an
+  invitation;
+- the [debug API](../../Modules/debug/README.md) describes every model. It is a development tool, not to be reachable in
+  production.
 
 ### Relations to a restricted model
 
@@ -69,8 +74,11 @@ A restricted model cannot be reached through the model that links to it:
 
 - in GraphQL, a link or a parent whose target restricts `get` keeps the key its attribute stores, and a `ModelRelated`
   whose target restricts `query` has no field. The type of a model with nothing left exposed is not in the schema;
-- a model is exposed or not by its own declaration: a child of a restricted parent keeps its routes, under the path of
-  its parent (`/vaults/{pid.0}/drawers`). Restrict the child too if it must not be reachable;
+- a model is exposed or not by its own declaration: a child of a restricted parent (`ModelParent`) keeps its routes,
+  under the path of its parent (`/vaults/{pid.0}/drawers`). Two things leak about the parent: its name, in the URL and
+  in the OpenAPI document, and which of its keys exist, as creating a child answers `404` for a missing parent. The
+  second only concerns the parents whose `canAct` allows `get` to the caller. **Restrict the child too** when the parent
+  must stay unknown;
 - the objects of a restricted subclass are not reached through its exposed parent, see below.
 
 `@webda/offline` refuses to start when a synced model restricts `get` or `query`, and rejects the mutations the model

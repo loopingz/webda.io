@@ -33,13 +33,15 @@ class TagDialect implements SQLDialect {
     args.push(a);
     return `REMOVE(?${args.length})`;
   };
-  increment = (e: any[], d: string, args: any[]) => {
+  setUpdatedAt = (e: string, d?: { attribute: string; date: string }) =>
+    d ? `AT(${e}, ${d.attribute}, ${d.date})` : e;
+  increment = (e: any[], d: any, args: any[]) => {
     e.forEach(x => args.push(x.value));
-    return `INC(${e.map(x => x.property).join(",")}, ${d})`;
+    return this.setUpdatedAt(`INC(${e.map(x => x.property).join(",")})`, d);
   };
-  setCollectionItem = (a: string, i: number, idx: number | undefined, d: string) =>
-    `SETITEM(${a}, ?${i}, ${idx}, ${d})`;
-  removeCollectionItem = (a: string, idx: number, d: string) => `DELITEM(${a}, ${idx}, ${d})`;
+  setCollectionItem = (a: string, i: number, idx: number | undefined, d?: any) =>
+    this.setUpdatedAt(`SETITEM(${a}, ?${i}, ${idx})`, d);
+  removeCollectionItem = (a: string, idx: number, d?: any) => this.setUpdatedAt(`DELITEM(${a}, ${idx})`, d);
   collectionItemCondition = (a: string, idx: any, f: string, p: number) => `ITEM(${a}, ${idx}, ${f}) = ?${p}`;
   bulkAssign = (_t: string, as: any[], args: any[]) => {
     as.forEach(x => args.push(JSON.stringify(x.value)));
@@ -112,14 +114,36 @@ describe("SQLRepository", () => {
     await repo.removeAttribute("a", "name" as any);
     expect(last().q).toBe("UPDATE items SET data = REMOVE(?1) WHERE uuid=?2");
     await repo.incrementAttributes("a", { count: 2 } as any);
-    expect(last().q).toMatch(/^UPDATE items SET data = INC\(count, \d{4}-.*\) WHERE uuid=\?1$/);
+    expect(last().q).toBe("UPDATE items SET data = INC(count) WHERE uuid=?1");
     expect(last().values).toEqual(["a", 2]);
     await repo.upsertItemToCollection("a", "files" as any, { v: 1 } as any, 1, "k", "v");
     expect(last().q).toMatch(
-      /^UPDATE items SET data = SETITEM\(files, \?2, 1, .*\) WHERE uuid=\?1 AND ITEM\(files, 1, k\) = \?3$/
+      /^UPDATE items SET data = SETITEM\(files, \?2, 1\) WHERE uuid=\?1 AND ITEM\(files, 1, k\) = \?3$/
     );
     await repo.deleteItemFromCollection("a", "files" as any, 0);
-    expect(last().q).toMatch(/^UPDATE items SET data = DELITEM\(files, 0, .*\) WHERE uuid=\?1$/);
+    expect(last().q).toBe("UPDATE items SET data = DELITEM(files, 0) WHERE uuid=?1");
+    // A model tagging its `@updatedAt` attribute: every partial update sets it, in the same statement
+    (Item as any).Metadata = { Timestamps: { updatedAt: "modified" } };
+    try {
+      const at = "modified, \\d{4}-[^)]+Z\\)";
+      await repo.removeAttribute("a", "name" as any);
+      expect(last().q).toMatch(new RegExp(`^UPDATE items SET data = AT\\(REMOVE\\(\\?1\\), ${at} WHERE uuid=\\?2$`));
+      await repo.incrementAttributes("a", { count: 2 } as any);
+      expect(last().q).toMatch(new RegExp(`^UPDATE items SET data = AT\\(INC\\(count\\), ${at} WHERE uuid=\\?1$`));
+      await repo.upsertItemToCollection("a", "files" as any, { v: 1 } as any);
+      expect(last().q).toMatch(
+        new RegExp(`^UPDATE items SET data = AT\\(SETITEM\\(files, \\?2, undefined\\), ${at} WHERE uuid=\\?1$`)
+      );
+      await repo.deleteItemFromCollection("a", "files" as any, 0);
+      expect(last().q).toMatch(
+        new RegExp(`^UPDATE items SET data = AT\\(DELITEM\\(files, 0\\), ${at} WHERE uuid=\\?1$`)
+      );
+      // And a bulk update, as one more assignment
+      await repo.updateMany("UPDATE SET name = 'x' WHERE name = 'y'");
+      expect(last().q).toBe("UPDATE items SET data = ASSIGN(name,modified) WHERE (T(name) = 'y')");
+    } finally {
+      delete (Item as any).Metadata;
+    }
     await repo.updateMany("UPDATE SET name = 'x', a.b = 1 WHERE name = 'y'");
     expect(last().q).toBe("UPDATE items SET data = ASSIGN(name,a.b) WHERE (T(name) = 'y')");
     expect(last().values).toEqual(['"x"', "1"]);

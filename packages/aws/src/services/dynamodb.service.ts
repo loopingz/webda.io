@@ -499,6 +499,26 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     }
   }
 
+  /**
+   * Add the `@updatedAt` attribute of the model to a partial update, when the model tags one: the update is a
+   * write of the item
+   * @param params - the UpdateItem parameters, changed in place
+   * @returns the parameters
+   */
+  protected withUpdateDate(params: any): any {
+    const attribute = this.updatedAtAttribute();
+    if (!attribute) {
+      return params;
+    }
+    params.ExpressionAttributeNames["#updatedAt"] = attribute;
+    params.ExpressionAttributeValues = { ...params.ExpressionAttributeValues, ":updatedAt": cleanObject(new Date()) };
+    // One SET clause per expression: joined to the one the update already has
+    params.UpdateExpression = params.UpdateExpression.startsWith("SET ")
+      ? `${params.UpdateExpression}, #updatedAt = :updatedAt`
+      : `${params.UpdateExpression} SET #updatedAt = :updatedAt`;
+    return params;
+  }
+
   /** @override */
   async removeAttribute(primaryKey: any, attribute: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getKey(primaryKey);
@@ -514,7 +534,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       this.setWriteCondition(params, condition, conditionField);
     }
     try {
-      await this.client.update(params);
+      await this.client.update(this.withUpdateDate(params));
     } catch (err) {
       if (err instanceof ConditionalCheckFailedException) {
         if (!conditionField) {
@@ -555,7 +575,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       this.setWriteCondition(params, condition, conditionField);
     }
     try {
-      await this.client.update(params);
+      await this.client.update(this.withUpdateDate(params));
     } catch (err) {
       if (err instanceof ConditionalCheckFailedException) {
         if (!conditionField) {
@@ -604,7 +624,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       }
     }
     try {
-      await this.client.update(params);
+      await this.client.update(this.withUpdateDate(params));
     } catch (err) {
       if (err instanceof ConditionalCheckFailedException) {
         if (itemWriteCondition === undefined) {
@@ -644,7 +664,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       params.ConditionExpression += ` AND #col[${index}].#field = :condValue`;
     }
     try {
-      await this.client.update(params);
+      await this.client.update(this.withUpdateDate(params));
     } catch (err) {
       if (err instanceof ConditionalCheckFailedException) {
         if (itemWriteCondition === undefined) {

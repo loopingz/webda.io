@@ -230,6 +230,19 @@ export interface ModelEntry {
    * Aliases
    */
   Aliases?: string[];
+  /**
+   * The attributes Webda sets on a write: the one tagged `@createdAt` on creation, the one tagged `@updatedAt`
+   * on every write. Only when the model, or an ancestor, tags one.
+   */
+  Timestamps?: ModelTimestamps;
+}
+
+/** The date attributes of a model that Webda maintains. */
+export interface ModelTimestamps {
+  /** Attribute tagged `@createdAt` */
+  createdAt?: string;
+  /** Attribute tagged `@updatedAt` */
+  updatedAt?: string;
 }
 
 /** A model method shared with the frontend SDK. */
@@ -519,7 +532,10 @@ function visibilityWarnings(declaration: ClassDeclaration, fileName: string, mod
       model &&
       !has(SyntaxKind.ReadonlyKeyword) &&
       !findTag(member, "readOnly") &&
-      !findTag(member, "readonly")
+      !findTag(member, "readonly") &&
+      // Set by Webda, so not taken from a client
+      !findTag(member, "createdAt") &&
+      !findTag(member, "updatedAt")
     ) {
       warnings.push(
         `${fileName}: ${className}.${name} is accepted from clients, the \`_\` prefix does not make it read-only. ` +
@@ -528,6 +544,66 @@ function visibilityWarnings(declaration: ClassDeclaration, fileName: string, mod
     }
   }
   return warnings;
+}
+
+/** The attributes Webda 3 maintained on every model, and the tag that has Webda 4 maintain them. */
+const LEGACY_TIMESTAMPS: Record<string, [tag: keyof ModelTimestamps, when: string]> = {
+  _creationDate: ["createdAt", "on creation"],
+  creationDate: ["createdAt", "on creation"],
+  _lastUpdate: ["updatedAt", "on every write"],
+  lastUpdate: ["updatedAt", "on every write"]
+};
+
+/**
+ * The attributes of a model named like the dates Webda 3 set on every model (`_creationDate`, `_lastUpdate`, and
+ * the same without the prefix) that are not tagged `@createdAt` or `@updatedAt`: nothing sets them anymore.
+ * @param declaration - the model class
+ * @param fileName - its file, for the message
+ * @returns one warning per attribute
+ */
+function timestampWarnings(declaration: ClassDeclaration, fileName: string): string[] {
+  const warnings: string[] = [];
+  for (const member of declaration.members) {
+    const name: unknown = (member as any).name?.text;
+    if (!is.isPropertyDeclaration(member) || typeof name !== "string" || !Object.hasOwn(LEGACY_TIMESTAMPS, name)) {
+      continue;
+    }
+    const modifiers: Node[] = (member as any).modifiers ?? [];
+    if (modifiers.some(modifier => modifier.kind === SyntaxKind.StaticKeyword)) continue;
+    const [tag, when] = LEGACY_TIMESTAMPS[name];
+    if (findTag(member, tag)) continue;
+    warnings.push(
+      `${fileName}: ${declaration.name?.text ?? "class"}.${name} is no longer set by Webda. ` +
+        `Add @${tag} to its JSDoc to have it set ${when}`
+    );
+  }
+  return warnings;
+}
+
+/**
+ * The attributes of a model tagged `@createdAt` and `@updatedAt`, its own and inherited, read from its stored
+ * schema.
+ * @param stored - the `Stored` schema of the model
+ * @returns the attributes when valid, or why they are not: a tag on two attributes, or on one that is not a Date
+ */
+function timestampsOf(stored: JSONSchema7 | undefined): { timestamps?: ModelTimestamps; errors: string[] } {
+  const timestamps: ModelTimestamps = {};
+  const errors: string[] = [];
+  for (const tag of ["createdAt", "updatedAt"] as const) {
+    const tagged = Object.entries(stored?.properties ?? {}).filter(([, schema]) => (schema as any)[tag] === true);
+    if (tagged.length > 1) {
+      errors.push(`@${tag} is on ${tagged.map(([name]) => name).join(" and ")}, a model has one`);
+      continue;
+    }
+    for (const [name, schema] of tagged) {
+      if ((schema as JSONSchema7).format !== "date-time") {
+        errors.push(`@${tag} is on ${name}, which is not a Date`);
+      } else {
+        timestamps[tag] = name;
+      }
+    }
+  }
+  return errors.length || !Object.keys(timestamps).length ? { errors } : { timestamps, errors };
 }
 
 /**
@@ -2002,8 +2078,12 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
       const entry = module.models[object.name];
       if (!entry) continue;
       warnings.push(...visibilityWarnings(declaration, object.fileName, true));
+      warnings.push(...timestampWarnings(declaration, object.fileName));
       try {
         entry.Schemas = generateModelSchemas(declaration, { project: ctx.project, checker: ctx.checker }) as any;
+        const dates = timestampsOf(entry.Schemas.Stored);
+        if (dates.timestamps) entry.Timestamps = dates.timestamps;
+        errors.push(...dates.errors.map(error => `${object.name}: ${error}`));
         // Specialize each property rather than mutating shared generic schema definitions.
         for (const link of entry.Relations.polymorphicLinks ?? []) {
           for (const schema of Object.values(entry.Schemas)) {

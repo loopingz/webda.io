@@ -345,6 +345,11 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     if (updated.id !== original.id) throw new WebdaError.BadRequest("Cannot change a Cosmos primary key");
     const operations: PatchOperation[] = native ?? [];
     const path = (name: string) => `/value/${name.replace(/~/g, "~0").replace(/\//g, "~1")}`;
+    // The shared helper set the `@updatedAt` of the model: the native operations do not carry it
+    const updatedAt = native ? this.updatedAtAttribute() : undefined;
+    if (updatedAt) {
+      operations.push({ op: "set", path: path(updatedAt), value: updated.value[updatedAt] });
+    }
     if (!native) {
       for (const [name, value] of Object.entries(updated.value)) {
         if (JSON.stringify(value) !== JSON.stringify(original.value[name]))

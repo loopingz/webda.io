@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import { ModelNotFoundError, SecretString, useDynamicService, useModel, UpdateConditionFailError } from "@webda/core";
-import { checkCreateWithoutPrimaryKey } from "@webda/core/lib/test/index.js";
+import { checkCreateWithoutPrimaryKey, checkTimestamps } from "@webda/core/lib/test/index.js";
 import * as QL from "@webda/ql";
 import { expect, vi } from "vitest";
 import { addAzureModda, AzureTest } from "../../test/fixture.js";
@@ -107,6 +107,13 @@ class CosmosTest extends AzureTest {
       createIfNotExists: true,
       models: ["WebdaTest/Task"]
     };
+  }
+
+  @test async timestamps() {
+    const model = useModel("WebdaTest/Task");
+    await checkTimestamps(useDynamicService<CosmosStore>("Cosmos").getRepository(model), model, {
+      data: index => ({ name: `dates-${index}` })
+    });
   }
 
   @test async generatedKeysAndCrud() {

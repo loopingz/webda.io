@@ -55,6 +55,28 @@ Where a missing object is an expected case (create on first use, optional parent
 `null` instead of throwing. Where the object must exist, drop the check: the `404` is already the answer. See
 [Missing keys](../Concepts/Stores/Repositories.md#missing-keys).
 
+## `_creationDate` and `_lastUpdate`
+
+Webda 3 set `_creationDate` when an object was created and `_lastUpdate` on every write, on every model. Webda 4
+sets a date only on the attributes a model tags, under the name it wants:
+
+```typescript
+export class Post extends UuidModel {
+  /** @createdAt */
+  _creationDate: Date;
+  /** @updatedAt */
+  _lastUpdate: Date;
+}
+```
+
+Without the annotations the attributes are ordinary ones: objects created after the migration have no creation
+date, and nothing moves `_lastUpdate`. `webdac build` warns about each attribute named `_creationDate`,
+`creationDate`, `_lastUpdate` or `lastUpdate` that is not tagged. Declare them on a base class of your application
+to keep them on every model. See [Creation and update dates](../Concepts/Models/Models.md#creation-and-update-dates).
+
+The stores no longer write `_lastUpdate` by themselves in `incrementAttributes`, `upsertItemToCollection` and
+`deleteItemFromCollection`: they write the `@updatedAt` attribute of the model, when it tags one.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

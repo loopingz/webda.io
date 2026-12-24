@@ -288,6 +288,14 @@ export interface ModelMetadata {
    */
   PrimaryKeySeparator?: string;
   /**
+   * The attributes Webda sets on a write: the one tagged `@createdAt` on creation, the one tagged `@updatedAt`
+   * on every write. Only when the model, or an ancestor, tags one.
+   */
+  Timestamps?: {
+    createdAt?: string;
+    updatedAt?: string;
+  };
+  /**
    * Return all events for the model
    */
   Events: string[];

@@ -377,6 +377,41 @@ describe("module model aliases", () => {
     }
   });
 
+  it("records the @createdAt and @updatedAt attributes and reports the Webda 3 dates left without", () => {
+    const dir = join(here, "..", "test", "timestamps-fixture");
+    const session = openSession(join(dir, "tsconfig.json"), dir);
+    try {
+      const { module, errors, warnings } = generateWebdaModule(session.ctx, {
+        appPath: dir,
+        rootDir: join(dir, "src"),
+        outDir: join(dir, "lib"),
+        namespace: "Ts"
+      });
+      expect(module.models["Ts/Post"].Timestamps).toEqual({ createdAt: "_creationDate", updatedAt: "modified" });
+      // Inherited
+      expect(module.models["Ts/Article"].Timestamps).toEqual({ createdAt: "_creationDate", updatedAt: "modified" });
+      expect(module.models["Ts/Legacy"].Timestamps).toBeUndefined();
+      // A client does not set them, and reads them
+      const schemas: any = module.models["Ts/Post"].Schemas;
+      expect(Object.keys(schemas.Input.properties)).toEqual(["title"]);
+      expect(Object.keys(schemas.Output.properties).sort()).toEqual(["_creationDate", "modified", "title"]);
+      // Stating one is stating its visibility: no `_` warning for Post._creationDate
+      expect(warnings.map(warning => warning.replace(/^.*post\.model\.ts: /, "")).sort()).toEqual([
+        "Legacy._creationDate is no longer set by Webda. Add @createdAt to its JSDoc to have it set on creation",
+        "Legacy._lastUpdate is no longer set by Webda. Add @updatedAt to its JSDoc to have it set on every write",
+        "Legacy.creationDate is no longer set by Webda. Add @createdAt to its JSDoc to have it set on creation",
+        "Legacy.lastUpdate is no longer set by Webda. Add @updatedAt to its JSDoc to have it set on every write"
+      ]);
+      expect(errors.sort()).toEqual([
+        "Ts/Broken: @createdAt is on first and second, a model has one",
+        "Ts/Broken: @updatedAt is on counter, which is not a Date"
+      ]);
+      expect(module.models["Ts/Broken"].Timestamps).toBeUndefined();
+    } finally {
+      session.dispose();
+    }
+  });
+
   it("collects every @WebdaAlias, completes the namespace and refuses an alias naming another model", () => {
     const dir = join(here, "..", "test", "alias-fixture");
     const session = openSession(join(dir, "tsconfig.json"), dir);

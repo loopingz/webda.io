@@ -13,6 +13,7 @@ import type {
 } from "../aggregation.js";
 import type { QueryMonitorOptions } from "./monitoring.js";
 import { WEBDA_TEST } from "./repository.js";
+import { getTimestamps } from "../timestamps.js";
 
 /**
  * Repository decorator that wraps another repository with event emission.
@@ -411,6 +412,13 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     // Build the instance once so a generated primary key is shared by the events
     // and the underlying repository
     const item = this.buildItem(data);
+    // The dates of the model: a creation date given by the caller (an import) is kept
+    const { createdAt } = getTimestamps(this.model);
+    const now = new Date();
+    if (createdAt) {
+      (item as any)[createdAt] ??= now;
+    }
+    this.stampUpdate(item, now);
     const object_id = this.getPrimaryKey(item);
     await this.emit("Create", { object_id, object: item } as any);
     const res = await this.repository.create(item as Helpers<InstanceType<T>>, save);
@@ -431,6 +439,12 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     _conditionField?: K | null,
     _condition?: any
   ): Promise<void> {
+    if (this.updatedAtAttribute()) {
+      // A plain patch is copied, to leave the one of the caller as given. A model (`upsert` patches with the
+      // object itself) is set in place: a copy would lose what its accessors hold
+      const plain = [Object.prototype, null].includes(Object.getPrototypeOf(data));
+      data = this.stampUpdate(plain ? { ...data } : data);
+    }
     await this.emit("Patch", { object_id: primaryKey, object: data } as any);
     await this.repository.patch(primaryKey, data, _conditionField, _condition);
     if (!this.events.get("Patched")?.size) {
@@ -448,6 +462,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     conditionField?: K | null,
     condition?: PropertyPathType<InstanceType<T>, K>
   ): Promise<void> {
+    this.stampUpdate(data);
     await this.emit("Update", { object_id: this.getPrimaryKey(data), object: data } as any);
     await this.repository.update(data, conditionField, condition);
     await this.emit("Updated", { object_id: this.getPrimaryKey(data), object: data } as any);

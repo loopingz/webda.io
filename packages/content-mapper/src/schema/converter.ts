@@ -607,8 +607,13 @@ export class SchemaConverter {
       // `@readonly`, which is the spelling most of the corpus actually uses.
       // Only the first is a JSON Schema keyword; the second arrives through
       // the generic tag handling, so both have to be checked.
+      // `@createdAt` and `@updatedAt` are set by Webda: a client does not write them either.
       const readonly =
-        (modifiers & ModifierFlags.Readonly) !== 0 || propSchema.readOnly === true || propSchema.readonly === true;
+        (modifiers & ModifierFlags.Readonly) !== 0 ||
+        propSchema.readOnly === true ||
+        propSchema.readonly === true ||
+        propSchema.createdAt === true ||
+        propSchema.updatedAt === true;
       if (readonly && this.isInputMode()) continue;
 
       let optional = outcome.optional;

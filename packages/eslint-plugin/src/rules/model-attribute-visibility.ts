@@ -70,7 +70,15 @@ const rule: Rule.RuleModule = {
         const name = node.key.name;
         if (name.startsWith("__")) {
           context.report({ node: node.key, messageId: "missingServerOnly", data: { name } });
-        } else if (model && !node.readonly && !has("readOnly") && !has("readonly")) {
+        } else if (
+          model &&
+          !node.readonly &&
+          !has("readOnly") &&
+          !has("readonly") &&
+          // Set by Webda, so not taken from a client
+          !has("createdAt") &&
+          !has("updatedAt")
+        ) {
           context.report({ node: node.key, messageId: "missingReadOnly", data: { name } });
         }
       }

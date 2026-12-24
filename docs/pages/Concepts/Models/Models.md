@@ -91,6 +91,40 @@ A client sending a `@readOnly` or `@serverOnly` attribute is answered `400`: the
 input schema, which refuses unknown properties. A client that sends back an object it read must leave these
 attributes out.
 
+### Creation and update dates
+
+Two more annotations have Webda maintain a date, on a `Date` attribute of any name:
+
+| Annotation | Set |
+| --- | --- |
+| `@createdAt` | when the object is created, unless the creation gives it (an import) |
+| `@updatedAt` | on every write of the object |
+
+```typescript
+export class Post extends UuidModel {
+  title: string;
+  /** @createdAt */
+  createdAt: Date;
+  /** @updatedAt */
+  updatedAt: Date;
+}
+```
+
+Both are read-only for clients, like `@readOnly`. A model tags at most one attribute with each, and inherits those
+of its parent. They are set by the repository of the model, so by every write whoever makes it: a client request,
+`Post.create()`, `post.save()`, `Post.ref(uuid).patch()`.
+
+| Write | `@createdAt` | `@updatedAt` |
+| --- | --- | --- |
+| `create` | set if not given | set |
+| `update`, `patch`, `setAttribute`, `upsert` of an existing object | kept | set |
+| `incrementAttributes`, `upsertItemToCollection`, `deleteItemFromCollection`, `removeAttribute` | kept | set, in the same write |
+| `updateMany` | kept | set on each object matched, unless the statement sets it |
+
+A model that tags no attribute gets no date, whatever its attributes are named: Webda 3 set `_creationDate` and
+`_lastUpdate` on every model, Webda 4 only on the attributes you tag. `webdac build` warns about an attribute
+named `_creationDate`, `creationDate`, `_lastUpdate` or `lastUpdate` without its annotation.
+
 ### The `_` and `__` prefixes of Webda 3
 
 Webda 3 read this from the name: `_name` was read-only and `__name` server-only. The name of an attribute means
@@ -197,6 +231,8 @@ All servers properties: starting with a `_` will be ignored in the schema genera
 @else:
 @readOnly:
 @serverOnly:
+@createdAt:
+@updatedAt:
 @writeOnly:
 @deprecated:
 @title:

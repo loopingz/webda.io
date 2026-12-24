@@ -217,6 +217,10 @@ describe("@webda/eslint-plugin rules", () => {
         /** @readonly */
         _lowercase: Date;
         readonly _modifier: string;
+        /** @createdAt */
+        _creationDate: Date;
+        /** @updatedAt */
+        _lastUpdate: Date;
         /**
          * Password hash
          * @serverOnly

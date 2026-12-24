@@ -448,3 +448,146 @@ export async function checkCountClassFilter(
     "the cap applies after the class filter"
   );
 }
+
+/**
+ * Options of {@link checkTimestamps}
+ */
+export interface TimestampsOptions {
+  /**
+   * Attributes tagged `@createdAt` and `@updatedAt` for the check
+   *
+   * @default { createdAt: "_creationDate", updatedAt: "_lastUpdate" }
+   */
+  timestamps?: { createdAt: string; updatedAt: string };
+  /**
+   * A numeric attribute to increment
+   *
+   * @default "counter"
+   */
+  counter?: string;
+  /**
+   * An array attribute to add an item to and remove it from
+   *
+   * @default "items"
+   */
+  collection?: string;
+  /**
+   * An item for the collection
+   *
+   * @default { name: "item" }
+   */
+  item?: any;
+  /**
+   * A string attribute to set, patch and remove
+   *
+   * @default "note"
+   */
+  attribute?: string;
+  /**
+   * Data of an object to create, without the attributes above: two are created
+   *
+   * @param index - index of the creation, to build unique values
+   * @default () => ({})
+   */
+  data?: (index: number) => any;
+  /**
+   * Writes to leave out, for a store that does not implement one
+   */
+  skip?: ("update" | "removeAttribute" | "collection" | "increment" | "updateMany")[];
+}
+
+/**
+ * Check that a store sets the `@createdAt` and `@updatedAt` attributes of a model
+ *
+ * The model is tagged for the duration of the check, as the compiler does (`Metadata.Timestamps`), and the
+ * attributes the check writes are declared on it: the creation
+ * sets both dates and keeps a creation date it is given, then `patch`, `update`, `setAttribute`, the partial
+ * updates (`incrementAttributes`, `upsertItemToCollection`, `deleteItemFromCollection`, `removeAttribute`) and
+ * `updateMany` each move the update date forward and leave the creation date alone. Once the model is no longer
+ * tagged, a partial update sets no date.
+ *
+ * @param repo - the repository of the store for the model (its `EventRepository`)
+ * @param model - the model class of the repository
+ * @param options - the attributes to write
+ */
+export async function checkTimestamps(
+  repo: Repository<any>,
+  model: any,
+  options: TimestampsOptions = {}
+): Promise<void> {
+  const { createdAt, updatedAt } = options.timestamps ?? { createdAt: "_creationDate", updatedAt: "_lastUpdate" };
+  const counter = options.counter ?? "counter";
+  const collection = options.collection ?? "items";
+  const attribute = options.attribute ?? "note";
+  const skip = options.skip ?? [];
+  const time = (value: any) => new Date(value).getTime();
+  const metadata = model.Metadata;
+  // A model listing its fields only takes those in a bulk update: the attributes of the check are declared too
+  const reflection = Object.fromEntries([attribute, counter, collection, createdAt, updatedAt].map(name => [name, {}]));
+  model.Metadata = {
+    ...metadata,
+    ...((repo as any).getAllowedFields?.() ? { Reflection: { ...metadata.Reflection, ...reflection } } : {}),
+    Timestamps: { createdAt, updatedAt }
+  };
+  try {
+    const before = Date.now();
+    const created: any = await repo.create({ ...options.data?.(0), [attribute]: "one" });
+    const key = repo.getPrimaryKey(created);
+    let stored: any = await repo.get(key);
+    assert.ok(time(stored[createdAt]) >= before - 1000, "create should set the creation date");
+    assert.strictEqual(time(stored[updatedAt]), time(stored[createdAt]), "create should set the update date");
+    const creation = time(stored[createdAt]);
+    let last = time(stored[updatedAt]);
+
+    // Each write moves the update date forward, and only it
+    const check = async (name: string, write: () => Promise<unknown>) => {
+      if (skip.includes(name as any)) return;
+      // Dates are compared to the millisecond
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await write();
+      stored = await repo.get(key);
+      assert.ok(time(stored[updatedAt]) > last, `${name} should set the update date`);
+      assert.strictEqual(time(stored[createdAt]), creation, `${name} should keep the creation date`);
+      last = time(stored[updatedAt]);
+    };
+    await check("patch", () => repo.patch(key, { [attribute]: "two" }));
+    await check("setAttribute", () => repo.setAttribute(key, attribute as any, "three" as any));
+    await check("update", async () => {
+      const object: any = await repo.get(key);
+      object[attribute] = "four";
+      await repo.update(object);
+    });
+    await check("increment", () => repo.incrementAttributes(key, { [counter]: 2 } as any));
+    await check("collection", () =>
+      repo.upsertItemToCollection(key, collection as any, options.item ?? ({ name: "item" } as any))
+    );
+    await check("collection", () => repo.deleteItemFromCollection(key, collection as any, 0));
+    await check("removeAttribute", () => repo.removeAttribute(key, attribute as any));
+    await check("updateMany", async () => {
+      // Only this object, whatever the storage holds
+      const where = Object.entries(repo.getPrimaryKey(created, true) as Record<string, unknown>)
+        .filter(([, value]) => typeof value !== "function")
+        .map(([field, value]) => field + " = '" + value + "'")
+        .join(" AND ");
+      // Built as a string: the fields are not values to escape
+      const statement = "UPDATE SET " + attribute + " = 'bulk' WHERE " + where;
+      assert.strictEqual(await repo.updateMany(statement), 1);
+    });
+
+    // An import gives its creation date: kept. The update date is the date of the write
+    const old = new Date("2020-01-02T03:04:05.000Z");
+    const imported: any = await repo.create({ ...options.data?.(1), [createdAt]: old, [updatedAt]: old });
+    stored = await repo.get(repo.getPrimaryKey(imported));
+    assert.strictEqual(time(stored[createdAt]), old.getTime(), "create should keep a creation date it is given");
+    assert.ok(time(stored[updatedAt]) >= before - 1000, "create should set the update date it is given");
+
+    // No longer tagged: a partial update sets no date
+    model.Metadata = metadata;
+    if (!skip.includes("increment")) {
+      await repo.incrementAttributes(key, { [counter]: 1 } as any);
+      assert.strictEqual(time((await repo.get(key))[updatedAt]), last, "an untagged model should get no date");
+    }
+  } finally {
+    model.Metadata = metadata;
+  }
+}

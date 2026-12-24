@@ -93,13 +93,31 @@ class FireStoreErrorsTest extends WebdaApplicationTest {
       // Increments as names, as properties with or without value, or as a map
       await repository.incrementAttributes("unit", ["a", { property: "b" }, { property: "c", value: 3 }]);
       let args = update.mock.calls[0][0];
-      assert.deepStrictEqual(Object.keys(args), ["_lastUpdate", "a", "b", "c"]);
+      // The model tags no `@updatedAt`: only the counters are written
+      assert.deepStrictEqual(Object.keys(args), ["a", "b", "c"]);
       assert.ok(args.a.isEqual(FieldValue.increment(1)));
       assert.ok(args.b.isEqual(FieldValue.increment(1)));
       assert.ok(args.c.isEqual(FieldValue.increment(3)));
       await repository.incrementAttributes("unit", { d: 2 });
       args = update.mock.calls[1][0];
       assert.ok(args.d.isEqual(FieldValue.increment(2)));
+
+      // A model tagging its `@updatedAt` attribute: a partial update sets it, as a native date
+      class Dated extends User {
+        static Metadata: any = { ...(User as any).Metadata, Timestamps: { updatedAt: "modified" } };
+      }
+      const dated: any = new FireStoreRepository(Dated, ["uuid"], {} as any, "unit");
+      const datedUpdate = vi.fn();
+      const datedRef = vi.spyOn(dated, "getDocumentRef").mockReturnValue({ id: "unit", update: datedUpdate });
+      try {
+        await dated.incrementAttributes("unit", { d: 2 });
+        assert.deepStrictEqual(Object.keys(datedUpdate.mock.calls[0][0]), ["modified", "d"]);
+        assert.ok(datedUpdate.mock.calls[0][0].modified instanceof Date);
+        const now = new Date();
+        assert.strictEqual(dated.storedDate(now), now);
+      } finally {
+        datedRef.mockRestore();
+      }
 
       // Deleting an item of a collection
       const data: any = { items: "not a list" };

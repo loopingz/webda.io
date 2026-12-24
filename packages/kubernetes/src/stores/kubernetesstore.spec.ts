@@ -5,7 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as k8s from "@kubernetes/client-node";
 import * as WebdaQL from "@webda/ql";
-import { checkAggregation, checkCount, checkCreateWithoutPrimaryKey, WebdaApplicationTest } from "@webda/core/lib/test";
+import {
+  checkAggregation,
+  checkCount,
+  checkCreateWithoutPrimaryKey,
+  checkTimestamps,
+  WebdaApplicationTest
+} from "@webda/core/lib/test";
 import {
   CoreModel,
   EventRepository,
@@ -677,6 +683,12 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     assert.throws(() => this.store.getRootModel(useModel("Webda/Ident")), /not handled by the store k8s/);
     await this.store.__clean();
     assert.strictEqual(this.api.list(GROUP, "users").length, 0);
+  }
+
+  @test
+  async timestamps() {
+    const User = useModel("Webda/User");
+    await checkTimestamps(this.store.getRepository(User), User, { data: i => ({ email: `dates${i}@webda.io` }) });
   }
 
   @test

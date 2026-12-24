@@ -4,7 +4,7 @@ import { ModelNotFoundError, WEBDA3_ROOT_IDENTIFIER } from "@webda/models";
 import * as WebdaQL from "@webda/ql";
 import type { AggregationQuery, AggregationResult } from "@webda/ql";
 import { SQLComparisonExpression } from "./comparison.js";
-import type { SQLClient, SQLDialect } from "./dialect.js";
+import type { SQLClient, SQLDialect, UpdatedAt } from "./dialect.js";
 import { sqlString } from "./dialect.js";
 
 /**
@@ -503,11 +503,20 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     return res.rowCount === 1;
   }
 
+  /**
+   * The `@updatedAt` attribute of the model and the date of the write, for a partial update
+   * @returns undefined when the model tags none
+   */
+  protected updatedAt(): UpdatedAt | undefined {
+    const attribute = this.updatedAtAttribute();
+    return attribute ? { attribute, date: new Date().toISOString() } : undefined;
+  }
+
   /** @override */
   async removeAttribute(primaryKey: any, attribute: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const args: any[] = [];
-    const removed = this.dialect.removeKey(String(attribute), args);
+    const removed = this.dialect.setUpdatedAt(this.dialect.removeKey(String(attribute), args), this.updatedAt());
     args.push(key);
     let q = `UPDATE ${this.table} SET data = ${removed} WHERE uuid=${this.dialect.placeholder(args.length)}`;
     if (conditionField) {
@@ -526,14 +535,13 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   /** @override */
   async incrementAttributes(primaryKey: any, info: any, _conditionField?: any, _condition?: any): Promise<void> {
     const key = this.getPrimaryKey(primaryKey).toString();
-    const updateDate = new Date();
     const args: any[] = [key];
     const entries: Array<{ property: string; value: number }> = Array.isArray(info)
       ? info.map((e: any) =>
           typeof e === "string" ? { property: e, value: 1 } : { property: e.property, value: e.value ?? 1 }
         )
       : Object.entries(info).map(([property, value]) => ({ property: String(property), value: value as number }));
-    const q = `UPDATE ${this.table} SET data = ${this.dialect.increment(entries, updateDate.toISOString(), args)} WHERE uuid=${this.dialect.placeholder(1)}`;
+    const q = `UPDATE ${this.table} SET data = ${this.dialect.increment(entries, this.updatedAt(), args)} WHERE uuid=${this.dialect.placeholder(1)}`;
     const res = await this.execute(q, args);
     if (res.rowCount === 0) {
       throw new StoreNotFoundError(key as any, this.table);
@@ -551,11 +559,10 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   ): Promise<void> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const attr = String(collection);
-    const updateDate = new Date();
     // The item is bound as a parameter: inlining it would break (and inject) on any quote, e.g. a file named l'été.png
     const args: any[] = [key, JSON.stringify(item)];
     const d = this.dialect;
-    let q = `UPDATE ${this.table} SET data = ${d.setCollectionItem(attr, 2, index, updateDate.toISOString())} WHERE uuid=${d.placeholder(1)}`;
+    let q = `UPDATE ${this.table} SET data = ${d.setCollectionItem(attr, 2, index, this.updatedAt())} WHERE uuid=${d.placeholder(1)}`;
     if (itemWriteCondition !== undefined) {
       args.push(itemWriteCondition);
       q += ` AND ${d.collectionItemCondition(attr, index, String(itemWriteConditionField), args.length)}`;
@@ -580,10 +587,9 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   ): Promise<void> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const attr = String(collection);
-    const updateDate = new Date();
     const args: any[] = [key];
     const d = this.dialect;
-    let q = `UPDATE ${this.table} SET data = ${d.removeCollectionItem(attr, index, updateDate.toISOString())} WHERE uuid=${d.placeholder(1)}`;
+    let q = `UPDATE ${this.table} SET data = ${d.removeCollectionItem(attr, index, this.updatedAt())} WHERE uuid=${d.placeholder(1)}`;
     if (itemWriteCondition !== undefined) {
       args.push(itemWriteCondition);
       q += ` AND ${d.collectionItemCondition(attr, index, String(itemWriteConditionField), args.length)}`;

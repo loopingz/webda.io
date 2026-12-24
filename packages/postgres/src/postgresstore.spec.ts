@@ -7,6 +7,7 @@ import {
   checkCount,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
+  checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
 import { EventRepository, MemoryRepository, UpdateConditionFailError, useCore, useModel } from "@webda/core";
@@ -147,6 +148,12 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
     await (this.store as any).__clean?.();
     res = await c.query(`SELECT count(*)::int AS n FROM smoke_idents`);
     assert.strictEqual(res.rows[0].n, 0);
+  }
+
+  @test
+  async timestamps() {
+    const model = useModel("Webda/OwnerModel");
+    await checkTimestamps(this.store!.getRepository(model), model);
   }
 
   @test

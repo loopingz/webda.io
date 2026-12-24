@@ -152,6 +152,8 @@ A refusal never reveals that an object exists:
 - a refused `"create"` and a refused static action are a `403`: there is no object;
 - list queries and creates with a natural key are outside this rule: see their sections.
 
+`Audit.Subject` takes the model name from the client. For a model the domain does not serve reads of (`@Restrict`, or `@Restrict("get")`, and the authentication models of `INTERNAL_MODELS`, even listed in the `models` of a DomainService) it answers exactly like an unknown model, whatever the key, unless the caller has the audit `readPermission`.
+
 There is no separate 401 for "not logged in".
 
 ## Where permissions are enforced

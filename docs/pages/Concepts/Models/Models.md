@@ -71,8 +71,9 @@ A restricted model cannot be reached through the model that links to it:
   whose target restricts `query` has no field. The type of a model with nothing left exposed is not in the schema;
 - a model is exposed or not by its own declaration: a child of a restricted parent keeps its routes, under the path of
   its parent (`/vaults/{pid.0}/drawers`). Restrict the child too if it must not be reachable;
-- a query on an exposed parent class also returns the rows of its subclasses, restricted ones included, as the
-  objects of the parent they are. Their `canAct` filters them.
+- the operations of an exposed parent class also apply to the objects of its subclasses, restricted ones included, when
+  they share a store: `Orders.Query` returns them, `Order.Get` and `Order.Delete` accept their key. Only the `canAct` of
+  the subclass stops them: refuse there what must not go through the parent, or restrict the parent.
 
 `@webda/offline` refuses to start when a synced model restricts `get` or `query`, and rejects the mutations the model
 restricts (`create`, `patch`, `delete`).

@@ -4,11 +4,17 @@ We welcome every contribution
 
 ## Run test locally
 
-If you run the test of all packages, you need the AWS emulation we use [localstack](https://github.com/localstack/localstack). You can run it within Docker with the provided script
+The tests of some packages need a service: LocalStack (`@webda/aws`), MongoDB, PostgreSQL, RabbitMQ (`@webda/amqp`),
+Elasticsearch, and the Google Cloud Storage, Firestore and Pub/Sub emulators (`@webda/gcp`). The provided script starts
+them with Docker, in the versions and on the ports the CI uses:
 
 ```
-./localtest.sh
+./localtest.sh        # start everything
+./localtest.sh stop   # stop and remove everything
 ```
+
+The Firestore and Pub/Sub emulators are started with `gcloud` (components `beta`, `cloud-firestore-emulator` and
+`pubsub-emulator`, with a Java 25+ JRE), and skipped when it is not installed. The other packages need none of this.
 
 ## Pull request
 

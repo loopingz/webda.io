@@ -354,10 +354,25 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
         throw new StoreNotFoundError(docRef.id as any, this.collection);
       }
       this.checkFirestoreCondition(docRef.id, doc.data()!, conditionField, condition);
-      t.update(docRef, {
-        [attribute]: FieldValue.delete()
-      });
+      t.update(docRef, { [attribute]: FieldValue.delete(), ...this.updateDate() });
     });
+  }
+
+  /**
+   * The `@updatedAt` attribute of the model with the date of the write, for a partial update
+   * @returns the field to set, empty when the model tags none
+   */
+  protected updateDate(): Record<string, Date> {
+    const attribute = this.updatedAtAttribute();
+    return attribute ? { [attribute]: new Date() } : {};
+  }
+
+  /**
+   * Firestore keeps dates as Timestamp
+   * @override
+   */
+  protected storedDate(date: Date): unknown {
+    return date;
   }
 
   /** @override */
@@ -368,9 +383,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
           typeof e === "string" ? { property: e, value: 1 } : { property: e.property, value: e.value ?? 1 }
         )
       : Object.entries(info).map(([property, value]) => ({ property, value: value as number }));
-    const args: any = {
-      _lastUpdate: new Date()
-    };
+    const args: any = this.updateDate();
     entries.forEach(p => {
       args[p.property] = FieldValue.increment(p.value);
     });
@@ -408,17 +421,11 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
           this.checkFirestoreCondition(docRef.id, items[index], itemWriteConditionField, itemWriteCondition);
         }
         items[index] = toFirestore(item);
-        t.update(docRef, {
-          [prop]: items,
-          _lastUpdate: new Date()
-        });
+        t.update(docRef, { [prop]: items, ...this.updateDate() });
       });
     } else {
       try {
-        await docRef.update({
-          [prop]: FieldValue.arrayUnion(toFirestore(item)),
-          _lastUpdate: new Date()
-        });
+        await docRef.update({ [prop]: FieldValue.arrayUnion(toFirestore(item)), ...this.updateDate() });
       } catch (err) {
         this.translateError(docRef.id, err);
       }
@@ -449,10 +456,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
         this.checkFirestoreCondition(docRef.id, items[index], itemWriteConditionField, itemWriteCondition);
       }
       items.splice(index, 1);
-      t.update(docRef, {
-        [prop]: items,
-        _lastUpdate: new Date()
-      });
+      t.update(docRef, { [prop]: items, ...this.updateDate() });
     });
   }
 

@@ -27,6 +27,10 @@ export class Account extends CoreModel {
   /** @readonly */
   _lowercase: string;
   readonly _modifier: string;
+  /** @createdAt */
+  _creationDate: Date;
+  /** @updatedAt */
+  _lastUpdate: Date;
   /** @serverOnly */
   __stated: string;
   /** @SchemaIgnore */

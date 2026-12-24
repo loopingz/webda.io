@@ -119,7 +119,12 @@ export function annotatePrefixedAttributes(sourceFile: SourceFile): void {
       if (tags.includes("serverOnly") || tags.includes("SchemaIgnore")) continue;
       if (name.startsWith("__")) {
         edits.push(tagEdit(property, "serverOnly"));
-      } else if (model && !property.isReadonly() && !tags.includes("readOnly") && !tags.includes("readonly")) {
+      } else if (
+        model &&
+        !property.isReadonly() &&
+        // `@createdAt` and `@updatedAt` are set by Webda, so not taken from a client
+        !["readOnly", "readonly", "createdAt", "updatedAt"].some(tag => tags.includes(tag))
+      ) {
         edits.push(tagEdit(property, "readOnly"));
       }
     }

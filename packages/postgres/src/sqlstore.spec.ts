@@ -283,7 +283,8 @@ describe("PostgresRepository SQL snapshot", () => {
     }
   }
   class Dog extends Animal {
-    static Metadata = { Identifier: "Test/Dog", Subclasses: [] as any[] };
+    // Tags its `@updatedAt` attribute: its partial updates set it
+    static Metadata = { Identifier: "Test/Dog", Subclasses: [] as any[], Timestamps: { updatedAt: "_lastUpdate" } };
   }
   Animal.Metadata.Subclasses.push(Dog);
 
@@ -331,6 +332,12 @@ describe("PostgresRepository SQL snapshot", () => {
       await dogs.upsertItemToCollection("a", "files" as any, { name: "x" } as any, 1, "hash", "h2");
       await dogs.deleteItemFromCollection("a", "files" as any, 0);
       await dogs.deleteItemFromCollection("a", "files" as any, 0, "hash", "h2");
+      // A model tagging no `@updatedAt`: the partial updates set no date
+      await animals.removeAttribute("a", "n");
+      await animals.incrementAttributes("a", { count: 2 } as any);
+      await animals.upsertItemToCollection("a", "files" as any, { name: "x" } as any);
+      await animals.deleteItemFromCollection("a", "files" as any, 0);
+      await dogs.updateMany("UPDATE SET n = 1 WHERE n = 2");
       await dogs.backfillTypes();
       await animals.backfillTypes();
       for (const query of [

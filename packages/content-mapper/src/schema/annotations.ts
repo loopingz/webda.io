@@ -25,7 +25,17 @@ export const Annotations = {
   /** Emitted with a `$` prefix — `@id x` becomes `$id: "x"`. */
   dollarPrefixed: ["id", "comment", "ref"],
   /** Presence alone sets the keyword to `true`; any text is discarded. */
-  boolean: ["deprecated", "readOnly", "writeOnly", "serverOnly", "exclusiveMinimum", "exclusiveMaximum"],
+  boolean: [
+    "deprecated",
+    "readOnly",
+    "writeOnly",
+    "serverOnly",
+    // The dates Webda sets on a model: on creation, on every write
+    "createdAt",
+    "updatedAt",
+    "exclusiveMinimum",
+    "exclusiveMaximum"
+  ],
   /** Tag text is copied verbatim as a string. */
   string: [
     "title",

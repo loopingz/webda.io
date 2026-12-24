@@ -1139,13 +1139,14 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
   }
 
   /**
-   * Return the `_lastUpdate` assignment when the table has that column, empty otherwise
+   * Return the assignment of the `@updatedAt` attribute of the model, when it tags one and it is a column
    * @param args - the statement parameters, extended
-   * @returns the `_lastUpdate` assignment when the table has that column, empty otherwise
+   * @returns the assignment, empty otherwise
    */
   protected lastUpdateSet(args: unknown[]): string[] {
-    const target = this.mapping.resolve(["_lastUpdate"]);
-    if (target.kind !== "column") {
+    const attribute = this.updatedAtAttribute();
+    const target = attribute ? this.mapping.resolve([attribute]) : undefined;
+    if (target?.kind !== "column") {
       return [];
     }
     args.push(new Date().toISOString());

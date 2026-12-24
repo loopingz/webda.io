@@ -377,15 +377,29 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     return (await (await this.getCollection()).countDocuments({ _id: <any>key }, { limit: 1 })) === 1;
   }
 
+  /**
+   * Add the `@updatedAt` attribute of the model to a partial update, when the model tags one: the update is a
+   * write of the object
+   * @param update - the update document, changed in place
+   * @returns the update document
+   */
+  protected withUpdateDate(update: Record<string, any>): Record<string, any> {
+    const attribute = this.updatedAtAttribute();
+    if (attribute) {
+      update.$set = { ...update.$set, [attribute]: new Date().toISOString() };
+    }
+    return update;
+  }
+
   /** @override */
   async removeAttribute(primaryKey: any, attribute: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const res = await (
       await this.getCollection()
-    ).updateOne(this.getFilter(key, conditionField, condition), {
-      $unset: { [String(attribute)]: 1 },
-      $set: { _lastUpdate: new Date().toISOString() }
-    });
+    ).updateOne(
+      this.getFilter(key, conditionField, condition),
+      this.withUpdateDate({ $unset: { [String(attribute)]: 1 } })
+    );
     if (res.matchedCount === 0) {
       if (conditionField) {
         throw new UpdateConditionFailError(key as any, conditionField as string, condition);
@@ -413,10 +427,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     }
     const res = await (
       await this.getCollection()
-    ).updateOne(this.getFilter(key, conditionField, condition), {
-      $inc,
-      $set: { _lastUpdate: new Date().toISOString() }
-    });
+    ).updateOne(this.getFilter(key, conditionField, condition), this.withUpdateDate({ $inc }));
     if (res.matchedCount === 0) {
       if (conditionField) {
         throw new UpdateConditionFailError(key as any, conditionField as string, condition);
@@ -443,12 +454,12 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     const value = JSON.parse(JSON.stringify(item));
     let params: any;
     if (index === undefined) {
-      params = { $push: { [prop]: value }, $set: { _lastUpdate: new Date().toISOString() } };
+      params = this.withUpdateDate({ $push: { [prop]: value } });
     } else {
       if (!/^\d+$/.test(String(index))) {
         throw new Error("Invalid collection index");
       }
-      params = { $set: { [`${prop}.${index}`]: value, _lastUpdate: new Date().toISOString() } };
+      params = this.withUpdateDate({ $set: { [`${prop}.${index}`]: value } });
       if (itemWriteCondition !== undefined) {
         filter[`${prop}.${index}.${String(itemWriteConditionField)}`] = { $eq: itemWriteCondition };
       }
@@ -481,10 +492,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     }
     const col = await this.getCollection();
     // MongoDB cannot remove an array element by index: unset it then pull the null
-    const res = await col.updateOne(filter, {
-      $unset: { [`${prop}.${index}`]: 1 },
-      $set: { _lastUpdate: new Date().toISOString() }
-    });
+    const res = await col.updateOne(filter, this.withUpdateDate({ $unset: { [`${prop}.${index}`]: 1 } }));
     if (res.matchedCount === 0) {
       if (itemWriteCondition !== undefined) {
         throw new UpdateConditionFailError(key as any, String(itemWriteConditionField), itemWriteCondition);

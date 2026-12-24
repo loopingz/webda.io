@@ -7,7 +7,7 @@ import {
   ScanCommand
 } from "@aws-sdk/client-dynamodb";
 import { ModelNotFoundError, StoreNotFoundError, UpdateConditionFailError, User, useRepository } from "@webda/core";
-import { checkCreateWithoutPrimaryKey } from "@webda/core/lib/test/index.js";
+import { checkCreateWithoutPrimaryKey, checkTimestamps } from "@webda/core/lib/test/index.js";
 import * as WebdaQL from "@webda/ql";
 import { suite, test } from "@webda/test";
 import { WorkerOutput } from "@webda/workout";
@@ -136,6 +136,11 @@ class DynamoDBTest extends WebdaAwsTest {
   getRepository(store: DynamoStore): DynamoRepository<typeof User> {
     const repo: any = store.getRepository(User);
     return repo.repository ?? repo;
+  }
+
+  @test
+  async timestamps() {
+    await checkTimestamps(this.store.getRepository(User), User, { data: i => ({ displayName: `dates${i}` }) });
   }
 
   @test

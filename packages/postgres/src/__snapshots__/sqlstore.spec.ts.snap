@@ -71,14 +71,14 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     ],
   },
   {
-    "q": "UPDATE animals SET data = data - $1 WHERE uuid=$2",
+    "q": "UPDATE animals SET data = jsonb_set(data - $1, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$2",
     "values": [
       "n",
       "a",
     ],
   },
   {
-    "q": "UPDATE animals SET data = data - $1 WHERE uuid=$2 AND data->>'n'=$3",
+    "q": "UPDATE animals SET data = jsonb_set(data - $1, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$2 AND data->>'n'=$3",
     "values": [
       "n",
       "a",
@@ -126,6 +126,46 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     "values": [
       "a",
       "h2",
+    ],
+  },
+  {
+    "q": "UPDATE animals SET data = data - $1 WHERE uuid=$2",
+    "values": [
+      "n",
+      "a",
+    ],
+  },
+  {
+    "q": "UPDATE animals SET data = jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::int + $2)::text::jsonb)::jsonb WHERE uuid=$1",
+    "values": [
+      "a",
+      2,
+    ],
+  },
+  {
+    "q": "UPDATE animals SET data = jsonb_set(data::jsonb, array['files'],COALESCE((data->'files')::jsonb, '[]'::jsonb) || jsonb_build_array($2::jsonb))::jsonb WHERE uuid=$1",
+    "values": [
+      "a",
+      "{"name":"x"}",
+    ],
+  },
+  {
+    "q": "UPDATE animals SET data = jsonb_set(data::jsonb, array['files'], COALESCE(((data->'files')::jsonb - 0), '[]'::jsonb))::jsonb WHERE uuid=$1",
+    "values": [
+      "a",
+    ],
+  },
+  {
+    "q": "UPDATE animals SET data = (SELECT d2 FROM (SELECT animals.data AS d0) s0 CROSS JOIN LATERAL (SELECT jsonb_set(d0, $1::text[], $2::jsonb, true) AS d1) s1 CROSS JOIN LATERAL (SELECT jsonb_set(d1, $3::text[], $4::jsonb, true) AS d2) s2) WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) = 2) AND (lower(data->>'__type') IN ('test/dog'))",
+    "values": [
+      [
+        "n",
+      ],
+      "1",
+      [
+        "_lastUpdate",
+      ],
+      ""2026-01-01T00:00:00.000Z"",
     ],
   },
   {
@@ -279,7 +319,7 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     "values": [],
   },
   {
-    "q": "UPDATE animals SET data = (SELECT d8 FROM (SELECT animals.data AS d0) s0 CROSS JOIN LATERAL (SELECT jsonb_set(d0, $1::text[], $2::jsonb, true) AS d1) s1 CROSS JOIN LATERAL (SELECT jsonb_set(d1, $3::text[], CASE WHEN jsonb_typeof(d1 #> $3::text[]) IN ('object', 'array') THEN d1 #> $3::text[] ELSE '{}'::jsonb END, true) AS d2) s2 CROSS JOIN LATERAL (SELECT jsonb_set(d2, $4::text[], $5::jsonb, true) AS d3) s3 CROSS JOIN LATERAL (SELECT jsonb_set(d3, $6::text[], CASE WHEN jsonb_typeof(d3 #> $6::text[]) IN ('object', 'array') THEN d3 #> $6::text[] ELSE '{}'::jsonb END, true) AS d4) s4 CROSS JOIN LATERAL (SELECT jsonb_set(d4, $7::text[], $8::jsonb, true) AS d5) s5 CROSS JOIN LATERAL (SELECT jsonb_set(d5, $9::text[], CASE WHEN jsonb_typeof(d5 #> $9::text[]) IN ('object', 'array') THEN d5 #> $9::text[] ELSE '{}'::jsonb END, true) AS d6) s6 CROSS JOIN LATERAL (SELECT jsonb_set(d6, $10::text[], CASE WHEN jsonb_typeof(d6 #> $10::text[]) IN ('object', 'array') THEN d6 #> $10::text[] ELSE '{}'::jsonb END, true) AS d7) s7 CROSS JOIN LATERAL (SELECT jsonb_set(d7, $11::text[], $12::jsonb, true) AS d8) s8) WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) = 1) AND (lower(data->>'__type') IN ('test/dog')) AND uuid IN (SELECT uuid FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) = 1) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1)",
+    "q": "UPDATE animals SET data = (SELECT d9 FROM (SELECT animals.data AS d0) s0 CROSS JOIN LATERAL (SELECT jsonb_set(d0, $1::text[], $2::jsonb, true) AS d1) s1 CROSS JOIN LATERAL (SELECT jsonb_set(d1, $3::text[], CASE WHEN jsonb_typeof(d1 #> $3::text[]) IN ('object', 'array') THEN d1 #> $3::text[] ELSE '{}'::jsonb END, true) AS d2) s2 CROSS JOIN LATERAL (SELECT jsonb_set(d2, $4::text[], $5::jsonb, true) AS d3) s3 CROSS JOIN LATERAL (SELECT jsonb_set(d3, $6::text[], CASE WHEN jsonb_typeof(d3 #> $6::text[]) IN ('object', 'array') THEN d3 #> $6::text[] ELSE '{}'::jsonb END, true) AS d4) s4 CROSS JOIN LATERAL (SELECT jsonb_set(d4, $7::text[], $8::jsonb, true) AS d5) s5 CROSS JOIN LATERAL (SELECT jsonb_set(d5, $9::text[], CASE WHEN jsonb_typeof(d5 #> $9::text[]) IN ('object', 'array') THEN d5 #> $9::text[] ELSE '{}'::jsonb END, true) AS d6) s6 CROSS JOIN LATERAL (SELECT jsonb_set(d6, $10::text[], CASE WHEN jsonb_typeof(d6 #> $10::text[]) IN ('object', 'array') THEN d6 #> $10::text[] ELSE '{}'::jsonb END, true) AS d7) s7 CROSS JOIN LATERAL (SELECT jsonb_set(d7, $11::text[], $12::jsonb, true) AS d8) s8 CROSS JOIN LATERAL (SELECT jsonb_set(d8, $13::text[], $14::jsonb, true) AS d9) s9) WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) = 1) AND (lower(data->>'__type') IN ('test/dog')) AND uuid IN (SELECT uuid FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) = 1) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1)",
     "values": [
       [
         "name",
@@ -316,6 +356,10 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
         "v",
       ],
       "3",
+      [
+        "_lastUpdate",
+      ],
+      ""2026-01-01T00:00:00.000Z"",
     ],
   },
   {

@@ -8,6 +8,7 @@ import {
   checkCount,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
+  checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
 import { EventRepository, MemoryRepository, StoreNotFoundError, UpdateConditionFailError, useModel } from "@webda/core";
@@ -707,6 +708,12 @@ export class MongoStoreTest extends WebdaApplicationTest {
     assert.strictEqual(user.uuid, "u1");
     const res = await repo.query("email = 'u1@webda.io'");
     assert.strictEqual(res.results.length, 1);
+  }
+
+  @test
+  async timestamps() {
+    const User = useModel("Webda/User");
+    await checkTimestamps(this.store.getRepository(User), User, { data: i => ({ email: `dates${i}@webda.io` }) });
   }
 
   @test

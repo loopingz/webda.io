@@ -1,4 +1,4 @@
-import type { JSONType, SQLDialect } from "@webda/sql";
+import type { JSONType, SQLDialect, UpdatedAt } from "@webda/sql";
 import { sqlString } from "@webda/sql";
 
 const KEY = /^[A-Za-z0-9_]+$/;
@@ -201,34 +201,44 @@ export class SQLiteDialect implements SQLDialect {
   }
 
   /** @override */
-  increment(entries: { property: string; value: number }[], updateDate: string, args: any[]): string {
+  setUpdatedAt(expression: string, updated: UpdatedAt | undefined): string {
+    if (!updated) return expression;
+    this.checkKey(updated.attribute);
+    return `json_set(${expression}, '$.${updated.attribute}', ${sqlString(updated.date)})`;
+  }
+
+  /** @override */
+  increment(entries: { property: string; value: number }[], updated: UpdatedAt | undefined, args: any[]): string {
     const pairs = entries.map(({ property, value }) => {
       this.checkKey(property);
       args.push(value);
       return `'$.${property}', COALESCE(data ->> '$.${property}', 0) + ?${args.length}`;
     });
-    return `json_set(data, ${pairs.join(", ")}, '$._lastUpdate', ${sqlString(updateDate)})`;
+    return this.setUpdatedAt(`json_set(data, ${pairs.join(", ")})`, updated);
   }
 
   /**
    * An index at or beyond the end appends (json_set ignores a path past the end), as PostgreSQL jsonb_set does
    * @override
    */
-  setCollectionItem(attr: string, itemParam: number, index: number | undefined, updateDate: string): string {
+  setCollectionItem(attr: string, itemParam: number, index: number | undefined, updated?: UpdatedAt): string {
     this.checkKey(attr);
     const array = `COALESCE(data -> '$.${attr}', '[]')`;
     const append = `json_insert(${array}, '$[#]', json(?${itemParam}))`;
-    const updated =
+    const item =
       index === undefined
         ? append
         : `CASE WHEN json_array_length(${array}) > ${this.checkIndex(index)} THEN json_set(${array}, '$[${index}]', json(?${itemParam})) ELSE ${append} END`;
-    return `json_set(data, '$.${attr}', json(${updated}), '$._lastUpdate', ${sqlString(updateDate)})`;
+    return this.setUpdatedAt(`json_set(data, '$.${attr}', json(${item}))`, updated);
   }
 
   /** @override */
-  removeCollectionItem(attr: string, index: number, updateDate: string): string {
+  removeCollectionItem(attr: string, index: number, updated?: UpdatedAt): string {
     this.checkKey(attr);
-    return `json_set(data, '$.${attr}', json_remove(COALESCE(data -> '$.${attr}', '[]'), '$[${this.checkIndex(index)}]'), '$._lastUpdate', ${sqlString(updateDate)})`;
+    return this.setUpdatedAt(
+      `json_set(data, '$.${attr}', json_remove(COALESCE(data -> '$.${attr}', '[]'), '$[${this.checkIndex(index)}]'))`,
+      updated
+    );
   }
 
   /**

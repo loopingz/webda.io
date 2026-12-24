@@ -4,6 +4,7 @@ import {
   checkCount,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
+  checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
 import { AndExpression, escape, parse, PrependCondition, WebdaQLError } from "@webda/ql";
@@ -151,6 +152,12 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
   }
 
   @test
+  async timestamps() {
+    const model = useModel("Webda/OwnerModel");
+    await checkTimestamps(this.store.getRepository(model), model);
+  }
+
+  @test
   async crudAndWriteConditions() {
     const repo = this.repo();
     await repo.create({ uuid: "a", n: 1, s: "x" });
@@ -173,7 +180,8 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
     assert.strictEqual(row.n, 5);
     assert.strictEqual(row.counter, 5);
     assert.strictEqual(row.s, undefined);
-    assert.ok(row._lastUpdate);
+    // The model tags no `@updatedAt`: no date is set
+    assert.strictEqual(row._lastUpdate, undefined);
     await repo.delete("a", "n", 5);
     await assert.rejects(() => repo.get("a"), /Not found/);
   }

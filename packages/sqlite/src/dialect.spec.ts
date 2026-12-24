@@ -138,13 +138,13 @@ describe("SQLiteDialect writes", () => {
     expect(last().q).toBe("UPDATE items SET data = json_remove(data, '$.' || ?1) WHERE uuid=?2");
     expect(last().values).toEqual(["n", "a"]);
     await repo.incrementAttributes("a", { count: 2, other: -1 } as any);
-    expect(last().q).toMatch(
-      /^UPDATE items SET data = json_set\(data, '\$\.count', COALESCE\(data ->> '\$\.count', 0\) \+ \?2, '\$\.other', COALESCE\(data ->> '\$\.other', 0\) \+ \?3, '\$\._lastUpdate', '\d{4}-[^']+'\) WHERE uuid=\?1$/
+    expect(last().q).toBe(
+      "UPDATE items SET data = json_set(data, '$.count', COALESCE(data ->> '$.count', 0) + ?2, '$.other', COALESCE(data ->> '$.other', 0) + ?3) WHERE uuid=?1"
     );
     expect(last().values).toEqual(["a", 2, -1]);
     await repo.upsertItemToCollection("a", "files" as any, { name: "l'été" } as any);
-    expect(last().q).toMatch(
-      /^UPDATE items SET data = json_set\(data, '\$\.files', json\(json_insert\(COALESCE\(data -> '\$\.files', '\[\]'\), '\$\[#\]', json\(\?2\)\)\), '\$\._lastUpdate', '[^']+'\) WHERE uuid=\?1$/
+    expect(last().q).toBe(
+      "UPDATE items SET data = json_set(data, '$.files', json(json_insert(COALESCE(data -> '$.files', '[]'), '$[#]', json(?2)))) WHERE uuid=?1"
     );
     expect(last().q).not.toContain("l'été");
     await repo.upsertItemToCollection("a", "files" as any, { name: "x" } as any, 1, "hash", "h2");
@@ -158,6 +158,35 @@ describe("SQLiteDialect writes", () => {
     expect(last().q).toMatch(/json_remove\(COALESCE\(data -> '\$\.files', '\[\]'\), '\$\[0\]'\)/);
     await repo.deleteItemFromCollection("a", "files" as any, 0, "hash", "h2");
     expect(last().q).toMatch(/ AND data ->> '\$\.files\[0\]\.hash' = \?2$/);
+  });
+
+  it("sets the @updatedAt attribute of the model in its partial updates", async () => {
+    const { repo, last } = recorder();
+    (FakeModel as any).Metadata = { Timestamps: { updatedAt: "modified" } };
+    try {
+      const at = ", '\\$\\.modified', '\\d{4}-[^']+Z'\\) WHERE uuid=\\?";
+      await repo.removeAttribute("a", "n" as any);
+      expect(last().q).toMatch(
+        new RegExp(`^UPDATE items SET data = json_set\\(json_remove\\(data, '\\$\\.' \\|\\| \\?1\\)${at}2$`)
+      );
+      await repo.incrementAttributes("a", { count: 2 } as any);
+      expect(last().q).toMatch(
+        new RegExp(`^UPDATE items SET data = json_set\\(json_set\\(data, '\\$\\.count', .* \\+ \\?2\\)${at}1$`)
+      );
+      await repo.upsertItemToCollection("a", "files" as any, { name: "x" } as any);
+      expect(last().q).toMatch(
+        new RegExp(`^UPDATE items SET data = json_set\\(json_set\\(data, '\\$\\.files', .*\\)${at}1$`)
+      );
+      await repo.deleteItemFromCollection("a", "files" as any, 0);
+      expect(last().q).toMatch(
+        new RegExp(`^UPDATE items SET data = json_set\\(json_set\\(data, '\\$\\.files', .*\\)${at}1$`)
+      );
+      // The attribute goes in the statement: checked like any key
+      (FakeModel as any).Metadata = { Timestamps: { updatedAt: "mod'ified" } };
+      await expect(repo.incrementAttributes("a", { count: 2 } as any)).rejects.toThrow(/Invalid attribute/);
+    } finally {
+      delete (FakeModel as any).Metadata;
+    }
   });
 
   it("applies bulk assignments with one json_set, creating parents and indexing arrays", async () => {

@@ -6,7 +6,7 @@ import {
   UpdateConditionFailError,
   useModel
 } from "@webda/core";
-import { checkCreateWithoutPrimaryKey, WebdaApplicationTest } from "@webda/core/lib/test";
+import { checkCreateWithoutPrimaryKey, checkTimestamps, WebdaApplicationTest } from "@webda/core/lib/test";
 import * as WebdaQL from "@webda/ql";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
@@ -87,6 +87,12 @@ class FireStoreTest extends WebdaApplicationTest {
     assert.strictEqual(store.getKeyspace(useModel("Webda/User")), "people");
     assert.strictEqual(store2.getKeyspace(useModel("Webda/OwnerModel")), "webda_ownermodel");
     assert.ok(store2.getRepository(useModel("Webda/OwnerModel")) instanceof EventRepository);
+  }
+
+  @test
+  async timestamps() {
+    const model = useModel("Webda/OwnerModel");
+    await checkTimestamps(this.store.getRepository(model), model, { data: i => ({ email: `dates${i}@webda.io` }) });
   }
 
   @test

@@ -177,6 +177,7 @@ Rules:
 - SET targets are paths of letters, digits and `_` (no empty segment). They may not target a primary key field, a `@serverOnly` attribute of the model, the reserved `__type` or an `Object.prototype` member name (`toString`, `constructor`...), nor set a field twice or together with one of its children; when the model metadata lists its fields, every SET target must be one of them. A numeric segment indexes an existing array (`SET tags.0 = 'x'`).
 - `LIMIT` is honoured, and `LIMIT 0` affects nothing. Without `WHERE`, every object of the model and its subclasses is affected (on Firestore, which has no class filter, every document of the model's collection).
 - Each matching object is updated once, even when the SET changes a field of the WHERE.
+- An `UPDATE` also sets the `@updatedAt` attribute of the model, when it tags one, on each object it matches: unless the statement sets that attribute itself.
 
 How each store runs them:
 

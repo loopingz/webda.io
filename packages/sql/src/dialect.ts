@@ -30,6 +30,16 @@ export interface SQLResult<T> {
 export type JSONType = "number" | "string" | "boolean" | "array" | "object";
 
 /**
+ * The `@updatedAt` attribute of a model and the date a partial update sets it to
+ */
+export interface UpdatedAt {
+  /** The attribute tagged `@updatedAt` */
+  attribute: string;
+  /** ISO date of the write */
+  date: string;
+}
+
+/**
  * Quote a string as a SQL literal: single quotes are doubled so a value can never close the literal. Backslashes
  * stay literal: with `standard_conforming_strings` (PostgreSQL default) and in SQLite, `\\` is not an escape
  * character in '...' strings; only LIKE gives it a meaning.
@@ -180,31 +190,38 @@ export interface SQLDialect {
    */
   removeKey(attribute: string, args: any[]): string;
   /**
-   * `data` with the counters incremented and `_lastUpdate` set to the ISO date; binds the increments
+   * A JSON document expression with the `@updatedAt` attribute of the model set
+   * @param expression - the document expression (`data`, or `data` changed by a partial update)
+   * @param updated - the attribute and the date of the write, undefined when the model tags none
+   * @returns the expression, unchanged without `updated`
+   */
+  setUpdatedAt(expression: string, updated: UpdatedAt | undefined): string;
+  /**
+   * `data` with the counters incremented and the `@updatedAt` attribute set; binds the increments
    * @param entries - the counters
-   * @param updateDate - ISO date
+   * @param updated - the `@updatedAt` attribute and the date of the write, if the model tags one
    * @param args - the statement parameters
    * @returns the expression
    */
-  increment(entries: { property: string; value: number }[], updateDate: string, args: any[]): string;
+  increment(entries: { property: string; value: number }[], updated: UpdatedAt | undefined, args: any[]): string;
   /**
    * `data` with the item bound at `itemParam` appended to (index undefined) or set at `index` of the top-level array,
-   * `_lastUpdate` set
+   * and the `@updatedAt` attribute set
    * @param attr - the array attribute
    * @param itemParam - position of the bound item (JSON text)
    * @param index - the index, undefined to append
-   * @param updateDate - ISO date
+   * @param updated - the `@updatedAt` attribute and the date of the write, if the model tags one
    * @returns the expression
    */
-  setCollectionItem(attr: string, itemParam: number, index: number | undefined, updateDate: string): string;
+  setCollectionItem(attr: string, itemParam: number, index: number | undefined, updated?: UpdatedAt): string;
   /**
-   * `data` with the item at `index` removed from the top-level array, `_lastUpdate` set
+   * `data` with the item at `index` removed from the top-level array, and the `@updatedAt` attribute set
    * @param attr - the array attribute
    * @param index - the index
-   * @param updateDate - ISO date
+   * @param updated - the `@updatedAt` attribute and the date of the write, if the model tags one
    * @returns the expression
    */
-  removeCollectionItem(attr: string, index: number, updateDate: string): string;
+  removeCollectionItem(attr: string, index: number, updated?: UpdatedAt): string;
   /**
    * Condition: the field of the item at `index` of the top-level array equals the parameter
    * @param attr - the array attribute

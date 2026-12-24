@@ -915,7 +915,7 @@ export class MemoryRepository<
       });
       updated[prop] = holder[key];
     }
-    this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serialize(item));
+    this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serialize(this.stampUpdate(item)));
     return updated;
   }
 
@@ -968,7 +968,7 @@ export class MemoryRepository<
     } else {
       arr.push(item);
     }
-    this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serialize(obj));
+    this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serialize(this.stampUpdate(obj)));
   }
 
   /** @override */
@@ -992,7 +992,7 @@ export class MemoryRepository<
     );
     if (Array.isArray(arr) && index >= 0 && index < arr.length) {
       arr.splice(index, 1);
-      this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serialize(obj));
+      this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serialize(this.stampUpdate(obj)));
     }
   }
 
@@ -1005,7 +1005,7 @@ export class MemoryRepository<
   ): Promise<void> {
     const obj = (await this.get(primaryKey)) as InstanceType<T>;
     delete (obj as any)[attribute as string];
-    this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serialize(obj));
+    this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serialize(this.stampUpdate(obj)));
   }
 
   /** Test utilities - clears all stored data */

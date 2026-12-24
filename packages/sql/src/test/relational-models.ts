@@ -252,6 +252,7 @@ function metadata(
     relations?: Record<string, any>;
     ancestors?: string[];
     subclasses?: any[];
+    timestamps?: { createdAt?: string; updatedAt?: string };
   } = {}
 ): any {
   return {
@@ -264,6 +265,7 @@ function metadata(
     Subclasses: options.subclasses ?? [],
     PrimaryKey: options.primaryKey ?? ["uuid"],
     ...(options.separator ? { PrimaryKeySeparator: options.separator } : {}),
+    ...(options.timestamps ? { Timestamps: options.timestamps } : {}),
     Events: [],
     Reflection: {},
     Actions: {},
@@ -326,8 +328,8 @@ export function relationalMetadata(): Record<string, any> {
         status: { type: "string", enum: ["draft", "published"] },
         meta: { type: "object" },
         files: { type: "array", items: { type: "object" } },
-        _creationDate: { type: "string", format: "date-time" },
-        _lastUpdate: { type: "string", format: "date-time" },
+        _creationDate: { type: "string", format: "date-time", createdAt: true },
+        _lastUpdate: { type: "string", format: "date-time", updatedAt: true },
         day: { type: "string", format: "date" },
         author: string,
         tags: { type: "array", items: string },
@@ -336,6 +338,8 @@ export function relationalMetadata(): Record<string, any> {
       },
       {
         required: ["uuid", "title"],
+        // `@createdAt` and `@updatedAt` on its dates
+        timestamps: { createdAt: "_creationDate", updatedAt: "_lastUpdate" },
         relations: {
           links: [
             { attribute: "author", model: "Rel/User", type: "LINK" },

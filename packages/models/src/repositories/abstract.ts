@@ -24,6 +24,7 @@ import type {
 } from "../aggregation.js";
 import { ModelTypeResolver, useTypeResolver, WEBDA3_ROOT_IDENTIFIER } from "../types-resolver.js";
 import { isServerOnlyPath } from "../visibility.js";
+import { getTimestamps } from "../timestamps.js";
 import type { QueryExecutionInfo, QueryMonitorOptions, QueryOperation } from "./monitoring.js";
 
 /**
@@ -65,6 +66,41 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     protected pks: string[],
     protected separator: string = "_"
   ) {}
+  /**
+   * The attribute of the model tagged `@updatedAt`, which every write sets
+   *
+   * A store sets it in its partial updates (`incrementAttributes`, `upsertItemToCollection`,
+   * `deleteItemFromCollection`, `removeAttribute`), in the same write. The `EventRepository` sets it on
+   * `create`, `update` and `patch`, and `updateMany` adds it to the statement.
+   * @returns the attribute, undefined when the model tags none
+   */
+  protected updatedAtAttribute(): string | undefined {
+    return getTimestamps(this.model).updatedAt;
+  }
+
+  /**
+   * A date as the store keeps it in a stored object, for the `@updatedAt` a bulk update adds to its statement
+   * @param date - the date
+   * @returns its ISO string: a store keeping native dates overrides it
+   */
+  protected storedDate(date: Date): unknown {
+    return date.toISOString();
+  }
+
+  /**
+   * Set the `@updatedAt` attribute of an object about to be written, when the model tags one
+   * @param object - the object, changed in place
+   * @param date - the date of the write
+   * @returns the object
+   */
+  protected stampUpdate<O>(object: O, date: Date = new Date()): O {
+    const attribute = this.updatedAtAttribute();
+    if (attribute) {
+      (object as any)[attribute] = date;
+    }
+    return object;
+  }
+
   /** @override */
   getRootModel(): T {
     return this.model;
@@ -520,6 +556,11 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
       const allowed = this.getAllowedFields();
       if (allowed) {
         WebdaQL.validateQueryFields(parsed, allowed);
+      }
+      // A bulk update is a write of each object: it sets their `@updatedAt`, unless the statement does
+      const updatedAt = this.updatedAtAttribute();
+      if (updatedAt && !targets.includes(updatedAt)) {
+        parsed.assignments.push({ field: updatedAt, value: this.storedDate(new Date()) as any });
       }
     }
     return parsed;

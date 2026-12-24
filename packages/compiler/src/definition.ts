@@ -353,6 +353,14 @@ export interface ModelMetadata {
     };
   };
   /**
+   * Operations `@Restrict` keeps out of the domain, those of the ancestors of the same project included: `true` for
+   * all of them, or their names (`create`, `get`, `update`, `patch`, `delete`, `query`, an action, or
+   * `<attribute>.<action>` for a behavior)
+   *
+   * Only present when the model or an ancestor is restricted.
+   */
+  Restrict?: true | string[];
+  /**
    * Methods marked `@Shared()`: copied into the frontend SDK by `@webda/sdk`
    *
    * Only present when the model declares some.

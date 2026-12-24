@@ -401,6 +401,51 @@ describe("module model aliases", () => {
   });
 });
 
+describe("module restrictions", () => {
+  it("records what @Restrict covers and refuses what it cannot apply", () => {
+    const dir = join(here, "..", "test", "restrict-fixture");
+    const session = openSession(join(dir, "tsconfig.json"), dir);
+    try {
+      const { module, errors } = generateWebdaModule(session.ctx, {
+        appPath: dir,
+        rootDir: join(dir, "src"),
+        outDir: join(dir, "lib"),
+        namespace: "Town"
+      });
+      const restrict = (name: string) => module.models[`Town/${name}`].Restrict;
+      // No decorator, no key: committed modules stay byte-identical
+      expect(module.models["Town/City"]).not.toHaveProperty("Restrict");
+      expect(restrict("Vault")).toBe(true);
+      expect(restrict("Safe")).toBe(true);
+      expect(restrict("Order")).toEqual(["create", "delete", "archive", "lock.open"]);
+      // Inherited, and only added to
+      expect(restrict("SmallVault")).toBe(true);
+      expect(restrict("PlainOrder")).toEqual(["create", "delete", "archive", "lock.open"]);
+      expect([...(restrict("SubOrder") as string[])].sort()).toEqual([
+        "archive",
+        "create",
+        "delete",
+        "lock.open",
+        "query"
+      ]);
+      const reported = errors
+        .filter(error => error.includes("@Restrict"))
+        .map(error => error.replace(/^.*town\.model\.ts: /, ""));
+      const names = "create, get, update, patch, delete, query, lock.open, lock.close";
+      expect(reported).toEqual([
+        `@Restrict of Town/Typo: unknown operation "creat", use one of ${names}`,
+        `@Restrict of Town/Typo: unknown operation "lock.brake", use one of ${names}`,
+        `@Restrict of Town/Typo: unknown operation "Delete", use one of ${names}`,
+        "@Restrict of Town/Computed: NAME is not a string literal",
+        "@Restrict of Town/Computed: ...[NAME] is not a string literal",
+        "@Restrict of NotAModel has no effect, the class is not a model"
+      ]);
+    } finally {
+      session.dispose();
+    }
+  });
+});
+
 describe("module events under strict", () => {
   it("lists the events of an optional [WEBDA_EVENTS]? member", () => {
     // `strict: true` widens `[WEBDA_EVENTS]?: ModelEvents<this>` to `ModelEvents<this> | undefined`,

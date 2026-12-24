@@ -14,6 +14,7 @@ import { FileUtils, parseImportDescriptor } from "@webda/utils";
 import { useLog } from "@webda/workout";
 import type { Compiler } from "./compiler.js";
 import type { WebdaModule } from "./definition.js";
+import { mergeDependencyModules } from "./linter.js";
 import type { GeneratedModule, NamingViolation } from "./schema-backend.js";
 import { generateSessionTypes } from "./session-types.js";
 
@@ -146,6 +147,39 @@ export function checkSanitizeModePackages(appPath: string, mod: Record<string, a
 }
 
 /**
+ * Check the behavior actions a `@Restrict` names, when a dependency declares the behavior.
+ *
+ * `@webda/content-mapper` checks every other name; it does not read the modules of the dependencies.
+ * @param appPath - root of the application being compiled
+ * @param mod - the generated module
+ * @returns one error per unknown action
+ */
+export function checkRestrictedBehaviors(appPath: string, mod: Record<string, any>): string[] {
+  const restricted = Object.entries<any>(mod.models ?? {}).flatMap(([name, model]) =>
+    (Array.isArray(model.Restrict) ? (model.Restrict as string[]) : []).flatMap(operation =>
+      (model.Relations?.behaviors ?? [])
+        .filter(
+          (relation: any) => operation.startsWith(`${relation.attribute}.`) && !mod.behaviors?.[relation.behavior]
+        )
+        .map((relation: any) => ({ name, operation, ...relation }))
+    )
+  );
+  if (!restricted.length) return [];
+  const merged = { behaviors: {} } as WebdaModule;
+  mergeDependencyModules(appPath, merged, ["behaviors"]);
+  return restricted
+    .filter(
+      ({ operation, attribute, behavior }) =>
+        !merged.behaviors?.[behavior]?.Actions?.[operation.substring(attribute.length + 1)]
+    )
+    .map(
+      ({ name, operation, attribute, behavior }) =>
+        `@Restrict of ${name}: unknown operation "${operation}", the actions of ${attribute} are ` +
+        (Object.keys(merged.behaviors?.[behavior]?.Actions ?? {}).join(", ") || `unknown (no module has ${behavior})`)
+    );
+}
+
+/**
  * Write the generated module and its derived files.
  *
  * Refuses to write when generation reported errors — the cases the
@@ -162,7 +196,11 @@ export function writeModule(compiler: Compiler, generated: GeneratedModule): Web
     for (const warning of generated.warnings ?? []) {
       useLog("WARN", warning);
     }
-    const errors = [...generated.errors, ...checkSanitizeModePackages(compiler.project.getAppPath(), generated.module)];
+    const errors = [
+      ...generated.errors,
+      ...checkSanitizeModePackages(compiler.project.getAppPath(), generated.module),
+      ...checkRestrictedBehaviors(compiler.project.getAppPath(), generated.module)
+    ];
     if (errors.length) {
       throw new Error(errors.join("\n"));
     }

@@ -399,7 +399,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
     if (hit && hit.until > now) return hit.entry;
     if ((this.revocationMisses.get(key) ?? 0) > now) return undefined;
     const ref = RevokedAccess.ref({ key } as any);
-    const entry = (await ref.exists()) ? await ref.get() : undefined;
+    const entry = await ref.getOrNull();
     if (entry && entry.expiresAt > now) {
       this.cacheHit(key, entry);
       return entry;

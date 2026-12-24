@@ -213,8 +213,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     );
     registerUserResolver({
       resolve: async (id: string) => {
-        const ref = (this.getUserModel() as any).ref(id);
-        return (await ref.exists()) ? await ref.get() : undefined;
+        return (await (this.getUserModel() as any).ref(id).getOrNull()) ?? undefined;
       }
     });
     return this;

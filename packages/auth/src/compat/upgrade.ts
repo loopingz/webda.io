@@ -153,7 +153,8 @@ export async function upgradeIdent(
     if (existing.getUser()?.toString() !== owner) throw new IdentConflict();
     return existing;
   };
-  let ident: Ident | undefined = (await ref.exists()) ? checkOwner(await ref.get()) : undefined;
+  const found = await ref.getOrNull();
+  let ident: Ident | undefined = found ? checkOwner(found) : undefined;
   if (!ident) {
     const created: Ident = new IdentModel({
       ...key,

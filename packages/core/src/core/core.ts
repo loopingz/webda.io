@@ -13,7 +13,7 @@ import { ICore, AbstractService, OperationDefinitionInfo } from "./icore.js";
 import { emitCoreEvent } from "../events/events.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import { useApplication, useModel, useModelId } from "../application/hooks.js";
-import { checkModelRestrictions } from "../models/restrict.js";
+import { checkModelRestrictions, warnUnbuiltReplacements } from "../models/restrict.js";
 import { Modda } from "../services/iservice.js";
 import { InstanceCache } from "../cache/cache.js";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -409,7 +409,9 @@ export class Core implements ICore {
   @InstanceCache()
   async resolve(options: { configurationSources?: boolean } = {}) {
     // Before any service: an unknown name in a `@Restrict` stops the application, exposed by a DomainService or not
-    checkModelRestrictions(Object.values(useApplication<Application>().getModels()));
+    const models = Object.values(useApplication<Application>().getModels());
+    checkModelRestrictions(models);
+    warnUnbuiltReplacements(models);
     // Decrypt the configuration secrets before any service reads them
     await this.decryptConfiguration();
     // Declare application beans before the configuration service bootstraps,

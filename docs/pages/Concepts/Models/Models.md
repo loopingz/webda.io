@@ -98,7 +98,8 @@ not meant to be more exposed than its parent.
 - It needs at least one name, and it is the only `@Restrict` of its class: anything else fails the build and the start of
   the application. Exposing a subclass without any restriction is not possible when its parent has some.
 - It needs `webda.module.json` to be up to date: while the file still has restrictions built without the replacement, the
-  inherited ones apply and the start logs a warning. Run `webdac build`.
+  inherited ones apply and the start logs a warning. Run `webdac build`. It only reads the literal form
+  `@Restrict.replace("delete")`, not an alias of `Restrict`.
 
 ### Relations to a restricted model
 

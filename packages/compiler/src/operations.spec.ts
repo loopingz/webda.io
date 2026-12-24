@@ -78,6 +78,30 @@ class OperationsTest {
     assert.deepStrictEqual(idsOf([], true, true), []);
     assert.deepStrictEqual(idsOf(undefined, true, true), []);
     assert.deepStrictEqual(idsOf(true, ["get"], true), []);
+    // Replaced by an ancestor, below a restricted class
+    const belowReplacement = (Restrict?: string[], RestrictReplace: any = true) =>
+      Object.keys(
+        generateOperations({
+          models: {
+            "Lib/Base": { Restrict: true, Relations: {}, Actions: {} },
+            "Lib/Open": {
+              Restrict: ["delete", "get"],
+              RestrictReplace,
+              Relations: {},
+              Actions: {},
+              Ancestors: ["Lib/Base"]
+            },
+            "App/Task": { Relations, Actions, Restrict, Ancestors: ["Lib/Open", "Lib/Base"] }
+          },
+          behaviors: { "App/Approval": { Actions: { set: {}, clear: {} } } },
+          schemas: {}
+        } as any as WebdaModule).operations
+      )
+        .filter(id => /^Tasks?\./.test(id))
+        .sort();
+    assert.deepStrictEqual(belowReplacement(), without("Task.Get"));
+    assert.deepStrictEqual(belowReplacement(["create"]), without("Task.Get", "Task.Create"));
+    assert.deepStrictEqual(belowReplacement(undefined, false), []);
   }
 
   @test

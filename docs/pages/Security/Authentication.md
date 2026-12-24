@@ -739,7 +739,7 @@ Importable from `@webda/auth` (`AccountExists`, `Throttled`, `InvalidMfaCode`, `
 @Bean
 export class MyVerifier extends Service {
   async validate(password: string, user?: User): Promise<boolean> {
-    return password.length >= 12 && !password.includes(user?.email ?? "\0");
+    return password.length >= 12 && !password.includes(user?.getEmail() ?? "\0");
   }
 }
 ```

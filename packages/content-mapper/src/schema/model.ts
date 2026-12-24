@@ -116,10 +116,13 @@ export function generateModelSchemas(declaration: ClassDeclaration, options: Mod
 }
 
 /**
- * The return type of the `toJSON` of a model, ignoring the generated ones it inherits.
+ * The type the `Stored` schema of a model is built from: the return type of the closest `toJSON` written by an author.
  *
- * A generated `toJSON(): any` completes the result of its parent with the values of the accessors, so what the model
- * stores is what the closest method written by an author returns.
+ * Generated methods are skipped, their `any` describes nothing. Behind one, an authored method returning `this` stands
+ * for the class shape; without any authored method the caller reads the class shape.
+ *
+ * Known gap: the accessor values a generated method adds to the result of an authored `toJSON` are missing from
+ * `Stored`, which only has what the authored return type declares.
  * @param classType - instance type of the model
  * @param location - resolution context
  * @param options - project and checker

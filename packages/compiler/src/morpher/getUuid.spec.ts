@@ -254,4 +254,32 @@ export const use = (base: Base) => base.getUuid();
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  test("tells the checks of a missing uuid from the other uses", () => {
+    const use = (body: string) =>
+      `import { CoreModel } from "@webda/core";\nexport function use(task: CoreModel, run: any, isSet: any, list: any) {\n  ${body}\n}\n`;
+    const checked = [
+      `for (; task.getUuid(); ) run();`,
+      `return typeof task.getUuid();`,
+      `return [task.getUuid()].filter(function (id) { return id !== undefined; });`
+    ];
+    for (const body of checked) {
+      expect(transform({ "test.ts": use(body) })["test.ts"], body).toBe(use(body));
+      expect(warnings().at(-1), body).toContain("the code expects no uuid in some cases");
+    }
+    expect(warnings()).toHaveLength(checked.length);
+    for (const body of [
+      `for (task.getUuid(); run(); ) run();`,
+      // Not known to look for the missing values
+      `return [task.getUuid()].filter(isSet);`,
+      `return [task.getUuid()].filter;`,
+      `return run(() => task.getUuid());`
+    ]) {
+      expect(transform({ "test.ts": use(body) })["test.ts"], body).toBe(use(body.replace("getUuid", "getUUID")));
+    }
+    // Not the method of a model, that takes no argument
+    const other = use(`return task.getUuid("v4");`);
+    expect(transform({ "test.ts": other })["test.ts"]).toBe(other);
+    expect(warnings()).toHaveLength(checked.length);
+  });
 });

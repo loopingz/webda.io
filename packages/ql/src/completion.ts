@@ -1,6 +1,6 @@
 import { Token } from "antlr4ts";
 import { CodeCompletionCore } from "antlr4-c3";
-import { WebdaQLParserParser } from "./WebdaQLParserParser.js";
+import { WebdaQLParser } from "./WebdaQLParser.js";
 import { createTolerantParser } from "./query.js";
 import { escapeValue } from "./webdaql-string.js";
 
@@ -100,45 +100,45 @@ export interface JSONSchema7Like {
 }
 
 const PREFERRED_RULES = new Set<number>([
-  WebdaQLParserParser.RULE_identifier,
-  WebdaQLParserParser.RULE_values,
-  WebdaQLParserParser.RULE_booleanLiteral,
-  WebdaQLParserParser.RULE_stringLiteral,
-  WebdaQLParserParser.RULE_parameter
+  WebdaQLParser.RULE_identifier,
+  WebdaQLParser.RULE_values,
+  WebdaQLParser.RULE_booleanLiteral,
+  WebdaQLParser.RULE_stringLiteral,
+  WebdaQLParser.RULE_parameter
 ]);
 
 const IGNORED_TOKENS = new Set<number>([
-  WebdaQLParserParser.SPACE,
-  WebdaQLParserParser.SINGLE_QUOTE_SYMB,
-  WebdaQLParserParser.DOUBLE_QUOTE_SYMB,
-  WebdaQLParserParser.IDENTIFIER_WITH_NUMBER,
-  WebdaQLParserParser.FUNCTION_IDENTIFIER_WITH_UNDERSCORE,
-  WebdaQLParserParser.DQUOTED_STRING_LITERAL,
-  WebdaQLParserParser.SQUOTED_STRING_LITERAL,
-  WebdaQLParserParser.INTEGER_LITERAL,
-  WebdaQLParserParser.NUMBER_LITERAL,
+  WebdaQLParser.SPACE,
+  WebdaQLParser.SINGLE_QUOTE_SYMB,
+  WebdaQLParser.DOUBLE_QUOTE_SYMB,
+  WebdaQLParser.IDENTIFIER_WITH_NUMBER,
+  WebdaQLParser.FUNCTION_IDENTIFIER_WITH_UNDERSCORE,
+  WebdaQLParser.DQUOTED_STRING_LITERAL,
+  WebdaQLParser.SQUOTED_STRING_LITERAL,
+  WebdaQLParser.INTEGER_LITERAL,
+  WebdaQLParser.NUMBER_LITERAL,
   Token.EOF
 ]);
 
 const COMPARISON_TOKENS = new Set<number>([
-  WebdaQLParserParser.EQUAL,
-  WebdaQLParserParser.NOT_EQUAL,
-  WebdaQLParserParser.GREATER,
-  WebdaQLParserParser.GREATER_OR_EQUAL,
-  WebdaQLParserParser.LESS,
-  WebdaQLParserParser.LESS_OR_EQUAL,
-  WebdaQLParserParser.LIKE,
-  WebdaQLParserParser.IN,
-  WebdaQLParserParser.CONTAINS
+  WebdaQLParser.EQUAL,
+  WebdaQLParser.NOT_EQUAL,
+  WebdaQLParser.GREATER,
+  WebdaQLParser.GREATER_OR_EQUAL,
+  WebdaQLParser.LESS,
+  WebdaQLParser.LESS_OR_EQUAL,
+  WebdaQLParser.LIKE,
+  WebdaQLParser.IN,
+  WebdaQLParser.CONTAINS
 ]);
 
 const PUNCTUATION_TOKENS = new Set<number>([
-  WebdaQLParserParser.LR_BRACKET,
-  WebdaQLParserParser.RR_BRACKET,
-  WebdaQLParserParser.COMMA,
-  WebdaQLParserParser.LR_SQ_BRACKET,
-  WebdaQLParserParser.RR_SQ_BRACKET,
-  WebdaQLParserParser.STAR
+  WebdaQLParser.LR_BRACKET,
+  WebdaQLParser.RR_BRACKET,
+  WebdaQLParser.COMMA,
+  WebdaQLParser.LR_SQ_BRACKET,
+  WebdaQLParser.RR_SQ_BRACKET,
+  WebdaQLParser.STAR
 ]);
 
 const FILTER_ONLY_DROPPED = new Set<string>([
@@ -192,8 +192,8 @@ function classifyToken(type: number): CompletionKind {
  * @returns true if token is identifier or keyword
  */
 function isIdentifierOrKeyword(type: number): boolean {
-  if (type === WebdaQLParserParser.IDENTIFIER || type === WebdaQLParserParser.IDENTIFIER_WITH_NUMBER) return true;
-  if (type === WebdaQLParserParser.SPACE || type === Token.EOF) return false;
+  if (type === WebdaQLParser.IDENTIFIER || type === WebdaQLParser.IDENTIFIER_WITH_NUMBER) return true;
+  if (type === WebdaQLParser.SPACE || type === Token.EOF) return false;
   return !PUNCTUATION_TOKENS.has(type) && !COMPARISON_TOKENS.has(type);
 }
 
@@ -302,7 +302,7 @@ function findFieldBeforeOperator(tokens: Token[], beforeIndex: number): string |
   let operatorIndex = -1;
   for (let i = beforeIndex - 1; i >= 0; i--) {
     const t = tokens[i];
-    if (COMPARISON_TOKENS.has(t.type) || t.type === WebdaQLParserParser.EQUAL) {
+    if (COMPARISON_TOKENS.has(t.type) || t.type === WebdaQLParser.EQUAL) {
       operatorIndex = i;
       break;
     }
@@ -310,16 +310,16 @@ function findFieldBeforeOperator(tokens: Token[], beforeIndex: number): string |
   if (operatorIndex <= 0) return undefined;
   for (let i = operatorIndex - 1; i >= 0; i--) {
     const t = tokens[i];
-    if (t.type === WebdaQLParserParser.IDENTIFIER || t.type === WebdaQLParserParser.IDENTIFIER_WITH_NUMBER) {
+    if (t.type === WebdaQLParser.IDENTIFIER || t.type === WebdaQLParser.IDENTIFIER_WITH_NUMBER) {
       return t.text;
     }
     if (
-      t.type === WebdaQLParserParser.AND ||
-      t.type === WebdaQLParserParser.OR ||
-      t.type === WebdaQLParserParser.WHERE ||
-      t.type === WebdaQLParserParser.SELECT ||
-      t.type === WebdaQLParserParser.UPDATE ||
-      t.type === WebdaQLParserParser.DELETE
+      t.type === WebdaQLParser.AND ||
+      t.type === WebdaQLParser.OR ||
+      t.type === WebdaQLParser.WHERE ||
+      t.type === WebdaQLParser.SELECT ||
+      t.type === WebdaQLParser.UPDATE ||
+      t.type === WebdaQLParser.DELETE
     ) {
       break;
     }
@@ -480,7 +480,7 @@ export function getCompletions(query: string, caret: number, options?: Completio
 
     // 1. Process candidate rules
     for (const [ruleIndex] of res.rules) {
-      if (ruleIndex === WebdaQLParserParser.RULE_identifier) {
+      if (ruleIndex === WebdaQLParser.RULE_identifier) {
         if (options?.fields) {
           for (const f of options.fields) {
             items.push({
@@ -493,9 +493,9 @@ export function getCompletions(query: string, caret: number, options?: Completio
           }
         }
       } else if (
-        ruleIndex === WebdaQLParserParser.RULE_values ||
-        ruleIndex === WebdaQLParserParser.RULE_booleanLiteral ||
-        ruleIndex === WebdaQLParserParser.RULE_stringLiteral
+        ruleIndex === WebdaQLParser.RULE_values ||
+        ruleIndex === WebdaQLParser.RULE_booleanLiteral ||
+        ruleIndex === WebdaQLParser.RULE_stringLiteral
       ) {
         const fieldName = findFieldBeforeOperator(allTokens, caretTokenIndex);
         const field = options?.fields?.find(f => f.name === fieldName);
@@ -529,7 +529,7 @@ export function getCompletions(query: string, caret: number, options?: Completio
             });
           }
         }
-      } else if (ruleIndex === WebdaQLParserParser.RULE_parameter) {
+      } else if (ruleIndex === WebdaQLParser.RULE_parameter) {
         items.push({ label: "?", insertText: "?", kind: "parameter", range });
         if (options?.parameters) {
           for (const p of options.parameters) {
@@ -542,7 +542,7 @@ export function getCompletions(query: string, caret: number, options?: Completio
 
     // 2. Process candidate tokens
     for (const [tokenType, followList] of res.tokens) {
-      if (tokenType === WebdaQLParserParser.IS) {
+      if (tokenType === WebdaQLParser.IS) {
         items.push({ label: "IS NULL", insertText: "IS NULL ", kind: "operator", range });
         items.push({ label: "IS NOT NULL", insertText: "IS NOT NULL ", kind: "operator", range });
         continue;

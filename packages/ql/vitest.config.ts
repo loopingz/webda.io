@@ -16,7 +16,7 @@ export default defineConfig({
         "src/index.ts",
         "src/WebdaQLLexer.ts",
         "src/WebdaQLParserListener.ts",
-        "src/WebdaQLParserParser.ts",
+        "src/WebdaQLParser.ts",
         "src/WebdaQLParserVisitor.ts"
       ],
       reporter: ["lcov", "html", "text"]

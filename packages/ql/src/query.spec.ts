@@ -4,7 +4,7 @@ import * as WebdaQL from "./query.js";
 import { CharStreams, CommonTokenStream } from "antlr4ts";
 import { ParseTreeWalker } from "antlr4ts/tree/index.js";
 import { WebdaQLLexer } from "./WebdaQLLexer.js";
-import { WebdaQLParserParser } from "./WebdaQLParserParser.js";
+import { WebdaQLParser } from "./WebdaQLParser.js";
 import type { WebdaQLParserListener } from "./WebdaQLParserListener.js";
 
 const targets = [
@@ -432,7 +432,7 @@ class QueryTest {
   parserIntrospection() {
     const lexer = new WebdaQLLexer(CharStreams.fromString("a = 1"));
     const tokenStream = new CommonTokenStream(lexer);
-    const parser = new WebdaQLParserParser(tokenStream);
+    const parser = new WebdaQLParser(tokenStream);
     assert.ok(parser.vocabulary);
     assert.strictEqual(parser.grammarFileName, "WebdaQLParser.g4");
     assert.ok(Array.isArray(parser.ruleNames));
@@ -447,7 +447,7 @@ class QueryTest {
       )
     );
     const tokenStream = new CommonTokenStream(lexer);
-    const parser = new WebdaQLParserParser(tokenStream);
+    const parser = new WebdaQLParser(tokenStream);
     const tree = parser.webdaql();
 
     const visited: string[] = [];
@@ -470,7 +470,7 @@ class QueryTest {
     // Exercise parser context accessor methods
     const lexer = new WebdaQLLexer(CharStreams.fromString("a = 1 AND b IN [1, 2] ORDER BY c DESC"));
     const tokenStream = new CommonTokenStream(lexer);
-    const parser = new WebdaQLParserParser(tokenStream);
+    const parser = new WebdaQLParser(tokenStream);
     const tree = parser.webdaql();
 
     // Access children of the parse tree: a plain filter query, not a statement

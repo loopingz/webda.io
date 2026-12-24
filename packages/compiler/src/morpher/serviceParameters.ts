@@ -44,7 +44,8 @@ function convertConstructor(constructor: ConstructorDeclaration): TextEdit[] | u
   const start = constructor.getStart();
   const parenthesis = constructor.getFirstChildByKindOrThrow(SyntaxKind.CloseParenToken).getEnd();
   const superCall = statements[0].getStart();
-  const last = statements[statements.length - 1].getEnd();
+  const lastStatement = statements[statements.length - 1];
+  const last = lastStatement.getTrailingCommentRanges().at(-1)?.getEnd() ?? lastStatement.getEnd();
   return [
     { start, end: start + "constructor".length, text: "load" },
     ...(questionToken ? [{ start: questionToken.getStart(), end: questionToken.getEnd(), text: "" }] : []),
@@ -126,6 +127,11 @@ export function migrateServiceParameters(sourceFile: SourceFile): void {
       continue;
     }
     edits.push({ start: method.getStart(true), end: method.getEnd(), text: `static Parameters = ${loaded.name};` });
+
+    for (const call of cls.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+      if (call.getExpression().getText() !== "this.loadParameters") continue;
+      report(call, `this.loadParameters() is not replaced in ${cls.getName()}: use new ${loaded.name}().load()`);
+    }
 
     if (!loaded.cls.isExported()) {
       report(method, `loadParameters() of ${cls.getName()} is migrated, export ${loaded.name} for Webda to load it`);

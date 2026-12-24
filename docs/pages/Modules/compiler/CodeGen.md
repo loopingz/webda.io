@@ -194,6 +194,7 @@ A constructor or a `loadParameters()` that does anything else is reported and le
 - a parameters class that is not exported: Webda loads it by its name, export it.
 - parameters with an initial value, such as `size = 10`. In Webda 3 this value replaced the configured one, since
   attributes are initialized after `super(params)`. The configuration now wins: check that it holds the value you want.
+- another call to `this.loadParameters(config)` in the service: write `new MyParameters().load(config)`.
 
 A direct `new MyParameters(params)`, in a test for example, becomes `new MyParameters().load(params)`: the module does not
 change it.

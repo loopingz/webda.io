@@ -42,11 +42,12 @@ suite("migrateServiceParameters", () => {
     expect(sourceFile.getFullText()).toBe(output);
     expect(warnings()).toEqual([
       expect.stringMatching(/loadParameters\(\) of Digest .*size/),
-      expect.stringMatching(/loadParameters\(\) of Custom is not migrated/)
+      expect.stringMatching(/loadParameters\(\) of Custom is not migrated/),
+      expect.stringMatching(/:55 this\.loadParameters\(\) .*new ReminderParameters\(\)\.load\(\)/)
     ]);
     migrateServiceParameters(sourceFile);
     expect(sourceFile.getFullText()).toBe(output);
-    expect(warnings()).toHaveLength(3);
+    expect(warnings()).toHaveLength(4);
   });
 
   test("drops the question mark of an optional parameter that gets a default", () => {

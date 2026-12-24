@@ -9,7 +9,7 @@ export class ReminderParameters extends ServiceParameters {
   constructor(params: DeepPartial<ReminderParameters>) {
     super(params);
     this.interval ??= 24;
-    this.channel = params.channel ?? "email";
+    this.channel = params.channel ?? "email"; // the default channel
   }
 }
 
@@ -42,5 +42,16 @@ export class Custom extends Service<ReminderParameters> {
     const parameters = new ReminderParameters(params);
     parameters.channel = this.getName();
     return parameters;
+  }
+}
+
+/** @WebdaModda */
+export class Reloaded extends Service<ReminderParameters> {
+  loadParameters(params: any) {
+    return new ReminderParameters(params);
+  }
+
+  reload(params: any) {
+    this.parameters = this.loadParameters(params);
   }
 }

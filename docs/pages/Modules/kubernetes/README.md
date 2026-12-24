@@ -3,6 +3,10 @@ sidebar_label: "@webda/kubernetes"
 ---
 # kubernetes
 
+<!-- webda-video:webda-kubernetes -->
+[![Webda Kubernetes](https://i.ytimg.com/vi/04uWTd03Fjc/hqdefault.jpg)](https://www.youtube.com/watch?v=04uWTd03Fjc)
+<!-- /webda-video -->
+
 > Kubernetes integration for Webda — `KubeRunner` dispatches async jobs as Kubernetes batch Jobs, `KubernetesStore` stores models as custom resources, `KubernetesCronExporter` exports the application crons as CronJobs, and `KnativeDeployer` deploys the application as a Knative (or Cloud Run) Service.
 
 ## When to use it

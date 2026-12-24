@@ -1,5 +1,9 @@
 # Application trust with OIDC
 
+<!-- webda-video:webda-oidc -->
+[![Webda OIDC](https://i.ytimg.com/vi/gARNftAwqdk/hqdefault.jpg)](https://www.youtube.com/watch?v=gARNftAwqdk)
+<!-- /webda-video -->
+
 `@webda/oidc` lets Webda applications call each other **without a shared secret**. The caller presents a short-lived
 JWT signed with its own asymmetric key. The callee verifies it against the caller's public JWKS, found through standard
 OpenID Connect discovery, and turns the caller into an _application principal_ that IAM policies can target.

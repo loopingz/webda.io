@@ -3,6 +3,10 @@ sidebar_label: "@webda/serialize"
 ---
 # serialize
 
+<!-- webda-video:webda-serialize -->
+[![Webda Serialize](https://i.ytimg.com/vi/1tvxfkXtqO8/hqdefault.jpg)](https://www.youtube.com/watch?v=1tvxfkXtqO8)
+<!-- /webda-video -->
+
 # @webda/serialize
 
 > Type-preserving JavaScript serializer — round-trips `Date`, `Map`, `Set`, `Buffer`, `RegExp`, `BigInt`, `NaN`, `Infinity`, circular references, and your own custom classes through `JSON.stringify` without data loss.

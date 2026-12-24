@@ -4,6 +4,10 @@ sidebar_position: 2
 
 # Concepts
 
+<!-- webda-video:webda-concepts -->
+[![Webda core concepts](https://i.ytimg.com/vi/zYNQfLgsvn0/hqdefault.jpg)](https://www.youtube.com/watch?v=zYNQfLgsvn0)
+<!-- /webda-video -->
+
 Webda is a domain driven framework.
 
 It means you should mainly focus on creating your business models.

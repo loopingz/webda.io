@@ -3,6 +3,10 @@ sidebar_label: "@webda/mcp"
 ---
 # mcp
 
+<!-- webda-video:webda-mcp -->
+[![Webda MCP](https://i.ytimg.com/vi/axSTtgNuApQ/hqdefault.jpg)](https://www.youtube.com/watch?v=axSTtgNuApQ)
+<!-- /webda-video -->
+
 > Model Context Protocol transport for Webda — exposes registered operations as MCP tools and models as MCP resources, over Streamable HTTP and stdio.
 
 ## When to use it

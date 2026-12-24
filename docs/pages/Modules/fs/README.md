@@ -3,6 +3,10 @@ sidebar_label: "@webda/fs"
 ---
 # fs
 
+<!-- webda-video:webda-fs -->
+[![Webda FS](https://i.ytimg.com/vi/ADxrJ1hvaPM/hqdefault.jpg)](https://www.youtube.com/watch?v=ADxrJ1hvaPM)
+<!-- /webda-video -->
+
 > Filesystem-backed Store, Binary, and Queue implementations for Webda — ideal for local development, testing, or single-instance deployments where you want persistence without an external database.
 
 ## When to use it

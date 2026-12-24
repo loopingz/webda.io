@@ -3,6 +3,10 @@ sidebar_label: "@webda/elasticsearch"
 ---
 # elasticsearch
 
+<!-- webda-video:webda-elasticsearch -->
+[![Webda Elasticsearch](https://i.ytimg.com/vi/DzUfm_uZUUg/hqdefault.jpg)](https://www.youtube.com/watch?v=DzUfm_uZUUg)
+<!-- /webda-video -->
+
 > Elasticsearch indexing service for Webda — automatically mirrors model saves to one or more Elasticsearch indices, with optional date-split partitioning and a `search()` API.
 
 ## When to use it

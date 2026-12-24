@@ -3,6 +3,10 @@ sidebar_label: "@webda/google-auth"
 ---
 # google-auth
 
+<!-- webda-video:webda-google-auth -->
+[![Webda Google Auth](https://i.ytimg.com/vi/niItiNBpBvM/hqdefault.jpg)](https://www.youtube.com/watch?v=niItiNBpBvM)
+<!-- /webda-video -->
+
 > "Sign in with Google" (OpenID Connect) provider for [`@webda/auth`](https://github.com/loopingz/webda.io/tree/main/packages/auth): adds `GET /auth/google`, its callback
 > and the `Auth.Google.Token` operation; logins go through the `Authentication` service (linking, registration,
 > sessions, tokens).

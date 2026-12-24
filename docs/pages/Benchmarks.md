@@ -1,5 +1,9 @@
 # Benchmarks
 
+<!-- webda-video:webda-bench -->
+[![Webda Bench](https://i.ytimg.com/vi/P4Vz8x2YzDk/hqdefault.jpg)](https://www.youtube.com/watch?v=P4Vz8x2YzDk)
+<!-- /webda-video -->
+
 `@webda/bench` measures the Webda abstractions with one suite per abstraction, shared by every implementation:
 
 | Suite      | Abstraction     | Measures                                                                                      |

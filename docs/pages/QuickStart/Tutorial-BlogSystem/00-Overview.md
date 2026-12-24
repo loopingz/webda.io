@@ -7,6 +7,10 @@ import BlogModelSchema from "@site/src/components/BlogModelSchema";
 
 # Blog System Tutorial — Overview
 
+<!-- webda-video:webda-tutorial-blog -->
+[![Webda tutorial: a blog API](https://i.ytimg.com/vi/9tQmK5Iw5eU/hqdefault.jpg)](https://www.youtube.com/watch?v=9tQmK5Iw5eU)
+<!-- /webda-video -->
+
 **Goal:** Give you a complete picture of what you will build and how the steps fit together before you write a single line of code.
 
 **Files touched:** _(none — overview only)_

@@ -3,6 +3,10 @@ sidebar_label: "@webda/create"
 ---
 # create
 
+<!-- webda-video:webda-create -->
+[![Webda Create](https://i.ytimg.com/vi/8CSdhOP5fXE/hqdefault.jpg)](https://www.youtube.com/watch?v=8CSdhOP5fXE)
+<!-- /webda-video -->
+
 Create a [Webda](https://webda.io) v4 application, ready for coding agents.
 
 ```bash

@@ -3,6 +3,10 @@ sidebar_label: "@webda/compiler"
 ---
 # compiler
 
+<!-- webda-video:webda-compiler -->
+[![Webda Compiler](https://i.ytimg.com/vi/d9KX6ShMKVc/hqdefault.jpg)](https://www.youtube.com/watch?v=d9KX6ShMKVc)
+<!-- /webda-video -->
+
 ## @webda/compiler
 
 The build toolchain for Webda applications. It compiles on TypeScript 7.1 through `@webda/content-mapper`, generates the module manifest (`webda.module.json`) and JSON Schemas for all models and service parameters, and can migrate sources written for older Webda versions.

@@ -3,6 +3,10 @@ sidebar_label: "@webda/iam"
 ---
 # iam
 
+<!-- webda-video:webda-iam -->
+[![Webda IAM](https://i.ytimg.com/vi/7tmG2XbUAl4/hqdefault.jpg)](https://www.youtube.com/watch?v=7tmG2XbUAl4)
+<!-- /webda-video -->
+
 AWS-IAM-like policies for Webda operations, evaluated with [Casbin](https://casbin.org).
 
 Policies allow or deny operations (by operation id glob) for principals, with optional conditions on the caller,

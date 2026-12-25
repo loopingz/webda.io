@@ -170,8 +170,8 @@ async function publicResult(result: any, type: GraphQLOutputType, context: WebCo
   if (typeof value?.[Symbol.asyncIterator] === "function") {
     return publicItems(value, list.ofType, context);
   }
-  // Anything else is refused by GraphQL
-  return typeof value?.[Symbol.iterator] === "function"
+  // Anything else is refused by GraphQL, a string included
+  return typeof value === "object" && typeof value?.[Symbol.iterator] === "function"
     ? Array.from(value, item => publicResult(item, list.ofType, context))
     : value;
 }

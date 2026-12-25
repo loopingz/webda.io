@@ -516,6 +516,7 @@ class GraphQLPublicFormTest extends WebdaApplicationTest {
       set: () => new Set([note]),
       iterated: stream,
       notAList: () => holder,
+      text: () => "abc",
       noList: () => null
     };
     const add = ({ rootFields }: any) => {
@@ -538,7 +539,11 @@ class GraphQLPublicFormTest extends WebdaApplicationTest {
     try {
       this.service.generateSchema();
       const read = async (names: string[], userId?: string) => this.run(`{ ${names.join(" ")} }`, userId);
-      const names = [...Object.keys(values), ...Object.keys(lists).filter(name => name !== "notAList"), "matrix"];
+      const names = [
+        ...Object.keys(values),
+        ...Object.keys(lists).filter(name => !["notAList", "text"].includes(name)),
+        "matrix"
+      ];
       const { data, errors } = await read(names);
       assert.strictEqual(errors, undefined);
       assert.ok(!JSON.stringify(data).includes("hidden"));
@@ -568,9 +573,11 @@ class GraphQLPublicFormTest extends WebdaApplicationTest {
       for (const name of Object.keys(refused)) {
         assert.deepStrictEqual(await read([name]), { data: { [name]: null }, errors: ["Internal server error"] });
       }
-      const wrong = await read(["notAList"]);
-      assert.strictEqual(wrong.data.notAList, null);
-      assert.match(wrong.errors[0], /Expected Iterable/);
+      for (const name of ["notAList", "text"]) {
+        const wrong = await read([name]);
+        assert.strictEqual(wrong.data[name], null);
+        assert.match(wrong.errors[0], /Expected Iterable/);
+      }
       // An item that fails does not fail the others
       assert.deepStrictEqual(await read(["partial"]), { data: { partial: [dto, null] }, errors: ["item failed"] });
     } finally {

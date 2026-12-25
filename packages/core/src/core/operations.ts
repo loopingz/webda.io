@@ -1385,7 +1385,7 @@ interface OperationParameters {
    */
   permission?: string;
   /**
-   * Permission query to check before executing the operation
+   * Not supported: nothing checks it, and `webdac build` fails when it is present. Use `permission`
    */
   permissionQuery?: string;
   /**

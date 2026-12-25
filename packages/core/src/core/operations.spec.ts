@@ -4,6 +4,7 @@ import * as assert from "assert";
 import { vi } from "vitest";
 import {
   registerOperation,
+  listFullOperations,
   listOperations,
   callOperation,
   resolveArguments,
@@ -474,6 +475,27 @@ class OperationDecoratorTest extends WebdaApplicationTest {
     const customOp = ops.find((o: any) => o.id === "CustomId");
     assert.ok(customOp, "CustomId operation should exist");
     assert.strictEqual(customOp.id, "CustomId");
+  }
+
+  @test
+  async aPermissionQueryOptionIsNotAPermission() {
+    // The build refuses the option. An operation built before it did: with `permission` too, the text of the option
+    // takes the place of the parsed query, and every caller but the system is refused
+    registerOperation("TestSvc.BothQueries", {
+      service: "TestSvc",
+      method: "myOp",
+      permission: "TRUE",
+      permissionQuery: "TRUE"
+    } as any);
+    try {
+      const ctx = new FakeOpContext();
+      await ctx.init();
+      ctx.setSession(new Session());
+      assert.throws(() => checkOperationPermission(ctx, "TestSvc.BothQueries"), /eval is not a function/);
+      await assert.rejects(() => callOperation(ctx, "TestSvc.BothQueries"), /eval is not a function/);
+    } finally {
+      delete listFullOperations()["TestSvc.BothQueries"];
+    }
   }
 
   @test

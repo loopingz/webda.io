@@ -34,6 +34,8 @@ Subscriptions are enabled by default. Control them via:
 |-----------|---------|-------------|
 | `globalSubscription` | `true` | Expose `Aggregate` (type `AggregateSubscriptions`) — a single subscription combining all the others |
 
+The limit of objects a request may read (`maxOperationsPerRequest`, 10 by default) applies over the WebSocket too: to each query or mutation, and to each event of a subscription.
+
 ## Auto-generated subscriptions
 
 For each model (e.g. `Post`), the service generates:

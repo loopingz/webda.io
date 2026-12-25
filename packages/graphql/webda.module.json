@@ -35,7 +35,7 @@
           },
           "maxOperationsPerRequest": {
             "default": 10,
-            "description": "Max number of requests allowed within a graphql query or mutation",
+            "description": "Max number of requests allowed within a graphql query or mutation, or for one event of a subscription",
             "type": "number"
           },
           "models": {

@@ -767,6 +767,46 @@ class GraphQLServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async socketOperationsAreLimited() {
+    await Teacher.ref("t1").create({ name: "teacher" } as any);
+    await Course.ref("c1").create({ name: "one", teacher: "t1" } as any);
+    const client = await this.client("test");
+    const aliases = (count: number) =>
+      `{ ${Array.from({ length: count }, (_, i) => `a${i}: Course(uuid: "c1") { name }`).join(" ")} }`;
+    const run = async (query: string) => {
+      for await (const { data, errors } of client.iterate({ query })) {
+        return { data, codes: errors?.map(error => error.extensions?.code) };
+      }
+    };
+    try {
+      // Same answer as over HTTP: what fits in the limit is read, the rest refused
+      for (const count of [5, 6]) {
+        const http = await this.gql(aliases(count), "test");
+        const codes = count === 5 ? undefined : ["TOO_MANY_OPERATIONS"];
+        assert.deepStrictEqual(
+          http.errors?.map(error => error.extensions.code),
+          codes
+        );
+        // Two operations of the same socket, at the same time: each one has its own limit
+        for (const answer of await Promise.all([run(aliases(count)), run(aliases(count))])) {
+          assert.deepStrictEqual(answer, { data: http.data, codes });
+        }
+      }
+      // The events of a subscription do not add up
+      let seen = 0;
+      await this.subscribe(client, `subscription { Course(uuid: "c1") { name teacher { name } } }`, async (data, i) => {
+        assert.strictEqual(data.Course.teacher.name, "teacher");
+        seen = i;
+        if (i === 15) return true;
+        await Course.ref("c1").patch({ name: `name ${i}` } as any);
+      });
+      assert.strictEqual(seen, 15);
+    } finally {
+      await client.dispose();
+    }
+  }
+
+  @test
   async meSubscription() {
     // Without authentication
     const anonymous = await this.client();

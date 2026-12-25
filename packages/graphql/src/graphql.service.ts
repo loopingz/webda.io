@@ -286,7 +286,7 @@ export class GraphQLParameters extends DomainServiceParameters {
    */
   url: string;
   /**
-   * Max number of requests allowed within a graphql query or mutation
+   * Max number of requests allowed within a graphql query or mutation, or for one event of a subscription
    *
    * @default 10
    */
@@ -2067,6 +2067,21 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   }
 
   /**
+   * The context of one operation of a WebSocket: the context of the socket, shared by all its operations, with its own
+   * operation counter (`maxOperationsPerRequest`)
+   * @param context - the context of the socket
+   * @returns the context to run the operation with
+   */
+  protected socketOperationContext(context: WebContext): WebContext {
+    const counter: GraphQLContextExtension = { count: 0 };
+    const getExtension = (name: string) => (name === "graphql" ? counter : context.getExtension(name));
+    return new Proxy(context, {
+      get: (target, property, receiver) =>
+        property === "getExtension" ? getExtension : Reflect.get(target, property, receiver)
+    });
+  }
+
+  /**
    * Create the HTTP and WebSocket handlers serving the current schema
    */
   protected createHandlers(): void {
@@ -2080,9 +2095,15 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     // Define the mechanism to handle the websocket
     this.wsHandler = makeServer({
       schema: this.schema,
+      // Called once per operation
       context: async req => {
-        // @ts-ignore
-        return req.extra?.context || {};
+        const context = (req.extra as { context?: WebContext } | undefined)?.context;
+        return context ? this.socketOperationContext(context) : {};
+      },
+      // An event of a subscription is a request of its own: it gets the whole budget
+      onNext: (_req, _id, _payload, args) => {
+        const operation = (args.contextValue as Partial<WebContext>).getExtension?.<GraphQLContextExtension>("graphql");
+        if (operation) operation.count = 0;
       }
     });
   }

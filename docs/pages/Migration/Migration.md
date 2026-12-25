@@ -120,6 +120,22 @@ Where a missing object is an expected case (create on first use, optional parent
 `null` instead of throwing. Where the object must exist, drop the check: the `404` is already the answer. See
 [Missing keys](../Concepts/Stores/Repositories.md#missing-keys).
 
+## Thrown HTTP statuses
+
+Webda 3 answered with the status an operation threw (`throw 404`). Webda 4 answers with the status of a
+`WebdaError.HttpError`, and the HTTP server answers 500 for anything else thrown:
+
+```typescript
+import { WebdaError } from "@webda/core";
+
+throw new WebdaError.NotFound("Unknown task");
+throw new WebdaError.HttpError("Out of stock", 422);
+```
+
+`webdac code` replaces the statuses written as a number (module
+[`throwStatus`](../Modules/compiler/CodeGen.md#throwstatus)) and reports the code that catches one, since Webda itself
+throws errors now: test them with `WebdaError.isNotFound(err)` or `WebdaError.isHttpError(err)`.
+
 ## `_creationDate` and `_lastUpdate`
 
 Webda 3 set `_creationDate` when an object was created and `_lastUpdate` on every write, on every model. Webda 4

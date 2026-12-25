@@ -333,6 +333,32 @@ These decorators are reported, and their method is left alone:
 - a `Cron` imported from a file that exports it again: import it from `@webda/core`
 - a file where `Operation` is the name of something else
 
+### `throwStatus`
+
+Webda 3 answered with the status an operation threw. Webda 4 answers with the status of a `WebdaError.HttpError`, and
+with a 500 for anything else thrown. The module replaces a thrown status by the matching error, and imports
+`WebdaError`.
+
+| Before | After |
+| --- | --- |
+| `throw 404;` | `throw new WebdaError.NotFound("Not Found");` |
+| `throw 400;` | `throw new WebdaError.BadRequest("Bad Request");` |
+| `throw 418;` | `throw new WebdaError.HttpError("I'm a Teapot", 418);` |
+
+A status from 400 to 599 is replaced. `WebdaError` has an error for 400, 401, 403, 404, 409, 410, 412, 415, 429, 501
+and 503; any other status becomes a `WebdaError.HttpError` with the status as second argument. The message is the
+reason phrase of the status: replace it with one that helps the caller.
+
+These are reported and left alone:
+
+- a status that is not an error, such as `throw 204` or `throw 302`: set the status on the context, or throw a
+  `WebdaError.Redirect` with the location
+- a thrown expression whose type is a number, such as `throw status`: write
+  `throw new WebdaError.HttpError(message, status)`
+- a `catch` comparing its error with a status, such as `err === 404` or `typeof err === "number"`: Webda throws errors
+  too, so use `WebdaError.isNotFound(err)`, `WebdaError.isHttpError(err)` or `err.getResponseCode()`
+- a file where `WebdaError` is the name of something else, or is imported as a type only
+
 ## How it works
 
 `WebdaMorpher` opens a ts-morph `Project` from `<appPath>/tsconfig.json`. Each module is a function

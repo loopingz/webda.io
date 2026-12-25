@@ -6,7 +6,7 @@ import { registerSerializer } from "@webda/serialize";
 export interface EmailProviderRule {
   /** Domains the rule applies to */
   domains: string[];
-  /** Characters the provider ignores in the local part */
+  /** Characters the provider ignores in the local part, lowercase, none when empty */
   ignore: string;
   /** Domain the listed ones are rewritten to in the canonical form */
   canonicalDomain?: string;
@@ -16,7 +16,7 @@ export interface EmailProviderRule {
  * The value is not an e-mail address
  *
  * It answers a request with a 400 (`getResponseCode()`). The message repeats at most the first 80 characters of the
- * input.
+ * input, control characters escaped: it ends up in the logs.
  */
 export class InvalidEmail extends Error {
   /** Error code, as a Webda `CodeError` */
@@ -27,7 +27,7 @@ export class InvalidEmail extends Error {
    * @param value - the refused value
    */
   constructor(value: unknown) {
-    super(`Invalid e-mail address: ${typeof value === "string" ? value.slice(0, 80) : `(${typeof value})`}`);
+    super(`Invalid e-mail address: ${typeof value === "string" ? printable(value.slice(0, 80)) : `(${typeof value})`}`);
     this.name = "InvalidEmail";
   }
 
@@ -48,6 +48,15 @@ export class InvalidEmail extends Error {
   }
 }
 
+/**
+ * Escape the characters that could start a new log line or drive a terminal
+ * @param text - any text
+ * @returns the text, control characters and line separators as `\\u` escapes
+ */
+function printable(text: string): string {
+  return text.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 /** Rules of the providers, by domain */
 const providers = new Map<string, { ignore: string; canonicalDomain?: string }>();
 /** Number of `Email.lenient` scopes currently running */
@@ -55,6 +64,8 @@ let lenientDepth = 0;
 
 /** Characters of a local part: RFC 5322 atoms and dots, without the quoted forms */
 const LOCAL_PART = /^[a-z0-9!#$%&'*+\-/=?^_`{|}~.]{1,64}$/;
+/** Characters a provider can ignore: the ones of a local part */
+const IGNORED = /^[a-z0-9!#$%&'*+\-/=?^_`{|}~.]*$/;
 /** A domain label */
 const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
@@ -83,6 +94,17 @@ function isLocalPart(local: string): boolean {
 }
 
 /**
+ * Whether a lowercase value is an accepted domain
+ * @param domain - value to test
+ * @returns false when it is not a string, has a single label, a refused label or an all digits last one
+ */
+function isDomain(domain: unknown): boolean {
+  if (typeof domain !== "string" || domain.length > 253) return false;
+  const labels = domain.split(".");
+  return labels.length > 1 && labels.every(label => LABEL.test(label)) && !/^[0-9]+$/.test(labels[labels.length - 1]);
+}
+
+/**
  * String form of a refused value
  * @param value - any value
  * @returns `String(value)`, or an empty string when the value has no string form
@@ -95,12 +117,31 @@ function asString(value: unknown): string {
   }
 }
 
+/** A valid address, lowercase, and its parts */
+interface AddressParts {
+  /** The whole address */
+  address: string;
+  /** Part before the `@` */
+  local: string;
+  /** Part after the `@` */
+  domain: string;
+}
+
+/**
+ * Canonical form of an address already accepted
+ * @param parts - the address
+ * @returns the canonical address; the address itself when a rule registered since leaves no valid local part
+ */
+function canonicalOf(parts: AddressParts): string {
+  return canonicalForm(parts.local, parts.domain) ?? parts.address;
+}
+
 /**
  * Validate and normalise an address
  * @param value - the input
  * @returns the lowercase address and its parts, or undefined when the input is not an address
  */
-function parse(value: unknown): { address: string; local: string; domain: string } | undefined {
+function parse(value: unknown): AddressParts | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   // Printable ASCII only, checked before lowercasing: some other characters lowercase to ASCII ones
@@ -108,12 +149,20 @@ function parse(value: unknown): { address: string; local: string; domain: string
   const address = trimmed.toLowerCase();
   const [local, domain, ...rest] = address.split("@");
   if (domain === undefined || rest.length) return undefined;
-  if (!isLocalPart(local)) return undefined;
-  const labels = domain.split(".");
-  if (domain.length > 253 || labels.length < 2 || !labels.every(label => LABEL.test(label))) return undefined;
-  if (/^[0-9]+$/.test(labels[labels.length - 1]) || !canonicalForm(local, domain)) return undefined;
+  if (!isLocalPart(local) || !isDomain(domain) || !canonicalForm(local, domain)) return undefined;
   return { address, local, domain };
 }
+
+// State of an Email, in symbol properties: unlike `#private` fields they can be read through a Proxy (dirty tracking,
+// reactive UI state)
+/** Lowercase address, or the string form of the original input when not valid */
+const ADDRESS = Symbol("address");
+/** Original input when not valid, to be stored back unchanged */
+const ORIGINAL = Symbol("original");
+/** Local part, empty when not valid */
+const LOCAL = Symbol("local");
+/** Domain, empty when not valid */
+const DOMAIN = Symbol("domain");
 
 /** Classes whose instances are stored as their string */
 const storedAsString = new Set<Function>();
@@ -152,14 +201,15 @@ function storeAsString(clazz: Function): void {
 export class Email {
   /** False only for an instance created inside `Email.lenient` from a value that is not an address */
   readonly valid: boolean;
-  /** Lowercase address, or the string form of the original input when not valid */
-  #address: string;
-  /** Original input when not valid, to be stored back unchanged */
-  #original: unknown;
-  /** Local part, empty when not valid */
-  #local: string;
-  /** Domain, empty when not valid */
-  #domain: string;
+  // `declare`: defined by the constructor, hidden and read-only
+  /** See {@link ADDRESS} */
+  declare private readonly [ADDRESS]: string;
+  /** See {@link ORIGINAL} */
+  declare private readonly [ORIGINAL]: unknown;
+  /** See {@link LOCAL} */
+  declare private readonly [LOCAL]: string;
+  /** See {@link DOMAIN} */
+  declare private readonly [DOMAIN]: string;
 
   /**
    * Create an e-mail address
@@ -178,10 +228,14 @@ export class Email {
     const parsed = value instanceof Email && !value.valid ? undefined : parse(input);
     if (!parsed && !lenientDepth) throw new InvalidEmail(input);
     this.valid = parsed !== undefined;
-    this.#address = parsed?.address ?? asString(input);
-    this.#original = parsed ? undefined : value instanceof Email ? value.toJSON() : value;
-    this.#local = parsed?.local ?? "";
-    this.#domain = parsed?.domain ?? "";
+    const original = parsed ? undefined : value instanceof Email ? value.toJSON() : value;
+    Object.defineProperties(this, {
+      [ADDRESS]: { value: parsed?.address ?? asString(input) },
+      // Configurable: a deep proxy wraps an original that is an object, which it may not do for a frozen property
+      [ORIGINAL]: { value: original, configurable: true },
+      [LOCAL]: { value: parsed?.local ?? "" },
+      [DOMAIN]: { value: parsed?.domain ?? "" }
+    });
     storeAsString(new.target);
   }
 
@@ -199,7 +253,7 @@ export class Email {
    * @returns the lowercase address, or the string form of the original input when not valid
    */
   toString(): string {
-    return this.#address;
+    return this[ADDRESS];
   }
 
   /**
@@ -207,15 +261,19 @@ export class Email {
    * @returns the lowercase address; when not valid, the original input unchanged, which may not be a string
    */
   toJSON(): string {
-    return this.valid ? this.#address : (this.#original as string);
+    return this.valid ? this[ADDRESS] : (this[ORIGINAL] as string);
   }
 
   /**
    * The form two addresses of the same mailbox share
+   *
+   * It follows the rules registered when it is read. When a rule registered after this address was created leaves no
+   * valid local part, the address itself is returned.
    * @returns the canonical address; when not valid, the trimmed lowercased input
    */
   get canonical(): string {
-    return this.valid ? canonicalForm(this.#local, this.#domain)! : this.#address.trim().toLowerCase();
+    const parts = Email.#read(this);
+    return parts ? canonicalOf(parts) : this[ADDRESS].trim().toLowerCase();
   }
 
   /**
@@ -223,7 +281,7 @@ export class Email {
    * @returns the local part, empty when not valid
    */
   get local(): string {
-    return this.#local;
+    return this[LOCAL];
   }
 
   /**
@@ -231,7 +289,7 @@ export class Email {
    * @returns the domain, empty when not valid
    */
   get domain(): string {
-    return this.#domain;
+    return this[DOMAIN];
   }
 
   /**
@@ -261,7 +319,7 @@ export class Email {
   static canonical(value: string | Email): string {
     const parsed = Email.#read(value);
     if (!parsed) throw new InvalidEmail(value instanceof Email ? value.toString() : value);
-    return canonicalForm(parsed.local, parsed.domain)!;
+    return canonicalOf(parsed);
   }
 
   /**
@@ -274,7 +332,7 @@ export class Email {
     const first = Email.#read(a);
     const second = Email.#read(b);
     if (!first || !second) return false;
-    return canonicalForm(first.local, first.domain) === canonicalForm(second.local, second.domain);
+    return canonicalOf(first) === canonicalOf(second);
   }
 
   /**
@@ -282,9 +340,9 @@ export class Email {
    * @param value - the address
    * @returns undefined when it is not an address, or an Email that is not valid
    */
-  static #read(value: unknown): ReturnType<typeof parse> {
+  static #read(value: unknown): AddressParts | undefined {
     if (value instanceof Email) {
-      return value.valid ? parse(value.#address) : undefined;
+      return value.valid ? { address: value[ADDRESS], local: value[LOCAL], domain: value[DOMAIN] } : undefined;
     }
     return parse(value);
   }
@@ -294,14 +352,24 @@ export class Email {
    *
    * Register rules at start-up: changing them later changes the canonical form of addresses already used as
    * identifiers.
-   * @param rule - the rule
+   * @param rule - the rule: its domains are lowercased
+   * @throws Error naming the field that is not valid: nothing is registered
    */
   static registerProvider(rule: EmailProviderRule): void {
-    for (const domain of rule.domains) {
-      providers.set(domain.toLowerCase(), {
-        ignore: rule.ignore,
-        canonicalDomain: rule.canonicalDomain?.toLowerCase()
-      });
+    const lower = (value: unknown) => (typeof value === "string" ? value.toLowerCase() : value);
+    const domains = Array.isArray(rule.domains) ? rule.domains.map(lower) : [];
+    if (!domains.length || !domains.every(isDomain)) {
+      throw new Error("Invalid e-mail provider rule: 'domains' must be a non-empty list of domains");
+    }
+    const canonicalDomain = lower(rule.canonicalDomain);
+    if (canonicalDomain !== undefined && !isDomain(canonicalDomain)) {
+      throw new Error("Invalid e-mail provider rule: 'canonicalDomain' must be a domain");
+    }
+    if (typeof rule.ignore !== "string" || !IGNORED.test(rule.ignore)) {
+      throw new Error("Invalid e-mail provider rule: 'ignore' must only have characters of a lowercase local part");
+    }
+    for (const domain of domains as string[]) {
+      providers.set(domain, { ignore: rule.ignore, canonicalDomain: canonicalDomain as string | undefined });
     }
   }
 

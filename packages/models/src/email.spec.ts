@@ -1,7 +1,8 @@
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import { serialize, serializeRaw } from "@webda/serialize";
-import { Email, InvalidEmail } from "./email.js";
+import { track } from "@webda/utils";
+import { Email, type EmailProviderRule, InvalidEmail } from "./email.js";
 import type { DTO, SelfDTO, SelfSerialized } from "./types.js";
 
 /** An address of exactly `length` characters, with a 64 characters local part */
@@ -255,6 +256,112 @@ class EmailTest {
         return true;
       }
     );
+  }
+
+  @test
+  errorMessageEscapesControlCharacters() {
+    for (const [input, excerpt] of [
+      ["a\nb", "a\\u000ab"],
+      ["a\r\u001b[31m\u0085\u2028b", "a\\u000d\\u001b[31m\\u0085\\u2028b"],
+      ["+tag@x.com", "+tag@x.com"],
+      ['jos\u00e9 "x"', 'jos\u00e9 "x"']
+    ]) {
+      assert.strictEqual(new InvalidEmail(input).message, `Invalid e-mail address: ${excerpt}`);
+    }
+  }
+
+  @test
+  worksBehindAProxy() {
+    const email = new Email("J.Doe+a@gmail.com");
+    for (const [name, proxy] of [
+      ["track", track({ email }).email],
+      ["Proxy", new Proxy(email, {})]
+    ] as const) {
+      assert.strictEqual(proxy.toString(), "j.doe+a@gmail.com", name);
+      assert.strictEqual(`${proxy}`, "j.doe+a@gmail.com", name);
+      assert.strictEqual(JSON.stringify({ proxy }), '{"proxy":"j.doe+a@gmail.com"}', name);
+      assert.strictEqual(proxy.valid, true, name);
+      assert.strictEqual(proxy.local, "j.doe+a", name);
+      assert.strictEqual(proxy.domain, "gmail.com", name);
+      assert.strictEqual(proxy.canonical, "jdoe@gmail.com", name);
+      assert.strictEqual(proxy.equals("jdoe@googlemail.com"), true, name);
+      assert.strictEqual(email.equals(proxy), true, name);
+      assert.strictEqual(Email.canonical(proxy), "jdoe@gmail.com", name);
+      assert.strictEqual(new Email(proxy).toString(), "j.doe+a@gmail.com", name);
+      assert.throws(() => proxy.set("c@d.co"), /Email is immutable/, name);
+    }
+    assert.strictEqual(JSON.stringify(track({ email })), '{"email":"j.doe+a@gmail.com"}');
+  }
+
+  @test
+  invalidInstanceWorksBehindAProxy() {
+    for (const value of ["Not An Email", 12, ["a@b.co"], { a: { b: 1 } }]) {
+      const email = Email.lenient(() => new Email(value as any));
+      for (const proxy of [track({ email }).email, new Proxy(email, {})]) {
+        assert.strictEqual(proxy.valid, false);
+        assert.strictEqual(proxy.toString(), String(value));
+        assert.strictEqual(JSON.stringify(proxy), JSON.stringify(value));
+        assert.strictEqual(proxy.equals(proxy), false);
+      }
+    }
+  }
+
+  @test
+  stateIsHiddenAndReadOnly() {
+    for (const email of [new Email("a@b.co"), Email.lenient(() => new Email("nope"))]) {
+      const before = [email.toString(), email.toJSON(), email.local, email.domain];
+      assert.deepStrictEqual(Object.keys(email), ["valid"]);
+      assert.deepStrictEqual(Object.getOwnPropertyNames(email), ["valid"]);
+      assert.deepStrictEqual(Object.getOwnPropertySymbols({ ...email }), []);
+      const slots = Object.getOwnPropertySymbols(email);
+      for (const target of [email, track({ email }).email]) {
+        for (const slot of slots) {
+          assert.throws(() => ((target as any)[slot] = "x@y.zz"), TypeError);
+        }
+      }
+      assert.deepStrictEqual([email.toString(), email.toJSON(), email.local, email.domain], before);
+    }
+  }
+
+  @test
+  registerProviderRefusesAnInvalidRule() {
+    const valid = { domains: ["rule.test"], ignore: "." };
+    for (const [field, rules] of Object.entries({
+      domains: [undefined, "rule.test", [], [""], ["localhost"], ["a b.test"], ["rule.test", "x@y.test"], [12]],
+      canonicalDomain: ["", "not a domain", "localhost", "a@b.test", null, 12],
+      ignore: [undefined, null, 12, [".", "_"], " ", "@", "A", "\u00e9"]
+    })) {
+      for (const value of rules) {
+        assert.throws(
+          () => Email.registerProvider({ ...valid, [field]: value } as unknown as EmailProviderRule),
+          (err: Error) => err.constructor === Error && err.message.includes(`'${field}'`),
+          `${field}: ${JSON.stringify(value)}`
+        );
+      }
+    }
+    // Nothing of a refused rule is registered
+    assert.strictEqual(Email.canonical("a.b@rule.test"), "a.b@rule.test");
+  }
+
+  @test
+  ruleRegisteredAfterTheAddress() {
+    const email = new Email("_._+x@late.test");
+    const other = new Email("a_b@late.test");
+    assert.strictEqual(email.canonical, "_._@late.test");
+    try {
+      Email.registerProvider({ domains: ["late.test"], ignore: "._" });
+      // Nothing is left of the local part: the address stands for itself
+      assert.strictEqual(email.valid, true);
+      assert.strictEqual(email.canonical, "_._+x@late.test");
+      assert.strictEqual(Email.canonical(email), "_._+x@late.test");
+      assert.strictEqual(email.equals(email), true);
+      assert.strictEqual(email.equals(other), false);
+      assert.strictEqual(other.canonical, "ab@late.test");
+      // Refused from now on
+      assert.strictEqual(Email.isValid("_._+x@late.test"), false);
+    } finally {
+      Email.registerProvider({ domains: ["late.test"], ignore: "" });
+    }
   }
 
   @test

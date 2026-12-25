@@ -2,6 +2,7 @@ import { operationIdSegment, TransformCase, TransformCaseType } from "@webda/uti
 import { Service } from "./service.js";
 import { Application } from "../application/application.js";
 import type { ModelAction } from "../models/types.js";
+import type { OperationDefinition } from "../core/icore.js";
 import type { IOperationContext } from "../contexts/icontext.js";
 import { MFA, useLoginMfa } from "../models/mfa.model.js";
 import { useBehaviorParameters } from "../application/modelconfiguration.js";
@@ -164,6 +165,20 @@ export const INTERNAL_MODELS: readonly string[] = [
   "Webda/OAuthGrant",
   "Webda/OAuthRegisteredClient"
 ];
+
+/** Options of an action the operation takes as they are, with the meaning they have on the operation of a service */
+const ACTION_ACCESS = ["hidden", "permission", "maxMfaAge", "featureFlag", "graphql", "grpc", "mcp"] as const;
+
+/**
+ * Access options of an action: who may call its operation and which transports serve it, `rest` left out
+ * @param action - the action metadata
+ * @returns the options the action has
+ */
+function actionAccess(action: ModelAction): Partial<OperationDefinition> {
+  return Object.fromEntries(
+    ACTION_ACCESS.filter(option => action[option] !== undefined).map(option => [option, action[option]])
+  );
+}
 
 /**
  * Check whether internal model
@@ -972,10 +987,8 @@ export class DomainService<
             actions[name].summary ?? `${name.substring(0, 1).toUpperCase() + name.substring(1)} on ${shortId}`;
           info.description = actions[name].description;
           info.tags = [shortId];
-          if (actions[name].maxMfaAge !== undefined) {
-            info.maxMfaAge = actions[name].maxMfaAge;
-          }
-          const hint = actions[name].rest ?? {};
+          Object.assign(info, actionAccess(actions[name]));
+          const hint = actions[name].rest || {};
           const method = (hint.method || actions[name].methods?.[0] || actions[name].method || "PUT").toLowerCase();
           let path = hint.path ?? (actions[name].global ? name : `${pkPath}/${name}`);
           if (!actions[name].global && hint.path !== undefined) {
@@ -983,14 +996,11 @@ export class DomainService<
             if (missing.length) path = missing.map(field => `{${field}}`).join("/") + "/" + path;
           }
           info.context.restPath = path;
-          info.rest = {
+          info.rest = actions[name].rest !== false && {
             method,
             path: bindRestInput(path, method, app.getSchema(info.input), hint.body).path,
             ...(hint.body ? { body: hint.body } : {})
           };
-          if (actions[name].featureFlag !== undefined) {
-            info.featureFlag = actions[name].featureFlag;
-          }
           registerOperation(id, info);
         });
 
@@ -1041,7 +1051,7 @@ export class DomainService<
         const inputSchema = `${behaviorRel.behavior}.${actionName}.input`;
         const outputSchema = `${behaviorRel.behavior}.${actionName}.output`;
         const actionMeta = (behaviorMeta.Actions || {})[actionName] || {};
-        const restHint = actionMeta.rest ?? {};
+        const restHint = actionMeta.rest || {};
         const route = restHint.path ?? restHint.route;
         const method = (restHint.method ?? actionMeta.methods?.[0] ?? "PUT").toLowerCase() as
           "get" | "post" | "put" | "delete" | "patch";
@@ -1080,8 +1090,8 @@ export class DomainService<
           output: hasSchema(outputSchema) ? outputSchema : "void",
           summary: `${actionCap} on ${name}.${behaviorRel.attribute}`,
           tags: [name],
-          featureFlag: actionMeta.featureFlag,
-          rest: {
+          ...actionAccess(actionMeta),
+          rest: actionMeta.rest !== false && {
             method,
             path: bindRestInput(path, method, app.getSchema(requestSchema), restHint.body).path,
             ...(restHint.body ? { body: restHint.body } : {})
@@ -1093,8 +1103,7 @@ export class DomainService<
             attribute: behaviorRel.attribute,
             behavior: behaviorRel.behavior,
             action: actionName
-          },
-          ...(actionMeta.maxMfaAge !== undefined ? { maxMfaAge: actionMeta.maxMfaAge } : {})
+          }
         });
       });
     });

@@ -345,13 +345,37 @@ export interface ModelMetadata {
        * - `route === undefined` → URL falls back to the dot-notation default.
        *
        * `path` is the URI template; `body` names a parameter receiving the whole JSON body.
+       *
+       * `false` leaves the action out of the REST transport.
        */
-      rest?: {
-        path?: string;
-        body?: string;
-        route?: string;
-        method?: string;
-      };
+      rest?:
+        | false
+        | {
+            path?: string;
+            body?: string;
+            route?: string;
+            method?: string;
+          };
+      /**
+       * Keep the action out of every transport, see `OperationDefinition.hidden`
+       */
+      hidden?: boolean;
+      /**
+       * Permission query on the session, see `OperationDefinition.permission`
+       */
+      permission?: string;
+      /**
+       * GraphQL transport hints, `false` to leave the action out of it
+       */
+      graphql?: false | { query?: string; mutation?: string; subscription?: string };
+      /**
+       * gRPC transport hints, `false` to leave the action out of it
+       */
+      grpc?: false | { streaming?: "none" | "server" | "client" | "bidi" };
+      /**
+       * MCP transport hints, `false` to leave the action out of it
+       */
+      mcp?: false | { title?: string; readOnly?: boolean; destructive?: boolean };
       methods?: string[];
       openapi?: any;
       /**

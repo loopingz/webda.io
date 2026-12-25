@@ -12,6 +12,8 @@ import { SimpleOperationContext } from "../contexts/simplecontext.js";
 import * as WebdaError from "../errors/errors.js";
 import { hasSchema, registerSchema } from "../schemas/hooks.js";
 import { runWithContext } from "../contexts/execution.js";
+import { Session } from "../session/session.js";
+import { RESTOperationsTransport, RESTOperationsTransportParameters } from "../rest/restoperationstransport.service.js";
 
 /**
  * Task 8: addBehaviorOperations registers one operation per Behavior action
@@ -339,6 +341,88 @@ class DomainServiceBehaviorOperationsTest extends WebdaApplicationTest {
       assert.strictEqual(all["User.Mfa.Disable"].maxMfaAge, "5m");
       assert.strictEqual(all["User.Mfa.Verify"].maxMfaAge, undefined);
     } finally {
+      User.Metadata = previousMetadata;
+      if (previousBehavior === undefined) {
+        delete app.behaviors["Test/MFA"];
+      } else {
+        app.behaviors["Test/MFA"] = previousBehavior;
+      }
+    }
+  }
+
+  @test
+  async appliesTheAccessOptionsOfActions() {
+    const app = useApplication<Application>() as any;
+    const previousBehavior = app.behaviors["Test/MFA"];
+    const closed = {
+      hidden: true,
+      permission: "userId = 'admin'",
+      rest: false,
+      graphql: false,
+      grpc: false,
+      mcp: false
+    };
+    const rest = { method: "post" };
+    app.behaviors["Test/MFA"] = {
+      metadata: {
+        Identifier: "Test/MFA",
+        Import: "fake:FakeMFA",
+        Actions: { closed, offRest: { rest: false }, open: { rest, mcp: { readOnly: true } } }
+      }
+    };
+    const User = useModel("User") as any;
+    const previousMetadata = User.Metadata;
+    User.Metadata = Object.freeze({
+      ...previousMetadata,
+      Actions: {
+        ...previousMetadata.Actions,
+        closed: { ...closed, global: true },
+        offRest: { rest: false },
+        guarded: { global: true, permission: "userId = 'admin'" },
+        open: { global: true, rest, graphql: { query: "opened" } }
+      },
+      Relations: { ...previousMetadata.Relations, behaviors: [{ attribute: "mfa", behavior: "Test/MFA" }] }
+    });
+    const calls: string[] = [];
+    User.guarded = async () => calls.push("guarded");
+    const canAct = sinon.stub(User, "canAct").resolves(true);
+    const routes = sinon.stub(RESTOperationsTransport.prototype, "addRoute" as any);
+    try {
+      this.setupBehaviorDispatcher();
+      const all = listFullOperations();
+      for (const prefix of ["User", "User.Mfa"]) {
+        for (const [option, value] of Object.entries(closed)) {
+          assert.deepStrictEqual(all[`${prefix}.Closed`][option], value, `${prefix} ${option}`);
+        }
+        assert.strictEqual(all[`${prefix}.OffRest`].rest, false);
+        assert.ok(!("hidden" in all[`${prefix}.OffRest`]) && !("permission" in all[`${prefix}.OffRest`]));
+        assert.strictEqual((all[`${prefix}.Open`].rest as any).method, "post");
+      }
+      assert.deepStrictEqual(all["User.Open"].graphql, { query: "opened" });
+      assert.deepStrictEqual(all["User.Mfa.Open"].mcp, { readOnly: true });
+
+      // The REST transport only serves the open ones
+      const transport = new RESTOperationsTransport("Rest", new RESTOperationsTransportParameters().load({ url: "/" }));
+      transport["initTransport"]();
+      const paths = routes.args.map(([path]) => String(path)).filter(path => /closed|offRest|open$/i.test(path));
+      assert.deepStrictEqual(paths.map(path => path.split("/").pop()).sort(), ["mfa.open", "open"]);
+
+      // The session must have the permission, and the model must accept the call too
+      const call = async (userId: string) => {
+        const context = new SimpleOperationContext().setSession(Object.assign(new Session(), { userId }));
+        await callOperation(context, "User.Guarded");
+      };
+      await assert.rejects(() => call("bob"), WebdaError.Forbidden);
+      assert.deepStrictEqual(calls, []);
+      await call("admin");
+      assert.deepStrictEqual(calls, ["guarded"]);
+      canAct.resolves(false);
+      await assert.rejects(() => call("admin"), WebdaError.Forbidden);
+      assert.deepStrictEqual(calls, ["guarded"]);
+    } finally {
+      routes.restore();
+      canAct.restore();
+      delete User.guarded;
       User.Metadata = previousMetadata;
       if (previousBehavior === undefined) {
         delete app.behaviors["Test/MFA"];

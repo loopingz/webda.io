@@ -76,6 +76,10 @@ What to check:
   the `DomainService` serve them, under its own URL.
 - `InvitationService` and the [debug API](../Modules/debug/README.md) do not follow the `@Restrict` of a model. The
   debug API is a development tool: do not make it reachable in production.
+- `hidden`, `permission`, `rest: false`, `graphql`, `grpc` and `mcp` on the `@Operation()` or `@Action()` of a model or a
+  behavior now apply as on a service: they were ignored. After a rebuild, an action may leave a transport or require its
+  `permission`. The build fails on an access option it cannot read, see
+  [Access and exposure](../Modules/models/Actions.md#access-and-exposure).
 - An operations file (`.webda/operations.json`) exported before a model was restricted still lists its operations, and an
   [`AsyncJobService`](../Modules/async/README.md) registers what the file lists. Rebuild it (`webdac build`) in the
   application that exports it, then deploy the new file.

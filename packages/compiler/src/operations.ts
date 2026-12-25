@@ -214,7 +214,8 @@ function processModelOperations(
       result.schemas[request] = actionRequestSchema(`${relation.behavior}.${action}`, input, pkFields);
       const output = `${relation.behavior}.${action}.output`;
       if (mod.schemas?.[output]) result.schemas[output] = mod.schemas[output];
-      const route = metadata.rest?.path ?? metadata.rest?.route;
+      const hint = metadata.rest || {};
+      const route = hint.path ?? hint.route;
       const suffix =
         route === "."
           ? relation.attribute

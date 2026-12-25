@@ -129,6 +129,24 @@ supported (`"."` is the bare attribute route). Model and behavior operations val
 action parameters before loading the instance. See [REST input binding](../../Concepts/Operations.md#rest-input-binding)
 for query templates, URL conversion, GET/DELETE defaults and `rest.body`.
 
+## Access and exposure
+
+These options of `@Operation()` and `@Action()` mean the same on a model or a behavior as on a service:
+
+| Option | Effect |
+|--------|--------|
+| `hidden: true` | No transport serves the action. The code of the application still calls it. |
+| `rest: false`, `graphql: false`, `grpc: false`, `mcp: false` | That transport does not serve the action. |
+| `permission: "roles CONTAINS 'admin'"` | Query on the session, checked before the object is loaded. The `canAct` of the model is checked too: both must allow the call. |
+| `maxMfaAge: "10m"` | The second factor must be verified within this duration. |
+| `featureFlag: "beta"` | The action answers 404 when the flag is off for the caller. |
+
+The build reads them from the source, so write literals. `webdac build` fails with a message naming the action and the
+option when it cannot read one: a variable, a spread or a cast, an empty `permission`. It does not skip the option, since
+the action would then be more open than its code says.
+
+`graphql`, `grpc` and `mcp` also take the hints of the transport, as on a service (`graphql: { mutation: "publish" }`).
+
 ## Input / output schemas
 
 The `@Operation` decorator's arguments are also analyzed by `@webda/compiler`. For each operation, `webdac build` generates:

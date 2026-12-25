@@ -1,5 +1,6 @@
 import { createMethodDecorator, createPropertyDecorator } from "@webda/decorators";
 import { truncate } from "fs/promises";
+import type { GraphQLParameters, GrpcParameters, McpParameters } from "../core/icore.js";
 
 /**
  * Options accepted by `@Action()` and `@Operation()`.
@@ -26,16 +27,29 @@ export interface ActionOptions {
    *   - `route: "url"` ⇒ `/<plural>/{uuid}/<attribute>/url`
    *   - `route: "{hash}"` ⇒ `/<plural>/{uuid}/<attribute>/{hash}`
    *
-   * `method` overrides the HTTP verb; defaults to `"PUT"` when omitted.
+   * `method` overrides the HTTP verb; defaults to `"PUT"` when omitted. `false` leaves the action out of the REST
+   * transport.
    */
-  rest?: {
-    /** URI template relative to the model collection (or behavior attribute). */
-    path?: string;
-    /** Use the whole JSON body as this method parameter. */
-    body?: string;
-    route?: string;
-    method?: string;
-  };
+  rest?:
+    | false
+    | {
+        /** URI template relative to the model collection (or behavior attribute). */
+        path?: string;
+        /** Use the whole JSON body as this method parameter. */
+        body?: string;
+        route?: string;
+        method?: string;
+      };
+  /** GraphQL transport hints, `false` to leave the action out of it. */
+  graphql?: GraphQLParameters["graphql"];
+  /** gRPC transport hints, `false` to leave the action out of it. */
+  grpc?: GrpcParameters["grpc"];
+  /** MCP transport hints, `false` to leave the action out of it. */
+  mcp?: McpParameters["mcp"];
+  /** Keep the action out of every transport: only the code of the application calls it. */
+  hidden?: boolean;
+  /** Permission query on the session, checked before the `canAct` of the model: both must allow the call. */
+  permission?: string;
   /** Free-form description forwarded into operation metadata. */
   description?: string;
   /** Free-form summary forwarded into operation metadata. */

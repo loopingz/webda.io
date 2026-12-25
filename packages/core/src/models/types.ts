@@ -2,6 +2,7 @@ import type { ModelMetadata } from "@webda/compiler";
 import type { Model, ModelClass } from "@webda/models";
 import type { OmitByTypeRecursive } from "@webda/utils";
 import type { IContextAware } from "../contexts/icontext.js";
+import type { GraphQLParameters, GrpcParameters, McpParameters } from "../core/icore.js";
 
 /**
  * Add the @webda/core metadata on models
@@ -85,7 +86,7 @@ export interface ModelAction {
   /**
    * REST
    */
-  rest?: { path?: string; route?: string; method?: string; body?: string };
+  rest?: false | { path?: string; route?: string; method?: string; body?: string };
   /**
    * Method for the route
    *
@@ -112,6 +113,34 @@ export interface ModelAction {
    * under another name with `@Action({ name })`
    */
   handler?: string;
+  /**
+   * Keep the action out of every transport, see `OperationDefinition.hidden`
+   */
+  hidden?: boolean;
+  /**
+   * Permission query on the session, checked before the `canAct` of the model
+   */
+  permission?: string;
+  /**
+   * Require the second factor to be verified within this duration, see `OperationDefinition.maxMfaAge`
+   */
+  maxMfaAge?: number | string;
+  /**
+   * Feature flag gating the action, see `OperationDefinition.featureFlag`
+   */
+  featureFlag?: string | true;
+  /**
+   * GraphQL transport hints, `false` to leave the action out of it
+   */
+  graphql?: GraphQLParameters["graphql"];
+  /**
+   * gRPC transport hints, `false` to leave the action out of it
+   */
+  grpc?: GrpcParameters["grpc"];
+  /**
+   * MCP transport hints, `false` to leave the action out of it
+   */
+  mcp?: McpParameters["mcp"];
 }
 
 /**

@@ -775,6 +775,22 @@ function memberTypeKeys(ctx: AnalysisContext, property: TsSymbol): string[] {
 }
 
 /**
+ * The argument of an `@Action`/`@Operation` decorator.
+ * @param ctx - analysis context
+ * @param method - the method
+ * @returns the expression, undefined for a decorator without argument
+ */
+function operationOptions(ctx: AnalysisContext, method: Node): Node | undefined {
+  const decorator = decoratorsOf(method).find(candidate => {
+    const name = decoratorName(ctx, candidate);
+    return name === "Action" || name === "Operation";
+  });
+  return decorator && is.isCallExpression(decorator.expression)
+    ? (decorator.expression as any).arguments?.[0]
+    : undefined;
+}
+
+/**
  * Read the string-literal options of an `@Action`/`@Operation` decorator.
  * @param ctx - analysis context
  * @param method - the method
@@ -785,32 +801,119 @@ function forEachOperationOption(
   method: Node,
   onProperty: (key: string, initializer: any) => void
 ): void {
-  const decorator = decoratorsOf(method).find(candidate => {
-    const name = decoratorName(ctx, candidate);
-    return name === "Action" || name === "Operation";
-  });
-  if (!decorator || !is.isCallExpression(decorator.expression)) return;
-  const argument = (decorator.expression as any).arguments?.[0];
+  const argument = operationOptions(ctx, method);
   if (!argument || !is.isObjectLiteralExpression(argument)) return;
   for (const property of (argument as any).properties) {
-    if (!is.isPropertyAssignment(property) || !is.isIdentifier((property as any).name)) continue;
+    if (!is.isPropertyAssignment(property) || (property as any).name.text === undefined) continue;
     onProperty((property as any).name.text, (property as any).initializer);
   }
 }
 
+/** Hints of a transport in the options of an operation */
+const TRANSPORT_HINT = "`false` or an object of literals";
+
 /**
- * Record the `maxMfaAge` option (second factor freshness) when it is a Duration string or a number of seconds.
+ * Options of an action that decide who may call it and which transports serve it, with the values the build reads:
+ * the ones they have on the operation of a service
+ */
+const ACTION_ACCESS: Record<string, string> = {
+  hidden: "`true` or `false`",
+  permission: "a string literal, not empty",
+  maxMfaAge: "a string or number literal",
+  featureFlag: "a string literal or `true`",
+  rest: "`false` or an object",
+  graphql: TRANSPORT_HINT,
+  grpc: TRANSPORT_HINT,
+  mcp: TRANSPORT_HINT
+};
+
+/**
+ * Whether an option has literals only, so that `literalOption` reads it without leaving a part out
+ * @param node - option expression
+ * @returns true when it is a literal, or an object of literals
+ */
+function isLiteral(node: any): boolean {
+  if (!is.isObjectLiteralExpression(node)) return literalOption(node) !== undefined;
+  return (node as any).properties.every(
+    (property: any) =>
+      is.isPropertyAssignment(property) &&
+      (property as any).name.text !== undefined &&
+      isLiteral((property as any).initializer)
+  );
+}
+
+/**
+ * Read an option of {@link ACTION_ACCESS}
+ * @param key - option name
+ * @param initializer - option value
+ * @returns the value, undefined when the build cannot read it or the option does not take it
+ */
+function accessOption(key: string, initializer: any): unknown {
+  const value = literalOption(initializer);
+  switch (key) {
+    case "hidden":
+      return typeof value === "boolean" ? value : undefined;
+    case "permission":
+      return typeof value === "string" && value.trim() ? value : undefined;
+    case "maxMfaAge":
+      return ["string", "number"].includes(typeof value) ? value : undefined;
+    case "featureFlag":
+      return value === true || (typeof value === "string" && value) ? value : undefined;
+    case "rest":
+      return value === false || is.isObjectLiteralExpression(initializer) ? value : undefined;
+    default:
+      return value === false || (is.isObjectLiteralExpression(initializer) && isLiteral(initializer))
+        ? value
+        : undefined;
+  }
+}
+
+/**
+ * Record an option of {@link ACTION_ACCESS} the build can read; {@link actionAccessErrors} reports the others
  * @param key - option name
  * @param initializer - option value
  * @param meta - action metadata to complete
  */
-function readMaxMfaAge(key: string, initializer: any, meta: Record<string, unknown>): void {
-  if (key !== "maxMfaAge") return;
-  if (is.isStringLiteral(initializer)) {
-    meta.maxMfaAge = initializer.text;
-  } else if (is.isNumericLiteral(initializer)) {
-    meta.maxMfaAge = Number(initializer.text);
+function readAccessOption(key: string, initializer: any, meta: Record<string, unknown>): void {
+  if (!Object.hasOwn(ACTION_ACCESS, key)) return;
+  const value = accessOption(key, initializer);
+  if (value !== undefined) meta[key] = value;
+}
+
+/**
+ * Errors for the access options of the actions that the build cannot read: the metadata would not have them, and the
+ * action would be more open than its code says
+ * @param ctx - analysis context
+ * @param classes - the models and the behaviors of the project
+ * @returns one error per option, an inherited action once
+ */
+function actionAccessErrors(ctx: AnalysisContext, classes: ClassDeclaration[]): string[] {
+  const errors = new Set<string>();
+  const methods = classes.flatMap(cls => [...decoratedInstanceMethods(ctx, cls), ...decoratedStaticMethods(ctx, cls)]);
+  for (const method of methods) {
+    const owner = (method.parent as ClassDeclaration).name?.text ?? "default";
+    const action = `Action ${owner}.${text(ctx, method.name)}`;
+    const argument = operationOptions(ctx, method);
+    if (!argument) continue;
+    if (!is.isObjectLiteralExpression(argument)) {
+      errors.add(
+        `${action}: the build cannot read its options, write them as an object in the decorator, without cast`
+      );
+      continue;
+    }
+    for (const property of (argument as any).properties) {
+      const key = property.name?.text;
+      if (key === undefined) {
+        errors.add(`${action}: the build cannot read ${text(ctx, property)}, write each option in the decorator`);
+      } else if (
+        Object.hasOwn(ACTION_ACCESS, key) &&
+        !(is.isPropertyAssignment(property) && accessOption(key, (property as any).initializer) !== undefined)
+      ) {
+        errors.add(`${action}: the build cannot read the option ${key}, use ${ACTION_ACCESS[key]}`);
+      }
+    }
   }
+  return [...errors];
 }
 
 /**
@@ -870,21 +973,14 @@ export function buildModelActions(
       if ((key === "description" || key === "summary") && is.isStringLiteral(initializer)) {
         meta[key] = initializer.text;
       }
-      readMaxMfaAge(key, initializer, meta);
-      if (["rest", "methods", "openapi"].includes(key)) {
+      readAccessOption(key, initializer, meta);
+      if (["methods", "openapi"].includes(key)) {
         const value = literalOption(initializer);
         if (value !== undefined) meta[key] = value;
       }
       // `@Action({ name })` exposes the action under another name than the method
       if (key === "name" && is.isStringLiteral(initializer) && initializer.text) {
         name = initializer.text;
-      }
-      if (key === "featureFlag") {
-        if (is.isStringLiteral(initializer)) {
-          meta.featureFlag = initializer.text;
-        } else if (initializer.kind === SyntaxKind.TrueKeyword) {
-          meta.featureFlag = true;
-        }
       }
     });
     if (name !== methodName) meta.handler = methodName;
@@ -1623,8 +1719,9 @@ export function buildBehaviorActions(
       if ((key === "description" || key === "summary") && is.isStringLiteral(initializer)) {
         meta[key] = initializer.text;
       }
-      readMaxMfaAge(key, initializer, meta);
-      if (key === "rest" && is.isObjectLiteralExpression(initializer)) {
+      if (key !== "rest" || !is.isObjectLiteralExpression(initializer)) {
+        readAccessOption(key, initializer, meta);
+      } else {
         const rest: Record<string, string> = {};
         for (const restProperty of initializer.properties) {
           if (
@@ -1638,13 +1735,6 @@ export function buildBehaviorActions(
           }
         }
         if (Object.keys(rest).length > 0) meta.rest = rest;
-      }
-      if (key === "featureFlag") {
-        if (is.isStringLiteral(initializer)) {
-          meta.featureFlag = initializer.text;
-        } else if (initializer.kind === SyntaxKind.TrueKeyword) {
-          meta.featureFlag = true;
-        }
       }
     });
     actions[methodName] = meta;
@@ -2323,6 +2413,12 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
       errors.push(error instanceof Error ? error.message : String(error));
     }
   }
+  errors.push(
+    ...actionAccessErrors(ctx, [
+      ...models.map(({ declaration }) => declaration),
+      ...behaviorClasses(ctx).map(({ declaration }) => declaration)
+    ])
+  );
   errors.push(...restrictErrors(ctx, module, models));
   for (const { object, declaration } of models) {
     const entry = module.models[object.name];

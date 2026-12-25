@@ -247,8 +247,9 @@ export class GraphQLParameters extends DomainServiceParameters {
    */
   url: string;
   /**
-   * Max number of requests allowed within a graphql query or mutation, or for one event of a subscription: objects read, lists
-   * queried, `@Operation()` calls. The fields of the `Aggregate` subscription are limited to the same number
+   * Max number of requests allowed within a graphql query or mutation, or for one event of a subscription: objects
+   * read, lists and totals queried, model mutations, `@Operation()` calls. Raise it to batch more mutations in one
+   * request. The fields of the `Aggregate` subscription are limited to the same number
    *
    * @default 10
    */
@@ -551,7 +552,12 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         total: {
           type: this.getGraphQLQueryTotal(),
           description: "Total of the query, when the model allows it: with relation gte, the total is at least value",
-          resolve: async (source: QueryResultWithTotal) => (await source?.[QUERY_TOTAL]?.()) ?? null
+          resolve: async (source: QueryResultWithTotal, _args, context: WebContext) => {
+            const count = source?.[QUERY_TOTAL];
+            if (!count) return null;
+            this.countOperation(context);
+            return (await count()) ?? null;
+          }
         }
       },
       name
@@ -772,6 +778,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           // WebdaQL: parsed, its literals sanitized per attribute by the query
           extensions: { [RAW_ARGS]: ["query"] },
           resolve: async (source, args, context, info) => {
+            this.countOperation(context);
             const res = await this.queryRelated(
               source[query.attribute],
               this.app.getModel(query.model),
@@ -1434,6 +1441,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     if (!id) {
       return undefined;
     }
+    this.countOperation(context);
     const ctx = new GraphQLOperationContext(context, input);
     if (method !== "modelCreate") {
       // The key is a parameter of the operation, like the URL of the REST route

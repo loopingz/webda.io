@@ -838,6 +838,54 @@ class GraphQLServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async mutationsAndRelationQueriesCountAsOperations() {
+    this.service.parameters.maxOperationsPerRequest = 3;
+    const client = await this.client("test");
+    const codes = (errors: any) => errors?.map((error: any) => error.extensions.code);
+    const aliases = (field: string, count = 5) => Array.from({ length: count }, (_, i) => `a${i}: ${field}`).join(" ");
+    const refused = Array(2).fill("TOO_MANY_OPERATIONS");
+    const store: any = Classroom.getRepository();
+    const [creates, reads, deletes] = [vi.spyOn(store, "create"), vi.spyOn(store, "get"), vi.spyOn(store, "delete")];
+    const relations = vi.spyOn(this.service, "queryRelated");
+    try {
+      // Refused mutations count too: an anonymous caller does not get more reads
+      await Classroom.ref("room").create({ name: "room" } as any);
+      reads.mockClear();
+      const update = `mutation { ${aliases(`updateClassroom(uuid: "room", Classroom: { name: "x" }) { name }`)} }`;
+      const anonymous = await this.gql(update);
+      assert.deepStrictEqual(codes(anonymous.errors).slice(3), refused);
+      const single = reads.mock.calls.length;
+      assert.ok(single > 0);
+      reads.mockClear();
+      await this.gql(`mutation { ${aliases(`updateClassroom(uuid: "room", Classroom: { name: "x" }) { name }`, 3)} }`);
+      assert.strictEqual(single, reads.mock.calls.length, "a mutation over the limit reads nothing");
+      creates.mockClear();
+      const create = `mutation { ${aliases(`createClassroom(Classroom: { name: "new" }) { name }`)} }`;
+      assert.deepStrictEqual(codes((await this.gql(create, "test")).errors), refused);
+      assert.strictEqual(creates.mock.calls.length, 3);
+      creates.mockClear();
+      for await (const { errors } of client.iterate({ query: create })) {
+        assert.deepStrictEqual(codes(errors), refused);
+      }
+      assert.strictEqual(creates.mock.calls.length, 3);
+      deletes.mockClear();
+      await this.gql(`mutation { ${aliases(`deleteClassroom(uuid: "room") { success }`)} }`, "test");
+      assert.ok(deletes.mock.calls.length <= 3);
+      // A relation query counts before it runs, then its results: one for the parent leaves two
+      const { users } = await this.seed();
+      const relation = await this.gql(
+        `{ Me { ${aliases(`computers(query: "name = 'none'") { results { name } }`)} } }`,
+        users[1].uuid
+      );
+      assert.deepStrictEqual(codes(relation.errors), Array(3).fill("TOO_MANY_OPERATIONS"));
+      assert.strictEqual(relations.mock.calls.length, 2);
+    } finally {
+      for (const spy of [creates, reads, deletes, relations]) spy.mockRestore();
+      await client.dispose();
+    }
+  }
+
+  @test
   async aggregateFieldsCountAsOperations() {
     await Teacher.ref("t1").create({ name: "teacher" } as any);
     await Course.ref("c1").create({ name: "one", teacher: "t1" } as any);

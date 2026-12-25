@@ -52,7 +52,13 @@
         "type": "object",
         "title": "TestBean"
       },
-      "Configuration": "lib/services/bean.service:TestBeanParameters"
+      "Configuration": "lib/services/bean.service:TestBeanParameters",
+      "operations": {
+        "version": {},
+        "testOperation": {},
+        "demonstrateTypeSafety": {},
+        "completeQL": {}
+      }
     }
   },
   "deployers": {},
@@ -79,7 +85,11 @@
         "type": "object",
         "title": "Publisher"
       },
-      "Configuration": "lib/services/publisher.service:PublisherParameters"
+      "Configuration": "lib/services/publisher.service:PublisherParameters",
+      "operations": {
+        "publish": {},
+        "publishPost": {}
+      }
     }
   },
   "models": {

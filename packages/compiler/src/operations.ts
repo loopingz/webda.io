@@ -1,5 +1,5 @@
 import { JSONSchema7 } from "json-schema";
-import { WebdaModule, ModelMetadata } from "./definition.js";
+import { WebdaModule, ModelMetadata, ServiceMetadata } from "./definition.js";
 import { useLog } from "@webda/workout";
 import { operationIdSegment } from "@webda/utils";
 
@@ -34,13 +34,37 @@ export interface OperationEntry {
    */
   output: string;
   /**
-   * REST
+   * REST, `false` when this transport does not serve the operation
    */
-  rest?: { method: string; path: string; body?: string };
+  rest?: { method: string; path: string; body?: string } | false;
+  /**
+   * GraphQL, `false` when this transport does not serve the operation
+   */
+  graphql?: false;
+  /**
+   * gRPC, `false` when this transport does not serve the operation
+   */
+  grpc?: false;
+  /**
+   * MCP, `false` when this transport does not serve the operation
+   */
+  mcp?: false;
   /**
    * Feature flag
    */
   featureFlag?: string | true;
+  /**
+   * Permission query
+   */
+  permission?: string;
+  /**
+   * No transport serves the operation
+   */
+  hidden?: true;
+  /**
+   * Second factor freshness
+   */
+  maxMfaAge?: number | string;
 }
 
 /**
@@ -199,9 +223,7 @@ function processModelOperations(
       mod.schemas?.[inputSchema],
       actions[action].global ? [] : pkFields
     );
-    if (actions[action].featureFlag !== undefined) {
-      entry.featureFlag = actions[action].featureFlag;
-    }
+    Object.assign(entry, actionAccess(actions[action]));
     addOperation(result, id, entry);
   }
 
@@ -225,10 +247,44 @@ function processModelOperations(
         input: request,
         output: mod.schemas?.[output] ? output : "void",
         rest: actionRest({ ...metadata, rest: { ...metadata.rest, path: suffix } }, action, input, pkFields),
-        ...(metadata.featureFlag !== undefined ? { featureFlag: metadata.featureFlag } : {})
+        ...actionAccess(metadata)
       });
     }
   }
+}
+
+/**
+ * Access rules of an exported model or behavior action
+ * @param action - action metadata
+ * @param action.featureFlag - feature flag gating the action
+ * @param action.maxMfaAge - second factor freshness
+ * @returns the rules the action has
+ */
+function actionAccess(action: Pick<OperationEntry, "featureFlag" | "maxMfaAge">): Partial<OperationEntry> {
+  return {
+    ...(action.featureFlag !== undefined ? { featureFlag: action.featureFlag } : {}),
+    ...(action.maxMfaAge !== undefined ? { maxMfaAge: action.maxMfaAge } : {})
+  };
+}
+
+/**
+ * Access rules of an exported service operation
+ *
+ * The application loading the export has nothing else to check a caller with: when the rules are not known, only the
+ * system may call the operation.
+ * @param id - the operation identifier
+ * @param services - the services of the class name in the operation identifier
+ * @param method - the method name
+ * @returns the rules the operation has
+ */
+function serviceAccess(id: string, services: ServiceMetadata[], method: string): Partial<OperationEntry> {
+  const known = services.map(service => service.operations?.[method]).filter(rules => rules !== undefined);
+  if (known.length === 1 && !known[0].unreadable) return known[0];
+  let reason = "its module does not have its access rules, build it again";
+  if (known.length > 1) reason = "several services of this class name have it";
+  else if (known.length) reason = `the build cannot read ${known[0].unreadable!.join(", ")}, use literals or constants`;
+  useLog("WARN", `Operation ${id} is exported for the system only: ${reason}`);
+  return { hidden: true, permission: "FALSE" };
 }
 
 /**
@@ -318,18 +374,16 @@ function processServiceOperations(mod: WebdaModule, result: OperationsExportForm
   }
 
   // Collect all service/bean class names (short names without namespace)
-  const serviceClasses = new Set<string>();
-  for (const key of Object.keys(mod.beans || {})) {
-    serviceClasses.add(key.split("/").at(-1) ?? key);
-  }
-  for (const key of Object.keys(mod.moddas || {})) {
-    serviceClasses.add(key.split("/").at(-1) ?? key);
+  const serviceClasses = new Map<string, ServiceMetadata[]>();
+  for (const [key, service] of [...Object.entries(mod.beans || {}), ...Object.entries(mod.moddas || {})]) {
+    const className = key.slice(key.lastIndexOf("/") + 1);
+    serviceClasses.set(className, [...(serviceClasses.get(className) ?? []), service]);
   }
 
   // Find operation schemas that belong to services/beans (not models)
   // Pattern: {ClassName}.{methodName}.input
   const operationPattern = /^([^.]+)\.([^.]+)\.(input|output)$/;
-  const detectedOps = new Map<string, { input?: string; output?: string }>();
+  const detectedOps = new Map<string, { className: string; method: string; input?: string; output?: string }>();
 
   for (const schemaName of Object.keys(mod.schemas)) {
     const match = schemaName.match(operationPattern);
@@ -346,7 +400,7 @@ function processServiceOperations(mod: WebdaModule, result: OperationsExportForm
     const capitalized = methodName.charAt(0).toUpperCase() + methodName.slice(1);
     const opId = `${className}.${capitalized}`;
 
-    const op = detectedOps.get(opId) ?? {};
+    const op = detectedOps.get(opId) ?? { className, method: methodName };
     if (kind === "input") op.input = schemaName;
     else op.output = schemaName;
     detectedOps.set(opId, op);
@@ -370,6 +424,7 @@ function processServiceOperations(mod: WebdaModule, result: OperationsExportForm
       entry.output = schemas.output;
       result.schemas[schemas.output] = mod.schemas[schemas.output];
     }
+    Object.assign(entry, serviceAccess(opId, serviceClasses.get(schemas.className)!, schemas.method));
     // addOperation defaults missing input/output to "void"
     addOperation(result, opId, entry);
   }

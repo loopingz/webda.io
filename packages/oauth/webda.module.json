@@ -240,7 +240,22 @@
         "type": "object",
         "title": "OAuthServer"
       },
-      "Configuration": "lib/parameters:OAuthServerParameters"
+      "Configuration": "lib/parameters:OAuthServerParameters",
+      "operations": {
+        "consentGet": {
+          "hidden": true
+        },
+        "consentDecide": {
+          "hidden": true
+        },
+        "sessions": {},
+        "grants": {},
+        "revokeSession": {},
+        "forget": {},
+        "deviceLookup": {
+          "hidden": true
+        }
+      }
     }
   },
   "models": {

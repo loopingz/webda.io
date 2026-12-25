@@ -90,6 +90,17 @@ another application whose workers run the jobs.
 - An operation that is not in the file is neither listed nor launched by these routes, even when the
   application implements it: `PUT <url>/{operationId}` answers 404.
 
+The file carries the access rules of the operations: `permission`, `maxMfaAge` and `featureFlag`, checked when a proxy
+is called or launched, and `hidden`, `rest: false`, `graphql: false`, `grpc: false` and `mcp: false`, which keep the
+proxy out of the transports. For the operations of a service, they are the options of `@Operation`:
+
+- write them as literals or constants. `webdac build` warns about an option it cannot read (computed at runtime, spread
+  into the options) and exports the operation for the system only: `hidden: true` and `permission: "FALSE"`;
+- it does the same for the operations of a dependency built before the rules were in `webda.module.json`: build the
+  dependency again;
+- a file exported by an earlier version has no rule, and its operations are open to every caller. Build the application
+  that exports it again, then deploy the new file; do it too when a rule changes.
+
 ## Usage
 
 ```typescript

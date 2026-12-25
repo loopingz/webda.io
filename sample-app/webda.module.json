@@ -23,7 +23,10 @@
         "type": "object",
         "title": "BeanService"
       },
-      "Configuration": "node_modules/@webda/core/lib/services/serviceparameters:ServiceParameters"
+      "Configuration": "node_modules/@webda/core/lib/services/serviceparameters:ServiceParameters",
+      "operations": {
+        "cron": {}
+      }
     },
     "WebdaDemo/CustomService": {
       "Import": "lib/services/custom.service:CustomService",
@@ -68,7 +71,11 @@
       "Configuration": "lib/services/custom.service:CustomParameters",
       "capabilities": [
         "request-filter"
-      ]
+      ],
+      "operations": {
+        "testOperation": {},
+        "testOperationWithOutput": {}
+      }
     },
     "WebdaDemo/SampleAppGoodBean": {
       "Import": "lib/services/bean.service:SampleAppGoodBean",
@@ -92,7 +99,12 @@
         "type": "object",
         "title": "SampleAppGoodBean"
       },
-      "Configuration": "node_modules/@webda/core/lib/services/serviceparameters:ServiceParameters"
+      "Configuration": "node_modules/@webda/core/lib/services/serviceparameters:ServiceParameters",
+      "operations": {
+        "operation": {},
+        "operation2": {},
+        "cron": {}
+      }
     }
   },
   "deployers": {},

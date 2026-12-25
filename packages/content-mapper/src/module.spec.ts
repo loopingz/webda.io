@@ -15,6 +15,7 @@ import {
   buildModelPrimaryKeySeparator,
   buildModelShared,
   buildCommands,
+  buildOperations,
   generateWebdaModule,
   getPlural,
   sortObject
@@ -118,6 +119,32 @@ describe("module metadata on a fixture", () => {
     // Key order of an argument follows the TypeScript 6 assignment order.
     expect(Object.keys(commands.greet.args.name)).toEqual(["type", "required", "alias", "description"]);
     expect(Object.keys(commands.greet)).toEqual(["description", "method", "args", "requires", "phase"]);
+  });
+
+  it("records the access rules of the operations of a service, and those it cannot read", () => {
+    expect(buildOperations(session.ctx, classOf(session, "operations.service.ts", "Operations"))).toEqual({
+      bare: {},
+      empty: {},
+      open: {},
+      literals: {
+        permission: "role = 'hr'",
+        hidden: true,
+        maxMfaAge: "10m",
+        featureFlag: true,
+        rest: false,
+        graphql: false,
+        grpc: false,
+        mcp: false
+      },
+      constants: { permission: "role = 'admin'", maxMfaAge: 600 },
+      template: { permission: "role = 'admin' OR role = 'hr'" },
+      computed: { unreadable: ["permission", "hidden"] },
+      shorthand: { unreadable: ["permission"] },
+      spread: { unreadable: ["...OPTIONS"] },
+      variable: { unreadable: ["OPTIONS"] },
+      inherited: { permission: "role = 'base'" }
+    });
+    expect(buildOperations(session.ctx, classOf(session, "commands.service.ts", "Tooling"))).toEqual({});
   });
 
   it("collects @WebdaCapability from heritage clauses, sorted and first token only", () => {

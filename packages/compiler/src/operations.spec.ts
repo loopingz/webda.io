@@ -26,6 +26,67 @@ class OperationsTest {
   }
 
   @test
+  carriesTheAccessRules() {
+    const schemas = Object.fromEntries(
+      ["guarded", "internal", "open", "dynamic"].map(method => [`TaskService.${method}.input`, { type: "object" }])
+    );
+    const operations = {
+      guarded: { permission: "role = 'admin'", maxMfaAge: "10m", featureFlag: true, rest: false, grpc: false },
+      internal: { hidden: true },
+      open: {},
+      dynamic: { hidden: true, unreadable: ["permission"] }
+    };
+    /**
+     * Rules exported for the operations of the service
+     * @param beans - the beans of the application
+     * @returns the operations without their id and schemas, by id
+     */
+    const rulesOf = (beans: any) =>
+      Object.fromEntries(
+        Object.values(generateOperations({ beans, moddas: { "Lib/Other": {} }, schemas } as any).operations).map(
+          ({ id, input: _input, output: _output, ...rules }) => [id, rules]
+        )
+      );
+    // Nobody but the system: the application loading the export cannot tell who may call the operation
+    const closed = { hidden: true, permission: "FALSE" };
+    assert.deepStrictEqual(rulesOf({ "App/TaskService": { operations } }), {
+      "TaskService.Guarded": operations.guarded,
+      "TaskService.Internal": operations.internal,
+      "TaskService.Open": {},
+      "TaskService.Dynamic": closed
+    });
+    const unknown = {
+      "TaskService.Guarded": closed,
+      "TaskService.Internal": closed,
+      "TaskService.Open": closed,
+      "TaskService.Dynamic": closed
+    };
+    assert.deepStrictEqual(rulesOf({ "App/TaskService": {} }), unknown, "module built before the rules were recorded");
+    assert.deepStrictEqual(
+      rulesOf({ "App/TaskService": { operations }, "Lib/TaskService": { operations } }),
+      unknown,
+      "two services for one operation id"
+    );
+  }
+
+  @test
+  carriesTheSecondFactorOfModelAndBehaviorActions() {
+    const { operations } = generateOperations({
+      models: {
+        "App/Task": {
+          Relations: { behaviors: [{ attribute: "approval", behavior: "App/Approval" }] },
+          Actions: { archive: { maxMfaAge: 600 }, plain: {} }
+        }
+      },
+      behaviors: { "App/Approval": { Actions: { set: { maxMfaAge: "10m" } } } },
+      schemas: {}
+    } as any);
+    assert.strictEqual(operations["Task.Archive"].maxMfaAge, 600);
+    assert.strictEqual(operations["Task.Approval.Set"].maxMfaAge, "10m");
+    assert.ok(!("maxMfaAge" in operations["Task.Plain"]));
+  }
+
+  @test
   leavesOutWhatRestrictKeepsOutOfTheDomain() {
     const Actions = {
       create: {},

@@ -117,6 +117,28 @@ export interface CommandDefinition {
   debug?: boolean;
 }
 
+/** Who may reach an operation of a service, and through which transports: the options of its decorator. */
+export interface OperationAccess {
+  /** Permission query */
+  permission?: string;
+  /** Kept out of every transport: only written when true */
+  hidden?: true;
+  /** Second factor freshness */
+  maxMfaAge?: number | string;
+  /** Feature flag gating the operation */
+  featureFlag?: string | true;
+  /** Kept out of the REST transport */
+  rest?: false;
+  /** Kept out of the GraphQL transport */
+  graphql?: false;
+  /** Kept out of the gRPC transport */
+  grpc?: false;
+  /** Kept out of the MCP transport */
+  mcp?: false;
+  /** Options with a value only known at runtime: the access rules are not complete */
+  unreadable?: string[];
+}
+
 /** A modda, bean or deployer entry. */
 export interface ServiceEntry {
   /**
@@ -139,6 +161,10 @@ export interface ServiceEntry {
    * Commands
    */
   commands?: Record<string, CommandDefinition>;
+  /**
+   * Access rules of the operations, by method name
+   */
+  operations?: Record<string, OperationAccess>;
 }
 
 /** Relations recorded for a model, in TypeScript 6 insertion order. */
@@ -1504,6 +1530,71 @@ export function buildCommands(ctx: AnalysisContext, cls: ClassDeclaration): Reco
   return commands;
 }
 
+/** Options of `@Operation` that only matter for the access when they are `false`. */
+const TRANSPORT_OPTIONS = ["rest", "graphql", "grpc", "mcp"];
+
+/** Options of `@Operation` deciding who may call the operation. */
+const ACCESS_OPTIONS = ["permission", "hidden", "maxMfaAge", "featureFlag"];
+
+/**
+ * The value of an option: a literal, or a constant holding a string or a number.
+ * @param ctx - analysis context
+ * @param initializer - the option value, undefined for a shorthand property
+ * @returns the value, undefined when it is only known at runtime
+ */
+function constantOption(ctx: AnalysisContext, initializer: Node | undefined): any {
+  if (!initializer) return undefined;
+  return literalOption(initializer) ?? (ctx.checker.getTypeAtLocation(initializer) as any)?.value;
+}
+
+/**
+ * The access rules in the options of an operation.
+ *
+ * An option that cannot be read is reported rather than ignored: without its permission, an operation is open.
+ * @param ctx - analysis context
+ * @param method - the decorated method
+ * @returns the rules, empty when the operation has none
+ */
+function operationAccess(ctx: AnalysisContext, method: MethodDeclaration): OperationAccess {
+  const { expression } = decoratorsOf(method).find(decorator =>
+    ["Action", "Operation"].includes(decoratorName(ctx, decorator)!)
+  );
+  const options = is.isCallExpression(expression) ? (expression as any).arguments[0] : undefined;
+  if (!options) return {};
+  if (!is.isObjectLiteralExpression(options)) return { unreadable: [text(ctx, options)] };
+  const access: Record<string, unknown> = {};
+  const unreadable: string[] = [];
+  for (const property of options.properties as Iterable<any>) {
+    const key: string | undefined = property.name?.text;
+    if (key === undefined) {
+      unreadable.push(text(ctx, property));
+      continue;
+    }
+    const isTransport = TRANSPORT_OPTIONS.includes(key);
+    if (!isTransport && !ACCESS_OPTIONS.includes(key)) continue;
+    const value = constantOption(ctx, property.initializer);
+    if (value === undefined) unreadable.push(key);
+    else if (isTransport ? value === false : value !== false) access[key] = value;
+  }
+  return { ...access, ...(unreadable.length ? { unreadable } : {}) };
+}
+
+/**
+ * A service's `operations`: the access rules of every `@Operation` method, inherited ones included as for their
+ * schemas.
+ *
+ * A method without rules has an empty entry: a service without `operations` comes from a module built before they were
+ * recorded.
+ * @param ctx - analysis context
+ * @param cls - the service class
+ * @returns method name to access rules
+ */
+export function buildOperations(ctx: AnalysisContext, cls: ClassDeclaration): Record<string, OperationAccess> {
+  return Object.fromEntries(
+    decoratedInstanceMethods(ctx, cls).map(method => [text(ctx, method.name), operationAccess(ctx, method)])
+  );
+}
+
 /**
  * A service's `capabilities`, as `CapabilitiesMetadata`: the
  * `@WebdaCapability` of every type named in the class's own heritage clauses.
@@ -2337,6 +2428,8 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     if (object.section !== "moddas" && object.section !== "beans") continue;
     const commands = buildCommands(ctx, declaration);
     if (Object.keys(commands).length > 0) module[object.section][object.name].commands = commands;
+    const operations = buildOperations(ctx, declaration);
+    if (Object.keys(operations).length > 0) module[object.section][object.name].operations = operations;
   }
   for (const { object, declaration, tags } of models) {
     const entry = module.models[object.name];

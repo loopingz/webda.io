@@ -25,7 +25,10 @@
         "type": "object",
         "title": "Billing"
       },
-      "Configuration": "node_modules/@webda/core/lib/services/serviceparameters:ServiceParameters"
+      "Configuration": "node_modules/@webda/core/lib/services/serviceparameters:ServiceParameters",
+      "operations": {
+        "createInvoice": {}
+      }
     },
     "OidcTrust/Orders": {
       "Import": "lib/orders.service:Orders",
@@ -54,7 +57,10 @@
         "type": "object",
         "title": "Orders"
       },
-      "Configuration": "lib/orders.service:OrdersParameters"
+      "Configuration": "lib/orders.service:OrdersParameters",
+      "operations": {
+        "checkout": {}
+      }
     }
   },
   "models": {},

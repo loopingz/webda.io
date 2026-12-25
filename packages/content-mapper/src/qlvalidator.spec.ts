@@ -166,8 +166,8 @@ describe("WebdaQL statements", () => {
 describe("WebdaQL rewriting", () => {
   it("turns a template literal into an escape() call so values cannot break out", () => {
     const { text } = run();
-    expect(text).toContain(`escape(["uuid = '", "'"], [id])`);
-    expect(text).not.toMatch(/`uuid = '\$\{id\}'`/);
+    expect(text).toContain(`escape(["uuid = ", ""], [id])`);
+    expect(text).not.toMatch(/`uuid = \$\{id\}`/);
   });
 
   it("leaves plain string literals alone and imports escape once", () => {
@@ -177,6 +177,29 @@ describe("WebdaQL rewriting", () => {
     expect(text).toContain(`this.findWith("createdAt > ? AND title = ?", [id, "x"])`);
     expect(text).toContain(`this.findWith("tilte = :t", { t: id })`);
     expect((text.match(/import \{ escape \}/g) ?? []).length).toBe(1);
+  });
+});
+
+describe("WebdaQL quoted interpolations", () => {
+  it("refuses a value interpolated between quotes, at the interpolation", () => {
+    const { diagnostics } = run(undefined, "quoted.service.ts");
+    const text = readFileSync(join(fixture, "src", "quoted.service.ts"), "utf8");
+    const lineOf = (start: number) => text.slice(text.lastIndexOf("\n", start) + 1, text.indexOf("\n", start)).trim();
+    // The two values of the LIKE pattern are reported, not the unquoted value of the other queries
+    expect(diagnostics.map(d => [text.slice(d.start, d.start + d.length), lineOf(d.start)])).toEqual([
+      ["first", "this.find(`title = '${first}'`);"],
+      ["first", 'this.find(`title = "${first}" AND uuid = ${second}`);'],
+      ["first", "this.find(`title LIKE '%${first}%${second}'`);"],
+      ["second", "this.find(`title LIKE '%${first}%${second}'`);"],
+      ["first", "this.find(`title = 'it''s \\\\'${first}' AND uuid = 'x'`);"],
+      ["first", "this.update(`UPDATE SET title = '${first}' WHERE uuid = ${second}`);"]
+    ]);
+    for (const diagnostic of diagnostics) {
+      expect(diagnostic.code).toBe(WQL_CODES.QUOTED_INTERPOLATION);
+      // An error: the build fails
+      expect(diagnostic.severity).toBeUndefined();
+      expect(diagnostic.messageText).toContain("remove the quotes");
+    }
   });
 });
 
@@ -192,7 +215,7 @@ describe("WebdaQL sealed fields", () => {
     const text = readFileSync(join(fixture, "src", "sealed.model.ts"), "utf8");
     const at = (d: { start: number; length: number }) => text.slice(d.start, d.start + d.length);
     expect(sealed.map(at)).toEqual(
-      expect.arrayContaining([`"content = 'x' AND title = 'y'"`, "`content.body = '${id}'`"])
+      expect.arrayContaining([`"content = 'x' AND title = 'y'"`, "`content.body = ${id}`"])
     );
     expect(sealed.map(at)).not.toContain(`"title = 'x'"`);
     // An unknown attribute stays an error, with the sealed field as a suggestion

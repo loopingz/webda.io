@@ -63,7 +63,7 @@ export class User extends UuidModel {
    */
   @Operation({ rest: { method: "post", path: "login" } })
   static async login(email: string, password: string): Promise<boolean> {
-    const user = (await User.getRepository().query(`email = '${email}' LIMIT 1`)).results.pop();
+    const user = (await User.getRepository().query("email = ? LIMIT 1", [email])).results.pop();
     if (!user || !user.password.verify(password)) {
       throw new WebdaError.Forbidden("Invalid email or password");
     }
@@ -92,7 +92,7 @@ export class User extends UuidModel {
     if (target.getPrimaryKey() === this.getPrimaryKey()) {
       throw new WebdaError.BadRequest("Cannot follow yourself");
     }
-    const existing = (await this.following.query(`followingId = '${target.getPrimaryKey()}' LIMIT 1`)).results.pop();
+    const existing = (await this.following.query("followingId = ? LIMIT 1", [target.getPrimaryKey()])).results.pop();
     if (existing) {
       throw new WebdaError.BadRequest("Already following this user");
     }

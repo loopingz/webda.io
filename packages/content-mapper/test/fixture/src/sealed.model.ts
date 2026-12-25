@@ -97,7 +97,7 @@ export class SealedService extends Service<SealedParameters> {
   run(id: string): void {
     this.find("title = 'x'");
     this.find("content = 'x' AND title = 'y'");
-    this.find(`content.body = '${id}'`);
+    this.find(`content.body = ${id}`);
     this.find("contnt = 'typo'");
   }
 }

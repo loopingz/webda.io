@@ -38,6 +38,27 @@ export class WebdaQLError extends Error {
 }
 
 /**
+ * Quote of the string literal a query leaves open, read like the lexer: `\\` escapes the next character, and a doubled
+ * quote closes the literal and opens it again
+ * @param text - a static part of the query
+ * @param quote - the quote left open by the previous parts, empty when none is
+ * @returns the quote left open after this part, empty when none is
+ */
+function openQuote(text: string, quote: string): string {
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (!quote) {
+      if (char === "'" || char === '"') quote = char;
+    } else if (char === "\\") {
+      i++;
+    } else if (char === quote) {
+      quote = "";
+    }
+  }
+  return quote;
+}
+
+/**
  * Type-aware WebdaQL value escaper. Called by the rewritten output of any
  * template literal that flows into a `WebdaQLString<T>` parameter:
  *
@@ -50,19 +71,27 @@ export class WebdaQLError extends Error {
  * Each value is escaped according to its runtime type, then concatenated
  * with the surrounding `parts` to form a parameterised query string that
  * cannot be used to inject grammar. Strings are quoted by the escaping, so
- * the template must not quote the interpolation itself. Queries built at
- * runtime use the same escaping through `bind()` and `?` / `:name` parameters.
+ * the template must not quote the interpolation itself: a value between quotes
+ * is refused, unless it is a number or a boolean. Queries built at runtime use the same escaping through `bind()` and `?` / `:name` parameters.
  *
  * @param parts - the static string fragments from the template literal
  * @param values - the interpolated values to escape and interleave
  * @returns a branded WebdaQL query string safe for use with Store.query
+ * @throws {WebdaQLError} if a value is not representable, or is between quotes
  */
 export function escape<T = unknown>(
   parts: TemplateStringsArray | readonly string[],
   values: readonly unknown[]
 ): WebdaQLString<T> {
   let out = parts[0];
+  let quote = "";
   for (let i = 0; i < values.length; i++) {
+    quote = openQuote(parts[i], quote);
+    if (quote && typeof values[i] !== "number" && typeof values[i] !== "boolean") {
+      throw new WebdaQLError(
+        "A value cannot be placed between quotes in a WebdaQL query: remove the quotes, the escaping adds them"
+      );
+    }
     out = values[i] === null || values[i] === undefined ? appendNull(out) : out + escapeValue(values[i]);
     out += parts[i + 1];
   }

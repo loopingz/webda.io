@@ -34,7 +34,7 @@ Subscriptions are enabled by default. Control them via:
 |-----------|---------|-------------|
 | `globalSubscription` | `true` | Expose `Aggregate` (type `AggregateSubscriptions`) — a single subscription combining all the others |
 
-The limit of objects a request may read (`maxOperationsPerRequest`, 10 by default) applies over the WebSocket too: to each query or mutation, and to each event of a subscription.
+The limit of operations of a request (`maxOperationsPerRequest`, 10 by default) applies over HTTP and over the WebSocket: to each query or mutation, and to each event of a subscription. An object read, a root list queried (`Posts(query: "") { ... }`) and an `@Operation()` called count for one each, a relation query for its results. The `create`, `update` and `delete` mutations of the models are not counted. What exceeds the limit fails with `TOO_MANY_OPERATIONS`.
 
 ## Auto-generated subscriptions
 
@@ -91,6 +91,8 @@ subscription {
   }
 }
 ```
+
+Each field opens one subscription: the same field cannot be selected twice, even with an alias (`BAD_USER_INPUT`), and an `Aggregate` of more than `maxOperationsPerRequest` fields is refused before any of them is opened (`TOO_MANY_OPERATIONS`).
 
 ## Custom model events
 

@@ -247,7 +247,8 @@ export class GraphQLParameters extends DomainServiceParameters {
    */
   url: string;
   /**
-   * Max number of requests allowed within a graphql query or mutation, or for one event of a subscription
+   * Max number of requests allowed within a graphql query or mutation, or for one event of a subscription: objects read, lists
+   * queried, `@Operation()` calls. The fields of the `Aggregate` subscription are limited to the same number
    *
    * @default 10
    */
@@ -1127,6 +1128,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           // WebdaQL: parsed, its literals sanitized per attribute by the query
           extensions: { [RAW_ARGS]: ["query"] },
           resolve: async (_, args, context) => {
+            this.countOperation(context);
             // Same permission filtering as the DomainService query operation
             return await this.queryModel(model, args.query || "", context);
           },
@@ -1347,8 +1349,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         }),
         subscribe: async (_source, args2, context, info) => {
           const iterators: Record<string, unknown> = {};
-          const p: Promise<void>[] = [];
-          // Check if know all fields already
+          const opened = new Map<string, () => unknown>();
           for (const field of (info.fieldNodes[0].selectionSet?.selections || []).filter(
             node => node.kind === "Field"
           )) {
@@ -1357,20 +1358,30 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
             // schema, not from the field definitions: it sanitizes its arguments
             const subscribe = this.schema.getSubscriptionType()!.getFields()[name]?.subscribe;
             if (!subscribe) continue;
+            // The events are merged by field name: there is one subscription per field
+            if (opened.has(name)) {
+              throw new GraphQLError(`Aggregate cannot select ${name} more than once`, {
+                extensions: { code: "BAD_USER_INPUT" }
+              });
+            }
             const args: Record<string, unknown> = {};
             (<FieldNode>field).arguments?.forEach(arg => {
               // Literal values only: a list, an object, a variable or null has no `value`
               args[arg.name.value] = "value" in arg.value ? arg.value.value : undefined;
             });
-            p.push(
-              (async () => {
-                iterators[name] = await subscribe(_source, args, context, <any>{
-                  fieldNodes: [field] // Abusing a bit the builder currently
-                });
-              })()
+            opened.set(name, () =>
+              subscribe(_source, args, context, <any>{
+                fieldNodes: [field] // Abusing a bit the builder currently
+              })
             );
           }
-          await Promise.all(p);
+          // Refused before any subscription is opened
+          this.countOperation(context, opened.size);
+          await Promise.all(
+            [...opened].map(async ([name, open]) => {
+              iterators[name] = await open();
+            })
+          );
           return MergedIterator.iterate({
             Aggregate: MergedIterator.iterate(iterators, true, data => {
               return Object.values(data).pop();
@@ -2053,6 +2064,11 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       }
     });
 
+    // Opening a subscription, then each of its events, is a request of its own: it gets the whole budget
+    const resetCounter = (_req: unknown, _id: string, _payload: unknown, args: { contextValue?: unknown }) => {
+      const operation = (args.contextValue as Partial<WebContext>).getExtension?.<GraphQLContextExtension>("graphql");
+      if (operation) operation.count = 0;
+    };
     // Define the mechanism to handle the websocket
     this.wsHandler = makeServer({
       schema: this.schema,
@@ -2061,11 +2077,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         const context = (req.extra as { context?: WebContext } | undefined)?.context;
         return context ? this.socketOperationContext(context) : {};
       },
-      // An event of a subscription is a request of its own: it gets the whole budget
-      onNext: (_req, _id, _payload, args) => {
-        const operation = (args.contextValue as Partial<WebContext>).getExtension?.<GraphQLContextExtension>("graphql");
-        if (operation) operation.count = 0;
-      }
+      onOperation: resetCounter,
+      onNext: resetCounter
     });
   }
 

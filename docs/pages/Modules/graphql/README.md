@@ -129,6 +129,7 @@ The endpoint executes documents sent by `POST` (one per request, no batching) an
 | `exposeGraphiQL` | `useCore().isDebug()` | Serve the GraphiQL explorer UI |
 | `exposeMe` | `true` | Expose `{ me { ... } }` query for current user |
 | `globalSubscription` | `true` | Expose aggregate `AggregateSubscriptions` subscription |
+| `maxOperationsPerRequest` | `10` | Most operations of a query, a mutation or one event of a subscription: objects read, root lists queried, `@Operation()` calls ([details](./Subscriptions.md)) |
 | `userModel` | `User` | Short name of the User model for `me` query |
 
 ### See also

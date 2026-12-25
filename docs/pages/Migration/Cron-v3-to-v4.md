@@ -8,8 +8,12 @@ complete reference.
 
 `@Cron` on a method without `@Operation` stops the application start (`@Cron on <Service>.<method> requires
 @Operation`, raised as a `WebdaError.FatalInitError`).
-Add `@Operation({ hidden: true })`, above or below `@Cron`: no transport serves the operation, and the scheduler runs
-it like any other. In Webda 3 only the scheduler called the method, so this keeps it that way.
+Add `@Operation({ hidden: true })`, above or below `@Cron`: the transports leave the operation out, and the scheduler
+runs it like any other. In Webda 3 only the scheduler called the method, so this keeps it that way.
+
+Two places apply `hidden` with a fix of their own, released separately: `@webda/grpc` when its `.proto` file names the
+operation, and the launch route of `@webda/async` when its operations file lists it. Until your version of these
+packages has the fix, keep the operation out of these two files.
 
 `@Operation()` alone exposes the method, without `permission` to anonymous callers too: `RESTOperationsTransport` gives
 it the default route `PUT /<service>/<method>`. `rest: false`, `graphql: false`, `grpc: false` and `mcp: false` each

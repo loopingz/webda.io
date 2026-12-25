@@ -8,7 +8,8 @@ sidebar_position: 7
 stored in lowercase and compared the right way.
 
 ```typescript
-import { Email, UuidModel } from "@webda/core";
+import { Email } from "@webda/core";
+import { UuidModel } from "@webda/models";
 
 export class Contact extends UuidModel {
   email?: Email;
@@ -36,6 +37,9 @@ The string assignment is done by an accessor that the build generates for the at
 the Webda version that provides `Email`. TypeScript accepts the string on a model attribute, the value you read back
 is always an `Email`.
 
+A subclass that redeclares the attribute with another type (`email: string`) shadows this accessor: its values are
+neither validated nor normalised.
+
 An `Email` never changes: to change the address, assign the attribute again.
 
 ## Validation
@@ -45,10 +49,12 @@ code `INVALID_EMAIL`) when the value is not an address:
 
 - printable ASCII only, so no accented or other non-ASCII characters
 - one `@`, a local part of 1 to 64 characters without leading, trailing or double dots, no quoted form
-- a domain of at least two labels, the last one not all digits, no IP literal
+- a domain of at least two labels, the last one not all digits, no IP literal: `user@localhost` is refused
 - 254 characters at most
 - what is left of the local part once the `+tag` and the characters its provider ignores are removed is itself a
   valid local part: `+tag@x.com`, `...@gmail.com` and `a.+x@x.com` are refused
+
+A valid address is not safe HTML: it may contain `'`, `` ` ``, `&`, `/` and `=`. Escape it on output like any other text.
 
 Creating, updating, patching and loading data into a model (`load()`, `deserialize()`) all validate the attribute.
 
@@ -146,8 +152,9 @@ await Contact.query(bind("email IN ?", [["jane@example.com", "john@example.com"]
 
 Written by hand, a list is `email IN ['a@x.com', 'b@x.com']`.
 
-`email = 'Jane@Example.com'` matches nothing, as the stored value is lowercase. There is no query on the canonical
-form: `jane@example.com` does not find `jane+news@example.com`.
+Addresses written by this version are stored in lowercase, so `email = 'Jane@Example.com'` does not find them. A value
+stored by an earlier version may still be in mixed case: see [Upgrading](#upgrading). There is no query on the
+canonical form: `jane@example.com` does not find `jane+news@example.com`.
 
 ## Arrays and nested objects
 
@@ -177,12 +184,39 @@ Build the values yourself (`new Email(value)`) before storing them.
 ## Upgrading
 
 - `User.email` and `Ident.email` are no longer strings, see [above](#reading-useremail-and-identemail).
+- An address stored before this version is normalised only when its row is saved again (a patch of another attribute
+  does not do it on the native stores). Until then a mixed-case or padded one, `Jane@X.com`, reads as `jane@x.com`,
+  but a query or a write condition on `jane@x.com` does not match it on the stores that compare the stored value: SQL,
+  MongoDB, DynamoDB, Firestore. The memory and file stores do find it. See
+  [below](#normalising-the-stored-addresses).
 - Relational SQL stores plan every `format: email` string attribute as a `text` column, without a length bound in the
   database. This includes your own `@format email` string attributes.
 - This version also fixes the stored schema of a model that subclasses a model of another package having value type
   attributes: that schema was empty. Released v3 SQL stores keep everything in the single `data` column and are not
   affected. A table created by the relational mode of a pre-release v4 build for such a model holds those attributes in
   `_extra`: run a schema sync once with `schemaSync: "alter"` to add the columns, then save every row again.
+
+### Normalising the stored addresses
+
+Save every row once, for each model with an `Email` attribute, `User` and `Ident` included:
+
+```typescript
+const contacts = [];
+for await (const contact of Contact.iterate("")) {
+  contacts.push(contact);
+}
+for (const contact of contacts) {
+  await contact.save();
+}
+```
+
+Read all the rows before saving the first one, as above: some stores page by offset, and a row written meanwhile can move
+to a page already read.
+
+Or lowercase and trim the attribute in the store itself, with its own tools. Values that are not addresses are saved
+back unchanged by the loop.
+
+### Cleaning `_extra`
 
 The old copy stays in `_extra` after the rows are saved, and would be read again if the attribute were cleared later.
 Remove it with the statement of your database:

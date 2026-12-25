@@ -1,0 +1,308 @@
+import { suite, test } from "@webda/test";
+import * as assert from "assert";
+import { JSONUtils } from "@webda/utils";
+import { UuidModel } from "./model.model.js";
+import { toPublicForm } from "./dto.js";
+
+/** Never in what is sent */
+const SECRET = "TOP-SECRET";
+/** Metadata of a model whose `secret` is `@serverOnly` */
+const SERVER_ONLY = { Schemas: { ServerOnly: { properties: { secret: { serverOnly: true } } } } };
+
+/**
+ * What a transport sends
+ * @param value - an operation result
+ * @returns the text
+ */
+function sent(value: any): string {
+  return JSONUtils.stringify(toPublicForm(value), undefined, 0);
+}
+
+/**
+ * Create an object of a class with a secret
+ * @param clazz - its class
+ * @param fields - its other attributes
+ * @returns the object
+ */
+function withSecret(clazz: new () => any, fields: any): any {
+  return Object.assign(new clazz(), { secret: SECRET }, fields);
+}
+
+/** Hides its secret with the default toDTO() */
+class Default extends UuidModel {
+  static Metadata: any = SERVER_ONLY;
+}
+
+/** Hides its secret in its own toDTO() */
+class Custom extends UuidModel {
+  /** @override */
+  toDTO(): any {
+    const { secret, ...dto } = super.toDTO() as any;
+    return dto;
+  }
+}
+
+/** Its public form is itself */
+class Itself extends UuidModel {
+  static Metadata: any = SERVER_ONLY;
+  /** @override */
+  toDTO(): any {
+    return this;
+  }
+}
+
+/** Its public form is its `latest`, another object of its class, if any */
+class Latest extends UuidModel {
+  static Metadata: any = SERVER_ONLY;
+  /** The other object */
+  latest?: any;
+  /** @override */
+  toDTO(): any {
+    return this.latest ?? super.toDTO();
+  }
+}
+
+/** Its public form holds other values as they are */
+class Holding extends UuidModel {
+  /** The values */
+  held?: any;
+  /** @override */
+  toDTO(): any {
+    return { uuid: this.uuid, held: this.held };
+  }
+}
+
+/** Serialized as another value */
+class Serialized extends UuidModel {
+  /** The value */
+  held?: any;
+  /** @override */
+  toJSON(): any {
+    return this.held;
+  }
+}
+
+/** Not a model */
+class Page {
+  /**
+   * Create a page
+   * @param held - what it holds
+   */
+  constructor(public held: any) {}
+}
+
+/** Not a model, with a toJSON() of its own */
+class ArrowPage extends Page {
+  /**
+   * What is serialized
+   * @returns the page
+   */
+  toJSON = () => this;
+}
+
+@suite
+class PublicFormTest {
+  @test
+  anotherObjectOfTheSameClassIsConverted() {
+    const b = withSecret(Latest, { uuid: "b" });
+    const a = withSecret(Latest, { uuid: "a", latest: b });
+    assert.strictEqual(sent(a), '{"uuid":"b"}');
+    // Whatever comes first, no copy of the stored form is used again
+    assert.strictEqual(sent([a, b]), '[{"uuid":"b"},{"uuid":"b"}]');
+    assert.strictEqual(sent([b, a]), '[{"uuid":"b"},{"uuid":"b"}]');
+    // Held by another model, with the default toDTO() or not
+    const held = [withSecret(Default, { uuid: "d", a }), withSecret(Itself, { uuid: "d", a })];
+    for (const holder of held) assert.deepStrictEqual(JSON.parse(sent(holder)), { uuid: "d", a: { uuid: "b" } });
+    assert.deepStrictEqual(held[0].toDTO(), { uuid: "d", a: { uuid: "b" } });
+    // Plain objects with a toDTO() share their constructor too
+    const plain = { secret: SECRET, toDTO: () => ({ ok: 1 }) };
+    assert.strictEqual(sent([{ toDTO: () => plain }, plain]), '[{"ok":1},{"ok":1}]');
+  }
+
+  @test
+  aModelThatIsItsOwnPublicFormHasNoServerOnlyAttribute() {
+    const itself = withSecret(Itself, { uuid: "i", child: withSecret(Itself, { uuid: "c" }) });
+    assert.deepStrictEqual(JSON.parse(sent([itself, itself])), [
+      { uuid: "i", child: { uuid: "c" } },
+      { uuid: "i", child: { uuid: "c" } }
+    ]);
+    assert.strictEqual(itself.secret, SECRET, "the object is not modified");
+    // What its toJSON() returns are its attributes, also when they were already walked as plain data
+    const data = { uuid: "s", secret: "plain data" };
+    const serialized = Object.assign(new Itself(), { toJSON: () => data });
+    assert.deepStrictEqual(JSON.parse(sent([data, serialized, data])), [data, { uuid: "s" }, data]);
+  }
+
+  @test
+  aPublicFormThatNeverEndsIsRefused() {
+    /** Returns a new object of its class each time */
+    class Clone extends UuidModel {
+      /** @override */
+      toDTO(): any {
+        return Object.assign(new Clone(), this);
+      }
+    }
+    const clone = withSecret(Clone, { uuid: "c" });
+    assert.throws(() => toPublicForm(clone), /public form of Clone is always another model/);
+    assert.throws(() => (withSecret(Default, { clone }) as Default).toDTO(), /public form of Clone/);
+    // Two objects handing over to each other
+    const a: any = Object.create(null);
+    const b = { toDTO: () => a };
+    a.toDTO = () => b;
+    assert.throws(() => toPublicForm(a), /public form of an object is always another model/);
+    // A DTO serialized as its own model
+    const model: any = { secret: SECRET };
+    model.toDTO = () => ({ toJSON: () => model });
+    assert.throws(() => toPublicForm(model), /public form of Object is always another model/);
+  }
+
+  @test
+  aToJSONFunctionIsNotCopied() {
+    const model = withSecret(Default, { uuid: "m" });
+    const page = new ArrowPage(model);
+    const own: any = { model };
+    own.toJSON = () => own;
+    for (const value of [page, [page], { page }, own, new Page(own), withSecret(Default, { page, own })]) {
+      const text = sent(value);
+      assert.ok(!text.includes(SECRET), text);
+      assert.ok(text.includes('"uuid":"m"'), text);
+    }
+    assert.strictEqual(sent({ a: () => 1, b: [() => 1], c: 1 }), '{"b":[null],"c":1}');
+    assert.strictEqual(
+      toPublicForm(() => 1),
+      undefined
+    );
+    // A `__proto__` entry, as JSON.parse() creates one, is an entry like the others
+    const text = '{"__proto__":{"a":1},"b":2}';
+    assert.strictEqual(sent(JSON.parse(text)), text);
+  }
+
+  @test
+  aModelReturnedByAToJSONIsConverted() {
+    const model = withSecret(Default, { uuid: "m" });
+    const serialized = Object.assign(new Serialized(), { held: model });
+    const dto = { toDTO: () => ({ toJSON: () => model }) };
+    assert.strictEqual(sent([serialized, dto]), '[{"uuid":"m"},{"uuid":"m"}]');
+    // Without a class
+    const bare = Object.assign(Object.create(null), { uuid: "b", toDTO: () => bare });
+    assert.strictEqual(sent(bare), '{"uuid":"b"}');
+    const holder: any = Object.assign(new Default(), { serialized, dto });
+    assert.deepStrictEqual(holder.toDTO(), JSON.parse(sent(holder)));
+    assert.deepStrictEqual(holder.toDTO().serialized, { uuid: "m" });
+    assert.deepStrictEqual(holder.toDTO().dto, { uuid: "m" });
+    assert.deepStrictEqual(serialized.toDTO(), { uuid: "m" });
+    // toJSON() is given the key, as by the serializer
+    const keyed = { toJSON: (key: string) => `key:${key}` };
+    assert.strictEqual(sent({ a: keyed, b: [keyed] }), '{"a":"key:a","b":["key:0"]}');
+  }
+
+  @test
+  circularReferences() {
+    const parent = withSecret(Default, { uuid: "p" });
+    parent.child = withSecret(Default, { uuid: "c", parent });
+    const copy = toPublicForm(parent);
+    assert.strictEqual(copy.child.parent, copy);
+    assert.ok(!sent(parent).includes(SECRET));
+    // The default toDTO() throws, as documented, also through the toDTO() of another model
+    assert.throws(() => parent.toDTO(), /circular/);
+    const custom = withSecret(Custom, { uuid: "x" });
+    custom.other = withSecret(Custom, { uuid: "y", custom });
+    assert.throws(() => custom.toDTO(), /circular/);
+    // Nothing is left behind by the failure
+    delete custom.other;
+    assert.deepStrictEqual(custom.toDTO(), { uuid: "x" });
+  }
+
+  @test
+  deeplyNestedModels() {
+    let model = withSecret(Default, { uuid: "0" });
+    for (let i = 1; i <= 2000; i++) model = withSecret(Default, { uuid: String(i), child: model });
+    let dto: any = model.toDTO();
+    let depth = 0;
+    for (; dto; dto = dto.child) {
+      assert.strictEqual(dto.secret, undefined);
+      depth++;
+    }
+    assert.strictEqual(depth, 2001);
+  }
+
+  @test
+  noSecretInAnyStructure() {
+    let state = 1;
+    /**
+     * Pseudo random number, the same ones in each run
+     * @param max - upper bound, excluded
+     * @returns an integer
+     */
+    const random = (max: number) => {
+      state = (state * 48271) % 2147483647;
+      return state % max;
+    };
+    let refused = 0;
+    let answered = 0;
+    const runs = 300;
+    for (let run = 0; run < runs; run++) {
+      const objects: any[] = [];
+      /**
+       * A value: an object already made (shared, or circular), a new one, or a scalar
+       * @param depth - how deep it is
+       * @returns the value
+       */
+      const value = (depth: number): any => {
+        if (objects.length && random(8) === 0) return objects[random(objects.length)];
+        if (depth > 4) return "public";
+        const uuid = `u${objects.length}`;
+        const make = [
+          () => new Default(),
+          () => new Custom(),
+          () => new Itself(),
+          () => new Latest(),
+          () => new Holding(),
+          () => new Serialized(),
+          () => new Page(undefined),
+          () => new ArrowPage(undefined),
+          () => ({}),
+          () => []
+        ][random(10)];
+        const object: any = make();
+        objects.push(object);
+        if (Array.isArray(object)) {
+          object.push(value(depth + 1), value(depth + 1));
+          return object;
+        }
+        const hides = object instanceof UuidModel && !(object instanceof Serialized);
+        Object.assign(object, { uuid, held: value(depth + 1), other: value(depth + 1) });
+        if (hides) object.secret = SECRET;
+        if (object instanceof Latest && random(2)) object.latest = value(depth + 1);
+        if (random(8) === 0) {
+          const target = random(2) ? object : value(depth + 1);
+          object.toJSON = () => target;
+        }
+        if (!hides && random(8) === 0) {
+          const target = value(depth + 1);
+          object.toDTO = () => target;
+        }
+        return object;
+      };
+      const root = [value(0), value(0)];
+      const forms = [() => sent(root), () => sent(root.slice().reverse())];
+      for (const object of objects.slice(0, 10)) {
+        if (object instanceof UuidModel) forms.push(() => sent(object));
+        if (object instanceof Default) forms.push(() => JSON.stringify(object.toDTO()));
+      }
+      for (const form of forms) {
+        let text: string | undefined;
+        try {
+          text = form();
+          answered++;
+        } catch (err: any) {
+          // Refused, never sent: a circular model, or a public form that never ends
+          assert.match(err.message, /circular|is always another model/);
+          refused++;
+        }
+        assert.ok(!text?.includes(SECRET), `run ${run}: ${text}`);
+      }
+    }
+    assert.ok(refused > 0 && answered > refused, `${answered} sent, ${refused} refused`);
+  }
+}

@@ -91,6 +91,7 @@ import {
   operationTypeName,
   publicCopy
 } from "./operations.js";
+import { publicEvent, publicField } from "./public.js";
 
 /**
  * Key of the lazy total of a query result: the `total` field calls it only when it is selected
@@ -798,6 +799,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         };
       });
     }
+    const relations = new Set(Object.keys(fields));
     // `@serverOnly` attributes are not in the schema: never part of an output or input type
     const properties = schema.properties ?? {};
     const names = this.graphQLNames(Object.keys(properties), defaultName);
@@ -820,6 +822,11 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       }
 
       fields[field] = this.renamedField(prop, i, field, input);
+    }
+    if (!input) {
+      for (const field of Object.keys(fields)) {
+        fields[field] = publicField(fields[field], relations.has(field) ? field : undefined);
+      }
     }
     return fields;
   }
@@ -1335,12 +1342,16 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           name: id
         }),
         subscribe: async (_source, args, context, info) => {
-          const fieldsMap: Record<string, true> = {};
+          const fieldsMap: Record<string, (evt: unknown) => unknown> = {};
           (info.fieldNodes[0].selectionSet?.selections || [])
             .filter(node => node.kind === "Field")
             .map(n => (<FieldNode>n).name.value)
             .filter(e => (services[i] as any)?.authorizeClientEvent?.(e, context) !== false)
-            .forEach(n => (fieldsMap[n] = true));
+            .forEach(
+              n =>
+                (fieldsMap[n] = evt =>
+                  evt === undefined ? undefined : this.eventPayload(`${id}.${n}`, () => publicCopy(evt, context)))
+            );
           return new EventIterator(services[i], fieldsMap, id, {}).iterate();
         }
       };
@@ -1608,7 +1619,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     if (!op.output || op.output === "void") {
       return true;
     }
-    return this.modelsMap[op.output] ? ctx.result : publicCopy(ctx.result);
+    return this.modelsMap[op.output] ? ctx.result : publicCopy(ctx.result, ctx);
   }
 
   /**
@@ -1918,7 +1929,10 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         }
         if (!object || !(await isModelActionAllowed(object, context, "get", model, "query"))) return;
       }
-      return { latestEventTime: Date.now(), [eventName]: publicCopy(evt) };
+      return this.eventPayload(`${identifier}.${eventName}`, () => ({
+        latestEventTime: Date.now(),
+        [eventName]: publicEvent(evt, model, context)
+      }));
     };
     const eventsMap: Record<string, (evt: RepositoryEvent) => Promise<unknown>> = {};
     if (uuid !== null) {
@@ -1942,6 +1956,22 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     return new EventIterator(useRepository(model as any) as any, listenAs(context, eventsMap), identifier, {
       logout: { evt: "nok?" }
     }).iterate();
+  }
+
+  /**
+   * Build the payload of an event for a subscriber; an event whose models have no public form (their `toDTO()` throws)
+   * is logged and not sent
+   * @param name - the event, for the log
+   * @param build - builds the payload
+   * @returns the payload, undefined when there is nothing to send
+   */
+  protected eventPayload<P>(name: string, build: () => P): P | undefined {
+    try {
+      return build();
+    } catch (err) {
+      this.log("ERROR", `GraphQL event ${name} dropped`, err);
+      return undefined;
+    }
   }
 
   /**

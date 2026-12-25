@@ -55,6 +55,8 @@ And with `globalSubscription: true`:
 
 An events subscription has one field per event of the model (its `WEBDA_EVENTS`: `Created`, `Updated`, `Patched`, `Deleted`, …), plus `latestEventTime: Long`. Each event field is the `Object` JSON scalar carrying the event payload (`{ object_id, object }` for `Created`, `{ object_id }` for `Deleted`, …), so it has no sub-selection.
 
+The models of a payload are sent as their `toDTO()`, built as the subscriber. When the objects of the model, or of one of its subclasses, may hide attributes (a `toDTO()` or `toJSON()` override, a `@serverOnly` attribute), the raw data of a write (`patch`, `partial_update`, an `object` that is not a model instance) is left out of the payload.
+
 Select the events you want in your subscription query:
 
 ```graphql

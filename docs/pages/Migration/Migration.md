@@ -97,6 +97,10 @@ What changes with it:
 - a client sending a `@readOnly` or `@serverOnly` attribute is answered `400` (Webda 3 ignored it);
 - `ctx.write(model)` and the chunks of a streamed operation send the `toDTO()` of the model: a model overriding
   `toDTO()` starts from `super.toDTO()` to leave its `@serverOnly` attributes out;
+- what a `toDTO()` returns is converted too ([rule](../Concepts/Models/Models.md#what-todto-returns)). One that returns
+  a **new model of its own class** (`const copy = new Contact(); ...; return copy;`) never ends: the request fails with
+  a `500` and the error `The public form of Contact is always another model`. Return plain data: remove the attributes
+  from `super.toDTO()`;
 - `getClientWritableAttributes()` is no longer read: an attribute is writable unless annotated;
 - `stripPrivateFields()` and the fourth argument of `JSONUtils.stringify()` are removed;
 - gRPC messages keep their `_name` attributes;

@@ -133,6 +133,9 @@ There is no `LegacyIdent` model: v3 ident records stored under the `"<uid>_<prov
 account. Login and recovery are unchanged, so accounts created with such an address still reach them. An invalid
 address coming from an identity provider or a certificate is left out of the user and ident `email`, with a warning.
 
+The email/password operations still HTML-escape their input, so an address containing `&` (`tom&jerry@example.com`),
+although a valid `Email`, cannot register through them yet: it gets the same `400 INVALID_IDENT`.
+
 Identifiers are unchanged: an account is still identified by the lowercase address, `+tag` included. Identifying it by
 the canonical form is planned for a later release, and asynchronous address checks are tracked in
 [#1275](https://github.com/loopingz/webda.io/issues/1275).

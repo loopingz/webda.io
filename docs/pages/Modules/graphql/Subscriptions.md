@@ -153,6 +153,7 @@ const unsubscribe = client.subscribe(
 
 - The WebSocket server is created by `GraphQLService` using the `ws` package and attached to the same Node.js HTTP server as the REST handler.
 - Each subscription uses an `EventIterator` or `MergedIterator` (from `@webda/runtime`) to bridge Webda's EventEmitter-based store events to the async iterator protocol required by `graphql-ws`.
+- Every message of the socket, and every event a subscription handles, runs in the context of the request that opened the socket: `useContext()` is the subscriber, as over HTTP.
 - Per-object subscriptions filter events by primary key server-side, so clients only receive events for the requested object.
 
 ## Verify

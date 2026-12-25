@@ -128,6 +128,188 @@ class VisibilityTest {
   }
 
   @test
+  stripsDottedKeys() {
+    const value = {
+      // The path of a server-only attribute, or of something below one
+      "password.hash": "h",
+      "vault.key": "k",
+      "hash.any.thing": 1,
+      "items.0.token": "t",
+      "byName.a.token": "t",
+      // The path of a value holding one
+      "items.0": { token: "t", ok: 1 },
+      "pair.1": { token: "t", ok: 5 },
+      "byName.a": { token: "t", ok: 2 },
+      "tree.children": [{ secret: "s", children: [] }],
+      // A dotted key deeper in the value
+      tree: { "children.0.secret": "s", "children.0": { secret: "s", children: [] } },
+      // Nothing to hide
+      "password.changedAt": 1,
+      "open.token": "kept: free-form",
+      "name.first": "kept",
+      "unknown.token": "kept: not an attribute",
+      // The key of a record may hold dots
+      byName: { "password.hash": { token: "t", ok: 3 }, "x.y": { ok: 4 }, "x.ok": { ok: 6 } },
+      "byName.john@x.com": { token: "t", ok: 7 },
+      "byName.john@x.com.ok": 8,
+      "byName.john@x.com.token": "t",
+      // ... so this one is either the item `x.token` or the token of `x`
+      "byName.x.token": { ok: 9 },
+      // Other notations of a path
+      "items[0].token": "t",
+      "items[-1]": { token: "t", ok: 10 },
+      "password[hash]": "h",
+      "password['hash']": "h",
+      "password[changedAt]": 2,
+      "hash[0]": "h",
+      "password..hash": "h",
+      ".password. hash": "h",
+      "..": "kept: no segment"
+    };
+    assert.deepStrictEqual(stripServerOnly(value, SCHEMA), {
+      "items.0": { ok: 1 },
+      "pair.1": { ok: 5 },
+      "byName.a": { ok: 2 },
+      "tree.children": [{ children: [] }],
+      tree: { "children.0": { children: [] } },
+      "password.changedAt": 1,
+      "open.token": "kept: free-form",
+      "name.first": "kept",
+      "unknown.token": "kept: not an attribute",
+      byName: { "password.hash": { ok: 3 }, "x.y": { ok: 4 }, "x.ok": { ok: 6 } },
+      "byName.john@x.com": { ok: 7 },
+      "byName.john@x.com.ok": 8,
+      "items[-1]": { ok: 10 },
+      "password[changedAt]": 2,
+      "..": "kept: no segment"
+    });
+    // A property whose own name holds a dot
+    const dotted = { properties: { "a.b": { properties: { hash: SERVER_ONLY } }, "c.d": SERVER_ONLY, ".": {} } };
+    assert.deepStrictEqual(
+      stripServerOnly(
+        { "a.b": { hash: "h", ok: 1 }, "a.b.hash": "h", "a.b.ok": 2, "c.d": "h", "c[d]": "h", c: 3 },
+        dotted
+      ),
+      { "a.b": { ok: 1 }, "a.b.ok": 2, c: 3 }
+    );
+    // A declared attribute next to the keys of a record
+    const open = { properties: { name: {} }, additionalProperties: { properties: { hash: SERVER_ONLY } } };
+    assert.deepStrictEqual(stripServerOnly({ name: { hash: "kept" }, other: { hash: "h" } }, open), {
+      name: { hash: "kept" },
+      other: {}
+    });
+    // Never an endless walk on a schema describing itself
+    const deep: any = {};
+    deep.additionalProperties = deep;
+    const path = ["a", ...Array.from({ length: 100 }, () => "b")].join(".");
+    assert.deepStrictEqual(stripServerOnly({ [path]: { c: 1 } }, { properties: { a: deep } }), { [path]: { c: 1 } });
+  }
+
+  @test
+  stripsDottedKeysOfACircularValue() {
+    const tree: any = {
+      secret: "s",
+      ok: 1,
+      children: [],
+      "children.0.secret": "s",
+      "children[1]": { secret: "s", ok: 2 }
+    };
+    tree.children.push(tree, { ok: 3, "children.0.children.5.secret": "s", children: [tree] });
+    // The same object, reached by its path and in a cycle
+    tree["children.2"] = tree;
+    tree["children[1]"].children = [tree, tree["children[1]"]];
+    const value: any = { tree, "tree.children": tree.children, "tree.secret": "s", "tree.children.3": tree };
+    stripServerOnly(value, SCHEMA);
+    assert.deepStrictEqual(Object.keys(value), ["tree", "tree.children", "tree.children.3"]);
+    assert.deepStrictEqual(Object.keys(tree), ["ok", "children", "children[1]", "children.2"]);
+    assert.deepStrictEqual(Object.keys(tree["children[1]"]), ["ok", "children"]);
+    assert.deepStrictEqual(Object.keys(tree.children[1]), ["ok", "children"]);
+    assert.strictEqual(tree.children[0], tree);
+    // An object only reached by a dotted key, itself circular
+    const loop: any = { secret: "s", ok: 4 };
+    loop.children = [loop];
+    stripServerOnly({ "tree.children.0": loop }, SCHEMA);
+    assert.deepStrictEqual(Object.keys(loop), ["ok", "children"]);
+  }
+
+  @test
+  noPathReachesAServerOnlyValue() {
+    // A fixed seed: a failure can be reproduced
+    let seed = 42;
+    const random = (max: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return Math.floor((seed / 2147483648) * max);
+    };
+    const pick = <T>(list: T[]): T => list[random(list.length)];
+    const MARKER = "never sent";
+    const NAMES = ["a", "b", "c.d", "e"];
+    /**
+     * @param depth - the levels left
+     * @returns a random schema: records, arrays, dotted names, server-only leaves named `secret` or `s.t`
+     */
+    const build = (depth: number): any => {
+      if (depth === 0) return { type: "string" };
+      const kind = random(4);
+      if (kind === 0) return { type: "array", items: build(depth - 1) };
+      if (kind === 1) return { type: "object", additionalProperties: build(depth - 1) };
+      const properties: any = { [pick(["secret", "s.t"])]: { ...SERVER_ONLY } };
+      for (const name of NAMES) if (random(2)) properties[name] = build(depth - 1);
+      return { type: "object", properties };
+    };
+    /**
+     * @param schema - a schema
+     * @returns a value following it, the marker in its server-only leaves
+     */
+    const fill = (schema: any): any => {
+      if (schema.serverOnly) return MARKER;
+      if (schema.items) return [fill(schema.items), fill(schema.items)];
+      if (schema.additionalProperties) {
+        return { k: fill(schema.additionalProperties), "john@x.com": fill(schema.additionalProperties) };
+      }
+      if (!schema.properties) return "public";
+      return Object.fromEntries(Object.entries(schema.properties).map(([name, child]) => [name, fill(child)]));
+    };
+    const notations = [
+      (path: string, name: string) => `${path}.${name}`,
+      (path: string, name: string) => `${path}[${name}]`,
+      (path: string, name: string) => `${path}["${name}"]`,
+      (path: string, name: string) => `${path}..${name}`
+    ];
+    let removed = 0;
+    let kept = 0;
+    for (let run = 0; run < 2000; run++) {
+      const schema = { type: "object", properties: { top: build(4), secret: SERVER_ONLY } };
+      const value: any = fill(schema);
+      // Walk to a random place of the value
+      const names: string[] = [];
+      const parents: any[] = [value];
+      for (let level = random(6) + 1, current = value; level > 0 && typeof current === "object"; level--) {
+        const name = names.length === 0 ? "top" : pick(Object.keys(current));
+        names.push(name);
+        current = current[name];
+        parents.push(current);
+      }
+      // Write it again in one of the objects above it, under its path from there
+      const target = parents.pop();
+      const from = pick([...parents.keys()].filter(index => !Array.isArray(parents[index])));
+      const holder = parents[from];
+      const key = names.slice(from).reduce((path, name) => pick(notations)(path, name));
+      holder[key] = structuredClone(target);
+      stripServerOnly(value, schema);
+      assert.ok(!JSON.stringify(value).includes(MARKER), `${key} in ${JSON.stringify(schema)}`);
+      if (target === MARKER) {
+        assert.ok(!Object.hasOwn(holder, key), key);
+        removed++;
+      } else {
+        assert.ok(Object.hasOwn(holder, key), `${key} in ${JSON.stringify(schema)}`);
+        kept++;
+      }
+    }
+    // Both cases were met
+    assert.ok(removed > 100 && kept > 100, `${removed} removed, ${kept} kept`);
+  }
+
+  @test
   serverOnlyPaths() {
     for (const path of [
       "hash",
@@ -148,7 +330,9 @@ class VisibilityTest {
       "both.extra",
       "one.key",
       "tree.secret",
-      "tree.children.children.0.secret"
+      "tree.children.children.0.secret",
+      // The key of a record may hold dots
+      "byName.john@x.com.token"
     ]) {
       assert.strictEqual(isServerOnlyPath(SCHEMA, path.split(".")), true, path);
     }

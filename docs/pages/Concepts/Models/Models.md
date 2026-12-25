@@ -233,6 +233,11 @@ a `toDTO()` returns): the default one leaves out the `@serverOnly` attributes, a
 decides what it returns: start from `super.toDTO()` to keep them out. A client query cannot filter or sort on a
 `@serverOnly` attribute, and an `UPDATE` statement cannot set one.
 
+A value written by the path of an attribute (`setAttribute("password.hash", value)`) is stored under that key: the
+default `toDTO()` treats it as the attribute it names, and leaves it out when that attribute is `@serverOnly`.
+The key of a record may hold dots too (`byEmail.john@x.com.token`), so a path can have several readings: it is
+`@serverOnly` as soon as one of them is, here, in a client query and in an `UPDATE` statement.
+
 The compiler records the `@serverOnly` attributes of a model in its metadata (`Schemas.ServerOnly` in
 `webda.module.json`), read from the declaration of the class: a model overriding `toJSON()` keeps them.
 

@@ -227,6 +227,29 @@ class ModelTest {
   }
 
   @test
+  async toDTOStripsServerOnlySetByPath() {
+    class Vault extends UuidModel {
+      static Metadata: any = {
+        Schemas: {
+          ServerOnly: {
+            properties: { password: { properties: { hash: { serverOnly: true } } } }
+          }
+        }
+      };
+      password!: { hash?: string; changedAt?: number };
+    }
+    Vault.registerSerializer();
+    const repository = new MemoryRepository(Vault, ["uuid"]);
+    await repository.create({ uuid: "v1", password: { hash: "h0", changedAt: 1 } } as any);
+    // A path is a valid attribute: the repository stores the value under it
+    await repository.setAttribute("v1", "password.hash", "h1");
+    await repository.setAttribute("v1", "password.changedAt", 2);
+    const dto = (await repository.get("v1")).toDTO();
+    assert.ok(!JSON.stringify(dto).includes("h1") && !JSON.stringify(dto).includes("h0"));
+    assert.deepStrictEqual(dto, { uuid: "v1", password: { changedAt: 1 }, "password.changedAt": 2 });
+  }
+
+  @test
   async repositories() {
     // Ensuring that the repositories are re  gistered correctly
     const repo1 = new MemoryRepository(UuidModel, ["uuid"]);

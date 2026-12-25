@@ -339,7 +339,9 @@ class ElasticSearchUnitTest extends WebdaApplicationTest {
       const userRepo = useRepository(User);
       const origQuery = userRepo.query.bind(userRepo);
       let pageCount = 0;
-      userRepo.query = (async () => {
+      const queries: any[] = [];
+      userRepo.query = (async (...args: any[]) => {
+        queries.push(args);
         pageCount++;
         return {
           results: [new User().load({ uuid: `u-${pageCount}` })],
@@ -362,6 +364,8 @@ class ElasticSearchUnitTest extends WebdaApplicationTest {
       } finally {
         userRepo.query = origQuery;
       }
+      // The token is a parameter: it is escaped
+      assert.deepStrictEqual(queries, [["LIMIT 1000"], ["LIMIT 1000 OFFSET ?", ["tok1"]]]);
       const status: any = await useRegistry().get("storeMigration.es-unit.reindex.users");
       assert.strictEqual(status.count, 2);
       assert.strictEqual(status.errors, 2);

@@ -334,9 +334,9 @@ export default class ElasticSearchService<
     status.errors ??= 0;
     // Bulk reindex
     do {
-      const page = await useRepository(info._model).query(
-        status.continuationToken ? `LIMIT 1000 OFFSET "${status.continuationToken}"` : "LIMIT 1000"
-      );
+      const page = await (status.continuationToken
+        ? useRepository(info._model).query("LIMIT 1000 OFFSET ?", [status.continuationToken])
+        : useRepository(info._model).query("LIMIT 1000"));
       await this._client.helpers.bulk({
         datasource: page.results.filter(r => r instanceof info._model),
         onDocument: (doc: any) => {

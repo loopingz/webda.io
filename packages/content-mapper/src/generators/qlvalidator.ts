@@ -12,7 +12,7 @@
  *   warning, in these arguments, in the static `getPermissionQuery` of the
  *   models and on an `@Index` / `@Unique` tag; the build logs it without
  *   failing. A value interpolated between quotes is an error: `escape` quotes
- *   it already.
+ *   it already. So is a template with a value in a concatenation.
  * - **Rewrite.** A template literal is turned into an `escape(parts, values)`
  *   call so interpolated values cannot break out of the query.
  *
@@ -44,6 +44,9 @@ const WQL_SEALED_ATTRIBUTE = 9004;
  * string literal and be read as query.
  */
 const WQL_QUOTED_INTERPOLATION = 9005;
+
+/** A template with a value in a string concatenation: no rewrite covers it, its value would not be escaped. */
+const WQL_CONCATENATED_TEMPLATE = 9006;
 
 /** Identifier of the `SealedField` behavior of `@webda/core`. */
 const SEALED_BEHAVIOR = "Webda/Sealed";
@@ -82,6 +85,56 @@ function openQuote(text: string, quote: string): string {
     }
   }
   return quote;
+}
+
+/**
+ * Expressions giving its value to an expression: the ones in parentheses or in a type assertion, the branches of a
+ * condition, the operands of `??`, `||` and `&&`
+ * @param node - the expression
+ * @returns the expressions it takes its value from, undefined for any other expression
+ */
+function valueSources(node: any): any[] | undefined {
+  if (
+    is.isParenthesizedExpression(node) ||
+    is.isAsExpression(node) ||
+    is.isSatisfiesExpression(node) ||
+    is.isNonNullExpression(node) ||
+    is.isTypeAssertion(node)
+  ) {
+    return [node.expression];
+  }
+  if (is.isConditionalExpression(node)) {
+    return [node.whenTrue, node.whenFalse];
+  }
+  if (
+    is.isBinaryExpression(node) &&
+    [SyntaxKind.QuestionQuestionToken, SyntaxKind.BarBarToken, SyntaxKind.AmpersandAmpersandToken].includes(
+      node.operatorToken.kind
+    )
+  ) {
+    return [node.left, node.right];
+  }
+  return undefined;
+}
+
+/**
+ * Whether an expression is a string concatenation, or any other sum
+ * @param node - the expression
+ * @returns true for `a + b`
+ */
+function isConcatenation(node: any): boolean {
+  return is.isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.PlusToken;
+}
+
+/**
+ * Whether the value of an expression comes from a template with a value
+ * @param node - the expression
+ * @returns true when a template with an interpolation is one of its parts
+ */
+function hasTemplate(node: any): boolean {
+  if (is.isTemplateExpression(node)) return true;
+  const parts = isConcatenation(node) ? [node.left, node.right] : valueSources(node);
+  return !!parts?.some(hasTemplate);
 }
 
 /** Options for the WebdaQL generator. */
@@ -445,7 +498,8 @@ export function qlValidatorGenerator(options: QlValidatorOptions = {}): Generato
         }
 
         /**
-         * Validate a query argument, rewriting template literals.
+         * Validate a query argument, rewriting template literals, also inside of parentheses, a type assertion or a
+         * condition.
          * @param argument - the argument expression
          * @param target - the type attributes are checked against
          * @param statement - whether the parameter takes statements
@@ -453,6 +507,25 @@ export function qlValidatorGenerator(options: QlValidatorOptions = {}): Generato
         function inspectArgument(argument: any, target: any, statement: boolean): void {
           if (is.isStringLiteral(argument) || is.isNoSubstitutionTemplateLiteral(argument)) {
             validateQuery(argument.text, argument, target, statement);
+            return;
+          }
+
+          const sources = valueSources(argument);
+          if (sources) {
+            for (const source of sources) inspectArgument(source, target, statement);
+            return;
+          }
+
+          if (isConcatenation(argument) && hasTemplate(argument)) {
+            const start = argument.getStart();
+            diagnostics.push({
+              start,
+              length: argument.end - start,
+              code: WQL_CONCATENATED_TEMPLATE,
+              messageText:
+                "The values of a WebdaQL template are not escaped in a concatenation: write one template, or pass the " +
+                "values as parameters (? or :name)"
+            });
             return;
           }
 
@@ -564,7 +637,8 @@ export const WQL_CODES = {
   GRAMMAR_ERROR: WQL_GRAMMAR_ERROR,
   STATEMENT_NOT_ALLOWED: WQL_STATEMENT_NOT_ALLOWED,
   SEALED_ATTRIBUTE: WQL_SEALED_ATTRIBUTE,
-  QUOTED_INTERPOLATION: WQL_QUOTED_INTERPOLATION
+  QUOTED_INTERPOLATION: WQL_QUOTED_INTERPOLATION,
+  CONCATENATED_TEMPLATE: WQL_CONCATENATED_TEMPLATE
 };
 
 export type { SourceFile };

@@ -25,7 +25,16 @@ await Task.query(`title LIKE '%${text}%'`); // error
 await Task.query(`title LIKE ${`%${text}%`}`); // the pattern is the value
 ```
 
-The rewrite only applies when the template literal is the argument itself and the code is compiled by `webdac`. A query built in a variable first, a string concatenation, or code run without the Webda compiler (plain `tsc`, esbuild, vitest) is **not** escaped. Use parameters in those cases.
+The template can be in parentheses, in a type assertion (`as`, `satisfies`, `!`), in a branch of a condition (`a ? b : c`) or an operand of `??`, `||` and `&&`. A concatenation of templates with values is refused (`webda9006`): write one template.
+
+The compiler only sees what is written in the argument. These queries are **not** escaped, and **nothing is reported**:
+
+- a query stored in a variable first, or returned by a function, even when it is a template;
+- a string built with `+` from plain values (`"owner = '" + user + "'"`), a tagged template, `[...].join()`;
+- the query of a `getPermissionQuery()`;
+- any query of code run without the Webda compiler (plain `tsc`, esbuild, vitest).
+
+Use parameters in those cases.
 
 ## Parameters (runtime)
 

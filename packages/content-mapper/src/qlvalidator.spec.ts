@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { openSession } from "./context.ts";
 import { applyEdits, mergePlan } from "./plan.ts";
+import { runTwoPass } from "./twopass.ts";
 import { qlValidatorGenerator, referencedAttributes, statementHead, WQL_CODES } from "./generators/qlvalidator.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -199,6 +200,119 @@ describe("WebdaQL quoted interpolations", () => {
       // An error: the build fails
       expect(diagnostic.severity).toBeUndefined();
       expect(diagnostic.messageText).toContain("remove the quotes");
+    }
+  });
+});
+
+describe("WebdaQL templates inside of another expression", () => {
+  const text = readFileSync(join(fixture, "src", "wrapped.service.ts"), "utf8");
+
+  it("rewrites a template in parentheses, a type assertion, a condition or a default", () => {
+    const rewritten = run(undefined, "wrapped.service.ts").text;
+    for (const call of [
+      'this.find((escape(["title = ", ""], [value])));',
+      'this.find(escape(["uuid = ", ""], [value]) as WebdaQLString<Doc>);',
+      'this.find(<WebdaQLString<Doc>>escape(["uuid = ", " LIMIT 1"], [value]));',
+      'this.find(escape(["uuid = ", " LIMIT 2"], [value]) satisfies string);',
+      'this.find(escape(["uuid = ", " LIMIT 3"], [value])!);',
+      'this.find(value ? escape(["title = ", " LIMIT 4"], [value]) : (escape(["uuid = ", " LIMIT 4"], [value]) as string));',
+      'this.find(query ?? escape(["title = ", " LIMIT 5"], [value]));',
+      'this.find(query || escape(["title = ", " LIMIT 6"], [value]));',
+      'this.find((value && escape(["title = ", " LIMIT 7"], [value])) as string);'
+    ]) {
+      expect(rewritten).toContain(call);
+    }
+  });
+
+  it("refuses a value between quotes there, and a template in a concatenation", () => {
+    const { diagnostics } = run(undefined, "wrapped.service.ts");
+    expect(diagnostics.map(d => [d.code, d.severity, text.slice(d.start, d.start + d.length)])).toEqual([
+      [WQL_CODES.QUOTED_INTERPOLATION, undefined, "value"],
+      [WQL_CODES.QUOTED_INTERPOLATION, undefined, "value"],
+      [WQL_CODES.CONCATENATED_TEMPLATE, undefined, "`title = 'x'` + ` AND uuid = ${value}`"],
+      [WQL_CODES.CONCATENATED_TEMPLATE, undefined, "\"title = 'x'\" + (value ? ` AND uuid = '${value}'` : \"\")"],
+      [
+        WQL_CODES.CONCATENATED_TEMPLATE,
+        undefined,
+        '("title = \'x\' AND " + (`uuid = ${value}` as string)) + " LIMIT 1"'
+      ]
+    ]);
+    expect(diagnostics[2].messageText).toContain("one template");
+  });
+
+  it("does not let a value change the result of a built query", async () => {
+    const packages = join(here, "..", "..");
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "webda-ql-")));
+    try {
+      mkdirSync(join(dir, "node_modules", "@webda"), { recursive: true });
+      for (const name of ["models", "ql"]) {
+        symlinkSync(join(packages, name), join(dir, "node_modules", "@webda", name), "junction");
+      }
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "module" }));
+      writeFileSync(
+        join(dir, "tsconfig.json"),
+        JSON.stringify({
+          compilerOptions: {
+            target: "esnext",
+            module: "nodenext",
+            skipLibCheck: true,
+            strictPropertyInitialization: false,
+            outDir: "lib"
+          },
+          include: ["*.ts"]
+        })
+      );
+      const forms = {
+        direct: "`name = ${name}`",
+        parentheses: "(`name = ${name}`)",
+        assertion: "`name = ${name}` as string",
+        condition: "name ? `name = ${name}` : ''",
+        fallback: "(globalThis as any).query ?? `name = ${name}`"
+      };
+      const search = (form: string, query: string) =>
+        `export async function ${form}(name: string) { return (await City.query(${query})).results.length; }\n`;
+      const source =
+        'import { UuidModel } from "@webda/models";\nexport class City extends UuidModel { name: string; }\n';
+      const build = (functions: string) => {
+        writeFileSync(join(dir, "city.model.ts"), source + functions);
+        return runTwoPass({ configFile: join(dir, "tsconfig.json"), rootDir: dir, emit: true });
+      };
+      // With its quotes left, no form is built
+      for (const [form, query] of Object.entries(forms)) {
+        const refused = build(search(form, query.replace("${name}", "'${name}'")));
+        expect(
+          refused.generated.map(d => d.code),
+          form
+        ).toEqual([WQL_CODES.QUOTED_INTERPOLATION]);
+      }
+      const result = build(
+        Object.entries(forms)
+          .map(([form, query]) => search(form, query))
+          .join("")
+      );
+      expect(result.diagnostics).toEqual([]);
+      expect(result.generated).toEqual([]);
+      for (const [path, content] of result.emitted) {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, content);
+      }
+      const { City, ...built } = await import(/* @vite-ignore */ pathToFileURL(join(dir, "lib", "city.model.js")).href);
+      const { MemoryRepository, registerRepository } = await import(
+        /* @vite-ignore */ pathToFileURL(join(packages, "models", "lib", "index.js")).href
+      );
+      City.registerSerializer();
+      registerRepository(City, new MemoryRepository(City, ["uuid"]));
+      await City.create({ uuid: "1", name: "Paris" });
+      await City.create({ uuid: "2", name: "Rome" });
+      expect(Object.keys(built).sort()).toEqual(Object.keys(forms).sort());
+      for (const [form, run] of Object.entries<(name: string) => Promise<number>>(built)) {
+        expect(await run("Paris"), form).toBe(1);
+        for (const value of ["x' OR name != '", " OR name != ", "x\\' OR name != '"]) {
+          expect(await run(value), `${form}: ${value}`).toBe(0);
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

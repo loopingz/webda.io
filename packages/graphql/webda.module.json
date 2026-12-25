@@ -35,7 +35,7 @@
           },
           "maxOperationsPerRequest": {
             "default": 10,
-            "description": "Max number of requests allowed within a graphql query or mutation, or for one event of a subscription: objects read, lists\nqueried, `@Operation()` calls. The fields of the `Aggregate` subscription are limited to the same number",
+            "description": "Max number of requests allowed within a graphql query or mutation, or for one event of a subscription: objects\nread, lists and totals queried, model mutations, `@Operation()` calls. Raise it to batch more mutations in one\nrequest. The fields of the `Aggregate` subscription are limited to the same number",
             "type": "number"
           },
           "models": {

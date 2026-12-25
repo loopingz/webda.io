@@ -95,6 +95,23 @@ describe("GraphQL query total", () => {
     }
   });
 
+  it("counts as an operation, before the count query", async () => {
+    const svc = service();
+    const result: any = svc.getGraphQLQueryResult(
+      new GraphQLObjectType({ name: "Counted", fields: { a: { type: GraphQLString } } })
+    );
+    const model: any = { canAct: () => true, query: async () => ({ results: [] }), count: async () => assert.fail() };
+    const page = await svc.queryModel(model, "", { getCurrentUserId: () => "u" });
+    const context = {};
+    (svc as any).countOperation = (caller: unknown) => {
+      assert.strictEqual(caller, context);
+      throw new Error("Too many operations");
+    };
+    await assert.rejects(() => result.getFields().total.resolve(page, {}, context, {}), /Too many operations/);
+    // Nothing to count
+    assert.strictEqual(await result.getFields().total.resolve({ results: [] }, {}, context, {}), null);
+  });
+
   it("is null when the model does not allow it", async () => {
     const svc = service();
     const result: any = svc.getGraphQLQueryResult(

@@ -34,7 +34,15 @@ Subscriptions are enabled by default. Control them via:
 |-----------|---------|-------------|
 | `globalSubscription` | `true` | Expose `Aggregate` (type `AggregateSubscriptions`) — a single subscription combining all the others |
 
-The limit of operations of a request (`maxOperationsPerRequest`, 10 by default) applies over HTTP and over the WebSocket: to each query or mutation, and to each event of a subscription. An object read, a root list queried (`Posts(query: "") { ... }`) and an `@Operation()` called count for one each, a relation query for its results. The `create`, `update` and `delete` mutations of the models are not counted. What exceeds the limit fails with `TOO_MANY_OPERATIONS`.
+The limit of operations of a request (`maxOperationsPerRequest`, 10 by default) applies over HTTP and over the WebSocket: to each query or mutation, and to each event of a subscription. What exceeds the limit fails with `TOO_MANY_OPERATIONS`. These count for one each, before they run:
+
+- an object read, two for one read by its key at the root (`Post(slug: "...") { ... }`);
+- a root list queried (`Posts(query: "") { ... }`), and its `total` when it is selected;
+- a relation query, which then also counts its results;
+- a `create`, `update` or `delete` mutation of a model, allowed or refused;
+- an `@Operation()` called.
+
+The limit also bounds the mutations: an application that batches more than 10 of them in one request must raise `maxOperationsPerRequest` in the parameters of the GraphQL service. So must one that reads a relation filling the limit exactly: the query now costs one more than its results, so a relation of 10 objects takes 11, in addition to the object or the list that holds it.
 
 ## Auto-generated subscriptions
 

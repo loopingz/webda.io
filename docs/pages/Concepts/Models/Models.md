@@ -250,6 +250,10 @@ name (case-sensitive) of a `@serverOnly` attribute of the entries. With a `@serv
 A client that sends the DTO back would then delete the entry: write the whole record (`setAttribute("accounts", {...})`)
 when its keys may read so.
 
+In a record, write nested objects, never the path of an attribute as a key: an object that an application writes under
+such a key (`patch({ map: { "a.hash": {...} } })`) is taken for an entry named `a.hash`, and is sent as is even when
+`hash` is `@serverOnly`. Write `patch({ map: { a: { hash: {...} } } })` instead.
+
 The compiler records the `@serverOnly` attributes of a model in its metadata (`Schemas.ServerOnly` in
 `webda.module.json`), read from the declaration of the class: a model overriding `toJSON()` keeps them.
 
@@ -538,6 +542,9 @@ The default `toDTO()` of a model that holds itself, directly or not, throws an e
 Models that hold each other may be nested 100 deep when their `toDTO()` calls `super.toDTO()`: a deeper one is refused
 with an error, never sent in part. This limit does not apply to the models that keep the default `toDTO()`, or whose own
 one returns the models it holds without calling `super.toDTO()`.
+
+When a client decides how deep such models are nested (a tree of comments it sends, for example), limit the depth when
+you accept them: the 101st nested one makes the whole response fail, not only its own part.
 
 ## Sharing methods with the frontend
 

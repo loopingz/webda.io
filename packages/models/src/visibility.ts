@@ -115,7 +115,9 @@ export type VisitedSchemas = WeakMap<object, Map<any, Set<any>>>;
  * declared shape of the model: a model overriding `toJSON()` keeps them. A value stored under the path of an attribute
  * (`"password.hash"`, written by `setAttribute()`) is treated as that attribute; a key with several readings is removed
  * when one of them is server-only. Such a path is only written at the root of a model: in a record below it, a key
- * holding an object is the key of an entry, which is kept without its server-only attributes.
+ * holding an object is the key of an entry, which is kept without its server-only attributes. An object an application
+ * writes itself under such a path in a record (`{ map: { "a.hash": {...} } }`) is therefore sent as is: applications must
+ * write nested objects instead (`{ map: { a: { hash: {...} } } }`).
  * A value can be circular, and its schema recursive: each object is read once with each schema.
  * @param value - a JSON value, modified in place
  * @param schema - its schema

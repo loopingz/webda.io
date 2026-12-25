@@ -11,14 +11,19 @@ complete reference.
 Add `@Operation({ hidden: true })`, above or below `@Cron`: the transports leave the operation out, and the scheduler
 runs it like any other. In Webda 3 only the scheduler called the method, so this keeps it that way.
 
-Two places apply `hidden` with a fix of their own, released separately: `@webda/grpc` when its `.proto` file names the
-operation, and the launch route of `@webda/async` when its operations file lists it. Until your version of these
-packages has the fix, keep the operation out of these two files.
+Two packages need a fix of their own, released separately. Until your version has it:
+
+- `@webda/grpc` serves a hidden operation that its `.proto` file names, and ignores `grpc: false`. Remove the operation
+  from a `.proto` file you maintain by hand; the generated one leaves out the hidden operations.
+- the launch route of `@webda/async` serves the operations of its operations file, hidden or not. `webdac build` writes
+  every operation into `.webda/operations.json`, without `hidden`: do not set `asyncOperationDefinition` to that file,
+  but to a copy without the operation. The scheduler does not need it there.
 
 `@Operation()` alone exposes the method, without `permission` to anonymous callers too: `RESTOperationsTransport` gives
-it the default route `PUT /<service>/<method>`. `rest: false`, `graphql: false`, `grpc: false` and `mcp: false` each
-close one transport only, and `Webda/OperationsTransport` (`POST /operations/{id}`) reads none of them: do not use them
-to keep an operation internal. To expose one deliberately, leave `hidden` out and set the `permission` it requires.
+it the default route `PUT /<service>/<method>`. `rest: false`, `graphql: false`, `mcp: false` and, with its fix,
+`grpc: false` each close one transport only, and `Webda/OperationsTransport` (`POST /operations/{id}`) reads none of
+them: do not use them to keep an operation internal. To expose one deliberately, leave `hidden` out and set the
+`permission` it requires.
 
 ## Pass a named input
 

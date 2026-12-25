@@ -24,6 +24,7 @@ import { TestApplication } from "@webda/core/lib/test/objects.js";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
 import { PrependCondition } from "@webda/ql";
 import * as assert from "assert";
+import { vi } from "vitest";
 import { Kind } from "graphql";
 import { CloseCode, createClient } from "graphql-ws";
 import { EventEmitter } from "node:events";
@@ -802,6 +803,81 @@ class GraphQLServiceTest extends WebdaApplicationTest {
       });
       assert.strictEqual(seen, 15);
     } finally {
+      await client.dispose();
+    }
+  }
+
+  @test
+  async rootListsCountAsOperations() {
+    await Course.ref("c1").create({ name: "one" } as any);
+    const queries = vi.spyOn(this.service, "queryModel");
+    const client = await this.client("test");
+    const lists = (count: number) =>
+      `{ ${Array.from({ length: count }, (_, i) => `a${i}: Courses { results { name } }`).join(" ")} }`;
+    try {
+      for (const [count, codes] of [
+        [10, undefined],
+        [12, ["TOO_MANY_OPERATIONS", "TOO_MANY_OPERATIONS"]]
+      ] as const) {
+        const http = await this.gql(lists(count), "test");
+        assert.deepStrictEqual(
+          http.errors?.map(error => error.extensions.code),
+          codes
+        );
+        assert.strictEqual(queries.mock.calls.length, 10, "a refused list is not queried");
+        queries.mockClear();
+        for await (const { data, errors } of client.iterate({ query: lists(count) })) {
+          assert.deepStrictEqual(
+            { data, codes: errors?.map(error => error.extensions?.code) },
+            { data: http.data, codes }
+          );
+        }
+        assert.strictEqual(queries.mock.calls.length, 10);
+        queries.mockClear();
+      }
+    } finally {
+      queries.mockRestore();
+      await client.dispose();
+    }
+  }
+
+  @test
+  async aggregateFieldsCountAsOperations() {
+    await Teacher.ref("t1").create({ name: "teacher" } as any);
+    await Course.ref("c1").create({ name: "one", teacher: "t1" } as any);
+    const objects = vi.spyOn(this.service, "registerAsyncIterator");
+    const lists = vi.spyOn(this.service, "registerAsyncIteratorQuery");
+    const client = await this.client("test");
+    const refused = async (fields: string, code: string) => {
+      for await (const { errors } of client.iterate({ query: `subscription { Aggregate { ${fields} } }` })) {
+        assert.deepStrictEqual(
+          errors?.map(error => error.extensions?.code),
+          [code]
+        );
+      }
+      assert.strictEqual(objects.mock.calls.length + lists.mock.calls.length, 0, "nothing was opened");
+    };
+    const limit = this.service.parameters.maxOperationsPerRequest;
+    try {
+      this.service.parameters.maxOperationsPerRequest = 2;
+      // Only one subscription per field is merged: the same field again is refused, whatever its alias
+      await refused(`a: Course(uuid: "c1") { name } b: Course(uuid: "c2") { name }`, "BAD_USER_INPUT");
+      await refused(`Course(uuid: "c1") { name } Courses { results { name } } Me { name }`, "TOO_MANY_OPERATIONS");
+      // Opening the subscriptions takes nothing from the budget of the first event
+      await this.subscribe(
+        client,
+        `subscription { Aggregate { __typename Course(uuid: "c1") { name teacher { name } } Courses { results { name } } } }`,
+        data => {
+          if (!data.Aggregate.Course) return false;
+          assert.deepStrictEqual(data.Aggregate.Course, { name: "one", teacher: { name: "teacher" } });
+          return true;
+        }
+      );
+      assert.strictEqual(objects.mock.calls.length + lists.mock.calls.length, 2);
+    } finally {
+      this.service.parameters.maxOperationsPerRequest = limit;
+      objects.mockRestore();
+      lists.mockRestore();
       await client.dispose();
     }
   }

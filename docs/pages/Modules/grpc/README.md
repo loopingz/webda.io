@@ -74,6 +74,12 @@ export class PostService extends Service {
 //    grpcurl -plaintext -d '{"title":"Hello"}' localhost:50051 webda.PostService/CreatePost
 ```
 
+## Operations left out
+
+An operation with `@Operation({ hidden: true })` (no transport serves it) or `@Operation({ grpc: false })` is not in the
+generated `.proto` file. It is not served either when `protoFile` names it, a file written by hand or generated before
+the option was set: the call fails like the call of a method that does not exist.
+
 ## Generated messages
 
 `webdac build` writes one message per schema the operations use. A model gets two:

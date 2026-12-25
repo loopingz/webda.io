@@ -8,8 +8,13 @@ complete reference.
 
 `@Cron` on a method without `@Operation` stops the application start (`@Cron on <Service>.<method> requires
 @Operation`, raised as a `WebdaError.FatalInitError`).
-Add `@Operation()`, above or below `@Cron`. Set `graphql: false, grpc: false, mcp: false` or `hidden: true` if the
-operation should not be exposed on a transport.
+Add `@Operation({ hidden: true })`, above or below `@Cron`: no transport serves the operation, and the scheduler runs
+it like any other. In Webda 3 only the scheduler called the method, so this keeps it that way.
+
+`@Operation()` alone exposes the method, without `permission` to anonymous callers too: `RESTOperationsTransport` gives
+it the default route `PUT /<service>/<method>`. `rest: false`, `graphql: false`, `grpc: false` and `mcp: false` each
+close one transport only, and `Webda/OperationsTransport` (`POST /operations/{id}`) reads none of them: do not use them
+to keep an operation internal. To expose one deliberately, leave `hidden` out and set the `permission` it requires.
 
 ## Pass a named input
 
@@ -22,7 +27,7 @@ schema at startup (an invalid input stops the start):
 async reconcile(full: boolean, region: string) {}
 
 // Webda 4
-@Operation()
+@Operation({ hidden: true })
 @Cron("0 3 * * *", "Nightly reconciliation", { full: true, region: "eu" })
 async reconcile(full: boolean, region: string) {}
 ```

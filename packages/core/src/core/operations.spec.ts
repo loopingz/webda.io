@@ -1,10 +1,10 @@
+import { useInstanceStorage } from "./instancestorage.js";
 import { suite, test } from "@webda/test";
 import { getMetadata } from "@webda/decorators";
 import * as assert from "assert";
 import { vi } from "vitest";
 import {
   registerOperation,
-  listFullOperations,
   listOperations,
   callOperation,
   resolveArguments,
@@ -478,23 +478,37 @@ class OperationDecoratorTest extends WebdaApplicationTest {
   }
 
   @test
-  async aPermissionQueryOptionIsNotAPermission() {
-    // The build refuses the option. An operation built before it did: with `permission` too, the text of the option
-    // takes the place of the parsed query, and every caller but the system is refused
-    registerOperation("TestSvc.BothQueries", {
-      service: "TestSvc",
-      method: "myOp",
-      permission: "TRUE",
-      permissionQuery: "TRUE"
-    } as any);
+  async aPermissionQueryOptionIsRefused() {
+    const register = (options: any) =>
+      registerOperation("TestSvc.Refused", { service: "TestSvc", method: "myOp", ...options });
     try {
+      for (const options of [
+        { permissionQuery: "TRUE" },
+        { permissionQuery: "TRUE", permission: "TRUE" },
+        { permissionQuery: null }
+      ]) {
+        assert.throws(
+          () => register(options),
+          (err: Error) =>
+            err instanceof WebdaError.FatalInitError &&
+            err.message === "Operation TestSvc.Refused: permissionQuery is not supported, use permission"
+        );
+        assert.ok(!("TestSvc.Refused" in useInstanceStorage().operations));
+      }
+      // The parsed permission is not written on the operation: a definition can be registered again once called
+      register({ permission: "role = 'admin'", permissionQuery: undefined });
       const ctx = new FakeOpContext();
       await ctx.init();
       ctx.setSession(new Session());
-      assert.throws(() => checkOperationPermission(ctx, "TestSvc.BothQueries"), /eval is not a function/);
-      await assert.rejects(() => callOperation(ctx, "TestSvc.BothQueries"), /eval is not a function/);
+      assert.strictEqual(checkOperationPermission(ctx, "TestSvc.Refused"), false);
+      register(useInstanceStorage().operations["TestSvc.Refused"]);
+      // The permission is the current one of the definition
+      useInstanceStorage().operations["TestSvc.Refused"].permission = "TRUE";
+      ctx.getSession<any>().role = "admin";
+      assert.strictEqual(checkOperationPermission(ctx, "TestSvc.Refused"), true);
+      assert.strictEqual(checkOperationPermission(ctx, "TestSvc.Refused"), true);
     } finally {
-      delete listFullOperations()["TestSvc.BothQueries"];
+      delete useInstanceStorage().operations["TestSvc.Refused"];
     }
   }
 

@@ -122,7 +122,6 @@ class WorkflowServiceTest extends WorkflowTestBase {
     // Alice loses the permission during the sleep
     const guarded: any = useInstanceStorage().operations["FlowTest.Guarded"];
     guarded.permission = "userId = 'bob'";
-    delete guarded.permissionQuery;
     vi.setSystemTime(1_000_000 + 3600_000);
     await this.drain();
     const instance = await this.instance(uuid);

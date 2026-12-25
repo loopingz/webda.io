@@ -306,7 +306,6 @@ export function getOperations(): OperationInfo[] {
     delete entry.model;
     delete entry.method;
     delete entry.context;
-    delete entry.permissionQuery;
     return entry;
   });
 }

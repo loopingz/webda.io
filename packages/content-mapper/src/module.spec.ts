@@ -337,9 +337,19 @@ describe("module operations", () => {
         namespace: "Work"
       });
       expect(errors.filter(error => error.includes("permissionQuery"))).toEqual(
-        ["Tasks.literal", "Tasks.spread", "Tasks.variable", "Tasks.cast", "Task.run", "default.anonymous"].map(
-          name => `Operation ${name}: permissionQuery is not supported and nothing checks it, use permission`
-        )
+        [
+          "Tasks.literal",
+          "Tasks.spread",
+          "Tasks.variable",
+          "Tasks.cast",
+          "Tasks.optional",
+          "Tasks.optionalSpread",
+          "Tasks.imported",
+          "Tasks.quoted",
+          "Tasks.declared",
+          "Task.run",
+          "default.anonymous"
+        ].map(name => `Operation ${name}: permissionQuery is not supported and nothing checks it, use permission`)
       );
     } finally {
       session.dispose();

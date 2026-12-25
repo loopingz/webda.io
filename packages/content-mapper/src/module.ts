@@ -499,6 +499,34 @@ function hasOperationDecorator(ctx: AnalysisContext, method: Node): boolean {
 }
 
 /**
+ * Whether the options of an operation have a `permissionQuery`
+ *
+ * The value counts more than its type, where the option can be optional: the constants are followed to their value.
+ * @param ctx - analysis context
+ * @param node - the expression of the options
+ * @returns true when they have it, false too when only the start of the application can tell
+ */
+function hasPermissionQuery(ctx: AnalysisContext, node: any): boolean {
+  if (!node) return false;
+  if (is.isAsExpression(node) || is.isSatisfiesExpression(node) || is.isParenthesizedExpression(node)) {
+    return hasPermissionQuery(ctx, (node as any).expression);
+  }
+  if (is.isObjectLiteralExpression(node)) {
+    return (node as any).properties.some((property: any) =>
+      is.isSpreadAssignment(property)
+        ? hasPermissionQuery(ctx, (property as any).expression)
+        : (property.name.text ?? literalOption(property.name.expression)) === "permissionQuery"
+    );
+  }
+  if (is.isIdentifier(node)) {
+    const declaration: any = valueDeclarationOf(ctx, resolveAlias(ctx, ctx.checker.getSymbolAtLocation(node)));
+    if (declaration?.initializer) return hasPermissionQuery(ctx, declaration.initializer);
+  }
+  const option = ctx.checker.getPropertyOfType(ctx.checker.getTypeAtLocation(node)!, "permissionQuery");
+  return option !== undefined && !(option.flags & SymbolFlags.Optional);
+}
+
+/**
  * Errors for the `permissionQuery` option of `@Operation` and `@Action`: the core never checks it, so an operation that
  * has it instead of `permission` is open to every caller
  * @param ctx - analysis context
@@ -514,15 +542,7 @@ function permissionQueryErrors(ctx: AnalysisContext): string[] {
       const found = decoratorsOf(method).some(decorator => {
         const name = decoratorName(ctx, decorator);
         if (name !== "Action" && name !== "Operation") return false;
-        let options = (decorator.expression as any).arguments?.[0];
-        while (options && (is.isAsExpression(options) || is.isParenthesizedExpression(options))) {
-          options = options.expression;
-        }
-        // The type, to see through a variable or a spread
-        const option =
-          options && ctx.checker.getPropertyOfType(ctx.checker.getTypeAtLocation(options)!, "permissionQuery");
-        // An optional one is in the type of the options, not in the options
-        return option !== undefined && !(option.flags & SymbolFlags.Optional);
+        return hasPermissionQuery(ctx, (decorator.expression as any).arguments?.[0]);
       });
       if (!found) continue;
       errors.push(

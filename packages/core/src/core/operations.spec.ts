@@ -1639,13 +1639,13 @@ class CallOperationReturnValueTest extends WebdaApplicationTest {
       assert.deepStrictEqual(toOperationOutput(value), expected);
       assert.deepStrictEqual(toOperationOutput([value, value]), [expected, expected]);
     }
-    // A toDTO() returning a model of the same class is not called again
+    // A toDTO() returning the model itself is not called again, one returning another model hands over to it
     const same: any = new Adding(undefined);
     same.held = same;
     const copy = toOperationOutput(same);
     assert.strictEqual(copy.held, copy);
     const other = new Adding({ model });
-    assert.deepStrictEqual(toOperationOutput(new Adding(other)), { held: { model: ok } });
+    assert.deepStrictEqual(toOperationOutput(new Adding(other)), { model: ok });
     // Two models that hold each other
     const parent = new Adding({ name: "parent" });
     parent.held.child = new Adding({ name: "child", parent });
@@ -1659,10 +1659,11 @@ class CallOperationReturnValueTest extends WebdaApplicationTest {
     const bytes = new Uint8Array([1]);
     const text = new String("text");
     const url = new URL("https://example.com/");
-    for (const value of [bytes, text, url]) {
+    for (const value of [bytes, text]) {
       assert.strictEqual(toOperationOutput(value), value);
     }
-    for (const value of [new Map([["a", 1]]), new Set([1]), new (class Empty {})(), { d: new Date(0), text, url }]) {
+    const values = [url, new Map([["a", 1]]), new Set([1]), new (class Empty {})(), { d: new Date(0), text, url }];
+    for (const value of values) {
       assert.strictEqual(JSON.stringify(toOperationOutput(value)), JSON.stringify(value));
     }
   }

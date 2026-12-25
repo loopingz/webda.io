@@ -56,6 +56,7 @@ export default defineConfig({
       "src/models/mfa.spec.ts",
       "src/models/userkeys.spec.ts",
       "src/models/restrict.spec.ts",
+      "src/models/actionaccess.spec.ts",
       "src/queues/*.spec.ts",
       "src/rest/restoperationstransport.spec.ts",
       "src/rest/operationstransport.spec.ts",

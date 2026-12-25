@@ -18,6 +18,16 @@ export class Approval {
   unreadable() {}
 }
 
+/** @WebdaBehavior */
+export class Silent {
+  value: string;
+}
+
+/** @WebdaModel */
+export class Plain extends Model {
+  name: string;
+}
+
 /** @WebdaModel */
 export class Task extends Model {
   approval: Approval;
@@ -76,3 +86,27 @@ export class SubUnreadable extends Unreadable {}
 
 /** @WebdaModel */
 export class Derived extends Base {}
+
+/** @WebdaModel */
+export class DomainNames extends Model {
+  name: string;
+
+  @Operation({ hidden: true, permission: "userId = 'admin'" })
+  delete() {}
+
+  @Operation({ permission: RULE })
+  static query() {}
+
+  @Action({ name: "patch", rest: false, description: "Renamed" })
+  change() {}
+
+  // A route and a name of its own are not rules of the domain operation
+  @Action({ rest: { path: "one" }, summary: "Open" })
+  get() {}
+
+  @Action({ name: "make", hidden: true })
+  create() {}
+}
+
+/** @WebdaModel */
+export class SubDomainNames extends DomainNames {}

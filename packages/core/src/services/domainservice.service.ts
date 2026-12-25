@@ -2,7 +2,6 @@ import { operationIdSegment, TransformCase, TransformCaseType } from "@webda/uti
 import { Service } from "./service.js";
 import { Application } from "../application/application.js";
 import type { ModelAction } from "../models/types.js";
-import type { OperationDefinition } from "../core/icore.js";
 import type { IOperationContext } from "../contexts/icontext.js";
 import { MFA, useLoginMfa } from "../models/mfa.model.js";
 import { useBehaviorParameters } from "../application/modelconfiguration.js";
@@ -33,7 +32,13 @@ import {
   QUERY_TOTAL_SCHEMA,
   queryModelWithPermissions
 } from "../models/permissions.js";
-import { checkModelRestrictions, isInstanceRestricted, isModelRestricted } from "../models/restrict.js";
+import {
+  checkModelRestrictions,
+  isInstanceRestricted,
+  isModelRestricted,
+  MODEL_OPERATIONS
+} from "../models/restrict.js";
+import { declaredActionAccess, resolveActionAccess, unrecordedAccess } from "../models/actionaccess.js";
 import { getReadOnlyAttributes, getServerOnlyAttributes } from "../models/visibility.js";
 
 /**
@@ -166,18 +171,22 @@ export const INTERNAL_MODELS: readonly string[] = [
   "Webda/OAuthRegisteredClient"
 ];
 
-/** Options of an action the operation takes as they are, with the meaning they have on the operation of a service */
-const ACTION_ACCESS = ["hidden", "permission", "maxMfaAge", "featureFlag", "graphql", "grpc", "mcp"] as const;
-
 /**
- * Access options of an action: who may call its operation and which transports serve it, `rest` left out
- * @param action - the action metadata
- * @returns the options the action has
+ * The class of the behavior of an attribute, taken from the generated hydration of the model: the application only
+ * has the metadata of the behaviors
+ * @param model - the model class
+ * @param attribute - the behavior attribute
+ * @returns the class, undefined when the model does not hydrate the attribute without data
  */
-function actionAccess(action: ModelAction): Partial<OperationDefinition> {
-  return Object.fromEntries(
-    ACTION_ACCESS.filter(option => action[option] !== undefined).map(option => [option, action[option]])
-  );
+function behaviorClass(model: any, attribute: string): any {
+  try {
+    const holder = Object.create(model.prototype);
+    holder.__hydrateBehaviors?.();
+    return holder[attribute]?.constructor;
+  } catch {
+    // A hydration written by hand can need the data of an object
+    return undefined;
+  }
 }
 
 /**
@@ -959,6 +968,17 @@ export class DomainService<
       }
       // Add all operations for Actions
       const actions = Metadata.Actions;
+      for (const name of MODEL_OPERATIONS.filter(k => actionsName.includes(k) && !isModelRestricted(model, k))) {
+        const options = Object.keys(
+          declaredActionAccess(model, actions[name].handler ?? name, actions[name].global === true)
+        );
+        if (options.length) {
+          throw new WebdaError.FatalInitError(
+            `Action ${shortId}.${name}: ${options.join(", ")} cannot apply to an operation of the domain, use ` +
+              "@Restrict or the canAct of the model"
+          );
+        }
+      }
       Object.keys(actions)
         .filter(k => !["create", "update", "delete", "get", "query"].includes(k) && !isModelRestricted(model, k))
         .forEach(name => {
@@ -987,8 +1007,14 @@ export class DomainService<
             actions[name].summary ?? `${name.substring(0, 1).toUpperCase() + name.substring(1)} on ${shortId}`;
           info.description = actions[name].description;
           info.tags = [shortId];
-          Object.assign(info, actionAccess(actions[name]));
-          const hint = actions[name].rest || {};
+          const access = resolveActionAccess(
+            `${shortId}.${name}`,
+            declaredActionAccess(model, actions[name].handler ?? name, actions[name].global === true),
+            actions[name],
+            message => this.log("WARN", message)
+          );
+          Object.assign(info, access);
+          const hint = access.rest || {};
           const method = (hint.method || actions[name].methods?.[0] || actions[name].method || "PUT").toLowerCase();
           let path = hint.path ?? (actions[name].global ? name : `${pkPath}/${name}`);
           if (!actions[name].global && hint.path !== undefined) {
@@ -996,7 +1022,7 @@ export class DomainService<
             if (missing.length) path = missing.map(field => `{${field}}`).join("/") + "/" + path;
           }
           info.context.restPath = path;
-          info.rest = actions[name].rest !== false && {
+          info.rest = access.rest !== false && {
             method,
             path: bindRestInput(path, method, app.getSchema(info.input), hint.body).path,
             ...(hint.body ? { body: hint.body } : {})
@@ -1042,6 +1068,7 @@ export class DomainService<
         );
       }
       segments.set(attributeCap, behaviorRel.attribute);
+      const clazz = behaviorClass(model, behaviorRel.attribute);
       Object.keys(behaviorMeta.Actions || {}).forEach(actionName => {
         if (isModelRestricted(model, `${behaviorRel.attribute}.${actionName}`)) {
           return;
@@ -1051,7 +1078,14 @@ export class DomainService<
         const inputSchema = `${behaviorRel.behavior}.${actionName}.input`;
         const outputSchema = `${behaviorRel.behavior}.${actionName}.output`;
         const actionMeta = (behaviorMeta.Actions || {})[actionName] || {};
-        const restHint = actionMeta.rest || {};
+        // The class is not always known here: `modelBehaviorAction` then checks the instance
+        const access = resolveActionAccess(
+          `${name}.${behaviorRel.attribute}.${actionName}`,
+          clazz ? declaredActionAccess(clazz, actionName, false) : {},
+          actionMeta,
+          message => this.log("WARN", message)
+        );
+        const restHint = access.rest || {};
         const route = restHint.path ?? restHint.route;
         const method = (restHint.method ?? actionMeta.methods?.[0] ?? "PUT").toLowerCase() as
           "get" | "post" | "put" | "delete" | "patch";
@@ -1090,8 +1124,8 @@ export class DomainService<
           output: hasSchema(outputSchema) ? outputSchema : "void",
           summary: `${actionCap} on ${name}.${behaviorRel.attribute}`,
           tags: [name],
-          ...actionAccess(actionMeta),
-          rest: actionMeta.rest !== false && {
+          ...access,
+          rest: access.rest !== false && {
             method,
             path: bindRestInput(path, method, app.getSchema(requestSchema), restHint.body).path,
             ...(restHint.body ? { body: restHint.body } : {})
@@ -1102,7 +1136,8 @@ export class DomainService<
             restPath: path,
             attribute: behaviorRel.attribute,
             behavior: behaviorRel.behavior,
-            action: actionName
+            action: actionName,
+            ...(clazz ? {} : { unchecked: actionMeta })
           }
         });
       });
@@ -1122,13 +1157,15 @@ export class DomainService<
       attribute,
       action,
       behavior,
-      pkFields = ["uuid"]
+      pkFields = ["uuid"],
+      unchecked
     } = context.getExtension<{
       model: ModelClass<Model>;
       attribute: string;
       behavior: string;
       action: string;
       pkFields?: string[];
+      unchecked?: ModelAction;
     }>("operationContext");
 
     // Registered requests put the key fields first. Keep accepting direct/legacy calls that carry only the
@@ -1172,6 +1209,16 @@ export class DomainService<
       throw new WebdaError.NotFound(`Behavior method ${attribute}.${action} not found`);
     }
 
+    const unrecorded = unchecked
+      ? unrecordedAccess(declaredActionAccess(behaviorInstance.constructor, action, false), unchecked)
+      : [];
+    if (unrecorded.length) {
+      this.log(
+        "ERROR",
+        `Behavior ${behavior}.${action}: its module does not have ${unrecorded.join(", ")}, rebuild it`
+      );
+      throw new WebdaError.Forbidden(`${attribute}.${action} not allowed`);
+    }
     void behavior; // tagged in operationContext for future use
     return behaviorInstance[action](...passArgs);
   }

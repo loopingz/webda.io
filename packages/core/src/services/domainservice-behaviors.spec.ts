@@ -3,7 +3,8 @@ import * as assert from "assert";
 import * as sinon from "sinon";
 import { WebdaApplicationTest } from "../test/index.js";
 import { DomainService, DomainServiceParameters } from "./domainservice.service.js";
-import { callOperation, listFullOperations } from "../core/operations.js";
+import { callOperation, listFullOperations, Operation } from "../core/operations.js";
+import { Action } from "../models/decorator.js";
 import { useApplication, useModel } from "../application/hooks.js";
 import { useInstanceStorage } from "../core/instancestorage.js";
 import type { Application } from "../application/application.js";
@@ -430,6 +431,213 @@ class DomainServiceBehaviorOperationsTest extends WebdaApplicationTest {
         app.behaviors["Test/MFA"] = previousBehavior;
       }
     }
+  }
+
+  /**
+   * Run with the User model replaced by a class whose decorators and module metadata differ
+   * @param clazz - the class, with the decorated methods
+   * @param actions - the actions of the model in its module
+   * @param behaviorActions - the actions of the behavior of its `mfa` attribute in its module
+   * @param run - receives the messages of the service by level, and how to call an operation
+   */
+  private async withOlderModule(
+    clazz: any,
+    actions: Record<string, any>,
+    behaviorActions: Record<string, any>,
+    run: (logs: string[], call: (id: string, userId?: string) => Promise<unknown>) => Promise<void>
+  ) {
+    const app = useApplication<Application>() as any;
+    const User = useModel("User") as any;
+    const metadata = User.Metadata;
+    const logs: string[] = [];
+    const log = sinon.stub(DomainService.prototype, "log").callsFake((level, ...args) => {
+      if (["WARN", "ERROR"].includes(level)) logs.push(`${level} ${args.join(" ")}`);
+    });
+    const names = Object.getOwnPropertyNames(clazz).filter(name => !["length", "name", "prototype"].includes(name));
+    const symbol = Object.getOwnPropertyDescriptor(User, Symbol.metadata);
+    const hydrate = Object.getOwnPropertyDescriptor(User.prototype, "__hydrateBehaviors");
+    app.behaviors["Test/MFA"] = {
+      metadata: { Identifier: "Test/MFA", Import: "fake:FakeMFA", Actions: behaviorActions }
+    };
+    User.Metadata = Object.freeze({
+      ...metadata,
+      Actions: actions,
+      Relations: { ...metadata.Relations, behaviors: [{ attribute: "mfa", behavior: "Test/MFA" }] }
+    });
+    names.forEach(name => Object.defineProperty(User, name, Object.getOwnPropertyDescriptor(clazz, name)!));
+    Object.defineProperty(User, Symbol.metadata, { value: clazz[Symbol.metadata], configurable: true });
+    Object.defineProperty(User.prototype, "__hydrateBehaviors", {
+      value: clazz.prototype.__hydrateBehaviors,
+      configurable: true
+    });
+    const canAct = sinon.stub(User, "canAct").resolves(true);
+    try {
+      await run(logs, async (id, userId) => {
+        const context = new SimpleOperationContext().setSession(Object.assign(new Session(), { userId }));
+        context.setInput(Buffer.from(JSON.stringify({ uuid: "u1" })));
+        await callOperation(context, id);
+      });
+    } finally {
+      canAct.restore();
+      log.restore();
+      names.forEach(name => delete User[name]);
+      if (symbol) Object.defineProperty(User, Symbol.metadata, symbol);
+      else delete User[Symbol.metadata];
+      if (hydrate) Object.defineProperty(User.prototype, "__hydrateBehaviors", hydrate);
+      else delete User.prototype.__hydrateBehaviors;
+      User.Metadata = metadata;
+      delete app.behaviors["Test/MFA"];
+    }
+  }
+
+  @test
+  async appliesTheDecoratorsAnOlderModuleDoesNotHave() {
+    const calls: string[] = [];
+    class Behavior {
+      @Action({ hidden: true, permission: "userId = 'admin'" })
+      reset() {
+        calls.push("reset");
+      }
+      @Action
+      show() {
+        calls.push("show");
+      }
+    }
+    class Older {
+      @Operation({ hidden: true, rest: false, graphql: false, grpc: false, mcp: false })
+      static closed() {}
+      @Action({ permission: "userId = 'admin'", name: "protect" })
+      static guarded() {
+        calls.push("guarded");
+      }
+      @Operation({ permission: "userId = 'admin'", rest: { method: "post", path: "same" } })
+      static same() {}
+      @Operation()
+      static open() {
+        calls.push("open");
+      }
+      /** Hydrate the behavior as the compiler does */
+      __hydrateBehaviors() {
+        (this as any).mfa = new Behavior();
+      }
+    }
+    const actions = {
+      closed: { global: true },
+      protect: { global: true, handler: "guarded" },
+      same: { global: true, permission: "userId = 'admin'", rest: { method: "post", path: "same" } },
+      open: { global: true },
+      // Declared without decorator
+      typed: { global: true }
+    };
+    await this.withOlderModule(Older, actions, { reset: {}, show: {} }, async (logs, call) => {
+      const { User } = this.setupBehaviorDispatcher();
+      const all = listFullOperations();
+      const { hidden, rest, graphql, grpc, mcp } = all["User.Closed"];
+      assert.deepStrictEqual(
+        { hidden, rest, graphql, grpc, mcp },
+        {
+          hidden: true,
+          rest: false,
+          graphql: false,
+          grpc: false,
+          mcp: false
+        }
+      );
+      assert.strictEqual(all["User.Mfa.Reset"].hidden, true);
+      assert.strictEqual((all["User.Same"].rest as any).path, "same");
+      const messages = logs.filter(line => line.includes("Rebuild the module"));
+      assert.deepStrictEqual(
+        messages.map(line => line.match(/Action (\S+): .* have (.*) as in/)!.slice(1)),
+        [
+          ["User.closed", "hidden, rest, graphql, grpc, mcp"],
+          ["User.protect", "permission"],
+          ["User.mfa.reset", "hidden, permission"]
+        ]
+      );
+      const ref = this.stubModelRef(User, { isDeleted: () => false, canAct: async () => true, mfa: new Behavior() });
+      try {
+        await call("User.Open");
+        await call("User.Mfa.Show");
+        assert.deepStrictEqual(calls, ["open", "show"]);
+        for (const id of ["User.Protect", "User.Mfa.Reset"]) {
+          await assert.rejects(() => call(id, "bob"), WebdaError.Forbidden, id);
+        }
+        assert.deepStrictEqual(calls, ["open", "show"]);
+        await call("User.Protect", "admin");
+        await call("User.Mfa.Reset", "admin");
+        assert.deepStrictEqual(calls, ["open", "show", "guarded", "reset"]);
+      } finally {
+        ref.restore();
+      }
+    });
+  }
+
+  @test
+  async refusesTheBehaviorActionsItCouldNotCompare() {
+    const calls: string[] = [];
+    class Behavior {
+      @Action({ permission: "userId = 'admin'" })
+      reset() {
+        calls.push("reset");
+      }
+      @Action()
+      show() {
+        calls.push("show");
+      }
+    }
+    class Older {
+      /** Written by hand: it needs the data of an object */
+      __hydrateBehaviors(data?: any) {
+        (this as any).mfa = data.mfa;
+      }
+    }
+    await this.withOlderModule(Older, {}, { reset: {}, show: {} }, async (logs, call) => {
+      const { User } = this.setupBehaviorDispatcher();
+      const ref = this.stubModelRef(User, { isDeleted: () => false, canAct: async () => true, mfa: new Behavior() });
+      try {
+        await assert.rejects(() => call("User.Mfa.Reset", "admin"), WebdaError.Forbidden);
+        assert.ok(logs.includes("ERROR Behavior Test/MFA.reset: its module does not have permission, rebuild it"));
+        await call("User.Mfa.Show");
+        assert.deepStrictEqual(calls, ["show"]);
+      } finally {
+        ref.restore();
+      }
+    });
+  }
+
+  @test
+  async refusesToStartWithADecoratorItCannotApply() {
+    const start = (clazz: any, actions: any) =>
+      this.withOlderModule(clazz, actions, {}, async () => {
+        this.setupBehaviorDispatcher();
+      });
+    const fatal = (message: RegExp) => (err: Error) =>
+      err instanceof WebdaError.FatalInitError && message.test(err.message);
+    class Invalid {
+      @Operation({ permission: "", hidden: true })
+      static empty() {}
+    }
+    await assert.rejects(
+      () => start(Invalid, { empty: { global: true } }),
+      fatal(/Action User\.empty: permission of its decorator is not valid.*rebuild the module/)
+    );
+    class Domain {
+      @Operation({ hidden: true, permission: "userId = 'admin'" })
+      static query() {}
+      @Action({ name: "patch", rest: false })
+      static change() {}
+      @Operation({ rest: { method: "get", path: "one" } })
+      static get() {}
+    }
+    await assert.rejects(
+      () => start(Domain, { query: { global: true } }),
+      fatal(/Action User\.query: hidden, permission cannot apply to an operation of the domain, use @Restrict/)
+    );
+    await assert.rejects(
+      () => start(Domain, { patch: { global: true, handler: "change" } }),
+      fatal(/Action User\.patch: rest cannot apply/)
+    );
+    await start(Domain, { get: { global: true } });
   }
 
   @test

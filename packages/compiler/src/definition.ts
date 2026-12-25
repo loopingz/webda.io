@@ -385,6 +385,12 @@ export interface ModelMetadata {
     };
   };
   /**
+   * The build recorded the access options of the actions (`hidden`, `permission`...): an action without any has none
+   *
+   * Absent without action, and from a module built before they were recorded.
+   */
+  ActionsAccess?: true;
+  /**
    * Operations `@Restrict` keeps out of the domain, those of the ancestors of the same project included: `true` for
    * all of them, or their names (`create`, `get`, `update`, `patch`, `delete`, `query`, an action, or
    * `<attribute>.<action>` for a behavior)
@@ -444,6 +450,10 @@ export interface BehaviorMetadata {
    * Same shape as `ModelMetadata.Actions`.
    */
   Actions: ModelMetadata["Actions"];
+  /**
+   * The build recorded the access options of the actions, see `ModelMetadata.ActionsAccess`
+   */
+  ActionsAccess?: true;
 }
 
 /**

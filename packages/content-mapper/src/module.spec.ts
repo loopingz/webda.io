@@ -310,6 +310,7 @@ describe("module metadata on a fixture", () => {
     expect(module.behaviors["Custom/Named"]).toEqual({
       Identifier: "Custom/Named",
       Import: "lib/behaviors:Named",
+      ActionsAccess: true,
       Actions: {
         own: { maxMfaAge: "5m" },
         flagged: { featureFlag: "named-flag" },
@@ -472,6 +473,11 @@ describe("module action access", () => {
         open: { rest: { route: "." }, mcp: { readOnly: true } },
         unreadable: {}
       });
+      // Tells them from the ones of a module built before the options were recorded
+      expect(module.models["Work/Task"].ActionsAccess).toBe(true);
+      expect(module.models["Work/Plain"]).not.toHaveProperty("ActionsAccess");
+      expect(module.behaviors["Work/Approval"].ActionsAccess).toBe(true);
+      expect(module.behaviors["Work/Silent"]).not.toHaveProperty("ActionsAccess");
       // Nothing is recorded for an option the build refuses
       expect(module.models["Work/Derived"].Actions).toEqual({ anonymous: {} });
       expect(module.models["Work/SubUnreadable"].Actions).toEqual({
@@ -489,6 +495,13 @@ describe("module action access", () => {
       const hint = "`false` or an object of literals";
       expect(errors.filter(error => error.startsWith("Action ")).sort()).toEqual(
         [
+          'Action DomainNames.delete: hidden, permission cannot apply to "delete", an operation of the domain, use ' +
+            "@Restrict or the canAct of the model",
+          'Action DomainNames.query: permission cannot apply to "query", an operation of the domain, use @Restrict or ' +
+            "the canAct of the model",
+          'Action DomainNames.change: rest cannot apply to "patch", an operation of the domain, use @Restrict or the ' +
+            "canAct of the model",
+          unread("DomainNames.query", "permission", "a string literal, not empty"),
           unread("Approval.unreadable", "rest", "`false` or an object"),
           unread("Approval.unreadable", "permission", "a string literal, not empty"),
           unread("Unreadable.constants", "hidden", "`true` or `false`"),

@@ -1681,7 +1681,8 @@
       "PrimaryKey": [
         "uuid"
       ],
-      "Identifier": "Webda/WorkflowInstance"
+      "Identifier": "Webda/WorkflowInstance",
+      "ActionsAccess": true
     },
     "Webda/WorkflowSignal": {
       "Plural": "WorkflowSignals",

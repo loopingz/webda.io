@@ -53,7 +53,7 @@ import {
   type RelationDependent
 } from "./relations.ts";
 import { generateModelSchemas } from "./schema/model.ts";
-import { generateTopLevelSchemas } from "./schema/project.ts";
+import { actionNameOption, generateTopLevelSchemas } from "./schema/project.ts";
 import { findParametersNode, findStaticParametersDeclaration, generateServiceSchema } from "./schema/service.ts";
 import type { JSONSchema7 } from "./schema/types.ts";
 import { literalOption } from "./schema/rest.ts";
@@ -209,6 +209,10 @@ export interface ModelEntry {
    * Actions
    */
   Actions: Record<string, Record<string, unknown>>;
+  /**
+   * The access options of the actions are recorded, absent without action
+   */
+  ActionsAccess?: true;
   /** Operations `@Restrict` keeps out of the domain, `true` for all: only when the model or an ancestor has some. */
   Restrict?: true | string[];
   /**
@@ -280,6 +284,10 @@ export interface BehaviorEntry {
    * Actions
    */
   Actions: Record<string, Record<string, unknown>>;
+  /**
+   * The access options of the actions are recorded, absent without action
+   */
+  ActionsAccess?: true;
 }
 
 /** `webda.module.json`. */
@@ -881,6 +889,16 @@ function readAccessOption(key: string, initializer: any, meta: Record<string, un
 }
 
 /**
+ * An action in an error message
+ * @param ctx - analysis context
+ * @param method - the method
+ * @returns the class that declares it and its name
+ */
+function actionLabel(ctx: AnalysisContext, method: MethodDeclaration): string {
+  return `${(method.parent as ClassDeclaration).name?.text ?? "default"}.${text(ctx, method.name)}`;
+}
+
+/**
  * Errors for the access options of the actions that the build cannot read: the metadata would not have them, and the
  * action would be more open than its code says
  * @param ctx - analysis context
@@ -891,8 +909,7 @@ function actionAccessErrors(ctx: AnalysisContext, classes: ClassDeclaration[]): 
   const errors = new Set<string>();
   const methods = classes.flatMap(cls => [...decoratedInstanceMethods(ctx, cls), ...decoratedStaticMethods(ctx, cls)]);
   for (const method of methods) {
-    const owner = (method.parent as ClassDeclaration).name?.text ?? "default";
-    const action = `Action ${owner}.${text(ctx, method.name)}`;
+    const action = `Action ${actionLabel(ctx, method)}`;
     const argument = operationOptions(ctx, method);
     if (!argument) continue;
     if (!is.isObjectLiteralExpression(argument)) {
@@ -993,6 +1010,36 @@ export function buildModelActions(
 
 /** Operations the domain generates for every model, `MODEL_OPERATIONS` of `@webda/core`. */
 const MODEL_OPERATIONS = ["create", "get", "update", "patch", "delete", "query"];
+
+/**
+ * Errors for the access options of the actions named as an operation of the domain: GraphQL and the synchronisation
+ * run these operations without the definition of the action, so nothing would apply the options
+ * @param ctx - analysis context
+ * @param models - the models of the project
+ * @returns one error per action, an inherited action once
+ */
+function domainAccessErrors(ctx: AnalysisContext, models: ClassDeclaration[]): string[] {
+  const errors = new Set<string>();
+  for (const method of models.flatMap(cls => [
+    ...decoratedInstanceMethods(ctx, cls),
+    ...decoratedStaticMethods(ctx, cls)
+  ])) {
+    const name = actionNameOption(method) || text(ctx, method.name);
+    if (!MODEL_OPERATIONS.includes(name)) continue;
+    const options: string[] = [];
+    forEachOperationOption(ctx, method, (key, initializer) => {
+      // A `rest` object is a route, not a rule
+      const isRoute = key === "rest" && is.isObjectLiteralExpression(initializer);
+      if (Object.hasOwn(ACTION_ACCESS, key) && !isRoute) options.push(key);
+    });
+    if (!options.length) continue;
+    errors.add(
+      `Action ${actionLabel(ctx, method)}: ${options.join(", ")} cannot apply to "${name}", an operation of the ` +
+        "domain, use @Restrict or the canAct of the model"
+    );
+  }
+  return [...errors];
+}
 
 /**
  * Which decorator of the family of `@Restrict` a decorator is
@@ -2391,6 +2438,7 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     const entry = module.models[object.name];
     if (!entry) continue;
     entry.Actions = buildModelActions(ctx, declaration);
+    if (Object.keys(entry.Actions).length) entry.ActionsAccess = true;
     const shared = buildModelShared(ctx, declaration, {
       modelName: object.name,
       sharedImports: options.sharedImports ?? DEFAULT_SHARED_IMPORTS
@@ -2403,10 +2451,12 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     const exportName = exportedName(ctx, sf, declaration)!;
     warnings.push(...visibilityWarnings(declaration, sf.fileName, false));
     try {
+      const actions = buildBehaviorActions(ctx, declaration, identifier);
       module.behaviors[identifier] = {
         Identifier: identifier,
         Import: `${outputTarget(sf.fileName, discovery)}:${exportName}`,
-        Actions: buildBehaviorActions(ctx, declaration, identifier),
+        Actions: actions,
+        ...(Object.keys(actions).length ? { ActionsAccess: true } : {}),
         ...runtimeConfigurationOf(ctx, declaration, discovery)
       };
     } catch (error) {
@@ -2417,7 +2467,11 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     ...actionAccessErrors(ctx, [
       ...models.map(({ declaration }) => declaration),
       ...behaviorClasses(ctx).map(({ declaration }) => declaration)
-    ])
+    ]),
+    ...domainAccessErrors(
+      ctx,
+      models.map(({ declaration }) => declaration)
+    )
   );
   errors.push(...restrictErrors(ctx, module, models));
   for (const { object, declaration } of models) {

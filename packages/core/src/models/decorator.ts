@@ -1,5 +1,6 @@
 import { createMethodDecorator, createPropertyDecorator } from "@webda/decorators";
 import { truncate } from "fs/promises";
+import { recordAction } from "./actionaccess.js";
 import type { GraphQLParameters, GrpcParameters, McpParameters } from "../core/icore.js";
 
 /**
@@ -72,13 +73,16 @@ export interface ActionOptions {
  *
  * The body is intentionally empty. The compiler discovers `@Action`-decorated
  * methods by inspecting the AST during module generation, then writes the
- * action metadata into `webda.module.json`. At runtime the decorator simply
- * returns the method untouched, so applying or omitting it has no behavioural
- * effect on the method itself.
+ * action metadata into `webda.module.json`. At runtime the decorator
+ * returns the method untouched, and records its options: the `DomainService`
+ * compares the access ones with the module, which may be older.
  *
  * Both `@Action` (no parens) and `@Action({...})` are supported.
  */
-export const Action = createMethodDecorator((value: any, _context: any, _options?: ActionOptions) => value);
+export const Action = createMethodDecorator((value: any, context: any, options?: ActionOptions) => {
+  recordAction(context, options);
+  return value;
+});
 
 /**
  * Marker decorator for a model method shared with the frontend SDK (`@webda/sdk`)

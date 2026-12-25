@@ -141,9 +141,21 @@ These options of `@Operation()` and `@Action()` mean the same on a model or a be
 | `maxMfaAge: "10m"` | The second factor must be verified within this duration. |
 | `featureFlag: "beta"` | The action answers 404 when the flag is off for the caller. |
 
-The build reads them from the source, so write literals. `webdac build` fails with a message naming the action and the
-option when it cannot read one: a variable, a spread or a cast, an empty `permission`. It does not skip the option, since
-the action would then be more open than its code says.
+Two packages need a fix of their own, released separately. Until your version has it, `@webda/grpc` ignores
+`grpc: false` and serves a hidden operation that its `.proto` file names; and the operations file `webdac build` exports
+for `@webda/async` leaves out all of these options but `featureFlag`, and its launch route serves hidden operations.
+
+The build reads the options from the source, so write literals. `webdac build` fails with a message naming the action and
+the option when it cannot read one: a variable, a spread or a cast, an empty `permission`. It does not skip the option,
+since the action would then be more open than its code says.
+
+It also fails on these options, a `rest` path aside, for an action exposed as `create`, `get`, `update`, `patch`,
+`delete` or `query`: GraphQL and the offline synchronisation run these operations without the options of the action. Use
+[`@Restrict`](../../Concepts/Models/Models.md#exposure) to leave the operation out, or the `canAct` of the model.
+
+A module built before the options were recorded, in a dependency for example, does not have them. The application then
+takes them from the decorator and logs a warning: build the module again. It does not start when it cannot apply one. In
+the operations file, the actions of such a module are for the system only.
 
 `graphql`, `grpc` and `mcp` also take the hints of the transport, as on a service (`graphql: { mutation: "publish" }`).
 

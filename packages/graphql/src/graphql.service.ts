@@ -163,6 +163,29 @@ function lastSegment(id: string): string {
   return id.substring(id.lastIndexOf("/") + 1);
 }
 
+/**
+ * Resolver of a subscription field whose events are its value, not an object holding it under the field name
+ * @param source - the event
+ * @returns the event
+ */
+const wholeSource = (source: unknown): unknown => source;
+
+/**
+ * A subscription field as a field of the `Aggregate` type, whose source holds the last value of every selected
+ * subscription: the field only sees its own
+ * @param name - the field name
+ * @param field - the subscription field
+ * @returns the field config
+ */
+function aggregateField(name: string, field: GraphQLFieldConfig<any, any>): GraphQLFieldConfig<any, any> {
+  const { resolve } = field;
+  return {
+    ...field,
+    resolve: (source, args, context, info) =>
+      resolve && resolve !== wholeSource ? resolve({ [name]: source[name] }, args, context, info) : source[name]
+  };
+}
+
 const GraphIQL = `
 <!doctype html>
 <html lang="en">
@@ -1307,7 +1330,10 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       // Create global type based on all previous subscriptions
       subscriptions["Aggregate"] = {
         type: new GraphQLObjectType({
-          fields: subscriptions,
+          fields: () =>
+            Object.fromEntries(
+              Object.entries(subscriptions).map(([name, field]) => [name, aggregateField(name, field)])
+            ),
           name: "AggregateSubscriptions"
         }),
         subscribe: async (_source, args2, context, info) => {
@@ -1456,7 +1482,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
               extensions,
               subscribe: async (_source, fieldArgs, context) =>
                 this.subscribeOperation(id, op, toInput(fieldArgs), context),
-              resolve: (chunk: unknown) => chunk
+              resolve: wholeSource
             }
           : {
               type,

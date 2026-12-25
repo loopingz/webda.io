@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { Operation } from "../core/operations.js";
 import { FatalInitError } from "../errors/errors.js";
-import { declaredActionAccess, recordAction, resolveActionAccess, unrecordedAccess } from "./actionaccess.js";
+import { ActionAccessResolver, declaredActionAccess, recordAction } from "./actionaccess.js";
 import { Action } from "./decorator.js";
 
 @suite
@@ -25,29 +25,54 @@ class ActionAccessTest {
     assert.deepStrictEqual(declaredActionAccess(Child, "run", false), {});
     assert.deepStrictEqual(declaredActionAccess(Child, "run", true), { hidden: true });
     assert.deepStrictEqual(declaredActionAccess(Child, "kept", false), { permission: "role = 'a'" });
-    assert.deepStrictEqual(declaredActionAccess(Child, "missing", false), {});
-    assert.deepStrictEqual(declaredActionAccess(class {}, "run", false), {});
+    assert.deepStrictEqual(declaredActionAccess(Child, "missing", false), undefined);
+    assert.deepStrictEqual(declaredActionAccess(class {}, "run", false), undefined);
+    assert.deepStrictEqual(declaredActionAccess(undefined, "run", false), undefined);
     // Applied by hand, without metadata
     recordAction({ kind: "method", name: "run", static: false } as any);
   }
 
+  /**
+   * Resolve the options of a method `run`
+   * @param declared - the options of its decorator, undefined for no decorator
+   * @param action - its metadata
+   * @param recorded - whether the module states that it has the options
+   * @returns the options and the message about the module
+   */
+  resolve(declared: any, action: any, recorded: boolean = false): [any, string | undefined] {
+    class Note {
+      run() {}
+    }
+    const metadata = {};
+    if (declared) recordAction({ kind: "method", name: "run", static: false, metadata } as any, declared);
+    Object.defineProperty(Note, Symbol.metadata, { value: metadata });
+    const access = new ActionAccessResolver("Note", Note, recorded);
+    return [access.resolve("run", action), access.report()];
+  }
+
   @test
   theDecoratorAppliesWhenTheModuleDiffers() {
-    const warnings: string[] = [];
-    const resolve = (declared: any, action: any) =>
-      resolveActionAccess("Note.run", declared, action, message => warnings.push(message));
-    assert.deepStrictEqual(resolve({}, { global: true, hidden: true }), { hidden: true });
-    assert.deepStrictEqual(resolve({ mcp: { readOnly: true } }, { mcp: { readOnly: true } }), {
-      mcp: { readOnly: true }
-    });
-    assert.deepStrictEqual(warnings, []);
-    assert.deepStrictEqual(resolve({ permission: "new", rest: false }, { permission: "old", rest: { path: "x" } }), {
-      permission: "new",
-      rest: false
-    });
-    assert.strictEqual(warnings.length, 1);
-    assert.match(warnings[0], /^Action Note\.run: .* permission, rest as in the decorator/);
-    assert.deepStrictEqual(unrecordedAccess({ hidden: true }, {}), ["hidden"]);
+    const mcp = { readOnly: true };
+    assert.deepStrictEqual(this.resolve({}, { global: false, hidden: true }), [{ hidden: true }, undefined]);
+    assert.deepStrictEqual(this.resolve({ mcp }, { mcp: { ...mcp } }), [{ mcp }, undefined]);
+    const older = { permission: "old", rest: { path: "x" } };
+    for (const recorded of [true, false]) {
+      const [options, message] = this.resolve({ permission: "new", rest: false }, older, recorded);
+      assert.deepStrictEqual(options, { permission: "new", rest: false });
+      assert.match(message!, /^Note: .* decorator apply to run \(permission, rest\)\. Rebuild the module$/);
+    }
+  }
+
+  @test
+  anActionNothingTellsAboutIsClosed() {
+    const [options, message] = this.resolve(undefined, { permission: "role = 'a'", rest: { path: "x" } });
+    assert.deepStrictEqual(options, { hidden: true, permission: "FALSE", rest: { path: "x" } });
+    assert.match(message!, /^Note: .*only the system can call run\. Rebuild the module$/);
+    // The module states that it has the options: the decorator of another copy of the core is not needed
+    assert.deepStrictEqual(this.resolve(undefined, { permission: "role = 'a'" }, true), [
+      { permission: "role = 'a'" },
+      undefined
+    ]);
   }
 
   @test
@@ -64,16 +89,13 @@ class ActionAccessTest {
     })) {
       for (const value of values) {
         assert.throws(
-          () => resolveActionAccess("Note.run", { [option]: value }, {}, assert.fail),
+          () => this.resolve({ [option]: value }, {}),
           (err: Error) => err instanceof FatalInitError && err.message.includes(`Note.run: ${option} of its decorator`),
           `${option}: ${JSON.stringify(value)}`
         );
       }
     }
     const access = { hidden: false, maxMfaAge: 60, featureFlag: true, graphql: { query: "run" } };
-    assert.deepStrictEqual(
-      resolveActionAccess("Note.run", access, {}, () => {}),
-      access
-    );
+    assert.deepStrictEqual(this.resolve(access, {})[0], access);
   }
 }

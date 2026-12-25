@@ -105,36 +105,6 @@ class OperationsTest {
   }
 
   @test
-  closesTheActionsOfAModuleWithoutTheirAccessOptions() {
-    const model = (rest: any) => ({
-      Relations: { behaviors: [{ attribute: "approval", behavior: "App/Approval" }] },
-      Actions: { create: {}, archive: {}, dropped: {} },
-      Restrict: ["dropped"],
-      ...rest
-    });
-    const run = (modelRest: any, behaviors: any) =>
-      generateOperations({ models: { "App/Task": model(modelRest) }, behaviors, schemas: {} } as any).operations as any;
-    const closed = (operation: any) => operation.hidden === true && operation.permission === "FALSE";
-    const recorded = { "App/Approval": { ActionsAccess: true, Actions: { set: {} } } };
-
-    let operations = run({}, { "App/Approval": { Actions: { set: {} } } });
-    assert.deepStrictEqual(Object.keys(operations).sort(), ["Task.Approval.Set", "Task.Archive", "Task.Create"]);
-    assert.ok(closed(operations["Task.Archive"]) && closed(operations["Task.Approval.Set"]));
-    assert.ok(!closed(operations["Task.Create"]), "the operations of the domain have no option");
-
-    operations = run({ ActionsAccess: true }, recorded);
-    assert.ok(!closed(operations["Task.Archive"]) && !closed(operations["Task.Approval.Set"]));
-    // The behavior of another module, built after or before the one of the model
-    operations = run({}, recorded);
-    assert.ok(closed(operations["Task.Archive"]) && !closed(operations["Task.Approval.Set"]));
-    operations = run({ ActionsAccess: true }, { "App/Approval": { Actions: { set: {} } } });
-    assert.ok(!closed(operations["Task.Archive"]) && closed(operations["Task.Approval.Set"]));
-    // Nothing to close
-    assert.deepStrictEqual(Object.keys(run({ ActionsAccess: true }, {})).sort(), ["Task.Archive", "Task.Create"]);
-    assert.deepStrictEqual(run({ Actions: undefined }, { "App/Approval": {} }), {});
-  }
-
-  @test
   behaviorAttributeWithLeadingUnderscoreKeepsItsNameInThePath() {
     const mod = {
       models: {

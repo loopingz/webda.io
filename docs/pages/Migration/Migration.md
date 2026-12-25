@@ -81,6 +81,10 @@ What to check:
   `permission`, also with a dependency built before: its decorators are read at startup, with a warning. The build fails
   on an access option it cannot read, or that is on an action named `create`, `get`, `update`, `patch`, `delete` or
   `query`, see [Access and exposure](../Modules/models/Actions.md#access-and-exposure).
+- **An action whose access options are not known closes until its module is rebuilt**: only the system can call it, and a
+  warning names the class and its actions. This is an action that `webda.module.json` lists without `ActionsAccess` and
+  whose class has no record of a decorator, for example one declared in `[WEBDA_ACTIONS]` only, or in a dependency that
+  has its own copy of `@webda/core`. Run `webdac build` on the module, or update the dependency.
 - An operations file (`.webda/operations.json`) exported before a model was restricted still lists its operations, and an
   [`AsyncJobService`](../Modules/async/README.md) registers what the file lists. Rebuild it (`webdac build`) in the
   application that exports it, then deploy the new file.

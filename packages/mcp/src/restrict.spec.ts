@@ -45,6 +45,7 @@ class McpRestrictTest extends WebdaApplicationTest {
         Events: [],
         Schemas: { Input: schema },
         Actions: { archive: {} },
+        ActionsAccess: true,
         Import: "",
         Plural: name === "City" ? "Cities" : `${name}s`,
         Reflection: {}

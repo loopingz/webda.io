@@ -105,6 +105,7 @@ class BinaryCompleteHttpTest extends WebdaApplicationTest {
       metadata: {
         Identifier: "Test/Files",
         Import: "fake:Files",
+        ActionsAccess: true,
         Actions: { complete: { rest: { route: "complete/{hash}", method: "POST" } } }
       }
     };

@@ -71,43 +71,10 @@ export function generateOperations(mod: WebdaModule): OperationsExportFormat {
     }
   }
 
-  closeUnrecordedActions(mod, result);
-
   // Process service/bean operations from schemas
   processServiceOperations(mod, result);
 
   return result;
-}
-
-/**
- * Close the actions of the modules built before the access options of the actions were recorded: the application that
- * loads the export has nothing else to check a caller with, so only the system may call them
- * @param mod - the Webda module
- * @param result - the export to complete
- */
-function closeUnrecordedActions(mod: WebdaModule, result: OperationsExportFormat): void {
-  for (const [modelKey, model] of Object.entries(mod.models ?? {})) {
-    const shortId = modelKey.split("/").pop();
-    const ids = model.ActionsAccess
-      ? []
-      : Object.keys(model.Actions ?? {})
-          .filter(action => !CRUD_ACTIONS.has(action))
-          .map(action => `${shortId}.${capitalize(action)}`);
-    for (const { attribute, behavior } of model.Relations?.behaviors ?? []) {
-      const metadata = mod.behaviors?.[behavior];
-      if (!metadata || metadata.ActionsAccess) continue;
-      const prefix = `${shortId}.${operationIdSegment(attribute)}`;
-      ids.push(...Object.keys(metadata.Actions ?? {}).map(action => `${prefix}.${capitalize(action)}`));
-    }
-    // Without what `@Restrict` left out
-    for (const id of ids.filter(id => result.operations[id])) {
-      useLog(
-        "WARN",
-        `Operation ${id} is exported for the system only: its module does not have its access options, build it again`
-      );
-      Object.assign(result.operations[id], { hidden: true, permission: "FALSE" });
-    }
-  }
 }
 
 /**

@@ -154,8 +154,14 @@ It also fails on these options, a `rest` path aside, for an action exposed as `c
 [`@Restrict`](../../Concepts/Models/Models.md#exposure) to leave the operation out, or the `canAct` of the model.
 
 A module built before the options were recorded, in a dependency for example, does not have them. The application then
-takes them from the decorator and logs a warning: build the module again. It does not start when it cannot apply one. In
-the operations file, the actions of such a module are for the system only.
+takes them from the decorator and logs a warning: build the module again. It does not start when it cannot apply one.
+
+Without a decorator to read either, **only the system can call the action** until its module is built again. This is the
+case of an action declared in `[WEBDA_ACTIONS]` only, of a decorator applied by a dependency that has its own copy of
+`@webda/core`, and of a behavior that `__hydrateBehaviors` sets to a plain object. The warning names the class and its
+actions.
+
+`permissionQuery` is not an option of an action: the application does not start with one, use `permission`.
 
 `graphql`, `grpc` and `mcp` also take the hints of the transport, as on a service (`graphql: { mutation: "publish" }`).
 

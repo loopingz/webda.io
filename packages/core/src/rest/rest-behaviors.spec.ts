@@ -70,6 +70,7 @@ class RESTBehaviorsTest extends WebdaApplicationTest {
       metadata: {
         Identifier: "Test/MFA",
         Import: "fake:FakeMFA",
+        ActionsAccess: true,
         Actions: {
           verify: { method: "PUT" },
           set: { method: "PUT" }
@@ -334,6 +335,7 @@ class RESTBehaviorsTest extends WebdaApplicationTest {
       metadata: {
         Identifier: "Test/MFA",
         Import: "fake:FakeMFA",
+        ActionsAccess: true,
         Actions: { [actionName]: actionMeta }
       }
     };
@@ -463,6 +465,7 @@ class RESTBehaviorsTest extends WebdaApplicationTest {
       metadata: {
         Identifier: "Test/MFA",
         Import: "fake:FakeMFA",
+        ActionsAccess: true,
         Actions: {
           attach: { rest: { route: ".", method: "POST" } },
           attachChallenge: { rest: { route: ".", method: "PUT" } },

@@ -230,6 +230,7 @@ function metadata(name: string): any {
     Events: [],
     Schemas: { Input: { type: "object", properties: { uuid: { type: "string" }, name: { type: "string" } } } },
     Actions: { archive: { method: "PUT" }, rebuild: { global: true, method: "PUT" } },
+    ActionsAccess: true,
     Import: "",
     Plural: name === "City" ? "Cities" : name === "Box" ? "Boxes" : `${name}s`,
     Reflection: {},
@@ -255,6 +256,7 @@ class RestrictTest extends WebdaApplicationTest {
       metadata: {
         Identifier: "Test/Lock",
         Import: "",
+        ActionsAccess: true,
         Actions: { open: { method: "PUT" }, close: { method: "PUT" } }
       }
     };

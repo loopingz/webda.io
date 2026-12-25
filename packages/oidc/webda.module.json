@@ -56,7 +56,8 @@
         "type": "object",
         "title": "OIDCClient"
       },
-      "Configuration": "lib/client.service:OIDCClientParameters"
+      "Configuration": "lib/client.service:OIDCClientParameters",
+      "operations": {}
     },
     "Webda/OIDCIssuer": {
       "Import": "lib/issuer.service:OIDCIssuer",
@@ -117,7 +118,8 @@
         "type": "object",
         "title": "OIDCIssuer"
       },
-      "Configuration": "lib/issuer.service:OIDCIssuerParameters"
+      "Configuration": "lib/issuer.service:OIDCIssuerParameters",
+      "operations": {}
     },
     "Webda/OIDCVerifier": {
       "Import": "lib/verifier.service:OIDCVerifier",
@@ -264,7 +266,8 @@
         "type": "object",
         "title": "OIDCVerifier"
       },
-      "Configuration": "lib/verifier.service:OIDCVerifierParameters"
+      "Configuration": "lib/verifier.service:OIDCVerifierParameters",
+      "operations": {}
     }
   },
   "models": {},

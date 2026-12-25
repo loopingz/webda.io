@@ -3,6 +3,7 @@ import {
   Operation,
   OperationContext,
   registerOperation,
+  Session,
   SimpleOperationContext,
   useApplication,
   useContext,
@@ -261,5 +262,88 @@ class ServiceRunnerTest extends AsyncTest {
       getWorkerOutput.restore();
       assert.strictEqual(app.getWorkerOutput(), output);
     }
+  }
+}
+
+/** Only its owner may delete a note */
+class Note extends CoreModel {
+  owner: string;
+
+  /**
+   * Check the caller
+   * @param context - the operation context
+   * @returns true for the owner
+   */
+  async canAct(context: any): Promise<boolean> {
+    return context.getCurrentUserId() === this.owner;
+  }
+}
+
+/** The application running the jobs: an operations file has the rules of the operations, not the `canAct` of a model */
+@suite
+class ModelJobTest extends AsyncTest {
+  /** @returns the application configuration */
+  getTestConfiguration(): any {
+    return {
+      parameters: { ignoreBeans: true },
+      services: { DomainService: { type: "Webda/DomainService" }, AuditStore: { type: "Webda/MemoryStore" } }
+    };
+  }
+
+  /**
+   * Register the model
+   * @param app - the test application
+   */
+  async tweakApp(app: any): Promise<void> {
+    await super.tweakApp(app);
+    const schema = { type: "object", properties: { uuid: { type: "string" }, owner: { type: "string" } } };
+    app.addModel("WebdaDemo/Note", Note, {
+      Identifier: "WebdaDemo/Note",
+      Ancestors: [],
+      Subclasses: [],
+      Relations: {},
+      PrimaryKey: ["uuid"],
+      Events: [],
+      Schemas: { Input: schema, Output: schema },
+      Actions: {},
+      Import: "",
+      Plural: "Notes",
+      Reflection: {}
+    });
+    Note.registerSerializer(true, "WebdaDemo/Note");
+  }
+
+  @test
+  async theWorkerChecksThePermissionOfTheModel() {
+    const runner = new ServiceRunner("runner", new ServiceRunnerParameters().load({}));
+    await Note.create(<any>{ uuid: "n1", owner: "alice" });
+    /**
+     * Run a job deleting the note
+     * @param user - the user who launched the job
+     * @returns the action once run
+     */
+    const run = async (user: string) => {
+      const session = new Session();
+      session.userId = user;
+      const context = new SimpleOperationContext().setSession(session);
+      context.setInput(Buffer.from(JSON.stringify({ uuid: "n1" })));
+      const created = new AsyncOperationAction("Note.Delete", context);
+      await created.save();
+      // As a worker, from the store
+      const action = await AsyncOperationAction.ref(created.uuid).get();
+      const job = { JOB_HOOK: "", JOB_ID: action.uuid, JOB_ORCHESTRATOR: "test", JOB_SECRET_KEY: "" };
+      await (
+        await runner.launchAction(action, job)
+      ).promise;
+      await action.refresh();
+      return action;
+    };
+    const refused = await run("bob");
+    assert.strictEqual(refused.status, "ERROR");
+    assert.match(refused.errorMessage, /not allowed|not found/i);
+    assert.ok(await Note.ref("n1").exists());
+    const done = await run("alice");
+    assert.strictEqual(done.status, "SUCCESS", done.errorMessage);
+    assert.ok(!(await Note.ref("n1").exists()));
   }
 }

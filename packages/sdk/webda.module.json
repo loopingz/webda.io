@@ -140,7 +140,8 @@
           ],
           "phase": "resolved"
         }
-      }
+      },
+      "operations": {}
     }
   },
   "models": {},

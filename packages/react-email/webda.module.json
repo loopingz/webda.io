@@ -95,7 +95,8 @@
           },
           "phase": "application"
         }
-      }
+      },
+      "operations": {}
     }
   },
   "models": {},

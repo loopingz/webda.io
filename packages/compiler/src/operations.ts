@@ -1,12 +1,23 @@
 import { JSONSchema7 } from "json-schema";
-import { WebdaModule, ModelMetadata, ServiceMetadata } from "./definition.js";
+import { WebdaModule, ModelMetadata, OperationAccessDefinition, ServiceMetadata } from "./definition.js";
 import { useLog } from "@webda/workout";
 import { operationIdSegment } from "@webda/utils";
+
+/**
+ * Version of the format of the exported operations: since 2, each entry has the access rules of its operation
+ *
+ * `AsyncJobService` of `@webda/async` only trusts the entries of the version it knows, change both.
+ */
+export const OPERATIONS_FORMAT = 2;
 
 /**
  * Format for exported operations
  */
 export interface OperationsExportFormat {
+  /**
+   * Version of the format, see {@link OPERATIONS_FORMAT}
+   */
+  format: number;
   /**
    * Operations
    */
@@ -84,6 +95,7 @@ const CRUD_ACTIONS = new Set(["create", "update", "delete", "get", "query"]);
  */
 export function generateOperations(mod: WebdaModule): OperationsExportFormat {
   const result: OperationsExportFormat = {
+    format: OPERATIONS_FORMAT,
     operations: {},
     schemas: {}
   };
@@ -256,15 +268,17 @@ function processModelOperations(
 /**
  * Access rules of an exported model or behavior action
  * @param action - action metadata
- * @param action.featureFlag - feature flag gating the action
- * @param action.maxMfaAge - second factor freshness
  * @returns the rules the action has
  */
-function actionAccess(action: Pick<OperationEntry, "featureFlag" | "maxMfaAge">): Partial<OperationEntry> {
-  return {
-    ...(action.featureFlag !== undefined ? { featureFlag: action.featureFlag } : {}),
-    ...(action.maxMfaAge !== undefined ? { maxMfaAge: action.maxMfaAge } : {})
-  };
+function actionAccess(action: object): Partial<OperationEntry> {
+  const { permission, hidden, maxMfaAge, featureFlag, ...hints } = action as OperationAccessDefinition;
+  const closed = (["rest", "graphql", "grpc", "mcp"] as const).filter(transport => hints[transport] === false);
+  return Object.fromEntries(
+    [
+      ...Object.entries({ permission, hidden, maxMfaAge, featureFlag }),
+      ...closed.map(transport => [transport, false] as const)
+    ].filter(([, value]) => value !== undefined)
+  );
 }
 
 /**
@@ -278,11 +292,19 @@ function actionAccess(action: Pick<OperationEntry, "featureFlag" | "maxMfaAge">)
  * @returns the rules the operation has
  */
 function serviceAccess(id: string, services: ServiceMetadata[], method: string): Partial<OperationEntry> {
-  const known = services.map(service => service.operations?.[method]).filter(rules => rules !== undefined);
-  if (known.length === 1 && !known[0].unreadable) return known[0];
-  let reason = "its module does not have its access rules, build it again";
-  if (known.length > 1) reason = "several services of this class name have it";
-  else if (known.length) reason = `the build cannot read ${known[0].unreadable!.join(", ")}, use literals or constants`;
+  const known = services.flatMap(({ operations = {} }) =>
+    Object.hasOwn(operations, method) ? [operations[method]] : []
+  );
+  let reason: string;
+  if (!known.length || services.some(service => !service.operations)) {
+    reason = "the module of its service does not have its access rules, build it again";
+  } else if (known.length > 1) {
+    reason = "several services of this class name have it";
+  } else if (known[0].unreadable) {
+    reason = `the build cannot read ${known[0].unreadable.join(", ")}, use literals or constants`;
+  } else {
+    return known[0];
+  }
   useLog("WARN", `Operation ${id} is exported for the system only: ${reason}`);
   return { hidden: true, permission: "FALSE" };
 }

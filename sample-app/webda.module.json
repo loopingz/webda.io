@@ -154,7 +154,8 @@
         "type": "object",
         "title": "AnotherService"
       },
-      "Configuration": "lib/services/compiler.service:AnotherServiceParameters"
+      "Configuration": "lib/services/compiler.service:AnotherServiceParameters",
+      "operations": {}
     },
     "WebdaDemo/CustomReusableService": {
       "Import": "lib/services/reusable.service:default",
@@ -183,7 +184,8 @@
         "type": "object",
         "title": "CustomReusableService"
       },
-      "Configuration": "lib/services/reusable.service:CustomReusableServiceParameters"
+      "Configuration": "lib/services/reusable.service:CustomReusableServiceParameters",
+      "operations": {}
     },
     "WebdaDemo/FourthOtherService": {
       "Import": "lib/services/compiler.service:FourthOtherService",
@@ -237,7 +239,8 @@
         "type": "object",
         "title": "FourthOtherService"
       },
-      "Configuration": "lib/services/compiler.service:FourthServiceParameters"
+      "Configuration": "lib/services/compiler.service:FourthServiceParameters",
+      "operations": {}
     },
     "WebdaDemo/QueueService": {
       "Import": "lib/services/compiler.service:QueueService",
@@ -318,7 +321,8 @@
         "type": "object",
         "title": "QueueService"
       },
-      "Configuration": "node_modules/@webda/core/lib/queues/memoryqueue.service:MemoryQueueParameters"
+      "Configuration": "node_modules/@webda/core/lib/queues/memoryqueue.service:MemoryQueueParameters",
+      "operations": {}
     },
     "WebdaDemo/SecondOtherService": {
       "Import": "lib/services/compiler.service:SecondOtherService",
@@ -365,7 +369,8 @@
         "type": "object",
         "title": "SecondOtherService"
       },
-      "Configuration": "lib/services/compiler.service:AnotherServiceParameters"
+      "Configuration": "lib/services/compiler.service:AnotherServiceParameters",
+      "operations": {}
     },
     "WebdaDemo/SimpleService": {
       "Import": "lib/services/compiler.service:SimpleService",
@@ -389,7 +394,8 @@
         "type": "object",
         "title": "SimpleService"
       },
-      "Configuration": "node_modules/@webda/core/lib/services/serviceparameters:ServiceParameters"
+      "Configuration": "node_modules/@webda/core/lib/services/serviceparameters:ServiceParameters",
+      "operations": {}
     },
     "WebdaDemo/TestCommandService": {
       "Import": "lib/services/capabilities-commands.service:TestCommandService",
@@ -450,7 +456,8 @@
             }
           }
         }
-      }
+      },
+      "operations": {}
     },
     "WebdaDemo/ThirdOtherService": {
       "Import": "lib/services/compiler.service:ThirdOtherService",
@@ -474,7 +481,8 @@
         "type": "object",
         "title": "ThirdOtherService"
       },
-      "Configuration": "node_modules/@webda/core/lib/services/serviceparameters:ServiceParameters"
+      "Configuration": "node_modules/@webda/core/lib/services/serviceparameters:ServiceParameters",
+      "operations": {}
     }
   },
   "models": {

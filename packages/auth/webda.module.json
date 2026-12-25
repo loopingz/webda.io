@@ -438,7 +438,8 @@
         "type": "object",
         "title": "SmsMfaService"
       },
-      "Configuration": "lib/mfa/sms.service:SmsMfaParameters"
+      "Configuration": "lib/mfa/sms.service:SmsMfaParameters",
+      "operations": {}
     },
     "Webda/TotpService": {
       "Import": "lib/mfa/totp.service:TotpService",
@@ -517,7 +518,8 @@
         "type": "object",
         "title": "TotpService"
       },
-      "Configuration": "lib/mfa/totp.service:TotpParameters"
+      "Configuration": "lib/mfa/totp.service:TotpParameters",
+      "operations": {}
     }
   },
   "models": {},

@@ -82,7 +82,8 @@
         "type": "object",
         "title": "AMQPPubSubService"
       },
-      "Configuration": "lib/pubsub.service:AMQPPubSubParameters"
+      "Configuration": "lib/pubsub.service:AMQPPubSubParameters",
+      "operations": {}
     },
     "Webda/AMQPQueue": {
       "Import": "lib/queue.service:default",
@@ -174,7 +175,8 @@
         "type": "object",
         "title": "AMQPQueue"
       },
-      "Configuration": "lib/queue.service:AMQPQueueParameters"
+      "Configuration": "lib/queue.service:AMQPQueueParameters",
+      "operations": {}
     }
   },
   "models": {},

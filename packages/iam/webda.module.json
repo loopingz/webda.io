@@ -131,7 +131,8 @@
         "type": "object",
         "title": "IAMService"
       },
-      "Configuration": "lib/iam.service:IAMServiceParameters"
+      "Configuration": "lib/iam.service:IAMServiceParameters",
+      "operations": {}
     }
   },
   "models": {

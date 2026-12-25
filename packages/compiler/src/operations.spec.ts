@@ -62,28 +62,46 @@ class OperationsTest {
       "TaskService.Dynamic": closed
     };
     assert.deepStrictEqual(rulesOf({ "App/TaskService": {} }), unknown, "module built before the rules were recorded");
+    // Two services of the same class name share their operation ids
+    const shared = (lib: any) => rulesOf({ "App/TaskService": { operations }, "Lib/TaskService": lib });
+    assert.deepStrictEqual(shared({ operations }), unknown, "both have the operations");
+    assert.deepStrictEqual(shared({}), unknown, "the operations of one are unknown");
+    assert.deepStrictEqual(shared({ operations: {} }), rulesOf({ "App/TaskService": { operations } }));
+    // Not a rule: a member every object has
     assert.deepStrictEqual(
-      rulesOf({ "App/TaskService": { operations }, "Lib/TaskService": { operations } }),
-      unknown,
-      "two services for one operation id"
+      generateOperations({
+        beans: { "App/TaskService": { operations: {} } },
+        schemas: { "TaskService.toString.input": { type: "object" } }
+      } as any).operations["TaskService.ToString"].permission,
+      "FALSE"
     );
   }
 
   @test
-  carriesTheSecondFactorOfModelAndBehaviorActions() {
+  carriesTheVersionOfTheFormat() {
+    // The one `AsyncJobService` of `@webda/async` trusts
+    assert.strictEqual(generateOperations({} as any).format, 2);
+  }
+
+  @test
+  carriesTheAccessRulesOfModelAndBehaviorActions() {
     const { operations } = generateOperations({
       models: {
         "App/Task": {
           Relations: { behaviors: [{ attribute: "approval", behavior: "App/Approval" }] },
-          Actions: { archive: { maxMfaAge: 600 }, plain: {} }
+          Actions: { archive: { maxMfaAge: 600, permission: "role = 'hr'", rest: false }, plain: {} }
         }
       },
-      behaviors: { "App/Approval": { Actions: { set: { maxMfaAge: "10m" } } } },
+      behaviors: { "App/Approval": { Actions: { set: { maxMfaAge: "10m", hidden: true, grpc: false } } } },
       schemas: {}
     } as any);
     assert.strictEqual(operations["Task.Archive"].maxMfaAge, 600);
+    assert.strictEqual(operations["Task.Archive"].permission, "role = 'hr'");
+    assert.strictEqual(operations["Task.Archive"].rest, false);
     assert.strictEqual(operations["Task.Approval.Set"].maxMfaAge, "10m");
-    assert.ok(!("maxMfaAge" in operations["Task.Plain"]));
+    assert.strictEqual(operations["Task.Approval.Set"].hidden, true);
+    assert.strictEqual(operations["Task.Approval.Set"].grpc, false);
+    assert.deepStrictEqual(Object.keys(operations["Task.Plain"]).sort(), ["id", "input", "output", "rest"]);
   }
 
   @test

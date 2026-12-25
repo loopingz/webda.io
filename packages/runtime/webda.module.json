@@ -44,7 +44,8 @@
         "type": "object",
         "title": "ClusterService"
       },
-      "Configuration": "lib/services/cluster.service:ClusterServiceParameters"
+      "Configuration": "lib/services/cluster.service:ClusterServiceParameters",
+      "operations": {}
     },
     "Webda/EchoService": {
       "Import": "lib/services/echo.service:EchoService",
@@ -81,7 +82,8 @@
         "type": "object",
         "title": "EchoService"
       },
-      "Configuration": "lib/services/echo.service:EchoServiceParameters"
+      "Configuration": "lib/services/echo.service:EchoServiceParameters",
+      "operations": {}
     },
     "Webda/InvitationService": {
       "Import": "lib/services/invitationservice.service:InvitationService",
@@ -165,7 +167,8 @@
         "type": "object",
         "title": "InvitationService"
       },
-      "Configuration": "lib/services/invitationservice.service:InvitationParameters"
+      "Configuration": "lib/services/invitationservice.service:InvitationParameters",
+      "operations": {}
     },
     "Webda/PasswordEncryptionService": {
       "Import": "lib/utils/password.service:PasswordEncryptionService",
@@ -189,7 +192,8 @@
         "type": "object",
         "title": "PasswordEncryptionService"
       },
-      "Configuration": "node_modules/@webda/core/lib/services/serviceparameters:ServiceParameters"
+      "Configuration": "node_modules/@webda/core/lib/services/serviceparameters:ServiceParameters",
+      "operations": {}
     },
     "Webda/ProxyService": {
       "Import": "lib/services/proxy.service:ProxyService",
@@ -237,7 +241,8 @@
         "type": "object",
         "title": "ProxyService"
       },
-      "Configuration": "lib/services/proxy.service:ProxyParameters"
+      "Configuration": "lib/services/proxy.service:ProxyParameters",
+      "operations": {}
     },
     "Webda/VersionService": {
       "Import": "lib/services/version.service:VersionService",
@@ -270,7 +275,8 @@
         "type": "object",
         "title": "VersionService"
       },
-      "Configuration": "lib/services/version.service:VersionServiceParameters"
+      "Configuration": "lib/services/version.service:VersionServiceParameters",
+      "operations": {}
     }
   },
   "models": {

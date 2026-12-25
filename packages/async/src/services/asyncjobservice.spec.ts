@@ -1095,47 +1095,182 @@ class AsyncJobServiceTest extends AsyncTest {
     }
   }
 
-  @test
-  async exportedAccessRulesApplyToTheProxies() {
+  /**
+   * Run a test with a service that launches the operations of another application
+   * @param run - the test: the service, how to launch an operation by the route, the warnings, the ids listed
+   */
+  async withRemote(
+    run: (
+      service: AsyncJobService,
+      launch: (operationId: string, role?: string) => Promise<string>,
+      warnings: string[],
+      list: () => Promise<string[]>
+    ) => Promise<void>
+  ) {
     const service = await this.addService(
       AsyncJobService,
       { type: "Webda/AsyncJobService", queue: "AsyncQueue", runners: ["LocalRunner"] },
       "async"
     );
     service.operationModel = AsyncOperationAction;
+    const warnings: string[] = [];
+    const log = sinon.stub(service, "log").callsFake((level, ...args) => {
+      if (level === "WARN") warnings.push(args.join(" "));
+    });
+    const launch = async (operationId: string, role?: string) => {
+      const context = await this.newContext();
+      await context.newSession();
+      context.getSession<any>().role = role;
+      context.getParameters().operationId = operationId;
+      await service.launchOperation(context);
+      return JSON.parse(context.getOutput()).status;
+    };
+    const list = async () => {
+      const context = await this.newContext();
+      await service.listOperations(context);
+      return JSON.parse(context.getOutput());
+    };
     try {
-      // The export of another application: nothing here knows the rules but the file
-      service.registerOperations(<any>{
-        operations: {
-          "Remote.Guarded": { id: "Remote.Guarded", permission: "role = 'admin'" },
-          "Remote.Internal": { id: "Remote.Internal", hidden: true },
-          "Remote.WebOnly": { id: "Remote.WebOnly", grpc: false },
-          "Remote.Closed": { id: "Remote.Closed", hidden: true, permission: "FALSE" }
-        }
-      });
-      const registered = listFullOperations();
-      assert.strictEqual(registered["Remote.Internal"].hidden, true);
-      assert.strictEqual(registered["Remote.WebOnly"].grpc, false);
-      const launch = async (operationId: string, role?: string) => {
-        const context = await this.newContext();
-        await context.newSession();
-        context.getSession<any>().role = role;
-        context.getParameters().operationId = operationId;
-        await service.launchOperation(context);
-        return JSON.parse(context.getOutput()).status;
-      };
-      await assert.rejects(() => launch("Remote.Guarded"), WebdaError.Forbidden);
-      assert.strictEqual(await launch("Remote.Guarded", "admin"), "QUEUED");
-      // The export states that the rules are unknown: no session is enough
-      await assert.rejects(() => launch("Remote.Closed", "admin"), WebdaError.Forbidden);
-      const direct = await this.newContext();
-      await assert.rejects(() => callOperation(direct, "Remote.Guarded"), WebdaError.Forbidden);
+      await run(service, launch, warnings, list);
     } finally {
+      log.restore();
       for (const id of Object.keys(useInstanceStorage().operations).filter(id => id.startsWith("Remote."))) {
         delete useInstanceStorage().operations[id];
       }
       delete useCore().getServices()["async"];
     }
+  }
+
+  @test
+  async exportedAccessRulesApplyToTheProxies() {
+    await this.withRemote(async (service, launch, warnings, list) => {
+      service.registerOperations(<any>{
+        format: 2,
+        operations: {
+          "Remote.Open": { id: "Remote.Open" },
+          "Remote.Guarded": { id: "Remote.Guarded", permission: "role = 'admin'" },
+          "Remote.WebOnly": { id: "Remote.WebOnly", grpc: false, rest: { method: "get", path: "web" } },
+          "Remote.Visible": { id: "Remote.Visible", hidden: false, featureFlag: true, maxMfaAge: "10m" }
+        }
+      });
+      assert.deepStrictEqual(warnings, []);
+      const registered = listFullOperations();
+      assert.strictEqual(registered["Remote.WebOnly"].grpc, false);
+      assert.strictEqual(registered["Remote.Visible"].maxMfaAge, "10m");
+      assert.deepStrictEqual(await list(), ["Remote.Open", "Remote.WebOnly"]);
+      assert.strictEqual(await launch("Remote.Open"), "QUEUED");
+      await assert.rejects(() => launch("Remote.Guarded"), WebdaError.Forbidden);
+      assert.strictEqual(await launch("Remote.Guarded", "admin"), "QUEUED");
+      const direct = await this.newContext();
+      await assert.rejects(() => callOperation(direct, "Remote.Guarded"), WebdaError.Forbidden);
+    });
+  }
+
+  @test
+  async operationsOfAFileWithoutAccessRulesAreClosed() {
+    for (const format of [undefined, 1, 3, "2"]) {
+      await this.withRemote(async (service, launch, warnings, list) => {
+        service.registerOperations(<any>{
+          format,
+          operations: {
+            "Remote.Old": { id: "Remote.Old" },
+            "Remote.Guarded": { id: "Remote.Guarded", permission: "role = 'admin'" }
+          }
+        });
+        assert.deepStrictEqual(await list(), []);
+        for (const id of ["Remote.Old", "Remote.Guarded"]) {
+          await assert.rejects(() => launch(id, "admin"), WebdaError.NotFound);
+          assert.strictEqual(listFullOperations()[id].hidden, true, "no transport serves it");
+          const direct = await this.newContext();
+          await assert.rejects(() => callOperation(direct, id), WebdaError.Forbidden);
+        }
+        assert.strictEqual(warnings.length, 2);
+        assert.match(warnings[0], /Remote\.Old is only available to the system: .*"format": 2/);
+        assert.match(warnings[1], /Remote\.Guarded/);
+      });
+    }
+  }
+
+  @test
+  async operationsWithAMalformedRuleAreClosed() {
+    const malformed: [string, any][] = [
+      ...[null, false, "", " ", { a: 1 }, 1, "role = "].map(value => ["permission", value] as [string, any]),
+      ...[null, "true", 1].map(value => ["hidden", value] as [string, any]),
+      ...[null, "", "soon", -1, {}].map(value => ["maxMfaAge", value] as [string, any]),
+      ...[null, false, "", 1].map(value => ["featureFlag", value] as [string, any]),
+      ...["rest", "graphql", "grpc", "mcp"].flatMap(rule =>
+        [null, "false", 0, []].map(value => [rule, value] as [string, any])
+      )
+    ];
+    await this.withRemote(async (service, launch, warnings, list) => {
+      const operations = Object.fromEntries(
+        malformed.map(([rule, value], i) => [`Remote.Op${i}`, { id: `Remote.Op${i}`, [rule]: value }])
+      );
+      service.registerOperations(<any>{ format: 2, operations: { ...operations, "Remote.Nothing": null } });
+      assert.deepStrictEqual(await list(), []);
+      for (const [i, [rule, value]] of malformed.entries()) {
+        const label = `${rule}: ${JSON.stringify(value)}`;
+        await assert.rejects(() => launch(`Remote.Op${i}`, "admin"), WebdaError.NotFound, label);
+        assert.strictEqual(listFullOperations()[`Remote.Op${i}`].permission, "FALSE", label);
+        assert.ok(warnings[i].includes(`Remote.Op${i} is only available to the system: invalid ${rule}`), label);
+      }
+      await assert.rejects(() => launch("Remote.Nothing"), WebdaError.NotFound);
+      assert.match(warnings.at(-1), /Remote\.Nothing .*invalid entry/);
+    });
+  }
+
+  @test
+  async hiddenOperationsAreLaunchedByTheServerOnly() {
+    const fakeService = new FakeService("fake", new ServiceParameters());
+    this.registerService(fakeService).resolve();
+    // An operation of the application itself, and one of another application: hidden, without permission
+    registerOperation("Remote.Own", { service: "fake", method: "cron2", hidden: true });
+    try {
+      await this.withRemote(async (service, launch, warnings, list) => {
+        service.registerOperations(<any>{
+          format: 2,
+          operations: {
+            "Remote.Own": { id: "Remote.Own" },
+            "Remote.Internal": { id: "Remote.Internal", hidden: true }
+          }
+        });
+        assert.deepStrictEqual(warnings, []);
+        assert.deepStrictEqual(await list(), []);
+        const refusal = (id: string) => (err: any) =>
+          err instanceof WebdaError.NotFound && err.message === `${id} Unknown`;
+        for (const id of ["Remote.Own", "Remote.Internal", "Remote.Missing"]) {
+          await assert.rejects(() => launch(id), refusal(id));
+        }
+        // From the code
+        const context = new SimpleOperationContext();
+        context.setExtension("operation", "Remote.Internal");
+        const action = await service.callOperation(context);
+        assert.strictEqual(action.status, "QUEUED");
+        assert.strictEqual(action.operationId, "Remote.Internal");
+        // From a cron
+        const launched = sinon.spy(service, "launchAction");
+        await service.getCronExecutor(new CronDefinition("* * * * *", {}, "fake", "cron2", "", "Remote.Own"))();
+        const cron = <any>await launched.firstCall.returnValue;
+        assert.strictEqual(cron.status, "QUEUED");
+        assert.strictEqual(cron.operationId, "Remote.Own");
+        assert.strictEqual(cron.system, true);
+      });
+    } finally {
+      delete useInstanceStorage().operations["Remote.Own"];
+      delete useCore().getServices()["fake"];
+    }
+  }
+
+  @test
+  async membersOfAnObjectAreNotOperations() {
+    await this.withRemote(async (service, launch) => {
+      // Without definition file, there is nothing to launch
+      await assert.rejects(() => launch("Remote.Open"), WebdaError.NotFound);
+      service.registerOperations(<any>{ format: 2, operations: { "Remote.Open": { id: "Remote.Open" } } });
+      for (const id of ["constructor", "__proto__", "toString"]) {
+        await assert.rejects(() => launch(id), WebdaError.NotFound, id);
+      }
+    });
   }
 
   @test
@@ -1156,6 +1291,7 @@ class AsyncJobServiceTest extends AsyncTest {
       });
       // Operations without input, or with a void one, need no schema
       service.registerOperations(<any>{
+        format: 2,
         operations: {
           "Async.NoInput": { id: "Async.NoInput" },
           "Async.VoidInput": { id: "Async.VoidInput", input: "void", output: "void" }

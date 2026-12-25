@@ -133,7 +133,8 @@
         "type": "object",
         "title": "CloudEventsReceiver"
       },
-      "Configuration": "lib/services/cloudeventsreceiver.service:CloudEventsReceiverParameters"
+      "Configuration": "lib/services/cloudeventsreceiver.service:CloudEventsReceiverParameters",
+      "operations": {}
     },
     "Webda/KnativeBrokerPubSub": {
       "Import": "lib/services/knativebrokerpubsub.service:KnativeBrokerPubSub",
@@ -196,7 +197,8 @@
         "type": "object",
         "title": "KnativeBrokerPubSub"
       },
-      "Configuration": "lib/services/knativebrokerpubsub.service:KnativeBrokerPubSubParameters"
+      "Configuration": "lib/services/knativebrokerpubsub.service:KnativeBrokerPubSubParameters",
+      "operations": {}
     }
   },
   "models": {},

@@ -133,7 +133,8 @@
         "type": "object",
         "title": "SQLitePubSubService"
       },
-      "Configuration": "lib/sqlitepubsub.service:SQLitePubSubParameters"
+      "Configuration": "lib/sqlitepubsub.service:SQLitePubSubParameters",
+      "operations": {}
     },
     "Webda/SQLiteQueue": {
       "Import": "lib/sqlitequeue.service:default",
@@ -307,7 +308,8 @@
         "type": "object",
         "title": "SQLiteQueueService"
       },
-      "Configuration": "lib/sqlitequeue.service:SQLiteQueueParameters"
+      "Configuration": "lib/sqlitequeue.service:SQLiteQueueParameters",
+      "operations": {}
     },
     "Webda/SQLiteRelationalStore": {
       "Import": "lib/sqliterelationalstore.service:SQLiteRelationalStore",
@@ -704,7 +706,8 @@
           },
           "phase": "resolved"
         }
-      }
+      },
+      "operations": {}
     },
     "Webda/SQLiteStore": {
       "Import": "lib/sqlitestore.service:SQLiteStore",
@@ -940,7 +943,8 @@
           },
           "phase": "initialized"
         }
-      }
+      },
+      "operations": {}
     }
   },
   "models": {},

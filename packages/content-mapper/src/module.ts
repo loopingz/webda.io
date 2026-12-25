@@ -162,7 +162,7 @@ export interface ServiceEntry {
    */
   commands?: Record<string, CommandDefinition>;
   /**
-   * Access rules of the operations, by method name
+   * Access rules of the operations, by method name: always there for a modda or a bean, empty without operation
    */
   operations?: Record<string, OperationAccess>;
 }
@@ -1583,8 +1583,8 @@ function operationAccess(ctx: AnalysisContext, method: MethodDeclaration): Opera
  * A service's `operations`: the access rules of every `@Operation` method, inherited ones included as for their
  * schemas.
  *
- * A method without rules has an empty entry: a service without `operations` comes from a module built before they were
- * recorded.
+ * A method without rules has an empty entry, and a service without operation an empty record: a missing one means that
+ * the module was built before they were recorded.
  * @param ctx - analysis context
  * @param cls - the service class
  * @returns method name to access rules
@@ -2428,8 +2428,7 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     if (object.section !== "moddas" && object.section !== "beans") continue;
     const commands = buildCommands(ctx, declaration);
     if (Object.keys(commands).length > 0) module[object.section][object.name].commands = commands;
-    const operations = buildOperations(ctx, declaration);
-    if (Object.keys(operations).length > 0) module[object.section][object.name].operations = operations;
+    module[object.section][object.name].operations = buildOperations(ctx, declaration);
   }
   for (const { object, declaration, tags } of models) {
     const entry = module.models[object.name];

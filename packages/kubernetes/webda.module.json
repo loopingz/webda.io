@@ -439,7 +439,8 @@
             }
           }
         }
-      }
+      },
+      "operations": {}
     },
     "Webda/KubeRunner": {
       "Import": "lib/services/kuberunner.service:default",
@@ -564,7 +565,8 @@
         "type": "object",
         "title": "KubeRunner"
       },
-      "Configuration": "lib/services/kuberunner.service:KubeRunnerParameters"
+      "Configuration": "lib/services/kuberunner.service:KubeRunnerParameters",
+      "operations": {}
     },
     "Webda/KubernetesClusterService": {
       "Import": "lib/services/cluster.service:KubernetesClusterService",
@@ -701,7 +703,8 @@
         "type": "object",
         "title": "KubernetesClusterService"
       },
-      "Configuration": "lib/services/cluster.service:KubernetesClusterServiceParameters"
+      "Configuration": "lib/services/cluster.service:KubernetesClusterServiceParameters",
+      "operations": {}
     },
     "Webda/KubernetesCrdExporter": {
       "Import": "lib/services/crdexporter.service:default",
@@ -767,7 +770,8 @@
           ],
           "phase": "resolved"
         }
-      }
+      },
+      "operations": {}
     },
     "Webda/KubernetesCronExporter": {
       "Import": "lib/services/cronexporter.service:default",
@@ -817,7 +821,8 @@
           ],
           "phase": "resolved"
         }
-      }
+      },
+      "operations": {}
     },
     "Webda/KubernetesOperator": {
       "Import": "lib/operator/operator.service:KubernetesOperator",
@@ -999,7 +1004,8 @@
           "method": "operator",
           "args": {}
         }
-      }
+      },
+      "operations": {}
     },
     "Webda/KubernetesStore": {
       "Import": "lib/stores/kubernetesstore.service:KubernetesStore",
@@ -1249,7 +1255,8 @@
         "type": "object",
         "title": "KubernetesStore"
       },
-      "Configuration": "lib/stores/kubernetesstore.service:KubernetesStoreParameters"
+      "Configuration": "lib/stores/kubernetesstore.service:KubernetesStoreParameters",
+      "operations": {}
     }
   },
   "models": {},

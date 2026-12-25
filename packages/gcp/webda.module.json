@@ -142,7 +142,8 @@
         "type": "object",
         "title": "FireStore"
       },
-      "Configuration": "lib/services/firestore.service:FireStoreParameters"
+      "Configuration": "lib/services/firestore.service:FireStoreParameters",
+      "operations": {}
     },
     "Webda/GoogleCloudKMS": {
       "Import": "lib/services/kms.service:GCPKMSService",
@@ -170,7 +171,8 @@
         "type": "object",
         "title": "GCPKMSService"
       },
-      "Configuration": "lib/services/kms.service:KMSServiceParameters"
+      "Configuration": "lib/services/kms.service:KMSServiceParameters",
+      "operations": {}
     },
     "Webda/GoogleCloudPubSub": {
       "Import": "lib/services/pubsub.service:default",
@@ -4707,7 +4709,8 @@
         "type": "object",
         "title": "GCPPubSubService"
       },
-      "Configuration": "lib/services/pubsub.service:GCPPubSubParameters"
+      "Configuration": "lib/services/pubsub.service:GCPPubSubParameters",
+      "operations": {}
     },
     "Webda/GoogleCloudQueue": {
       "Import": "lib/services/queue.service:default",
@@ -4802,7 +4805,8 @@
         "type": "object",
         "title": "GCPQueue"
       },
-      "Configuration": "lib/services/queue.service:GCPQueueParameters"
+      "Configuration": "lib/services/queue.service:GCPQueueParameters",
+      "operations": {}
     },
     "Webda/GoogleCloudStorage": {
       "Import": "lib/services/storage.service:default",
@@ -6995,7 +6999,8 @@
         "type": "object",
         "title": "Storage"
       },
-      "Configuration": "lib/services/storage.service:StorageParameters"
+      "Configuration": "lib/services/storage.service:StorageParameters",
+      "operations": {}
     }
   },
   "models": {},

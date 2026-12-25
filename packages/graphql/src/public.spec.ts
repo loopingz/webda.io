@@ -4,10 +4,12 @@ import {
   CoreModel,
   EventRepository,
   MemoryRepository,
+  registerOperation,
   registerRepository,
   runWithContext,
   Service,
   Session,
+  useApplication,
   useContext,
   useCore,
   useService,
@@ -15,7 +17,7 @@ import {
 } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
-import { graphql, GraphQLList, GraphQLObjectType } from "graphql";
+import { graphql, GraphQLList, GraphQLNonNull, GraphQLObjectType, parse, subscribe } from "graphql";
 import { GraphQLService } from "./graphql.service.js";
 import { AnyScalarType } from "./types/any.js";
 import { referenceKey } from "./mutations.js";
@@ -180,6 +182,10 @@ class FeedService extends Service {
   authorizeClientEvent() {
     return true;
   }
+  /** @yields a chunk of any type */
+  async *any() {
+    yield { own: true };
+  }
 }
 
 /**
@@ -233,7 +239,7 @@ class GraphQLPublicFormTest extends WebdaApplicationTest {
         Relations: definition.relations ?? {},
         PrimaryKey: ["uuid"],
         Events: ["Created", "Updated", "Patched", "PartialUpdated"],
-        Schemas: { Input: schema, ...definition.schemas },
+        Schemas: { Input: schema, Output: schema, ...definition.schemas },
         Actions: {},
         Import: "",
         Plural: `${name}s`,
@@ -475,6 +481,161 @@ class GraphQLPublicFormTest extends WebdaApplicationTest {
       this.service.removeListener("Webda.GraphQL.Schema" as any, add);
       this.service.generateSchema();
     }
+  }
+
+  @test
+  async nothingUnconvertedReachesTheObjectScalar() {
+    const note = await Note.ref("n1").get();
+    const holder = { note };
+    const loop: any = { name: "loop" };
+    loop.self = loop;
+    /** Holds a model, without a JSON form of its own */
+    class Wrapper {
+      note = Promise.resolve(note);
+    }
+    async function* stream() {
+      yield note;
+      yield Promise.resolve({ note });
+    }
+    const values: Record<string, () => any> = {
+      promise: () => ({ note: Promise.resolve(note) }),
+      nested: () => ({ a: [Promise.resolve({ b: Promise.resolve([Promise.resolve(note)]) })] }),
+      twice: () => [holder, holder],
+      instance: () => new Wrapper(),
+      encoded: () => ({ toJSON: () => ({ note, toJSON: () => assert.fail("read once") }) }),
+      thenable: () => ({ value: { then: (done: any) => done(note) } }),
+      kept: () => ({ date: new Date(0), bytes: Buffer.from("a"), count: 1, none: null, off: undefined })
+    };
+    const refused: Record<string, () => any> = {
+      stream: () => ({ stream: stream() }),
+      rejected: () => ({ note: Promise.reject(new Error("private detail")) }),
+      loop: () => loop
+    };
+    const lists: Record<string, () => any> = {
+      promises: () => [Promise.resolve(note), note, { note }],
+      set: () => new Set([note]),
+      iterated: stream,
+      notAList: () => holder,
+      noList: () => null
+    };
+    const add = ({ rootFields }: any) => {
+      for (const [name, resolve] of Object.entries({ ...values, ...refused })) {
+        rootFields[name] = { type: AnyScalarType, resolve };
+      }
+      for (const [name, resolve] of Object.entries(lists)) {
+        rootFields[name] = { type: new GraphQLList(AnyScalarType), resolve };
+      }
+      rootFields.matrix = {
+        type: new GraphQLNonNull(new GraphQLList(new GraphQLList(AnyScalarType))),
+        resolve: () => [Promise.resolve([Promise.resolve(note)]), new Set([note])]
+      };
+      rootFields.partial = {
+        type: new GraphQLList(AnyScalarType),
+        resolve: () => [note, Promise.reject(new Error("item failed"))]
+      };
+    };
+    this.service.on("Webda.GraphQL.Schema" as any, add);
+    try {
+      this.service.generateSchema();
+      const read = async (names: string[], userId?: string) => this.run(`{ ${names.join(" ")} }`, userId);
+      const names = [...Object.keys(values), ...Object.keys(lists).filter(name => name !== "notAList"), "matrix"];
+      const { data, errors } = await read(names);
+      assert.strictEqual(errors, undefined);
+      assert.ok(!JSON.stringify(data).includes("hidden"));
+      const dto = data.promise.note;
+      assert.strictEqual(dto.name, "note");
+      assert.deepStrictEqual(data, {
+        promise: { note: dto },
+        nested: { a: [{ b: [dto] }] },
+        twice: [{ note: dto }, { note: dto }],
+        instance: { note: dto },
+        encoded: { note: dto },
+        thenable: { value: dto },
+        kept: { date: "1970-01-01T00:00:00.000Z", bytes: { type: "Buffer", data: [97] }, count: 1, none: null },
+        promises: [dto, dto, { note: dto }],
+        set: [dto],
+        iterated: [dto, { note: dto }],
+        noList: null,
+        matrix: [[dto], [dto]]
+      });
+      // Converted as the caller, whatever was awaited
+      const visible = (await read(["nested", "iterated", "matrix"], "alice")).data;
+      assert.deepStrictEqual(
+        [visible.nested.a[0].b[0], visible.iterated[1].note, visible.matrix[0][0]].map(value => value.secret),
+        ["hidden", "hidden", "hidden"]
+      );
+      // What cannot be read safely is an error, without its details
+      for (const name of Object.keys(refused)) {
+        assert.deepStrictEqual(await read([name]), { data: { [name]: null }, errors: ["Internal server error"] });
+      }
+      const wrong = await read(["notAList"]);
+      assert.strictEqual(wrong.data.notAList, null);
+      assert.match(wrong.errors[0], /Expected Iterable/);
+      // An item that fails does not fail the others
+      assert.deepStrictEqual(await read(["partial"]), { data: { partial: [dto, null] }, errors: ["item failed"] });
+    } finally {
+      this.service.removeListener("Webda.GraphQL.Schema" as any, add);
+      this.service.generateSchema();
+    }
+  }
+
+  @test
+  async aStreamedOperationInTheAggregateSubscription() {
+    useApplication().getSchemas()["Feed.Chunk"] = <any>{ type: "object", "x-webda-stream": true };
+    registerOperation("Feed.Any", { service: "Feed", method: "any", input: "void", output: "Feed.Chunk" } as any);
+    this.service.generateSchema();
+    const events = (await subscribe({
+      schema: this.service.schema,
+      document: parse(`subscription { Aggregate { feedAny Book(uuid: "b1") { name } } }`),
+      contextValue: await this.as()
+    })) as AsyncGenerator<any>;
+    try {
+      // The other fields are not failed by the stream, which is not merged
+      for await (const { data, errors } of events) {
+        assert.strictEqual(errors, undefined);
+        assert.strictEqual(typeof data.Aggregate.feedAny, "object");
+        assert.notStrictEqual(data.Aggregate.feedAny, null);
+        if (data.Aggregate.Book) {
+          assert.strictEqual(data.Aggregate.Book.name, "one");
+          break;
+        }
+      }
+    } finally {
+      await events.return?.(undefined);
+    }
+  }
+
+  @test
+  async rawDataKeepsTheDeclaredAttributes() {
+    const context = await this.as();
+    const patch = {
+      name: "new",
+      auth: { hash: "hidden", kind: "k" },
+      "auth.hash": "hidden",
+      "auth.kind": "k",
+      undeclared: "hidden",
+      constructor: "hidden"
+    };
+    const cleaned = { name: "new", auth: { kind: "k" } };
+    assert.deepStrictEqual(publicEvent({ object: patch, previous: patch, patch }, Account, context), {
+      object: cleaned,
+      previous: cleaned,
+      patch: cleaned
+    });
+    // The write of one attribute by its path
+    (useCore().getModelStore(Account as any) as any).authorizeClientEvent = () => true;
+    await Account.create({ uuid: "a1", name: "a" } as any);
+    const next = reader(
+      await this.service.registerAsyncEventIterator(Account as any, "a1", ["Patched"], context, "Events")
+    );
+    await next();
+    const answer = next();
+    await new Promise(resolve => setImmediate(resolve));
+    await (Account as any).getRepository().setAttribute("a1", "auth.hash", "hidden");
+    assert.deepStrictEqual((await answer).Events.Patched.patch, {});
+    // A model whose attributes are unknown: nothing is sent
+    const unknown: any = { prototype: Account.prototype, Metadata: { Schemas: { ServerOnly: SERVER_ONLY } } };
+    assert.deepStrictEqual(publicEvent({ patch }, unknown, context), { patch: {} });
   }
 
   @test

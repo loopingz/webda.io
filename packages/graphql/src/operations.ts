@@ -259,10 +259,14 @@ export class GraphQLOperationContext extends StreamingOperationContext {
 
   /**
    * Return the chunks, for a subscription field (return() cancels the operation)
+   *
+   * The `Aggregate` subscription does not merge them: the iterator itself is the value of its field, sent as an empty
+   * object.
    * @returns the chunks, for a subscription field (return() cancels the operation)
    */
   chunks(): AsyncIterableIterator<unknown> {
-    const iterator: AsyncIterableIterator<unknown> = {
+    const iterator: AsyncIterableIterator<unknown> & { toJSON: () => object } = {
+      toJSON: () => ({}),
       next: async () => {
         const item = await this.queue.next();
         if (item.done) {

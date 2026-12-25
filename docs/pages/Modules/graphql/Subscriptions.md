@@ -62,8 +62,10 @@ The models of a payload are sent as their `toDTO()`, built as the subscriber. Th
 | The model, or one of its subclasses | `patch`, plain `object` and `previous` | `partial_update` |
 |---|---|---|
 | hides nothing | sent | sent |
-| has `@serverOnly` attributes | sent without them, at any depth | left out |
+| has `@serverOnly` attributes | the declared attributes, without the `@serverOnly` ones at any depth | left out |
 | overrides `toDTO()` or `toJSON()` | left out | left out |
+
+The declared attributes are those of the `Output` schema of the model and its subclasses. A write that names an attribute by its path (`setAttribute(key, "profile.city", ...)`) is not one of them: its `patch` is empty, read the value from `object`.
 
 The other keys of an event are sent as they are: do not put in a custom event a value its subscribers may not see. An event whose `toDTO()` throws is logged and not sent.
 

@@ -442,6 +442,14 @@ Without `getProtectedAttributes`, anyone allowed `"update"` could rewrite the AC
 
 Permissions decide whether an object is returned, not which of its fields: `@serverOnly` attributes are never sent (they are left out of the default `toDTO()` and of the GraphQL types), and `toDTO()` can be overridden for other field-level rules. Every operation transport (REST, GraphQL, gRPC, MCP) answers a model returned by an operation, alone, in an array or in a plain object such as a query page, with its `toDTO()`, called as the caller (`useContext()` is the request context), so a DTO can depend on who asks. The fields of a GraphQL model type, relations included, are read from it too: an attribute `toDTO()` removes is `null`. The target of a GraphQL relation is always read, as the caller: a copy of its attributes stored in the link only gives its key.
 
+Upgrading: a GraphQL link or map whose stored copy held every selected field was answered without reading the targets. Now:
+
+- each target counts in `maxOperationsPerRequest` (10 by default): when a list has more targets than what is left, the whole list is `null` with a `TOO_MANY_OPERATIONS` error. Raise the limit if your clients read longer lists;
+- the `filter` argument is evaluated after the target is loaded, on its current attributes: the targets it leaves out are read and counted too;
+- a target that no longer exists, or that the caller may not read, is left out of the list.
+
+A field of the `Object` scalar is converted at any depth: the promises in its value are awaited, its models are sent as their `toDTO()`, and a value that is circular or holds a stream is an error.
+
 ## Verify
 
 ```bash

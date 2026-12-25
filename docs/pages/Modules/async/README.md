@@ -87,14 +87,19 @@ another application whose workers run the jobs.
 
 The file carries the access rules of the operations: `permission`, `maxMfaAge` and `featureFlag`, checked when a proxy
 is called or launched, and `hidden`, `rest: false`, `graphql: false`, `grpc: false` and `mcp: false`, which keep the
-proxy out of the transports. For the operations of a service, they are the options of `@Operation`:
+proxy out of the transports. `@webda/grpc` applies `grpc: false`, and `hidden` when its `.proto` file names the
+operation, with a fix of its own, released separately. For the operations of a service, the rules are the options of
+`@Operation`:
 
 - write them as literals or constants. `webdac build` warns about an option it cannot read (computed at runtime, spread
   into the options) and exports the operation for the system only: `hidden: true` and `permission: "FALSE"`;
 - it does the same for the operations of a dependency built before the rules were in `webda.module.json`: build the
   dependency again;
 - so is an operation of the file with a rule that is not valid, an empty `permission` for example: the service warns
-  when it loads the file.
+  when it loads the file. It ignores the keys it does not know.
+
+For the actions of a model or a behavior, the file has the options that `webda.module.json` records: always `maxMfaAge`
+and `featureFlag`, and the others with a version of the build that records them for actions, released separately.
 
 `"format": 2` at the root of the file states that its entries have these rules. **A file without it, exported by an
 earlier version, may miss them**: the operations the application does not implement are for the system only, with a

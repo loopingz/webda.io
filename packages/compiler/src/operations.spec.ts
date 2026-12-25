@@ -89,10 +89,13 @@ class OperationsTest {
       models: {
         "App/Task": {
           Relations: { behaviors: [{ attribute: "approval", behavior: "App/Approval" }] },
+          ActionsAccess: true,
           Actions: { archive: { maxMfaAge: 600, permission: "role = 'hr'", rest: false }, plain: {} }
         }
       },
-      behaviors: { "App/Approval": { Actions: { set: { maxMfaAge: "10m", hidden: true, grpc: false } } } },
+      behaviors: {
+        "App/Approval": { ActionsAccess: true, Actions: { set: { maxMfaAge: "10m", hidden: true, grpc: false } } }
+      },
       schemas: {}
     } as any);
     assert.strictEqual(operations["Task.Archive"].maxMfaAge, 600);

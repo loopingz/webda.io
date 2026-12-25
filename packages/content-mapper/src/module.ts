@@ -499,6 +499,42 @@ function hasOperationDecorator(ctx: AnalysisContext, method: Node): boolean {
 }
 
 /**
+ * Errors for the `permissionQuery` option of `@Operation` and `@Action`: the core never checks it, so an operation that
+ * has it instead of `permission` is open to every caller
+ * @param ctx - analysis context
+ * @returns one error per method
+ */
+function permissionQueryErrors(ctx: AnalysisContext): string[] {
+  const errors: string[] = [];
+  const classes = ctx.sourceFiles
+    .filter(sf => !sf.fileName.endsWith(".spec.ts"))
+    .flatMap(sf => sf.statements.filter(statement => is.isClassDeclaration(statement)));
+  for (const cls of classes) {
+    for (const method of cls.members.filter(member => hasOperationDecorator(ctx, member))) {
+      const found = decoratorsOf(method).some(decorator => {
+        const name = decoratorName(ctx, decorator);
+        if (name !== "Action" && name !== "Operation") return false;
+        let options = (decorator.expression as any).arguments?.[0];
+        while (options && (is.isAsExpression(options) || is.isParenthesizedExpression(options))) {
+          options = options.expression;
+        }
+        // The type, to see through a variable or a spread
+        const option =
+          options && ctx.checker.getPropertyOfType(ctx.checker.getTypeAtLocation(options)!, "permissionQuery");
+        // An optional one is in the type of the options, not in the options
+        return option !== undefined && !(option.flags & SymbolFlags.Optional);
+      });
+      if (!found) continue;
+      errors.push(
+        `Operation ${cls.name?.text ?? "default"}.${text(ctx, (method as MethodDeclaration).name)}: permissionQuery is ` +
+          "not supported and nothing checks it, use permission"
+      );
+    }
+  }
+  return errors;
+}
+
+/**
  * Whether a node carries the `static` keyword.
  * @param node - the node
  * @returns true when static
@@ -2351,6 +2387,8 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     const aliases = buildModelAliases(declaration, namespace).filter(alias => alias !== object.name);
     if (aliases.length) entry.Aliases = aliases;
   }
+
+  errors.push(...permissionQueryErrors(ctx));
 
   // Flows: a forbidden construct fails the build, as it is a diagnostic in the editor
   const flows = compileFlows(ctx);

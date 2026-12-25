@@ -253,6 +253,7 @@ Dry mode can be activated via:
 `callOperation` runs every operation through the same steps, whatever the transport:
 
 1. Permission (`permission` query), input validation and operation authorizers (`registerOperationAuthorizer`)
+   (`permissionQuery` is not an option: `webdac build` fails on an operation that has it, use `permission`)
 2. **Transaction begin**: every registered transaction participant is begun
 3. `Webda.BeforeOperation`
 4. The method; a streamed result is fully written to the client before the next step

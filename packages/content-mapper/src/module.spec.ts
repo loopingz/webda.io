@@ -325,6 +325,28 @@ describe("module metadata on a fixture", () => {
   });
 });
 
+describe("module operations", () => {
+  it("refuses the permissionQuery option, which nothing checks", () => {
+    const dir = join(here, "..", "test", "permission-query-fixture");
+    const session = openSession(join(dir, "tsconfig.json"), dir);
+    try {
+      const { errors } = generateWebdaModule(session.ctx, {
+        appPath: dir,
+        rootDir: join(dir, "src"),
+        outDir: join(dir, "lib"),
+        namespace: "Work"
+      });
+      expect(errors.filter(error => error.includes("permissionQuery"))).toEqual(
+        ["Tasks.literal", "Tasks.spread", "Tasks.variable", "Tasks.cast", "Task.run", "default.anonymous"].map(
+          name => `Operation ${name}: permissionQuery is not supported and nothing checks it, use permission`
+        )
+      );
+    } finally {
+      session.dispose();
+    }
+  });
+});
+
 describe("module with a duplicated name", () => {
   it("reports both classes instead of letting the last one win silently", () => {
     const dir = join(here, "..", "test", "duplicate-fixture");

@@ -81,7 +81,9 @@ What to check:
   application that exports it, then deploy the new file.
 - An operations file exported before it had the access rules of the operations (no `"format": 2`) is closed: an
   `AsyncJobService` that loads it keeps the operations of the other application for the system, with a warning for each.
-  Rebuild and deploy it the same way, see [Operations file](../Modules/async/README.md#operations-file).
+  Rebuild and deploy it the same way, see [Operations file](../Modules/async/README.md#operations-file). In a new file,
+  the actions of the models and behaviors stay for the system until their module is built with the version that records
+  their access options.
 - esbuild (Vitest, tsx) generates a constructor that throws for a decorated subclass with a field declared without a
   value when `useDefineForClassFields` is `false`, the default below the `ES2022` target. Adding `@Restrict` can reveal
   it in the tests: set the option to `true`. `webdac build` is not affected.

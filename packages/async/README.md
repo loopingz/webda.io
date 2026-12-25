@@ -105,8 +105,10 @@ operation, with a fix of its own, released separately. For the operations of a s
 - so is an operation of the file with a rule that is not valid, an empty `permission` for example: the service warns
   when it loads the file. It ignores the keys it does not know.
 
-For the actions of a model or a behavior, the file has the options that `webda.module.json` records: always `maxMfaAge`
-and `featureFlag`, and the others with a version of the build that records them for actions, released separately.
+**The actions of a model or a behavior are for the system only** when `webda.module.json` does not state that it has
+their options (`ActionsAccess`): `webdac build` warns about each one. The build that records them is released
+separately. Until you build the module with it, another application cannot launch these actions as jobs. The application
+that implements them still serves them, and the operations of `@Operation` on a service are not affected.
 
 `"format": 2` at the root of the file states that its entries have these rules. **A file without it, exported by an
 earlier version, may miss them**: the operations the application does not implement are for the system only, with a

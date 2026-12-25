@@ -148,8 +148,15 @@ class VisibilityTest {
       "open.token": "kept: free-form",
       "name.first": "kept",
       "unknown.token": "kept: not an attribute",
-      // The key of a record may hold dots
-      byName: { "password.hash": { token: "t", ok: 3 }, "x.y": { ok: 4 }, "x.ok": { ok: 6 } },
+      // The key of a record may hold dots: its entry is kept, without its server-only attributes
+      byName: {
+        "password.hash": { token: "t", ok: 3 },
+        "x.y": { ok: 4 },
+        "github.token": { token: "t", ok: 6 },
+        "https://auth.token.example.com": null,
+        // Not an entry: the value of an attribute
+        "x.token": "t"
+      },
       "byName.john@x.com": { token: "t", ok: 7 },
       "byName.john@x.com.ok": 8,
       "byName.john@x.com.token": "t",
@@ -176,7 +183,12 @@ class VisibilityTest {
       "open.token": "kept: free-form",
       "name.first": "kept",
       "unknown.token": "kept: not an attribute",
-      byName: { "password.hash": { ok: 3 }, "x.y": { ok: 4 }, "x.ok": { ok: 6 } },
+      byName: {
+        "password.hash": { ok: 3 },
+        "x.y": { ok: 4 },
+        "github.token": { ok: 6 },
+        "https://auth.token.example.com": null
+      },
       "byName.john@x.com": { ok: 7 },
       "byName.john@x.com.ok": 8,
       "items[-1]": { ok: 10 },
@@ -246,6 +258,62 @@ class VisibilityTest {
   }
 
   @test
+  keepsTheEntriesOfANestedRecord() {
+    const entry = { type: "object", properties: { token: SERVER_ONLY } };
+    const record = { type: "object", additionalProperties: entry };
+    const schema = {
+      properties: {
+        accounts: record,
+        // A record with a declared attribute, and one of records
+        mixed: { type: "object", properties: { main: entry }, additionalProperties: entry },
+        groups: { type: "object", additionalProperties: record },
+        lists: { type: "object", additionalProperties: { type: "array", items: entry } }
+      }
+    };
+    const names = ["john@x.com", "github.token", "john@mail.token.io", "a[token]", "https://auth.token.example.com"];
+    const entries = (value: () => any) => Object.fromEntries(names.map(name => [name, value()]));
+    const value = {
+      accounts: entries(() => ({ token: "t", ok: 1 })),
+      mixed: { ...entries(() => ({ token: "t", ok: 2 })), main: { token: "t" }, "main.token": { any: "t" } },
+      groups: { "a.token": entries(() => ({ token: "t", ok: 3 })) },
+      lists: entries(() => [{ token: "t", ok: 4 }])
+    };
+    assert.deepStrictEqual(stripServerOnly(value, schema), {
+      accounts: entries(() => ({ ok: 1 })),
+      mixed: { ...entries(() => ({ ok: 2 })), main: {} },
+      groups: { "a.token": entries(() => ({ ok: 3 })) },
+      lists: entries(() => [{ ok: 4 }])
+    });
+    // At the root of the model the key may be a path written by setAttribute()
+    assert.deepStrictEqual(stripServerOnly({ "accounts.github.token": { any: "t" }, "accounts.a.b": {} }, schema), {
+      "accounts.a.b": {}
+    });
+    assert.deepStrictEqual(stripServerOnly({ "github.token": { any: "t" }, "john@x.com": { token: "t" } }, record), {
+      "john@x.com": {}
+    });
+    // The examples of the documentation: kept, and left out
+    for (const [keys, kept] of [
+      [["john@x.com", "john@token.io", "a.token@x.com", "v1.2.3", "https://api.example.com/token", "a.Token"], true],
+      [["github.token", "john@mail.token.io", "https://auth.token.example.com"], false]
+    ] as const) {
+      for (const key of keys) {
+        const written = stripServerOnly({ [`accounts.${key}`]: { ok: 1 } }, schema);
+        assert.deepStrictEqual(written, kept ? { [`accounts.${key}`]: { ok: 1 } } : {}, key);
+        assert.deepStrictEqual(stripServerOnly({ [key]: { ok: 1 } }, record), kept ? { [key]: { ok: 1 } } : {}, key);
+      }
+    }
+    // The root is always read as a root, even when it was already met below another object
+    const holder: any = { properties: {}, additionalProperties: entry };
+    holder.properties.child = holder;
+    const child = { "github.token": { any: "t" } };
+    const visited: VisitedSchemas = new WeakMap();
+    stripServerOnly({ child }, holder, holder, visited);
+    assert.deepStrictEqual(child, { "github.token": { any: "t" } });
+    stripServerOnly(child, holder, holder, visited);
+    assert.deepStrictEqual(child, {});
+  }
+
+  @test
   noPathReachesAServerOnlyValue() {
     // A fixed seed: a failure can be reproduced
     let seed = 42;
@@ -258,29 +326,39 @@ class VisibilityTest {
     const NAMES = ["a", "b", "c.d", "e"];
     /**
      * @param depth - the levels left
-     * @returns a random schema: records, arrays, dotted names, server-only leaves named `secret` or `s.t`
+     * @returns a random schema: records, arrays, dotted names, server-only leaves named `secret`, `s.t` or `vault`
      */
     const build = (depth: number): any => {
       if (depth === 0) return { type: "string" };
       const kind = random(4);
       if (kind === 0) return { type: "array", items: build(depth - 1) };
       if (kind === 1) return { type: "object", additionalProperties: build(depth - 1) };
-      const properties: any = { [pick(["secret", "s.t"])]: { ...SERVER_ONLY } };
+      const properties: any = { [pick(["secret", "s.t", "vault"])]: { ...SERVER_ONLY } };
       for (const name of NAMES) if (random(2)) properties[name] = build(depth - 1);
       return { type: "object", properties };
     };
+    /** Keys of the entries of a record: the last ones also read as the path of a server-only attribute */
+    const KEYS = ["k", "john@x.com", "github.secret", "a.vault.b"];
     /**
      * @param schema - a schema
-     * @returns a value following it, the marker in its server-only leaves
+     * @param secrets - whether to fill the server-only leaves, with the marker or an object holding it
+     * @returns a value following it
      */
-    const fill = (schema: any): any => {
-      if (schema.serverOnly) return MARKER;
-      if (schema.items) return [fill(schema.items), fill(schema.items)];
+    const fill = (schema: any, secrets: boolean): any => {
+      if (schema.items) return [fill(schema.items, secrets), fill(schema.items, secrets)];
       if (schema.additionalProperties) {
-        return { k: fill(schema.additionalProperties), "john@x.com": fill(schema.additionalProperties) };
+        const names = schema.additionalProperties.type === "string" ? KEYS.slice(0, 2) : KEYS;
+        return Object.fromEntries(names.map(name => [name, fill(schema.additionalProperties, secrets)]));
       }
       if (!schema.properties) return "public";
-      return Object.fromEntries(Object.entries(schema.properties).map(([name, child]) => [name, fill(child)]));
+      return Object.fromEntries(
+        Object.entries<any>(schema.properties)
+          .filter(([, child]) => secrets || !child.serverOnly)
+          .map(([name, child]) => [
+            name,
+            child.serverOnly ? (name === "vault" ? { v: MARKER } : MARKER) : fill(child, secrets)
+          ])
+      );
     };
     const notations = [
       (path: string, name: string) => `${path}.${name}`,
@@ -292,31 +370,40 @@ class VisibilityTest {
     let kept = 0;
     for (let run = 0; run < 2000; run++) {
       const schema = { type: "object", properties: { top: build(4), secret: SERVER_ONLY } };
-      const value: any = fill(schema);
+      const value: any = fill(schema, true);
       // Walk to a random place of the value
       const names: string[] = [];
       const parents: any[] = [value];
-      for (let level = random(6) + 1, current = value; level > 0 && typeof current === "object"; level--) {
+      for (
+        let level = random(6) + 1, current = value;
+        level > 0 && typeof current === "object" && current.v !== MARKER;
+        level--
+      ) {
         const name = names.length === 0 ? "top" : pick(Object.keys(current));
         names.push(name);
         current = current[name];
         parents.push(current);
       }
-      // Write it again in one of the objects above it, under its path from there
+      // Write it again under its path: from the root like setAttribute(), or from an object below for a scalar
       const target = parents.pop();
-      const from = pick([...parents.keys()].filter(index => !Array.isArray(parents[index])));
+      const from =
+        typeof target === "object" ? 0 : pick([...parents.keys()].filter(index => !Array.isArray(parents[index])));
       const holder = parents[from];
       const key = names.slice(from).reduce((path, name) => pick(notations)(path, name));
       holder[key] = structuredClone(target);
       stripServerOnly(value, schema);
       assert.ok(!JSON.stringify(value).includes(MARKER), `${key} in ${JSON.stringify(schema)}`);
-      if (target === MARKER) {
+      const ambiguous = names.slice(from).some(name => name === "github.secret" || name === "a.vault.b");
+      if (target === MARKER || target.v === MARKER) {
         assert.ok(!Object.hasOwn(holder, key), key);
         removed++;
-      } else {
+      } else if (!ambiguous) {
         assert.ok(Object.hasOwn(holder, key), `${key} in ${JSON.stringify(schema)}`);
         kept++;
       }
+      // Nothing else is lost: every entry of the records is still there
+      if (key !== names[from]) delete holder[key];
+      assert.deepStrictEqual(value, fill(schema, false));
     }
     // Both cases were met
     assert.ok(removed > 100 && kept > 100, `${removed} removed, ${kept} kept`);
@@ -345,7 +432,11 @@ class VisibilityTest {
       "tree.secret",
       "tree.children.children.0.secret",
       // The key of a record may hold dots
-      "byName.john@x.com.token"
+      "byName.john@x.com.token",
+      // Empty segments and other notations read the same attribute
+      "password..hash",
+      ".password.hash.",
+      "password[hash]"
     ]) {
       assert.strictEqual(isServerOnlyPath(SCHEMA, path.split(".")), true, path);
     }
@@ -369,6 +460,7 @@ class VisibilityTest {
       assert.strictEqual(isServerOnlyPath(SCHEMA, path.split(".")), false, path);
     }
     assert.strictEqual(isServerOnlyPath(SCHEMA, []), false);
+    assert.strictEqual(isServerOnlyPath(SCHEMA, ["", ""]), false);
     assert.strictEqual(isServerOnlyPath(undefined, ["hash"]), false);
     // Never an endless walk on a schema describing itself
     const deep: any = { type: "array" };

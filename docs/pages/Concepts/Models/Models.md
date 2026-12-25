@@ -238,6 +238,18 @@ default `toDTO()` treats it as the attribute it names, and leaves it out when th
 The key of a record may hold dots too (`byEmail.john@x.com.token`), so a path can have several readings: it is
 `@serverOnly` as soon as one of them is, here, in a client query and in an `UPDATE` statement.
 
+The entries of a record held by the model are always kept, whatever their key: only the `@serverOnly` attributes inside
+them are left out. An entry is left out of the DTO, without an error, only when its key is at the root of the model:
+written by its path (`setAttribute("accounts.github.token", {...})`), or in a model that is a record itself (an index
+signature). It is when the key, split on `.`, `[` and `]`, has a segment after the first one of the entry that is the
+name (case-sensitive) of a `@serverOnly` attribute of the entries. With a `@serverOnly` attribute `token`:
+
+- kept: `john@x.com`, `john@token.io`, `a.token@x.com`, `v1.2.3`, `https://api.example.com/token`;
+- left out: `github.token`, `john@mail.token.io`, `https://auth.token.example.com`.
+
+A client that sends the DTO back would then delete the entry: write the whole record (`setAttribute("accounts", {...})`)
+when its keys may read so.
+
 The compiler records the `@serverOnly` attributes of a model in its metadata (`Schemas.ServerOnly` in
 `webda.module.json`), read from the declaration of the class: a model overriding `toJSON()` keeps them.
 

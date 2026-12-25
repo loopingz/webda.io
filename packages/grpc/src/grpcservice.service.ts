@@ -104,6 +104,20 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
   }
 
   /**
+   * Get the operations gRPC serves: the filtered ones, without those kept out of the transports (`hidden`) or of
+   * this one (`grpc: false`)
+   *
+   * The generated .proto file and the served methods both come from it: a method that a .proto file names is not served
+   * when its operation is not here.
+   * @returns filtered map of operation id to definition
+   */
+  getOperations(): Record<string, OperationDefinition> {
+    return Object.fromEntries(
+      Object.entries(super.getOperations()).filter(([, operation]) => !operation.hidden && operation.grpc !== false)
+    );
+  }
+
+  /**
    * Generate a .proto file from the current operation registry.
    *
    * @returns a promise that resolves when the proto file has been written to disk

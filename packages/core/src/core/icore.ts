@@ -1,4 +1,3 @@
-import { QueryValidator } from "@webda/ql";
 import type { WebdaQLString } from "@webda/ql";
 import { AbstractService } from "../services/iservice.js";
 import type { Model, ModelClass } from "@webda/models";
@@ -294,10 +293,6 @@ export function Bean(constructor: Function) {
  * Define an operation within webda app
  */
 export interface OperationDefinitionInfo extends OperationDefinition {
-  /**
-   * Contains the parse permission query
-   */
-  permissionQuery?: QueryValidator;
   /**
    * Contains the parsed `maxMfaAge`, in seconds
    */

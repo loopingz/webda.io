@@ -43,6 +43,11 @@ import { useMetric } from "../metrics/metrics.js";
 import { Counter } from "prom-client";
 
 /**
+ * Parsed `permission` queries, by their text: kept out of the operations, whose keys are the options of their author
+ */
+const permissionValidators = new Map<string, QueryValidator>();
+
+/**
  * Check if an operation can be executed with the current context
  * Not checking the input use `checkOperation` instead to check everything
  *
@@ -56,7 +61,7 @@ import { Counter } from "prom-client";
 export function checkOperationPermission(
   context: OperationContext,
   operationId: string,
-  operation: OperationDefinition & { permissionQuery?: QueryValidator } = useInstanceStorage().operations[operationId]
+  operation: OperationDefinition = useInstanceStorage().operations[operationId]
 ): boolean {
   if (!operation) {
     throw new WebdaError.NotFound(`${operationId} Unknown`);
@@ -65,8 +70,12 @@ export function checkOperationPermission(
     return true;
   }
   if (operation.permission) {
-    operation.permissionQuery ??= new QueryValidator(operation.permission);
-    return operation.permissionQuery.eval(context.getSession());
+    let validator = permissionValidators.get(operation.permission);
+    if (!validator) {
+      validator = new QueryValidator(operation.permission);
+      permissionValidators.set(operation.permission, validator);
+    }
+    return validator.eval(context.getSession());
   }
   return true;
 }
@@ -1290,6 +1299,7 @@ export function listFullOperations(): { [key: string]: OperationDefinition } {
  * Register a new operation within the app
  * @param operationId - the operation identifier
  * @param definition - the definition object
+ * @throws FatalInitError when the definition has a `permissionQuery`
  */
 export function registerOperation(
   operationId: string,
@@ -1298,6 +1308,11 @@ export function registerOperation(
   // Check operation naming convention
   if (!operationId.match(/^([A-Z][A-Za-z0-9]*\.)*([A-Z][a-zA-Z0-9]*)$/)) {
     throw new Error(`OperationId ${operationId} must match ^([A-Z][A-Za-z0-9]*.)*([A-Z][a-zA-Z0-9]*)$`);
+  }
+
+  // Nothing would check it: an operation built before the build refused it would be open to every caller
+  if ((definition as OperationParameters).permissionQuery !== undefined) {
+    throw new WebdaError.FatalInitError(`Operation ${operationId}: permissionQuery is not supported, use permission`);
   }
 
   if (definition.featureFlag === true) {
@@ -1385,7 +1400,7 @@ interface OperationParameters {
    */
   permission?: string;
   /**
-   * Not supported: nothing checks it, and `webdac build` fails when it is present. Use `permission`
+   * Not supported: `webdac build` and the registration of the operation fail when it is present. Use `permission`
    */
   permissionQuery?: string;
   /**

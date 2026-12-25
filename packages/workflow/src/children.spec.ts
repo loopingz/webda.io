@@ -117,7 +117,6 @@ class ChildrenTest extends WorkflowTestBase {
     const child = this.child();
     const op: any = useInstanceStorage().operations[child.id];
     op.permission = "userId = 'bob'";
-    delete op.permissionQuery;
     try {
       const catching = (id: string, operation: string, input: any) => ({
         kind: "try" as const,
@@ -148,7 +147,6 @@ class ChildrenTest extends WorkflowTestBase {
       assert.strictEqual((await this.instance(bobs)).output, 2);
     } finally {
       delete op.permission;
-      delete op.permissionQuery;
     }
   }
 
@@ -191,7 +189,6 @@ class ChildrenTest extends WorkflowTestBase {
     const child = this.child();
     const op: any = useInstanceStorage().operations[child.id];
     op.permission = "userId = 'bob'";
-    delete op.permissionQuery;
     const claim = vi.spyOn(this.service as any, "claim").mockResolvedValueOnce(false);
     try {
       const parent = this.flow([task("p/child", child.id, { lit: { x: 1 } })]);
@@ -204,7 +201,6 @@ class ChildrenTest extends WorkflowTestBase {
     } finally {
       claim.mockRestore();
       delete op.permission;
-      delete op.permissionQuery;
     }
   }
 

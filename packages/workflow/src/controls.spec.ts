@@ -18,7 +18,6 @@ class ControlsTest extends WorkflowTestBase {
   guardedFor(userId: string) {
     const guarded: any = useInstanceStorage().operations["FlowTest.Guarded"];
     guarded.permission = `userId = '${userId}'`;
-    delete guarded.permissionQuery;
   }
 
   @test

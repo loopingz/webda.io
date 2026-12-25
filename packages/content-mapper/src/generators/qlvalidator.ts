@@ -87,9 +87,18 @@ function openQuote(text: string, quote: string): string {
   return quote;
 }
 
+/** Operators whose result is, or can be, their right operand only: `??=` and the like can also keep a variable */
+const RIGHT_VALUE = new Set<SyntaxKind>([
+  SyntaxKind.CommaToken,
+  SyntaxKind.EqualsToken,
+  SyntaxKind.QuestionQuestionEqualsToken,
+  SyntaxKind.BarBarEqualsToken,
+  SyntaxKind.AmpersandAmpersandEqualsToken
+]);
+
 /**
  * Expressions giving its value to an expression: the ones in parentheses or in a type assertion, the branches of a
- * condition, the operands of `??`, `||` and `&&`
+ * condition, the operands of `??`, `||` and `&&`, the last one of a `,`, the assigned one of a `=`
  * @param node - the expression
  * @returns the expressions it takes its value from, undefined for any other expression
  */
@@ -113,6 +122,9 @@ function valueSources(node: any): any[] | undefined {
     )
   ) {
     return [node.left, node.right];
+  }
+  if (is.isBinaryExpression(node) && RIGHT_VALUE.has(node.operatorToken.kind)) {
+    return [node.right];
   }
   return undefined;
 }

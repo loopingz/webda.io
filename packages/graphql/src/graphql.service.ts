@@ -139,6 +139,21 @@ interface RepositoryEvent {
 }
 
 /**
+ * Make event listeners run as the subscriber: an event is emitted in the context of whoever changed the object
+ * @param context - the subscriber context
+ * @param listeners - the listeners, by event
+ * @returns the listeners to register
+ */
+function listenAs(
+  context: WebContext,
+  listeners: Record<string, (evt: RepositoryEvent) => unknown>
+): Record<string, (evt: RepositoryEvent) => unknown> {
+  return Object.fromEntries(
+    Object.entries(listeners).map(([event, listener]) => [event, evt => runWithContext(context, () => listener(evt))])
+  );
+}
+
+/**
  * Last segment of an identifier (`Webda/User` gives `User`)
  * @param id - the identifier
  * @returns the part after the last `/`
@@ -1814,7 +1829,12 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     };
     // Listen on the model's repository typed events (Created/Updated/...) instead
     // of the legacy Store.* events.
-    return new EventIterator(useRepository(model as any) as unknown as EventEmitter, events, plural, result).iterate();
+    return new EventIterator(
+      useRepository(model as any) as unknown as EventEmitter,
+      listenAs(context, events),
+      plural,
+      result
+    ).iterate();
   }
 
   /**
@@ -1861,7 +1881,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     // Listen on the model's repository typed events instead of legacy Store.* events.
     return new EventIterator(
       useRepository(model as any) as any,
-      events,
+      listenAs(context, events),
       identifier || useModelMetadata(model as any)?.Identifier,
       modelInstance
     ).iterate();
@@ -1919,7 +1939,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     }
     // Source events from the model's repository; authorization above still
     // consults the store via authorizeClientEvent.
-    return new EventIterator(useRepository(model as any) as any, eventsMap, identifier, {
+    return new EventIterator(useRepository(model as any) as any, listenAs(context, eventsMap), identifier, {
       logout: { evt: "nok?" }
     }).iterate();
   }
@@ -1951,6 +1971,20 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       // A close reason is limited to 123 bytes and must not leak internal details
       socket.close(CloseCode.InternalServerError, "Internal server error");
     }
+  }
+
+  /**
+   * Handle a WebSocket message in the context of the request that opened the socket, like an HTTP request
+   * @param caller - the context of the upgrade request
+   * @param run - handles the message
+   * @returns what the handler returns
+   * @throws WebdaError.Forbidden without context: outside of one, the resolvers would run as the application itself
+   */
+  protected async runAsCaller<R>(caller: WebContext | undefined, run: () => Promise<R>): Promise<R> {
+    if (!caller) {
+      throw new WebdaError.Forbidden("WebSocket without caller context");
+    }
+    return runWithContext(caller, run);
   }
 
   /**
@@ -2001,7 +2035,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     this.generateSchema();
     this.createHandlers();
     const storage = useInstanceStorage();
-    this.wss.on("connection", async (socket, request) => {
+    this.wss.on("connection", async (socket, request: IncomingMessage & { webdaContext?: WebContext }) => {
+      const caller = request.webdaContext;
       // a new socket opened, let graphql-ws take over
       const closed = this.wsHandler.opened(
         {
@@ -2012,10 +2047,17 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
             }), // control your data flow by timing the promise resolve
           close: (code, reason) => socket.close(code, reason), // there are protocol standard closures
           onMessage: cb =>
-            socket.on("message", event => this.handleSocketMessage(socket, cb, event.toString(), storage))
+            socket.on("message", event =>
+              this.handleSocketMessage(
+                socket,
+                data => this.runAsCaller(caller, () => cb(data)),
+                event.toString(),
+                storage
+              )
+            )
         },
         // pass values to the `extra` field in the context
-        <any>{ socket, request, context: (<any>request).webdaContext }
+        <any>{ socket, request, context: caller }
       );
       this.log("INFO", "Socket once closed");
       // notify server that the socket closed

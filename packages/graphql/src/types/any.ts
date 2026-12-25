@@ -1,4 +1,3 @@
-import { toOperationOutput } from "@webda/core";
 import { GraphQLScalarType, Kind, valueFromASTUntyped } from "graphql";
 
 /**
@@ -31,8 +30,7 @@ export const AnyScalarType = new GraphQLScalarType({
   name: "Object",
   description: "Arbitrary value: object, array, number, boolean or string",
   parseValue: passThrough,
-  // A model in the value is sent as its DTO, like in any other answer
-  serialize: value => passThrough(toOperationOutput(value)),
+  serialize: passThrough,
   parseLiteral: (ast, variables) =>
     ast.kind === Kind.STRING ? fromJSONString(ast.value) : valueFromASTUntyped(ast, variables)
 });

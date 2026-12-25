@@ -1,6 +1,22 @@
-import { CoreModel, getServerOnlySchema, runWithContext, useModelMetadata, type WebContext } from "@webda/core";
-import { defaultFieldResolver, type GraphQLFieldConfig } from "graphql";
+import {
+  CoreModel,
+  getServerOnlySchema,
+  runWithContext,
+  toOperationOutput,
+  useModelMetadata,
+  type WebContext
+} from "@webda/core";
+import {
+  defaultFieldResolver,
+  getNamedType,
+  isObjectType,
+  type GraphQLField,
+  type GraphQLFieldConfig,
+  type GraphQLSchema
+} from "graphql";
+import { operationError } from "./mutations.js";
 import { publicCopy } from "./operations.js";
+import { AnyScalarType } from "./types/any.js";
 
 /**
  * Public form of the objects being resolved, by the path of the object: a path belongs to one object of one
@@ -37,10 +53,11 @@ function overridesPublicForm(object: any): boolean {
  * @param context - the caller context
  * @param path - the path of the object in the answer
  * @returns the public form
+ * @throws GraphQLError when `toDTO()` throws, an unexpected error without its details
  */
 function publicForm(object: any, context: WebContext, path: object): any {
   if (!publicForms.has(path)) {
-    publicForms.set(path, runWithContext(context, () => object.toDTO()) ?? {});
+    publicForms.set(path, asCaller(context, () => object.toDTO()) ?? {});
   }
   return publicForms.get(path);
 }
@@ -79,28 +96,106 @@ export function publicField(
 }
 
 /**
- * Whether the objects of a model, those of its subclasses included, may hide attributes
- * @param model - the model class
- * @returns true when one of the classes does
+ * Build a value sent to a client, as the caller
+ * @param context - the caller context
+ * @param build - builds the value
+ * @returns the value
+ * @throws GraphQLError when it cannot be built, an unexpected error without its details
  */
-function modelHidesAttributes(model: any): boolean {
-  return hidesAttributes(model.prototype) || (useModelMetadata(model)?.Subclasses ?? []).some(modelHidesAttributes);
+function asCaller<T>(context: WebContext, build: () => T): T {
+  try {
+    return runWithContext(context, build);
+  } catch (err) {
+    throw operationError(err);
+  }
 }
 
 /**
- * A repository event as a subscriber may see it
+ * Fields already converted: a type shared by two schemas is not converted twice
+ */
+const converted = new WeakSet<GraphQLField<any, any>>();
+
+/**
+ * Make every field of the `Object` scalar send the models of its value in their public form, built as the caller
  *
- * The raw data of a write (`patch`, `partial_update`, a plain `object`) is not a model: no `toDTO()` filters it, so it
- * is left out when the objects of the model may hide attributes.
+ * The scalar passes its value through and does not know the caller. It is done on the schema, so a field added by
+ * another service is covered too.
+ * @param schema - the schema
+ * @returns the schema
+ */
+export function convertObjectFields(schema: GraphQLSchema): GraphQLSchema {
+  for (const type of Object.values(schema.getTypeMap()).filter(isObjectType)) {
+    for (const field of Object.values(type.getFields())) {
+      if (getNamedType(field.type) !== AnyScalarType || converted.has(field)) {
+        continue;
+      }
+      converted.add(field);
+      const resolve = field.resolve ?? defaultFieldResolver;
+      /**
+       * The resolver of the field, its value converted
+       * @param source - the parent value
+       * @param args - the arguments
+       * @param context - the caller context
+       * @param info - the field being resolved
+       * @returns the value to send
+       */
+      field.resolve = async function convertedResolve(source, args, context, info) {
+        const value = await resolve(source, args, context, info);
+        return asCaller(context, () => toOperationOutput(value));
+      };
+    }
+  }
+  return schema;
+}
+
+/**
+ * The classes the objects of a model may be of
+ * @param model - the model class
+ * @returns the model and its subclasses
+ */
+function classesOf(model: any): any[] {
+  return [model, ...(useModelMetadata(model)?.Subclasses ?? []).flatMap(classesOf)];
+}
+
+/** What a repository event may hold as raw data: the object before and after a write, and the write itself */
+const RAW_KEYS = ["object", "previous", "patch", "partial_update"];
+
+/**
+ * Raw data of a model without its `@serverOnly` attributes, at any depth
+ * @param data - the data
+ * @param model - the model class, without `toDTO()` nor `toJSON()` of its own
+ * @returns the default public form of an object holding this data
+ */
+function withoutServerOnly(data: object, model: any): object {
+  return Object.create(model.prototype, Object.getOwnPropertyDescriptors(data)).toDTO();
+}
+
+/**
+ * A repository event as a subscriber may see it: the models in it as their DTO
+ *
+ * No `toDTO()` applies to the raw data of a write. When the objects of the model may hide attributes, `object`,
+ * `previous` and `patch` are sent without their `@serverOnly` attributes, or left out when a class overrides
+ * `toDTO()` or `toJSON()`: what it would hide is unknown. `partial_update`, which names attributes and conditions, is
+ * always left out.
  * @param evt - the event
  * @param model - the model class
  * @param context - the subscriber context
  * @returns the payload to send
  */
 export function publicEvent(evt: any, model: any, context: WebContext): unknown {
-  if (modelHidesAttributes(model) || hidesAttributes(evt.object)) {
-    const { patch: _patch, partial_update: _partialUpdate, object, ...payload } = evt;
-    evt = typeof object?.toDTO === "function" ? { ...payload, object } : payload;
+  const isModel = (value: any) => typeof value?.toDTO === "function";
+  const classes = [...classesOf(model), ...(isModel(evt.object) ? [evt.object.constructor] : [])];
+  if (!classes.some(type => hidesAttributes(type.prototype))) {
+    return publicCopy(evt, context);
   }
-  return publicCopy(evt, context);
+  const overridden = classes.some(type => overridesPublicForm(type.prototype));
+  const payload: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries<any>(evt)) {
+    if (!RAW_KEYS.includes(key) || isModel(value)) {
+      payload[key] = value;
+    } else if (!overridden && key !== "partial_update" && value && typeof value === "object") {
+      payload[key] = classes.reduce(withoutServerOnly, value);
+    }
+  }
+  return publicCopy(payload, context);
 }

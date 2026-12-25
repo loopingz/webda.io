@@ -466,8 +466,7 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     result = await this.gql(`{ Computer(uuid: "pc1") { name, owner { name } } }`, "test");
     assert.strictEqual(result.errors, undefined);
     assert.deepStrictEqual(result.data.Computer, { name: "laptop", owner: { name: "User 2" } });
-    // A map: duplicated data of the linked objects, an object that is gone is dropped (when its fields are not all
-    // known the object is read)
+    // A map: the duplicated data of the linked objects only gives their key, an object that is gone is dropped
     await Person.ref("u2").patch({
       laptops: [
         { uuid: "pc1", name: "laptop" },
@@ -477,9 +476,8 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     result = await this.gql(`{ Person(uuid: "u2") { laptops { name owner { name } } } }`, "test");
     assert.strictEqual(result.errors, undefined);
     assert.deepStrictEqual(result.data.Person.laptops, [{ name: "laptop", owner: { name: "User 2" } }]);
-    // Without the need to read them
     result = await this.gql(`{ Person(uuid: "u2") { laptops(filter:"name = 'x'") { name } } }`, "test");
-    assert.deepStrictEqual(result.data.Person.laptops, [{ name: "x" }]);
+    assert.deepStrictEqual(result.data.Person.laptops, []);
   }
 
   @test
@@ -983,12 +981,8 @@ class GraphQLServiceTest extends WebdaApplicationTest {
   async mappedObjectWithoutKeyIsLeftOut() {
     const context = await this.newContext();
     context.setExtension("graphql", { count: 0 });
-    // Not every selected field is known, and there is no key to load the object with: answered like a missing one
-    const field: any = { selectionSet: { selections: [{ kind: Kind.FIELD, name: { value: "owner" } }] } };
-    assert.strictEqual(
-      await this.service.loadListedInstance(<any>{ name: "orphan" }, Computer as any, context, field),
-      null
-    );
+    // There is no key to load the object with: answered like a missing one
+    assert.strictEqual(await this.service.loadListedInstance({ name: "orphan" }, Computer as any, context), null);
     assert.strictEqual(context.getExtension<any>("graphql").count, 1);
   }
 

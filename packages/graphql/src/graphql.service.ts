@@ -29,7 +29,6 @@ import {
   checkModelRestrictions,
   isInstanceRestricted,
   isModelRestricted,
-  hasRestrictedSubclass,
   useInstanceStorage,
   runWithInstanceStorage,
   emitCoreEvent,
@@ -81,7 +80,8 @@ import {
   loadForAction,
   modelOperationError,
   notFound,
-  operationError
+  operationError,
+  referenceKey
 } from "./mutations.js";
 import {
   GRAPHQL_NAME,
@@ -91,7 +91,7 @@ import {
   operationTypeName,
   publicCopy
 } from "./operations.js";
-import { publicEvent, publicField } from "./public.js";
+import { convertObjectFields, publicEvent, publicField } from "./public.js";
 
 /**
  * Key of the lazy total of a query result: the `total` field calls it only when it is selected
@@ -629,15 +629,10 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       if (parent && !serverOnly.includes(parent.attribute) && this.isReachable(parent.model, "get")) {
         fields[parent.attribute] = {
           type: this.modelsMap[parent.model],
-          resolve: async (source, _args, context, info) => {
+          resolve: async (source, _args, context) => {
             this.countOperation(context);
             // Check permission and model exists
-            return this.loadModelInstance(
-              source[parent.attribute] || "",
-              this.app.getModel(parent.model),
-              context,
-              info.fieldNodes?.find(node => node.name.value === parent.attribute)
-            );
+            return this.loadModelInstance(source[parent.attribute] || "", this.app.getModel(parent.model), context);
           }
         };
       }
@@ -646,14 +641,9 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         if (link.type === "LINK") {
           fields[link.attribute] = {
             type: this.modelsMap[link.model],
-            resolve: async (source, _, context, info) => {
+            resolve: async (source, _, context) => {
               // Check permission and model exists
-              return this.loadModelInstance(
-                source[link.attribute] || "",
-                this.app.getModel(link.model),
-                context,
-                info.fieldNodes.find(node => node.name.value === link.attribute)
-              );
+              return this.loadModelInstance(source[link.attribute] || "", this.app.getModel(link.model), context);
             }
           };
         } else {
@@ -666,19 +656,13 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
             },
             // WebdaQL: parsed, its literals sanitized per attribute by parseFilter
             extensions: { [RAW_ARGS]: ["filter"] },
-            resolve: async (source, args, context, info) => {
+            resolve: async (source, args, context) => {
               const src = link.type === "LINKS_MAP" ? Object.values(source[link.attribute]) : source[link.attribute];
               const filter = await this.parseFilter(args.filter, this.app.getModel(link.model));
               return (
                 await Promise.all(
                   ((src || []) as (string | { uuid: string })[]).map(i =>
-                    this.loadListedInstance(
-                      i,
-                      this.app.getModel(link.model),
-                      context,
-                      info.fieldNodes.find(node => node.name.value === link.attribute),
-                      filter
-                    )
+                    this.loadListedInstance(i, this.app.getModel(link.model), context, filter)
                   )
                 )
               ).filter(i => i !== null);
@@ -757,19 +741,13 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           },
           // WebdaQL: parsed, its literals sanitized per attribute by parseFilter
           extensions: { [RAW_ARGS]: ["filter"] },
-          resolve: async (source, args, context, info) => {
+          resolve: async (source, args, context) => {
             const modelDefinition = this.app.getModel(map.model);
             const filter = await this.parseFilter(args.filter, modelDefinition);
             return (
               await Promise.all(
                 ((source[map.attribute] || []) as { uuid: string }[]).map(i =>
-                  this.loadListedInstance(
-                    i,
-                    modelDefinition,
-                    context,
-                    info.fieldNodes.find(node => node.name.value === map.attribute),
-                    filter
-                  )
+                  this.loadListedInstance(i, modelDefinition, context, filter)
                 )
               )
             ).filter(i => i !== null);
@@ -874,22 +852,20 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   /**
    * {@link loadModelInstance} for an element of a list (links, maps): an element the caller may not read, or that
    * no longer exists, is dropped (null) instead of failing the whole list, like a filtered query
-   * @param knownFieldsOrId - UUID string or object with known field values
+   * @param reference - primary key, relation object or stored copy of the target
    * @param model - model class to load from
    * @param context - web context for permission checks
-   * @param info - GraphQL field node describing the selection set
    * @param filter - optional WebdaQL filter to apply to the result
    * @returns the model instance, or null
    */
   async loadListedInstance(
-    knownFieldsOrId: string | { uuid: string; [key: string]: any },
+    reference: unknown,
     model: ModelDefinition<any>,
     context: WebContext,
-    info?: FieldNode,
     filter?: WebdaQL.PartialValidator
   ): Promise<any> {
     try {
-      return await this.loadModelInstance(knownFieldsOrId, model, context, info, filter);
+      return await this.loadModelInstance(reference, model, context, filter);
     } catch (err) {
       if (err instanceof GraphQLError && err.extensions?.code === "NOT_FOUND") {
         return null;
@@ -899,63 +875,26 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   }
 
   /**
-   * Load a model instance, optimizing to skip store reads when all requested fields are already known
-   * @param knownFieldsOrId - UUID string or object with known field values
+   * Load the target of a relation as the caller
+   *
+   * The object holding the relation may store a copy of attributes of the target (links with data, maps). Only the key
+   * is read from it: whether the caller may read the target, and in which form, is decided on the target itself.
+   * @param reference - primary key, relation object or stored copy of the target
    * @param model - model class to load from
    * @param context - web context for permission checks
-   * @param info - GraphQL field node describing the selection set
    * @param filter - optional WebdaQL filter to apply to the result
    * @returns the model instance, or null if filtered out
    */
   async loadModelInstance(
-    knownFieldsOrId: string | { uuid: string; [key: string]: any },
+    reference: unknown,
     model: ModelDefinition<any>,
     context: WebContext,
-    info?: FieldNode,
     filter?: WebdaQL.PartialValidator
   ): Promise<any> {
-    // A parent or link attribute holds a relation object (`ModelLink`), not the uuid: read its key
-    const relation =
-      typeof knownFieldsOrId === "object" &&
-      knownFieldsOrId !== null &&
-      knownFieldsOrId.uuid === undefined &&
-      typeof (knownFieldsOrId as any).getPrimaryKey === "function";
-    const res =
-      typeof knownFieldsOrId === "string"
-        ? { uuid: knownFieldsOrId }
-        : relation
-          ? { uuid: String(knownFieldsOrId.toString()) }
-          : knownFieldsOrId;
-    if (filter && !filter.eval(res)) {
-      return null;
-    }
-    let operation =
-      // Check if we have a valid selection set
-      info === undefined ||
-      info.selectionSet === undefined ||
-      info.selectionSet.selections === undefined ||
-      info.selectionSet.selections.filter(node => node.kind === "Field").length === 0;
-
-    // Check if know all fields already
-    for (const field of (info?.selectionSet?.selections || []).filter(node => node.kind === "Field")) {
-      if (res[(<FieldNode>field).name.value] === undefined) {
-        operation = true;
-        break;
-      }
-    }
-    // We already know the whole answer so no more request needed
-    // unless the target may be of a subclass that restricts its reads: only its class tells
-    if (!operation && (!filter || !filter.wasPartialMatch()) && !hasRestrictedSubclass(model, "get")) {
-      return res;
-    }
-    // Count the operation then and retrieve the model
     this.countOperation(context);
     // A missing object and an object the caller may not read answer the same NOT_FOUND
-    const modelInstance = await loadForAction(model, res.uuid || "", context, "get");
-    if (filter && !filter.eval(modelInstance, false)) {
-      return null;
-    }
-    return modelInstance;
+    const modelInstance = await loadForAction(model, referenceKey(reference, model), context, "get");
+    return filter && !filter.eval(modelInstance, false) ? null : modelInstance;
   }
 
   /**
@@ -1613,13 +1552,13 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     await ctx.init();
     try {
       await callOperation(ctx, id);
+      if (!op.output || op.output === "void") {
+        return true;
+      }
+      return this.modelsMap[op.output] ? ctx.result : publicCopy(ctx.result, ctx);
     } catch (err) {
       throw operationError(err);
     }
-    if (!op.output || op.output === "void") {
-      return true;
-    }
-    return this.modelsMap[op.output] ? ctx.result : publicCopy(ctx.result, ctx);
   }
 
   /**
@@ -2037,19 +1976,21 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     });
     // Every resolver, the ones other services contributed included, receives sanitized arguments
     return sanitizeFieldArguments(
-      new GraphQLSchema({
-        query: new GraphQLObjectType({
-          name: "Query",
-          fields: rootFields
-        }),
-        types: Object.values(this.modelsMap),
-        subscription:
-          Object.keys({ ...subscription }).length > 0
-            ? new GraphQLObjectType({ fields: { ...subscription }, name: "Subscription" })
-            : null,
-        mutation:
-          Object.keys(mutations).length > 0 ? new GraphQLObjectType({ fields: mutations, name: "Mutations" }) : null
-      })
+      convertObjectFields(
+        new GraphQLSchema({
+          query: new GraphQLObjectType({
+            name: "Query",
+            fields: rootFields
+          }),
+          types: Object.values(this.modelsMap),
+          subscription:
+            Object.keys({ ...subscription }).length > 0
+              ? new GraphQLObjectType({ fields: { ...subscription }, name: "Subscription" })
+              : null,
+          mutation:
+            Object.keys(mutations).length > 0 ? new GraphQLObjectType({ fields: mutations, name: "Mutations" }) : null
+        })
+      )
     );
   }
 

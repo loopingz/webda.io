@@ -5,6 +5,7 @@ import {
   EventRepository,
   MemoryRepository,
   registerRepository,
+  runWithContext,
   Service,
   Session,
   useContext,
@@ -14,9 +15,10 @@ import {
 } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
-import { graphql, GraphQLString } from "graphql";
+import { graphql, GraphQLList, GraphQLObjectType } from "graphql";
 import { GraphQLService } from "./graphql.service.js";
 import { AnyScalarType } from "./types/any.js";
+import { referenceKey } from "./mutations.js";
 import { publicCopy } from "./operations.js";
 import { hidesAttributes, publicEvent } from "./public.js";
 
@@ -82,6 +84,20 @@ class Coded extends Open {
   }
 }
 
+/** Holds copies of attributes of its targets */
+class Holder extends Open {
+  notes?: any[];
+  noteMap?: any[];
+  any?: any[];
+}
+
+/** Readable by alice only */
+class Diary extends Open {
+  static canAct(context?: any): boolean {
+    return context.getCurrentUserId() === "alice";
+  }
+}
+
 /** Holds a server-only attribute below an attribute of any type */
 class Account extends Open {
   auth?: any;
@@ -119,6 +135,28 @@ const MODELS: Record<string, { model: any; properties?: any; relations?: any; sc
   Book: {
     model: Book,
     relations: { queries: [{ attribute: "notes", model: "WebdaDemo/Note", targetAttribute: "book" }] }
+  },
+  Diary: { model: Diary },
+  Holder: {
+    model: Holder,
+    properties: {
+      notes: { type: "array", items: { type: "object" } },
+      diaries: { type: "array", items: { type: "object" } },
+      noteMap: { type: "array", items: { type: "object" } },
+      diaryMap: { type: "array", items: { type: "object" } },
+      any: { type: "array", items: { type: "object", properties: { secret: str } } }
+    },
+    relations: {
+      links: [
+        { attribute: "notes", model: "WebdaDemo/Note", type: "LINKS_ARRAY" },
+        { attribute: "diaries", model: "WebdaDemo/Diary", type: "LINKS_ARRAY" }
+      ],
+      maps: [
+        { attribute: "noteMap", model: "WebdaDemo/Note" },
+        { attribute: "diaryMap", model: "WebdaDemo/Diary" }
+      ],
+      polymorphicLinks: [{ attribute: "any", models: ["WebdaDemo/Note", "WebdaDemo/Diary"] }]
+    }
   },
   Shelf: { model: Shelf, subclasses: [SubNote] },
   Silent: { model: Silent },
@@ -306,6 +344,77 @@ class GraphQLPublicFormTest extends WebdaApplicationTest {
   }
 
   @test
+  async storedCopiesOfATargetAreNotSent() {
+    await Diary.create({ uuid: "d1", name: "diary", secret: "private" } as any);
+    const copy = { uuid: "n1", name: "old", secret: "hidden" };
+    const refused = { uuid: "d1", name: "diary", secret: "private" };
+    await Holder.create({
+      uuid: "h1",
+      name: "holder",
+      notes: [copy, { uuid: "gone", secret: "hidden" }],
+      diaries: [refused],
+      noteMap: [copy],
+      diaryMap: [refused],
+      any: [
+        { model: "WebdaDemo/Note", key: "n1" },
+        { model: "WebdaDemo/Diary", key: "d1" }
+      ]
+    } as any);
+    const lists = `{ Holder(uuid: "h1") {
+      notes { uuid name secret } noteMap { uuid name secret } diaries { uuid secret } diaryMap { uuid }
+    } }`;
+    const note = (secret: string | null) => ({ uuid: "n1", name: "note", secret });
+    // The target is read, as the caller: the copy only gives its key, a refused or missing target is left out
+    assert.deepStrictEqual(await this.run(lists), {
+      data: { Holder: { notes: [note(null)], noteMap: [note(null)], diaries: [], diaryMap: [] } }
+    });
+    assert.deepStrictEqual(await this.run(lists, "alice"), {
+      data: {
+        Holder: {
+          notes: [note("hidden")],
+          noteMap: [note("hidden")],
+          diaries: [{ uuid: "d1", secret: "private" }],
+          diaryMap: [{ uuid: "d1" }]
+        }
+      }
+    });
+    // The filter is evaluated on the target too, not on the copy
+    assert.deepStrictEqual(
+      (await this.run(`{ Holder(uuid: "h1") { notes(filter: "name = 'old'") { uuid } } }`)).data.Holder.notes,
+      []
+    );
+    const polymorphic = `{ Holder(uuid: "h1") { any { key target { ... on Note { secret } ... on Diary { secret } } } } }`;
+    assert.deepStrictEqual(await this.run(polymorphic), {
+      data: {
+        Holder: {
+          any: [
+            { key: "n1", target: { secret: null } },
+            { key: "d1", target: null }
+          ]
+        }
+      },
+      errors: ["Object not found"]
+    });
+    assert.deepStrictEqual((await this.run(polymorphic, "alice")).data.Holder.any, [
+      { key: "n1", target: { secret: "hidden" } },
+      { key: "d1", target: { secret: "private" } }
+    ]);
+  }
+
+  @test
+  keysOfARelation() {
+    const slug = { Metadata: { PrimaryKey: ["slug"] } };
+    const pair = { Metadata: { PrimaryKey: ["a", "b"] } };
+    assert.strictEqual(referenceKey("k", slug), "k");
+    assert.strictEqual(referenceKey(null, slug), "");
+    assert.strictEqual(referenceKey({ slug: "k", title: "t" }, slug), "k");
+    assert.strictEqual(referenceKey({ uuid: "k" }, slug), "k");
+    assert.strictEqual(referenceKey({ title: "t" }, slug), "");
+    assert.strictEqual(referenceKey({ getPrimaryKey: () => "k" }, slug), "k");
+    assert.deepStrictEqual(referenceKey({ a: "1", b: "2", c: "3" }, pair), { a: "1", b: "2" });
+  }
+
+  @test
   async otherPublicForms() {
     await Silent.create({ uuid: "s1", name: "silent" } as any);
     assert.deepStrictEqual(await this.run(`{ Silent(uuid: "s1") { name } }`), { data: { Silent: { name: null } } });
@@ -320,7 +429,7 @@ class GraphQLPublicFormTest extends WebdaApplicationTest {
     await Note.create({ uuid: "n2", name: "broken", secret: "hidden" } as any);
     assert.deepStrictEqual(await this.run(`{ Note(uuid: "n2") { secret } }`), {
       data: { Note: { secret: null } },
-      errors: ["public form failed"]
+      errors: ["Internal server error"]
     });
     // A server-only attribute below an attribute of any type; the relations are still followed
     await Account.create({ uuid: "a1", name: "a", auth: { hash: "hidden", kind: "k" }, book: "b1" } as any);
@@ -332,17 +441,38 @@ class GraphQLPublicFormTest extends WebdaApplicationTest {
   @test
   async modelsInAnObjectScalar() {
     const note = await Note.ref("n1").get();
-    this.service.once("Webda.GraphQL.Schema" as any, ({ rootFields }: any) => {
-      rootFields.customNote = { type: AnyScalarType, resolve: () => ({ list: [note] }) };
-      rootFields.customName = { type: GraphQLString, resolve: () => "custom" };
+    const broken = Object.assign(new Note(), { name: "broken" });
+    // A type kept by the service that adds it: it is part of every schema generated
+    const shared = new GraphQLObjectType({
+      name: "SharedNotes",
+      fields: { list: { type: new GraphQLList(AnyScalarType) } }
     });
-    this.service.generateSchema();
+    const add = ({ rootFields }: any) => {
+      rootFields.customNote = { type: AnyScalarType, resolve: async () => ({ list: [note] }) };
+      rootFields.customBroken = { type: AnyScalarType, resolve: () => broken };
+      rootFields.customShared = { type: shared, resolve: () => ({ list: [note] }) };
+    };
+    this.service.on("Webda.GraphQL.Schema" as any, add);
     try {
-      const { data } = await this.run(`{ customNote customName }`);
-      assert.strictEqual(data.customName, "custom");
-      assert.strictEqual(data.customNote.list[0].name, "note");
-      assert.ok(!JSON.stringify(data).includes("hidden"), JSON.stringify(data));
+      this.service.generateSchema();
+      const { resolve } = shared.getFields().list;
+      this.service.generateSchema();
+      assert.strictEqual(shared.getFields().list.resolve, resolve);
+      const source = "{ customNote customShared { list } }";
+      const secrets = ({ data }: any) => [data.customNote.list[0].secret, data.customShared.list[0].secret];
+      // The caller of the request decides, whatever the context it is executed in
+      const [anonymous, alice] = [await this.as(), await this.as("alice")];
+      assert.deepStrictEqual(secrets(await runWithContext(alice, () => this.run(source))), [undefined, undefined]);
+      assert.deepStrictEqual(secrets(await runWithContext(anonymous, () => this.run(source, "alice"))), [
+        "hidden",
+        "hidden"
+      ]);
+      assert.deepStrictEqual(await this.run("{ customBroken }"), {
+        data: { customBroken: null },
+        errors: ["Internal server error"]
+      });
     } finally {
+      this.service.removeListener("Webda.GraphQL.Schema" as any, add);
       this.service.generateSchema();
     }
   }
@@ -392,22 +522,35 @@ class GraphQLPublicFormTest extends WebdaApplicationTest {
       await emit(Note, "n1", "PartialUpdated", { partial_update: { remove_attribute: { condition: "hidden" } } }),
       [{ object_id: "n1" }, { object_id: "n1" }]
     );
-    assert.deepStrictEqual(await emit(Note, "n1", "Updated", { object: { name: "note", secret: "hidden" } }), [
-      { object_id: "n1" },
-      { object_id: "n1" }
-    ]);
-    // A model whose subclass hides attributes, one with a server-only attribute
+    assert.deepStrictEqual(
+      await emit(Note, "n1", "Updated", { object: { secret: "hidden" }, previous: { secret: "hidden" } }),
+      [{ object_id: "n1" }, { object_id: "n1" }]
+    );
+    // A model whose subclass hides attributes
     await Shelf.create({ uuid: "s1", name: "shelf" } as any);
+    assert.deepStrictEqual(await emit(Shelf, "s1", "Patched", { patch: { secret: "hidden" } }), [
+      { object_id: "s1" },
+      { object_id: "s1" }
+    ]);
+    // Only server-only attributes: the raw data is sent without them
     await Account.create({ uuid: "a1", name: "a" } as any);
-    for (const [model, uuid] of [
-      [Shelf, "s1"],
-      [Account, "a1"]
-    ] as [any, string][]) {
-      assert.deepStrictEqual(await emit(model, uuid, "Patched", { patch: { auth: { hash: "hidden" } } }), [
-        { object_id: uuid },
-        { object_id: uuid }
-      ]);
-    }
+    const raw = () => ({ name: "new", auth: { hash: "hidden", kind: "k" } });
+    const patch = raw();
+    const cleaned = { name: "new", auth: { kind: "k" } };
+    assert.deepStrictEqual(
+      (
+        await emit(Account, "a1", "Patched", {
+          patch,
+          object: raw(),
+          previous: raw(),
+          partial_update: { increments: [{ property: "auth.hash" }] }
+        })
+      )[0],
+      { object_id: "a1", patch: cleaned, object: cleaned, previous: cleaned }
+    );
+    // The other listeners still have the event as it was emitted
+    assert.deepStrictEqual(patch, raw());
+    assert.deepStrictEqual(publicEvent({ previous: "hidden", reason: "r" }, Account, anonymous), { reason: "r" });
     // An object of a class the model does not know of
     const foreign: any = publicEvent({ object: note, patch: { secret: "hidden" } }, Book, anonymous);
     assert.deepStrictEqual([foreign.object.name, foreign.object.secret, foreign.patch], ["note", undefined, undefined]);

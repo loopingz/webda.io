@@ -1,7 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { vi } from "vitest";
-import { Ident, Password, useService } from "@webda/core";
+import { Email, Ident, Password, useService } from "@webda/core";
 import { EmailTest } from "../test/emailtest.js";
 import { AccountExists, InvalidCredentials, PasswordPolicyError, Throttled } from "../errors.js";
 
@@ -505,6 +505,28 @@ class EmailLoginTest extends EmailTest {
       assert.strictEqual(lookup.mock.calls.length, 0);
     } finally {
       lookup.mockRestore();
+    }
+  }
+
+  @test
+  async knownLimitAnAddressWithAnAmpersandCannotRegister() {
+    // Known limit, not intended behaviour: the input is HTML-escaped, so the address checked is `tom&amp;jerry@x.com`.
+    // Register must not accept an address login, escaped too, could not reach: both change with the identity part
+    const email = "tom&jerry@x.com";
+    assert.ok(Email.isValid(email));
+    for (const [operation, input] of [
+      ["Auth.Email.Register", { email, password: "longenough" }],
+      ["Auth.Email.StartVerification", { email }]
+    ] as const) {
+      const err: any = await this.op(operation, input).then(
+        () => assert.fail("accepted"),
+        e => e
+      );
+      assert.strictEqual(err.code, "INVALID_IDENT", operation);
+      assert.strictEqual(err.getResponseCode(), 400, operation);
+    }
+    for (const key of [email, "tom&amp;jerry@x.com"]) {
+      assert.ok(!(await Ident.ref(Ident.key(key, "email")).exists()), key);
     }
   }
 

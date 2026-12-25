@@ -15,6 +15,11 @@ import { ServiceParameters } from "../services/serviceparameters.js";
 import { useApplication } from "../application/hooks.js";
 import { registerSchema } from "../schemas/hooks.js";
 import { useInstanceStorage } from "../core/instancestorage.js";
+import {
+  registerOperationAuthorizer,
+  unregisterOperationAuthorizer,
+  type OperationAuthorizer
+} from "../core/operations.js";
 import { useRouter } from "./hooks.js";
 import { Session } from "../session/session.js";
 import { truncateUtf8 } from "./restoperationstransport.service.js";
@@ -327,6 +332,27 @@ class WebSocketOperationTest extends WebdaApplicationTest {
       ws.on("unexpected-response", (_req, res) => resolve(res.statusCode!))
     );
     assert.strictEqual(status, 404);
+  }
+
+  @test
+  async aRefusalOfTheRealCallClosesTheSocket() {
+    const url = await this.url();
+    const probes: boolean[] = [];
+    // Lets the upgrade through, which only asks whether the operation could be called
+    const authorizer: OperationAuthorizer = async (_ctx, _operationId, _operation, { probe }) => {
+      probes.push(probe);
+      return probe;
+    };
+    registerOperationAuthorizer(authorizer);
+    try {
+      const started = state.started;
+      const { closed } = watch(new WebSocket(`ws://${url}/ws/connect`));
+      assert.strictEqual(await closed, 4403);
+      assert.deepStrictEqual(probes, [true, false]);
+      assert.strictEqual(state.started, started, "the operation did not start");
+    } finally {
+      unregisterOperationAuthorizer(authorizer);
+    }
   }
 
   @test

@@ -115,6 +115,9 @@ IAM is an operation authorizer: it governs **only** calls that go through `callO
 | Plain `@Route` / `addRoute` handlers, direct service calls | **no**                                                                  |
 
 - **GraphQL** enforces operation permissions on model CRUD (`enforceModelOperationPermission` / `callModelOperation`) and on `@Operation()` fields (`callOperation`), running every registered `OperationAuthorizer` including `IAMService`. An IAM deny on e.g. `Task.Delete` refuses `deleteTask` with `PERMISSION_DENIED`. You can still exclude IAM models from the GraphQL schema as defense in depth: `"models": ["*", "!Webda/IAMPolicy", "!Webda/IAMPolicyAttachment"]` on the GraphQL service (and any subclass you expose).
+- **Streamed input** (gRPC client and bidirectional streams, operations served as a WebSocket): the policies are
+  evaluated once, before the first message, without `input`. The messages are not evaluated, and a condition that reads
+  an attribute of `input` cannot be evaluated, which refuses the call.
 - **Async jobs** execute through `callOperation` with a fresh context that carries no session: under IAM the job runs
   as `anonymous`. The submission is checked with the caller's identity; for the execution, either keep the job
   operations out of `scope`, or attach a policy allowing them to `anonymous` (which also opens them to anonymous

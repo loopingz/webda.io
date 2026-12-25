@@ -117,6 +117,9 @@ export function checkOperationMfa(
  *
  * In probe mode (`probe: true`, `input` undefined) the question is "could the caller call the operation with some
  * input?", used to list operations.
+ *
+ * An operation that consumes a stream is checked once, before its first message is read, with `probe: false` and
+ * `input` undefined: its messages are not submitted to the authorizers.
  */
 export type OperationAuthorizer = (
   context: OperationContext,
@@ -790,10 +793,8 @@ async function checkOperation(context: OperationContext, operationId: string) {
     if (!context.getExtension("operationInputStream")) {
       throw new WebdaError.BadRequest(`${operationId} expects a stream of messages (gRPC stream or WebSocket)`);
     }
-    // Each message is validated as the operation reads it (resolveArguments)
-    return;
-  }
-  if (operations[operationId].input && operations[operationId].input !== "void") {
+    // Each message is validated as the operation reads it (resolveArguments): the authorizers below decide without input
+  } else if (operations[operationId].input && operations[operationId].input !== "void") {
     // Validate the merged (path params + request body) against the input schema.
     // Path params (e.g., {uuid}, {hash}) are provided via context.getParameters()
     // and must be merged with the body before validation because schemas like

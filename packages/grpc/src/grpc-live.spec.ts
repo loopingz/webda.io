@@ -12,7 +12,9 @@ import {
   HttpContext,
   WebdaError,
   registerFeatureFlagProvider,
+  registerOperationAuthorizer,
   unregisterFeatureFlagProvider,
+  unregisterOperationAuthorizer,
   useRouter,
   useService
 } from "@webda/core";
@@ -180,6 +182,29 @@ class GrpcLiveTest extends WebdaApplicationTest {
       call.end();
     });
     assert.strictEqual(total, 5);
+  }
+
+  @test
+  async authorizersGateClientStreaming() {
+    const client = await this.connect();
+    const asked: string[] = [];
+    const refuse = async (_ctx: unknown, operationId: string): Promise<false> => {
+      asked.push(operationId);
+      return false;
+    };
+    registerOperationAuthorizer(refuse);
+    try {
+      const err: any = await new Promise(resolve => {
+        const call = client.Sum((e: Error, res: any) => resolve(e ?? res));
+        call.on("error", () => {});
+        call.write({ value: 2 });
+        call.end();
+      });
+      assert.strictEqual(err.code, grpc.status.PERMISSION_DENIED);
+      assert.deepStrictEqual(asked, ["Fixture.Sum"]);
+    } finally {
+      unregisterOperationAuthorizer(refuse);
+    }
   }
 
   @test

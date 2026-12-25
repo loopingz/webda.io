@@ -191,7 +191,13 @@
         "type": "object",
         "title": "WorkflowService"
       },
-      "Configuration": "lib/workflow.service:WorkflowServiceParameters"
+      "Configuration": "lib/workflow.service:WorkflowServiceParameters",
+      "operations": {
+        "signal": {
+          "graphql": false,
+          "grpc": false
+        }
+      }
     }
   },
   "models": {

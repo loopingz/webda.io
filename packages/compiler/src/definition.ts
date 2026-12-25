@@ -530,6 +530,51 @@ export type CommandDefinition = {
 };
 
 /**
+ * Who may call an operation of a service, and through which transports: the options of its `@Operation`
+ *
+ * Written into `webda.module.json` under `moddas[serviceName].operations` or `beans[serviceName].operations`, by
+ * method name.
+ */
+export type OperationAccessDefinition = {
+  /**
+   * Permission query checked before the operation runs
+   */
+  permission?: string;
+  /**
+   * No transport serves the operation
+   */
+  hidden?: true;
+  /**
+   * Second factor freshness the operation requires
+   */
+  maxMfaAge?: number | string;
+  /**
+   * Feature flag gating the operation, `true` uses the operation id
+   */
+  featureFlag?: string | true;
+  /**
+   * The REST transport does not serve the operation
+   */
+  rest?: false;
+  /**
+   * The GraphQL transport does not serve the operation
+   */
+  graphql?: false;
+  /**
+   * The gRPC transport does not serve the operation
+   */
+  grpc?: false;
+  /**
+   * The MCP transport does not serve the operation
+   */
+  mcp?: false;
+  /**
+   * Options with a value only known at runtime: the rules are not complete
+   */
+  unreadable?: string[];
+};
+
+/**
  * Service metadata type definition
  */
 export type ServiceMetadata = {
@@ -571,6 +616,13 @@ export type ServiceMetadata = {
    * ```
    */
   commands?: { [name: string]: CommandDefinition };
+  /**
+   * Access rules of the operations declared via `@Operation`, by method name
+   *
+   * Each operation has an entry, empty when it has no rule. Without this attribute, the module was built before the
+   * rules were recorded.
+   */
+  operations?: { [method: string]: OperationAccessDefinition };
 };
 
 /**

@@ -90,6 +90,14 @@
           },
           "phase": "initialized"
         }
+      },
+      "operations": {
+        "providers": {},
+        "me": {},
+        "logout": {},
+        "refresh": {},
+        "idents": {},
+        "unlink": {}
       }
     },
     "Webda/CertificateProvider": {
@@ -174,7 +182,10 @@
         "type": "object",
         "title": "CertificateProvider"
       },
-      "Configuration": "lib/certificate/certificate.service:CertificateProviderParameters"
+      "Configuration": "lib/certificate/certificate.service:CertificateProviderParameters",
+      "operations": {
+        "link": {}
+      }
     },
     "Webda/EmailPasswordProvider": {
       "Import": "lib/email/emailpassword.service:EmailPasswordProvider",
@@ -333,7 +344,16 @@
         "type": "object",
         "title": "EmailPasswordProvider"
       },
-      "Configuration": "lib/email/emailpassword.service:EmailPasswordParameters"
+      "Configuration": "lib/email/emailpassword.service:EmailPasswordParameters",
+      "operations": {
+        "login": {},
+        "register": {},
+        "startVerification": {},
+        "verify": {},
+        "startRecovery": {},
+        "recover": {},
+        "changePassword": {}
+      }
     },
     "Webda/SmsMfaService": {
       "Import": "lib/mfa/sms.service:SmsMfaService",

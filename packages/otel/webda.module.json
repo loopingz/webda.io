@@ -169,7 +169,14 @@
         "type": "object",
         "title": "OtelService"
       },
-      "Configuration": "lib/otel.service:OtelServiceParameters"
+      "Configuration": "lib/otel.service:OtelServiceParameters",
+      "operations": {
+        "enableWebTracing": {
+          "graphql": false,
+          "grpc": false,
+          "mcp": false
+        }
+      }
     }
   },
   "models": {},

@@ -1,4 +1,5 @@
 import {
+  callOperation,
   Cron,
   CronDefinition,
   CronService,
@@ -1090,6 +1091,49 @@ class AsyncJobServiceTest extends AsyncTest {
       }
     } finally {
       unregisterOperationAuthorizer(authorizer as any);
+      delete useCore().getServices()["async"];
+    }
+  }
+
+  @test
+  async exportedAccessRulesApplyToTheProxies() {
+    const service = await this.addService(
+      AsyncJobService,
+      { type: "Webda/AsyncJobService", queue: "AsyncQueue", runners: ["LocalRunner"] },
+      "async"
+    );
+    service.operationModel = AsyncOperationAction;
+    try {
+      // The export of another application: nothing here knows the rules but the file
+      service.registerOperations(<any>{
+        operations: {
+          "Remote.Guarded": { id: "Remote.Guarded", permission: "role = 'admin'" },
+          "Remote.Internal": { id: "Remote.Internal", hidden: true },
+          "Remote.WebOnly": { id: "Remote.WebOnly", grpc: false },
+          "Remote.Closed": { id: "Remote.Closed", hidden: true, permission: "FALSE" }
+        }
+      });
+      const registered = listFullOperations();
+      assert.strictEqual(registered["Remote.Internal"].hidden, true);
+      assert.strictEqual(registered["Remote.WebOnly"].grpc, false);
+      const launch = async (operationId: string, role?: string) => {
+        const context = await this.newContext();
+        await context.newSession();
+        context.getSession<any>().role = role;
+        context.getParameters().operationId = operationId;
+        await service.launchOperation(context);
+        return JSON.parse(context.getOutput()).status;
+      };
+      await assert.rejects(() => launch("Remote.Guarded"), WebdaError.Forbidden);
+      assert.strictEqual(await launch("Remote.Guarded", "admin"), "QUEUED");
+      // The export states that the rules are unknown: no session is enough
+      await assert.rejects(() => launch("Remote.Closed", "admin"), WebdaError.Forbidden);
+      const direct = await this.newContext();
+      await assert.rejects(() => callOperation(direct, "Remote.Guarded"), WebdaError.Forbidden);
+    } finally {
+      for (const id of Object.keys(useInstanceStorage().operations).filter(id => id.startsWith("Remote."))) {
+        delete useInstanceStorage().operations[id];
+      }
       delete useCore().getServices()["async"];
     }
   }

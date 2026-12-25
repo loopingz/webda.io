@@ -73,7 +73,13 @@
         "type": "object",
         "title": "SyncService"
       },
-      "Configuration": "lib/server/sync.service:SyncServiceParameters"
+      "Configuration": "lib/server/sync.service:SyncServiceParameters",
+      "operations": {
+        "pull": {},
+        "snapshot": {},
+        "push": {},
+        "watch": {}
+      }
     }
   },
   "models": {

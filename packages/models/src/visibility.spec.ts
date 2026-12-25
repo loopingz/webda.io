@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { isServerOnlyPath, stripServerOnly } from "./visibility";
+import { isServerOnlyPath, stripServerOnly, type VisitedSchemas } from "./visibility";
 
 /** `@serverOnly` as the compiler writes it in a stored schema */
 const SERVER_ONLY = { serverOnly: true };
@@ -206,6 +206,19 @@ class VisibilityTest {
   }
 
   @test
+  readsAReferenceWithItsOwnDefinitions() {
+    // Two schemas sharing the object of a reference, each with its own definition
+    const properties = { box: { $ref: "#/definitions/Box" } };
+    const first = { properties, definitions: { Box: { properties: { token: SERVER_ONLY } } } };
+    const second = { properties, definitions: { Box: { properties: { secret: SERVER_ONLY } } } };
+    const value = { box: { token: "t", secret: "s", ok: 1 } };
+    const visited: VisitedSchemas = new WeakMap();
+    stripServerOnly(value, first, first, visited);
+    stripServerOnly(value, second, second, visited);
+    assert.deepStrictEqual(value, { box: { ok: 1 } });
+  }
+
+  @test
   stripsDottedKeysOfACircularValue() {
     const tree: any = {
       secret: "s",
@@ -361,5 +374,11 @@ class VisibilityTest {
     const deep: any = { type: "array" };
     deep.items = deep;
     assert.strictEqual(isServerOnlyPath(deep, ["a"]), false);
+    // At any depth, like the attributes removed
+    const levels = (count: number) => Array.from({ length: count }, () => "children");
+    for (const count of [63, 64, 65, 20000]) {
+      assert.strictEqual(isServerOnlyPath(SCHEMA, ["tree", ...levels(count), "secret"]), true, `${count} levels`);
+      assert.strictEqual(isServerOnlyPath(SCHEMA, ["tree", ...levels(count), "other"]), false, `${count} levels`);
+    }
   }
 }

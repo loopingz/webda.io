@@ -100,6 +100,12 @@ function readPath(schema: any, path: string[], root: any): Set<any> | undefined 
 }
 
 /**
+ * The schemas each object was already read with, by the schema holding their definitions: the same reference leads to
+ * another definition in another one
+ */
+export type VisitedSchemas = WeakMap<object, Map<any, Set<any>>>;
+
+/**
  * Remove from a JSON value the properties its schema marks `serverOnly` (`@serverOnly` on the attribute), at any depth:
  * in the model, in a behavior or an object it holds, in the items of an array and the values of a record
  *
@@ -118,7 +124,7 @@ export function stripServerOnly<T = any>(
   value: T,
   schema: any,
   root: any = schema,
-  visited: WeakMap<object, Set<any>> = new WeakMap()
+  visited: VisitedSchemas = new WeakMap()
 ): T {
   // Not recursive: the depth of the value is not limited by the stack
   const pending: [any, any][] = [[value, schema]];
@@ -127,11 +133,12 @@ export function stripServerOnly<T = any>(
     if (!current || typeof current !== "object" || !currentSchema) {
       continue;
     }
-    const schemas = visited.get(current) ?? new Set();
+    const roots = visited.get(current) ?? new Map<any, Set<any>>();
+    const schemas = roots.get(root) ?? new Set();
     if (schemas.has(currentSchema)) {
       continue;
     }
-    visited.set(current, schemas.add(currentSchema));
+    visited.set(current, roots.set(root, schemas.add(currentSchema)));
     if (!Array.isArray(current)) {
       for (const key of Object.keys(current).filter(name => PATH_CHARACTERS.test(name))) {
         const path = toSegments(key);

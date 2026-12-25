@@ -218,7 +218,10 @@ describe("WebdaQL templates inside of another expression", () => {
       'this.find(value ? escape(["title = ", " LIMIT 4"], [value]) : (escape(["uuid = ", " LIMIT 4"], [value]) as string));',
       'this.find(query ?? escape(["title = ", " LIMIT 5"], [value]));',
       'this.find(query || escape(["title = ", " LIMIT 6"], [value]));',
-      'this.find((value && escape(["title = ", " LIMIT 7"], [value])) as string);'
+      'this.find((value && escape(["title = ", " LIMIT 7"], [value])) as string);',
+      'this.find((void value, escape(["title = ", " LIMIT 8"], [value])));',
+      'this.find((query = escape(["title = ", " LIMIT 9"], [value])));',
+      'this.find((query ??= escape(["title = ", " LIMIT 10"], [value])));'
     ]) {
       expect(rewritten).toContain(call);
     }
@@ -229,6 +232,8 @@ describe("WebdaQL templates inside of another expression", () => {
     expect(diagnostics.map(d => [d.code, d.severity, text.slice(d.start, d.start + d.length)])).toEqual([
       [WQL_CODES.QUOTED_INTERPOLATION, undefined, "value"],
       [WQL_CODES.QUOTED_INTERPOLATION, undefined, "value"],
+      [WQL_CODES.QUOTED_INTERPOLATION, undefined, "value"],
+      [WQL_CODES.QUOTED_INTERPOLATION, undefined, "value"],
       [WQL_CODES.CONCATENATED_TEMPLATE, undefined, "`title = 'x'` + ` AND uuid = ${value}`"],
       [WQL_CODES.CONCATENATED_TEMPLATE, undefined, "\"title = 'x'\" + (value ? ` AND uuid = '${value}'` : \"\")"],
       [
@@ -237,7 +242,7 @@ describe("WebdaQL templates inside of another expression", () => {
         '("title = \'x\' AND " + (`uuid = ${value}` as string)) + " LIMIT 1"'
       ]
     ]);
-    expect(diagnostics[2].messageText).toContain("one template");
+    expect(diagnostics[4].messageText).toContain("one template");
   });
 
   it("does not let a value change the result of a built query", async () => {

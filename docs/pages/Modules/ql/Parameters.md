@@ -25,12 +25,14 @@ await Task.query(`title LIKE '%${text}%'`); // error
 await Task.query(`title LIKE ${`%${text}%`}`); // the pattern is the value
 ```
 
-The template can be in parentheses, in a type assertion (`as`, `satisfies`, `!`), in a branch of a condition (`a ? b : c`) or an operand of `??`, `||` and `&&`. A concatenation of templates with values is refused (`webda9006`): write one template.
+The template can be in parentheses, in a type assertion (`as`, `satisfies`, `!`), in a branch of a condition (`a ? b : c`), an operand of `??`, `||` and `&&`, or the right side of `,` and of an assignment. A concatenation of templates with values is refused (`webda9006`): write one template.
 
 The compiler only sees what is written in the argument. These queries are **not** escaped, and **nothing is reported**:
 
 - a query stored in a variable first, or returned by a function, even when it is a template;
-- a string built with `+` from plain values (`"owner = '" + user + "'"`), a tagged template, `[...].join()`;
+- a template passed through any call (`` `...`.trim() ``, ``String(`...`)``, `[...].join()`), a spread argument
+  (`...args`) or a tag (`` String.raw`...` ``);
+- a string built with `+` from plain values (`"owner = '" + user + "'"`);
 - the query of a `getPermissionQuery()`;
 - any query of code run without the Webda compiler (plain `tsc`, esbuild, vitest).
 

@@ -30,6 +30,9 @@ export class WrappedService extends Service<WrappedParameters> {
     this.find(query ?? `title = ${value} LIMIT 5`);
     this.find(query || `title = ${value} LIMIT 6`);
     this.find((value && `title = ${value} LIMIT 7`) as string);
+    this.find((void value, `title = ${value} LIMIT 8`));
+    this.find((query = `title = ${value} LIMIT 9`));
+    this.find((query ??= `title = ${value} LIMIT 10`));
   }
 
   /**
@@ -39,6 +42,10 @@ export class WrappedService extends Service<WrappedParameters> {
   quoted(value: string): void {
     this.find((`title = '${value}'`));
     this.find(value ? `uuid = '${value}'` : "title = 'x'");
+    let query: string;
+    this.find((void value, `title = '${value}'`));
+    this.find((query = `title = '${value}'`));
+    void query;
   }
 
   /**

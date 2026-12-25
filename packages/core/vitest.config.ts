@@ -20,17 +20,14 @@ export default defineConfig({
         "src/**/*.spec.ts",
         "src/**/*.typecheck.ts",
         "src/index.ts",
-        "src/application/iapplication.ts",
         "src/application/runner.ts",
         "src/models/coremodel.model.ts",
-        "src/models/deployment.ts",
         "src/models/types.ts",
         "src/sealed/index.ts",
         "src/services/iauthentication.ts",
         "src/services/imailer.ts",
         "src/services/ismssender.ts",
         "src/services/serviceparameters.ts",
-        "src/stores/istore.ts",
         "src/test/**"
       ],
       reporter: ["lcov", "html", "text"]
@@ -50,7 +47,6 @@ export default defineConfig({
       "src/errors/*.spec.ts",
       "src/index.spec.ts",
       "src/loggers/*.spec.ts",
-      //"src/models/ownermodel.spec.ts",
       "src/models/ident.spec.ts",
       "src/models/user.spec.ts",
       "src/models/password.spec.ts",
@@ -61,7 +57,6 @@ export default defineConfig({
       "src/models/userkeys.spec.ts",
       "src/models/restrict.spec.ts",
       "src/queues/*.spec.ts",
-      //"src/rest/*.spec.ts",
       "src/rest/restoperationstransport.spec.ts",
       "src/rest/operationstransport.spec.ts",
       "src/rest/rest-behaviors.spec.ts",
@@ -97,7 +92,6 @@ export default defineConfig({
       "src/services/cluster.service.spec.ts",
       "src/services/notificationservice.spec.ts",
       "src/services/prometheus.spec.ts",
-      //"src/services/resource.spec.ts",
       "src/services/resource-unit.spec.ts",
       "src/services/relationintegrity.spec.ts",
       "src/services/command.spec.ts",
@@ -112,8 +106,7 @@ export default defineConfig({
       "src/stores/*.spec.ts",
       "src/templates/*.spec.ts",
       "src/test/*.spec.ts",
-      "src/utils/*.spec.ts",
-      "src/test.spec.ts"
+      "src/utils/*.spec.ts"
     ]
   }
 });

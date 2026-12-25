@@ -27,7 +27,7 @@ import { WebdaQLParserListener } from "./WebdaQLParserListener.js";
 import { WebdaQLParserVisitor } from "./WebdaQLParserVisitor.js";
 
 
-export class WebdaQLParserParser extends Parser {
+export class WebdaQLParser extends Parser {
 	public static readonly SPACE = 1;
 	public static readonly LR_BRACKET = 2;
 	public static readonly RR_BRACKET = 3;
@@ -138,12 +138,12 @@ export class WebdaQLParserParser extends Parser {
 		"NUMBER_LITERAL", "POSITIONAL_PARAMETER", "NAMED_PARAMETER", "IDENTIFIER", 
 		"IDENTIFIER_WITH_NUMBER", "FUNCTION_IDENTIFIER_WITH_UNDERSCORE",
 	];
-	public static readonly VOCABULARY: Vocabulary = new VocabularyImpl(WebdaQLParserParser._LITERAL_NAMES, WebdaQLParserParser._SYMBOLIC_NAMES, []);
+	public static readonly VOCABULARY: Vocabulary = new VocabularyImpl(WebdaQLParser._LITERAL_NAMES, WebdaQLParser._SYMBOLIC_NAMES, []);
 
 	// @Override
 	// @NotNull
 	public get vocabulary(): Vocabulary {
-		return WebdaQLParserParser.VOCABULARY;
+		return WebdaQLParser.VOCABULARY;
 	}
 	// tslint:enable:no-trailing-whitespace
 
@@ -151,10 +151,10 @@ export class WebdaQLParserParser extends Parser {
 	public get grammarFileName(): string { return "WebdaQLParser.g4"; }
 
 	// @Override
-	public get ruleNames(): string[] { return WebdaQLParserParser.ruleNames; }
+	public get ruleNames(): string[] { return WebdaQLParser.ruleNames; }
 
 	// @Override
-	public get serializedATN(): string { return WebdaQLParserParser._serializedATN; }
+	public get serializedATN(): string { return WebdaQLParser._serializedATN; }
 
 	protected createFailedPredicateException(predicate?: string, message?: string): FailedPredicateException {
 		return new FailedPredicateException(this, predicate, message);
@@ -162,39 +162,39 @@ export class WebdaQLParserParser extends Parser {
 
 	constructor(input: TokenStream) {
 		super(input);
-		this._interp = new ParserATNSimulator(WebdaQLParserParser._ATN, this);
+		this._interp = new ParserATNSimulator(WebdaQLParser._ATN, this);
 	}
 	// @RuleVersion(0)
 	public webdaql(): WebdaqlContext {
 		let _localctx: WebdaqlContext = new WebdaqlContext(this._ctx, this.state);
-		this.enterRule(_localctx, 0, WebdaQLParserParser.RULE_webdaql);
+		this.enterRule(_localctx, 0, WebdaQLParser.RULE_webdaql);
 		try {
 			this.enterOuterAlt(_localctx, 1);
 			{
 			this.state = 56;
 			this._errHandler.sync(this);
 			switch (this._input.LA(1)) {
-			case WebdaQLParserParser.DELETE:
-			case WebdaQLParserParser.UPDATE:
-			case WebdaQLParserParser.SELECT:
+			case WebdaQLParser.DELETE:
+			case WebdaQLParser.UPDATE:
+			case WebdaQLParser.SELECT:
 				{
 				this.state = 54;
 				this.statement();
 				}
 				break;
-			case WebdaQLParserParser.EOF:
-			case WebdaQLParserParser.LR_BRACKET:
-			case WebdaQLParserParser.TRUE:
-			case WebdaQLParserParser.FALSE:
-			case WebdaQLParserParser.LIMIT:
-			case WebdaQLParserParser.OFFSET:
-			case WebdaQLParserParser.ORDER_BY:
-			case WebdaQLParserParser.DQUOTED_STRING_LITERAL:
-			case WebdaQLParserParser.SQUOTED_STRING_LITERAL:
-			case WebdaQLParserParser.INTEGER_LITERAL:
-			case WebdaQLParserParser.NUMBER_LITERAL:
-			case WebdaQLParserParser.IDENTIFIER:
-			case WebdaQLParserParser.IDENTIFIER_WITH_NUMBER:
+			case WebdaQLParser.EOF:
+			case WebdaQLParser.LR_BRACKET:
+			case WebdaQLParser.TRUE:
+			case WebdaQLParser.FALSE:
+			case WebdaQLParser.LIMIT:
+			case WebdaQLParser.OFFSET:
+			case WebdaQLParser.ORDER_BY:
+			case WebdaQLParser.DQUOTED_STRING_LITERAL:
+			case WebdaQLParser.SQUOTED_STRING_LITERAL:
+			case WebdaQLParser.INTEGER_LITERAL:
+			case WebdaQLParser.NUMBER_LITERAL:
+			case WebdaQLParser.IDENTIFIER:
+			case WebdaQLParser.IDENTIFIER_WITH_NUMBER:
 				{
 				this.state = 55;
 				this.filterQuery();
@@ -204,7 +204,7 @@ export class WebdaQLParserParser extends Parser {
 				throw new NoViableAltException(this);
 			}
 			this.state = 58;
-			this.match(WebdaQLParserParser.EOF);
+			this.match(WebdaQLParser.EOF);
 			}
 		}
 		catch (re) {
@@ -224,26 +224,26 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public statement(): StatementContext {
 		let _localctx: StatementContext = new StatementContext(this._ctx, this.state);
-		this.enterRule(_localctx, 2, WebdaQLParserParser.RULE_statement);
+		this.enterRule(_localctx, 2, WebdaQLParser.RULE_statement);
 		try {
 			this.state = 63;
 			this._errHandler.sync(this);
 			switch (this._input.LA(1)) {
-			case WebdaQLParserParser.DELETE:
+			case WebdaQLParser.DELETE:
 				this.enterOuterAlt(_localctx, 1);
 				{
 				this.state = 60;
 				this.deleteStatement();
 				}
 				break;
-			case WebdaQLParserParser.UPDATE:
+			case WebdaQLParser.UPDATE:
 				this.enterOuterAlt(_localctx, 2);
 				{
 				this.state = 61;
 				this.updateStatement();
 				}
 				break;
-			case WebdaQLParserParser.SELECT:
+			case WebdaQLParser.SELECT:
 				this.enterOuterAlt(_localctx, 3);
 				{
 				this.state = 62;
@@ -271,17 +271,17 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public deleteStatement(): DeleteStatementContext {
 		let _localctx: DeleteStatementContext = new DeleteStatementContext(this._ctx, this.state);
-		this.enterRule(_localctx, 4, WebdaQLParserParser.RULE_deleteStatement);
+		this.enterRule(_localctx, 4, WebdaQLParser.RULE_deleteStatement);
 		let _la: number;
 		try {
 			this.enterOuterAlt(_localctx, 1);
 			{
 			this.state = 65;
-			this.match(WebdaQLParserParser.DELETE);
+			this.match(WebdaQLParser.DELETE);
 			this.state = 67;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			if (_la === WebdaQLParserParser.WHERE) {
+			if (_la === WebdaQLParser.WHERE) {
 				{
 				this.state = 66;
 				this.whereClause();
@@ -291,7 +291,7 @@ export class WebdaQLParserParser extends Parser {
 			this.state = 70;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			if (_la === WebdaQLParserParser.LIMIT) {
+			if (_la === WebdaQLParser.LIMIT) {
 				{
 				this.state = 69;
 				this.limitExpression();
@@ -317,21 +317,21 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public updateStatement(): UpdateStatementContext {
 		let _localctx: UpdateStatementContext = new UpdateStatementContext(this._ctx, this.state);
-		this.enterRule(_localctx, 6, WebdaQLParserParser.RULE_updateStatement);
+		this.enterRule(_localctx, 6, WebdaQLParser.RULE_updateStatement);
 		let _la: number;
 		try {
 			this.enterOuterAlt(_localctx, 1);
 			{
 			this.state = 72;
-			this.match(WebdaQLParserParser.UPDATE);
+			this.match(WebdaQLParser.UPDATE);
 			this.state = 73;
-			this.match(WebdaQLParserParser.SET);
+			this.match(WebdaQLParser.SET);
 			this.state = 74;
 			this.assignmentList();
 			this.state = 76;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			if (_la === WebdaQLParserParser.WHERE) {
+			if (_la === WebdaQLParser.WHERE) {
 				{
 				this.state = 75;
 				this.whereClause();
@@ -341,7 +341,7 @@ export class WebdaQLParserParser extends Parser {
 			this.state = 79;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			if (_la === WebdaQLParserParser.LIMIT) {
+			if (_la === WebdaQLParser.LIMIT) {
 				{
 				this.state = 78;
 				this.limitExpression();
@@ -367,19 +367,19 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public selectStatement(): SelectStatementContext {
 		let _localctx: SelectStatementContext = new SelectStatementContext(this._ctx, this.state);
-		this.enterRule(_localctx, 8, WebdaQLParserParser.RULE_selectStatement);
+		this.enterRule(_localctx, 8, WebdaQLParser.RULE_selectStatement);
 		let _la: number;
 		try {
 			this.enterOuterAlt(_localctx, 1);
 			{
 			this.state = 81;
-			this.match(WebdaQLParserParser.SELECT);
+			this.match(WebdaQLParser.SELECT);
 			this.state = 82;
 			this.fieldList();
 			this.state = 84;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			if (_la === WebdaQLParserParser.WHERE) {
+			if (_la === WebdaQLParser.WHERE) {
 				{
 				this.state = 83;
 				this.whereClause();
@@ -389,7 +389,7 @@ export class WebdaQLParserParser extends Parser {
 			this.state = 87;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			if (_la === WebdaQLParserParser.GROUP_BY) {
+			if (_la === WebdaQLParser.GROUP_BY) {
 				{
 				this.state = 86;
 				this.groupByExpression();
@@ -399,7 +399,7 @@ export class WebdaQLParserParser extends Parser {
 			this.state = 90;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			if (_la === WebdaQLParserParser.ORDER_BY) {
+			if (_la === WebdaQLParser.ORDER_BY) {
 				{
 				this.state = 89;
 				this.orderExpression();
@@ -409,7 +409,7 @@ export class WebdaQLParserParser extends Parser {
 			this.state = 93;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			if (_la === WebdaQLParserParser.LIMIT) {
+			if (_la === WebdaQLParser.LIMIT) {
 				{
 				this.state = 92;
 				this.limitExpression();
@@ -419,7 +419,7 @@ export class WebdaQLParserParser extends Parser {
 			this.state = 96;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			if (_la === WebdaQLParserParser.OFFSET) {
+			if (_la === WebdaQLParser.OFFSET) {
 				{
 				this.state = 95;
 				this.offsetExpression();
@@ -445,7 +445,7 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public filterQuery(): FilterQueryContext {
 		let _localctx: FilterQueryContext = new FilterQueryContext(this._ctx, this.state);
-		this.enterRule(_localctx, 10, WebdaQLParserParser.RULE_filterQuery);
+		this.enterRule(_localctx, 10, WebdaQLParser.RULE_filterQuery);
 		let _la: number;
 		try {
 			this.enterOuterAlt(_localctx, 1);
@@ -453,7 +453,7 @@ export class WebdaQLParserParser extends Parser {
 			this.state = 99;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			if ((((_la) & ~0x1F) === 0 && ((1 << _la) & ((1 << WebdaQLParserParser.LR_BRACKET) | (1 << WebdaQLParserParser.TRUE) | (1 << WebdaQLParserParser.FALSE))) !== 0) || ((((_la - 45)) & ~0x1F) === 0 && ((1 << (_la - 45)) & ((1 << (WebdaQLParserParser.DQUOTED_STRING_LITERAL - 45)) | (1 << (WebdaQLParserParser.SQUOTED_STRING_LITERAL - 45)) | (1 << (WebdaQLParserParser.INTEGER_LITERAL - 45)) | (1 << (WebdaQLParserParser.NUMBER_LITERAL - 45)) | (1 << (WebdaQLParserParser.IDENTIFIER - 45)) | (1 << (WebdaQLParserParser.IDENTIFIER_WITH_NUMBER - 45)))) !== 0)) {
+			if ((((_la) & ~0x1F) === 0 && ((1 << _la) & ((1 << WebdaQLParser.LR_BRACKET) | (1 << WebdaQLParser.TRUE) | (1 << WebdaQLParser.FALSE))) !== 0) || ((((_la - 45)) & ~0x1F) === 0 && ((1 << (_la - 45)) & ((1 << (WebdaQLParser.DQUOTED_STRING_LITERAL - 45)) | (1 << (WebdaQLParser.SQUOTED_STRING_LITERAL - 45)) | (1 << (WebdaQLParser.INTEGER_LITERAL - 45)) | (1 << (WebdaQLParser.NUMBER_LITERAL - 45)) | (1 << (WebdaQLParser.IDENTIFIER - 45)) | (1 << (WebdaQLParser.IDENTIFIER_WITH_NUMBER - 45)))) !== 0)) {
 				{
 				this.state = 98;
 				this.expression(0);
@@ -463,7 +463,7 @@ export class WebdaQLParserParser extends Parser {
 			this.state = 102;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			if (_la === WebdaQLParserParser.ORDER_BY) {
+			if (_la === WebdaQLParser.ORDER_BY) {
 				{
 				this.state = 101;
 				this.orderExpression();
@@ -473,7 +473,7 @@ export class WebdaQLParserParser extends Parser {
 			this.state = 105;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			if (_la === WebdaQLParserParser.LIMIT) {
+			if (_la === WebdaQLParser.LIMIT) {
 				{
 				this.state = 104;
 				this.limitExpression();
@@ -483,7 +483,7 @@ export class WebdaQLParserParser extends Parser {
 			this.state = 108;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			if (_la === WebdaQLParserParser.OFFSET) {
+			if (_la === WebdaQLParser.OFFSET) {
 				{
 				this.state = 107;
 				this.offsetExpression();
@@ -509,12 +509,12 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public whereClause(): WhereClauseContext {
 		let _localctx: WhereClauseContext = new WhereClauseContext(this._ctx, this.state);
-		this.enterRule(_localctx, 12, WebdaQLParserParser.RULE_whereClause);
+		this.enterRule(_localctx, 12, WebdaQLParser.RULE_whereClause);
 		try {
 			this.enterOuterAlt(_localctx, 1);
 			{
 			this.state = 110;
-			this.match(WebdaQLParserParser.WHERE);
+			this.match(WebdaQLParser.WHERE);
 			this.state = 111;
 			this.expression(0);
 			}
@@ -536,7 +536,7 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public assignmentList(): AssignmentListContext {
 		let _localctx: AssignmentListContext = new AssignmentListContext(this._ctx, this.state);
-		this.enterRule(_localctx, 14, WebdaQLParserParser.RULE_assignmentList);
+		this.enterRule(_localctx, 14, WebdaQLParser.RULE_assignmentList);
 		let _la: number;
 		try {
 			this.enterOuterAlt(_localctx, 1);
@@ -546,11 +546,11 @@ export class WebdaQLParserParser extends Parser {
 			this.state = 118;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			while (_la === WebdaQLParserParser.COMMA) {
+			while (_la === WebdaQLParser.COMMA) {
 				{
 				{
 				this.state = 114;
-				this.match(WebdaQLParserParser.COMMA);
+				this.match(WebdaQLParser.COMMA);
 				this.state = 115;
 				this.assignment();
 				}
@@ -578,36 +578,36 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public assignment(): AssignmentContext {
 		let _localctx: AssignmentContext = new AssignmentContext(this._ctx, this.state);
-		this.enterRule(_localctx, 16, WebdaQLParserParser.RULE_assignment);
+		this.enterRule(_localctx, 16, WebdaQLParser.RULE_assignment);
 		try {
 			this.enterOuterAlt(_localctx, 1);
 			{
 			this.state = 121;
 			this.identifier();
 			this.state = 122;
-			this.match(WebdaQLParserParser.EQUAL);
+			this.match(WebdaQLParser.EQUAL);
 			this.state = 126;
 			this._errHandler.sync(this);
 			switch (this._input.LA(1)) {
-			case WebdaQLParserParser.TRUE:
-			case WebdaQLParserParser.FALSE:
-			case WebdaQLParserParser.DQUOTED_STRING_LITERAL:
-			case WebdaQLParserParser.SQUOTED_STRING_LITERAL:
-			case WebdaQLParserParser.INTEGER_LITERAL:
-			case WebdaQLParserParser.NUMBER_LITERAL:
+			case WebdaQLParser.TRUE:
+			case WebdaQLParser.FALSE:
+			case WebdaQLParser.DQUOTED_STRING_LITERAL:
+			case WebdaQLParser.SQUOTED_STRING_LITERAL:
+			case WebdaQLParser.INTEGER_LITERAL:
+			case WebdaQLParser.NUMBER_LITERAL:
 				{
 				this.state = 123;
 				this.values();
 				}
 				break;
-			case WebdaQLParserParser.POSITIONAL_PARAMETER:
-			case WebdaQLParserParser.NAMED_PARAMETER:
+			case WebdaQLParser.POSITIONAL_PARAMETER:
+			case WebdaQLParser.NAMED_PARAMETER:
 				{
 				this.state = 124;
 				this.parameter();
 				}
 				break;
-			case WebdaQLParserParser.NOW:
+			case WebdaQLParser.NOW:
 				{
 				this.state = 125;
 				this.functionCall();
@@ -635,7 +635,7 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public fieldList(): FieldListContext {
 		let _localctx: FieldListContext = new FieldListContext(this._ctx, this.state);
-		this.enterRule(_localctx, 18, WebdaQLParserParser.RULE_fieldList);
+		this.enterRule(_localctx, 18, WebdaQLParser.RULE_fieldList);
 		let _la: number;
 		try {
 			this.enterOuterAlt(_localctx, 1);
@@ -645,11 +645,11 @@ export class WebdaQLParserParser extends Parser {
 			this.state = 133;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			while (_la === WebdaQLParserParser.COMMA) {
+			while (_la === WebdaQLParser.COMMA) {
 				{
 				{
 				this.state = 129;
-				this.match(WebdaQLParserParser.COMMA);
+				this.match(WebdaQLParser.COMMA);
 				this.state = 130;
 				this.selectItem();
 				}
@@ -677,7 +677,7 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public selectItem(): SelectItemContext {
 		let _localctx: SelectItemContext = new SelectItemContext(this._ctx, this.state);
-		this.enterRule(_localctx, 20, WebdaQLParserParser.RULE_selectItem);
+		this.enterRule(_localctx, 20, WebdaQLParser.RULE_selectItem);
 		let _la: number;
 		try {
 			this.state = 158;
@@ -697,15 +697,15 @@ export class WebdaQLParserParser extends Parser {
 				this.enterOuterAlt(_localctx, 2);
 				{
 				this.state = 137;
-				this.match(WebdaQLParserParser.COUNT);
+				this.match(WebdaQLParser.COUNT);
 				this.state = 138;
-				this.match(WebdaQLParserParser.LR_BRACKET);
+				this.match(WebdaQLParser.LR_BRACKET);
 				this.state = 139;
-				this.match(WebdaQLParserParser.STAR);
+				this.match(WebdaQLParser.STAR);
 				this.state = 140;
-				this.match(WebdaQLParserParser.RR_BRACKET);
+				this.match(WebdaQLParser.RR_BRACKET);
 				this.state = 141;
-				this.match(WebdaQLParserParser.AS);
+				this.match(WebdaQLParser.AS);
 				this.state = 142;
 				this.identifier();
 				}
@@ -716,17 +716,17 @@ export class WebdaQLParserParser extends Parser {
 				this.enterOuterAlt(_localctx, 3);
 				{
 				this.state = 143;
-				this.match(WebdaQLParserParser.COUNT);
+				this.match(WebdaQLParser.COUNT);
 				this.state = 144;
-				this.match(WebdaQLParserParser.LR_BRACKET);
+				this.match(WebdaQLParser.LR_BRACKET);
 				this.state = 145;
-				this.match(WebdaQLParserParser.DISTINCT);
+				this.match(WebdaQLParser.DISTINCT);
 				this.state = 146;
 				this.identifier();
 				this.state = 147;
-				this.match(WebdaQLParserParser.RR_BRACKET);
+				this.match(WebdaQLParser.RR_BRACKET);
 				this.state = 148;
-				this.match(WebdaQLParserParser.AS);
+				this.match(WebdaQLParser.AS);
 				this.state = 149;
 				this.identifier();
 				}
@@ -738,7 +738,7 @@ export class WebdaQLParserParser extends Parser {
 				{
 				this.state = 151;
 				_la = this._input.LA(1);
-				if (!(((((_la - 38)) & ~0x1F) === 0 && ((1 << (_la - 38)) & ((1 << (WebdaQLParserParser.COUNT - 38)) | (1 << (WebdaQLParserParser.SUM - 38)) | (1 << (WebdaQLParserParser.AVG - 38)) | (1 << (WebdaQLParserParser.MIN - 38)) | (1 << (WebdaQLParserParser.MAX - 38)))) !== 0))) {
+				if (!(((((_la - 38)) & ~0x1F) === 0 && ((1 << (_la - 38)) & ((1 << (WebdaQLParser.COUNT - 38)) | (1 << (WebdaQLParser.SUM - 38)) | (1 << (WebdaQLParser.AVG - 38)) | (1 << (WebdaQLParser.MIN - 38)) | (1 << (WebdaQLParser.MAX - 38)))) !== 0))) {
 				this._errHandler.recoverInline(this);
 				} else {
 					if (this._input.LA(1) === Token.EOF) {
@@ -749,13 +749,13 @@ export class WebdaQLParserParser extends Parser {
 					this.consume();
 				}
 				this.state = 152;
-				this.match(WebdaQLParserParser.LR_BRACKET);
+				this.match(WebdaQLParser.LR_BRACKET);
 				this.state = 153;
 				this.identifier();
 				this.state = 154;
-				this.match(WebdaQLParserParser.RR_BRACKET);
+				this.match(WebdaQLParser.RR_BRACKET);
 				this.state = 155;
-				this.match(WebdaQLParserParser.AS);
+				this.match(WebdaQLParser.AS);
 				this.state = 156;
 				this.identifier();
 				}
@@ -779,23 +779,23 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public groupByExpression(): GroupByExpressionContext {
 		let _localctx: GroupByExpressionContext = new GroupByExpressionContext(this._ctx, this.state);
-		this.enterRule(_localctx, 22, WebdaQLParserParser.RULE_groupByExpression);
+		this.enterRule(_localctx, 22, WebdaQLParser.RULE_groupByExpression);
 		let _la: number;
 		try {
 			this.enterOuterAlt(_localctx, 1);
 			{
 			this.state = 160;
-			this.match(WebdaQLParserParser.GROUP_BY);
+			this.match(WebdaQLParser.GROUP_BY);
 			this.state = 161;
 			this.identifier();
 			this.state = 166;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			while (_la === WebdaQLParserParser.COMMA) {
+			while (_la === WebdaQLParser.COMMA) {
 				{
 				{
 				this.state = 162;
-				this.match(WebdaQLParserParser.COMMA);
+				this.match(WebdaQLParser.COMMA);
 				this.state = 163;
 				this.identifier();
 				}
@@ -823,23 +823,23 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public limitExpression(): LimitExpressionContext {
 		let _localctx: LimitExpressionContext = new LimitExpressionContext(this._ctx, this.state);
-		this.enterRule(_localctx, 24, WebdaQLParserParser.RULE_limitExpression);
+		this.enterRule(_localctx, 24, WebdaQLParser.RULE_limitExpression);
 		try {
 			this.enterOuterAlt(_localctx, 1);
 			{
 			this.state = 169;
-			this.match(WebdaQLParserParser.LIMIT);
+			this.match(WebdaQLParser.LIMIT);
 			this.state = 172;
 			this._errHandler.sync(this);
 			switch (this._input.LA(1)) {
-			case WebdaQLParserParser.INTEGER_LITERAL:
+			case WebdaQLParser.INTEGER_LITERAL:
 				{
 				this.state = 170;
 				this.integerLiteral();
 				}
 				break;
-			case WebdaQLParserParser.POSITIONAL_PARAMETER:
-			case WebdaQLParserParser.NAMED_PARAMETER:
+			case WebdaQLParser.POSITIONAL_PARAMETER:
+			case WebdaQLParser.NAMED_PARAMETER:
 				{
 				this.state = 171;
 				this.parameter();
@@ -867,24 +867,24 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public offsetExpression(): OffsetExpressionContext {
 		let _localctx: OffsetExpressionContext = new OffsetExpressionContext(this._ctx, this.state);
-		this.enterRule(_localctx, 26, WebdaQLParserParser.RULE_offsetExpression);
+		this.enterRule(_localctx, 26, WebdaQLParser.RULE_offsetExpression);
 		try {
 			this.enterOuterAlt(_localctx, 1);
 			{
 			this.state = 174;
-			this.match(WebdaQLParserParser.OFFSET);
+			this.match(WebdaQLParser.OFFSET);
 			this.state = 177;
 			this._errHandler.sync(this);
 			switch (this._input.LA(1)) {
-			case WebdaQLParserParser.DQUOTED_STRING_LITERAL:
-			case WebdaQLParserParser.SQUOTED_STRING_LITERAL:
+			case WebdaQLParser.DQUOTED_STRING_LITERAL:
+			case WebdaQLParser.SQUOTED_STRING_LITERAL:
 				{
 				this.state = 175;
 				this.stringLiteral();
 				}
 				break;
-			case WebdaQLParserParser.POSITIONAL_PARAMETER:
-			case WebdaQLParserParser.NAMED_PARAMETER:
+			case WebdaQLParser.POSITIONAL_PARAMETER:
+			case WebdaQLParser.NAMED_PARAMETER:
 				{
 				this.state = 176;
 				this.parameter();
@@ -912,7 +912,7 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public orderFieldExpression(): OrderFieldExpressionContext {
 		let _localctx: OrderFieldExpressionContext = new OrderFieldExpressionContext(this._ctx, this.state);
-		this.enterRule(_localctx, 28, WebdaQLParserParser.RULE_orderFieldExpression);
+		this.enterRule(_localctx, 28, WebdaQLParser.RULE_orderFieldExpression);
 		let _la: number;
 		try {
 			this.enterOuterAlt(_localctx, 1);
@@ -922,11 +922,11 @@ export class WebdaQLParserParser extends Parser {
 			this.state = 181;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			if (_la === WebdaQLParserParser.ASC || _la === WebdaQLParserParser.DESC) {
+			if (_la === WebdaQLParser.ASC || _la === WebdaQLParser.DESC) {
 				{
 				this.state = 180;
 				_la = this._input.LA(1);
-				if (!(_la === WebdaQLParserParser.ASC || _la === WebdaQLParserParser.DESC)) {
+				if (!(_la === WebdaQLParser.ASC || _la === WebdaQLParser.DESC)) {
 				this._errHandler.recoverInline(this);
 				} else {
 					if (this._input.LA(1) === Token.EOF) {
@@ -958,23 +958,23 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public orderExpression(): OrderExpressionContext {
 		let _localctx: OrderExpressionContext = new OrderExpressionContext(this._ctx, this.state);
-		this.enterRule(_localctx, 30, WebdaQLParserParser.RULE_orderExpression);
+		this.enterRule(_localctx, 30, WebdaQLParser.RULE_orderExpression);
 		let _la: number;
 		try {
 			this.enterOuterAlt(_localctx, 1);
 			{
 			this.state = 183;
-			this.match(WebdaQLParserParser.ORDER_BY);
+			this.match(WebdaQLParser.ORDER_BY);
 			this.state = 184;
 			this.orderFieldExpression();
 			this.state = 189;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			while (_la === WebdaQLParserParser.COMMA) {
+			while (_la === WebdaQLParser.COMMA) {
 				{
 				{
 				this.state = 185;
-				this.match(WebdaQLParserParser.COMMA);
+				this.match(WebdaQLParser.COMMA);
 				this.state = 186;
 				this.orderFieldExpression();
 				}
@@ -1013,7 +1013,7 @@ export class WebdaQLParserParser extends Parser {
 		let _localctx: ExpressionContext = new ExpressionContext(this._ctx, _parentState);
 		let _prevctx: ExpressionContext = _localctx;
 		let _startState: number = 32;
-		this.enterRecursionRule(_localctx, 32, WebdaQLParserParser.RULE_expression, _p);
+		this.enterRecursionRule(_localctx, 32, WebdaQLParser.RULE_expression, _p);
 		let _la: number;
 		try {
 			let _alt: number;
@@ -1031,19 +1031,19 @@ export class WebdaQLParserParser extends Parser {
 				this.state = 193;
 				this.identifier();
 				this.state = 194;
-				this.match(WebdaQLParserParser.LIKE);
+				this.match(WebdaQLParser.LIKE);
 				this.state = 197;
 				this._errHandler.sync(this);
 				switch (this._input.LA(1)) {
-				case WebdaQLParserParser.DQUOTED_STRING_LITERAL:
-				case WebdaQLParserParser.SQUOTED_STRING_LITERAL:
+				case WebdaQLParser.DQUOTED_STRING_LITERAL:
+				case WebdaQLParser.SQUOTED_STRING_LITERAL:
 					{
 					this.state = 195;
 					this.stringLiteral();
 					}
 					break;
-				case WebdaQLParserParser.POSITIONAL_PARAMETER:
-				case WebdaQLParserParser.NAMED_PARAMETER:
+				case WebdaQLParser.POSITIONAL_PARAMETER:
+				case WebdaQLParser.NAMED_PARAMETER:
 					{
 					this.state = 196;
 					this.parameter();
@@ -1063,18 +1063,18 @@ export class WebdaQLParserParser extends Parser {
 				this.state = 199;
 				this.identifier();
 				this.state = 200;
-				this.match(WebdaQLParserParser.IN);
+				this.match(WebdaQLParser.IN);
 				this.state = 203;
 				this._errHandler.sync(this);
 				switch (this._input.LA(1)) {
-				case WebdaQLParserParser.LR_SQ_BRACKET:
+				case WebdaQLParser.LR_SQ_BRACKET:
 					{
 					this.state = 201;
 					this.setExpression();
 					}
 					break;
-				case WebdaQLParserParser.POSITIONAL_PARAMETER:
-				case WebdaQLParserParser.NAMED_PARAMETER:
+				case WebdaQLParser.POSITIONAL_PARAMETER:
+				case WebdaQLParser.NAMED_PARAMETER:
 					{
 					this.state = 202;
 					this.parameter();
@@ -1094,19 +1094,19 @@ export class WebdaQLParserParser extends Parser {
 				this.state = 205;
 				this.identifier();
 				this.state = 206;
-				this.match(WebdaQLParserParser.CONTAINS);
+				this.match(WebdaQLParser.CONTAINS);
 				this.state = 209;
 				this._errHandler.sync(this);
 				switch (this._input.LA(1)) {
-				case WebdaQLParserParser.DQUOTED_STRING_LITERAL:
-				case WebdaQLParserParser.SQUOTED_STRING_LITERAL:
+				case WebdaQLParser.DQUOTED_STRING_LITERAL:
+				case WebdaQLParser.SQUOTED_STRING_LITERAL:
 					{
 					this.state = 207;
 					this.stringLiteral();
 					}
 					break;
-				case WebdaQLParserParser.POSITIONAL_PARAMETER:
-				case WebdaQLParserParser.NAMED_PARAMETER:
+				case WebdaQLParser.POSITIONAL_PARAMETER:
+				case WebdaQLParser.NAMED_PARAMETER:
 					{
 					this.state = 208;
 					this.parameter();
@@ -1126,9 +1126,9 @@ export class WebdaQLParserParser extends Parser {
 				this.state = 211;
 				this.identifier();
 				this.state = 212;
-				this.match(WebdaQLParserParser.IS);
+				this.match(WebdaQLParser.IS);
 				this.state = 213;
-				this.match(WebdaQLParserParser.NULL);
+				this.match(WebdaQLParser.NULL);
 				}
 				break;
 
@@ -1140,11 +1140,11 @@ export class WebdaQLParserParser extends Parser {
 				this.state = 215;
 				this.identifier();
 				this.state = 216;
-				this.match(WebdaQLParserParser.IS);
+				this.match(WebdaQLParser.IS);
 				this.state = 217;
-				this.match(WebdaQLParserParser.NOT);
+				this.match(WebdaQLParser.NOT);
 				this.state = 218;
-				this.match(WebdaQLParserParser.NULL);
+				this.match(WebdaQLParser.NULL);
 				}
 				break;
 
@@ -1157,7 +1157,7 @@ export class WebdaQLParserParser extends Parser {
 				this.identifier();
 				this.state = 221;
 				_la = this._input.LA(1);
-				if (!((((_la) & ~0x1F) === 0 && ((1 << _la) & ((1 << WebdaQLParserParser.EQUAL) | (1 << WebdaQLParserParser.NOT_EQUAL) | (1 << WebdaQLParserParser.GREATER) | (1 << WebdaQLParserParser.GREATER_OR_EQUAL) | (1 << WebdaQLParserParser.LESS) | (1 << WebdaQLParserParser.LESS_OR_EQUAL))) !== 0))) {
+				if (!((((_la) & ~0x1F) === 0 && ((1 << _la) & ((1 << WebdaQLParser.EQUAL) | (1 << WebdaQLParser.NOT_EQUAL) | (1 << WebdaQLParser.GREATER) | (1 << WebdaQLParser.GREATER_OR_EQUAL) | (1 << WebdaQLParser.LESS) | (1 << WebdaQLParser.LESS_OR_EQUAL))) !== 0))) {
 				this._errHandler.recoverInline(this);
 				} else {
 					if (this._input.LA(1) === Token.EOF) {
@@ -1170,25 +1170,25 @@ export class WebdaQLParserParser extends Parser {
 				this.state = 225;
 				this._errHandler.sync(this);
 				switch (this._input.LA(1)) {
-				case WebdaQLParserParser.TRUE:
-				case WebdaQLParserParser.FALSE:
-				case WebdaQLParserParser.DQUOTED_STRING_LITERAL:
-				case WebdaQLParserParser.SQUOTED_STRING_LITERAL:
-				case WebdaQLParserParser.INTEGER_LITERAL:
-				case WebdaQLParserParser.NUMBER_LITERAL:
+				case WebdaQLParser.TRUE:
+				case WebdaQLParser.FALSE:
+				case WebdaQLParser.DQUOTED_STRING_LITERAL:
+				case WebdaQLParser.SQUOTED_STRING_LITERAL:
+				case WebdaQLParser.INTEGER_LITERAL:
+				case WebdaQLParser.NUMBER_LITERAL:
 					{
 					this.state = 222;
 					this.values();
 					}
 					break;
-				case WebdaQLParserParser.POSITIONAL_PARAMETER:
-				case WebdaQLParserParser.NAMED_PARAMETER:
+				case WebdaQLParser.POSITIONAL_PARAMETER:
+				case WebdaQLParser.NAMED_PARAMETER:
 					{
 					this.state = 223;
 					this.parameter();
 					}
 					break;
-				case WebdaQLParserParser.NOW:
+				case WebdaQLParser.NOW:
 					{
 					this.state = 224;
 					this.functionCall();
@@ -1206,11 +1206,11 @@ export class WebdaQLParserParser extends Parser {
 				this._ctx = _localctx;
 				_prevctx = _localctx;
 				this.state = 227;
-				this.match(WebdaQLParserParser.LR_BRACKET);
+				this.match(WebdaQLParser.LR_BRACKET);
 				this.state = 228;
 				this.expression(0);
 				this.state = 229;
-				this.match(WebdaQLParserParser.RR_BRACKET);
+				this.match(WebdaQLParser.RR_BRACKET);
 				}
 				break;
 
@@ -1241,13 +1241,13 @@ export class WebdaQLParserParser extends Parser {
 					case 1:
 						{
 						_localctx = new AndLogicExpressionContext(new ExpressionContext(_parentctx, _parentState));
-						this.pushNewRecursionContext(_localctx, _startState, WebdaQLParserParser.RULE_expression);
+						this.pushNewRecursionContext(_localctx, _startState, WebdaQLParser.RULE_expression);
 						this.state = 234;
 						if (!(this.precpred(this._ctx, 4))) {
 							throw this.createFailedPredicateException("this.precpred(this._ctx, 4)");
 						}
 						this.state = 235;
-						this.match(WebdaQLParserParser.AND);
+						this.match(WebdaQLParser.AND);
 						this.state = 236;
 						this.expression(5);
 						}
@@ -1256,13 +1256,13 @@ export class WebdaQLParserParser extends Parser {
 					case 2:
 						{
 						_localctx = new OrLogicExpressionContext(new ExpressionContext(_parentctx, _parentState));
-						this.pushNewRecursionContext(_localctx, _startState, WebdaQLParserParser.RULE_expression);
+						this.pushNewRecursionContext(_localctx, _startState, WebdaQLParser.RULE_expression);
 						this.state = 237;
 						if (!(this.precpred(this._ctx, 3))) {
 							throw this.createFailedPredicateException("this.precpred(this._ctx, 3)");
 						}
 						this.state = 238;
-						this.match(WebdaQLParserParser.OR);
+						this.match(WebdaQLParser.OR);
 						this.state = 239;
 						this.expression(4);
 						}
@@ -1293,13 +1293,13 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public values(): ValuesContext {
 		let _localctx: ValuesContext = new ValuesContext(this._ctx, this.state);
-		this.enterRule(_localctx, 34, WebdaQLParserParser.RULE_values);
+		this.enterRule(_localctx, 34, WebdaQLParser.RULE_values);
 		try {
 			this.state = 249;
 			this._errHandler.sync(this);
 			switch (this._input.LA(1)) {
-			case WebdaQLParserParser.TRUE:
-			case WebdaQLParserParser.FALSE:
+			case WebdaQLParser.TRUE:
+			case WebdaQLParser.FALSE:
 				_localctx = new BooleanAtomContext(_localctx);
 				this.enterOuterAlt(_localctx, 1);
 				{
@@ -1307,7 +1307,7 @@ export class WebdaQLParserParser extends Parser {
 				this.booleanLiteral();
 				}
 				break;
-			case WebdaQLParserParser.INTEGER_LITERAL:
+			case WebdaQLParser.INTEGER_LITERAL:
 				_localctx = new IntegerAtomContext(_localctx);
 				this.enterOuterAlt(_localctx, 2);
 				{
@@ -1315,7 +1315,7 @@ export class WebdaQLParserParser extends Parser {
 				this.integerLiteral();
 				}
 				break;
-			case WebdaQLParserParser.NUMBER_LITERAL:
+			case WebdaQLParser.NUMBER_LITERAL:
 				_localctx = new NumberAtomContext(_localctx);
 				this.enterOuterAlt(_localctx, 3);
 				{
@@ -1323,8 +1323,8 @@ export class WebdaQLParserParser extends Parser {
 				this.numberLiteral();
 				}
 				break;
-			case WebdaQLParserParser.DQUOTED_STRING_LITERAL:
-			case WebdaQLParserParser.SQUOTED_STRING_LITERAL:
+			case WebdaQLParser.DQUOTED_STRING_LITERAL:
+			case WebdaQLParser.SQUOTED_STRING_LITERAL:
 				_localctx = new StringAtomContext(_localctx);
 				this.enterOuterAlt(_localctx, 4);
 				{
@@ -1353,17 +1353,17 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public atom(): AtomContext {
 		let _localctx: AtomContext = new AtomContext(this._ctx, this.state);
-		this.enterRule(_localctx, 36, WebdaQLParserParser.RULE_atom);
+		this.enterRule(_localctx, 36, WebdaQLParser.RULE_atom);
 		try {
 			this.state = 253;
 			this._errHandler.sync(this);
 			switch (this._input.LA(1)) {
-			case WebdaQLParserParser.TRUE:
-			case WebdaQLParserParser.FALSE:
-			case WebdaQLParserParser.DQUOTED_STRING_LITERAL:
-			case WebdaQLParserParser.SQUOTED_STRING_LITERAL:
-			case WebdaQLParserParser.INTEGER_LITERAL:
-			case WebdaQLParserParser.NUMBER_LITERAL:
+			case WebdaQLParser.TRUE:
+			case WebdaQLParser.FALSE:
+			case WebdaQLParser.DQUOTED_STRING_LITERAL:
+			case WebdaQLParser.SQUOTED_STRING_LITERAL:
+			case WebdaQLParser.INTEGER_LITERAL:
+			case WebdaQLParser.NUMBER_LITERAL:
 				_localctx = new ValuesAtomContext(_localctx);
 				this.enterOuterAlt(_localctx, 1);
 				{
@@ -1371,8 +1371,8 @@ export class WebdaQLParserParser extends Parser {
 				this.values();
 				}
 				break;
-			case WebdaQLParserParser.IDENTIFIER:
-			case WebdaQLParserParser.IDENTIFIER_WITH_NUMBER:
+			case WebdaQLParser.IDENTIFIER:
+			case WebdaQLParser.IDENTIFIER_WITH_NUMBER:
 				_localctx = new IdentifierAtomContext(_localctx);
 				this.enterOuterAlt(_localctx, 2);
 				{
@@ -1401,14 +1401,14 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public identifier(): IdentifierContext {
 		let _localctx: IdentifierContext = new IdentifierContext(this._ctx, this.state);
-		this.enterRule(_localctx, 38, WebdaQLParserParser.RULE_identifier);
+		this.enterRule(_localctx, 38, WebdaQLParser.RULE_identifier);
 		let _la: number;
 		try {
 			this.enterOuterAlt(_localctx, 1);
 			{
 			this.state = 255;
 			_la = this._input.LA(1);
-			if (!(_la === WebdaQLParserParser.IDENTIFIER || _la === WebdaQLParserParser.IDENTIFIER_WITH_NUMBER)) {
+			if (!(_la === WebdaQLParser.IDENTIFIER || _la === WebdaQLParser.IDENTIFIER_WITH_NUMBER)) {
 			this._errHandler.recoverInline(this);
 			} else {
 				if (this._input.LA(1) === Token.EOF) {
@@ -1437,14 +1437,14 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public booleanLiteral(): BooleanLiteralContext {
 		let _localctx: BooleanLiteralContext = new BooleanLiteralContext(this._ctx, this.state);
-		this.enterRule(_localctx, 40, WebdaQLParserParser.RULE_booleanLiteral);
+		this.enterRule(_localctx, 40, WebdaQLParser.RULE_booleanLiteral);
 		let _la: number;
 		try {
 			this.enterOuterAlt(_localctx, 1);
 			{
 			this.state = 257;
 			_la = this._input.LA(1);
-			if (!(_la === WebdaQLParserParser.TRUE || _la === WebdaQLParserParser.FALSE)) {
+			if (!(_la === WebdaQLParser.TRUE || _la === WebdaQLParser.FALSE)) {
 			this._errHandler.recoverInline(this);
 			} else {
 				if (this._input.LA(1) === Token.EOF) {
@@ -1473,14 +1473,14 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public stringLiteral(): StringLiteralContext {
 		let _localctx: StringLiteralContext = new StringLiteralContext(this._ctx, this.state);
-		this.enterRule(_localctx, 42, WebdaQLParserParser.RULE_stringLiteral);
+		this.enterRule(_localctx, 42, WebdaQLParser.RULE_stringLiteral);
 		let _la: number;
 		try {
 			this.enterOuterAlt(_localctx, 1);
 			{
 			this.state = 259;
 			_la = this._input.LA(1);
-			if (!(_la === WebdaQLParserParser.DQUOTED_STRING_LITERAL || _la === WebdaQLParserParser.SQUOTED_STRING_LITERAL)) {
+			if (!(_la === WebdaQLParser.DQUOTED_STRING_LITERAL || _la === WebdaQLParser.SQUOTED_STRING_LITERAL)) {
 			this._errHandler.recoverInline(this);
 			} else {
 				if (this._input.LA(1) === Token.EOF) {
@@ -1509,12 +1509,12 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public integerLiteral(): IntegerLiteralContext {
 		let _localctx: IntegerLiteralContext = new IntegerLiteralContext(this._ctx, this.state);
-		this.enterRule(_localctx, 44, WebdaQLParserParser.RULE_integerLiteral);
+		this.enterRule(_localctx, 44, WebdaQLParser.RULE_integerLiteral);
 		try {
 			this.enterOuterAlt(_localctx, 1);
 			{
 			this.state = 261;
-			this.match(WebdaQLParserParser.INTEGER_LITERAL);
+			this.match(WebdaQLParser.INTEGER_LITERAL);
 			}
 		}
 		catch (re) {
@@ -1534,12 +1534,12 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public numberLiteral(): NumberLiteralContext {
 		let _localctx: NumberLiteralContext = new NumberLiteralContext(this._ctx, this.state);
-		this.enterRule(_localctx, 46, WebdaQLParserParser.RULE_numberLiteral);
+		this.enterRule(_localctx, 46, WebdaQLParser.RULE_numberLiteral);
 		try {
 			this.enterOuterAlt(_localctx, 1);
 			{
 			this.state = 263;
-			this.match(WebdaQLParserParser.NUMBER_LITERAL);
+			this.match(WebdaQLParser.NUMBER_LITERAL);
 			}
 		}
 		catch (re) {
@@ -1559,14 +1559,14 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public parameter(): ParameterContext {
 		let _localctx: ParameterContext = new ParameterContext(this._ctx, this.state);
-		this.enterRule(_localctx, 48, WebdaQLParserParser.RULE_parameter);
+		this.enterRule(_localctx, 48, WebdaQLParser.RULE_parameter);
 		let _la: number;
 		try {
 			this.enterOuterAlt(_localctx, 1);
 			{
 			this.state = 265;
 			_la = this._input.LA(1);
-			if (!(_la === WebdaQLParserParser.POSITIONAL_PARAMETER || _la === WebdaQLParserParser.NAMED_PARAMETER)) {
+			if (!(_la === WebdaQLParser.POSITIONAL_PARAMETER || _la === WebdaQLParser.NAMED_PARAMETER)) {
 			this._errHandler.recoverInline(this);
 			} else {
 				if (this._input.LA(1) === Token.EOF) {
@@ -1595,35 +1595,35 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public setExpression(): SetExpressionContext {
 		let _localctx: SetExpressionContext = new SetExpressionContext(this._ctx, this.state);
-		this.enterRule(_localctx, 50, WebdaQLParserParser.RULE_setExpression);
+		this.enterRule(_localctx, 50, WebdaQLParser.RULE_setExpression);
 		let _la: number;
 		try {
 			this.enterOuterAlt(_localctx, 1);
 			{
 			this.state = 267;
-			this.match(WebdaQLParserParser.LR_SQ_BRACKET);
+			this.match(WebdaQLParser.LR_SQ_BRACKET);
 			this.state = 271;
 			this._errHandler.sync(this);
 			switch (this._input.LA(1)) {
-			case WebdaQLParserParser.TRUE:
-			case WebdaQLParserParser.FALSE:
-			case WebdaQLParserParser.DQUOTED_STRING_LITERAL:
-			case WebdaQLParserParser.SQUOTED_STRING_LITERAL:
-			case WebdaQLParserParser.INTEGER_LITERAL:
-			case WebdaQLParserParser.NUMBER_LITERAL:
+			case WebdaQLParser.TRUE:
+			case WebdaQLParser.FALSE:
+			case WebdaQLParser.DQUOTED_STRING_LITERAL:
+			case WebdaQLParser.SQUOTED_STRING_LITERAL:
+			case WebdaQLParser.INTEGER_LITERAL:
+			case WebdaQLParser.NUMBER_LITERAL:
 				{
 				this.state = 268;
 				this.values();
 				}
 				break;
-			case WebdaQLParserParser.POSITIONAL_PARAMETER:
-			case WebdaQLParserParser.NAMED_PARAMETER:
+			case WebdaQLParser.POSITIONAL_PARAMETER:
+			case WebdaQLParser.NAMED_PARAMETER:
 				{
 				this.state = 269;
 				this.parameter();
 				}
 				break;
-			case WebdaQLParserParser.NOW:
+			case WebdaQLParser.NOW:
 				{
 				this.state = 270;
 				this.functionCall();
@@ -1635,33 +1635,33 @@ export class WebdaQLParserParser extends Parser {
 			this.state = 281;
 			this._errHandler.sync(this);
 			_la = this._input.LA(1);
-			while (_la === WebdaQLParserParser.COMMA) {
+			while (_la === WebdaQLParser.COMMA) {
 				{
 				{
 				this.state = 273;
-				this.match(WebdaQLParserParser.COMMA);
+				this.match(WebdaQLParser.COMMA);
 				this.state = 277;
 				this._errHandler.sync(this);
 				switch (this._input.LA(1)) {
-				case WebdaQLParserParser.TRUE:
-				case WebdaQLParserParser.FALSE:
-				case WebdaQLParserParser.DQUOTED_STRING_LITERAL:
-				case WebdaQLParserParser.SQUOTED_STRING_LITERAL:
-				case WebdaQLParserParser.INTEGER_LITERAL:
-				case WebdaQLParserParser.NUMBER_LITERAL:
+				case WebdaQLParser.TRUE:
+				case WebdaQLParser.FALSE:
+				case WebdaQLParser.DQUOTED_STRING_LITERAL:
+				case WebdaQLParser.SQUOTED_STRING_LITERAL:
+				case WebdaQLParser.INTEGER_LITERAL:
+				case WebdaQLParser.NUMBER_LITERAL:
 					{
 					this.state = 274;
 					this.values();
 					}
 					break;
-				case WebdaQLParserParser.POSITIONAL_PARAMETER:
-				case WebdaQLParserParser.NAMED_PARAMETER:
+				case WebdaQLParser.POSITIONAL_PARAMETER:
+				case WebdaQLParser.NAMED_PARAMETER:
 					{
 					this.state = 275;
 					this.parameter();
 					}
 					break;
-				case WebdaQLParserParser.NOW:
+				case WebdaQLParser.NOW:
 					{
 					this.state = 276;
 					this.functionCall();
@@ -1677,7 +1677,7 @@ export class WebdaQLParserParser extends Parser {
 				_la = this._input.LA(1);
 			}
 			this.state = 284;
-			this.match(WebdaQLParserParser.RR_SQ_BRACKET);
+			this.match(WebdaQLParser.RR_SQ_BRACKET);
 			}
 		}
 		catch (re) {
@@ -1697,51 +1697,51 @@ export class WebdaQLParserParser extends Parser {
 	// @RuleVersion(0)
 	public functionCall(): FunctionCallContext {
 		let _localctx: FunctionCallContext = new FunctionCallContext(this._ctx, this.state);
-		this.enterRule(_localctx, 52, WebdaQLParserParser.RULE_functionCall);
+		this.enterRule(_localctx, 52, WebdaQLParser.RULE_functionCall);
 		try {
 			_localctx = new NowFunctionContext(_localctx);
 			this.enterOuterAlt(_localctx, 1);
 			{
 			this.state = 286;
-			this.match(WebdaQLParserParser.NOW);
+			this.match(WebdaQLParser.NOW);
 			this.state = 287;
-			this.match(WebdaQLParserParser.LR_BRACKET);
+			this.match(WebdaQLParser.LR_BRACKET);
 			this.state = 292;
 			this._errHandler.sync(this);
 			switch (this._input.LA(1)) {
-			case WebdaQLParserParser.DQUOTED_STRING_LITERAL:
-			case WebdaQLParserParser.SQUOTED_STRING_LITERAL:
+			case WebdaQLParser.DQUOTED_STRING_LITERAL:
+			case WebdaQLParser.SQUOTED_STRING_LITERAL:
 				{
 				this.state = 288;
 				this.stringLiteral();
 				}
 				break;
-			case WebdaQLParserParser.INTEGER_LITERAL:
+			case WebdaQLParser.INTEGER_LITERAL:
 				{
 				this.state = 289;
 				this.integerLiteral();
 				}
 				break;
-			case WebdaQLParserParser.NUMBER_LITERAL:
+			case WebdaQLParser.NUMBER_LITERAL:
 				{
 				this.state = 290;
 				this.numberLiteral();
 				}
 				break;
-			case WebdaQLParserParser.POSITIONAL_PARAMETER:
-			case WebdaQLParserParser.NAMED_PARAMETER:
+			case WebdaQLParser.POSITIONAL_PARAMETER:
+			case WebdaQLParser.NAMED_PARAMETER:
 				{
 				this.state = 291;
 				this.parameter();
 				}
 				break;
-			case WebdaQLParserParser.RR_BRACKET:
+			case WebdaQLParser.RR_BRACKET:
 				break;
 			default:
 				break;
 			}
 			this.state = 294;
-			this.match(WebdaQLParserParser.RR_BRACKET);
+			this.match(WebdaQLParser.RR_BRACKET);
 			}
 		}
 		catch (re) {
@@ -1919,17 +1919,17 @@ export class WebdaQLParserParser extends Parser {
 		"\xEA\xF2\xF4\xFB\xFF\u0111\u0117\u011B\u0126";
 	public static __ATN: ATN;
 	public static get _ATN(): ATN {
-		if (!WebdaQLParserParser.__ATN) {
-			WebdaQLParserParser.__ATN = new ATNDeserializer().deserialize(Utils.toCharArray(WebdaQLParserParser._serializedATN));
+		if (!WebdaQLParser.__ATN) {
+			WebdaQLParser.__ATN = new ATNDeserializer().deserialize(Utils.toCharArray(WebdaQLParser._serializedATN));
 		}
 
-		return WebdaQLParserParser.__ATN;
+		return WebdaQLParser.__ATN;
 	}
 
 }
 
 export class WebdaqlContext extends ParserRuleContext {
-	public EOF(): TerminalNode { return this.getToken(WebdaQLParserParser.EOF, 0); }
+	public EOF(): TerminalNode { return this.getToken(WebdaQLParser.EOF, 0); }
 	public statement(): StatementContext | undefined {
 		return this.tryGetRuleContext(0, StatementContext);
 	}
@@ -1940,7 +1940,7 @@ export class WebdaqlContext extends ParserRuleContext {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_webdaql; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_webdaql; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterWebdaql) {
@@ -1978,7 +1978,7 @@ export class StatementContext extends ParserRuleContext {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_statement; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_statement; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterStatement) {
@@ -2003,7 +2003,7 @@ export class StatementContext extends ParserRuleContext {
 
 
 export class DeleteStatementContext extends ParserRuleContext {
-	public DELETE(): TerminalNode { return this.getToken(WebdaQLParserParser.DELETE, 0); }
+	public DELETE(): TerminalNode { return this.getToken(WebdaQLParser.DELETE, 0); }
 	public whereClause(): WhereClauseContext | undefined {
 		return this.tryGetRuleContext(0, WhereClauseContext);
 	}
@@ -2014,7 +2014,7 @@ export class DeleteStatementContext extends ParserRuleContext {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_deleteStatement; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_deleteStatement; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterDeleteStatement) {
@@ -2039,8 +2039,8 @@ export class DeleteStatementContext extends ParserRuleContext {
 
 
 export class UpdateStatementContext extends ParserRuleContext {
-	public UPDATE(): TerminalNode { return this.getToken(WebdaQLParserParser.UPDATE, 0); }
-	public SET(): TerminalNode { return this.getToken(WebdaQLParserParser.SET, 0); }
+	public UPDATE(): TerminalNode { return this.getToken(WebdaQLParser.UPDATE, 0); }
+	public SET(): TerminalNode { return this.getToken(WebdaQLParser.SET, 0); }
 	public assignmentList(): AssignmentListContext {
 		return this.getRuleContext(0, AssignmentListContext);
 	}
@@ -2054,7 +2054,7 @@ export class UpdateStatementContext extends ParserRuleContext {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_updateStatement; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_updateStatement; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterUpdateStatement) {
@@ -2079,7 +2079,7 @@ export class UpdateStatementContext extends ParserRuleContext {
 
 
 export class SelectStatementContext extends ParserRuleContext {
-	public SELECT(): TerminalNode { return this.getToken(WebdaQLParserParser.SELECT, 0); }
+	public SELECT(): TerminalNode { return this.getToken(WebdaQLParser.SELECT, 0); }
 	public fieldList(): FieldListContext {
 		return this.getRuleContext(0, FieldListContext);
 	}
@@ -2102,7 +2102,7 @@ export class SelectStatementContext extends ParserRuleContext {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_selectStatement; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_selectStatement; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterSelectStatement) {
@@ -2143,7 +2143,7 @@ export class FilterQueryContext extends ParserRuleContext {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_filterQuery; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_filterQuery; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterFilterQuery) {
@@ -2168,7 +2168,7 @@ export class FilterQueryContext extends ParserRuleContext {
 
 
 export class WhereClauseContext extends ParserRuleContext {
-	public WHERE(): TerminalNode { return this.getToken(WebdaQLParserParser.WHERE, 0); }
+	public WHERE(): TerminalNode { return this.getToken(WebdaQLParser.WHERE, 0); }
 	public expression(): ExpressionContext {
 		return this.getRuleContext(0, ExpressionContext);
 	}
@@ -2176,7 +2176,7 @@ export class WhereClauseContext extends ParserRuleContext {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_whereClause; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_whereClause; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterWhereClause) {
@@ -2214,16 +2214,16 @@ export class AssignmentListContext extends ParserRuleContext {
 	public COMMA(i: number): TerminalNode;
 	public COMMA(i?: number): TerminalNode | TerminalNode[] {
 		if (i === undefined) {
-			return this.getTokens(WebdaQLParserParser.COMMA);
+			return this.getTokens(WebdaQLParser.COMMA);
 		} else {
-			return this.getToken(WebdaQLParserParser.COMMA, i);
+			return this.getToken(WebdaQLParser.COMMA, i);
 		}
 	}
 	constructor(parent: ParserRuleContext | undefined, invokingState: number) {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_assignmentList; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_assignmentList; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterAssignmentList) {
@@ -2251,7 +2251,7 @@ export class AssignmentContext extends ParserRuleContext {
 	public identifier(): IdentifierContext {
 		return this.getRuleContext(0, IdentifierContext);
 	}
-	public EQUAL(): TerminalNode { return this.getToken(WebdaQLParserParser.EQUAL, 0); }
+	public EQUAL(): TerminalNode { return this.getToken(WebdaQLParser.EQUAL, 0); }
 	public values(): ValuesContext | undefined {
 		return this.tryGetRuleContext(0, ValuesContext);
 	}
@@ -2265,7 +2265,7 @@ export class AssignmentContext extends ParserRuleContext {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_assignment; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_assignment; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterAssignment) {
@@ -2303,16 +2303,16 @@ export class FieldListContext extends ParserRuleContext {
 	public COMMA(i: number): TerminalNode;
 	public COMMA(i?: number): TerminalNode | TerminalNode[] {
 		if (i === undefined) {
-			return this.getTokens(WebdaQLParserParser.COMMA);
+			return this.getTokens(WebdaQLParser.COMMA);
 		} else {
-			return this.getToken(WebdaQLParserParser.COMMA, i);
+			return this.getToken(WebdaQLParser.COMMA, i);
 		}
 	}
 	constructor(parent: ParserRuleContext | undefined, invokingState: number) {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_fieldList; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_fieldList; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterFieldList) {
@@ -2341,7 +2341,7 @@ export class SelectItemContext extends ParserRuleContext {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_selectItem; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_selectItem; }
 	public copyFrom(ctx: SelectItemContext): void {
 		super.copyFrom(ctx);
 	}
@@ -2376,11 +2376,11 @@ export class FieldItemContext extends SelectItemContext {
 	}
 }
 export class CountAllItemContext extends SelectItemContext {
-	public COUNT(): TerminalNode { return this.getToken(WebdaQLParserParser.COUNT, 0); }
-	public LR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParserParser.LR_BRACKET, 0); }
-	public STAR(): TerminalNode { return this.getToken(WebdaQLParserParser.STAR, 0); }
-	public RR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParserParser.RR_BRACKET, 0); }
-	public AS(): TerminalNode { return this.getToken(WebdaQLParserParser.AS, 0); }
+	public COUNT(): TerminalNode { return this.getToken(WebdaQLParser.COUNT, 0); }
+	public LR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParser.LR_BRACKET, 0); }
+	public STAR(): TerminalNode { return this.getToken(WebdaQLParser.STAR, 0); }
+	public RR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParser.RR_BRACKET, 0); }
+	public AS(): TerminalNode { return this.getToken(WebdaQLParser.AS, 0); }
 	public identifier(): IdentifierContext {
 		return this.getRuleContext(0, IdentifierContext);
 	}
@@ -2410,9 +2410,9 @@ export class CountAllItemContext extends SelectItemContext {
 	}
 }
 export class CountDistinctItemContext extends SelectItemContext {
-	public COUNT(): TerminalNode { return this.getToken(WebdaQLParserParser.COUNT, 0); }
-	public LR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParserParser.LR_BRACKET, 0); }
-	public DISTINCT(): TerminalNode { return this.getToken(WebdaQLParserParser.DISTINCT, 0); }
+	public COUNT(): TerminalNode { return this.getToken(WebdaQLParser.COUNT, 0); }
+	public LR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParser.LR_BRACKET, 0); }
+	public DISTINCT(): TerminalNode { return this.getToken(WebdaQLParser.DISTINCT, 0); }
 	public identifier(): IdentifierContext[];
 	public identifier(i: number): IdentifierContext;
 	public identifier(i?: number): IdentifierContext | IdentifierContext[] {
@@ -2422,8 +2422,8 @@ export class CountDistinctItemContext extends SelectItemContext {
 			return this.getRuleContext(i, IdentifierContext);
 		}
 	}
-	public RR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParserParser.RR_BRACKET, 0); }
-	public AS(): TerminalNode { return this.getToken(WebdaQLParserParser.AS, 0); }
+	public RR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParser.RR_BRACKET, 0); }
+	public AS(): TerminalNode { return this.getToken(WebdaQLParser.AS, 0); }
 	constructor(ctx: SelectItemContext) {
 		super(ctx.parent, ctx.invokingState);
 		this.copyFrom(ctx);
@@ -2450,7 +2450,7 @@ export class CountDistinctItemContext extends SelectItemContext {
 	}
 }
 export class MetricItemContext extends SelectItemContext {
-	public LR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParserParser.LR_BRACKET, 0); }
+	public LR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParser.LR_BRACKET, 0); }
 	public identifier(): IdentifierContext[];
 	public identifier(i: number): IdentifierContext;
 	public identifier(i?: number): IdentifierContext | IdentifierContext[] {
@@ -2460,13 +2460,13 @@ export class MetricItemContext extends SelectItemContext {
 			return this.getRuleContext(i, IdentifierContext);
 		}
 	}
-	public RR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParserParser.RR_BRACKET, 0); }
-	public AS(): TerminalNode { return this.getToken(WebdaQLParserParser.AS, 0); }
-	public COUNT(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.COUNT, 0); }
-	public SUM(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.SUM, 0); }
-	public AVG(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.AVG, 0); }
-	public MIN(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.MIN, 0); }
-	public MAX(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.MAX, 0); }
+	public RR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParser.RR_BRACKET, 0); }
+	public AS(): TerminalNode { return this.getToken(WebdaQLParser.AS, 0); }
+	public COUNT(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.COUNT, 0); }
+	public SUM(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.SUM, 0); }
+	public AVG(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.AVG, 0); }
+	public MIN(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.MIN, 0); }
+	public MAX(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.MAX, 0); }
 	constructor(ctx: SelectItemContext) {
 		super(ctx.parent, ctx.invokingState);
 		this.copyFrom(ctx);
@@ -2495,7 +2495,7 @@ export class MetricItemContext extends SelectItemContext {
 
 
 export class GroupByExpressionContext extends ParserRuleContext {
-	public GROUP_BY(): TerminalNode { return this.getToken(WebdaQLParserParser.GROUP_BY, 0); }
+	public GROUP_BY(): TerminalNode { return this.getToken(WebdaQLParser.GROUP_BY, 0); }
 	public identifier(): IdentifierContext[];
 	public identifier(i: number): IdentifierContext;
 	public identifier(i?: number): IdentifierContext | IdentifierContext[] {
@@ -2509,16 +2509,16 @@ export class GroupByExpressionContext extends ParserRuleContext {
 	public COMMA(i: number): TerminalNode;
 	public COMMA(i?: number): TerminalNode | TerminalNode[] {
 		if (i === undefined) {
-			return this.getTokens(WebdaQLParserParser.COMMA);
+			return this.getTokens(WebdaQLParser.COMMA);
 		} else {
-			return this.getToken(WebdaQLParserParser.COMMA, i);
+			return this.getToken(WebdaQLParser.COMMA, i);
 		}
 	}
 	constructor(parent: ParserRuleContext | undefined, invokingState: number) {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_groupByExpression; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_groupByExpression; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterGroupByExpression) {
@@ -2543,7 +2543,7 @@ export class GroupByExpressionContext extends ParserRuleContext {
 
 
 export class LimitExpressionContext extends ParserRuleContext {
-	public LIMIT(): TerminalNode { return this.getToken(WebdaQLParserParser.LIMIT, 0); }
+	public LIMIT(): TerminalNode { return this.getToken(WebdaQLParser.LIMIT, 0); }
 	public integerLiteral(): IntegerLiteralContext | undefined {
 		return this.tryGetRuleContext(0, IntegerLiteralContext);
 	}
@@ -2554,7 +2554,7 @@ export class LimitExpressionContext extends ParserRuleContext {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_limitExpression; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_limitExpression; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterLimitExpression) {
@@ -2579,7 +2579,7 @@ export class LimitExpressionContext extends ParserRuleContext {
 
 
 export class OffsetExpressionContext extends ParserRuleContext {
-	public OFFSET(): TerminalNode { return this.getToken(WebdaQLParserParser.OFFSET, 0); }
+	public OFFSET(): TerminalNode { return this.getToken(WebdaQLParser.OFFSET, 0); }
 	public stringLiteral(): StringLiteralContext | undefined {
 		return this.tryGetRuleContext(0, StringLiteralContext);
 	}
@@ -2590,7 +2590,7 @@ export class OffsetExpressionContext extends ParserRuleContext {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_offsetExpression; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_offsetExpression; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterOffsetExpression) {
@@ -2618,13 +2618,13 @@ export class OrderFieldExpressionContext extends ParserRuleContext {
 	public identifier(): IdentifierContext {
 		return this.getRuleContext(0, IdentifierContext);
 	}
-	public ASC(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.ASC, 0); }
-	public DESC(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.DESC, 0); }
+	public ASC(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.ASC, 0); }
+	public DESC(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.DESC, 0); }
 	constructor(parent: ParserRuleContext | undefined, invokingState: number) {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_orderFieldExpression; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_orderFieldExpression; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterOrderFieldExpression) {
@@ -2649,7 +2649,7 @@ export class OrderFieldExpressionContext extends ParserRuleContext {
 
 
 export class OrderExpressionContext extends ParserRuleContext {
-	public ORDER_BY(): TerminalNode { return this.getToken(WebdaQLParserParser.ORDER_BY, 0); }
+	public ORDER_BY(): TerminalNode { return this.getToken(WebdaQLParser.ORDER_BY, 0); }
 	public orderFieldExpression(): OrderFieldExpressionContext[];
 	public orderFieldExpression(i: number): OrderFieldExpressionContext;
 	public orderFieldExpression(i?: number): OrderFieldExpressionContext | OrderFieldExpressionContext[] {
@@ -2663,16 +2663,16 @@ export class OrderExpressionContext extends ParserRuleContext {
 	public COMMA(i: number): TerminalNode;
 	public COMMA(i?: number): TerminalNode | TerminalNode[] {
 		if (i === undefined) {
-			return this.getTokens(WebdaQLParserParser.COMMA);
+			return this.getTokens(WebdaQLParser.COMMA);
 		} else {
-			return this.getToken(WebdaQLParserParser.COMMA, i);
+			return this.getToken(WebdaQLParser.COMMA, i);
 		}
 	}
 	constructor(parent: ParserRuleContext | undefined, invokingState: number) {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_orderExpression; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_orderExpression; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterOrderExpression) {
@@ -2701,7 +2701,7 @@ export class ExpressionContext extends ParserRuleContext {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_expression; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_expression; }
 	public copyFrom(ctx: ExpressionContext): void {
 		super.copyFrom(ctx);
 	}
@@ -2710,7 +2710,7 @@ export class LikeExpressionContext extends ExpressionContext {
 	public identifier(): IdentifierContext {
 		return this.getRuleContext(0, IdentifierContext);
 	}
-	public LIKE(): TerminalNode { return this.getToken(WebdaQLParserParser.LIKE, 0); }
+	public LIKE(): TerminalNode { return this.getToken(WebdaQLParser.LIKE, 0); }
 	public stringLiteral(): StringLiteralContext | undefined {
 		return this.tryGetRuleContext(0, StringLiteralContext);
 	}
@@ -2746,7 +2746,7 @@ export class InExpressionContext extends ExpressionContext {
 	public identifier(): IdentifierContext {
 		return this.getRuleContext(0, IdentifierContext);
 	}
-	public IN(): TerminalNode { return this.getToken(WebdaQLParserParser.IN, 0); }
+	public IN(): TerminalNode { return this.getToken(WebdaQLParser.IN, 0); }
 	public setExpression(): SetExpressionContext | undefined {
 		return this.tryGetRuleContext(0, SetExpressionContext);
 	}
@@ -2782,7 +2782,7 @@ export class ContainsExpressionContext extends ExpressionContext {
 	public identifier(): IdentifierContext {
 		return this.getRuleContext(0, IdentifierContext);
 	}
-	public CONTAINS(): TerminalNode { return this.getToken(WebdaQLParserParser.CONTAINS, 0); }
+	public CONTAINS(): TerminalNode { return this.getToken(WebdaQLParser.CONTAINS, 0); }
 	public stringLiteral(): StringLiteralContext | undefined {
 		return this.tryGetRuleContext(0, StringLiteralContext);
 	}
@@ -2818,8 +2818,8 @@ export class IsNullExpressionContext extends ExpressionContext {
 	public identifier(): IdentifierContext {
 		return this.getRuleContext(0, IdentifierContext);
 	}
-	public IS(): TerminalNode { return this.getToken(WebdaQLParserParser.IS, 0); }
-	public NULL(): TerminalNode { return this.getToken(WebdaQLParserParser.NULL, 0); }
+	public IS(): TerminalNode { return this.getToken(WebdaQLParser.IS, 0); }
+	public NULL(): TerminalNode { return this.getToken(WebdaQLParser.NULL, 0); }
 	constructor(ctx: ExpressionContext) {
 		super(ctx.parent, ctx.invokingState);
 		this.copyFrom(ctx);
@@ -2849,9 +2849,9 @@ export class IsNotNullExpressionContext extends ExpressionContext {
 	public identifier(): IdentifierContext {
 		return this.getRuleContext(0, IdentifierContext);
 	}
-	public IS(): TerminalNode { return this.getToken(WebdaQLParserParser.IS, 0); }
-	public NOT(): TerminalNode { return this.getToken(WebdaQLParserParser.NOT, 0); }
-	public NULL(): TerminalNode { return this.getToken(WebdaQLParserParser.NULL, 0); }
+	public IS(): TerminalNode { return this.getToken(WebdaQLParser.IS, 0); }
+	public NOT(): TerminalNode { return this.getToken(WebdaQLParser.NOT, 0); }
+	public NULL(): TerminalNode { return this.getToken(WebdaQLParser.NULL, 0); }
 	constructor(ctx: ExpressionContext) {
 		super(ctx.parent, ctx.invokingState);
 		this.copyFrom(ctx);
@@ -2881,12 +2881,12 @@ export class BinaryComparisonExpressionContext extends ExpressionContext {
 	public identifier(): IdentifierContext {
 		return this.getRuleContext(0, IdentifierContext);
 	}
-	public EQUAL(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.EQUAL, 0); }
-	public NOT_EQUAL(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.NOT_EQUAL, 0); }
-	public GREATER_OR_EQUAL(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.GREATER_OR_EQUAL, 0); }
-	public LESS_OR_EQUAL(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.LESS_OR_EQUAL, 0); }
-	public LESS(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.LESS, 0); }
-	public GREATER(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.GREATER, 0); }
+	public EQUAL(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.EQUAL, 0); }
+	public NOT_EQUAL(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.NOT_EQUAL, 0); }
+	public GREATER_OR_EQUAL(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.GREATER_OR_EQUAL, 0); }
+	public LESS_OR_EQUAL(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.LESS_OR_EQUAL, 0); }
+	public LESS(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.LESS, 0); }
+	public GREATER(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.GREATER, 0); }
 	public values(): ValuesContext | undefined {
 		return this.tryGetRuleContext(0, ValuesContext);
 	}
@@ -2931,7 +2931,7 @@ export class AndLogicExpressionContext extends ExpressionContext {
 			return this.getRuleContext(i, ExpressionContext);
 		}
 	}
-	public AND(): TerminalNode { return this.getToken(WebdaQLParserParser.AND, 0); }
+	public AND(): TerminalNode { return this.getToken(WebdaQLParser.AND, 0); }
 	constructor(ctx: ExpressionContext) {
 		super(ctx.parent, ctx.invokingState);
 		this.copyFrom(ctx);
@@ -2967,7 +2967,7 @@ export class OrLogicExpressionContext extends ExpressionContext {
 			return this.getRuleContext(i, ExpressionContext);
 		}
 	}
-	public OR(): TerminalNode { return this.getToken(WebdaQLParserParser.OR, 0); }
+	public OR(): TerminalNode { return this.getToken(WebdaQLParser.OR, 0); }
 	constructor(ctx: ExpressionContext) {
 		super(ctx.parent, ctx.invokingState);
 		this.copyFrom(ctx);
@@ -2994,11 +2994,11 @@ export class OrLogicExpressionContext extends ExpressionContext {
 	}
 }
 export class SubExpressionContext extends ExpressionContext {
-	public LR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParserParser.LR_BRACKET, 0); }
+	public LR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParser.LR_BRACKET, 0); }
 	public expression(): ExpressionContext {
 		return this.getRuleContext(0, ExpressionContext);
 	}
-	public RR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParserParser.RR_BRACKET, 0); }
+	public RR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParser.RR_BRACKET, 0); }
 	constructor(ctx: ExpressionContext) {
 		super(ctx.parent, ctx.invokingState);
 		this.copyFrom(ctx);
@@ -3060,7 +3060,7 @@ export class ValuesContext extends ParserRuleContext {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_values; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_values; }
 	public copyFrom(ctx: ValuesContext): void {
 		super.copyFrom(ctx);
 	}
@@ -3188,7 +3188,7 @@ export class AtomContext extends ParserRuleContext {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_atom; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_atom; }
 	public copyFrom(ctx: AtomContext): void {
 		super.copyFrom(ctx);
 	}
@@ -3254,13 +3254,13 @@ export class IdentifierAtomContext extends AtomContext {
 
 
 export class IdentifierContext extends ParserRuleContext {
-	public IDENTIFIER(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.IDENTIFIER, 0); }
-	public IDENTIFIER_WITH_NUMBER(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.IDENTIFIER_WITH_NUMBER, 0); }
+	public IDENTIFIER(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.IDENTIFIER, 0); }
+	public IDENTIFIER_WITH_NUMBER(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.IDENTIFIER_WITH_NUMBER, 0); }
 	constructor(parent: ParserRuleContext | undefined, invokingState: number) {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_identifier; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_identifier; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterIdentifier) {
@@ -3285,13 +3285,13 @@ export class IdentifierContext extends ParserRuleContext {
 
 
 export class BooleanLiteralContext extends ParserRuleContext {
-	public TRUE(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.TRUE, 0); }
-	public FALSE(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.FALSE, 0); }
+	public TRUE(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.TRUE, 0); }
+	public FALSE(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.FALSE, 0); }
 	constructor(parent: ParserRuleContext | undefined, invokingState: number) {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_booleanLiteral; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_booleanLiteral; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterBooleanLiteral) {
@@ -3316,13 +3316,13 @@ export class BooleanLiteralContext extends ParserRuleContext {
 
 
 export class StringLiteralContext extends ParserRuleContext {
-	public DQUOTED_STRING_LITERAL(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.DQUOTED_STRING_LITERAL, 0); }
-	public SQUOTED_STRING_LITERAL(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.SQUOTED_STRING_LITERAL, 0); }
+	public DQUOTED_STRING_LITERAL(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.DQUOTED_STRING_LITERAL, 0); }
+	public SQUOTED_STRING_LITERAL(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.SQUOTED_STRING_LITERAL, 0); }
 	constructor(parent: ParserRuleContext | undefined, invokingState: number) {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_stringLiteral; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_stringLiteral; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterStringLiteral) {
@@ -3347,12 +3347,12 @@ export class StringLiteralContext extends ParserRuleContext {
 
 
 export class IntegerLiteralContext extends ParserRuleContext {
-	public INTEGER_LITERAL(): TerminalNode { return this.getToken(WebdaQLParserParser.INTEGER_LITERAL, 0); }
+	public INTEGER_LITERAL(): TerminalNode { return this.getToken(WebdaQLParser.INTEGER_LITERAL, 0); }
 	constructor(parent: ParserRuleContext | undefined, invokingState: number) {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_integerLiteral; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_integerLiteral; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterIntegerLiteral) {
@@ -3377,12 +3377,12 @@ export class IntegerLiteralContext extends ParserRuleContext {
 
 
 export class NumberLiteralContext extends ParserRuleContext {
-	public NUMBER_LITERAL(): TerminalNode { return this.getToken(WebdaQLParserParser.NUMBER_LITERAL, 0); }
+	public NUMBER_LITERAL(): TerminalNode { return this.getToken(WebdaQLParser.NUMBER_LITERAL, 0); }
 	constructor(parent: ParserRuleContext | undefined, invokingState: number) {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_numberLiteral; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_numberLiteral; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterNumberLiteral) {
@@ -3407,13 +3407,13 @@ export class NumberLiteralContext extends ParserRuleContext {
 
 
 export class ParameterContext extends ParserRuleContext {
-	public POSITIONAL_PARAMETER(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.POSITIONAL_PARAMETER, 0); }
-	public NAMED_PARAMETER(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParserParser.NAMED_PARAMETER, 0); }
+	public POSITIONAL_PARAMETER(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.POSITIONAL_PARAMETER, 0); }
+	public NAMED_PARAMETER(): TerminalNode | undefined { return this.tryGetToken(WebdaQLParser.NAMED_PARAMETER, 0); }
 	constructor(parent: ParserRuleContext | undefined, invokingState: number) {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_parameter; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_parameter; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterParameter) {
@@ -3438,8 +3438,8 @@ export class ParameterContext extends ParserRuleContext {
 
 
 export class SetExpressionContext extends ParserRuleContext {
-	public LR_SQ_BRACKET(): TerminalNode { return this.getToken(WebdaQLParserParser.LR_SQ_BRACKET, 0); }
-	public RR_SQ_BRACKET(): TerminalNode { return this.getToken(WebdaQLParserParser.RR_SQ_BRACKET, 0); }
+	public LR_SQ_BRACKET(): TerminalNode { return this.getToken(WebdaQLParser.LR_SQ_BRACKET, 0); }
+	public RR_SQ_BRACKET(): TerminalNode { return this.getToken(WebdaQLParser.RR_SQ_BRACKET, 0); }
 	public values(): ValuesContext[];
 	public values(i: number): ValuesContext;
 	public values(i?: number): ValuesContext | ValuesContext[] {
@@ -3471,16 +3471,16 @@ export class SetExpressionContext extends ParserRuleContext {
 	public COMMA(i: number): TerminalNode;
 	public COMMA(i?: number): TerminalNode | TerminalNode[] {
 		if (i === undefined) {
-			return this.getTokens(WebdaQLParserParser.COMMA);
+			return this.getTokens(WebdaQLParser.COMMA);
 		} else {
-			return this.getToken(WebdaQLParserParser.COMMA, i);
+			return this.getToken(WebdaQLParser.COMMA, i);
 		}
 	}
 	constructor(parent: ParserRuleContext | undefined, invokingState: number) {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_setExpression; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_setExpression; }
 	// @Override
 	public enterRule(listener: WebdaQLParserListener): void {
 		if (listener.enterSetExpression) {
@@ -3509,15 +3509,15 @@ export class FunctionCallContext extends ParserRuleContext {
 		super(parent, invokingState);
 	}
 	// @Override
-	public get ruleIndex(): number { return WebdaQLParserParser.RULE_functionCall; }
+	public get ruleIndex(): number { return WebdaQLParser.RULE_functionCall; }
 	public copyFrom(ctx: FunctionCallContext): void {
 		super.copyFrom(ctx);
 	}
 }
 export class NowFunctionContext extends FunctionCallContext {
-	public NOW(): TerminalNode { return this.getToken(WebdaQLParserParser.NOW, 0); }
-	public LR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParserParser.LR_BRACKET, 0); }
-	public RR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParserParser.RR_BRACKET, 0); }
+	public NOW(): TerminalNode { return this.getToken(WebdaQLParser.NOW, 0); }
+	public LR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParser.LR_BRACKET, 0); }
+	public RR_BRACKET(): TerminalNode { return this.getToken(WebdaQLParser.RR_BRACKET, 0); }
 	public stringLiteral(): StringLiteralContext | undefined {
 		return this.tryGetRuleContext(0, StringLiteralContext);
 	}

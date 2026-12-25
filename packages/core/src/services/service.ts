@@ -137,23 +137,6 @@ export const Inject = createPropertyDecorator(
     );
   }
 );
-/*
-export function Inject(parameterOrName?: string, defaultValue?: string | boolean, optional?: boolean) {
-  return (target: Service, context: ClassFieldDecoratorContext): void => {
-    context.metadata["webda.inject"] ??= {};
-    context.metadata["webda.inject"][context.name] = { parameterOrName, defaultValue, optional };
-
-    /*
-    target.Injectors = target.Injectors || [];
-    if (typeof defaultValue === "boolean") {
-      target.Injectors.push(new Injector(propertyName, parameterOrName || propertyName, undefined, defaultValue));
-    } else {
-      target.Injectors.push(new Injector(propertyName, parameterOrName || propertyName, defaultValue, optional));
-    }
-      /
-  };
-}
-  */
 
 /**
  * Use this object for representing a service in the application

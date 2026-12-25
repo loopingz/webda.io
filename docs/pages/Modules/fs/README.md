@@ -50,7 +50,7 @@ pnpm add @webda/fs
 | Parameter | Type | Default | Required | Description |
 |---|---|---|---|---|
 | `folder` | string | — | Yes | Directory where each model instance is stored as one `<key>.json` file (see below) |
-| `beautify` | string \| number | — | No | Indentation passed to `JSON.stringify` (e.g. `2` for pretty-print) |
+| `beautify` | string \| number | — | No | Indentation passed to `JSON.stringify` for the files written (e.g. `2` for pretty-print). Without it a file is one line |
 
 A file holds the `@webda/serialize` envelope of the instance, not a plain object:
 `{"$serializer": {...}, "value": {...}, "__type": "MyApp/Post"}`. The fields are under `value`, and `$serializer` keeps the

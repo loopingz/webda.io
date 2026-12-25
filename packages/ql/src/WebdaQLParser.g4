@@ -1,6 +1,8 @@
-grammar WebdaQLParser;
+// A parser grammar: the tokens come from WebdaQLLexer. A combined grammar importing the lexer would
+// make ANTLR generate a second lexer (WebdaQLParserLexer) that nothing uses.
+parser grammar WebdaQLParser;
 
-import WebdaQLLexer;
+options { tokenVocab = WebdaQLLexer; }
 
 // Entrypoint: a statement, or a plain filter query (an implicit SELECT of every field)
 webdaql: (statement | filterQuery) EOF;

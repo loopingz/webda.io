@@ -12,7 +12,6 @@ import { ServiceParameters } from "./serviceparameters.js";
 import { Counter } from "../metrics/metrics.js";
 import { IOperationContext } from "../contexts/icontext.js";
 import { IStore } from "../core/icore.js";
-import { MappingService } from "../stores/istore.js";
 import { type Model, type Storable, WEBDA_STORAGE, useRepository } from "@webda/models";
 import { Action } from "../models/decorator.js";
 import { useContext } from "../contexts/execution.js";
@@ -1348,15 +1347,7 @@ export type CoreModelWithBinary<T = { [key: string]: BinaryMap[] | BinaryMap }> 
 export abstract class BinaryService<
   T extends BinaryParameters = BinaryParameters,
   E extends BinaryEvents = BinaryEvents
->
-  extends Service<T, E>
-  implements MappingService<BinaryMap>
-{
-  /**
-   * Lowercase maps
-   */
-  _lowercaseMaps: any;
-
+> extends Service<T, E> {
   /**
    * Metrics
    */
@@ -1529,15 +1520,6 @@ export abstract class BinaryService<
   }
 
   abstract _get(info: BinaryMap): Promise<Readable>;
-
-  /**
-   * Based on the raw Map init a BinaryMap
-   * @param obj - the target object
-   * @returns the result map
-   */
-  newModel(obj: any): BinaryMap {
-    return new BinaryMap(this, obj);
-  }
 
   /**
    * Read a stream to a buffer

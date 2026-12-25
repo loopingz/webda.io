@@ -35,9 +35,9 @@ import {
   StringLiteralContext,
   SubExpressionContext,
   UpdateStatementContext,
-  WebdaQLParserParser,
+  WebdaQLParser,
   WebdaqlContext
-} from "./WebdaQLParserParser.js";
+} from "./WebdaQLParser.js";
 import { WebdaQLParserVisitor } from "./WebdaQLParserVisitor.js";
 import {
   checkAlias,
@@ -1378,14 +1378,14 @@ export interface CreateParserOptions {
 export function createParser(
   sql: string,
   options?: CreateParserOptions
-): { lexer: WebdaQLLexer; parser: WebdaQLParserParser; tokens: CommonTokenStream } {
+): { lexer: WebdaQLLexer; parser: WebdaQLParser; tokens: CommonTokenStream } {
   const lexer = new WebdaQLLexer(CharStreams.fromString(sql || ""));
   lexer.removeErrorListeners();
   if (!options?.tolerant) {
     lexer.addErrorListener(throwingErrorListener(sql));
   }
   const tokens = new CommonTokenStream(lexer);
-  const parser = new WebdaQLParserParser(tokens);
+  const parser = new WebdaQLParser(tokens);
   parser.removeErrorListeners();
   if (!options?.tolerant) {
     parser.addErrorListener(throwingErrorListener(sql));
@@ -1400,7 +1400,7 @@ export function createParser(
  */
 export function createTolerantParser(sql: string): {
   lexer: WebdaQLLexer;
-  parser: WebdaQLParserParser;
+  parser: WebdaQLParser;
   tokens: CommonTokenStream;
 } {
   return createParser(sql, { tolerant: true });

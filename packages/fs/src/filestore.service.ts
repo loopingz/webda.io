@@ -2,10 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import {
   Store,
-  StoreFindResult,
-  StoreNotFoundError,
   StoreParameters,
-  UpdateConditionFailError,
   MemoryRepository,
   EventRepository,
   ModelClass,
@@ -13,7 +10,6 @@ import {
   InstanceCache,
   useModelMetadata,
   Command,
-  getTypeResolver,
   mapRawPage,
   mapRawPatch,
   type MigratableStore,
@@ -21,8 +17,6 @@ import {
   type RawPatch,
   type RawTable
 } from "@webda/core";
-import { JSONUtils } from "@webda/utils";
-import * as WebdaQL from "@webda/ql";
 
 /** Configuration parameters for the JSON-file-backed store. */
 export class FileStoreParameters extends StoreParameters {
@@ -44,10 +38,12 @@ class FileBackedMap extends Map<string, string> {
   /** Create a new FileBackedMap.
    * @param folder - the directory to store files in
    * @param extension - the file extension to use
+   * @param beautify - the `space` argument of JSON.stringify for the files written, none to write them as given
    */
   constructor(
     private folder: string,
-    private extension: string = ".json"
+    private extension: string = ".json",
+    private beautify?: string | number
   ) {
     super();
   }
@@ -92,7 +88,9 @@ class FileBackedMap extends Map<string, string> {
    * @returns this map for chaining
    */
   set(key: string, value: string): this {
-    fs.writeFileSync(this.filePath(key), value, "utf-8");
+    // The repository hands the object serialized: it is only laid out again when asked to
+    const content = this.beautify === undefined ? value : JSON.stringify(JSON.parse(value), undefined, this.beautify);
+    fs.writeFileSync(this.filePath(key), content, "utf-8");
     return this;
   }
 
@@ -179,251 +177,6 @@ export class FileStore<K extends FileStoreParameters = FileStoreParameters>
   }
 
   /**
-   * Get the file path of an object
-   *
-   * @param uid - the object unique identifier
-   * @returns the file path
-   */
-  file(uid: string) {
-    return `${this.parameters.folder}/${uid}${FileStore.EXTENSION}`;
-  }
-
-  /**
-   * @override
-   */
-  async _exists(uid: string) {
-    return fs.existsSync(this.file(uid));
-  }
-
-  /**
-   * @override
-   */
-  async find(query: WebdaQL.Query): Promise<StoreFindResult<any>> {
-    // The repository lists the keys of its model only (foreign entries of the folder are skipped by type)
-    const repo = this.getRepository(this._models[0]) as MemoryRepository<any>;
-    return repo.query(query as any);
-  }
-
-  /**
-   * @override
-   */
-  async _create(uuid: string, object: any) {
-    const fh = fs.openSync(this.file(uuid), "wx");
-    fs.writeSync(fh, JSON.stringify(object, undefined, this.parameters.beautify));
-    fs.closeSync(fh);
-    return object;
-  }
-
-  /**
-   * Store in file the object
-   *
-   * @param uuid - the object unique identifier
-   * @param object - the object to persist
-   * @returns the persisted object
-   */
-  protected async persist(uuid: string, object: any) {
-    fs.writeFileSync(this.file(uuid), JSON.stringify(object, undefined, this.parameters.beautify));
-    return object;
-  }
-
-  /**
-   * Verify optimistic locking update condition
-   *
-   * @param uuid - the object unique identifier
-   * @param stored - the currently stored object
-   * @param writeConditionField - field to check for condition
-   * @param writeCondition - expected value of the field
-   */
-  protected checkUpdateCondition(uuid: string, stored: any, writeConditionField?: string, writeCondition?: any) {
-    if (writeConditionField && stored[writeConditionField] !== writeCondition) {
-      throw new UpdateConditionFailError(uuid as any, writeConditionField, writeCondition);
-    }
-  }
-
-  /**
-   * Verify collection item update condition
-   *
-   * @param stored - the currently stored object
-   * @param prop - the collection property name
-   * @param itemWriteConditionField - field to check on the item
-   * @param itemWriteCondition - expected value of the field
-   * @param index - index of the item in the collection
-   */
-  protected checkCollectionUpdateCondition(
-    stored: any,
-    prop: string,
-    itemWriteConditionField: string,
-    itemWriteCondition: any,
-    index: number
-  ) {
-    if (
-      itemWriteCondition !== undefined &&
-      Array.isArray(stored[prop]) &&
-      index < stored[prop].length &&
-      stored[prop][index][itemWriteConditionField] !== itemWriteCondition
-    ) {
-      throw new UpdateConditionFailError(
-        stored.uuid || stored._id || ("unknown" as any),
-        itemWriteConditionField,
-        itemWriteCondition
-      );
-    }
-  }
-
-  /**
-   * @override
-   */
-  async _upsertItemToCollection(
-    uid: string,
-    prop: string,
-    item: any,
-    index: number,
-    itemWriteCondition: any,
-    itemWriteConditionField: string,
-    updateDate: Date
-  ) {
-    let data: any;
-    try {
-      data = JSONUtils.loadFile(this.file(uid));
-    } catch (err) {
-      throw new StoreNotFoundError(uid as any, this.getName());
-    }
-    if (data === undefined) {
-      throw new StoreNotFoundError(uid as any, this.getName());
-    }
-    this.checkCollectionUpdateCondition(data, prop, itemWriteConditionField, itemWriteCondition, index);
-    data[prop] ??= [];
-    if (typeof index === "number") {
-      data[prop][index] = item;
-    } else {
-      data[prop].push(item);
-    }
-    data._lastUpdate = updateDate;
-    return this.persist(uid, data);
-  }
-
-  /**
-   * @override
-   */
-  async _removeAttribute(uuid: string, attribute: string, writeCondition?: any, writeConditionField?: string) {
-    const res = await this._get(uuid, true);
-    this.checkUpdateCondition(uuid, res, writeConditionField, writeCondition);
-    delete res[attribute];
-    await this.persist(uuid, res);
-  }
-
-  /**
-   * @override
-   */
-  async _deleteItemFromCollection(
-    uid: string,
-    prop: string,
-    index: number,
-    itemWriteCondition: any,
-    itemWriteConditionField: string,
-    updateDate: Date
-  ) {
-    const res = await this._get(uid, true);
-    this.checkCollectionUpdateCondition(res, prop, itemWriteConditionField, itemWriteCondition, index);
-    res[prop].splice(index, 1);
-    res._lastUpdate = updateDate;
-    return this.persist(uid, res);
-  }
-
-  /**
-   * @override
-   */
-  async _delete(uid: string) {
-    const filePath = this.file(uid);
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
-    }
-  }
-
-  /**
-   * @override
-   */
-  async _patch(object: any, uid: string, writeCondition?: any, writeConditionField?: string): Promise<any> {
-    const stored = await this._get(uid, true);
-    this.checkUpdateCondition(uid, stored, writeConditionField, writeCondition);
-    for (const prop in object) {
-      stored[prop] = object[prop];
-    }
-    return this.persist(uid, stored);
-  }
-
-  /**
-   * @override
-   */
-  async _update(object: any, uid: string, writeCondition?: any, writeConditionField?: string): Promise<any> {
-    const stored = await this._get(uid, true);
-    this.checkUpdateCondition(uid, stored, writeConditionField, writeCondition);
-    return this.persist(uid, object);
-  }
-
-  /**
-   * @override
-   */
-  async getAll(uids?: string[]): Promise<any> {
-    if (!uids) {
-      uids = [];
-      const files = fs.readdirSync(this.parameters.folder);
-      for (const file in files) {
-        uids.push(files[file].substring(0, files[file].length - FileStore.EXTENSION.length));
-      }
-    }
-    const result = [];
-    for (const i in uids) {
-      const model = this._get(uids[i]);
-      result.push(model);
-    }
-    return (await Promise.all(result)).filter(f => f !== undefined);
-  }
-
-  /**
-   * @override
-   */
-  async _get(uid: string, raiseIfNotFound: boolean = false): Promise<any> {
-    const res = await this._exists(uid);
-    if (res) {
-      const data = JSON.parse(fs.readFileSync(this.file(uid)).toString());
-      if (this.parameters.strict) {
-        // A legacy type (short, lower-case, alias) is compared as the model it resolves to
-        const identifier =
-          typeof data.__type === "string"
-            ? (getTypeResolver().resolve(data.__type).identifier ?? data.__type)
-            : data.__type;
-        if (this._modelsHierarchy[identifier] !== 0) {
-          return undefined;
-        }
-      }
-      return data;
-    } else if (raiseIfNotFound) {
-      throw new StoreNotFoundError(uid as any, this.getName());
-    }
-  }
-
-  /**
-   * @override
-   */
-  async _incrementAttributes(
-    uid: string,
-    params: { property: string; value: number }[],
-    updateDate: Date
-  ): Promise<any> {
-    const stored = await this._get(uid, true);
-    params.forEach(({ property: prop, value }) => {
-      if (stored[prop] === undefined) {
-        stored[prop] = 0;
-      }
-      stored._lastUpdate = updateDate;
-      stored[prop] += value;
-    });
-    stored._lastUpdate = updateDate;
-    return this.persist(uid, stored);
-  }
-
-  /**
    * @override
    */
   @InstanceCache()
@@ -444,7 +197,7 @@ export class FileStore<K extends FileStoreParameters = FileStoreParameters>
    * @returns the map
    */
   protected getStorage(): Map<string, string> {
-    return new FileBackedMap(this.parameters.folder, FileStore.EXTENSION);
+    return new FileBackedMap(this.parameters.folder, FileStore.EXTENSION, this.parameters.beautify);
   }
 
   /**

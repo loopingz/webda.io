@@ -83,10 +83,6 @@ export class WarmSession {
    */
   private readonly api: API;
   /**
-   * Options
-   */
-  private readonly options: WarmSessionOptions;
-  /**
    * Generators
    */
   private readonly generators: Generator[];
@@ -106,7 +102,6 @@ export class WarmSession {
    * @param options - how to open it
    */
   constructor(options: WarmSessionOptions) {
-    this.options = options;
     this.generators = options.generators ?? defaultGenerators(options);
 
     const t0 = process.hrtime.bigint();

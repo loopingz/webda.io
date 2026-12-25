@@ -14,7 +14,6 @@ import {
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { Service } from "../services/service.js";
 import * as WebdaQL from "@webda/ql";
-import type { WebdaQLString } from "@webda/ql";
 import { useApplication, useModel, useModelId } from "../application/hooks.js";
 import { useLog, useOutput } from "../loggers/hooks.js";
 import type { WorkerLogLevel } from "@webda/workout";
@@ -225,81 +224,6 @@ export interface StoreFindResult<T> {
 }
 
 /**
- * A Store is low-level storage service
- *
- * It does not handle any business logic, only CRUD operations
- *
- * @internal — Store-internal contract. App code uses `Repository<T>` from `@webda/models`.
- */
-export interface StoreInterface<T = any> {
-  /**
-   * Create operation
-   */
-  create(uuid: PrimaryKey<any>, object: any): Promise<any>;
-  /**
-   * Perform get
-   */
-  get(uuid: PrimaryKey<any>): Promise<any>;
-  /**
-   * Update operation
-   */
-  update(uuid: PrimaryKey<any>, object: any): Promise<any>;
-  /**
-   * Delete operation
-   */
-  delete(uuid: PrimaryKey<any>): Promise<void>;
-  /**
-   * Perform exists
-   */
-  exists(uuid: PrimaryKey<any>): Promise<boolean>;
-  /**
-   * Set the attribute
-   */
-  setAttribute(uuid: PrimaryKey<any>, attribute: string, value: any): Promise<void>;
-  /**
-   * Remove attribute
-   */
-  removeAttribute(uuid: PrimaryKey<any>, attribute: string): Promise<void>;
-  /**
-   * Perform upsert item to collection
-   */
-  upsertItemToCollection(
-    uuid: PrimaryKey<any>,
-    collection: string,
-    item: any,
-    index?: number,
-    itemWriteConditionField?: string,
-    itemWriteCondition?: any
-  ): Promise<void>;
-  /**
-   * Delete item from collection
-   */
-  deleteItemFromCollection(
-    uuid: PrimaryKey<any>,
-    collection: string,
-    index: number,
-    itemWriteConditionField?: string,
-    itemWriteCondition?: any
-  ): Promise<void>;
-  /**
-   * Find operation
-   */
-  find(query: WebdaQLString<T>): Promise<StoreFindResult<any>>;
-  /**
-   * Query operation
-   */
-  query(query: WebdaQLString<T>): Promise<StoreFindResult<any>>;
-  /**
-   * Perform iterate
-   */
-  iterate(query: WebdaQLString<T>): AsyncGenerator;
-  /**
-   * Perform increment attributes
-   */
-  incrementAttributes(uuid: PrimaryKey<any>, info: { property: string; value?: number }[]): Promise<Date>;
-}
-
-/**
  * Store parameter
  *
  * @internal — Store configuration schema. Authored in `webda.config`/deployment
@@ -479,10 +403,8 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
   _migratedBy?: Store;
 
   /**
-   * Override the resolved model class for this store at runtime. Used by
-   * the abstract `StoreTest` harness so test fixtures can substitute a
-   * subclass with extra fields in place of the configured model. In
-   * production this is a no-op the framework never calls.
+   * Override the resolved model class for this store at runtime, so test fixtures can substitute a
+   * subclass with extra fields in place of the configured model. The framework never calls it.
    * @param model - the substitute model class
    */
   setModelDefinitionHelper(model: ModelClass): void {

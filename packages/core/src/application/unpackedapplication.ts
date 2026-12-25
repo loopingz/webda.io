@@ -212,29 +212,6 @@ export class UnpackedApplication extends Application {
     };
   }
 
-  /** Upgrade a v3 configuration to v4 format */
-  upgradeConfigToV4() {
-    /*
-    // Move to router
-  
-    trustedProxies
-    csrfOrigins
-    website
-    static
-    apiUrl
-    requestLimit
-    requestTimeout
-    defaultHeaders
-
-    // Move to Core
-    configurationService
-    defaultStore
-    ignoreBeans
-
-    // metrics??
-    */
-  }
-
   /**
    * Check package.json
    * @returns the result

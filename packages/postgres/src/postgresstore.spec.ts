@@ -30,27 +30,7 @@ const params = {
 /**
  * Focused smoke tests for PostgresStore.
  *
- * Background: the StoreTest harness (`@webda/core/lib/stores/store.spec`)
- * is now compiled to lib via tsconfig files[], and its type errors are
- * fixed. The remaining blocker is class-identity duplication in vitest's
- * module resolution that the @webda/core / @webda/postgres pair can't
- * resolve cleanly:
- *
- * - Application.load() loads model classes via filesystem paths
- *   (lib/models/ident:Ident → lib's Ident class).
- * - Test code imports User/Ident via bare specifiers — without an
- *   exports field on @webda/core they resolve to lib too. Adding an
- *   exports field broke pnpm's `webda` bin symlink.
- * - The existing @webda/core/lib/test alias forces test/index.ts (and
- *   its relative imports) through src — re-introducing class identity
- *   duplication if any harness import follows that path.
- *
- * Resolving this properly probably means a dedicated test-utils
- * package (e.g. @webda/store-test) that publishes harness classes
- * through normal module resolution. Out of scope here.
- *
- * These smoke tests verify the migrated lifecycle directly through
- * SQL while that follow-up lands.
+ * They verify the lifecycle of the store directly through SQL.
  */
 @suite
 export class PostgresStoreSmokeTest extends WebdaApplicationTest {

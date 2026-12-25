@@ -19,8 +19,6 @@ export default defineConfig({
         "src/**/*.spec.ts",
         "src/index.ts",
         "src/models/filters/index.ts",
-        "src/models/filters/interfaces.ts",
-        "src/models/filters/logical.ts",
         "src/models/filters/types.ts",
         "src/models/filters/sql/CESQL*.ts"
       ],

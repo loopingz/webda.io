@@ -86,10 +86,6 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
   /**
    * Metrics registered
    */
-  private static requestMetricsRegistered = false;
-  /**
-   * Metrics registered
-   */
   private static nodeMetricsRegistered = false;
 
   /**

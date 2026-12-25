@@ -59,7 +59,8 @@
       "capabilities": [
         "cors-filter",
         "request-filter"
-      ]
+      ],
+      "operations": {}
     }
   },
   "models": {

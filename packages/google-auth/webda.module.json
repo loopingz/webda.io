@@ -140,7 +140,8 @@
         "type": "object",
         "title": "GoogleAuthentication"
       },
-      "Configuration": "lib/google-auth.service:GoogleParameters"
+      "Configuration": "lib/google-auth.service:GoogleParameters",
+      "operations": {}
     }
   },
   "models": {},

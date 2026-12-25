@@ -89,6 +89,8 @@ another application whose workers run the jobs.
   workers of the application that implements it.
 - An operation that is not in the file is neither listed nor launched by these routes, even when the
   application implements it: `PUT <url>/{operationId}` answers 404.
+- An operation with `hidden: true` is neither listed nor launched by these routes, as for every transport. The code and
+  the crons of the application still launch it.
 
 The file carries the access rules of the operations: `permission`, `maxMfaAge` and `featureFlag`, checked when a proxy
 is called or launched, and `hidden`, `rest: false`, `graphql: false`, `grpc: false` and `mcp: false`, which keep the
@@ -98,8 +100,17 @@ proxy out of the transports. For the operations of a service, they are the optio
   into the options) and exports the operation for the system only: `hidden: true` and `permission: "FALSE"`;
 - it does the same for the operations of a dependency built before the rules were in `webda.module.json`: build the
   dependency again;
-- a file exported by an earlier version has no rule, and its operations are open to every caller. Build the application
-  that exports it again, then deploy the new file; do it too when a rule changes.
+- so is an operation of the file with a rule that is not valid, an empty `permission` for example: the service warns
+  when it loads the file.
+
+`"format": 2` at the root of the file states that its entries have these rules. **A file without it, exported by an
+earlier version, may miss them**: the operations the application does not implement are for the system only, with a
+warning for each, until you build the application that exports it (`webdac build`) and deploy the new file. Do it too when
+a rule changes. In a file written by hand, add `"format": 2` once every operation that needs a rule has it: an entry
+without `permission` is open to every caller.
+
+The file does not have the `canAct` of the models. A caller that a model refuses can still queue a job for one of its
+operations: the worker checks `canAct` with the session of this caller when it runs the job, which then ends in error.
 
 ## Usage
 

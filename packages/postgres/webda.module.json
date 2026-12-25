@@ -635,7 +635,8 @@
         "type": "object",
         "title": "PostgresPubSubService"
       },
-      "Configuration": "lib/postgrespubsub.service:PostgresPubSubParameters"
+      "Configuration": "lib/postgrespubsub.service:PostgresPubSubParameters",
+      "operations": {}
     },
     "Webda/PostgresQueue": {
       "Import": "lib/postgresqueue.service:default",
@@ -1488,7 +1489,8 @@
         "type": "object",
         "title": "PostgresQueueService"
       },
-      "Configuration": "lib/postgresqueue.service:PostgresQueueParameters"
+      "Configuration": "lib/postgresqueue.service:PostgresQueueParameters",
+      "operations": {}
     },
     "Webda/PostgresRelationalStore": {
       "Import": "lib/postgresrelationalstore.service:PostgresRelationalStore",
@@ -2601,7 +2603,8 @@
           },
           "phase": "resolved"
         }
-      }
+      },
+      "operations": {}
     },
     "Webda/PostgresStore": {
       "Import": "lib/postgresstore.service:PostgresStore",
@@ -3553,7 +3556,8 @@
           },
           "phase": "initialized"
         }
-      }
+      },
+      "operations": {}
     }
   },
   "models": {},

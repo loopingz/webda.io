@@ -198,7 +198,8 @@
         ],
         "title": "Mailer"
       },
-      "Configuration": "lib/mailer.service:MailerParameters"
+      "Configuration": "lib/mailer.service:MailerParameters",
+      "operations": {}
     }
   },
   "models": {},

@@ -7,6 +7,7 @@ import {
   CronService,
   listFullOperations,
   OperationContext,
+  OperationDefinition,
   Queue,
   registerOperation,
   registerSchema,
@@ -28,7 +29,7 @@ import {
 } from "@webda/core";
 import type { ModelClass } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
-import { CancelableLoopPromise, CancelablePromise, FileUtils, getUuid, JSONUtils, sleep } from "@webda/utils";
+import { CancelableLoopPromise, CancelablePromise, Duration, FileUtils, getUuid, JSONUtils, sleep } from "@webda/utils";
 import { WorkerLogLevel } from "@webda/workout";
 import axios, { AxiosResponse } from "axios";
 import * as crypto from "node:crypto";
@@ -43,6 +44,55 @@ import {
 } from "../asyncaction.model.js";
 import { Runner } from "./runner.service.js";
 import { ServiceRunner, ServiceRunnerParameters } from "./servicerunner.service.js";
+
+/**
+ * Version of the operations file whose entries have the access rules of their operation
+ *
+ * `OPERATIONS_FORMAT` of `@webda/compiler`, change both.
+ */
+const OPERATIONS_FORMAT = 2;
+
+/**
+ * Whether an access rule of an operations file has a value the checks of an operation understand, by rule
+ *
+ * A wrong value is not a detail: the checks take an empty permission for no permission at all.
+ */
+const ACCESS_RULES: { [rule: string]: (value: any) => boolean } = {
+  permission: value => typeof value === "string" && value.trim() !== "" && !!new WebdaQL.QueryValidator(value),
+  hidden: value => typeof value === "boolean",
+  maxMfaAge: value => ["string", "number"].includes(typeof value) && new Duration(value).toSeconds() >= 0,
+  featureFlag: value => value === true || (typeof value === "string" && value.trim() !== ""),
+  rest: isTransportHint,
+  graphql: isTransportHint,
+  grpc: isTransportHint,
+  mcp: isTransportHint
+};
+
+/**
+ * Whether a value is a transport option of an operation
+ * @param value - the value
+ * @returns true for `false`, or the hints of the transport
+ */
+function isTransportHint(value: any): boolean {
+  return value === false || (typeof value === "object" && value !== null && !Array.isArray(value));
+}
+
+/**
+ * The access rules of an operations file entry that cannot be applied
+ * @param entry - the entry
+ * @returns the names of the rules
+ */
+function invalidRules(entry: any): string[] {
+  if (typeof entry !== "object" || entry === null) return ["entry"];
+  return Object.keys(ACCESS_RULES).filter(rule => {
+    if (!(rule in entry)) return false;
+    try {
+      return !ACCESS_RULES[rule](entry[rule]);
+    } catch {
+      return true;
+    }
+  });
+}
 
 /**
  * Represent a Job information as you will find in env
@@ -216,6 +266,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    * Operations definition
    */
   protected operations!: {
+    format?: number;
     application: { name: string; version: string };
     operations: { [key: string]: { id: string; input: string; output?: string; permission?: string } };
     schemas: { [key: string]: JSONSchema7 };
@@ -267,6 +318,29 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
   }
 
   /**
+   * The entry of an operation another application implements, closed when its access rules are not known
+   *
+   * The rules of the entry are all there is to check a caller with. Without them only the system may call the operation.
+   * @param id - the operation id
+   * @param entry - the entry of the operations file
+   * @param format - the version of the file
+   * @returns the entry to register
+   */
+  protected getProxyDefinition(id: string, entry: any, format: number | undefined): any {
+    const invalid = invalidRules(entry);
+    if (format === OPERATIONS_FORMAT && !invalid.length) return entry;
+    this.log(
+      "WARN",
+      `Operation ${id} is only available to the system:`,
+      invalid.length
+        ? `invalid ${invalid.join(", ")} in the operations file`
+        : `the operations file does not have "format": ${OPERATIONS_FORMAT}, it may miss the access rules. ` +
+            "Build the application that exports it again"
+    );
+    return { ...entry, hidden: true, permission: "FALSE" };
+  }
+
+  /**
    * Register new operations
    * @param operations - the operations definition
    */
@@ -289,14 +363,16 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     // Register all operations now
     const existing = listFullOperations();
     Object.keys(operations?.operations || {}).forEach(key => {
-      this.operations.operations[key] = operations.operations[key];
       // An operation the application implements keeps its implementation: it is the one a runner calls.
       // It is still launched asynchronously through the launch route
       if (existing[key] && existing[key].service !== this.getName()) {
+        this.operations.operations[key] = operations.operations[key];
         return;
       }
+      const definition = this.getProxyDefinition(key, operations.operations[key], operations.format);
+      this.operations.operations[key] = definition;
       registerOperation(key, {
-        ...operations.operations[key],
+        ...definition,
         method: "callOperation",
         service: this.getName()
       });
@@ -438,7 +514,9 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     const filtered: typeof this.operations = JSONUtils.duplicate(this.operations);
     // Filter operations the caller may not call (session permission and authorizers, in probe mode)
     const keys = Object.keys(filtered.operations);
-    const allowed = await Promise.all(keys.map(key => canCallOperation(context, key)));
+    const allowed = await Promise.all(
+      keys.map(async key => this.getLaunchable(key) !== undefined && (await canCallOperation(context, key)))
+    );
     keys.filter((_key, i) => !allowed[i]).forEach(key => delete filtered.operations[key]);
 
     // Remove permission definition
@@ -478,13 +556,26 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
   }
 
   /**
+   * Get an operation the launch route serves: in the definition file and not hidden, as for every transport
+   *
+   * The code and the crons launch a hidden operation without this route.
+   * @param operationId - the operation id
+   * @returns the operation, undefined when the route does not serve it
+   */
+  protected getLaunchable(operationId: string): OperationDefinition | undefined {
+    // The keys, not the property: every object has a `constructor`
+    if (!Object.keys(this.operations?.operations ?? {}).includes(operationId)) return undefined;
+    const operation = listFullOperations()[operationId];
+    return operation?.hidden ? undefined : operation;
+  }
+
+  /**
    * Check the operation exists, is allowed and its input is valid
    * @param context - the operation context
    * @param operationId - the operation id
    */
   async checkOperation(context: OperationContext, operationId: string): Promise<void> {
-    // Only the operations of the definition file are launched as jobs
-    const operation = this.operations?.operations[operationId] ? listFullOperations()[operationId] : undefined;
+    const operation = this.getLaunchable(operationId);
     if (!operation) {
       throw new WebdaError.NotFound(`${operationId} Unknown`);
     }

@@ -375,7 +375,8 @@
           },
           "phase": "initialized"
         }
-      }
+      },
+      "operations": {}
     }
   },
   "models": {},

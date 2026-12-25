@@ -133,7 +133,8 @@
         "type": "object",
         "title": "AzureBlobBinary"
       },
-      "Configuration": "lib/services/blob.service:AzureBlobBinaryParameters"
+      "Configuration": "lib/services/blob.service:AzureBlobBinaryParameters",
+      "operations": {}
     },
     "Webda/AzureContainerAppsDeployer": {
       "Import": "lib/deployers/containerapps.service:AzureContainerAppsDeployer",
@@ -677,7 +678,8 @@
           "method": "deploy",
           "args": {}
         }
-      }
+      },
+      "operations": {}
     },
     "Webda/AzureFunctionServer": {
       "Import": "lib/services/functionserver.service:AzureFunctionServer",
@@ -706,7 +708,8 @@
         "type": "object",
         "title": "AzureFunctionServer"
       },
-      "Configuration": "lib/services/functionserver.service:AzureFunctionServerParameters"
+      "Configuration": "lib/services/functionserver.service:AzureFunctionServerParameters",
+      "operations": {}
     },
     "Webda/AzureFunctionsDeployer": {
       "Import": "lib/deployers/functions.service:AzureFunctionsDeployer",
@@ -1162,7 +1165,8 @@
           "method": "deploy",
           "args": {}
         }
-      }
+      },
+      "operations": {}
     },
     "Webda/AzureFunctionsPackager": {
       "Import": "lib/deployers/functionspackager.service:AzureFunctionsPackager",
@@ -1349,7 +1353,8 @@
           "method": "package",
           "args": {}
         }
-      }
+      },
+      "operations": {}
     },
     "Webda/AzureKeyVault": {
       "Import": "lib/services/keyvault.service:AzureKeyVault",
@@ -1403,7 +1408,8 @@
         "type": "object",
         "title": "AzureKeyVault"
       },
-      "Configuration": "lib/services/keyvault.service:AzureKeyVaultParameters"
+      "Configuration": "lib/services/keyvault.service:AzureKeyVaultParameters",
+      "operations": {}
     },
     "Webda/AzureMonitorLogger": {
       "Import": "lib/services/monitorlogger.service:AzureMonitorLogger",
@@ -1483,7 +1489,8 @@
         "type": "object",
         "title": "AzureMonitorLogger"
       },
-      "Configuration": "lib/services/monitorlogger.service:AzureMonitorLoggerParameters"
+      "Configuration": "lib/services/monitorlogger.service:AzureMonitorLoggerParameters",
+      "operations": {}
     },
     "Webda/CosmosStore": {
       "Import": "lib/services/cosmos.service:CosmosStore",
@@ -1638,7 +1645,8 @@
         "type": "object",
         "title": "CosmosStore"
       },
-      "Configuration": "lib/services/cosmos.service:CosmosStoreParameters"
+      "Configuration": "lib/services/cosmos.service:CosmosStoreParameters",
+      "operations": {}
     },
     "Webda/ServiceBusPubSub": {
       "Import": "lib/services/servicebus.service:ServiceBusPubSub",
@@ -1707,7 +1715,8 @@
         "type": "object",
         "title": "ServiceBusPubSub"
       },
-      "Configuration": "lib/services/servicebus.service:ServiceBusPubSubParameters"
+      "Configuration": "lib/services/servicebus.service:ServiceBusPubSubParameters",
+      "operations": {}
     },
     "Webda/ServiceBusQueue": {
       "Import": "lib/services/servicebus.service:ServiceBusQueue",
@@ -1832,7 +1841,8 @@
         "type": "object",
         "title": "ServiceBusQueue"
       },
-      "Configuration": "lib/services/servicebus.service:ServiceBusQueueParameters"
+      "Configuration": "lib/services/servicebus.service:ServiceBusQueueParameters",
+      "operations": {}
     }
   },
   "models": {},

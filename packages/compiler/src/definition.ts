@@ -619,8 +619,8 @@ export type ServiceMetadata = {
   /**
    * Access rules of the operations declared via `@Operation`, by method name
    *
-   * Each operation has an entry, empty when it has no rule. Without this attribute, the module was built before the
-   * rules were recorded.
+   * Each operation has an entry, empty when it has no rule, and a service without operation an empty record. Without
+   * this attribute, the module was built before the rules were recorded.
    */
   operations?: { [method: string]: OperationAccessDefinition };
 };

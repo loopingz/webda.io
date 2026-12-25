@@ -95,7 +95,8 @@
         "type": "object",
         "title": "ElasticSearchService"
       },
-      "Configuration": "lib/elasticsearch.service:ElasticSearchServiceParameters"
+      "Configuration": "lib/elasticsearch.service:ElasticSearchServiceParameters",
+      "operations": {}
     }
   },
   "models": {},

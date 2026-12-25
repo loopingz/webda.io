@@ -47,7 +47,8 @@
           },
           "phase": "packaging"
         }
-      }
+      },
+      "operations": {}
     },
     "Webda/AuditService": {
       "Import": "lib/services/audit.model:AuditService",
@@ -101,7 +102,8 @@
         "type": "object",
         "title": "AuditService"
       },
-      "Configuration": "lib/services/audit.model:AuditServiceParameters"
+      "Configuration": "lib/services/audit.model:AuditServiceParameters",
+      "operations": {}
     },
     "Webda/Binary": {
       "Import": "lib/services/binary.service:BinaryService",
@@ -164,7 +166,8 @@
         "type": "object",
         "title": "BinaryService"
       },
-      "Configuration": "lib/services/binary.service:BinaryParameters"
+      "Configuration": "lib/services/binary.service:BinaryParameters",
+      "operations": {}
     },
     "Webda/ClientCertificateFilter": {
       "Import": "lib/services/clientcertificatefilter.service:ClientCertificateFilter",
@@ -198,7 +201,8 @@
       "Configuration": "lib/services/clientcertificatefilter.service:ClientCertificateFilterParameters",
       "capabilities": [
         "request-filter"
-      ]
+      ],
+      "operations": {}
     },
     "Webda/ConfigurationService": {
       "Import": "lib/configurations/configuration.service:ConfigurationService",
@@ -250,7 +254,8 @@
         "type": "object",
         "title": "ConfigurationService"
       },
-      "Configuration": "lib/configurations/configuration.service:ConfigurationServiceParameters"
+      "Configuration": "lib/configurations/configuration.service:ConfigurationServiceParameters",
+      "operations": {}
     },
     "Webda/ConsoleLogger": {
       "Import": "lib/loggers/console.service:ConsoleLoggerService",
@@ -294,7 +299,8 @@
         "type": "object",
         "title": "ConsoleLoggerService"
       },
-      "Configuration": "lib/loggers/params:ConsoleLoggerServiceParameters"
+      "Configuration": "lib/loggers/params:ConsoleLoggerServiceParameters",
+      "operations": {}
     },
     "Webda/CookieSessionManager": {
       "Import": "lib/session/manager.model:CookieSessionManager",
@@ -494,7 +500,8 @@
         "type": "object",
         "title": "CookieSessionManager"
       },
-      "Configuration": "lib/session/manager.model:CookieSessionParameters"
+      "Configuration": "lib/session/manager.model:CookieSessionParameters",
+      "operations": {}
     },
     "Webda/CronService": {
       "Import": "lib/services/cron.service:CronService",
@@ -530,7 +537,8 @@
             }
           }
         }
-      }
+      },
+      "operations": {}
     },
     "Webda/CryptoService": {
       "Import": "lib/services/cryptoservice.service:CryptoService",
@@ -880,7 +888,8 @@
           },
           "phase": "application"
         }
-      }
+      },
+      "operations": {}
     },
     "Webda/DebugMailer": {
       "Import": "lib/services/debugmailer.service:DebugMailer",
@@ -904,7 +913,8 @@
         "type": "object",
         "title": "DebugMailer"
       },
-      "Configuration": "lib/services/serviceparameters:ServiceParameters"
+      "Configuration": "lib/services/serviceparameters:ServiceParameters",
+      "operations": {}
     },
     "Webda/DebugSmsSender": {
       "Import": "lib/services/debugsmssender.service:DebugSmsSender",
@@ -928,7 +938,8 @@
         "type": "object",
         "title": "DebugSmsSender"
       },
-      "Configuration": "lib/services/serviceparameters:ServiceParameters"
+      "Configuration": "lib/services/serviceparameters:ServiceParameters",
+      "operations": {}
     },
     "Webda/DomainService": {
       "Import": "lib/services/domainservice.service:DomainService",
@@ -1005,7 +1016,8 @@
         "type": "object",
         "title": "DomainService"
       },
-      "Configuration": "lib/services/domainservice.service:DomainServiceParameters"
+      "Configuration": "lib/services/domainservice.service:DomainServiceParameters",
+      "operations": {}
     },
     "Webda/FeatureFlags": {
       "Import": "lib/services/featureflags.service:FeatureFlagsService",
@@ -1095,7 +1107,8 @@
         "type": "object",
         "title": "FeatureFlagsService"
       },
-      "Configuration": "lib/services/featureflags.service:FeatureFlagsServiceParameters"
+      "Configuration": "lib/services/featureflags.service:FeatureFlagsServiceParameters",
+      "operations": {}
     },
     "Webda/FileConfiguration": {
       "Import": "lib/configurations/fileconfiguration.service:FileConfigurationService",
@@ -1147,7 +1160,8 @@
         "type": "object",
         "title": "FileConfigurationService"
       },
-      "Configuration": "lib/configurations/configuration.service:ConfigurationServiceParameters"
+      "Configuration": "lib/configurations/configuration.service:ConfigurationServiceParameters",
+      "operations": {}
     },
     "Webda/FileLogger": {
       "Import": "lib/loggers/file.service:FileLoggerService",
@@ -1200,7 +1214,8 @@
         "type": "object",
         "title": "FileLoggerService"
       },
-      "Configuration": "lib/loggers/params:FileLoggerServiceParameters"
+      "Configuration": "lib/loggers/params:FileLoggerServiceParameters",
+      "operations": {}
     },
     "Webda/HttpServer": {
       "Import": "lib/services/httpserver.service:HttpServer",
@@ -1357,7 +1372,8 @@
             "rest-domain"
           ]
         }
-      }
+      },
+      "operations": {}
     },
     "Webda/KubernetesConfigurationService": {
       "Import": "lib/configurations/kubernetesconfiguration.service:KubernetesConfigurationService",
@@ -1409,7 +1425,8 @@
         "type": "object",
         "title": "KubernetesConfigurationService"
       },
-      "Configuration": "lib/configurations/kubernetesconfiguration.service:KubernetesConfigurationParameters"
+      "Configuration": "lib/configurations/kubernetesconfiguration.service:KubernetesConfigurationParameters",
+      "operations": {}
     },
     "Webda/MemoryLogger": {
       "Import": "lib/loggers/memory.service:MemoryLoggerService",
@@ -1453,7 +1470,8 @@
         "type": "object",
         "title": "MemoryLoggerService"
       },
-      "Configuration": "lib/loggers/params:MemoryLoggerServiceParameters"
+      "Configuration": "lib/loggers/params:MemoryLoggerServiceParameters",
+      "operations": {}
     },
     "Webda/MemoryQueue": {
       "Import": "lib/queues/memoryqueue.service:MemoryQueue",
@@ -1534,7 +1552,8 @@
         "type": "object",
         "title": "MemoryQueue"
       },
-      "Configuration": "lib/queues/memoryqueue.service:MemoryQueueParameters"
+      "Configuration": "lib/queues/memoryqueue.service:MemoryQueueParameters",
+      "operations": {}
     },
     "Webda/MemoryStore": {
       "Import": "lib/stores/memory.service:MemoryStore",
@@ -1707,7 +1726,8 @@
           },
           "phase": "initialized"
         }
-      }
+      },
+      "operations": {}
     },
     "Webda/MigrationStore": {
       "Import": "lib/stores/migrationstore.service:MigrationStore",
@@ -1867,7 +1887,8 @@
           },
           "phase": "initialized"
         }
-      }
+      },
+      "operations": {}
     },
     "Webda/MultiNotificationService": {
       "Import": "lib/services/notificationservice.service:default",
@@ -1910,7 +1931,8 @@
         "type": "object",
         "title": "MultiNotificationService"
       },
-      "Configuration": "lib/services/notificationservice.service:MultiNotificationParameters"
+      "Configuration": "lib/services/notificationservice.service:MultiNotificationParameters",
+      "operations": {}
     },
     "Webda/OperationsTransport": {
       "Import": "lib/rest/operationstransport.service:OperationIdTransport",
@@ -1975,7 +1997,8 @@
         "type": "object",
         "title": "OperationIdTransport"
       },
-      "Configuration": "lib/rest/operationstransport.service:OperationIdTransportParameters"
+      "Configuration": "lib/rest/operationstransport.service:OperationIdTransportParameters",
+      "operations": {}
     },
     "Webda/PrometheusService": {
       "Import": "lib/services/prometheus.service:PrometheusService",
@@ -2043,7 +2066,8 @@
         "type": "object",
         "title": "PrometheusService"
       },
-      "Configuration": "lib/services/prometheus.service:PrometheusParameters"
+      "Configuration": "lib/services/prometheus.service:PrometheusParameters",
+      "operations": {}
     },
     "Webda/RESTOperationsTransport": {
       "Import": "lib/rest/restoperationstransport.service:RESTOperationsTransport",
@@ -2139,7 +2163,8 @@
         "type": "object",
         "title": "RESTOperationsTransport"
       },
-      "Configuration": "lib/rest/restoperationstransport.service:RESTOperationsTransportParameters"
+      "Configuration": "lib/rest/restoperationstransport.service:RESTOperationsTransportParameters",
+      "operations": {}
     },
     "Webda/RelationIntegrity": {
       "Import": "lib/services/relationintegrity.service:RelationIntegrity",
@@ -2178,7 +2203,8 @@
         "type": "object",
         "title": "RelationIntegrity"
       },
-      "Configuration": "lib/services/relationintegrity.service:RelationIntegrityParameters"
+      "Configuration": "lib/services/relationintegrity.service:RelationIntegrityParameters",
+      "operations": {}
     },
     "Webda/ResourceService": {
       "Import": "lib/services/resource.service:ResourceService",
@@ -2241,7 +2267,8 @@
         "type": "object",
         "title": "ResourceService"
       },
-      "Configuration": "lib/services/resource.service:ResourceServiceParameters"
+      "Configuration": "lib/services/resource.service:ResourceServiceParameters",
+      "operations": {}
     },
     "Webda/Router": {
       "Import": "lib/rest/router.service:Router",
@@ -2383,7 +2410,8 @@
             "rest-domain"
           ]
         }
-      }
+      },
+      "operations": {}
     },
     "Webda/StoreClusterService": {
       "Import": "lib/services/storecluster.service:StoreClusterService",
@@ -2426,7 +2454,8 @@
         "type": "object",
         "title": "StoreClusterService"
       },
-      "Configuration": "lib/services/storecluster.service:StoreClusterServiceParameters"
+      "Configuration": "lib/services/storecluster.service:StoreClusterServiceParameters",
+      "operations": {}
     },
     "Webda/TokenService": {
       "Import": "lib/services/token.service:TokenService",
@@ -2480,7 +2509,8 @@
         "type": "object",
         "title": "TokenService"
       },
-      "Configuration": "lib/services/token.service:TokenServiceParameters"
+      "Configuration": "lib/services/token.service:TokenServiceParameters",
+      "operations": {}
     }
   },
   "models": {

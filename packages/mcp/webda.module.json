@@ -48,7 +48,8 @@
         "type": "object",
         "title": "McpOAuthAuthenticator"
       },
-      "Configuration": "lib/oauth.service:McpOAuthAuthenticatorParameters"
+      "Configuration": "lib/oauth.service:McpOAuthAuthenticatorParameters",
+      "operations": {}
     },
     "Webda/McpService": {
       "Import": "lib/mcpservice.service:McpService",
@@ -222,7 +223,8 @@
             "mcp"
           ]
         }
-      }
+      },
+      "operations": {}
     }
   },
   "models": {},

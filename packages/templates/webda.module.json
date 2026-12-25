@@ -56,7 +56,8 @@
         "type": "object",
         "title": "TemplateService"
       },
-      "Configuration": "lib/template.service:TemplateServiceParameters"
+      "Configuration": "lib/template.service:TemplateServiceParameters",
+      "operations": {}
     }
   },
   "models": {},

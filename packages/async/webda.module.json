@@ -46,7 +46,8 @@
         "type": "object",
         "title": "EventService"
       },
-      "Configuration": "lib/services/asyncevents.service:EventServiceParameters"
+      "Configuration": "lib/services/asyncevents.service:EventServiceParameters",
+      "operations": {}
     },
     "Webda/AsyncJobService": {
       "Import": "lib/services/asyncjobservice.service:default",
@@ -161,7 +162,8 @@
           "method": "scheduler",
           "args": {}
         }
-      }
+      },
+      "operations": {}
     },
     "Webda/LocalRunner": {
       "Import": "lib/services/localrunner.service:default",
@@ -509,7 +511,8 @@
         "type": "object",
         "title": "LocalRunner"
       },
-      "Configuration": "lib/services/localrunner.service:LocalRunnerParameters"
+      "Configuration": "lib/services/localrunner.service:LocalRunnerParameters",
+      "operations": {}
     },
     "Webda/ServiceRunner": {
       "Import": "lib/services/servicerunner.service:default",
@@ -550,7 +553,8 @@
         "type": "object",
         "title": "ServiceRunner"
       },
-      "Configuration": "lib/services/servicerunner.service:ServiceRunnerParameters"
+      "Configuration": "lib/services/servicerunner.service:ServiceRunnerParameters",
+      "operations": {}
     }
   },
   "models": {

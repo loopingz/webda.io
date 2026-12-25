@@ -80,7 +80,8 @@
         "type": "object",
         "title": "CaptchaService"
       },
-      "Configuration": "lib/captcha/captcha.service:CaptchaServiceParameters"
+      "Configuration": "lib/captcha/captcha.service:CaptchaServiceParameters",
+      "operations": {}
     },
     "Webda/Fail2BanService": {
       "Import": "lib/fail2ban/fail2ban.service:Fail2BanService",
@@ -307,7 +308,8 @@
             }
           }
         }
-      }
+      },
+      "operations": {}
     }
   },
   "models": {},

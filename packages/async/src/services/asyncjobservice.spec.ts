@@ -1206,7 +1206,15 @@ class AsyncJobServiceTest extends AsyncTest {
       const operations = Object.fromEntries(
         malformed.map(([rule, value], i) => [`Remote.Op${i}`, { id: `Remote.Op${i}`, [rule]: value }])
       );
-      service.registerOperations(<any>{ format: 2, operations: { ...operations, "Remote.Nothing": null } });
+      service.registerOperations(<any>{
+        format: 2,
+        operations: {
+          ...operations,
+          "Remote.Nothing": null,
+          "Remote.List": [],
+          "Remote.Query": { permissionQuery: "role = 'admin'" }
+        }
+      });
       assert.deepStrictEqual(await list(), []);
       for (const [i, [rule, value]] of malformed.entries()) {
         const label = `${rule}: ${JSON.stringify(value)}`;
@@ -1214,8 +1222,14 @@ class AsyncJobServiceTest extends AsyncTest {
         assert.strictEqual(listFullOperations()[`Remote.Op${i}`].permission, "FALSE", label);
         assert.ok(warnings[i].includes(`Remote.Op${i} is only available to the system: invalid ${rule}`), label);
       }
-      await assert.rejects(() => launch("Remote.Nothing"), WebdaError.NotFound);
-      assert.match(warnings.at(-1), /Remote\.Nothing .*invalid entry/);
+      for (const [id, reason, offset] of [
+        ["Remote.Nothing", "entry", -3],
+        ["Remote.List", "entry", -2],
+        ["Remote.Query", "permissionQuery", -1]
+      ] as const) {
+        await assert.rejects(() => launch(id, "admin"), WebdaError.NotFound, id);
+        assert.ok(warnings.at(offset).includes(`${id} is only available to the system: invalid ${reason}`));
+      }
     });
   }
 
@@ -1262,12 +1276,55 @@ class AsyncJobServiceTest extends AsyncTest {
   }
 
   @test
+  async aProxyOnlyTakesTheKnownKeysOfItsEntry() {
+    await this.withRemote(async (service, launch, warnings) => {
+      service.registerOperations(<any>{
+        format: 2,
+        operations: {
+          "Remote.Extra": {
+            id: "Remote.Other",
+            summary: "Known",
+            maxMfaAge: "10m",
+            maxMfaAgeSeconds: 1e9,
+            model: "Unknown/Model",
+            service: "Unknown",
+            method: "unknown",
+            context: { action: "unknown" },
+            other: true
+          }
+        }
+      });
+      assert.deepStrictEqual(warnings, []);
+      // The core adds the defaults of the operation, the schemas and the flags it maps
+      assert.deepStrictEqual(listFullOperations()["Remote.Extra"], {
+        id: "Remote.Extra",
+        summary: "Known",
+        maxMfaAge: "10m",
+        method: "callOperation",
+        service: "async",
+        input: "void",
+        output: "void",
+        dryRun: "skip",
+        streaming: "none",
+        featureFlags: []
+      });
+      // The freshness is the one of `maxMfaAge`
+      await assert.rejects(() => launch("Remote.Extra"), WebdaError.Forbidden);
+      assert.strictEqual((<any>listFullOperations()["Remote.Extra"]).maxMfaAgeSeconds, 600);
+    });
+  }
+
+  @test
   async membersOfAnObjectAreNotOperations() {
     await this.withRemote(async (service, launch) => {
       // Without definition file, there is nothing to launch
       await assert.rejects(() => launch("Remote.Open"), WebdaError.NotFound);
       service.registerOperations(<any>{ format: 2, operations: { "Remote.Open": { id: "Remote.Open" } } });
       for (const id of ["constructor", "__proto__", "toString"]) {
+        await assert.rejects(() => launch(id), WebdaError.NotFound, id);
+        // Listed by the file: not taken for an operation the application implements, and not a valid id
+        const operations = JSON.parse(`{ "${id}": {} }`);
+        assert.throws(() => service.registerOperations(<any>{ format: 2, operations }), /must match/, id);
         await assert.rejects(() => launch(id), WebdaError.NotFound, id);
       }
     });

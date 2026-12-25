@@ -78,12 +78,31 @@ function isTransportHint(value: any): boolean {
 }
 
 /**
+ * What a proxy takes from its entry in the operations file, with the {@link ACCESS_RULES}
+ *
+ * The rest of an operation definition is set by the application that loads the file, or computed by the core.
+ */
+const PROXY_KEYS = ["input", "output", "summary", "description", "tags", "deprecated", ...Object.keys(ACCESS_RULES)];
+
+/**
+ * Whether an object has a key of its own: every object has a `constructor`
+ * @param object - the object
+ * @param key - the key
+ * @returns true when the key is not inherited
+ */
+function hasOwn(object: object | undefined, key: string): boolean {
+  return object !== undefined && Object.prototype.hasOwnProperty.call(object, key);
+}
+
+/**
  * The access rules of an operations file entry that cannot be applied
  * @param entry - the entry
  * @returns the names of the rules
  */
 function invalidRules(entry: any): string[] {
-  if (typeof entry !== "object" || entry === null) return ["entry"];
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return ["entry"];
+  // Nothing checks it: who wrote it meant `permission`
+  if ("permissionQuery" in entry) return ["permissionQuery"];
   return Object.keys(ACCESS_RULES).filter(rule => {
     if (!(rule in entry)) return false;
     try {
@@ -328,7 +347,10 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    */
   protected getProxyDefinition(id: string, entry: any, format: number | undefined): any {
     const invalid = invalidRules(entry);
-    if (format === OPERATIONS_FORMAT && !invalid.length) return entry;
+    const definition = Object.fromEntries(
+      Object.entries(entry ?? {}).filter(([key, value]) => PROXY_KEYS.includes(key) && value !== undefined)
+    );
+    if (format === OPERATIONS_FORMAT && !invalid.length) return definition;
     this.log(
       "WARN",
       `Operation ${id} is only available to the system:`,
@@ -337,7 +359,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
         : `the operations file does not have "format": ${OPERATIONS_FORMAT}, it may miss the access rules. ` +
             "Build the application that exports it again"
     );
-    return { ...entry, hidden: true, permission: "FALSE" };
+    return { ...definition, hidden: true, permission: "FALSE" };
   }
 
   /**
@@ -365,17 +387,17 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     Object.keys(operations?.operations || {}).forEach(key => {
       // An operation the application implements keeps its implementation: it is the one a runner calls.
       // It is still launched asynchronously through the launch route
-      if (existing[key] && existing[key].service !== this.getName()) {
+      if (hasOwn(existing, key) && existing[key].service !== this.getName()) {
         this.operations.operations[key] = operations.operations[key];
         return;
       }
       const definition = this.getProxyDefinition(key, operations.operations[key], operations.format);
-      this.operations.operations[key] = definition;
       registerOperation(key, {
         ...definition,
         method: "callOperation",
         service: this.getName()
       });
+      this.operations.operations[key] = { id: key, ...definition };
     });
   }
 
@@ -563,10 +585,9 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    * @returns the operation, undefined when the route does not serve it
    */
   protected getLaunchable(operationId: string): OperationDefinition | undefined {
-    // The keys, not the property: every object has a `constructor`
-    if (!Object.keys(this.operations?.operations ?? {}).includes(operationId)) return undefined;
-    const operation = listFullOperations()[operationId];
-    return operation?.hidden ? undefined : operation;
+    const operations = listFullOperations();
+    if (!hasOwn(this.operations?.operations, operationId) || !hasOwn(operations, operationId)) return undefined;
+    return operations[operationId].hidden ? undefined : operations[operationId];
   }
 
   /**

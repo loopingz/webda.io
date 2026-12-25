@@ -16,7 +16,14 @@ await Task.query(`owner = ${user} AND priority >= ${min}`);
 // compiled to: Task.query(escape(["owner = ", " AND priority >= ", ""], [user, min]))
 ```
 
-Do not put quotes around the interpolation: `escape()` adds them for strings.
+Do not put quotes around the interpolation: `escape()` adds them for strings, so the text of a value between quotes would end up outside of them. `webdac` refuses it (`webda9005`), and `escape()` throws a `WebdaQLError`:
+
+```typescript
+await Task.query(`owner = '${user}'`); // error
+await Task.query(`owner = ${user}`);
+await Task.query(`title LIKE '%${text}%'`); // error
+await Task.query(`title LIKE ${`%${text}%`}`); // the pattern is the value
+```
 
 The rewrite only applies when the template literal is the argument itself and the code is compiled by `webdac`. A query built in a variable first, a string concatenation, or code run without the Webda compiler (plain `tsc`, esbuild, vitest) is **not** escaped. Use parameters in those cases.
 

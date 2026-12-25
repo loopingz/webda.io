@@ -11,7 +11,8 @@
  *   sealed field (`SealedField`, an envelope the server cannot read) is a
  *   warning, in these arguments, in the static `getPermissionQuery` of the
  *   models and on an `@Index` / `@Unique` tag; the build logs it without
- *   failing.
+ *   failing. A value interpolated between quotes is an error: `escape` quotes
+ *   it already.
  * - **Rewrite.** A template literal is turned into an `escape(parts, values)`
  *   call so interpolated values cannot break out of the query.
  *
@@ -38,6 +39,12 @@ const WQL_STATEMENT_NOT_ALLOWED = 9003;
  */
 const WQL_SEALED_ATTRIBUTE = 9004;
 
+/**
+ * A value interpolated between quotes: `escape` adds the quotes of a string, so its text would end up outside of the
+ * string literal and be read as query.
+ */
+const WQL_QUOTED_INTERPOLATION = 9005;
+
 /** Identifier of the `SealedField` behavior of `@webda/core`. */
 const SEALED_BEHAVIOR = "Webda/Sealed";
 
@@ -54,6 +61,27 @@ const STATEMENT_HEAD = /^\s*(DELETE|UPDATE|SELECT)(?=\s|$)(?!\s*(?:=|!=|<|>|IN\b
  */
 export function statementHead(query: string): string | undefined {
   return STATEMENT_HEAD.exec(query)?.[1];
+}
+
+/**
+ * Quote of the string literal a query leaves open, read like the lexer: `\\` escapes the next character, and a doubled
+ * quote closes the literal and opens it again
+ * @param text - a static part of the query
+ * @param quote - the quote left open by the previous parts, empty when none is
+ * @returns the quote left open after this part, empty when none is
+ */
+function openQuote(text: string, quote: string): string {
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (!quote) {
+      if (char === "'" || char === '"') quote = char;
+    } else if (char === "\\") {
+      i++;
+    } else if (char === quote) {
+      quote = "";
+    }
+  }
+  return quote;
 }
 
 /** Options for the WebdaQL generator. */
@@ -433,6 +461,7 @@ export function qlValidatorGenerator(options: QlValidatorOptions = {}): Generato
             // interpolation, so a hole cannot hide an unknown attribute.
             const parts = [argument.head.text, ...argument.templateSpans.map((span: any) => span.literal.text)];
             validateQuery(parts.join("?"), argument, target, statement);
+            refuseQuotedInterpolations(argument, parts);
 
             const values = argument.templateSpans.map((span: any) => ctx.textOf(sf, span.expression)).join(", ");
             const partsLiteral = parts.map(part => JSON.stringify(part)).join(", ");
@@ -444,6 +473,28 @@ export function qlValidatorGenerator(options: QlValidatorOptions = {}): Generato
             });
             needsEscape = true;
           }
+        }
+
+        /**
+         * Report the values a template interpolates between quotes
+         * @param template - the template expression
+         * @param parts - its static parts
+         */
+        function refuseQuotedInterpolations(template: any, parts: string[]): void {
+          let quote = "";
+          template.templateSpans.forEach((span: any, index: number) => {
+            quote = openQuote(parts[index], quote);
+            if (!quote) return;
+            const start = span.expression.getStart();
+            diagnostics.push({
+              start,
+              length: span.expression.end - start,
+              code: WQL_QUOTED_INTERPOLATION,
+              messageText:
+                "A value interpolated in a WebdaQL query cannot be between quotes: remove the quotes, they are added " +
+                "for a string (for a pattern, interpolate the whole of it: LIKE ${`%${value}%`})"
+            });
+          });
         }
 
         /**
@@ -512,7 +563,8 @@ export const WQL_CODES = {
   UNKNOWN_ATTRIBUTE: WQL_UNKNOWN_ATTRIBUTE,
   GRAMMAR_ERROR: WQL_GRAMMAR_ERROR,
   STATEMENT_NOT_ALLOWED: WQL_STATEMENT_NOT_ALLOWED,
-  SEALED_ATTRIBUTE: WQL_SEALED_ATTRIBUTE
+  SEALED_ATTRIBUTE: WQL_SEALED_ATTRIBUTE,
+  QUOTED_INTERPOLATION: WQL_QUOTED_INTERPOLATION
 };
 
 export type { SourceFile };

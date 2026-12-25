@@ -140,6 +140,23 @@ throw new WebdaError.HttpError("Out of stock", 422);
 [`throwStatus`](../Modules/compiler/CodeGen.md#throwstatus)) and reports the code that catches one, since Webda itself
 throws errors now: test them with `WebdaError.isNotFound(err)` or `WebdaError.isHttpError(err)`.
 
+## Values in the queries
+
+A Webda 3 query was a plain string, with its values between quotes. Webda 4 compiles a template literal passed to a
+query method into a call that escapes each value and adds the quotes of the strings, so they must be removed from the
+template. `webdac build` refuses a value left between quotes:
+
+| Webda 3                                           | Webda 4                                                                |
+| ------------------------------------------------- | ---------------------------------------------------------------------- |
+| ``Task.query(`owner = '${user}'`)``               | ``Task.query(`owner = ${user}`)``                                      |
+| ``Task.query(`owner = ${JSON.stringify(user)}`)`` | ``Task.query(`owner = ${user}`)``                                      |
+| ``Task.query(`title LIKE '%${text}%'`)``          | ``Task.query(`title LIKE ${`%${text}%`}`)``                            |
+| ``Task.query(`${filter} ORDER BY title`)``        | build the string first: `` const query = `${filter} ORDER BY title` `` |
+
+Only the first and the third are reported: with `JSON.stringify()`, the query compares with a text that contains the
+quotes and finds nothing, and a whole filter interpolated in the template is quoted as one value. A query built in a
+variable is not escaped: put its values in [parameters](../Modules/ql/Parameters.md).
+
 ## `_creationDate` and `_lastUpdate`
 
 Webda 3 set `_creationDate` when an object was created and `_lastUpdate` on every write, on every model. Webda 4

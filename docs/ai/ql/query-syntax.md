@@ -742,26 +742,25 @@ const page2 = paginate(items, `status = 'active' LIMIT 20 OFFSET "${page1.nextCu
 ### Building Queries Dynamically
 
 ```typescript
-import { QueryValidator } from '@webda/ql';
+import { bind, QueryValidator } from '@webda/ql';
 
 function buildUserQuery(filters: any): string {
   const conditions: string[] = [];
 
   if (filters.minAge) {
-    conditions.push(`age >= ${filters.minAge}`);
+    conditions.push(bind('age >= ?', [filters.minAge]));
   }
 
   if (filters.status) {
-    conditions.push(`status = '${filters.status}'`);
+    conditions.push(bind('status = ?', [filters.status]));
   }
 
   if (filters.roles && filters.roles.length > 0) {
-    const roleList = filters.roles.map(r => `'${r}'`).join(', ');
-    conditions.push(`role IN [${roleList}]`);
+    conditions.push(bind('role IN ?', [filters.roles]));
   }
 
   if (filters.searchName) {
-    conditions.push(`name LIKE '%${filters.searchName}%'`);
+    conditions.push(bind('name LIKE ?', [`%${filters.searchName}%`]));
   }
 
   let query = conditions.join(' AND ');

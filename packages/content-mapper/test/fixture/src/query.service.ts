@@ -43,7 +43,7 @@ export class QueryService extends Service<QueryParameters> {
   /** Call sites the generator must inspect. */
   run(id: string): void {
     this.find("title = 'x'");
-    this.find(`uuid = '${id}'`);
+    this.find(`uuid = ${id}`);
     this.find("titel = 'typo'");
     this.findWith("createdAt > ? AND title = ?", [id, "x"]);
     this.findWith("tilte = :t", { t: id });

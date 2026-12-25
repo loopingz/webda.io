@@ -38,6 +38,34 @@ class WebdaQLStringTest {
   }
 
   @test
+  escapeRefusesAValueBetweenQuotes() {
+    // The value brings its own quotes: between others, its text would be read as query
+    for (const value of ["alice", " OR name != ", new Date(0), ["a"], null, undefined]) {
+      for (const parts of [
+        ["name = '", "'"],
+        ['name = "', '"'],
+        ["name LIKE '%", "%'"],
+        ["name = 'it''s \\'", "'"],
+        ["name = 'x=", "'"]
+      ]) {
+        assert.throws(() => escape(parts, [value]), /between quotes/);
+      }
+    }
+    // The second value is the quoted one
+    assert.throws(() => escape(["age = ", " AND name = '", "'"], [1, "alice"]), /between quotes/);
+    assert.throws(() => escape(["name = 'n", "", "'"], [1, "alice"]), WebdaQLError);
+  }
+
+  @test
+  escapeAcceptsAValueAfterAClosedString() {
+    assert.strictEqual(escape(["a = 'it''s' AND b = ", ""], ["x"]), "a = 'it''s' AND b = 'x'");
+    assert.strictEqual(escape(["a = \"it's\" AND b = ", ""], ["x"]), "a = \"it's\" AND b = 'x'");
+    assert.strictEqual(escape(["a = 'c\\' \"d' AND b = ", ""], ["x"]), "a = 'c\\' \"d' AND b = 'x'");
+    // A number or a boolean has no quotes: it cannot close the string it is in
+    assert.strictEqual(escape(["a = 'v", "-", "'"], [2, true]), "a = 'v2-TRUE'");
+  }
+
+  @test
   escapeEmitsNumbersVerbatim() {
     assert.strictEqual(escape(["age = ", ""], [42]), "age = 42");
     assert.strictEqual(escape(["x = ", ""], [3.14]), "x = 3.14");

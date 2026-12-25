@@ -7,10 +7,11 @@
  *
  * Call it within the operation context: a DTO may depend on the caller.
  * @param value - the operation result or a streamed chunk
- * @param seen - objects already walked, a circular reference is left to the serializer
+ * @param seen - copy of each array and object already walked: one that appears again, shared or circular, gets the same
+ * copy
  * @returns the value to write
  */
-export function toOperationOutput(value: any, seen: WeakSet<object> = new WeakSet()): any {
+export function toOperationOutput(value: any, seen: WeakMap<object, any> = new WeakMap()): any {
   if (!value || typeof value !== "object" || Buffer.isBuffer(value)) {
     return value;
   }
@@ -18,15 +19,28 @@ export function toOperationOutput(value: any, seen: WeakSet<object> = new WeakSe
     return value.toDTO();
   }
   if (seen.has(value)) {
-    return value;
+    return seen.get(value);
   }
-  seen.add(value);
   if (Array.isArray(value)) {
-    return value.map(item => toOperationOutput(item, seen));
+    const items: any[] = [];
+    seen.set(value, items);
+    for (const item of value) items.push(toOperationOutput(item, seen));
+    return items;
   }
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) {
     return value;
   }
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, toOperationOutput(item, seen)]));
+  const copy: any = {};
+  seen.set(value, copy);
+  for (const [key, item] of Object.entries(value)) {
+    const output = toOperationOutput(item, seen);
+    if (key === "__proto__") {
+      // An assignment would change the prototype of the copy
+      Object.defineProperty(copy, key, { value: output, enumerable: true, configurable: true, writable: true });
+    } else {
+      copy[key] = output;
+    }
+  }
+  return copy;
 }

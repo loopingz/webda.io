@@ -1546,10 +1546,35 @@ class CallOperationReturnValueTest extends WebdaApplicationTest {
     for (const value of ["text", 3, null, undefined]) {
       assert.strictEqual(toOperationOutput(value), value);
     }
-    // A circular structure is left to the serializer
+    // A circular structure is left to the serializer: its copy is circular too
     const circular: any = { name: "loop" };
     circular.self = circular;
-    assert.strictEqual(toOperationOutput(circular).self, circular);
+    const copy = toOperationOutput(circular);
+    assert.notStrictEqual(copy, circular);
+    assert.strictEqual(copy.self, copy);
+    // A `__proto__` entry, as JSON.parse() creates one, is copied like the others
+    const text = '{"__proto__":{"a":1},"b":2}';
+    assert.strictEqual(JSON.stringify(toOperationOutput(JSON.parse(text))), text);
+  }
+
+  @test
+  toOperationOutputConvertsSharedReferences() {
+    const model = { secret: "s", toDTO: () => ({ ok: 1 }) };
+    // An object or an array met again has the copy made the first time, not the original
+    const item = { model };
+    const list = [model];
+    assert.deepStrictEqual(toOperationOutput({ first: item, second: item, lists: [list, list] }), {
+      first: { model: { ok: 1 } },
+      second: { model: { ok: 1 } },
+      lists: [[{ ok: 1 }], [{ ok: 1 }]]
+    });
+    // Through a circular reference too
+    const circular: any = { model, items: [] };
+    circular.items.push(circular, circular.items);
+    const copy = toOperationOutput(circular);
+    assert.deepStrictEqual(copy.items[0].model, { ok: 1 });
+    assert.strictEqual(copy.items[0], copy);
+    assert.strictEqual(copy.items[1], copy.items);
   }
 
   @test

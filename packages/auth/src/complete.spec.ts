@@ -481,7 +481,7 @@ class CompleteTest extends AuthTest {
       const ident = await Ident.ref(Ident.key(uid, "google")).get();
       assert.strictEqual(ident.email, undefined);
       assert.strictEqual(ident.getUser().toString(), user.getUUID());
-      assert.ok(warnings.length > 0);
+      assert.strictEqual(warnings.length, 1, warnings.join("\n"));
       assert.ok(!warnings.some(w => /not an email/i.test(w)), "the value is never logged");
       // The next login finds the same user
       const again = await this.ctx();

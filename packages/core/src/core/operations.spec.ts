@@ -1578,6 +1578,96 @@ class CallOperationReturnValueTest extends WebdaApplicationTest {
   }
 
   @test
+  toOperationOutputConvertsTheModelsHeldByAnything() {
+    /** Hides an attribute */
+    class Hiding {
+      /** Hidden */
+      secret = "s";
+      /**
+       * The public form
+       * @returns the DTO
+       */
+      toDTO(): any {
+        return { ok: 1 };
+      }
+    }
+    /** Holds a value */
+    class Holder {
+      /**
+       * Create a holder
+       * @param held - the value
+       */
+      constructor(public held: any) {}
+    }
+    /** Serialized as something else */
+    class Serialized extends Holder {
+      /**
+       * What is serialized
+       * @returns the held value
+       */
+      toJSON(): any {
+        return this.held;
+      }
+    }
+    /** A model whose public form is something else */
+    class Adding extends Holder {
+      /**
+       * The public form
+       * @returns the held value
+       */
+      toDTO(): any {
+        return this.held;
+      }
+    }
+    const model = new Hiding();
+    const ok = { ok: 1 };
+    const cases: [any, any][] = [
+      // A class instance
+      [new Holder(model), { held: ok }],
+      [new Holder([new Holder(model)]), { held: [{ held: ok }] }],
+      // What a toJSON() returns
+      [new Serialized(model), ok],
+      [new Serialized({ model }), { model: ok }],
+      [{ model, toJSON: () => ({ list: [model] }) }, { list: [ok] }],
+      // What a toDTO() returns
+      [new Adding({ model }), { model: ok }],
+      [new Adding(new Holder(model)), { held: ok }],
+      [new Adding(model), ok],
+      [new Adding(undefined), undefined]
+    ];
+    for (const [value, expected] of cases) {
+      assert.deepStrictEqual(toOperationOutput(value), expected);
+      assert.deepStrictEqual(toOperationOutput([value, value]), [expected, expected]);
+    }
+    // A toDTO() returning a model of the same class is not called again
+    const same: any = new Adding(undefined);
+    same.held = same;
+    const copy = toOperationOutput(same);
+    assert.strictEqual(copy.held, copy);
+    const other = new Adding({ model });
+    assert.deepStrictEqual(toOperationOutput(new Adding(other)), { held: { model: ok } });
+    // Two models that hold each other
+    const parent = new Adding({ name: "parent" });
+    parent.held.child = new Adding({ name: "child", parent });
+    const family = toOperationOutput(parent);
+    assert.strictEqual(family.child.name, "child");
+    assert.strictEqual(family.child.parent, family);
+  }
+
+  @test
+  toOperationOutputKeepsWhatTheSerializerWrites() {
+    const bytes = new Uint8Array([1]);
+    const text = new String("text");
+    const url = new URL("https://example.com/");
+    for (const value of [bytes, text, url]) {
+      assert.strictEqual(toOperationOutput(value), value);
+    }
+    for (const value of [new Map([["a", 1]]), new Set([1]), new (class Empty {})(), { d: new Date(0), text, url }]) {
+      assert.strictEqual(JSON.stringify(toOperationOutput(value)), JSON.stringify(value));
+    }
+  }
+
+  @test
   async callOperationReturnsVoid() {
     registerOperation("ReturnSvc.DoNothing", {
       service: "ReturnSvc",

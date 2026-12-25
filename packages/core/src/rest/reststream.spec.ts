@@ -113,6 +113,14 @@ class RsFixtureService extends Service {
     return { first: item, second: item };
   }
 
+  /** A class instance with what is a model in it, returned by the public form of another one */
+  async nested() {
+    const page = new (class Page {
+      note = { hidden: "secret", toDTO: () => ({ title: "a" }) };
+    })();
+    return { hidden: "secret", toDTO: () => ({ page }) };
+  }
+
   async *empty() {
     // nothing to say
   }
@@ -213,6 +221,7 @@ class RestStreamBase extends WebdaApplicationTest {
         "empty",
         "plain",
         "shared",
+        "nested",
         "nothing",
         "patient"
       ];
@@ -319,6 +328,12 @@ class RestStreamTest extends RestStreamBase {
   async sharedObjectIsSentInItsPublicFormEachTime() {
     const res = await fetch(`${await this.url()}/rs/shared`, { method: "PUT" });
     assert.deepStrictEqual(await res.json(), { first: { note: { title: "a" } }, second: { note: { title: "a" } } });
+  }
+
+  @test
+  async nestedModelIsSentInItsPublicForm() {
+    const res = await fetch(`${await this.url()}/rs/nested`, { method: "PUT" });
+    assert.deepStrictEqual(await res.json(), { page: { note: { title: "a" } } });
   }
 
   @test

@@ -227,7 +227,8 @@ export class User extends CoreModel {
 ```
 
 The transports build their contract from these schemas (the OpenAPI definition, the gRPC messages...). Every
-transport sends a model as its `toDTO()`: the default one leaves out the `@serverOnly` attributes, at any depth
+transport sends a model as its `toDTO()`, wherever it is in the result (held by another model, by an object or by what
+a `toDTO()` returns): the default one leaves out the `@serverOnly` attributes, at any depth
 (the hash of a `Password` behavior held by the model, the items of an array...). A model overriding `toDTO()`
 decides what it returns: start from `super.toDTO()` to keep them out. A client query cannot filter or sort on a
 `@serverOnly` attribute, and an `UPDATE` statement cannot set one.

@@ -98,6 +98,32 @@ export class ModelSerializer extends ObjectSerializer {
 }
 
 /**
+ * JSON replacer writing the DTO of the models another one holds, instead of their stored form
+ * @param model - the model being serialized
+ * @returns the replacer
+ */
+function heldModelsReplacer(model: object): (this: any, key: string, value: any) => any {
+  return function replaceHeldModel(key, value) {
+    if (this[key] === model) {
+      return value;
+    }
+    // The value already went through its toJSON(): the holder still has the model
+    let held = typeof this[key]?.toDTO === "function" ? this[key] : value;
+    if (typeof held?.toDTO !== "function") {
+      return value;
+    }
+    // A DTO can be a model of another class; one of the same class is already the public form
+    const converted = new Set<any>();
+    while (typeof held?.toDTO === "function" && !converted.has(held.constructor)) {
+      converted.add(held.constructor);
+      held = held.toDTO();
+    }
+    // The serializer does not call the toJSON() of what a replacer returns
+    return typeof held?.toJSON === "function" ? held.toJSON(key) : held;
+  };
+}
+
+/**
  * What a permission check answers: `true` allows, anything else refuses (a string is the refusal reason)
  */
 export type CanActResult = Promise<boolean | string> | boolean | string;
@@ -287,8 +313,8 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
 
   /**
    * Public representation of the model: its JSON form without the `@serverOnly`
-   * attributes, its own and those of the behaviors and objects it holds. Dates
-   * are serialized as strings.
+   * attributes, its own and those of the behaviors and objects it holds. A model
+   * it holds is replaced by its own DTO. Dates are serialized as strings.
    *
    * Implemented as a `JSON.parse(JSON.stringify(this))` round-trip, so circular
    * references throw, BigInt throws and Buffers become `{ type: "Buffer", data }`.
@@ -296,8 +322,12 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
    * @returns the DTO
    */
   toDTO(): SelfDTO<this> {
+    const replacer = heldModelsReplacer(this);
     // The compiler records the `@serverOnly` attributes of the model in its `ServerOnly` schema
-    return stripServerOnly(JSON.parse(JSON.stringify(this)), (this.constructor as any).Metadata?.Schemas?.ServerOnly);
+    return stripServerOnly(
+      JSON.parse(JSON.stringify(this, replacer)),
+      (this.constructor as any).Metadata?.Schemas?.ServerOnly
+    );
   }
 
   /**

@@ -918,6 +918,29 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
    * caller without the admin role, on create, patch and update, through the real REST path
    */
   @test
+  async generatedRoutesSendTheDTOOfAHeldModel() {
+    await Dossier.create({ uuid: "held", title: "One", team: "open", salary: 10 } as any);
+    const dossier = await Dossier.ref("held").get();
+    await PublicNote.create({ uuid: "holder", text: "t", dossier } as any);
+    assert.ok(((await PublicNote.ref("holder").get()) as any).dossier instanceof Dossier, "loaded as a model");
+    // The dossier hides the same attribute in the note as on its own route, for the same callers
+    for (const [user, salary] of [
+      [USER_A, undefined],
+      ["hr", 10]
+    ] as const) {
+      for (const res of [
+        (await this.request(user, "GET", "/perm/publicNotes/holder")).body,
+        (await this.request(user, "PUT", "/perm/publicNotes", { q: "uuid = 'holder'" })).body.results[0]
+      ]) {
+        assert.strictEqual(res.dossier.title, "One");
+        assert.strictEqual(res.dossier.salary, salary);
+      }
+    }
+    // Nothing is hidden in the store
+    assert.strictEqual(((await PublicNote.ref("holder").get()) as any).dossier.salary, 10);
+  }
+
+  @test
   async perCallerFieldWriteRules() {
     const ADMIN = ["admin"];
     // The owner creates the account: `roles` (and `owner`) are not taken from the client
@@ -1646,6 +1669,16 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     assert.deepStrictEqual((await queryModelWithPermissions(rawModel, undefined, ctx)).results, [
       { uuid: "p1", title: "Plain", other: 1 }
     ]);
+    // A field list reads the public form of a model that the public form of the row holds
+    const note = { uuid: "n1", secret: "s", toDTO: () => ({ uuid: "n1" }) };
+    const threadModel: any = {
+      canAct: () => true,
+      query: async () => ({ results: [{ uuid: "t1", toDTO: () => ({ uuid: "t1", last: note }) }] })
+    };
+    assert.deepStrictEqual(
+      (await queryModelWithPermissions(threadModel, "SELECT last.uuid, last.secret", ctx)).results,
+      [{ uuid: "t1", last: { uuid: "n1" } }]
+    );
     // The total is the one of the filter
     const counted = await queryModelWithPermissions(PermTask, "SELECT title LIMIT 1", ctx, { count: true });
     assert.deepStrictEqual(counted.total, { value: 2, relation: "eq" });

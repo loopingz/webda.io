@@ -4,6 +4,7 @@ import { useLog } from "@webda/workout";
 import { createHash } from "node:crypto";
 import { runWithContext } from "../contexts/execution.js";
 import type { IOperationContext } from "../contexts/icontext.js";
+import { toOperationOutput } from "../contexts/output.js";
 import * as WebdaError from "../errors/errors.js";
 import { useApplication, useModel } from "../application/hooks.js";
 import { useDynamicService, useModelMetadata } from "../core/hooks.js";
@@ -1068,9 +1069,7 @@ export async function queryModelWithPermissions<T = any>(
   const fields = client.getQuery().fields;
   // The public form is built as the caller: a model can hide fields per caller in toDTO()
   const project = (paths: string[]): T[] =>
-    runWithContext(context as any, () =>
-      results.map((row: any) => projectFields(typeof row.toDTO === "function" ? row.toDTO() : row, paths) as T)
-    );
+    runWithContext(context as any, () => results.map((row: any) => projectFields(toOperationOutput(row), paths) as T));
   return {
     results: fields === undefined ? results : project([...primaryKeyFields(model), ...fields]),
     continuationToken: token ? await sealContinuationToken(String(token), binding) : undefined,

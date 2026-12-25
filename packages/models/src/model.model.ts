@@ -16,7 +16,7 @@ import type { Repository } from "./repositories/repository.js";
 import { ObjectSerializer, registerSerializer, type SerializerContext } from "@webda/serialize";
 import { LoadParameters } from "./types.js";
 import { RepositoryStorageClassMixIn } from "./repositories/hooks.js";
-import { setDefaultDTO, toPublicForm } from "./dto.js";
+import { convertToPublicForm, setDefaultDTO } from "./dto.js";
 
 /**
  * Make all properties optional except those in K.
@@ -305,7 +305,7 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
     converting.add(this);
     try {
       // The compiler records the `@serverOnly` attributes of each model in its `ServerOnly` schema
-      return JSON.parse(JSON.stringify(toPublicForm(this, this)));
+      return JSON.parse(JSON.stringify(convertToPublicForm(this, this)));
     } finally {
       converting.delete(this);
     }

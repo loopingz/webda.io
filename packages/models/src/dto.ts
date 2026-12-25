@@ -1,9 +1,10 @@
 import { stripServerOnly } from "./visibility.js";
 
 /**
- * Objects a value can hand its public form over to, one after the other, before the conversion is refused
+ * Models a public form can go through, one after the other (the versions of a document...), before the conversion is
+ * refused: only a `toDTO()` that creates a new model each time needs more
  */
-const MAX_DTO_HOPS = 16;
+const MAX_DTO_HOPS = 1000;
 
 /** The `toDTO()` of the models that do not override it */
 let defaultDTO: unknown;
@@ -54,7 +55,7 @@ function resolveForm(
   seen: WeakMap<object, any>
 ): { result: any } | { form: any; owner?: any } {
   let current = value;
-  for (let hops = 0; hops < MAX_DTO_HOPS; hops++) {
+  for (let hops = 0; hops <= MAX_DTO_HOPS; hops++) {
     if (isLeaf(current)) {
       // A function is not JSON. Kept, a toJSON() would run on the copy and could return the original
       return { result: typeof current === "function" ? undefined : current };
@@ -93,12 +94,23 @@ function resolveForm(
  * A model with the default `toDTO()`, or whose `toDTO()` returns the model itself, is written without its `@serverOnly`
  * attributes. Dates and binary data are kept, and functions are left out as the serializer does.
  * @param value - the value, never modified
- * @param self - an object to write as its own public form, without calling its `toDTO()`
  * @returns the copy; a circular reference is circular in it too
  * @throws Error when a `toDTO()` never ends on plain data
  */
-export function toPublicForm(value: any, self?: any): any {
+export function toPublicForm(value: any): any {
+  return convertToPublicForm(value);
+}
+
+/**
+ * Public form of a value ({@link toPublicForm}), or of a model from its own `toDTO()`
+ * @param value - the value, never modified
+ * @param self - an object to write as its own public form, without calling its `toDTO()`
+ * @returns the copy
+ * @throws Error when a `toDTO()` never ends on plain data
+ */
+export function convertToPublicForm(value: any, self?: any): any {
   const seen = new WeakMap<object, any>();
+  const owned: [any, any][] = [];
   /**
    * Convert a value
    * @param source - the value
@@ -129,7 +141,17 @@ export function toPublicForm(value: any, self?: any): any {
         copy[name] = item;
       }
     }
-    return stripServerOnly(copy, owner?.constructor?.Metadata?.Schemas?.ServerOnly);
+    const serverOnly = owner?.constructor?.Metadata?.Schemas?.ServerOnly;
+    if (serverOnly) {
+      owned.push([copy, serverOnly]);
+    }
+    return copy;
   };
-  return convert(value, "");
+  const result = convert(value, "");
+  // Once every copy is filled: a circular one is reached before
+  const visited = new WeakMap<object, Set<any>>();
+  for (const [copy, serverOnly] of owned) {
+    stripServerOnly(copy, serverOnly, serverOnly, visited);
+  }
+  return result;
 }

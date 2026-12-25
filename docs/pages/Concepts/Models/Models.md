@@ -514,7 +514,7 @@ What it returns is converted too, until no model is left in it:
   hidden;
 - **another model**, of the same class or not, is replaced by the `toDTO()` of that one;
 - **a new model of its own class** (a clone) has the same `toDTO()`, which returns a new one again: the conversion never
-  ends, and is refused with an error after 16 models. Return plain data instead.
+  ends, and is refused with an error after 1,000 models. Return plain data instead.
 
 The default `toDTO()` of a model that holds itself, directly or not, throws an error.
 

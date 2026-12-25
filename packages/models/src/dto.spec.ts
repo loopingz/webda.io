@@ -51,6 +51,36 @@ class Itself extends UuidModel {
   }
 }
 
+const TREE = {
+  properties: {
+    secret: { serverOnly: true },
+    settings: { type: "object", properties: { token: { serverOnly: true } } },
+    parent: { $ref: "#/definitions/Tree" },
+    children: { type: "array", items: { $ref: "#/definitions/Tree" } }
+  }
+};
+
+/** Holds models of its own class, as the compiler records it: a recursive schema */
+class Tree extends UuidModel {
+  static Metadata: any = { Schemas: { ServerOnly: { ...TREE, definitions: { Tree: TREE } } } };
+  /** The one above */
+  parent?: any;
+  /** The ones below */
+  children: any[] = [];
+}
+
+/** Its public form is its `latest`, another object of its class, if any; hides its secret by itself */
+class Version extends UuidModel {
+  /** The other object */
+  latest?: any;
+  /** @override */
+  toDTO(): any {
+    if (this.latest) return this.latest;
+    const { secret, ...dto } = super.toDTO() as any;
+    return dto;
+  }
+}
+
 /** Its public form is its `latest`, another object of its class, if any */
 class Latest extends UuidModel {
   static Metadata: any = SERVER_ONLY;
@@ -157,6 +187,35 @@ class PublicFormTest {
   }
 
   @test
+  aLongChainOfModelsIsFollowed() {
+    let version = withSecret(Version, { uuid: "0" });
+    for (let i = 1; i < 1000; i++) version = withSecret(Version, { uuid: String(i), latest: version });
+    assert.strictEqual(sent(version), '{"uuid":"0"}');
+    const longer = withSecret(Version, { uuid: "1000", latest: version });
+    assert.throws(() => toPublicForm(longer), /public form of Version is always another model/);
+  }
+
+  @test
+  modelsHoldingEachOtherTakeALinearTime() {
+    for (const count of [3, 50]) {
+      const parent = withSecret(Tree, { uuid: "p", settings: { token: SECRET, ok: 1 } });
+      parent.children = Array.from({ length: count }, (_, i) => withSecret(Tree, { uuid: `c${i}`, parent }));
+      const start = Date.now();
+      const form = toPublicForm(parent);
+      const text = sent([parent, parent.children]);
+      assert.throws(() => parent.toDTO(), /circular/);
+      assert.ok(Date.now() - start < 2000, `${count} children: ${Date.now() - start} ms`);
+      assert.strictEqual(form.children.length, count);
+      assert.deepStrictEqual(form.settings, { ok: 1 });
+      for (const child of form.children) {
+        assert.strictEqual(child.parent, form);
+        assert.ok(!("secret" in child));
+      }
+      assert.ok(!text.includes(SECRET), text);
+    }
+  }
+
+  @test
   aToJSONFunctionIsNotCopied() {
     const model = withSecret(Default, { uuid: "m" });
     const page = new ArrowPage(model);
@@ -243,6 +302,7 @@ class PublicFormTest {
     const runs = 300;
     for (let run = 0; run < runs; run++) {
       const objects: any[] = [];
+      const vault: any = { uuid: "vault", secret: SECRET };
       /**
        * A value: an object already made (shared, or circular), a new one, or a scalar
        * @param depth - how deep it is
@@ -257,13 +317,15 @@ class PublicFormTest {
           () => new Custom(),
           () => new Itself(),
           () => new Latest(),
+          () => new Version(),
+          () => new Tree(),
           () => new Holding(),
           () => new Serialized(),
           () => new Page(undefined),
           () => new ArrowPage(undefined),
           () => ({}),
           () => []
-        ][random(10)];
+        ][random(12)];
         const object: any = make();
         objects.push(object);
         if (Array.isArray(object)) {
@@ -274,7 +336,26 @@ class PublicFormTest {
         Object.assign(object, { uuid, held: value(depth + 1), other: value(depth + 1) });
         if (hides) object.secret = SECRET;
         if (object instanceof Latest && random(2)) object.latest = value(depth + 1);
-        if (random(8) === 0) {
+        if (object instanceof Version) {
+          // Another version, that can be sent by itself elsewhere
+          const versions = objects.filter(other => other instanceof Version && other !== object);
+          if (versions.length && random(4)) object.latest = versions[random(versions.length)];
+        }
+        if (object instanceof Tree) {
+          Object.assign(object, { settings: { token: SECRET, uuid }, parent: value(depth + 1) });
+          object.children = [value(depth + 1), { secret: SECRET, uuid }];
+          // Trees that hold each other
+          for (const tree of objects.filter(other => other instanceof Tree)) {
+            if (random(2)) object.children.push(tree);
+            if (random(2)) tree.children.push(object);
+          }
+        }
+        if ((object instanceof Default || object instanceof Itself) && random(4) === 0) {
+          // The same object in a hidden attribute of a model, and as the attributes of another
+          object.secret = vault;
+          if (random(2)) object.toJSON = () => vault;
+        }
+        if (!object.toJSON && random(8) === 0) {
           const target = random(2) ? object : value(depth + 1);
           object.toJSON = () => target;
         }

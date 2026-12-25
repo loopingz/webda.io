@@ -16,7 +16,7 @@ import type { Repository } from "./repositories/repository.js";
 import { ObjectSerializer, registerSerializer, type SerializerContext } from "@webda/serialize";
 import { LoadParameters } from "./types.js";
 import { RepositoryStorageClassMixIn } from "./repositories/hooks.js";
-import { convertToPublicForm, setDefaultDTO } from "./dto.js";
+import { convertToPublicForm, setDefaultDTO, toJSONData } from "./dto.js";
 
 /**
  * Make all properties optional except those in K.
@@ -99,6 +99,12 @@ export class ModelSerializer extends ObjectSerializer {
 
 /** Models whose default `toDTO()` is running: one that needs itself is circular */
 const converting = new Set<object>();
+
+/**
+ * Greatest size of `converting`. An override that calls `super.toDTO()` is in the call stack of the one of the model
+ * that holds it: the stack would overflow at a depth that depends on the platform, far above this one
+ */
+const MAX_NESTED_DTO = 100;
 
 /**
  * What a permission check answers: `true` allows, anything else refuses (a string is the refusal reason)
@@ -302,10 +308,15 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
     if (converting.has(this)) {
       throw new TypeError(`Converting circular structure to a DTO: ${this.constructor.name} holds itself`);
     }
+    if (converting.size >= MAX_NESTED_DTO) {
+      throw new RangeError(
+        `More than ${MAX_NESTED_DTO} models hold each other, each with a toDTO() that calls super.toDTO(): ${this.constructor.name} is too deep to be converted`
+      );
+    }
     converting.add(this);
     try {
       // The compiler records the `@serverOnly` attributes of each model in its `ServerOnly` schema
-      return JSON.parse(JSON.stringify(convertToPublicForm(this, this)));
+      return toJSONData(convertToPublicForm(this, this));
     } finally {
       converting.delete(this);
     }

@@ -48,12 +48,7 @@ function isLeaf(value: any): boolean {
  * @returns the form to walk and the model it is the attributes of, if any; or the `result` when there is nothing to walk
  * @throws Error when the public form is still another model after {@link MAX_DTO_HOPS} of them
  */
-function resolveForm(
-  value: any,
-  key: string,
-  self: any,
-  seen: WeakMap<object, any>
-): { result: any } | { form: any; owner?: any } {
+function resolveForm(value: any, key: string, self: any, seen: WeakMap<object, any>): Step {
   let current = value;
   for (let hops = 0; hops <= MAX_DTO_HOPS; hops++) {
     if (isLeaf(current)) {
@@ -87,6 +82,76 @@ function resolveForm(
   );
 }
 
+/** What a walk makes of a value: a `result` when there is nothing to walk, or the `form` whose content is copied */
+type Step = { result: any } | { form: any; owner?: any };
+
+/**
+ * Copy a value and all it holds, in the order of the serializer. The objects being copied are in a list and not in the
+ * call stack, whose size depends on the platform: the depth is the one of the data.
+ * @param value - the value
+ * @param read - what to make of each value, given the key it is under
+ * @param started - called with each object that is copied, before its copy is filled
+ * @param filled - called with each object, once its copy is filled
+ * @param assign - sets an item of a copy
+ * @returns the copy
+ */
+function walk(
+  value: any,
+  read: (source: any, key: string) => Step,
+  started: (source: any, copy: any) => void,
+  filled: (source: any, copy: any, owner?: any) => void,
+  assign: (copy: any, name: string, item: any) => void
+): any {
+  const filling: { source: any; form: any; copy: any; names?: string[]; next: number; owner?: any }[] = [];
+  /**
+   * Convert a value, or start its copy when it holds other ones
+   * @param source - the value
+   * @param key - the key it is under
+   * @returns the result, filled later when it was added to `filling`
+   */
+  const start = (source: any, key: string): any => {
+    const step = read(source, key);
+    if ("result" in step) {
+      return step.result;
+    }
+    const { form, owner } = step;
+    const isArray = Array.isArray(form);
+    const copy: any = isArray ? [] : {};
+    started(source, copy);
+    filling.push({ source, form, copy, names: isArray ? undefined : Object.keys(form), next: 0, owner });
+    return copy;
+  };
+  const result = start(value, "");
+  while (filling.length) {
+    const current = filling[filling.length - 1];
+    const { source, form, copy, names, owner } = current;
+    if (current.next < (names ?? form).length) {
+      const index = current.next++;
+      const name = names ? names[index] : String(index);
+      assign(copy, name, start(form[name], name));
+    } else {
+      filling.pop();
+      filled(source, copy, owner);
+    }
+  }
+  return result;
+}
+
+/**
+ * Set an attribute of a copy, or an item of an array
+ * @param copy - the copy
+ * @param name - the attribute, or the index
+ * @param item - its value
+ */
+function setItem(copy: any, name: string, item: any): void {
+  if (name === "__proto__") {
+    // An assignment would change the prototype of the copy
+    Object.defineProperty(copy, name, { value: item, enumerable: true, configurable: true, writable: true });
+  } else {
+    copy[name] = item;
+  }
+}
+
 /**
  * Public form of a value: a copy of its JSON form in which every model, wherever it is (in an array, an object, a class
  * instance, another model, or what a `toDTO()` or a `toJSON()` returns), is replaced by its `toDTO()`
@@ -111,47 +176,61 @@ export function toPublicForm(value: any): any {
 export function convertToPublicForm(value: any, self?: any): any {
   const seen = new WeakMap<object, any>();
   const owned: [any, any][] = [];
-  /**
-   * Convert a value
-   * @param source - the value
-   * @param key - the key it is under
-   * @returns its public form
-   */
-  const convert = (source: any, key: string): any => {
-    const resolved = resolveForm(source, key, self, seen);
-    if ("result" in resolved) {
-      return resolved.result;
-    }
-    const { form, owner } = resolved;
-    if (Array.isArray(form)) {
-      const items: any[] = [];
-      seen.set(source, items);
-      for (let i = 0; i < form.length; i++) items.push(convert(form[i], String(i)));
-      return items;
-    }
-    const copy: any = {};
+  const result = walk(
+    value,
+    (source, key) => resolveForm(source, key, self, seen),
     // Before it is filled: a circular reference gets it
-    seen.set(source, copy);
-    for (const name of Object.keys(form)) {
-      const item = convert(form[name], name);
-      if (name === "__proto__") {
-        // An assignment would change the prototype of the copy
-        Object.defineProperty(copy, name, { value: item, enumerable: true, configurable: true, writable: true });
-      } else {
-        copy[name] = item;
+    (source, copy) => seen.set(source, copy),
+    (_source, copy, owner) => {
+      const serverOnly = !Array.isArray(copy) && owner?.constructor?.Metadata?.Schemas?.ServerOnly;
+      if (serverOnly) {
+        owned.push([copy, serverOnly]);
       }
-    }
-    const serverOnly = owner?.constructor?.Metadata?.Schemas?.ServerOnly;
-    if (serverOnly) {
-      owned.push([copy, serverOnly]);
-    }
-    return copy;
-  };
-  const result = convert(value, "");
+    },
+    setItem
+  );
   // Once every copy is filled: a circular one is reached before
   const visited = new WeakMap<object, Set<any>>();
   for (const [copy, serverOnly] of owned) {
     stripServerOnly(copy, serverOnly, serverOnly, visited);
   }
   return result;
+}
+
+/**
+ * What `JSON.parse(JSON.stringify(value))` gives for a public form, at any depth: `JSON.stringify` uses the call stack
+ * @param value - a public form, from {@link convertToPublicForm}
+ * @returns its JSON data
+ * @throws TypeError when it is circular, or holds a BigInt
+ */
+export function toJSONData(value: any): any {
+  // The objects that hold the current one: an object met again elsewhere is copied again
+  const holders = new Set<object>();
+  return walk(
+    value,
+    source => {
+      const isObject = source !== null && typeof source === "object";
+      if (isObject && (Array.isArray(source) || Object.getPrototypeOf(source) === Object.prototype)) {
+        if (holders.has(source)) {
+          throw new TypeError("Converting circular structure to JSON");
+        }
+        return { form: source };
+      }
+      if (typeof source === "string" || typeof source === "boolean") {
+        return { result: source };
+      }
+      // A date, binary data, a number that may not be finite...
+      const text = JSON.stringify(source);
+      return { result: text === undefined ? undefined : JSON.parse(text) };
+    },
+    source => holders.add(source),
+    source => holders.delete(source),
+    (copy, name, item) => {
+      if (Array.isArray(copy)) {
+        copy.push(item ?? null);
+      } else if (item !== undefined) {
+        setItem(copy, name, item);
+      }
+    }
+  );
 }

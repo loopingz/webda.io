@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { JSONUtils } from "@webda/utils";
 import { UuidModel } from "./model.model.js";
-import { toPublicForm } from "./dto.js";
+import { toJSONData, toPublicForm } from "./dto.js";
 
 /** Never in what is sent */
 const SECRET = "TOP-SECRET";
@@ -283,6 +283,70 @@ class PublicFormTest {
       depth++;
     }
     assert.strictEqual(depth, 2001);
+  }
+
+  @test
+  deeplyNestedStructures() {
+    // Neither the models nor what holds them use the stack
+    let value: any = withSecret(Default, { uuid: "0" });
+    for (let i = 1; i <= 20000; i++) value = withSecret(Default, { uuid: String(i), child: [{ value }] });
+    for (const result of [toPublicForm(value), value.toDTO()]) {
+      let depth = 0;
+      for (let dto = result; dto; dto = dto.child?.[0].value) {
+        assert.strictEqual(dto.secret, undefined);
+        depth++;
+      }
+      assert.strictEqual(depth, 20001);
+    }
+  }
+
+  @test
+  jsonDataIsTheOneOfTheSerializer() {
+    const shared = { a: 1 };
+    const value = {
+      scalars: ["", "text", true, false, 0, -0, 1.5, NaN, Infinity, null, undefined, Symbol("s")],
+      missing: undefined,
+      symbol: Symbol("s"),
+      dates: [new Date(0), new Date(NaN)],
+      binary: [Buffer.from("ab"), new Uint8Array([1, 2])],
+      boxed: [new String("s"), new Number(1), new Boolean(false)],
+      empty: [[], {}],
+      shared: [shared, { shared }]
+    };
+    Object.defineProperty(value, "__proto__", { value: { own: true }, enumerable: true });
+    const data = toJSONData(value);
+    assert.deepStrictEqual(data, JSON.parse(JSON.stringify(value)));
+    assert.strictEqual(JSON.stringify(data), JSON.stringify(value));
+    assert.notStrictEqual(data.shared[0], data.shared[1].shared);
+    assert.throws(() => toJSONData({ big: [1n] }), TypeError);
+    const circular: any = { items: [] };
+    circular.items.push(circular);
+    assert.throws(() => toJSONData(circular), /circular/);
+  }
+
+  @test
+  nestedOverridesHaveALimit() {
+    /**
+     * Create models that hold each other, whose toDTO() calls the default one
+     * @param count - how many
+     * @returns the one that holds all the other ones
+     */
+    const nest = (count: number) => {
+      let model = withSecret(Custom, { uuid: "1" });
+      for (let i = 2; i <= count; i++) model = withSecret(Custom, { uuid: String(i), child: model });
+      return model;
+    };
+    let depth = 0;
+    for (let dto = nest(100).toDTO(); dto; dto = dto.child) {
+      assert.strictEqual(dto.secret, undefined);
+      depth++;
+    }
+    assert.strictEqual(depth, 100);
+    const tooDeep = { name: "RangeError", message: /More than 100 models hold each other.*Custom is too deep/ };
+    assert.throws(() => nest(101).toDTO(), tooDeep);
+    assert.throws(() => toPublicForm([nest(101)]), tooDeep);
+    // Nothing is left behind by the failure
+    assert.strictEqual(sent(nest(100)).includes(SECRET), false);
   }
 
   @test

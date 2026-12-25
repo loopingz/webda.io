@@ -1,5 +1,6 @@
 import { Client } from "@elastic/elasticsearch";
 import {
+  Email,
   SecretString,
   Service,
   ServiceParameters,
@@ -660,7 +661,8 @@ export default class ElasticSearchService<
     q.from = from;
     const result = await this._client.search(q);
     // Build the model linked to the index
-    return result.hits.hits.map(hit => <K>new (<any>idx._model)().load(hit._source));
+    // Indexed documents are stored records: an old value of an `Email` attribute that is not an address still loads
+    return result.hits.hits.map(hit => Email.lenient(() => <K>new (<any>idx._model)().load(hit._source)));
   }
 
   /**

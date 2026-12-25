@@ -34,7 +34,7 @@ if (blockingChanges(changes).length) {
 
 | Model                                           | Plan                                                                                                                               |
 | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `string` (`maxLength`, `format`, `enum`)        | `text`, `varchar(n)`, `timestamptz` (`date-time` or `Date`), `date`, `uuid`, enum values                                           |
+| `string` (`maxLength`, `format`, `enum`)        | `text` (always for `email`), `varchar(n)`, `timestamptz` (`date-time` or `Date`), `date`, `uuid`, enum values                      |
 | `integer` / `number` / `boolean`                | `bigint` / `double` (`decimal` with `numericAsDecimal`) / `boolean`                                                                |
 | objects, arrays, unions, `$ref`, untyped        | `json`                                                                                                                             |
 | not in `required`                               | nullable                                                                                                                           |

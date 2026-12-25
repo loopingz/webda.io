@@ -4,6 +4,7 @@ import {
   EventWithContext,
   WebdaError,
   CoreModel,
+  Email,
   Ident,
   Inject,
   Service,
@@ -704,18 +705,19 @@ export class InvitationService<
         );
       }
       // Notify ident
-      const ident = invitation.invitation.split("_");
-      await this.sendNotification(
-        new Ident({ provider: ident.pop(), providerUid: ident.join("_"), email: ident.join("_") } as any),
-        {
-          model,
-          metadata,
-          notification: body.notification,
-          inviter: inviter.toPublicEntry(),
-          pending: !this.parameters.autoAccept,
-          registered: true
-        }
-      );
+      const parts = invitation.invitation.split("_");
+      const provider = parts.pop();
+      const providerUid = parts.join("_");
+      // The uid of another provider is not an address
+      const email = provider === "email" && Email.isValid(providerUid) ? providerUid : undefined;
+      await this.sendNotification(new Ident({ provider, providerUid, email } as any), {
+        model,
+        metadata,
+        notification: body.notification,
+        inviter: inviter.toPublicEntry(),
+        pending: !this.parameters.autoAccept,
+        registered: true
+      });
     }
     // Check user direct invite
     body.users ??= [];

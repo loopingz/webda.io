@@ -2923,6 +2923,12 @@
             "{ title: string; body: string; }"
           ]
         },
+        "_user": {
+          "type": "ModelLink",
+          "typeParameters": [
+            "User"
+          ]
+        },
         "public": {
           "type": "boolean"
         },
@@ -3355,6 +3361,216 @@
         },
         "Stored": {
           "$schema": "http://json-schema.org/draft-07/schema#",
+          "WebdaModel": true,
+          "additionalProperties": false,
+          "definitions": {
+            "JsonWebKey": {
+              "additionalProperties": false,
+              "description": "JSON Web Key (RFC 7517): same members as the DOM `JsonWebKey`, so DOM values are assignable",
+              "properties": {
+                "alg": {
+                  "description": "Alg",
+                  "type": "string"
+                },
+                "crv": {
+                  "description": "Crv",
+                  "type": "string"
+                },
+                "d": {
+                  "description": "D",
+                  "type": "string"
+                },
+                "dp": {
+                  "description": "Dp",
+                  "type": "string"
+                },
+                "dq": {
+                  "description": "Dq",
+                  "type": "string"
+                },
+                "e": {
+                  "description": "E",
+                  "type": "string"
+                },
+                "ext": {
+                  "default": false,
+                  "description": "Whether ext is enabled",
+                  "type": "boolean"
+                },
+                "k": {
+                  "description": "K",
+                  "type": "string"
+                },
+                "key_ops": {
+                  "description": "Key ops",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "kty": {
+                  "description": "Kty",
+                  "type": "string"
+                },
+                "n": {
+                  "description": "N",
+                  "type": "string"
+                },
+                "oth": {
+                  "description": "Oth",
+                  "items": {
+                    "$ref": "#/definitions/content%232%24epk%24oth%5B%5D"
+                  },
+                  "type": "array"
+                },
+                "p": {
+                  "description": "P",
+                  "type": "string"
+                },
+                "q": {
+                  "description": "Q",
+                  "type": "string"
+                },
+                "qi": {
+                  "description": "Qi",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "Use",
+                  "type": "string"
+                },
+                "x": {
+                  "description": "X",
+                  "type": "string"
+                },
+                "y": {
+                  "description": "Y",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "Partial<SealedEnvelope>": {
+              "additionalProperties": false,
+              "description": "Make all properties in T optional",
+              "properties": {
+                "ct": {
+                  "type": "string"
+                },
+                "epk": {
+                  "$ref": "#/definitions/JsonWebKey"
+                },
+                "iv": {
+                  "type": "string"
+                },
+                "kid": {
+                  "type": "string"
+                },
+                "v": {
+                  "const": 1,
+                  "type": "number"
+                }
+              },
+              "type": "object"
+            },
+            "SealedEnvelope": {
+              "additionalProperties": false,
+              "description": "Sealed value envelope: ECDH-ES (ephemeral key `epk`) + HKDF-SHA-256 + AES-256-GCM",
+              "properties": {
+                "ct": {
+                  "type": "string"
+                },
+                "epk": {
+                  "$ref": "#/definitions/JsonWebKey"
+                },
+                "iv": {
+                  "type": "string"
+                },
+                "kid": {
+                  "type": "string"
+                },
+                "v": {
+                  "const": 1,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "ct",
+                "epk",
+                "iv",
+                "kid",
+                "v"
+              ],
+              "type": "object"
+            },
+            "content#1$epk$oth[]": {
+              "additionalProperties": false,
+              "properties": {
+                "d": {
+                  "type": "string"
+                },
+                "r": {
+                  "type": "string"
+                },
+                "t": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "content#2$epk$oth[]": {
+              "additionalProperties": false,
+              "properties": {
+                "d": {
+                  "type": "string"
+                },
+                "r": {
+                  "type": "string"
+                },
+                "t": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "description": "A private note: its content is sealed end-to-end to the owner, the server only ever stores the envelope\n\nThe owner devices open `content` with their `KeyVault` (`@webda/sealed-client`).",
+          "properties": {
+            "_user": {
+              "description": "Default owner of the object",
+              "readOnly": true,
+              "type": "string"
+            },
+            "content": {
+              "WebdaBehavior": "Webda/Sealed",
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SealedEnvelope"
+                },
+                {
+                  "$ref": "#/definitions/Partial%3CSealedEnvelope%3E"
+                }
+              ],
+              "description": "Sealed to the owner: `await note.content.seal({ title, body })`",
+              "x-webda-sealed": true
+            },
+            "public": {
+              "default": false,
+              "description": "Define if the object is publicly readable",
+              "type": "boolean"
+            },
+            "uuid": {
+              "description": "UUID of the model",
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          "required": [
+            "_user",
+            "content",
+            "uuid"
+          ],
+          "type": "object",
           "$webda": "toJSON$return"
         }
       },
@@ -4988,7 +5204,7 @@
           "type": "string"
         },
         "email": {
-          "type": "string"
+          "type": "Email"
         },
         "uuid": {
           "type": "string"
@@ -5131,7 +5347,10 @@
             },
             "email": {
               "description": "Contain main user email if exists",
-              "type": "string"
+              "format": "email",
+              "maxLength": 254,
+              "type": "string",
+              "x-webda-sanitize": "none"
             },
             "images": {
               "WebdaBehavior": "Webda/BinariesImpl",
@@ -5210,7 +5429,10 @@
             },
             "email": {
               "description": "Contain main user email if exists",
-              "type": "string"
+              "format": "email",
+              "maxLength": 254,
+              "type": "string",
+              "x-webda-sanitize": "none"
             },
             "keys": {
               "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
@@ -5383,7 +5605,10 @@
             },
             "email": {
               "description": "Contain main user email if exists",
-              "type": "string"
+              "format": "email",
+              "maxLength": 254,
+              "type": "string",
+              "x-webda-sanitize": "none"
             },
             "images": {
               "WebdaBehavior": "Webda/BinariesImpl",

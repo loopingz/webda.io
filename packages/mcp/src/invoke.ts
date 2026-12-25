@@ -1,4 +1,12 @@
-import { callOperation, HttpContext, Session, SimpleOperationContext, toPublicChunk, WebdaError } from "@webda/core";
+import {
+  callOperation,
+  HttpContext,
+  Session,
+  SimpleOperationContext,
+  toPublicChunk,
+  WebdaError,
+  InvalidEmail
+} from "@webda/core";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { useLog } from "@webda/workout";
 import type { ToolEntry } from "./tools.js";
@@ -264,6 +272,9 @@ export function errorToToolResult(err: unknown): CallToolResult {
   }
   if (WebdaError.isNotFound(err)) {
     return { isError: true, content: [{ type: "text", text: `NOT_FOUND: ${err.message}` }] };
+  }
+  if (err instanceof InvalidEmail) {
+    return { isError: true, content: [{ type: "text", text: `${err.getCode()}: ${err.message}` }] };
   }
   if (err instanceof WebdaError.CodeError) {
     const code = err.getResponseCode();

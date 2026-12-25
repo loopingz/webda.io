@@ -275,6 +275,8 @@ describe("RelationalSchemaBuilder", () => {
             uuid: { type: "string", format: "uuid" },
             text: { type: "string" },
             short: { type: "string", maxLength: 12 },
+            email: { type: "string", format: "email", maxLength: 254 },
+            emailOrNull: { anyOf: [{ type: "null" }, { type: "string", format: "email", maxLength: 254 }] },
             day: { type: "string", format: "date" },
             when: { type: "string", format: "date-time" },
             reflectedDate: { type: "string" },
@@ -308,6 +310,9 @@ describe("RelationalSchemaBuilder", () => {
     expect(byName.uuid).toMatchObject({ type: { kind: "uuid" }, nullable: false, role: "field" });
     expect(byName.text).toMatchObject({ type: { kind: "text" }, nullable: false });
     expect(byName.short.type).toEqual({ kind: "varchar", length: 12 });
+    // The length of an address is checked by its setter, never by the column
+    expect(byName.email.type).toEqual({ kind: "text" });
+    expect(byName.emailOrNull).toMatchObject({ type: { kind: "text" }, nullable: true });
     expect(byName.day.type.kind).toBe("date");
     expect(byName.when.type.kind).toBe("timestamptz");
     expect(byName.reflectedDate.type.kind).toBe("timestamptz");

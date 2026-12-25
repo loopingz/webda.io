@@ -19,10 +19,17 @@
  * the two applied is recorded in `$webda` and is part of the committed
  * artefact, so it has to be reproduced exactly — see
  * `ModuleGenerator.generateModelSchemas`.
+ *
+ * The `toJSON(): any` the content mapper adds to a class with generated
+ * accessors is not an explicit one. It is never in the sources converted here,
+ * but a model extending a class of another package inherits it from the
+ * `.d.ts`: it is skipped, see `authoredToJSON`.
  */
+import { SyntaxKind } from "typescript/ast";
 import { SignatureKind } from "typescript/sync";
 import type { Checker, Project, Signature, Type } from "typescript/sync";
 import type { ClassDeclaration, Node } from "typescript/ast";
+import { GENERATED_MARKER, triviaOf } from "../context.ts";
 import { SchemaConverter } from "./converter.ts";
 import { pruneServerOnly } from "./serveronly.ts";
 import type { JSONSchema7 } from "./types.ts";
@@ -91,13 +98,9 @@ export function generateModelSchemas(declaration: ClassDeclaration, options: Mod
 
   const toDto = signatureOf("toDto");
   const fromDto = signatureOf("fromDto");
-  const toJSON = signatureOf("toJSON");
+  const toJSON = authoredToJSON(classType, declaration, options);
 
-  const Stored = build(
-    "output",
-    toJSON && checker.getReturnTypeOfSignature(toJSON),
-    toJSON ? "toJSON$return" : "toJSON$auto"
-  );
+  const Stored = build("output", toJSON, toJSON ? "toJSON$return" : "toJSON$auto");
   // The return type of an explicit `toJSON` says nothing of the attributes of the class: read them from its shape
   const ServerOnly = pruneServerOnly(toJSON ? build("output", undefined, "toJSON$auto") : Stored);
   return {
@@ -110,6 +113,52 @@ export function generateModelSchemas(declaration: ClassDeclaration, options: Mod
     Stored,
     ...(ServerOnly ? { ServerOnly } : {})
   };
+}
+
+/**
+ * The type the `Stored` schema of a model is built from: the return type of the closest `toJSON` written by an author.
+ *
+ * Generated methods are skipped, their `any` describes nothing. Behind one, an authored method returning `this` stands
+ * for the class shape; without any authored method the caller reads the class shape.
+ *
+ * Known gap: the accessor values a generated method adds to the result of an authored `toJSON` are missing from
+ * `Stored`, which only has what the authored return type declares.
+ * @param classType - instance type of the model
+ * @param location - resolution context
+ * @param options - project and checker
+ * @returns the type, `classType` for a method returning `this` behind a generated one, undefined without any method
+ */
+function authoredToJSON(classType: Type, location: Node, options: ModelSchemaOptions): Type | undefined {
+  const { checker, project } = options;
+  let skipped = false;
+  for (let type: Type | undefined = classType; type; type = baseTypeOf(type, checker)) {
+    const symbol = checker.getApparentType(type).getProperty("toJSON") ?? type.getProperty("toJSON");
+    if (!symbol) return undefined;
+    const method = symbol.valueDeclaration?.resolve(project) ?? symbol.declarations[0]?.resolve(project);
+    if (method && triviaOf(method.getSourceFile(), method).includes(GENERATED_MARKER)) {
+      skipped = true;
+      continue;
+    }
+    if (skipped && (method as { type?: Node } | undefined)?.type?.kind === SyntaxKind.ThisType) return classType;
+    const signature = checker.getSignaturesOfType(
+      checker.getTypeOfSymbolAtLocation(symbol, location),
+      SignatureKind.Call
+    )[0];
+    return signature && checker.getReturnTypeOfSignature(signature);
+  }
+  return undefined;
+}
+
+/**
+ * The type a class extends.
+ * @param type - instance type of the class
+ * @param checker - the checker
+ * @returns the instance type of its parent, undefined when it has none
+ */
+function baseTypeOf(type: Type, checker: Checker): Type | undefined {
+  const symbol = type.getSymbol();
+  const declared = symbol && checker.getDeclaredTypeOfSymbol(symbol);
+  return ((declared as any)?.getBaseTypes?.() ?? (type as any).getBaseTypes?.() ?? [])[0];
 }
 
 /**

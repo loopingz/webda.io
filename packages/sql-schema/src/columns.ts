@@ -36,7 +36,8 @@ function isNullSchema(schema: JSONSchemaLike): boolean {
 /**
  * Map a JSON schema property to a column type
  *
- * `string` is `text` (`varchar(n)` with `maxLength`, `timestamptz`/`date`/`uuid` by `format`), `integer` is `bigint`,
+ * `string` is `text` (`varchar(n)` with `maxLength` unless its `format` is `email`, `timestamptz`/`date`/`uuid` by
+ * `format`), `integer` is `bigint`,
  * `number` is `double` (`decimal` with `numericAsDecimal`), `boolean` is `boolean`, everything else (objects, arrays,
  * unions, references, untyped) is `json`.
  * @param schema - the property schema
@@ -108,8 +109,10 @@ function mapString(schema: JSONSchemaLike, reflectedType: string | undefined): O
   if (schema.format === "uuid") {
     return { type: { kind: "uuid" } };
   }
+  // An address is text whatever its `maxLength`, which its setter enforces: an attribute that becomes an `Email` must
+  // not narrow a column that exists, which would stop the new version while the previous one runs
   const type: ColumnType =
-    typeof schema.maxLength === "number" && schema.maxLength > 0
+    schema.format !== "email" && typeof schema.maxLength === "number" && schema.maxLength > 0
       ? { kind: "varchar", length: schema.maxLength }
       : { kind: "text" };
   const values = schema.enum ?? (typeof schema.const === "string" ? [schema.const] : undefined);

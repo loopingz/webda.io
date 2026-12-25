@@ -351,4 +351,20 @@ class CertificateProviderTest extends AuthTest {
     }
     assert.strictEqual(useCertificateResolver(), this.provider);
   }
+
+  @test
+  async invalidSanEmailIsLeftOut() {
+    const params = this.provider.getParameters();
+    params.autoRegister = true;
+    params.identityField = "san.email";
+    const crt = { ...this.alice, san: ["email:Root@localhost"] } as ClientCertificate;
+    // The key does not depend on the validity of the address
+    assert.strictEqual(this.provider.getIdentity(crt)?.providerUid, "root@localhost");
+    const resolved = await this.provider.resolveCertificate(crt, await this.withCert(crt));
+    assert.ok(resolved);
+    const ident = await Ident.ref(Ident.key("root@localhost", "certificate")).get();
+    assert.strictEqual(ident.email, undefined);
+    assert.strictEqual(ident.getUser().toString(), resolved.userId);
+    assert.strictEqual((await this.auth.getUserModel().ref(resolved.userId).get()).email, undefined);
+  }
 }

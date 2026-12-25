@@ -1,6 +1,8 @@
 import {
   type AuthResult,
+  Email,
   Ident,
+  InvalidIdent,
   type AbstractMailer,
   Operation,
   Password,
@@ -241,6 +243,22 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   }
 
   /**
+   * Refuse an email that cannot be registered, before any lookup so the answer never depends on existing accounts
+   *
+   * Not for login and recovery: accounts created before addresses were validated must still reach them, and their
+   * answers must not tell a valid address from an invalid one.
+   * @param email - email typed by the user
+   * @returns the normalised email
+   * @throws InvalidIdent when it is not an address
+   */
+  protected checkEmail(email: string): string {
+    if (!Email.isValid(email)) {
+      throw new InvalidIdent("A valid email address is required");
+    }
+    return Ident.normalizeEmail(email);
+  }
+
+  /**
    * Absolute link for an emailed token
    * @param path - path under the provider url
    * @param token - token
@@ -369,7 +387,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     if (ctx.getSession()?.isLogged()) {
       throw new WebdaError.Gone("Already logged in");
     }
-    const normalized = Ident.normalizeEmail(email);
+    const normalized = this.checkEmail(email);
     const mode = this.parameters.verification;
     const auth = useAuthentication();
     const existing = await this.getIdent(normalized);
@@ -455,7 +473,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   })
   async startVerification(email: string): Promise<void> {
     const ctx = useContext<any>();
-    const normalized = Ident.normalizeEmail(email);
+    const normalized = this.checkEmail(email);
     const userId: string | undefined = ctx.getSession()?.isLogged() ? ctx.getCurrentUserId() : undefined;
     if (!userId) {
       await this.sendUnownedLink(normalized);
@@ -483,9 +501,11 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
    * @param normalized - normalised email
    * @param userId - logged user (verify token), undefined for a logged-out register token
    * @returns the token to send, undefined when nothing must be sent (logged out only)
+   * @throws InvalidIdent when the email is not an address, known or not
    * @throws IdentLinkedElsewhere / PreconditionFailed / Throttled (logged in only)
    */
   protected async prepareLink(normalized: string, userId: string | undefined): Promise<string | undefined> {
+    this.checkEmail(normalized);
     const { resendDelay } = this.parameters.throttle;
     const auth = useAuthentication();
     let ident = await this.getIdent(normalized);

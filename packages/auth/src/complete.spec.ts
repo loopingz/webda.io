@@ -1,4 +1,5 @@
 import { suite, test } from "@webda/test";
+import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import * as assert from "assert";
 import { Ident, useService } from "@webda/core";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
@@ -379,7 +380,7 @@ class CompleteTest extends AuthTest {
     ctx.getSession().login(user.getUUID(), "ln@x.com:email");
     await this.inContext(ctx, () => this.auth.linkIdentity(google("ln1", "Mixed.Case@X.com")));
     const ident = await Ident.ref(Ident.key("ln1", "google")).get();
-    assert.strictEqual(ident.email, "mixed.case@x.com");
+    assert.strictEqual(ident.getEmail(), "mixed.case@x.com");
     assert.strictEqual(ident.getUser().toString(), user.getUUID());
     // An identity without amr logs in with no factor recorded
     const plain = await this.ctx();
@@ -443,5 +444,114 @@ class CompleteTest extends AuthTest {
     } finally {
       repo.create = origCreate;
     }
+  }
+
+  /**
+   * @param fn - code to run
+   * @returns the messages logged as WARN meanwhile
+   */
+  async warnings(fn: () => Promise<unknown>): Promise<string[]> {
+    const logger = new MemoryLogger(useWorkerOutput(), "WARN");
+    try {
+      await fn();
+      return logger
+        .getLogs()
+        .filter(m => m.log?.level === "WARN")
+        .map(m => m.log!.args.join(" "));
+    } finally {
+      logger.close();
+    }
+  }
+
+  @test
+  async invalidProviderEmailIsLeftOut() {
+    for (const [uid, verified] of [
+      ["bad1", false],
+      ["bad2", true]
+    ] as const) {
+      const ctx = await this.ctx();
+      let res: any;
+      const warnings = await this.warnings(async () => {
+        res = await this.inContext(ctx, () => this.auth.complete(google(uid, `Not an email ${uid}`, verified)));
+      });
+      assert.strictEqual(res.status, "ok");
+      assert.strictEqual(res.user.email, undefined);
+      const user = await this.auth.getUserModel().ref(ctx.getCurrentUserId()).get();
+      assert.strictEqual(user.email, undefined);
+      const ident = await Ident.ref(Ident.key(uid, "google")).get();
+      assert.strictEqual(ident.email, undefined);
+      assert.strictEqual(ident.getUser().toString(), user.getUUID());
+      assert.strictEqual(warnings.length, 1, warnings.join("\n"));
+      assert.ok(!warnings.some(w => /not an email/i.test(w)), "the value is never logged");
+      // The next login finds the same user
+      const again = await this.ctx();
+      await this.inContext(again, () => this.auth.complete(google(uid, `Not an email ${uid}`, verified)));
+      assert.strictEqual(again.getCurrentUserId(), user.getUUID());
+    }
+    // The key claimed by a verified email does not depend on its validity
+    const extra = await Ident.ref(Ident.key("not an email bad2", "email")).get();
+    assert.strictEqual(extra.email, undefined);
+    assert.ok(extra.isVerified());
+    assert.ok(!(await Ident.ref(Ident.key("not an email bad1", "email")).exists()));
+  }
+
+  @test
+  async noWarningWithoutProviderEmail() {
+    const ctx = await this.ctx();
+    assert.deepStrictEqual(
+      await this.warnings(() => this.inContext(ctx, () => this.auth.complete(google("none")))),
+      []
+    );
+  }
+
+  @test
+  async providerEmailIsStoredNormalised() {
+    const ctx = await this.ctx();
+    const res: any = await this.inContext(ctx, () => this.auth.complete(google("tag1", " J.Doe+Tag@Gmail.com ")));
+    assert.strictEqual(res.user.email, "j.doe+tag@gmail.com");
+    // The key keeps the dots and the tag
+    const extra = await Ident.ref(Ident.key("j.doe+tag@gmail.com", "email")).get();
+    assert.strictEqual(extra.getEmail(), "j.doe+tag@gmail.com");
+    assert.ok(!(await Ident.ref(Ident.key("jdoe@gmail.com", "email")).exists()));
+  }
+
+  @test
+  async linkIdentityLeavesAnInvalidEmailOut() {
+    const user = await this.emailUser("lninv@x.com", true);
+    const ctx = await this.ctx();
+    ctx.getSession().login(user.getUUID(), "lninv@x.com:email");
+    const warnings = await this.warnings(() =>
+      this.inContext(ctx, () => this.auth.linkIdentity(google("lninv", "Not an email")))
+    );
+    assert.strictEqual(warnings.length, 1);
+    const ident = await Ident.ref(Ident.key("lninv", "google")).get();
+    assert.strictEqual(ident.email, undefined);
+    assert.strictEqual(ident.getUser().toString(), user.getUUID());
+  }
+
+  @test
+  async legacyInvalidEmailStillOwnsItsIdent() {
+    // Records written before the attribute was validated
+    const storage: Map<string, string> = (useService("AuthStore" as any) as any).storage;
+    const write = (key: string, row: any) => storage.set(key, JSON.stringify(row));
+    write("legacy-user", { uuid: "legacy-user", __type: "Webda/User", email: "Root@localhost", displayName: "R" });
+    write("root@localhost:email", {
+      __type: "Webda/Ident",
+      providerUid: "root@localhost",
+      provider: "email",
+      _user: "legacy-user",
+      email: "Root@localhost",
+      verifiedAt: "2020-01-01T00:00:00.000Z"
+    });
+    // An ident without owner, adopted then saved
+    write("lg2:google", { __type: "Webda/Ident", providerUid: "lg2", provider: "google", email: "Root@localhost" });
+    for (const uid of ["lg1", "lg2"]) {
+      const ctx = await this.ctx();
+      const res: any = await this.inContext(ctx, () => this.auth.complete(google(uid, "Root@localhost")));
+      assert.strictEqual(res.status, "ok");
+      assert.strictEqual(res.user.email, "Root@localhost");
+      assert.strictEqual(ctx.getCurrentUserId(), "legacy-user");
+    }
+    assert.strictEqual((await Ident.ref(Ident.key("lg2", "google")).get()).getEmail(), "Root@localhost");
   }
 }

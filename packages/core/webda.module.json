@@ -2954,7 +2954,7 @@
           ]
         },
         "email": {
-          "type": "string"
+          "type": "Email"
         },
         "verifiedAt": {
           "type": "Date"
@@ -3029,7 +3029,10 @@
             },
             "email": {
               "description": "Email asserted for this ident",
-              "type": "string"
+              "format": "email",
+              "maxLength": 254,
+              "type": "string",
+              "x-webda-sanitize": "none"
             },
             "lastUsedAt": {
               "description": "Last login with this ident",
@@ -3090,7 +3093,10 @@
           "properties": {
             "email": {
               "description": "Email asserted for this ident",
-              "type": "string"
+              "format": "email",
+              "maxLength": 254,
+              "type": "string",
+              "x-webda-sanitize": "none"
             },
             "lastUsedAt": {
               "description": "Last login with this ident",
@@ -3181,7 +3187,10 @@
             },
             "email": {
               "description": "Email asserted for this ident",
-              "type": "string"
+              "format": "email",
+              "maxLength": 254,
+              "type": "string",
+              "x-webda-sanitize": "none"
             },
             "lastUsedAt": {
               "description": "Last login with this ident",
@@ -4423,7 +4432,7 @@
           "type": "string"
         },
         "email": {
-          "type": "string"
+          "type": "Email"
         },
         "uuid": {
           "type": "string"
@@ -4849,7 +4858,10 @@
             },
             "email": {
               "description": "Contain main user email if exists",
-              "type": "string"
+              "format": "email",
+              "maxLength": 254,
+              "type": "string",
+              "x-webda-sanitize": "none"
             },
             "keys": {
               "$ref": "#/definitions/UserKeys",
@@ -5244,7 +5256,10 @@
             },
             "email": {
               "description": "Contain main user email if exists",
-              "type": "string"
+              "format": "email",
+              "maxLength": 254,
+              "type": "string",
+              "x-webda-sanitize": "none"
             },
             "keys": {
               "$ref": "#/definitions/UserKeys",
@@ -5731,7 +5746,10 @@
             },
             "email": {
               "description": "Contain main user email if exists",
-              "type": "string"
+              "format": "email",
+              "maxLength": 254,
+              "type": "string",
+              "x-webda-sanitize": "none"
             },
             "keys": {
               "$ref": "#/definitions/UserKeys",
@@ -5913,7 +5931,7 @@
           "type": "string"
         },
         "email": {
-          "type": "string"
+          "type": "Email"
         },
         "uuid": {
           "type": "string"
@@ -6325,7 +6343,10 @@
             },
             "email": {
               "description": "Contain main user email if exists",
-              "type": "string"
+              "format": "email",
+              "maxLength": 254,
+              "type": "string",
+              "x-webda-sanitize": "none"
             },
             "keys": {
               "$ref": "#/definitions/UserKeys",
@@ -6722,7 +6743,10 @@
             },
             "email": {
               "description": "Contain main user email if exists",
-              "type": "string"
+              "format": "email",
+              "maxLength": 254,
+              "type": "string",
+              "x-webda-sanitize": "none"
             },
             "keys": {
               "$ref": "#/definitions/UserKeys",
@@ -7195,7 +7219,10 @@
             },
             "email": {
               "description": "Contain main user email if exists",
-              "type": "string"
+              "format": "email",
+              "maxLength": 254,
+              "type": "string",
+              "x-webda-sanitize": "none"
             },
             "keys": {
               "$ref": "#/definitions/UserKeys",

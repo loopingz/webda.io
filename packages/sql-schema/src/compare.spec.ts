@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { RelationalSchemaOptions } from "./builder.js";
 import { buildSchemaPlan } from "./builder.js";
@@ -529,5 +532,28 @@ describe("persisted plan compatibility boundaries", () => {
     expect(
       compareSchemaPlans([{ version: "live", plan: after }], before).some(c => c.code === "DELETE_POLICY_CHANGED")
     ).toBe(true);
+  });
+
+  it("upgrades the User and Ident of core whose email was a plain string", () => {
+    const core = join(dirname(fileURLToPath(import.meta.url)), "../../core/webda.module.json");
+    const after: SchemaModelMetadata[] = ["Webda/User", "Webda/Ident"].map(
+      name => JSON.parse(readFileSync(core, "utf-8")).models[name]
+    );
+    // As compiled before the attribute became an `Email`
+    const before = structuredClone(after);
+    for (const meta of before) {
+      const { properties } = meta.Schemas!.Stored!;
+      expect(properties!.email).toMatchObject({ type: "string", format: "email", maxLength: 254 });
+      properties!.email = { type: "string" };
+      meta.Reflection!.email = { type: "string" };
+    }
+    const plan = buildSchemaPlan(after);
+    for (const table of ["webda_user", "webda_ident"]) {
+      const email = plan.tables.find(t => t.name === table)!.columns.find(c => c.name === "email");
+      expect(email, table).toMatchObject({ type: { kind: "text" }, nullable: true });
+    }
+    // Same tables: nothing to migrate, both versions run together
+    expect(compareSchemaPlans([{ version: "live", plan: buildSchemaPlan(before) }], plan)).toEqual([]);
+    expect(planHash(plan)).toBe(planHash(buildSchemaPlan(before)));
   });
 });

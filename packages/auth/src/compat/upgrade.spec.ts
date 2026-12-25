@@ -43,7 +43,7 @@ class V3UpgradeTest extends EmailTest {
     const ident = await Ident.ref(Ident.key("old_user@x.com", "email")).get();
     assert.strictEqual(ident.getLegacyUID(), undefined);
     assert.strictEqual(ident.getUser().toString(), userId);
-    assert.strictEqual(ident.email, "old_user@x.com");
+    assert.strictEqual(ident.getEmail(), "old_user@x.com");
     assert.ok(ident.isVerified());
     assert.strictEqual(ident.verifiedAt.toISOString(), "2020-01-01T00:00:00.000Z");
     // v3 _failedLogin carried over then reset by the successful login; send throttle carried over
@@ -70,7 +70,7 @@ class V3UpgradeTest extends EmailTest {
     const ident = await upgradeIdent(legacy);
     assert.strictEqual(ident.getUUID(), "g_1:google");
     assert.strictEqual(ident.getUser().toString(), "owner1");
-    assert.strictEqual(ident.email, "g@x.com");
+    assert.strictEqual(ident.getEmail(), "g@x.com");
     assert.deepStrictEqual(ident.__profile, { name: "G" });
     // v3 plaintext tokens are encrypted on upgrade
     assert.deepStrictEqual(await ident.tokens.get(), { access: "a", refresh: "r" });
@@ -264,14 +264,14 @@ class V3UpgradeTest extends EmailTest {
 
   @test
   async foreignEnvelopedRowIsNotUpgraded() {
-    await this.auth.getUserModel().create({ uuid: "victim2@x_email", email: "victim2@x" } as any);
-    const raw = this.storage.get("victim2@x_email");
+    await this.auth.getUserModel().create({ uuid: "victim2@x.com_email", email: "victim2@x.com" } as any);
+    const raw = this.storage.get("victim2@x.com_email");
     await assert.rejects(
-      () => this.op("Auth.Email.Login", { email: "victim2@x", password: "whatever1" }),
+      () => this.op("Auth.Email.Login", { email: "victim2@x.com", password: "whatever1" }),
       (err: any) => err.code === "INVALID_CREDENTIALS"
     );
-    assert.strictEqual(this.storage.get("victim2@x_email"), raw);
-    assert.ok(!(await Ident.ref(Ident.key("victim2@x", "email")).exists()));
+    assert.strictEqual(this.storage.get("victim2@x.com_email"), raw);
+    assert.ok(!(await Ident.ref(Ident.key("victim2@x.com", "email")).exists()));
   }
 
   @test
@@ -434,5 +434,28 @@ class V3UpgradeTest extends EmailTest {
     } finally {
       this.auth.getParameters().compatibility.v3 = true;
     }
+  }
+
+  @test
+  async invalidEmailIsLeftOut() {
+    // The email of the row, then the one read from the key
+    const userId = await seedV3(this.write, "root@localhost", { validated: true, password: "v3password" });
+    seedV3Ident(this.write, "g_bad", "google", userId, { email: "Not an email" });
+    seedV3Ident(this.write, "admin@localhost", "email", userId);
+    const google = await upgradeIdent(await Ident.ref("g_bad_google" as any).get());
+    assert.strictEqual(google.email, undefined);
+    assert.strictEqual(google.getUser().toString(), userId);
+    const fromKey = await upgradeIdent(await Ident.ref("admin@localhost_email" as any).get());
+    assert.strictEqual(fromKey.getUUID(), "admin@localhost:email");
+    assert.strictEqual(fromKey.email, undefined);
+    // The account still logs in, its user keeps the value
+    const ctx = await this.ctx();
+    const res: any = await this.op("Auth.Email.Login", { email: "root@localhost", password: "v3password" }, ctx);
+    assert.strictEqual(res.status, "ok");
+    assert.strictEqual(ctx.getCurrentUserId(), userId);
+    assert.strictEqual(res.user.email, "root@localhost");
+    const ident = await Ident.ref(Ident.key("root@localhost", "email")).get();
+    assert.strictEqual(ident.email, undefined);
+    assert.ok(ident.isVerified());
   }
 }

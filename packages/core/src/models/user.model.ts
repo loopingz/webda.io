@@ -3,7 +3,7 @@ import { bind } from "@webda/ql";
 import { Password, V3_PASSWORD_MAPPED } from "./password.model.js";
 import { MFA } from "./mfa.model.js";
 import { UserKeys } from "./userkeys.model.js";
-import { type ModelClass, type ModelEvents, type Settable, UuidModel, WEBDA_EVENTS } from "@webda/models";
+import { type Email, type ModelClass, type ModelEvents, type Settable, UuidModel, WEBDA_EVENTS } from "@webda/models";
 
 /**
  * User events type definition
@@ -140,7 +140,7 @@ export class User extends UuidModel {
   /**
    * Contain main user email if exists
    */
-  email?: string;
+  email?: Email;
 
   /**
    * Return displayable public entry
@@ -158,10 +158,10 @@ export class User extends UuidModel {
 
   /**
    * Get email
-   * @returns the result
+   * @returns the main email, as a string
    */
   getEmail(): string | undefined {
-    return this.email;
+    return this.email?.toString();
   }
 
   /**

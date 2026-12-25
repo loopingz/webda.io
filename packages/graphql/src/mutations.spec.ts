@@ -1,7 +1,7 @@
 import { describe, it } from "vitest";
 import * as assert from "assert";
 import { GraphQLError } from "graphql";
-import { runWithInstanceStorage, WebdaError } from "@webda/core";
+import { InvalidEmail, ModelNotFoundError, runWithInstanceStorage, WebdaError } from "@webda/core";
 import {
   asGraphQL,
   createFromInput,
@@ -277,6 +277,21 @@ describe("GraphQL mutations", () => {
       assert.deepStrictEqual(move, refused);
       assert.strictEqual(FakeModel.stored.get("k3").parent, "p-bob");
     });
+  });
+
+  it("recognises InvalidEmail and masks a foreign error claiming a 4xx status", () => {
+    const invalid = operationError(new InvalidEmail("+tag@x.com"));
+    assert.strictEqual(invalid.message, "Invalid e-mail address: +tag@x.com");
+    assert.deepStrictEqual(invalid.extensions, { code: "INVALID_EMAIL" });
+    const foreign = Object.assign(new Error("secret"), { getResponseCode: () => 400, getCode: () => "FOREIGN" });
+    for (const error of [foreign, new Error("secret")]) {
+      const masked = operationError(error);
+      assert.strictEqual(masked.message, "Internal server error");
+      assert.deepStrictEqual(masked.extensions, { code: "INTERNAL_SERVER_ERROR" });
+    }
+    const missing = operationError(new ModelNotFoundError("k1"));
+    assert.strictEqual(missing.message, "Object not found");
+    assert.deepStrictEqual(missing.extensions, { code: "NOT_FOUND" });
   });
 
   it("propagates unexpected errors and maps 4xx CodeErrors and broken metadata", async () => {

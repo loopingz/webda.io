@@ -46,7 +46,7 @@ import {
   type AggregationQuery,
   type Metric
 } from "./aggregation-query.js";
-import { escapeValue, WebdaQLError } from "./webdaql-string.js";
+import { escapeValue, jsonStringValue, WebdaQLError } from "./webdaql-string.js";
 
 /**
  * Primitive value types supported by WebdaQL expressions
@@ -1063,6 +1063,10 @@ export class ComparisonExpression<T extends ComparisonOperator = ComparisonOpera
    */
   eval(target: any): boolean {
     let left = ComparisonExpression.getAttributeValue(target, this.attribute);
+    // A value type (see `jsonStringValue`) compares as the string it is serialized to; presence needs no value
+    if (this.operator !== "IS NULL" && this.operator !== "IS NOT NULL") {
+      left = jsonStringValue(left);
+    }
     // WebdaQL has no date literal: a date compared with a string compares as its ISO 8601 form, the way it is
     // serialized; comparisons with numbers keep the native Date behavior
     if (
@@ -1100,7 +1104,7 @@ export class ComparisonExpression<T extends ComparisonOperator = ComparisonOpera
         return (this.value as value[]).includes(left);
       case "CONTAINS":
         if (Array.isArray(left)) {
-          return left.includes(this.value);
+          return left.map(jsonStringValue).includes(this.value);
         }
         return false;
       case "IS NULL":

@@ -223,12 +223,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
    */
   protected fromFirestore(data: any): InstanceType<T> {
     data = giveDatesBack(data);
-    const instance = new this.model({}) as InstanceType<T>;
-    if (typeof (instance as any).load === "function") {
-      (instance as any).load(data);
-    } else {
-      Object.assign(instance as any, data);
-    }
+    const instance = this.hydrateStored(this.model, data);
     return instance;
   }
 
@@ -244,11 +239,10 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
       return;
     }
     const current = data?.[field] instanceof Timestamp ? data[field].toDate().toISOString() : data?.[field];
-    if (condition instanceof Date) {
-      condition = condition.toISOString();
-    }
-    if (current !== condition) {
-      throw new UpdateConditionFailError(uid as any, field, condition);
+    // A value type (an `Email`) is compared with the string it is stored as
+    const expected = condition instanceof Date ? condition.toISOString() : WebdaQL.jsonStringValue(condition);
+    if (current !== expected) {
+      throw new UpdateConditionFailError(uid as any, field, expected);
     }
   }
 
@@ -311,7 +305,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     conditionField?: string,
     condition?: any
   ): Promise<void> {
-    const update = toFirestore(data);
+    const update = toFirestore(this.coerceEmails(data));
     const docRef = this.getDocumentRef(primaryKey);
     await this.firestore.runTransaction(async t => {
       const doc = await t.get(docRef);

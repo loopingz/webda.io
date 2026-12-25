@@ -126,6 +126,11 @@ export type Serializer<T = any> = {
    * ```
    */
   deserializer?: (obj: any, metadata: any, context: SerializerContext) => T;
+  /**
+   * The serialized value stands for the object: it is written at any depth without type metadata and without
+   * reference tracking, so a plain JSON value is stored and read back
+   */
+  scalar?: boolean;
 };
 
 /**
@@ -136,7 +141,7 @@ export type Serializer<T = any> = {
  *
  * @internal
  */
-type StoredSerializer<T = any> = Required<Serializer<T>> & { type: string };
+type StoredSerializer<T = any> = Required<Omit<Serializer<T>, "scalar">> & { type: string; scalar?: boolean };
 
 /**
  * Register a serializer in the global context for a given type.
@@ -592,6 +597,11 @@ export class SerializerContext {
       throw new Error(`Serializer for type '${typeof obj}' not found`);
     }
     const { value, metadata } = serializer.serializer(obj, this);
+    if (serializer.scalar) {
+      // The same instance met again is written again, not as a reference
+      this.objects.delete(obj);
+      return { value };
+    }
     if (serializer.type === "object" && metadata == undefined) {
       return { value };
     }

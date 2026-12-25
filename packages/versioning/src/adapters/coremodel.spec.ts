@@ -17,7 +17,7 @@
  */
 import { expect } from "vitest";
 import { suite, test } from "@webda/test";
-import { UuidModel } from "@webda/models";
+import { Email, InvalidEmail, UuidModel } from "@webda/models";
 
 import { CoreModelAdapter } from "./coremodel.js";
 
@@ -25,6 +25,19 @@ class TestTask extends UuidModel {
   title!: string;
   description!: string;
   done!: boolean;
+}
+
+/** A model with a validated attribute, as the content mapper generates it */
+class TestContact extends UuidModel {
+  address?: Email;
+  name?: string;
+  set email(value: any) {
+    this.address = value === undefined || value instanceof Email ? value : new Email(value);
+  }
+
+  toJSON(): any {
+    return { uuid: this.uuid, name: this.name, email: this.address };
+  }
 }
 
 /**
@@ -42,6 +55,26 @@ function buildTask(init: Partial<TestTask>): TestTask {
 
 @suite("CoreModelAdapter")
 class CoreModelAdapterTest {
+  @test({ name: "diffs, patches and merges a record holding an old invalid e-mail" })
+  keepsAnOldInvalidEmail() {
+    const uuid = "00000000-0000-0000-0000-000000000009";
+    const build = (name: string) =>
+      Email.lenient(() => {
+        const contact = new TestContact({ uuid });
+        contact.load({ name, email: "Not An Email" } as any);
+        return contact;
+      });
+    const a = build("a");
+    const patched = CoreModelAdapter.patch(a, CoreModelAdapter.diff(a, build("b")));
+    expect(patched.name).toBe("b");
+    expect(patched.address!.toJSON()).toBe("Not An Email");
+    const { merged } = CoreModelAdapter.merge3(a, build("b"), build("a"));
+    expect(merged.name).toBe("b");
+    expect(merged.address!.valid).toBe(false);
+    // The hydration only is lenient
+    expect(() => new Email("Not An Email")).toThrow(InvalidEmail);
+  }
+
   @test({ name: "round-trips diff + patch on a UuidModel subclass" })
   roundTripsDiffPatchOnAUuidModelSubclass() {
     const uuid = "00000000-0000-0000-0000-000000000001";

@@ -201,6 +201,42 @@ describe("SchemaConverter", () => {
     expect(schema.definitions?.Masked).toBeUndefined();
   });
 
+  it("writes a tagged value class with its format, length and sanitization mode", () => {
+    const address = { type: "string", format: "email", maxLength: 254, "x-webda-sanitize": "none" };
+    const shape = (schema: any) => {
+      const { description: _, ...rest } = schema;
+      return rest;
+    };
+    expect(shape(properties.address)).toEqual(address);
+    expect(shape(properties.addresses.items)).toEqual(address);
+    // Null stays accepted, and the string keeps its format
+    const branches = (properties.addressOrNull as any).anyOf.map(shape);
+    expect(branches).toContainEqual({ type: "null", const: null });
+    expect(branches).toContainEqual({ type: "string", format: "email", maxLength: 254 });
+    // The runtime reads the mode of a union on the union itself
+    expect(properties.addressOrNull["x-webda-sanitize"]).toBe("none");
+    expect(schema.definitions?.Address).toBeUndefined();
+  });
+
+  it("lets the @sanitize tag of a property win over the one of the class", () => {
+    expect(properties.richAddress["x-webda-sanitize"]).toBe("html");
+    expect(properties.richAddressOrNull["x-webda-sanitize"]).toBe("html");
+    for (const branch of (properties.richAddressOrNull as any).anyOf) {
+      expect(branch["x-webda-sanitize"]).toBeUndefined();
+    }
+  });
+
+  it("leaves the sanitization mode on the branch of a union that is not a text", () => {
+    // The runtime reads the mode of a free-form branch on the branch only: moving it would lose it
+    expect(properties.rawOrNull).toEqual({
+      description: "A free-form value class that can be null.",
+      anyOf: [
+        { type: "null", const: null },
+        { type: "object", description: expect.any(String), "x-webda-sanitize": "none" }
+      ]
+    });
+  });
+
   it("reads only the leading type expression of a @type tag", () => {
     expect(properties.span).toEqual({
       type: ["number", "string"],

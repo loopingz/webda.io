@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { ModelNotFoundError, registerOperation, Session, useService, WebdaError } from "@webda/core";
+import { InvalidEmail, ModelNotFoundError, registerOperation, Session, useService, WebdaError } from "@webda/core";
 import { McpFixtureTest, registerFixture } from "../test/fixture.js";
 import { CancelledError, errorToToolResult, runOperation, toToolResult, truncateUtf8 } from "./invoke.js";
 import { operationToTool } from "./tools.js";
@@ -158,6 +158,39 @@ class InvokeTest extends McpFixtureTest {
       isError: true,
       content: [{ type: "text", text: "Internal error" }]
     });
+  }
+
+  @test
+  async toolInvocationReportsAnInvalidAddress() {
+    registerFixture();
+    const service: any = useService("Fixture" as any);
+    const echo = service.echo;
+    const invoke = async (error: Error) => {
+      service.echo = async () => {
+        throw error;
+      };
+      return runOperation("Fixture.Echo", { session: new Session(), input: { text: "hi" } }).then(
+        () => assert.fail("expected a failure"),
+        errorToToolResult
+      );
+    };
+    try {
+      assert.deepStrictEqual(await invoke(new InvalidEmail("+tag@x.com")), {
+        isError: true,
+        content: [{ type: "text", text: "INVALID_EMAIL: Invalid e-mail address: +tag@x.com" }]
+      });
+      const internal = { isError: true, content: [{ type: "text" as const, text: "Internal error" }] };
+      assert.deepStrictEqual(await invoke(new Error("secret")), internal);
+      // The message of a foreign error is not disclosed, whatever status it claims
+      const foreign = Object.assign(new Error("secret"), { getResponseCode: () => 400, getCode: () => "FOREIGN" });
+      assert.deepStrictEqual(await invoke(foreign), internal);
+      assert.deepStrictEqual(await invoke(new ModelNotFoundError("k1")), {
+        isError: true,
+        content: [{ type: "text", text: "NOT_FOUND: Not found: k1" }]
+      });
+    } finally {
+      service.echo = echo;
+    }
   }
 
   @test

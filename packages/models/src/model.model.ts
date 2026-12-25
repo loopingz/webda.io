@@ -17,6 +17,7 @@ import { ObjectSerializer, registerSerializer, type SerializerContext } from "@w
 import { LoadParameters } from "./types.js";
 import { RepositoryStorageClassMixIn } from "./repositories/hooks.js";
 import { stripServerOnly } from "./visibility.js";
+import { Email } from "./email.js";
 
 /**
  * Make all properties optional except those in K.
@@ -72,6 +73,9 @@ export type ModelEvents<T = any> = {
  * `ModelLinksSimpleArray`, ...) as its `toJSON()` — the primary key(s) — which
  * is what the generated setter accepts back on load and what queries compare
  * against.
+ *
+ * A stored record is restored inside `Email.lenient`, so one written before an `Email` attribute was validated still
+ * loads. An `Email` itself is written as its string by its own serializer.
  */
 export class ModelSerializer extends ObjectSerializer {
   /**
@@ -94,6 +98,17 @@ export class ModelSerializer extends ObjectSerializer {
       fields[key] = value !== null && typeof value === "object" && RelationRole in value ? value.toJSON() : value;
     }
     return super.serializer(fields, context);
+  }
+
+  /**
+   * Restore a stored model
+   * @param obj - the raw stored object
+   * @param metadata - the serializer metadata
+   * @param context - the serializer context
+   * @returns the model instance
+   */
+  deserializer(obj: any, metadata: any, context: SerializerContext) {
+    return Email.lenient(() => super.deserializer(obj, metadata, context));
   }
 }
 

@@ -39,6 +39,30 @@ export class Masked {
 }
 
 /**
+ * A class written as an e-mail address string, like `Email`.
+ *
+ * @type string
+ * @format email
+ * @maxLength 254
+ * @sanitize none
+ */
+export class Address {
+  /** Not part of the schema. */
+  domain: string;
+}
+
+/**
+ * A free-form value class.
+ *
+ * @type object
+ * @sanitize none
+ */
+export class Raw {
+  /** Not part of the schema. */
+  content: string;
+}
+
+/**
  * A class written as a number or a string, like `Duration`.
  *
  * @type number | string
@@ -140,6 +164,24 @@ export class BroadParameters extends ServiceParameters implements Retryable {
   spanOrPrimitive?: number | string | Span;
   /** A class tagged with several JSON types unioned with boolean. */
   spanOrBoolean?: Span | boolean;
+  /** A value class. */
+  address?: Address;
+  /** A value class that can be null. */
+  addressOrNull: Address | null;
+  /** A list of value classes. */
+  addresses?: Address[];
+  /**
+   * The tag of the property wins over the one of the class.
+   * @sanitize html
+   */
+  richAddress?: Address;
+  /**
+   * The same with null.
+   * @sanitize html
+   */
+  richAddressOrNull?: Address | null;
+  /** A free-form value class that can be null. */
+  rawOrNull?: Raw | null;
   /** A class tagged with something else than JSON types. */
   opaque?: Opaque;
   /** Never reaches the schema. */

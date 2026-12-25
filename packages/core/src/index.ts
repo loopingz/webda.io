@@ -44,11 +44,14 @@ export {
   resolveStoredType,
   acceptedTypes,
   belongsToModel,
-  ModelNotFoundError
+  ModelNotFoundError,
+  Email,
+  InvalidEmail
 } from "@webda/models";
 export type {
   CountOptions,
   CountResult,
+  EmailProviderRule,
   ModelClass,
   Repository,
   TypeResolution,

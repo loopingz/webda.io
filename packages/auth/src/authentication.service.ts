@@ -40,6 +40,7 @@ import {
   RegistrationDisabled
 } from "./errors.js";
 import { isLegacyIdent, legacyIdents, legacyKey, splitLegacyKey, upgradeIdent } from "./compat/upgrade.js";
+import { safeEmail } from "./email-input.js";
 import { type AuthProvider, applyEmailPolicy, isAuthProvider, type ProviderEmailPolicy } from "./provider.js";
 
 /** Account linking policy for unauthenticated logins matching an existing email */
@@ -390,13 +391,22 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
    * @param identity - resolved identity
    * @param data - extra profile data
    * @param ctx - request context (complete() runs as system, so it passes the real one)
+   * @param checked - the address to store, when the caller already checked the email of the identity
+   * @param checked.email - result of `safeEmail`, undefined for an invalid or missing one
    * @returns the user
    */
-  async registerUser(identity: ResolvedIdentity, data: any = {}, ctx: any = useContext<any>()): Promise<User> {
+  async registerUser(
+    identity: ResolvedIdentity,
+    data: any = {},
+    ctx: any = useContext<any>(),
+    checked: { email: string | undefined } = {
+      email: safeEmail(identity.email, `the '${identity.provider}' provider (user)`)
+    }
+  ): Promise<User> {
     const user: User = await this.getUserModel().create(
       {
         ...data,
-        email: identity.email,
+        email: checked.email,
         displayName: data.displayName ?? identity.profile?.name,
         locale: ctx?.getLocale?.()
       } as any,
@@ -453,7 +463,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       } else {
         ident = new (this.getIdentModel())({
           ...Ident.key(identity.providerUid, identity.provider),
-          email: identity.email ? Ident.normalizeEmail(identity.email) : undefined,
+          email: safeEmail(identity.email, `the '${identity.provider}' provider (linked ident)`),
           __profile: identity.profile,
           verifiedAt: identity.emailVerified ? new Date() : undefined
         } as any);
@@ -522,7 +532,9 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     const adopting = !!ident;
     let user: User | undefined = identity.user;
     let userId: string | undefined = currentUserId ?? user?.getUUID();
+    // `email` is the key of the email ident, valid or not; `address` is what the user and the idents store
     const email = identity.email ? Ident.normalizeEmail(identity.email) : undefined;
+    const address = safeEmail(identity.email, `the '${identity.provider}' provider`);
     const emailIdent = email ? await this.findIdent("email", email) : undefined;
     let linked = !!userId && !(newUser && !currentUserId);
     let registered: User | undefined;
@@ -545,7 +557,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       if (!adopting && (await this.findIdent(identity.provider, identity.providerUid))) {
         return this.completeAs(identity, ctx, retried, newUser);
       }
-      user = registered = await this.registerUser(identity, {}, ctx);
+      user = registered = await this.registerUser(identity, {}, ctx, { email: address });
       userId = user.getUUID();
     }
     if (ident) {
@@ -561,7 +573,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     } else {
       ident = new (this.getIdentModel())({
         ...Ident.key(identity.providerUid, identity.provider),
-        email,
+        email: address,
         __profile: identity.profile,
         verifiedAt: identity.emailVerified ? new Date() : undefined
       } as any);
@@ -585,7 +597,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     if (email && !emailIdent && identity.emailVerified && identity.provider !== "email") {
       const extra = new (this.getIdentModel())({
         ...Ident.key(email, "email"),
-        email,
+        email: address,
         verifiedAt: new Date()
       } as any);
       extra.setUser(userId);
@@ -907,7 +919,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     return (await this.listIdents(userId)).map(i => ({
       provider: i.provider,
       providerUid: i.providerUid,
-      email: i.email,
+      email: i.getEmail(),
       verifiedAt: i.verifiedAt,
       lastUsedAt: i.lastUsedAt
     }));
@@ -979,7 +991,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       uuid: target.getUUID(),
       provider: target.provider,
       providerUid: target.providerUid,
-      email: target.email,
+      email: target.getEmail(),
       verifiedAt: target.verifiedAt,
       lastUsedAt: target.lastUsedAt,
       userId

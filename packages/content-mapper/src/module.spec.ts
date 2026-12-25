@@ -911,6 +911,13 @@ describe("model extending a dependency's model", () => {
     expect(result!.errors).toEqual([]);
   });
 
+  it("records the attributes the dependency's models hold behind generated accessors", () => {
+    if (!available) return;
+    const apiKey = result!.module.models["Webda/ApiKey"];
+    expect(Object.keys(apiKey.Schemas.Stored.properties ?? {})).toEqual(expect.arrayContaining(["_user", "uuid"]));
+    expect(apiKey.Reflection._user).toEqual({ type: "ModelLink", typeParameters: ["User"] });
+  });
+
   it("records relations inherited from the dependency's models", () => {
     if (!available) return;
     // `_user: ModelLink<T>` is declared on the generic base, `OwnerModel` binds `T` to `User`

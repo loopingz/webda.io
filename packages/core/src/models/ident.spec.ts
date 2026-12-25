@@ -2,6 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { WebdaApplicationTest } from "../test/application.js";
 import { useService } from "../core/hooks.js";
+import { Email, InvalidEmail } from "@webda/models";
 import { Ident, InvalidIdent } from "./ident.model.js";
 
 @suite
@@ -92,7 +93,7 @@ class IdentTest extends WebdaApplicationTest {
     assert.strictEqual(legacy.getLegacyUID(), "a_b@x.com_email");
     assert.strictEqual(results.find(i => !i.getLegacyUID()).providerUid, "p3");
     assert.ok(await Ident.ref("a_b@x.com_email" as any).exists());
-    assert.strictEqual((await Ident.ref("a_b@x.com_email" as any).get()).email, "a_b@x.com");
+    assert.strictEqual((await Ident.ref("a_b@x.com_email" as any).get()).getEmail(), "a_b@x.com");
     await Ident.ref("a_b@x.com_email" as any).delete();
     assert.strictEqual(storage.has("a_b@x.com_email"), false);
     assert.ok(storage.has("p3:google"));
@@ -118,5 +119,44 @@ class IdentTest extends WebdaApplicationTest {
       getCurrentUser: async () => ({ getRoles: () => ["admin"] })
     });
     assert.deepStrictEqual(roles, ["admin"]);
+  }
+
+  @test
+  async emailAttribute() {
+    const key = Ident.key("mail1", "google");
+    const ident = new Ident({ ...key, email: "Jane+A@X.com" } as any);
+    assert.ok(ident.email instanceof Email);
+    assert.strictEqual(ident.getEmail(), "jane+a@x.com");
+    assert.throws(() => ((ident as any).email = "nope"), InvalidEmail);
+    await Ident.getRepository().create(ident);
+    const loaded = await Ident.ref(key).get();
+    assert.ok(loaded.email instanceof Email);
+    assert.strictEqual(loaded.getEmail(), "jane+a@x.com");
+    (loaded as any).email = undefined;
+    assert.strictEqual(loaded.getEmail(), undefined);
+  }
+
+  @test
+  async legacyInvalidEmailLoadsAndSaves() {
+    const storage: Map<string, string> = (useService("AuthStore") as any).storage;
+    storage.set(
+      "root@localhost:email",
+      JSON.stringify({
+        __type: "Webda/Ident",
+        providerUid: "root@localhost",
+        provider: "email",
+        _user: "u1",
+        email: "Root@localhost"
+      })
+    );
+    const ident = await Ident.ref(Ident.key("root@localhost", "email")).get();
+    assert.strictEqual(ident.getEmail(), "Root@localhost");
+    ident.verifiedAt = new Date();
+    await ident.save();
+    await ident.ref().patch({ _loginAttempts: 2 } as any);
+    const again = await Ident.ref(Ident.key("root@localhost", "email")).get();
+    assert.strictEqual(again.getEmail(), "Root@localhost");
+    assert.strictEqual(again._loginAttempts, 2);
+    assert.ok(again.isVerified());
   }
 }

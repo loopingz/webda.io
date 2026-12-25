@@ -39,7 +39,8 @@ import type {
 import { ModifierFlags, SyntaxKind } from "typescript/ast";
 import type { Expression, Node } from "typescript/ast";
 import * as is from "typescript/ast/is";
-import { applyDocs, SEALED_KEYWORD, SECRET_KEYWORD } from "./annotations.ts";
+import { applyDocs, SANITIZE_KEYWORD, SEALED_KEYWORD, SECRET_KEYWORD } from "./annotations.ts";
+import { triviaOf } from "../context.ts";
 import { SchemaConversionError, type JSONSchema7 } from "./types.ts";
 
 export { SECRET_KEYWORD };
@@ -658,6 +659,10 @@ export class SchemaConverter {
    * For an input schema a getter-only property cannot be supplied at all; when
    * a setter exists its parameter type is the accepted one, which is what
    * makes the asymmetric accessors the content mapper generates meaningful.
+   *
+   * A value type (`Email`, `Duration`...) is built from what is assigned: the
+   * schema its class declares says what it accepts, when the raw parameter of
+   * its constructor would let any string through.
    * @param prop - the property symbol
    * @param declaration - its primary declaration
    * @param location - resolution context
@@ -675,9 +680,34 @@ export class SchemaConverter {
       if (!setter) return undefined;
       const parameter = (setter as unknown as { parameters: readonly Node[] }).parameters[0];
       if (!parameter) return undefined;
+      const read = this.checker.getTypeOfSymbolAtLocation(prop, location);
+      if (this.isValueType(read)) return read;
       return this.checker.getTypeAtLocation(parameter);
     }
     return this.checker.getTypeOfSymbolAtLocation(prop, location);
+  }
+
+  /**
+   * Whether an attribute holds a value type: a class whose constructor is
+   * tagged `@WebdaAutoSetter` and which declares its JSON type with `@type`.
+   * @param type - the type read from the attribute, possibly null or undefined
+   * @returns true for a value type
+   */
+  private isValueType(type: Type): boolean {
+    const members = (type.isUnionType() ? type.getTypes() : [type]).filter(
+      member => !(member.flags & (TypeFlags.Undefined | TypeFlags.Null))
+    );
+    if (members.length !== 1 || !members[0].isClassOrInterface() || !this.scalarTypeTag(members[0])) return false;
+    const declaration = this.declarationOf(members[0].getSymbol());
+    return (
+      !!declaration &&
+      is.isClassDeclaration(declaration) &&
+      declaration.members.some(
+        member =>
+          is.isConstructorDeclaration(member) &&
+          /@WebdaAutoSetter\b/.test(triviaOf(declaration.getSourceFile(), member))
+      )
+    );
   }
 
   /**
@@ -1021,6 +1051,7 @@ export class SchemaConverter {
       if (branch.type === "null") branch.const = null;
     }
     liftSecret(definition);
+    liftSanitize(definition);
     this.simplifyUnion(definition);
     return { optional, decision: "keep" };
   }
@@ -1531,6 +1562,26 @@ function liftSecret(definition: JSONSchema7): void {
     delete branch[SECRET_KEYWORD];
   }
   if (secret !== undefined) definition[SECRET_KEYWORD] ??= secret;
+}
+
+/**
+ * Move the sanitization mode of union branches onto the union itself
+ *
+ * The runtime reads the mode of a text union (`Email | null`) on the union, while a class tagged `@sanitize` puts it
+ * on its branch. A mode already on the union comes from the property and wins over the ones of the branches.
+ * Otherwise the mode is only lifted when every branch but `null` names it: `string | Email` keeps the default.
+ * Only unions of texts are concerned: on a free-form branch (`Raw | null`) the runtime reads the mode of the branch.
+ * @param definition - schema carrying `anyOf`, mutated in place
+ */
+function liftSanitize(definition: JSONSchema7): void {
+  const values = definition.anyOf!.filter(branch => branch.type !== "null");
+  if (values.some(branch => branch.type !== "string")) return;
+  if (definition[SANITIZE_KEYWORD] === undefined) {
+    const mode = values[0]?.[SANITIZE_KEYWORD];
+    if (mode === undefined || values.some(branch => branch[SANITIZE_KEYWORD] !== mode)) return;
+    definition[SANITIZE_KEYWORD] = mode;
+  }
+  for (const branch of values) delete branch[SANITIZE_KEYWORD];
 }
 
 /** Keywords compared when deciding whether tuple elements share a shape. */

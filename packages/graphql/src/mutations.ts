@@ -15,6 +15,7 @@ import {
   sanitizeModelText,
   scopeAuthorizer,
   scopeMatches,
+  InvalidEmail,
   useInstanceStorage,
   useModelMetadata,
   validateOperationInput,
@@ -70,9 +71,9 @@ export async function asGraphQL<T>(check: () => Promise<T>): Promise<T> {
 
 /**
  * The GraphQL error of a failed operation: NotFound → NOT_FOUND, Forbidden/Unauthorized → PERMISSION_DENIED,
- * BadRequest → BAD_USER_INPUT (with the `details` REST answers, e.g. the validation errors), any other 4xx
- * WebdaError keeps its message (OPERATION_REFUSED); everything else is
- * logged and reported as a generic INTERNAL_SERVER_ERROR so internal details never reach the client
+ * InvalidEmail → INVALID_EMAIL, BadRequest → BAD_USER_INPUT (with the `details` REST answers, e.g. the validation
+ * errors), any other 4xx WebdaError keeps its message (OPERATION_REFUSED); everything else is logged and reported as a
+ * generic INTERNAL_SERVER_ERROR so internal details never reach the client
  * @param err - what the operation threw
  * @returns the error to report
  */
@@ -85,6 +86,9 @@ export function operationError(err: unknown): GraphQLError {
   }
   if (err instanceof WebdaError.Forbidden || err instanceof WebdaError.Unauthorized) {
     return permissionDenied();
+  }
+  if (err instanceof InvalidEmail) {
+    return new GraphQLError(err.message, { extensions: { code: err.getCode() } });
   }
   if (err instanceof WebdaError.BadRequest) {
     return new GraphQLError(err.message, {

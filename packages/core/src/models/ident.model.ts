@@ -1,4 +1,11 @@
-import { Model, ModelLink, WEBDA_PRIMARY_KEY, WEBDA_PRIMARY_KEY_SEPARATOR, type Settable } from "@webda/models";
+import {
+  type Email,
+  Model,
+  ModelLink,
+  WEBDA_PRIMARY_KEY,
+  WEBDA_PRIMARY_KEY_SEPARATOR,
+  type Settable
+} from "@webda/models";
 import * as WebdaError from "../errors/errors.js";
 import type { IOperationContext } from "../contexts/icontext.js";
 import { User } from "./user.model.js";
@@ -55,7 +62,7 @@ export class Ident extends Model {
    */
   _user: ModelLink<User>;
   /** Email asserted for this ident */
-  email?: string;
+  email?: Email;
   /** When the ident was verified */
   verifiedAt?: Date;
   /** Last login with this ident */
@@ -187,10 +194,10 @@ export class Ident extends Model {
 
   /**
    * Get the email of this ident
-   * @returns the email of this ident
+   * @returns the email of this ident, as a string
    */
   getEmail(): string | undefined {
-    return this.email;
+    return this.email?.toString();
   }
 
   /**

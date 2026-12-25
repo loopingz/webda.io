@@ -273,6 +273,17 @@ A model that tags no attribute gets no date, whatever its attributes are named: 
 `_lastUpdate` on every model, Webda 4 only on the attributes you tag. `webdac build` warns about an attribute
 named `_creationDate`, `creationDate`, `_lastUpdate` or `lastUpdate` without its annotation.
 
+### E-mail addresses
+
+Type an address attribute as [`Email`](./Email.md) rather than `string`: it is validated, stored in lowercase and
+compared by its [canonical form](./Email.md#comparing-addresses). You still assign it a string.
+
+```typescript
+export class Contact extends UuidModel {
+  email?: Email;
+}
+```
+
 ### The `_` and `__` prefixes of Webda 3
 
 Webda 3 read this from the name: `_name` was read-only and `__name` server-only. The name of an attribute means

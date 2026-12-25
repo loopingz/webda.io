@@ -358,7 +358,9 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     if (writeCondition === undefined || writeCondition === null) {
       return ` AND ${this.fieldText(writeConditionField)} IS NULL`;
     }
-    const condition = writeCondition instanceof Date ? writeCondition.toISOString() : writeCondition;
+    // A value type (an `Email`) is compared with the string it is stored as
+    const condition =
+      writeCondition instanceof Date ? writeCondition.toISOString() : WebdaQL.jsonStringValue(writeCondition);
     params.push(condition);
     return ` AND ${this.fieldText(writeConditionField)}=${this.dialect.placeholder(params.length)}`;
   }
@@ -386,12 +388,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     const typed = typeof __type === "string" && __type !== "";
     // A row loads as the class its type resolves to (a Webda 3 form included): a subclass row as the subclass
     const clazz: any = (typed && this.findModelClass(__type)) || this.model;
-    const instance = new clazz({}) as InstanceType<T>;
-    if (typeof (instance as any).load === "function") {
-      (instance as any).load(data);
-    } else {
-      Object.assign(instance as any, data);
-    }
+    const instance = this.hydrateStored(clazz, data);
     if (__type !== undefined) {
       Object.defineProperty(instance, "__type", {
         // The current identifier of a legacy type, the stored value when it is unknown or ambiguous
@@ -439,7 +436,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   /** @override */
   async update(data: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getPrimaryKey(data).toString();
-    const args: any[] = [this.toStoredJSON(data), key];
+    const args: any[] = [this.toStoredJSON(this.coerceEmails(data)), key];
     const d = this.dialect;
     // Plain data keeps the stored type: a write through a parent repository never re-types a subclass row; a legacy
     // form of it is written as the current identifier
@@ -462,7 +459,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const d = this.dialect;
     const args: any[] = [];
-    const merged = d.shallowMerge("data", data ?? {}, args);
+    const merged = d.shallowMerge("data", this.coerceEmails(data) ?? {}, args);
     args.push(key);
     const keyParam = args.length;
     let q = `UPDATE ${this.table} SET data = ${merged} WHERE uuid=${d.placeholder(keyParam)}`;
@@ -564,7 +561,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     const d = this.dialect;
     let q = `UPDATE ${this.table} SET data = ${d.setCollectionItem(attr, 2, index, this.updatedAt())} WHERE uuid=${d.placeholder(1)}`;
     if (itemWriteCondition !== undefined) {
-      args.push(itemWriteCondition);
+      args.push(WebdaQL.jsonStringValue(itemWriteCondition));
       q += ` AND ${d.collectionItemCondition(attr, index, String(itemWriteConditionField), args.length)}`;
     }
     const res = await this.execute(q, args);
@@ -591,7 +588,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     const d = this.dialect;
     let q = `UPDATE ${this.table} SET data = ${d.removeCollectionItem(attr, index, this.updatedAt())} WHERE uuid=${d.placeholder(1)}`;
     if (itemWriteCondition !== undefined) {
-      args.push(itemWriteCondition);
+      args.push(WebdaQL.jsonStringValue(itemWriteCondition));
       q += ` AND ${d.collectionItemCondition(attr, index, String(itemWriteConditionField), args.length)}`;
     }
     const res = await this.execute(q, args);
@@ -885,7 +882,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   async updateMany(statement: string | WebdaQL.Query, params?: WebdaQL.QueryParameters): Promise<number> {
     const parsed = await this.parseStatement("UPDATE", statement, params);
     const values: any[] = [];
-    const data = this.dialect.bulkAssign(this.table, parsed.assignments!, values);
+    const data = this.dialect.bulkAssign(this.table, this.coerceAssignments(parsed.assignments!), values);
     return (
       await this.execute(`UPDATE ${this.table} SET data = ${data} WHERE ${this.getStatementCondition(parsed)}`, values)
     ).rowCount;

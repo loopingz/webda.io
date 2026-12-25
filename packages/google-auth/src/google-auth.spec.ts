@@ -217,7 +217,7 @@ class GoogleAuthTest extends AuthTest {
     const ident: any = await Ident.ref(Ident.key("u1", "google")).get();
     assert.strictEqual(ident.getUser().toString(), ctx.getSession().userId);
     assert.ok(ident.isVerified());
-    assert.strictEqual(ident.email, "u1@gmail.com");
+    assert.strictEqual(ident.getEmail(), "u1@gmail.com");
     // The Google credentials are stored encrypted and published through GoogleAuth.Tokens
     const credentials = { access_token: "at-u1", id_token: "idt-u1", refresh_token: "rt" };
     assert.deepStrictEqual(await ident.tokens.get(), credentials);
@@ -395,7 +395,7 @@ class GoogleAuthTest extends AuthTest {
     const res: any = await this.op("Auth.Google.Token", { token: "idt-u8.corp" });
     assert.strictEqual(res.status, "ok");
     const ident: any = await Ident.ref(Ident.key("u8", "google")).get();
-    assert.strictEqual(ident.email, "u8@corp.com");
+    assert.strictEqual(ident.getEmail(), "u8@corp.com");
     const ctx = await this.ctx();
     const url = await this.start(ctx);
     assert.strictEqual(

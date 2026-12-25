@@ -1040,7 +1040,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
 
   /** @override */
   async update(data: any, conditionField?: any, condition?: any): Promise<void> {
-    const json = this.toJSONRecord(data);
+    const json = this.toJSONRecord(this.coerceEmails(data));
     await this.writeRow(data, this.mapping.toRow(json, this.modelIdentifier(), false), conditionField, condition);
   }
 
@@ -1048,7 +1048,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
     // The same JSON round trip as create and update: relation instances serialize through their toJSON, undefined
     // values are not patched
-    const json: Record<string, unknown> = JSON.parse(JSON.stringify(data ?? {}));
+    const json: Record<string, unknown> = JSON.parse(JSON.stringify(this.coerceEmails(data) ?? {}));
     // An enumerable `__type` of plain data is never trusted
     delete json.__type;
     const keyValues = this.getPrimaryKey(primaryKey, true) as Record<string, unknown>;
@@ -1260,7 +1260,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
           const p = (i: number) => this.dialect.placeholder(i);
           let q = `UPDATE ${this.q(table.name)} SET ${this.q(targetColumn)} = ${p(1)} WHERE ${this.q(position)} = ${p(2)} AND ${this.ownerCondition(table, owner, args)}`;
           if (itemWriteCondition !== undefined) {
-            args.push(itemWriteCondition);
+            args.push(WebdaQL.jsonStringValue(itemWriteCondition));
             q += ` AND ${this.q(targetColumn)} = ${this.dialect.placeholder(args.length)}`;
           }
           const res = await this.run(tx, q, args);
@@ -1296,7 +1296,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     const sets = [`${this.q(column)} = ${this.sql.columnJsonSetItem(column, 1, index)}`, ...this.lastUpdateSet(args)];
     let q = `UPDATE ${this.q(this.table)} SET ${sets.join(", ")} WHERE ${this.pkCondition(primaryKey, args)}`;
     if (itemWriteCondition !== undefined) {
-      args.push(itemWriteCondition);
+      args.push(WebdaQL.jsonStringValue(itemWriteCondition));
       q += ` AND ${this.sql.columnJsonItemCondition(column, index!, String(itemWriteConditionField), args.length)}`;
     }
     const res = await this.execute(q, args);
@@ -1327,7 +1327,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
         const args: unknown[] = [index];
         let q = `DELETE FROM ${this.q(table.name)} WHERE ${position} = ${this.dialect.placeholder(1)} AND ${this.ownerCondition(table, owner, args)}`;
         if (itemWriteCondition !== undefined) {
-          args.push(itemWriteCondition);
+          args.push(WebdaQL.jsonStringValue(itemWriteCondition));
           q += ` AND ${this.q(targetColumn)} = ${this.dialect.placeholder(args.length)}`;
         }
         const res = await this.run(tx, q, args);
@@ -1350,7 +1350,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     const sets = [`${this.q(column)} = ${this.sql.columnJsonRemoveItem(column, index)}`, ...this.lastUpdateSet(args)];
     let q = `UPDATE ${this.q(this.table)} SET ${sets.join(", ")} WHERE ${this.pkCondition(primaryKey, args)}`;
     if (itemWriteCondition !== undefined) {
-      args.push(itemWriteCondition);
+      args.push(WebdaQL.jsonStringValue(itemWriteCondition));
       q += ` AND ${this.sql.columnJsonItemCondition(column, index, String(itemWriteConditionField), args.length)}`;
     }
     const res = await this.execute(q, args);
@@ -1371,7 +1371,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     const args: unknown[] = [];
     const sets: string[] = [];
     const jsonColumns = new Set<string>();
-    for (const { field, value } of parsed.assignments!) {
+    for (const { field, value } of this.coerceAssignments(parsed.assignments!)) {
       const path = this.checkPath(field.split("."));
       const target = this.mapping.resolve(path);
       if (target.kind === "column") {

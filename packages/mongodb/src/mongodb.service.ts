@@ -233,12 +233,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     const typed = typeof __type === "string" && __type !== "";
     // A document loads as the class its type resolves to (a Webda 3 form included): a subclass row as the subclass
     const clazz: any = (typed && this.findModelClass(__type)) || this.model;
-    const instance = new clazz(data) as InstanceType<T>;
-    if (typeof (instance as any).load === "function") {
-      (instance as any).load(data);
-    } else {
-      Object.assign(instance as any, data);
-    }
+    const instance = this.hydrateStored(clazz, data, data);
     Object.defineProperty(instance, "__type", {
       // The current identifier of a legacy type, the stored value when it is unknown or ambiguous
       value: typed ? this.currentTypeOf(instance, __type) : (this.model as any).Metadata?.Identifier,
@@ -284,7 +279,8 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
       if (/^(_id|\$)/.test(field)) {
         throw new Error("Invalid condition field");
       }
-      filter[field] = { $eq: condition instanceof Date ? condition.toISOString() : condition };
+      // A value type (an `Email`) is compared with the string it is stored as: BSON does not call `toJSON`
+      filter[field] = { $eq: condition instanceof Date ? condition.toISOString() : WebdaQL.jsonStringValue(condition) };
     }
     return filter;
   }
@@ -323,6 +319,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     const key = this.getPrimaryKey(data).toString();
     const collection = await this.getCollection();
     const filter = this.getFilter(key, conditionField, condition);
+    data = this.coerceEmails(data);
     let res;
     if (this.declaredType(data)) {
       res = await collection.replaceOne(filter, this.toDocument(data, key));
@@ -346,7 +343,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
   /** @override */
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getPrimaryKey(primaryKey).toString();
-    const $set = JSON.parse(JSON.stringify(data));
+    const $set = JSON.parse(JSON.stringify(this.coerceEmails(data)));
     delete $set._id;
     delete $set.__type;
     // One atomic pipeline: the fields are merged at the top level and a legacy type gets its current identifier.
@@ -461,7 +458,9 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
       }
       params = this.withUpdateDate({ $set: { [`${prop}.${index}`]: value } });
       if (itemWriteCondition !== undefined) {
-        filter[`${prop}.${index}.${String(itemWriteConditionField)}`] = { $eq: itemWriteCondition };
+        filter[`${prop}.${index}.${String(itemWriteConditionField)}`] = {
+          $eq: WebdaQL.jsonStringValue(itemWriteCondition)
+        };
       }
     }
     const res = await (await this.getCollection()).updateOne(filter, params);
@@ -488,7 +487,9 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     }
     const filter: any = { _id: key };
     if (itemWriteCondition !== undefined) {
-      filter[`${prop}.${index}.${String(itemWriteConditionField)}`] = { $eq: itemWriteCondition };
+      filter[`${prop}.${index}.${String(itemWriteConditionField)}`] = {
+        $eq: WebdaQL.jsonStringValue(itemWriteCondition)
+      };
     }
     const col = await this.getCollection();
     // MongoDB cannot remove an array element by index: unset it then pull the null
@@ -722,7 +723,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     const filter = await this.getStatementFilter(parsed);
     if (!filter) return 0;
     const $set: Record<string, any> = {};
-    for (const { field, value } of parsed.assignments!) {
+    for (const { field, value } of this.coerceAssignments(parsed.assignments!)) {
       $set[field] = value;
     }
     return (await (await this.getCollection()).updateMany(filter, { $set })).matchedCount;

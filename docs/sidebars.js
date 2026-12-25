@@ -32,6 +32,7 @@ const sidebars = {
               items: [
                 "Concepts/Models/AclModel",
                 "Concepts/Models/Behaviors",
+                "Concepts/Models/Email",
                 "Concepts/Models/JSONSchema",
                 "Concepts/Models/ModelDriven",
                 "Concepts/Models/Relations",

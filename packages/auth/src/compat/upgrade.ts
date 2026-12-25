@@ -1,6 +1,7 @@
 import { Ident } from "@webda/core";
 import type { ModelClass } from "@webda/models";
 import { IdentConflict } from "../errors.js";
+import { safeEmail } from "../email-input.js";
 
 /**
  * v3 ident records
@@ -119,7 +120,8 @@ function identIdentifiers(IdentModel: any): Set<string> {
  * or a concurrent one won) it is kept as is and only the v3 record is deleted. Field map: `_user` → owner,
  * `_validation` → `verifiedAt`, `_lastUsed` → `lastUsedAt`, `_failedLogin` → `_loginAttempts`,
  * `_lastFailedLogin` → `_lastLoginAttemptAt` (number or date; absent, the count is treated as an expired lock),
- * `_lastValidationEmail` → `_throttle.lastSentAt`; `email`, `__profile` are kept, `__tokens` is encrypted into `tokens`; provider is
+ * `_lastValidationEmail` → `_throttle.lastSentAt`; `email` is kept when valid, `__profile` is kept, `__tokens` is
+ * encrypted into `tokens`; provider is
  * `provider ?? _type ?? key suffix`, providerUid the key prefix (normalised for the email provider: v3 kept the
  * email case). Callers run it as system.
  * @throws Error when `legacy` is not a v3 ident (see {@link isLegacyIdent})
@@ -158,7 +160,7 @@ export async function upgradeIdent(
   if (!ident) {
     const created: Ident = new IdentModel({
       ...key,
-      email: v3.email ?? (provider === "email" ? providerUid : undefined),
+      email: safeEmail(v3.email ?? (provider === "email" ? providerUid : undefined), "a v3 ident"),
       verifiedAt: v3._validation ? (toDate(v3._validation) ?? new Date()) : undefined,
       lastUsedAt: toDate(v3._lastUsed),
       _throttle: { lastSentAt: toTimestamp(v3._lastValidationEmail) },

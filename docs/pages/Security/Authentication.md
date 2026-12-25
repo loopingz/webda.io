@@ -128,6 +128,18 @@ There is no `LegacyIdent` model: v3 ident records stored under the `"<uid>_<prov
 `Webda/Ident` model (see [compatibility](../Migration/Authentication-v3-to-v4.md)). Ident keys are
 `"<providerUid>:<provider>"`; emails are normalised (trimmed, lowercased).
 
+`User.email` and `Ident.email` are [`Email`](../Concepts/Models/Email.md) attributes. `Auth.Email.Register` and
+`Auth.Email.StartVerification` answer a syntactically invalid address with `400 INVALID_IDENT`, before looking up any
+account. Login and recovery are unchanged, so accounts created with such an address still reach them. An invalid
+address coming from an identity provider or a certificate is left out of the user and ident `email`, with a warning.
+
+The email/password operations still HTML-escape their input, so an address containing `&` (`tom&jerry@example.com`),
+although a valid `Email`, cannot register through them yet: it gets the same `400 INVALID_IDENT`.
+
+Identifiers are unchanged: an account is still identified by the lowercase address, `+tag` included. Identifying it by
+the canonical form is planned for a later release, and asynchronous address checks are tracked in
+[#1275](https://github.com/loopingz/webda.io/issues/1275).
+
 ## Operations
 
 All operations are exposed through the REST API with the path shown (relative to the API root) and as operations by id.
@@ -724,7 +736,7 @@ carries `{ context, user }` only (`user` is undefined for an unknown email).
 | `MFA_STEP_UP_REQUIRED`     | 401  | Second factor older than `maxMfaAge`, `details.maxAge` in seconds    |
 | `INVALID_PHONE`            | 400  | The SMS enrollment phone is not an E.164 number (`+` country code)   |
 | `PASSWORD_POLICY`          | 400  | The password does not satisfy the policy                             |
-| `INVALID_IDENT`            | 400  | Malformed ident                                                      |
+| `INVALID_IDENT`            | 400  | Malformed ident, or invalid address at register or verification      |
 | `UNSUPPORTED_MEDIA_TYPE`   | 415  | `Auth.<Provider>.Token` called without a JSON body                   |
 | `BAD_REQUEST`              | 400  | `complete()` called for a provider name that is not registered       |
 
@@ -739,7 +751,7 @@ Importable from `@webda/auth` (`AccountExists`, `Throttled`, `InvalidMfaCode`, `
 @Bean
 export class MyVerifier extends Service {
   async validate(password: string, user?: User): Promise<boolean> {
-    return password.length >= 12 && !password.includes(user?.email ?? "\0");
+    return password.length >= 12 && !password.includes(user?.getEmail() ?? "\0");
   }
 }
 ```

@@ -30,7 +30,16 @@ import {
   subscribe,
   type GraphQLSchema
 } from "graphql";
-import { HttpContext, Session, WebContext, WebdaError, useInstanceStorage, useRouter, useService } from "@webda/core";
+import {
+  HttpContext,
+  Session,
+  WebContext,
+  WebdaError,
+  useInstanceStorage,
+  useRouter,
+  useService,
+  InvalidEmail
+} from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import {
@@ -337,6 +346,29 @@ class GraphQLOperationsTest extends WebdaApplicationTest {
     const bad = await this.run("mutation { fixtureFail }");
     assert.strictEqual(bad.errors?.[0].extensions?.code, "BAD_USER_INPUT");
     assert.match(bad.errors![0].message, /Bad kind/);
+  }
+
+  @test
+  async reportsAnInvalidAddressOfAMutation() {
+    const service: any = useService("Fixture" as any);
+    const crash = service.crash;
+    service.crash = async () => {
+      throw new InvalidEmail("+tag@x.com");
+    };
+    try {
+      const res = await this.run("mutation { fixtureCrash }");
+      assert.strictEqual(res.errors?.[0].message, "Invalid e-mail address: +tag@x.com");
+      assert.strictEqual(res.errors?.[0].extensions?.code, "INVALID_EMAIL");
+      assert.strictEqual(errorLogs("+tag@x.com").length, 0, "not a server error");
+      service.crash = async () => {
+        throw Object.assign(new Error("foreign secret"), { getResponseCode: () => 400 });
+      };
+      const masked = await this.run("mutation { fixtureCrash }");
+      assert.strictEqual(masked.errors?.[0].message, "Internal server error");
+      assert.strictEqual(masked.errors?.[0].extensions?.code, "INTERNAL_SERVER_ERROR");
+    } finally {
+      service.crash = crash;
+    }
   }
 
   @test

@@ -267,12 +267,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     if (!this.pks.includes(KEY_ATTRIBUTE)) {
       delete data[KEY_ATTRIBUTE];
     }
-    const instance = new model({}) as InstanceType<T>;
-    if (typeof (instance as any).load === "function") {
-      (instance as any).load(data);
-    } else {
-      Object.assign(instance as any, data);
-    }
+    const instance = this.hydrateStored(model, data);
     if (type) {
       Object.defineProperty(instance, TYPE_ATTRIBUTE, {
         // The current identifier of a legacy type, the stored value when it is unknown or ambiguous
@@ -295,10 +290,9 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     params.ExpressionAttributeNames ??= {};
     params.ExpressionAttributeValues ??= {};
     params.ExpressionAttributeNames["#cf"] = field;
-    if (writeCondition instanceof Date) {
-      writeCondition = serializeDate(writeCondition);
-    }
-    params.ExpressionAttributeValues[":cf"] = writeCondition;
+    // A value type (an `Email`) is compared with the string it is stored as: the marshaller does not call `toJSON`
+    params.ExpressionAttributeValues[":cf"] =
+      writeCondition instanceof Date ? serializeDate(writeCondition) : WebdaQL.jsonStringValue(writeCondition);
     params.ConditionExpression = params.ConditionExpression
       ? `${params.ConditionExpression} AND #cf = :cf`
       : "#cf = :cf";
@@ -378,7 +372,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     const key = this.getKey(data);
     const params: any = {
       TableName: this.table,
-      Item: this.toItem(data),
+      Item: this.toItem(this.coerceEmails(data)),
       ConditionExpression: "attribute_exists(#k)",
       ExpressionAttributeNames: { "#k": KEY_ATTRIBUTE }
     };
@@ -401,7 +395,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   /** @override */
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getKey(primaryKey);
-    const object = cleanObject(data);
+    const object = cleanObject(this.coerceEmails(data));
     const sets: string[] = [];
     const ExpressionAttributeValues = {};
     const ExpressionAttributeNames = { "#k": KEY_ATTRIBUTE };
@@ -618,7 +612,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       params.UpdateExpression = `SET #col[${index}] = :item`;
       ExpressionAttributeValues[":item"] = cleanObject(item);
       if (itemWriteCondition !== undefined) {
-        ExpressionAttributeValues[":condValue"] = itemWriteCondition;
+        ExpressionAttributeValues[":condValue"] = WebdaQL.jsonStringValue(itemWriteCondition);
         ExpressionAttributeNames["#field"] = itemWriteConditionField;
         params.ConditionExpression += ` AND #col[${index}].#field = :condValue`;
       }
@@ -659,7 +653,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       ExpressionAttributeNames
     };
     if (itemWriteCondition !== undefined) {
-      params.ExpressionAttributeValues = { ":condValue": itemWriteCondition };
+      params.ExpressionAttributeValues = { ":condValue": WebdaQL.jsonStringValue(itemWriteCondition) };
       ExpressionAttributeNames["#field"] = itemWriteConditionField;
       params.ConditionExpression += ` AND #col[${index}].#field = :condValue`;
     }

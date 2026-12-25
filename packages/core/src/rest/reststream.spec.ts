@@ -107,6 +107,12 @@ class RsFixtureService extends Service {
     return { hidden: "secret", toDTO: () => ({ ok: true }) };
   }
 
+  /** The same object twice, with what is a model in it */
+  async shared() {
+    const item = { note: { hidden: "secret", toDTO: () => ({ title: "a" }) } };
+    return { first: item, second: item };
+  }
+
   async *empty() {
     // nothing to say
   }
@@ -206,6 +212,7 @@ class RestStreamBase extends WebdaApplicationTest {
         "failCancel",
         "empty",
         "plain",
+        "shared",
         "nothing",
         "patient"
       ];
@@ -306,6 +313,12 @@ class RestStreamTest extends RestStreamBase {
     assert.strictEqual(res.status, 200);
     assert.ok(res.headers.get("content-type")?.startsWith("application/json"), res.headers.get("content-type")!);
     assert.deepStrictEqual(await res.json(), { ok: true });
+  }
+
+  @test
+  async sharedObjectIsSentInItsPublicFormEachTime() {
+    const res = await fetch(`${await this.url()}/rs/shared`, { method: "PUT" });
+    assert.deepStrictEqual(await res.json(), { first: { note: { title: "a" } }, second: { note: { title: "a" } } });
   }
 
   @test

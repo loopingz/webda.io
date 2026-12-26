@@ -647,6 +647,9 @@ export class SchemaConverter {
       const outcome = this.property(propertyType, propSchema, propPath, location, depth + 1);
       applyDocs(propSchema, prop, this.checker, this.project);
       if (propSchema.$ref && propSchema.additionalProperties !== undefined) this.inlineReference(propSchema);
+      if ((this.mode === "dto-out" || this.classShape) && this.keptByParent(prop.name, declaration)) {
+        propSchema.serverOnly = true;
+      }
       // `@serverOnly`: the property is stored, and is neither sent nor accepted
       const hidden = propSchema.serverOnly === true && !this.keepServerOnly;
       if (outcome.decision === "skip" || propSchema.SchemaIgnore === true || hidden) {
@@ -701,6 +704,24 @@ export class SchemaConverter {
     if (indexType && never.length && this.mode === "dto-out") schema.propertyNames = { not: { enum: never.sort() } };
     schema.required?.sort();
     return schema;
+  }
+
+  /**
+   * Whether an attribute is one a parent class keeps for the server: the default `toDTO()` removes it, even when the
+   * class declares it again without `@serverOnly`.
+   * @param name - the attribute
+   * @param declaration - its declaration
+   * @returns true when a parent class marks it
+   */
+  private keptByParent(name: string, declaration: Node | undefined): boolean {
+    let owner = declaration?.parent;
+    while (owner && is.isClassDeclaration(owner)) {
+      const parent: Type | undefined = this.checker.getBaseTypes(this.checker.getTypeAtLocation(owner) as any)[0];
+      const inherited = parent && this.checker.getPropertyOfType(parent, name);
+      if (inherited?.getJsDocTags(this.checker).some(tag => tag.name === "serverOnly")) return true;
+      owner = this.declarationOf(inherited)?.parent;
+    }
+    return false;
   }
 
   /**

@@ -317,3 +317,43 @@ export class InferredHolder extends Dated {
   json: InferredJson;
   dto: InferredDTO;
 }
+
+/** Keeps attributes for the server. */
+export class Guarded extends Dated {
+  /** @serverOnly */
+  code: string;
+  /** @serverOnly */
+  pin: string;
+  label: string;
+}
+
+/** Declares them again, without the tag. */
+export class Regained extends Guarded {
+  declare label: string;
+  /** Documented without the tag */
+  declare code: string;
+  declare pin: string;
+  own: string;
+}
+
+/** Declares them again two classes below. */
+export class RegainedBelow extends Regained {
+  declare code: string;
+}
+
+/** An object keeping an attribute for the server. */
+export class GuardedPart {
+  /** @serverOnly */
+  code: string;
+  label: string;
+}
+
+/** Declares it again, without the tag. */
+export class RegainedPart extends GuardedPart {
+  declare code: string;
+}
+
+/** Holds such an object. */
+export class RegainedHolder extends Dated {
+  held: RegainedPart;
+}

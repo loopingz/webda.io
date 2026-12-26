@@ -67,6 +67,23 @@ describe("the public form of a model", () => {
     expect(summary(schemasOf("UntypedJson").Output)).toEqual(["toJSON$open", ALL]);
   });
 
+  it("leaves out an attribute a parent class keeps for the server, declared again without the tag", () => {
+    const hidden = { code: { serverOnly: true }, pin: { serverOnly: true } };
+    for (const name of ["Regained", "RegainedBelow"]) {
+      const { Input, Output, Stored, ServerOnly } = schemasOf(name);
+      const sent = ["createdAt", "label", "own", "uuid"];
+      expect(summary(Output), name).toEqual(["toDTO$auto", sent]);
+      expect(Output.required, name).toEqual(sent);
+      expect(ServerOnly?.properties, name).toEqual(hidden);
+      // What is stored, and what a client may write, are the ones of the declaration
+      expect(Object.keys(Stored.properties!), name).toEqual(expect.arrayContaining(["code", "pin"]));
+      expect(Object.keys(Input.properties!), name).toEqual(expect.arrayContaining(["code"]));
+    }
+    const { Output, ServerOnly } = schemasOf("RegainedHolder") as any;
+    expect(Object.keys(Output.definitions.RegainedPart.properties)).toEqual(["label"]);
+    expect(ServerOnly.definitions.RegainedPart.properties).toEqual({ code: { serverOnly: true } });
+  });
+
   it("keeps the server-only attributes of a behavior of another package", () => {
     const { Output, Stored, ServerOnly } = schemasOf("Holder");
     expect(Object.keys((Output.definitions as any).Credential.properties)).toEqual(["changedAt"]);

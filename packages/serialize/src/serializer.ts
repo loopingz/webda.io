@@ -139,6 +139,38 @@ export type Serializer<T = any> = {
 type StoredSerializer<T = any> = Required<Serializer<T>> & { type: string };
 
 /**
+ * Where a value stands in the object being serialized: its key, and the position of what holds it
+ *
+ * The path is only written for a value met a second time. Writing it for every value would cost its depth each time.
+ *
+ * @internal
+ */
+type Position = {
+  /**
+   * The position of the array or the object holding the value, undefined at the root
+   */
+  parent?: Position;
+  /**
+   * The key of the value
+   */
+  key: string;
+};
+
+/**
+ * Write the JSON-Pointer path of a position
+ *
+ * @param position The position, undefined for the root
+ * @returns The path, as {@link SerializerContext.path} gives it
+ */
+function positionPath(position?: Position): string {
+  const keys: string[] = [];
+  for (let current = position; current; current = current.parent) {
+    keys.push(current.key);
+  }
+  return "#/" + keys.reverse().join("/");
+}
+
+/**
  * Register a serializer in the global context for a given type.
  *
  * This function allows custom types to be serialized and deserialized. There are three ways to register:
@@ -257,12 +289,17 @@ export class SerializerContext {
   resolvers?: { $ref: string; updater: (value: any) => void }[] = [];
 
   /**
-   * Map from object instance to its JSON-Pointer path.
+   * Map from object instance to its position, undefined for the root.
    *
    * Tracks objects encountered during serialization to detect circular references.
    * When an object is seen again, a reference placeholder is emitted instead of re-serializing.
    */
-  objects: WeakMap<any, string> = new WeakMap();
+  objects: WeakMap<any, Position | undefined> = new WeakMap();
+
+  /**
+   * Position of the value being serialized, kept with the stack.
+   */
+  private position?: Position;
 
   /**
    * Current operation mode: "serialize" or "deserialize".
@@ -439,6 +476,7 @@ export class SerializerContext {
    */
   public push(key: string): this {
     this.stack.push(key);
+    this.position = { parent: this.position, key };
     return this;
   }
 
@@ -468,6 +506,7 @@ export class SerializerContext {
    */
   public pop(): this {
     this.stack.pop();
+    this.position = this.position?.parent;
     return this;
   }
 
@@ -538,21 +577,12 @@ export class SerializerContext {
     // Handle circular references
     if (obj && this.objects.has(obj)) {
       return {
-        value: { $ref: this.objects.get(obj) },
+        value: { $ref: positionPath(this.objects.get(obj)) },
         metadata: { type: "ref" }
       };
     }
-    try {
-      this.objects.set(obj, this.path());
-    } catch (error) {
-      // WeakMap throws TypeError for non-object keys (primitives like strings, numbers)
-      // This is expected and safe to ignore during serialization
-      if (error instanceof TypeError) {
-        // Silently ignore - primitives don't need circular reference tracking
-      } else {
-        // Re-throw unexpected errors (e.g., out of memory)
-        throw error;
-      }
+    if (obj !== null && typeof obj === "object") {
+      this.objects.set(obj, this.position);
     }
 
     let serializer: StoredSerializer | undefined;
@@ -666,6 +696,7 @@ export class SerializerContext {
     this.mode = "serialize";
     try {
       this.stack = [];
+      this.position = undefined;
       this.objects = new WeakMap();
       const { value, metadata } = this.prepareObject(obj);
       if (!metadata) {

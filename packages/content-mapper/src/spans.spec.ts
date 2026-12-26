@@ -11,6 +11,17 @@ describe("buildMappedText", () => {
     ]);
   });
 
+  it("maps an insertion to what caused it, for the diagnostics only", () => {
+    const edit = { start: 0, end: 0, text: "generated;", source: "test" };
+    const [name, brace, end] = [6, 8, 10].map(
+      anchor => buildMappedText("class Ab {", [{ ...edit, anchor }]).mappings[0]
+    );
+    expect(name).toEqual([0, 10, 6, 2, SpanMapKind.Atom, 0]);
+    expect(brace).toEqual([0, 10, 8, 1, SpanMapKind.Atom, 0]);
+    // The end of the file has no character
+    expect(end).toEqual([0, 10, 10, 0, SpanMapKind.Atom, 0]);
+  });
+
   it("keeps the identifier of a replacement verbatim between two atoms", () => {
     const original = "  name: string;";
     const { text, mappings } = buildMappedText(original, [

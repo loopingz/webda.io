@@ -84,6 +84,9 @@ If you prefer not to patch the `tsc` binary, use `.model.wts` and `.service.wts`
 Content mappers run external code, so TypeScript asks you to trust them: `tsc --runExternalCode` on the command line,
 `initializationOptions.runExternalCode` for the language server.
 
+Errors are reported in the file you wrote, by the editor and by `webdac build` alike. One in the generated code is on
+what caused it: the property, the class or the query.
+
 A model or service declared in a file without a mapped suffix (`.model.ts` / `.service.ts` or `.model.wts` / `.service.wts`) is never transformed: `webdac
 build` fails and names the file to rename (`WEBDA_STRICT_FILE_NAMING=0` downgrades it to a warning while migrating).
 

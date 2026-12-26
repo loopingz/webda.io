@@ -238,8 +238,9 @@ describe("GraphQL named types", () => {
     expect(validateSchema((svc as any).schema)).toEqual([]);
     const fields = (svc.modelsMap["Test/Account"] as GraphQLObjectType).getFields();
     expect(Object.keys(fields).sort()).toEqual(["aB", "availableBalance"]);
-    // The real availableBalance is the field (default resolver), available-balance is left out
-    expect(fields.availableBalance.resolve).toBeUndefined();
+    // The real availableBalance is the field, available-balance is left out
+    const account = { availableBalance: 12, "available-balance": "text" };
+    expect(fields.availableBalance.resolve(account, {}, {}, { fieldName: "availableBalance" } as any)).toBe(12);
     expect(fields.availableBalance.extensions.webdaKey).toBeUndefined();
     expect(fields.aB.resolve({ "a-b": "dash", "a.b": true }, {}, {}, {} as any)).toBe("dash");
   });

@@ -1,4 +1,7 @@
+import { serverOnlySchemas } from "@webda/models";
 import { useModelMetadata } from "../core/hooks.js";
+
+export { serverOnlySchemas };
 
 /**
  * Attributes the model schemas (Input, Output, Stored) mark `readOnly`: server-managed, never taken from client input
@@ -38,13 +41,16 @@ export function getServerOnlySchema(model: any): any {
 }
 
 /**
- * Top-level attributes the model marks `@serverOnly`: they are stored, and neither sent to clients nor taken from
+ * Top-level attributes the model, or a parent class, marks `@serverOnly`: they are stored, and neither sent to clients nor taken from
  * their input
  * @param model - the model class
  * @returns the attribute names
  */
 export function getServerOnlyAttributes(model: any): string[] {
-  return Object.entries<any>(getServerOnlySchema(model)?.properties ?? {})
-    .filter(([, property]) => property.serverOnly === true)
-    .map(([name]) => name);
+  const names = [getServerOnlySchema(model), ...serverOnlySchemas(model)].flatMap(schema =>
+    Object.entries<any>(schema?.properties ?? {})
+      .filter(([, property]) => property.serverOnly === true)
+      .map(([name]) => name)
+  );
+  return [...new Set(names)];
 }

@@ -184,6 +184,24 @@ export function stripServerOnly<T = any>(
 }
 
 /**
+ * The `ServerOnly` schemas of a model class and of its parent classes
+ *
+ * What a class keeps for the server is kept by the classes extending it. The schema of a subclass alone does not always
+ * say it: the module of an application may have been written by a former compiler, which did not see the attributes of a
+ * model of another package. Each schema has its own definitions.
+ * @param model - the model class
+ * @returns the schemas, the one of the class first
+ */
+export function serverOnlySchemas(model: any): any[] {
+  const schemas = new Set<any>();
+  for (let type = model; type; type = Object.getPrototypeOf(type)) {
+    schemas.add(type.Metadata?.Schemas?.ServerOnly);
+  }
+  schemas.delete(undefined);
+  return [...schemas];
+}
+
+/**
  * Whether a field path reads a property its schema marks `serverOnly`, or anything below one
  *
  * The index of an array item is optional in the path: `items.secret` and `items.0.secret` both read the `secret` of the

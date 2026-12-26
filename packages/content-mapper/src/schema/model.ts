@@ -14,17 +14,23 @@
  * A fourth entry, `ServerOnly`, is written for a model with `@serverOnly`
  * attributes: see `serveronly.ts`.
  *
- * Each is taken from an explicit `fromDto` / `toDto` / `toJSON` when the
+ * Each is taken from an explicit `fromDto` / `toDTO` / `toJSON` when the
  * model declares one, and derived from the class shape otherwise. Which of
- * the two applied is recorded in `$webda` and is part of the committed
- * artefact, so it has to be reproduced exactly — see
- * `ModuleGenerator.generateModelSchemas`.
+ * the two applied is recorded in `$webda`, for `Output`:
+ *
+ * - `toDTO$return`, `toJSON$return`: the return type the model declares;
+ * - `toDTO$auto`: the model has neither, its default `toDTO()` sends the
+ *   class shape;
+ * - `toDTO$open`, `toJSON$open`: the model has one that does not say what it
+ *   returns (`any`, `this`, an inferred type). The schema is the class shape,
+ *   for the contracts of the transports; what is really sent is not known, and
+ *   the runtime does not let a client query it.
  */
 import { SignatureKind } from "typescript/sync";
 import type { Checker, Project, Signature, Type } from "typescript/sync";
 import type { ClassDeclaration, Node } from "typescript/ast";
 import { SchemaConverter } from "./converter.ts";
-import { hasGeneratedJSON } from "./publicform.ts";
+import { hasGeneratedJSON, ownSerialiser } from "./publicform.ts";
 import { pruneServerOnly } from "./serveronly.ts";
 import type { JSONSchema7 } from "./types.ts";
 
@@ -90,19 +96,43 @@ export function generateModelSchemas(declaration: ClassDeclaration, options: Mod
     return schema;
   };
 
-  const toDto = signatureOf("toDto");
   const fromDto = signatureOf("fromDto");
   const toJSON = signatureOf("toJSON");
+  const ownDTO = ownSerialiser(classType, "toDTO", checker, project);
+  const ownJSON = ownSerialiser(classType, "toJSON", checker, project);
 
   // A generated `toJSON(): any` says nothing of what is stored: the shape of the class does
   const storedType = toJSON && checker.getReturnTypeOfSignature(toJSON);
-  const stored = hasGeneratedJSON(classType, checker, project) ? undefined : storedType;
+  const stored = hasGeneratedJSON(classType, checker, project) ? undefined : (ownJSON?.returns ?? storedType);
   const Stored = build("output", stored, stored ? "toJSON$return" : "toJSON$auto");
   // The return type of an explicit `toJSON` says nothing of the attributes of the class: read them from its shape
   const ServerOnly = pruneServerOnly(stored ? build("output", undefined, "toJSON$auto") : Stored);
 
+  /**
+   * The Output schema: what the `toDTO()` of the model declares, or its `toJSON()` that the default `toDTO()` sends.
+   * @returns the schema, the shape of the class marked `$open` when the method of the model does not say what it returns
+   */
+  const output = (): JSONSchema7 => {
+    const own = ownDTO ?? ownJSON;
+    if (!own) return build("dto-out", undefined, "toDTO$auto");
+    const method = ownDTO ? "toDTO" : "toJSON";
+    const declared = own.returns && build("dto-out", own.returns, `${method}$return`);
+    const shape = build("dto-out", undefined, `${method}$open`);
+    if (!declared?.properties) return shape;
+    // The documentation of the model, not the one of a utility type such as `Omit`
+    declared.description = shape.description;
+    if (!ownDTO) {
+      // The default `toDTO()` removes them from the JSON form
+      const removed = Object.entries<any>((ServerOnly as any)?.properties ?? {})
+        .filter(([, property]) => property.serverOnly === true)
+        .map(([name]) => name);
+      removed.forEach(name => delete declared.properties![name]);
+      declared.required = declared.required?.filter(name => !removed.includes(name));
+    }
+    return declared;
+  };
   return {
-    Output: build("dto-out", toDto && checker.getReturnTypeOfSignature(toDto), toDto ? "toDto$return" : "toDto$auto"),
+    Output: output(),
     Input: build(
       "dto-in",
       fromDto && firstParameterType(fromDto, declaration, options),

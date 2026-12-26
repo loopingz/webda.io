@@ -551,7 +551,7 @@
             "acls"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -796,7 +796,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -1013,7 +1013,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -1163,7 +1163,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -1451,7 +1451,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -1777,7 +1777,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -1941,7 +1941,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -2279,7 +2279,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -2635,7 +2635,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -2831,7 +2831,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -3165,7 +3165,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -3750,7 +3750,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -4086,7 +4086,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -4400,7 +4400,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -4726,7 +4726,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -5007,7 +5007,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -5778,7 +5778,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",

@@ -194,7 +194,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -628,7 +628,7 @@
             "viewCount"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -1031,7 +1031,7 @@
             "tag"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -1182,7 +1182,7 @@
             "slug"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -1424,7 +1424,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toJSON$return"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -1470,6 +1470,69 @@
         },
         "Stored": {
           "$schema": "http://json-schema.org/draft-07/schema#",
+          "additionalProperties": false,
+          "description": "User model representing blog authors and readers\n\nPermission model (see `canAct` below):\n- anyone may read a profile (username, name, bio, website); the email is shown to its owner only;\n- accounts are created with the `register` operation, which hashes the password; `POST /users` is refused;\n- a user may update, delete, follow and unfollow with its own account only;\n- the password hash (`__password`) and the email (`__email`) are `@serverOnly`: never sent to clients, never\n  accepted from them (a client sending one is answered 400).",
+          "properties": {
+            "__email": {
+              "description": "Email address: private, used to log in; shown to the owner only (see `toJSON`)",
+              "format": "email",
+              "serverOnly": true,
+              "type": "string"
+            },
+            "__password": {
+              "description": "Password hash (scrypt, or legacy bcrypt): private, see `register` and `changePassword`",
+              "serverOnly": true,
+              "type": "string"
+            },
+            "bio": {
+              "description": "User biography",
+              "maxLength": 500,
+              "type": "string"
+            },
+            "createdAt": {
+              "description": "Account creation date",
+              "format": "date-time",
+              "readonly": true,
+              "type": "string"
+            },
+            "name": {
+              "description": "User's full name",
+              "maxLength": 50,
+              "minLength": 2,
+              "type": "string"
+            },
+            "updatedAt": {
+              "description": "Last update date",
+              "format": "date-time",
+              "readonly": true,
+              "type": "string"
+            },
+            "username": {
+              "description": "Unique username",
+              "maxLength": 30,
+              "minLength": 3,
+              "pattern": "^[a-zA-Z0-9_]+$",
+              "type": "string"
+            },
+            "uuid": {
+              "description": "UUID of the model",
+              "format": "uuid",
+              "type": "string"
+            },
+            "website": {
+              "description": "User's website",
+              "format": "uri",
+              "type": "string"
+            }
+          },
+          "required": [
+            "createdAt",
+            "name",
+            "updatedAt",
+            "username",
+            "uuid"
+          ],
+          "type": "object",
           "$webda": "toJSON$return"
         },
         "ServerOnly": {
@@ -1585,7 +1648,7 @@
             "following"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",

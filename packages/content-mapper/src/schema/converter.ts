@@ -40,7 +40,7 @@ import { ModifierFlags, SyntaxKind } from "typescript/ast";
 import type { Expression, Node } from "typescript/ast";
 import * as is from "typescript/ast/is";
 import { applyDocs, SEALED_KEYWORD, SECRET_KEYWORD } from "./annotations.ts";
-import { hasGeneratedJSON } from "./publicform.ts";
+import { hasGeneratedJSON, ownSerialiser } from "./publicform.ts";
 import { SchemaConversionError, type JSONSchema7 } from "./types.ts";
 
 export { SECRET_KEYWORD };
@@ -531,6 +531,11 @@ export class SchemaConverter {
     // type is the one with enumerable properties.
     const structural = this.structuralType(type);
     const shape = this.objectShape(structural, path);
+    if (path !== "/" && this.mode === "dto-out") {
+      const own = ownSerialiser(type, "toJSON", this.checker, this.project);
+      // Its `toJSON()` may hide any of these attributes
+      if (own && !own.returns) shape.$webda = "toJSON$open";
+    }
     // Annotations already collected outranks the structural keywords.
     const merged: JSONSchema7 = { ...shape, ...definition };
 
@@ -582,6 +587,8 @@ export class SchemaConverter {
       schema.additionalProperties = false;
     }
 
+    // The attributes an open object never holds: its other keys are not described
+    const never: string[] = [];
     for (const prop of this.checker.getPropertiesOfType(type)) {
       const declaration = this.declarationOf(prop);
       if (this.isSymbolKeyed(prop, declaration)) continue;
@@ -593,7 +600,10 @@ export class SchemaConverter {
       if (!location) continue;
 
       const modifiers = declaration ? modifierFlagsOf(declaration) : 0;
-      if (modifiers & (ModifierFlags.Private | ModifierFlags.Protected)) continue;
+      if (modifiers & (ModifierFlags.Private | ModifierFlags.Protected)) {
+        never.push(prop.name);
+        continue;
+      }
       if (declaration && isMethodLike(declaration)) continue;
 
       const propertyType = this.readableType(prop, declaration, location);
@@ -604,9 +614,12 @@ export class SchemaConverter {
       const outcome = this.property(propertyType, propSchema, propPath, location, depth + 1);
       applyDocs(propSchema, prop, this.checker, this.project);
       if (propSchema.$ref && propSchema.additionalProperties !== undefined) this.inlineReference(propSchema);
-      if (outcome.decision === "skip" || propSchema.SchemaIgnore === true) continue;
       // `@serverOnly`: the property is stored, and is neither sent nor accepted
-      if (propSchema.serverOnly === true && !this.keepServerOnly) continue;
+      const hidden = propSchema.serverOnly === true && !this.keepServerOnly;
+      if (outcome.decision === "skip" || propSchema.SchemaIgnore === true || hidden) {
+        never.push(prop.name);
+        continue;
+      }
 
       // `@readOnly` on the property is equivalent to the modifier — and so is
       // `@readonly`, which is the spelling most of the corpus actually uses.
@@ -652,6 +665,7 @@ export class SchemaConverter {
       }
     }
 
+    if (indexType && never.length && this.mode === "dto-out") schema.propertyNames = { not: { enum: never.sort() } };
     schema.required?.sort();
     return schema;
   }

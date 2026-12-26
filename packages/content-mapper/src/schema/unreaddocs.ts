@@ -6,6 +6,7 @@
  * without effect, and the attribute sent to clients. The declarations of the package lose the comment too, so it is
  * reported instead of being read here only.
  */
+import { SyntaxKind } from "typescript/ast";
 import type { Node } from "typescript/ast";
 
 /**
@@ -31,6 +32,40 @@ const LEADING_COMMENTS = /^(?:\s|\/\*[^]*?\*\/|\/\/.*)*/;
 
 /** An attribute in a comment, right after another comment: the one documenting it. */
 const COMMENTED_ATTRIBUTE = /^\s*(?:\/\/|\/\*(?!\*))\s*(?:[\w$]+\s+)*["'[]?[\w$]+["'\]]?\s*[?!]?\s*[:=;(]/;
+
+/** The members a visibility tag is about: their whole declaration is checked. */
+const ATTRIBUTES = [
+  SyntaxKind.PropertyDeclaration,
+  SyntaxKind.PropertySignature,
+  SyntaxKind.PropertyAssignment,
+  SyntaxKind.GetAccessor,
+  SyntaxKind.SetAccessor
+];
+
+/**
+ * Whether a comment is directly in the declaration of an attribute: not in a string, nor in what the declaration holds
+ * and that has its own comments (the members of a type or of an object, the parameters and the code of a function).
+ * @param node - the declaration, or a part of it
+ * @param start - the start of the comment
+ * @param text - the text of the file
+ * @returns true when it is about the attribute
+ */
+function isAbout(node: Node, start: number, text: string): boolean {
+  let about = true;
+  node.forEachChild(child => {
+    const isParameter = child.kind === SyntaxKind.Parameter;
+    // The comments before a part are not in it, except the ones of a parameter
+    const from = isParameter ? 0 : LEADING_COMMENTS.exec(text.slice(child.pos, child.end))![0].length;
+    if (!about || start < child.pos + from || start >= child.end) return;
+    const { members, properties, statements } = child as any;
+    let leaf = true;
+    child.forEachChild(() => {
+      leaf = false;
+    });
+    about = !(isParameter || leaf || members || properties || statements) && isAbout(child, start, text);
+  });
+  return about;
+}
 
 /** The types holding the attributes read for the schemas of a project. */
 export class AttributeOwners {
@@ -79,15 +114,20 @@ function unreadIn(node: Node, fileName: string): string[] {
    * @param place - what the comment is next to, for the message
    * @param read - the comment that is read
    * @param before - where the comments to report start at the latest
+   * @param inside - the attribute whose declaration is between the positions
    */
-  const report = (from: number, to: number, place: string, read?: Node, before: number = to) => {
+  const report = (from: number, to: number, place: string, read?: Node, before: number = to, inside?: Node) => {
     for (const comment of text.slice(from, to).matchAll(/\/\*\*[^]*?\*\//g)) {
       const start = from + comment.index;
       const next = text.slice(start + comment[0].length, node.end);
       const pattern = SECOND_COMMENT.test(next) ? LEADING_VISIBILITY_TAG : VISIBILITY_TAG;
       const tag = pattern.exec(comment[0].replace(QUOTED, "`"))?.[1];
-      if (!tag || start >= before || (read && read.pos <= start && start < read.end)) continue;
-      if (COMMENTED_ATTRIBUTE.test(next)) continue;
+      // The position of the read comment covers the ones before it on the line of the previous attribute
+      if (!tag || start >= before || read?.end === start + comment[0].length) continue;
+      // After an attribute, the text of an ordinary comment is about it, whatever it looks like
+      const ownLine = /(?:^|\n)\s*$/.test(text.slice(0, start));
+      if (ownLine && COMMENTED_ATTRIBUTE.test(next)) continue;
+      if (inside && !isAbout(inside, start, text)) continue;
       errors.push(
         `${fileName}: @${tag} is not read ${place}: TypeScript ignores this comment. ` +
           "Write it in the last comment above the attribute, on a line of its own"
@@ -99,6 +139,16 @@ function unreadIn(node: Node, fileName: string): string[] {
     const end = member.name?.end ?? member.pos + LEADING_COMMENTS.exec(text.slice(member.pos))![0].length;
     const name = member.name?.text;
     report(member.pos, end, name ? `before ${name} in ${owner}` : `in ${owner}`, member.jsDoc?.at(-1));
+    if (ATTRIBUTES.includes(member.kind)) {
+      report(
+        end,
+        member.end,
+        `in the declaration of ${name ?? "an attribute"} in ${owner}`,
+        undefined,
+        member.end,
+        member
+      );
+    }
   }
   if (members.length) {
     // On a line of its own, a comment is not about the attribute before it

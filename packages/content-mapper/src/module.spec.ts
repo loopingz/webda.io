@@ -1292,6 +1292,65 @@ export class User extends Model {
     expect(Object.keys(module.models)).toEqual(["Test/User"]);
   });
 
+  it.each(["// bcrypt: never sent", "// bcrypt hash; private", "/* old: string */"])(
+    "refuses a visibility tag after an attribute, whatever ordinary comment follows: %s",
+    comment => {
+      for (const end of ["", "\n  name: string;", "\n  /** The name */\n  name: string;"]) {
+        const { errors } = visibilityErrors({
+          "app/src/users.model.ts":
+            'import { Model } from "@webda/models";\n' +
+            `export class User extends Model {\n  hash: string; /** @serverOnly */ ${comment}${end}\n}\n`
+        });
+        const place = end ? "before name in User" : "at the end of User";
+        expect(errors).toEqual([unread("src/users.model.ts", "serverOnly", place)]);
+      }
+    }
+  );
+
+  it("refuses a visibility tag inside the declaration of an attribute", () => {
+    const { errors } = visibilityErrors({
+      "app/src/users.model.ts": `import { Model } from "@webda/models";
+export interface Held { "quoted-name": string /** @serverOnly */, other: string }
+export class User extends Model {
+  after: string /** @serverOnly */;
+  before: /** @serverOnly */ string;
+  colon /** @serverOnly */: string;
+  nested: Array</** @serverOnly */ string>;
+  value = /** @serverOnly */ "";
+  shape: /** @serverOnly */ { a: string };
+  last: string // Its own text
+    /** The hash. @serverOnly */;
+  ["computed"]: string /** @serverOnly */;
+  get read(): /** @serverOnly */ string { return ""; }
+  held: Held;
+  text = "/** @serverOnly */";
+  template = \`/** @serverOnly */\`;
+  empty: { /** @serverOnly */ };
+  object = { /** @serverOnly */
+    /** The name */
+    a: "" };
+  call: (/** @readOnly */ id: string) => void = (/** @readOnly */ id: string) => {
+    /** @readOnly */
+    id.toString();
+  };
+  method(/** @readOnly */ id: string) { /** @readOnly */ }
+}
+`
+    });
+    const file = "src/users.model.ts";
+    const inside = (name: string, owner: string = "User") =>
+      unread(file, "serverOnly", `in the declaration of ${name} in ${owner}`);
+    expect(errors.sort()).toEqual(
+      [
+        ...["after", "before", "colon", "nested", "value", "shape", "last", "an attribute", "read"].map(name =>
+          inside(name)
+        ),
+        inside("quoted-name", "Held"),
+        unread(file, "serverOnly", "before a in a type")
+      ].sort()
+    );
+  });
+
   it("refuses out of place the tags the compiler reads in place, and only them", () => {
     const comments: [comment: string, read: boolean][] = [
       ["/** @serverOnly */", true],

@@ -1231,7 +1231,8 @@
       "PrimaryKey": [
         "uuid"
       ],
-      "Identifier": "WebdaDemo/Classroom"
+      "Identifier": "WebdaDemo/Classroom",
+      "ActionsAccess": true
     },
     "WebdaDemo/Company": {
       "Plural": "Companies",
@@ -2911,7 +2912,8 @@
       "PrimaryKey": [
         "uuid"
       ],
-      "Identifier": "WebdaDemo/Hardware"
+      "Identifier": "WebdaDemo/Hardware",
+      "ActionsAccess": true
     },
     "WebdaDemo/Note": {
       "Plural": "Notes",
@@ -4709,7 +4711,8 @@
       "PrimaryKey": [
         "uuid"
       ],
-      "Identifier": "WebdaDemo/SubSubProject"
+      "Identifier": "WebdaDemo/SubSubProject",
+      "ActionsAccess": true
     },
     "WebdaDemo/Teacher": {
       "Plural": "Teachers",

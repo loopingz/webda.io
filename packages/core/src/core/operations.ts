@@ -1,3 +1,4 @@
+import { recordAction } from "../models/actionaccess.js";
 import { QueryValidator } from "@webda/ql";
 import {
   OperationDefinition,
@@ -1456,6 +1457,7 @@ function Operation(target: (this: OperationTarget, ...args: any) => any, context
  */
 function Operation(...args: any[]) {
   const annotate = (target: AnyMethod, context: ClassMethodDecoratorContext, options: any = {}) => {
+    recordAction(context, options);
     // A subclass sees its parent's metadata through the prototype: copy it before adding, never push into the parent's
     if (!Object.hasOwn(context.metadata!, "webda.operations")) {
       context.metadata!["webda.operations"] = [...((context.metadata!["webda.operations"] as any[]) ?? [])];

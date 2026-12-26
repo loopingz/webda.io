@@ -32,7 +32,13 @@ import {
   QUERY_TOTAL_SCHEMA,
   queryModelWithPermissions
 } from "../models/permissions.js";
-import { checkModelRestrictions, isInstanceRestricted, isModelRestricted } from "../models/restrict.js";
+import {
+  checkModelRestrictions,
+  isInstanceRestricted,
+  isModelRestricted,
+  MODEL_OPERATIONS
+} from "../models/restrict.js";
+import { ActionAccessResolver } from "../models/actionaccess.js";
 import { getReadOnlyAttributes, getServerOnlyAttributes } from "../models/visibility.js";
 
 /**
@@ -164,6 +170,26 @@ export const INTERNAL_MODELS: readonly string[] = [
   "Webda/OAuthGrant",
   "Webda/OAuthRegisteredClient"
 ];
+
+/**
+ * The class of the behavior of an attribute, taken from the generated hydration of the model: the application only
+ * has the metadata of the behaviors
+ * @param model - the model class
+ * @param attribute - the behavior attribute
+ * @returns the class, undefined when the model does not hydrate the attribute without data
+ */
+function behaviorClass(model: any, attribute: string): any {
+  try {
+    const holder = Object.create(model.prototype);
+    holder.__hydrateBehaviors?.();
+    const clazz = holder[attribute]?.constructor;
+    // Written by hand, it can return a plain object: that is not the class with the decorators
+    return clazz === Object || clazz === Array ? undefined : clazz;
+  } catch {
+    // A hydration written by hand can need the data of an object
+    return undefined;
+  }
+}
 
 /**
  * Check whether internal model
@@ -944,6 +970,10 @@ export class DomainService<
       }
       // Add all operations for Actions
       const actions = Metadata.Actions;
+      const access = new ActionAccessResolver(shortId, model, Metadata.ActionsAccess === true);
+      MODEL_OPERATIONS.filter(k => actionsName.includes(k) && !isModelRestricted(model, k)).forEach(name =>
+        access.checkDomainOperation(name, actions[name])
+      );
       Object.keys(actions)
         .filter(k => !["create", "update", "delete", "get", "query"].includes(k) && !isModelRestricted(model, k))
         .forEach(name => {
@@ -972,10 +1002,9 @@ export class DomainService<
             actions[name].summary ?? `${name.substring(0, 1).toUpperCase() + name.substring(1)} on ${shortId}`;
           info.description = actions[name].description;
           info.tags = [shortId];
-          if (actions[name].maxMfaAge !== undefined) {
-            info.maxMfaAge = actions[name].maxMfaAge;
-          }
-          const hint = actions[name].rest ?? {};
+          const options = access.resolve(name, actions[name]);
+          Object.assign(info, options);
+          const hint = options.rest || {};
           const method = (hint.method || actions[name].methods?.[0] || actions[name].method || "PUT").toLowerCase();
           let path = hint.path ?? (actions[name].global ? name : `${pkPath}/${name}`);
           if (!actions[name].global && hint.path !== undefined) {
@@ -983,16 +1012,15 @@ export class DomainService<
             if (missing.length) path = missing.map(field => `{${field}}`).join("/") + "/" + path;
           }
           info.context.restPath = path;
-          info.rest = {
+          info.rest = options.rest !== false && {
             method,
             path: bindRestInput(path, method, app.getSchema(info.input), hint.body).path,
             ...(hint.body ? { body: hint.body } : {})
           };
-          if (actions[name].featureFlag !== undefined) {
-            info.featureFlag = actions[name].featureFlag;
-          }
           registerOperation(id, info);
         });
+
+      this.reportActionAccess(access);
 
       this.addBehaviorOperations(model as any, Metadata, itemModelName);
     }
@@ -1032,6 +1060,11 @@ export class DomainService<
         );
       }
       segments.set(attributeCap, behaviorRel.attribute);
+      const access = new ActionAccessResolver(
+        `${name}.${behaviorRel.attribute}`,
+        behaviorClass(model, behaviorRel.attribute),
+        behaviorMeta.ActionsAccess === true
+      );
       Object.keys(behaviorMeta.Actions || {}).forEach(actionName => {
         if (isModelRestricted(model, `${behaviorRel.attribute}.${actionName}`)) {
           return;
@@ -1041,7 +1074,8 @@ export class DomainService<
         const inputSchema = `${behaviorRel.behavior}.${actionName}.input`;
         const outputSchema = `${behaviorRel.behavior}.${actionName}.output`;
         const actionMeta = (behaviorMeta.Actions || {})[actionName] || {};
-        const restHint = actionMeta.rest ?? {};
+        const options = access.resolve(actionName, actionMeta);
+        const restHint = options.rest || {};
         const route = restHint.path ?? restHint.route;
         const method = (restHint.method ?? actionMeta.methods?.[0] ?? "PUT").toLowerCase() as
           "get" | "post" | "put" | "delete" | "patch";
@@ -1080,8 +1114,8 @@ export class DomainService<
           output: hasSchema(outputSchema) ? outputSchema : "void",
           summary: `${actionCap} on ${name}.${behaviorRel.attribute}`,
           tags: [name],
-          featureFlag: actionMeta.featureFlag,
-          rest: {
+          ...options,
+          rest: options.rest !== false && {
             method,
             path: bindRestInput(path, method, app.getSchema(requestSchema), restHint.body).path,
             ...(restHint.body ? { body: restHint.body } : {})
@@ -1093,11 +1127,20 @@ export class DomainService<
             attribute: behaviorRel.attribute,
             behavior: behaviorRel.behavior,
             action: actionName
-          },
-          ...(actionMeta.maxMfaAge !== undefined ? { maxMfaAge: actionMeta.maxMfaAge } : {})
+          }
         });
       });
+      this.reportActionAccess(access);
     });
+  }
+
+  /**
+   * Warn once about the module of a class that misses the access options of its actions
+   * @param access - the options of the class
+   */
+  private reportActionAccess(access: ActionAccessResolver): void {
+    const message = access.report();
+    if (message) this.log("WARN", message);
   }
 
   /**

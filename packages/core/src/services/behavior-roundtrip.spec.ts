@@ -120,6 +120,7 @@ class BehaviorRoundtripTest extends WebdaApplicationTest {
       metadata: {
         Identifier: "Test/MFA",
         Import: "fake:FakeMFA",
+        ActionsAccess: true,
         Actions: {
           verify: { method: "PUT" },
           set: { method: "PUT" }

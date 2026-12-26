@@ -52,6 +52,7 @@ class GrpcRestrictTest extends WebdaApplicationTest {
         Events: [],
         Schemas: { Input: schema, Output: schema },
         Actions: { archive: {} },
+        ActionsAccess: true,
         Import: "",
         Plural: name === "City" ? "Cities" : `${name}s`,
         Reflection: {}

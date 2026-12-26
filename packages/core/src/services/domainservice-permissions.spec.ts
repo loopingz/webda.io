@@ -336,6 +336,7 @@ function metadata(id: string, actions: Record<string, any> = {}): any {
     Events: [],
     Schemas: {},
     Actions: actions,
+    ActionsAccess: true,
     Import: "",
     Plural: id.split("/").pop() + "s",
     Reflection: {}

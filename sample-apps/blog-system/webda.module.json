@@ -965,7 +965,8 @@
       "PrimaryKey": [
         "slug"
       ],
-      "Identifier": "WebdaSample/Post"
+      "Identifier": "WebdaSample/Post",
+      "ActionsAccess": true
     },
     "WebdaSample/PostTag": {
       "Plural": "PostTags",
@@ -1519,7 +1520,8 @@
       "PrimaryKey": [
         "uuid"
       ],
-      "Identifier": "WebdaSample/User"
+      "Identifier": "WebdaSample/User",
+      "ActionsAccess": true
     },
     "WebdaSample/UserFollow": {
       "Plural": "UserFollows",

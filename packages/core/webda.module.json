@@ -9408,7 +9408,8 @@
             "method": "PUT"
           }
         }
-      }
+      },
+      "ActionsAccess": true
     },
     "Webda/BinariesImpl": {
       "Identifier": "Webda/BinariesImpl",
@@ -9456,7 +9457,8 @@
             "method": "PUT"
           }
         }
-      }
+      },
+      "ActionsAccess": true
     },
     "Webda/Encrypted": {
       "Identifier": "Webda/Encrypted",
@@ -9503,6 +9505,7 @@
           }
         }
       },
+      "ActionsAccess": true,
       "Schema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
@@ -9553,7 +9556,8 @@
             "method": "PUT"
           }
         }
-      }
+      },
+      "ActionsAccess": true
     },
     "Webda/UserKeys": {
       "Identifier": "Webda/UserKeys",
@@ -9600,6 +9604,7 @@
           }
         }
       },
+      "ActionsAccess": true,
       "Schema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
@@ -9635,6 +9640,7 @@
           }
         }
       },
+      "ActionsAccess": true,
       "Schema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,

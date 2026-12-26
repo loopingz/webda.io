@@ -337,6 +337,7 @@ describe("module metadata on a fixture", () => {
     expect(module.behaviors["Custom/Named"]).toEqual({
       Identifier: "Custom/Named",
       Import: "lib/behaviors:Named",
+      ActionsAccess: true,
       Actions: {
         own: { maxMfaAge: "5m" },
         flagged: { featureFlag: "named-flag" },
@@ -489,6 +490,99 @@ describe("module model aliases", () => {
         "Garden/Shrub: @WebdaAlias Garden/Tree is the identifier of another model"
       ]);
       expect(buildModelAliases(classOf(session, "garden.model.ts", "Tree"), "Garden")).toEqual([]);
+    } finally {
+      session.dispose();
+    }
+  });
+});
+
+describe("module action access", () => {
+  it("records the access options of the actions, and refuses the ones it cannot read", () => {
+    const dir = join(here, "..", "test", "actions-fixture");
+    const session = openSession(join(dir, "tsconfig.json"), dir);
+    try {
+      const { module, errors } = generateWebdaModule(session.ctx, {
+        appPath: dir,
+        rootDir: join(dir, "src"),
+        outDir: join(dir, "lib"),
+        namespace: "Work"
+      });
+      const closed = {
+        hidden: true,
+        permission: "userId = 'admin'",
+        rest: false,
+        graphql: false,
+        grpc: false,
+        mcp: false
+      };
+      expect(module.models["Work/Task"].Actions).toEqual({
+        closed,
+        bare: {},
+        empty: {},
+        open: {
+          global: true,
+          hidden: false,
+          permission: "userId = 'bob'",
+          grpc: { streaming: "server" },
+          graphql: { query: "t" }
+        }
+      });
+      expect(module.behaviors["Work/Approval"].Actions).toEqual({
+        closed,
+        open: { rest: { route: "." }, mcp: { readOnly: true } },
+        unreadable: {}
+      });
+      // Tells them from the ones of a module built before the options were recorded
+      expect(module.models["Work/Task"].ActionsAccess).toBe(true);
+      expect(module.models["Work/Plain"]).not.toHaveProperty("ActionsAccess");
+      expect(module.behaviors["Work/Approval"].ActionsAccess).toBe(true);
+      expect(module.behaviors["Work/Silent"]).not.toHaveProperty("ActionsAccess");
+      // Nothing is recorded for an option the build refuses
+      expect(module.models["Work/Derived"].Actions).toEqual({ anonymous: {} });
+      expect(module.models["Work/SubUnreadable"].Actions).toEqual({
+        constants: {},
+        values: {},
+        template: {},
+        shorthand: {},
+        spread: {},
+        computed: {},
+        variable: {},
+        documentation: {}
+      });
+      const unread = (action: string, option: string, use: string) =>
+        `Action ${action}: the build cannot read the option ${option}, use ${use}`;
+      const hint = "`false` or an object of literals";
+      expect(errors.filter(error => error.startsWith("Action ")).sort()).toEqual(
+        [
+          'Action DomainNames.delete: hidden, permission cannot apply to "delete", an operation of the domain, use ' +
+            "@Restrict or the canAct of the model",
+          'Action DomainNames.query: permission cannot apply to "query", an operation of the domain, use @Restrict or ' +
+            "the canAct of the model",
+          'Action DomainNames.change: rest cannot apply to "patch", an operation of the domain, use @Restrict or the ' +
+            "canAct of the model",
+          unread("DomainNames.query", "permission", "a string literal, not empty"),
+          unread("Approval.unreadable", "rest", "`false` or an object"),
+          unread("Approval.unreadable", "permission", "a string literal, not empty"),
+          unread("Unreadable.constants", "hidden", "`true` or `false`"),
+          unread("Unreadable.constants", "permission", "a string literal, not empty"),
+          unread("Unreadable.constants", "maxMfaAge", "a string or number literal"),
+          unread("Unreadable.constants", "featureFlag", "a string literal or `true`"),
+          unread("Unreadable.template", "permission", "a string literal, not empty"),
+          unread("Unreadable.values", "permission", "a string literal, not empty"),
+          unread("Unreadable.values", "featureFlag", "a string literal or `true`"),
+          unread("Unreadable.values", "maxMfaAge", "a string or number literal"),
+          unread("Unreadable.values", "rest", "`false` or an object"),
+          unread("Unreadable.values", "graphql", hint),
+          unread("Unreadable.hints", "graphql", hint),
+          unread("Unreadable.hints", "grpc", hint),
+          unread("Unreadable.hints", "mcp", hint),
+          unread("Unreadable.shorthand", "hidden", "`true` or `false`"),
+          unread("default.anonymous", "hidden", "`true` or `false`"),
+          "Action Unreadable.computed: the build cannot read [RULE]: true, write each option in the decorator",
+          "Action Unreadable.spread: the build cannot read ...shared, write each option in the decorator",
+          "Action Unreadable.variable: the build cannot read its options, write them as an object in the decorator, without cast"
+        ].sort()
+      );
     } finally {
       session.dispose();
     }

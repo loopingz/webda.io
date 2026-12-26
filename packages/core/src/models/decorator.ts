@@ -1,5 +1,7 @@
 import { createMethodDecorator, createPropertyDecorator } from "@webda/decorators";
 import { truncate } from "fs/promises";
+import { recordAction } from "./actionaccess.js";
+import type { GraphQLParameters, GrpcParameters, McpParameters } from "../core/icore.js";
 
 /**
  * Options accepted by `@Action()` and `@Operation()`.
@@ -26,16 +28,29 @@ export interface ActionOptions {
    *   - `route: "url"` ⇒ `/<plural>/{uuid}/<attribute>/url`
    *   - `route: "{hash}"` ⇒ `/<plural>/{uuid}/<attribute>/{hash}`
    *
-   * `method` overrides the HTTP verb; defaults to `"PUT"` when omitted.
+   * `method` overrides the HTTP verb; defaults to `"PUT"` when omitted. `false` leaves the action out of the REST
+   * transport.
    */
-  rest?: {
-    /** URI template relative to the model collection (or behavior attribute). */
-    path?: string;
-    /** Use the whole JSON body as this method parameter. */
-    body?: string;
-    route?: string;
-    method?: string;
-  };
+  rest?:
+    | false
+    | {
+        /** URI template relative to the model collection (or behavior attribute). */
+        path?: string;
+        /** Use the whole JSON body as this method parameter. */
+        body?: string;
+        route?: string;
+        method?: string;
+      };
+  /** GraphQL transport hints, `false` to leave the action out of it. */
+  graphql?: GraphQLParameters["graphql"];
+  /** gRPC transport hints, `false` to leave the action out of it. */
+  grpc?: GrpcParameters["grpc"];
+  /** MCP transport hints, `false` to leave the action out of it. */
+  mcp?: McpParameters["mcp"];
+  /** Keep the action out of every transport: only the code of the application calls it. */
+  hidden?: boolean;
+  /** Permission query on the session, checked before the `canAct` of the model: both must allow the call. */
+  permission?: string;
   /** Free-form description forwarded into operation metadata. */
   description?: string;
   /** Free-form summary forwarded into operation metadata. */
@@ -58,13 +73,16 @@ export interface ActionOptions {
  *
  * The body is intentionally empty. The compiler discovers `@Action`-decorated
  * methods by inspecting the AST during module generation, then writes the
- * action metadata into `webda.module.json`. At runtime the decorator simply
- * returns the method untouched, so applying or omitting it has no behavioural
- * effect on the method itself.
+ * action metadata into `webda.module.json`. At runtime the decorator
+ * returns the method untouched, and records its options: the `DomainService`
+ * compares the access ones with the module, which may be older.
  *
  * Both `@Action` (no parens) and `@Action({...})` are supported.
  */
-export const Action = createMethodDecorator((value: any, _context: any, _options?: ActionOptions) => value);
+export const Action = createMethodDecorator((value: any, context: any, options?: ActionOptions) => {
+  recordAction(context, options);
+  return value;
+});
 
 /**
  * Marker decorator for a model method shared with the frontend SDK (`@webda/sdk`)

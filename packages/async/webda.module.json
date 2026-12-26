@@ -908,7 +908,8 @@
       "PrimaryKey": [
         "uuid"
       ],
-      "Identifier": "Webda/AsyncAction"
+      "Identifier": "Webda/AsyncAction",
+      "ActionsAccess": true
     },
     "Webda/AsyncOperationAction": {
       "Plural": "AsyncOperationActions",
@@ -1346,7 +1347,8 @@
       "PrimaryKey": [
         "uuid"
       ],
-      "Identifier": "Webda/AsyncOperationAction"
+      "Identifier": "Webda/AsyncOperationAction",
+      "ActionsAccess": true
     },
     "Webda/AsyncWebdaAction": {
       "Plural": "AsyncWebdaActions",
@@ -1766,7 +1768,8 @@
       "PrimaryKey": [
         "uuid"
       ],
-      "Identifier": "Webda/AsyncWebdaAction"
+      "Identifier": "Webda/AsyncWebdaAction",
+      "ActionsAccess": true
     }
   },
   "schemas": {

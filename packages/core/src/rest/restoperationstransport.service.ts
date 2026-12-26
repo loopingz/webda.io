@@ -1179,9 +1179,9 @@ export class RESTOperationsTransport<
     const op = useInstanceStorage().operations?.[operationId];
     if (!op || op.hidden || op.rest === false) return;
     const hint = op.rest;
-    const methods = (action.rest?.method ? [action.rest.method] : action.methods || [hint?.method || "PUT"]).map(
-      method => method.toUpperCase() as HttpMethodType
-    );
+    const methods = (
+      action.rest && action.rest.method ? [action.rest.method] : action.methods || [hint?.method || "PUT"]
+    ).map(method => method.toUpperCase() as HttpMethodType);
     const relativePath = op.context?.restPath ?? hint?.path ?? (action.global ? actionName : `{uuid}/${actionName}`);
     methods.forEach((method, index) => {
       const path = bindRestInput(
@@ -1266,9 +1266,10 @@ export class RESTOperationsTransport<
       const restHint = op?.rest && typeof op.rest === "object" ? op.rest : undefined;
       if (!op || op.hidden || op.rest === false) return;
       const metadata = behaviorMeta.Actions[actionName];
-      const methods = metadata.rest?.method
-        ? [metadata.rest.method]
-        : (metadata.methods ?? [restHint?.method ?? "put"]);
+      const methods =
+        metadata.rest && metadata.rest.method
+          ? [metadata.rest.method]
+          : (metadata.methods ?? [restHint?.method ?? "put"]);
       const relativePath = op.context?.restPath ?? restHint?.path ?? `{uuid}/${behavior.attribute}.${actionName}`;
       methods.forEach((method, index) => {
         const httpMethod = method.toUpperCase() as HttpMethodType;

@@ -43,8 +43,17 @@ describe("Fork", () => {
 
       // Timeout case
       logger.pending = 1;
-      await assert.rejects(() => logger.flush(5), /Timeout waiting for pending messages/);
-      logger.pending = 0;
+      await assert.rejects(() => logger.flush(5), /Timeout waiting for pending messages.*1 messages not sent/);
+
+      // A slow parent: the timeout is for each message, not for all of them
+      logger.pending = 5;
+      const slow = setInterval(() => logger.pending--, 100);
+      try {
+        await logger.flush(250);
+      } finally {
+        clearInterval(slow);
+      }
+      assert.strictEqual(logger.pending, 0);
 
       // Error in process.send
       (process as any).send = vi.fn(() => {
@@ -122,6 +131,33 @@ describe("Fork", () => {
         throw "string error";
       });
       assert.strictEqual(exitCodes[2], 1);
+
+      // Child callback that has reported its failure: no other error is logged
+      (process.send as any).mockClear();
+      const previousCode = process.exitCode;
+      try {
+        await Fork(() => {
+          process.exitCode = 3;
+        });
+      } finally {
+        process.exitCode = previousCode;
+      }
+      assert.strictEqual(exitCodes[3], 3);
+      assert.strictEqual((process.send as any).mock.calls.length, 0);
+
+      // The parent does not take the messages anymore
+      const flush = vi
+        .spyOn(ForkParentLogger.prototype, "flush")
+        .mockRejectedValueOnce(new Error("7 messages not sent"));
+      const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+      try {
+        await Fork(() => {});
+        assert.deepStrictEqual(stderr.mock.calls, [["7 messages not sent\n"]]);
+      } finally {
+        flush.mockRestore();
+        stderr.mockRestore();
+      }
+      assert.strictEqual(exitCodes[4], 1);
     } finally {
       if (origSend) {
         process.send = origSend;
@@ -161,7 +197,7 @@ describe("Fork", () => {
           currentMockChild.emit("message", "unrelated");
           currentMockChild.emit("error", new Error("child error"));
           process.emit("exit", 0);
-          setImmediate(() => currentMockChild.emit("exit", 0));
+          setImmediate(() => currentMockChild.emit("close", 0));
         },
         parentOutput
       );
@@ -172,7 +208,7 @@ describe("Fork", () => {
       const pFail = Fork(
         () => {},
         () => {
-          setImmediate(() => currentMockChild.emit("exit", 2));
+          setImmediate(() => currentMockChild.emit("close", 2));
         },
         parentOutput
       );
@@ -246,7 +282,7 @@ describe("Fork", () => {
       const childMsg = new WorkerMessage("log", new WorkerOutput(), { log: new WorkerLog("INFO", "from child") });
       (childMsg as any).pid = process.pid + 99;
       currentMockChild.emit("message", "ForkParentLogger:" + JSON.stringify(childMsg));
-      currentMockChild.emit("exit", 0);
+      currentMockChild.emit("close", 0);
       await p;
       assert.deepStrictEqual(
         forwarded.filter(m => m.type === "log").map(m => m.log.args),

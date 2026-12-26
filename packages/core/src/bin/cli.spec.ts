@@ -692,21 +692,21 @@ class CliDeploymentTest {
   extractDeployment() {
     assert.deepStrictEqual(extractDeploymentArgument(["--log-stream", "stderr", "-dProduction", "deploy"]), {
       deployment: "Production",
-      argv: ["--log-stream", "stderr", "deploy"]
+      argv: ["--log-stream", "stderr", "--deployment=Production", "deploy"]
     });
     // Before or after the command name
     assert.deepStrictEqual(extractDeploymentArgument(["--console-patch", "deploy", "-d", "x"]), {
       deployment: "x",
-      argv: ["--console-patch", "deploy"]
+      argv: ["--console-patch", "deploy", "--deployment=x"]
     });
     // --deployment is accepted anywhere
     assert.deepStrictEqual(extractDeploymentArgument(["deploy", "--deployment=Dev"]), {
       deployment: "Dev",
-      argv: ["deploy"]
+      argv: ["deploy", "--deployment=Dev"]
     });
     assert.deepStrictEqual(extractDeploymentArgument(["deploy", "--deployment", "Dev", "--", "--deployment", "x"]), {
       deployment: "Dev",
-      argv: ["deploy", "--", "--deployment", "x"]
+      argv: ["deploy", "--deployment=Dev", "--", "--deployment", "x"]
     });
     assert.throws(() => extractDeploymentArgument(["-d"]), /requires a deployment name/);
   }

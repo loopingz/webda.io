@@ -423,7 +423,7 @@ export class UnpackedApplication extends Application {
   }
 
   /**
-   * Merge all modules into one cached module
+   * Merge all modules into one cached module, their code is imported by {@link load}
    *
    * @param module - the module to load
    * @param configuration - the configuration
@@ -469,7 +469,6 @@ export class UnpackedApplication extends Application {
     // Flows compiled from `.flow.ts` files, registered by @webda/workflow
     module.flows = value.flows;
     this.log("DEBUG", "Merged modules", module);
-    await this.loadModule(module);
     return module;
   }
 }

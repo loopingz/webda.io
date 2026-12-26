@@ -1,10 +1,21 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import { vi } from "vitest";
 import yargs from "yargs";
 import { Core } from "../core/core.js";
@@ -38,14 +49,24 @@ class CliEarlyOptionsTest {
       ["--deployment", "Production"],
       ["--deployment=Production"]
     ]) {
-      for (const argv of [
-        [...option, "config", "pki", "list", "-f", "x"],
-        ["config", ...option, "pki", "list", "-f", "x"],
-        ["config", "pki", "list", "-f", "x", ...option]
+      const selected = "--deployment=Production";
+      for (const [argv, normalized] of [
+        [
+          [...option, "config", "pki", "list", "-f", "x"],
+          [selected, "config", "pki", "list", "-f", "x"]
+        ],
+        [
+          ["config", ...option, "pki", "list", "-f", "x"],
+          ["config", selected, "pki", "list", "-f", "x"]
+        ],
+        [
+          ["config", "pki", "list", "-f", "x", ...option],
+          ["config", "pki", "list", "-f", "x", selected]
+        ]
       ]) {
         assert.deepStrictEqual(
           extractDeploymentArgument(argv),
-          { deployment: "Production", argv: ["config", "pki", "list", "-f", "x"] },
+          { deployment: "Production", argv: normalized },
           argv.join(" ")
         );
       }
@@ -60,11 +81,11 @@ class CliEarlyOptionsTest {
   deploymentNamedLikeACommand() {
     assert.deepStrictEqual(extractDeploymentArgument(["-d", "serve", "serve"]), {
       deployment: "serve",
-      argv: ["serve"]
+      argv: ["--deployment=serve", "serve"]
     });
     assert.deepStrictEqual(extractDeploymentArgument(["--service", "serve", "debug", "-d", "x"]), {
       deployment: "x",
-      argv: ["--service", "serve", "debug"]
+      argv: ["--service", "serve", "debug", "--deployment=x"]
     });
   }
 
@@ -94,6 +115,7 @@ class CliEarlyOptionsTest {
     );
     assert.strictEqual(extractDeploymentArgument(["-d", "Dev", "serve", "-d", "Dev"]).deployment, "Dev");
     assert.throws(() => extractDeploymentArgument(["serve", "-wd", "Dev"]), /cannot be grouped with others in '-wd'/);
+    assert.throws(() => extractDeploymentArgument(["serve", "-wd=Dev"]), /cannot be grouped with others in '-wd=Dev'/);
     assert.throws(() => extractDeploymentArgument(["serve", "-wd", "Dev", "--"]), /cannot be grouped/);
   }
 
@@ -501,6 +523,24 @@ class CliStrictArgumentsTest {
   }
 
   /**
+   * An option without its value is an error, whatever follows it
+   */
+  @test
+  async missingValuesAreRefused() {
+    for (const [argv, option, value] of [
+      [["report", "build", "--title", "-dProduction", "x"], "--title", "-dProduction"],
+      [["report", "build", "--title"], "--title", "-<value>"],
+      [["task", "create", "--dueDate", "-dProduction"], "--dueDate", "-dProduction"],
+      [["task", "create", "-f", "-x"], "-f", "-x"]
+    ] as [string[], string, string][]) {
+      const { codes, error, calls } = await this.run(...argv);
+      assert.deepStrictEqual([codes, calls], [[1], []], argv.join(" "));
+      const message = `Option '${option}' requires a value: one starting with '-' is written '${option}=${value}'\n`;
+      assert.ok(error.endsWith(message), error);
+    }
+  }
+
+  /**
    * `--devMode` applies to the service commands and to the operations
    */
   @test
@@ -722,5 +762,152 @@ class CliStrictArgumentsTest {
     await assert.rejects(() => parse("task", "get", "a", "b"), /Unknown argument 'b' for command 'webda task get'/);
     await assert.rejects(() => parse("nope"), /Unknown command 'nope'[^]*Available commands: task/);
     assert.deepStrictEqual(calls, ["Task.Create"]);
+  }
+}
+
+@suite
+class CliDashValuesTest {
+  app: string;
+
+  /**
+   * Create an application with two deployments, a command writing its parameters, and an operation
+   */
+  beforeEach() {
+    this.app = realpathSync(mkdtempSync(join(tmpdir(), "webda-cli-dash-")));
+    const write = (file: string, content: any) => {
+      mkdirSync(dirname(join(this.app, file)), { recursive: true });
+      writeFileSync(join(this.app, file), typeof content === "string" ? content : JSON.stringify(content));
+    };
+    write("package.json", { name: "mini", version: "1.0.0", type: "module" });
+    write("webda.config.json", { version: 4, parameters: { env: "base" }, services: {} });
+    for (const name of ["raft", "prod"]) {
+      write(`deployments/${name}.json`, { parameters: { env: name }, units: [], resources: {} });
+    }
+    write(
+      "service.js",
+      `import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { useApplication } from "@webda/core";
+writeFileSync(join(import.meta.dirname, "imported"), "");
+export class Report {
+  static build(title, depth, verbose) {
+    const { env } = useApplication().getConfiguration().parameters;
+    process.stdout.write(JSON.stringify({ title, depth, verbose, env }));
+  }
+}
+`
+    );
+    write("webda.module.json", {
+      $schema: "https://webda.io/schemas/webda.module.v4.json",
+      moddas: {
+        "Mini/Report": {
+          Import: "service.js:Report",
+          commands: {
+            "report build": {
+              method: "build",
+              description: "Build the report",
+              phase: "application",
+              args: {
+                title: { type: "string", alias: "t" },
+                depth: { type: "number" },
+                verbose: { type: "boolean" }
+              }
+            }
+          }
+        }
+      },
+      beans: {},
+      deployers: {},
+      models: {},
+      schemas: {}
+    });
+    write(".webda/operations.json", OPERATIONS);
+    mkdirSync(join(this.app, "node_modules/@webda"), { recursive: true });
+    symlinkSync(fileURLToPath(new URL("../..", import.meta.url)), join(this.app, "node_modules/@webda/core"));
+  }
+
+  /**
+   * Remove the application
+   */
+  afterEach() {
+    rmSync(this.app, { recursive: true, force: true });
+  }
+
+  /**
+   * Run the compiled CLI in its own process
+   * @param argv - the arguments
+   * @returns the exit code, the outputs, and whether the code of the application was imported
+   */
+  run(...argv: string[]): { status: number; stdout: string; stderr: string; imported: boolean } {
+    const imported = join(this.app, "imported");
+    rmSync(imported, { force: true });
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL("../../lib/bin/cli.js", import.meta.url)), ...argv],
+      { cwd: this.app, env: { ...process.env, WEBDA_APP_PATH: this.app }, encoding: "utf-8", timeout: 60000 }
+    );
+    return {
+      status,
+      stdout: stripVTControlCharacters(stdout),
+      stderr: stripVTControlCharacters(stderr),
+      imported: existsSync(imported)
+    };
+  }
+
+  /**
+   * What follows an option expecting a value is not a global option: nothing is loaded
+   */
+  @test({ timeout: 120000 })
+  globalOptionsAreNotReadAsValues() {
+    for (const [argv, option, value] of [
+      [["package", "--configOnly", "--output", "-draft"], "--output", "-draft"],
+      [["package", "--configOnly", "--output", "-dprod"], "--output", "-dprod"],
+      [["package", "--configOnly", "--output", "-d", "prod"], "--output", "-d"],
+      [["openapi", "--output", "-draft"], "--output", "-draft"],
+      // The option does not take what follows the deployment either
+      [["report", "build", "--title", "-draft", "title"], "--title", "-draft"],
+      [["report", "build", "-t", "-draft"], "-t", "-draft"],
+      [["report", "build", "--depth", "--deployment=prod", "3"], "--depth", "--deployment=prod"],
+      [["report", "build", "--title", "--no-tty"], "--title", "--no-tty"],
+      [["report", "build", "--title", "--log-stream", "stdout"], "--title", "--log-stream"],
+      [["report", "build", "--title", "--no-console-patch"], "--title", "--no-console-patch"],
+      [["report", "build", "--log-stream", "-draft"], "--log-stream", "-draft"],
+      [["report", "build", "--title"], "--title", "-<value>"],
+      [["task", "create", "--title", "-draft"], "--title", "-draft"],
+      [["task", "create", "--any", "-draft"], "--any", "-draft"],
+      [["task", "create", "--json", "-draft"], "--json", "-draft"],
+      [["task", "create", "-f", "-draft"], "-f", "-draft"]
+    ] as [string[], string, string][]) {
+      const { status, stdout, stderr, imported } = this.run(...argv);
+      const line = argv.join(" ");
+      assert.deepStrictEqual([status, imported], [1, false], `${line}: ${stderr}`);
+      const message = `Option '${option}' requires a value: one starting with '-' is written '${option}=${value}'\n`;
+      // --log-stream stdout moves the errors too
+      assert.ok(`${stdout}${stderr}`.includes(message), `${line}: ${stderr}`);
+      assert.doesNotMatch(stdout, /"env"/, line);
+    }
+  }
+
+  /**
+   * With `=`, the value can start with a dash; after a flag, the deployment is read
+   */
+  @test({ timeout: 60000 })
+  dashValuesAreKept() {
+    const output = this.run("package", "--configOnly", "--output=-draft");
+    assert.strictEqual(output.status, 0, output.stderr);
+    assert.strictEqual(JSON.parse(readFileSync(join(this.app, "-draft"), "utf-8")).parameters.env, "base");
+    const selected = this.run("package", "--configOnly", "--output=-dprod", "-draft");
+    assert.strictEqual(selected.status, 0, selected.stderr);
+    assert.strictEqual(JSON.parse(readFileSync(join(this.app, "-dprod"), "utf-8")).parameters.env, "raft");
+    for (const [argv, expected] of [
+      [["--title=-draft", "--depth", "-3"], { title: "-draft", depth: -3, env: "base" }],
+      [["-t=-draft", "-dprod"], { title: "-draft", env: "prod" }],
+      [["--verbose", "-draft"], { verbose: true, env: "raft" }],
+      [["--title", "", "-d", "prod"], { title: "", env: "prod" }]
+    ] as [string[], any][]) {
+      const { status, stdout, stderr } = this.run("report", "build", ...argv);
+      assert.strictEqual(status, 0, stderr);
+      assert.deepStrictEqual(JSON.parse(stdout), expected);
+    }
   }
 }

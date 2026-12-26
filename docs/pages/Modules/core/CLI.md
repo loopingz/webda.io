@@ -217,7 +217,8 @@ webda -d production serve
 webda serve -d production
 ```
 
-`--deployment`, `--log-stream`, `--console-patch` and `--tty` are read before the application is loaded. Giving one of them
+`--deployment`, `--log-stream`, `--console-patch` and `--tty` are read before the application is loaded. The deployment
+and the code of the application are only loaded once the arguments are valid. Giving one of them
 twice with different values is an error. `-d` always selects the deployment: a command cannot use the letter for one of its
 own options (its alias is dropped with a warning), and `-d` cannot be grouped with other letters (`-wd production`).
 
@@ -235,6 +236,8 @@ webda serve -- -d production   # No command takes arguments after '--': -d produ
 - The parameters of a `@Command` method are its options: such a command takes no positional argument.
 - An operation declares the properties of its input schema as options, with `--json` and `--file`, and the `uuid` of an
   object as positional.
+- An option expecting a value never takes an argument starting with `-`, and what follows it is not read as another option:
+  `webda package --output -draft` is refused, write `--output=-draft`.
 - Nothing after `--` is parsed, and no command takes such arguments: they are refused too. Some package managers pass the
   `--` of `pnpm run serve -- -d production` to the script: write `pnpm run serve -d production`.
 

@@ -33,7 +33,7 @@ export function kebabCase(name: string): string {
  * @param argv - the raw CLI arguments
  * @param name - the option
  * @returns the value (`"true"` or `"false"` for a boolean option, empty when missing), undefined when the option is
- *   not given, and the arguments without the option
+ *   not given, and the arguments with the option written `--name=value` where it was
  * @throws CodeError DUPLICATE_OPTION if the option is given twice with different values
  * @throws CodeError INVALID_ARGUMENTS if an option taking a value is negated
  */
@@ -78,6 +78,8 @@ function readEarlyOption(argv: string[], name: keyof typeof EARLY_OPTIONS): { va
       );
     }
     value = current;
+    // Kept in place: yargs must not take what follows it as the value of the option before it
+    remaining.push(`--${name}=${current}`);
   }
   return { value, argv: [...remaining, ...argv.slice(end)] };
 }
@@ -135,7 +137,8 @@ export function isCompletionRequest(argv: string[]): boolean {
  * command, up to `--`.
  *
  * @param argv - the raw CLI arguments
- * @returns the deployment name and the arguments without the deployment option
+ * @returns the deployment name and the arguments with the deployment as `--deployment=<name>`, the only syntax yargs reads
+ *   like this function
  * @throws CodeError DEPLOYMENT_REQUIRED if the name is missing
  * @throws CodeError DUPLICATE_OPTION if two different deployments are given
  */
@@ -145,7 +148,7 @@ export function extractDeploymentArgument(argv: string[]): { deployment?: string
     throw new WebdaError.CodeError("DEPLOYMENT_REQUIRED", "Option -d (--deployment) requires a deployment name");
   }
   const separator = remaining.indexOf("--");
-  const grouped = remaining.find((arg, index) => (separator < 0 || index < separator) && /^-[a-zA-Z]+d$/.test(arg));
+  const grouped = remaining.find((arg, index) => (separator < 0 || index < separator) && /^-[a-zA-Z]+d(=|$)/.test(arg));
   if (grouped) {
     // yargs reads it as -d, too late to load the deployment
     throw new WebdaError.CodeError(
@@ -388,13 +391,27 @@ function describeUnknown(names: string[], argv: string[]): UnknownArgument[] {
 }
 
 /**
+ * Error for an option without its value: yargs does not take an argument starting with `-` as a value
+ *
+ * @param name - the option as yargs reports it
+ * @param argv - the arguments typed
+ * @returns the message, with the syntax for such a value
+ */
+function missingValueMessage(name: string, argv: string[]): string {
+  const option = findOption(argv, [name.length === 1 ? name : kebabCase(name)]);
+  const next = argv[argv.lastIndexOf(option) + 1];
+  const value = next?.startsWith("-") ? next : "-<value>";
+  return `Option '${option}' requires a value: one starting with '-' is written '${option}=${value}'`;
+}
+
+/**
  * Refuse the arguments a command does not declare, instead of ignoring them
  *
  * An unknown option, an extra positional or anything after `--` rejects the parsing with an error holding the usage
  * of the command, the argument, and what to use instead for a removed command or option.
  *
  * @param cli - the CLI, its commands calling {@link enterCommand}
- * @param argv - the arguments parsed
+ * @param argv - the arguments as typed
  * @param program - the program name
  * @param available - top-level commands of the application
  * @returns the CLI
@@ -445,7 +462,8 @@ export function strictArguments(cli: Argv, argv: string[], program: string, avai
           lines.push(formatHint(REMOVED_COMMANDS.config));
         }
         if (!unknown.length) {
-          lines.unshift(message ?? error.message);
+          const missing = /^Not enough arguments following: (.*)$/.exec(message ?? "")?.[1];
+          lines.unshift(missing ? missingValueMessage(missing, parsed) : (message ?? error.message));
         }
         // yargs gives its usage object, not the CLI its types declare
         const help = (usage as unknown as { help(): string }).help();

@@ -280,13 +280,23 @@ export class Application {
   static _runner: (app: Application) => Promise<void>;
 
   /**
+   * Read the configuration and the modules metadata, without importing any code nor applying the deployment
+   *
+   * Optional: {@link load} does it when needed.
+   */
+  @InstanceCache()
+  async prepare(): Promise<void> {
+    await this.loadConfiguration(this.configurationFile);
+  }
+
+  /**
    * Import all required modules
    * @returns the result
    */
   @ApplicationState({ start: "loading", end: "ready" })
   @InstanceCache()
   async load(): Promise<this> {
-    await this.loadConfiguration(this.configurationFile);
+    await this.prepare();
     this.applyCurrentDeployment();
     await this.loadModule(this.baseConfiguration.cachedModules);
     return this;

@@ -115,6 +115,7 @@ const KNOWN_PARAMS: Record<string, { positional?: string; options?: Record<strin
       query: {
         type: "string",
         alias: "q",
+        requiresArg: true,
         describe: "Search query (WebdaQL filter, or SELECT f1, f2.g WHERE ... for partial results)"
       },
       count: { type: "boolean", describe: "Also return the total of the query" }
@@ -156,10 +157,14 @@ function schemaToOptions(schema: JSONSchema7): Record<string, Options> {
   for (const [name, prop] of Object.entries(schema.properties)) {
     if (typeof prop === "boolean") {
       // `true` accepts any value, `false` none
-      if (prop) opts[name] = { describe: name };
+      if (prop) opts[name] = { describe: name, requiresArg: true };
       continue;
     }
-    const o: Options = { describe: prop.description || name, demandOption: false };
+    const o: Options = {
+      describe: prop.description || name,
+      demandOption: false,
+      requiresArg: prop.type !== "boolean"
+    };
     if (prop.type === "number" || prop.type === "integer") o.type = "number";
     else if (prop.type === "boolean") o.type = "boolean";
     else if (prop.type === "array") o.type = "array";
@@ -248,8 +253,8 @@ function addOperationOptions(y: Argv, op: OperationEntry, ops: OperationsFile): 
   // Add custom input options from schema
   if (hasInput && (!paramDef || paramDef.request)) {
     // Offer both raw JSON/file and per-property CLI options
-    y.option("json", { type: "string", describe: "JSON input (inline)" });
-    y.option("file", { type: "string", alias: "f", describe: "JSON input from file" });
+    y.option("json", { type: "string", requiresArg: true, describe: "JSON input (inline)" });
+    y.option("file", { type: "string", alias: "f", requiresArg: true, describe: "JSON input from file" });
     for (const [name, opt] of Object.entries(schemaToOptions(ops.schemas[op.input] ?? {}))) {
       // The positional is not an option
       if (name === paramDef?.positional) continue;
@@ -548,6 +553,8 @@ function addCommandArgs(y: Argv, name: string, info: Pick<ServiceCommandInfo, "a
   for (const [argName, argDef] of Object.entries(args)) {
     declareOption(y, argName, {
       type: argDef.type as "string" | "number" | "boolean",
+      // Else `--output -draft` is an empty output and the options -d -r -a -f -t
+      requiresArg: argDef.type !== "boolean",
       default: argDef.default,
       alias: argDef.alias,
       description: argDef.description,
@@ -1223,8 +1230,10 @@ export type MatchedCommand =
  * What the command line of an application is made of
  */
 export interface CommandLineDefinition {
-  /** Arguments to parse, without the deployment selection */
+  /** Arguments to parse, the deployment normalized by {@link extractDeploymentArgument} */
   argv: string[];
+  /** Arguments as typed, named by the errors: `argv` by default */
+  typed?: string[];
   /** Program name */
   program: string;
   /** Service commands, from {@link collectServiceCommands} */
@@ -1267,7 +1276,7 @@ export function createCommandLine(
   const { argv, program, serviceCommands, operations: ops } = definition;
   const cli = yargs(argv).scriptName(program).usage("$0 <command> [options]");
 
-  // Extracted from raw argv before loading the application; declared here for --help
+  // Extracted from raw argv; declared here for --help, and to end the option before it
   cli.option("deployment", {
     alias: "d",
     type: "string",
@@ -1277,6 +1286,7 @@ export function createCommandLine(
   // Logging options are applied from raw argv before parsing; declared here for --help and validation
   cli.option("log-stream", {
     choices: LOG_STREAM_CHOICES,
+    requiresArg: true,
     default: "auto",
     description: "Where logs go: auto sends them to stderr when stdout is not a TTY"
   });
@@ -1373,8 +1383,13 @@ export function createCommandLine(
     });
   }
 
+  // Already applied: not an argument of the command, which can have a parameter of this name
+  cli.middleware(args => {
+    delete args.deployment;
+    delete args.d;
+  });
   cli.completion("completion", false as any).help();
-  return strictArguments(cli, argv, program, topLevelCommands(serviceCommands, ops));
+  return strictArguments(cli, definition.typed ?? argv, program, topLevelCommands(serviceCommands, ops));
 }
 
 /**
@@ -1404,7 +1419,9 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
         app.setCurrentDeployment(deployment);
       }
       useInstanceStorage().application = app;
-      await app.load();
+      // The commands are known without the deployment nor the code of the application: both are loaded once the
+      // arguments are valid
+      await app.prepare();
 
       // Operation commands, if operations.json exists, selected by webda.cli like the service commands
       const opsPath = join(appPath, ".webda", "operations.json");
@@ -1447,6 +1464,7 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
       const cli = createCommandLine(
         {
           argv: cliArgv,
+          typed: rawArgv,
           program: options.name ?? cliConfiguration?.name ?? "webda",
           serviceCommands,
           operations: ops,
@@ -1461,6 +1479,7 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
       if (!matchedCommand) {
         throw new WebdaError.CodeError("COMMAND_REQUIRED", `${await cli.getHelp()}\n\nSpecify a command`);
       }
+      await app.load();
 
       if (matchedCommand.type === "operation") {
         // Execute the operation through Core

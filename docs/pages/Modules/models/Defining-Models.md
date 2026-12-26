@@ -114,6 +114,10 @@ export class User extends UuidModel {
 
 Supported JSDoc tags: `@minLength`, `@maxLength`, `@pattern`, `@format`, `@minimum`, `@maximum`, `@readonly`, `@enum`, `@default`. See [@webda/content-mapper Validation](../content-mapper/README.md).
 
+A union of literals is already an enum in the schema: `status: "draft" | "published"` needs no tag. Keep `@enum` for an
+attribute whose type is wider than the values it accepts, such as `/** @enum ["eu", "us"] */ region: string`. The tag
+replaces the values of the type, so the two must not be written together.
+
 ### Text sanitization — `@sanitize`
 
 Every string a client sends is HTML-sanitized before it reaches a model: tags are removed and `&`, `<`, `>` are escaped. That is the right default for anything a page may render as is, and the wrong one for other kinds of text: a name is stored as `R&amp;D` instead of `R&D`, `Tom <3 Jerry` as `Tom `, and a Markdown source loses its quotes and code samples.
@@ -322,7 +326,7 @@ export class Post extends Model {
   /** @maxLength 500 */
   excerpt?: string;
 
-  /** @enum ["draft", "published", "archived"] */
+  // The union is the enum of the schema
   status!: "draft" | "published" | "archived";
 
   /** @minimum 0 */

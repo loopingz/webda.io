@@ -66,7 +66,6 @@ export class Post extends Model {
 
   /**
    * Publication status
-   * @enum ["draft", "published", "archived"]
    */
   status!: "draft" | "published" | "archived";
 

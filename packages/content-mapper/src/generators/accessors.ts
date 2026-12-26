@@ -495,13 +495,18 @@ function render(r: Resolved): { text: string; origins: EditOrigin[] } {
     if (r.defaultExpr === undefined) {
       lines.push(`${i}  return ${slot} ??= new ${r.runtimeClass}(${r.ctorArg ?? ""}) as ${r.typeText};`);
     } else {
-      pushDefault(`${i}  if (${slot} === undefined) this.${r.name} = `);
+      lines.push(`${i}  if (${slot} === undefined) {`);
+      // The setter accepts more than the declared type
+      pushDefault(`${i}    const initial: ${r.typeText} = `);
+      lines.push(`${i}    this.${r.name} = initial;`);
+      lines.push(`${i}  }`);
       lines.push(`${i}  return ${slot};`);
     }
-  } else if (r.defaultExpr === undefined) {
-    lines.push(`${i}  return ${slot};`);
   } else {
-    pushDefault(`${i}  return ${slot} ?? `);
+    // Returned alone, the initialiser is checked against the declared type: the slot is `any`, and so is
+    // `slot ?? initialiser`, which also splits an initialiser made of `||` or `? :`.
+    if (r.defaultExpr !== undefined) pushDefault(`${i}  if (${slot} == null) return `);
+    lines.push(`${i}  return ${slot};`);
   }
   lines.push(`${i}}`);
   lines.push(`${i}set ${r.name}(value: ${r.setterType}) {`);

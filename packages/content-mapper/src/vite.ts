@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import type { Plugin } from "vite";
 import { WarmSession } from "./session.ts";
+import { rewrittenSourceMap } from "./source-maps.ts";
 
 /** Options for {@link webdaContentMapper} */
 export interface WebdaContentMapperOptions {
@@ -50,7 +51,8 @@ export function webdaContentMapper(options: WebdaContentMapperOptions = {}): Plu
       if (!outcome.editCount) {
         return undefined;
       }
-      return { code: outcome.text, map: null };
+      // Vite puts the map of its own compilation after this one: a stack trace and a breakpoint are at the authored lines
+      return { code: outcome.text, map: rewrittenSourceMap(file, { original: code, edits: outcome.edits }) };
     },
     /**
      * Build end

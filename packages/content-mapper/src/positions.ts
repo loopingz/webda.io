@@ -141,6 +141,15 @@ export function authoredPositions(file: RewrittenFile): (position: Position) => 
 }
 
 /**
+ * Split a text in lines, as TypeScript does
+ * @param text - the text
+ * @returns the lines, without their terminator
+ */
+export function linesOf(text: string): string[] {
+  return text.split(/\r\n|[\n\r\u2028\u2029]/);
+}
+
+/**
  * Create the function that moves a diagnostic of the rewritten sources to the authored ones: its position, its code
  * frame, its chained messages and its related information, each in its own file
  * @param files - the rewritten files, by name; a diagnostic of any other file is right already

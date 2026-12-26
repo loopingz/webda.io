@@ -7,10 +7,11 @@
  */
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { authoredPositions, type RewrittenFile } from "./positions.ts";
+import { applyEdits } from "./plan.ts";
+import { authoredPositions, linesOf, type RewrittenFile } from "./positions.ts";
 
 /** What is read and changed in a map; TypeScript writes one for each source. */
-interface SourceMap {
+export interface SourceMap {
   /** Paths of the sources. */
   sources: string[];
   /** Their text, with `inlineSources`. */
@@ -87,6 +88,34 @@ function moveMappings(mappings: string, move: ReturnType<typeof authoredPosition
     return numbers.map(encode).join("");
   };
   return mappings.replace(/[^,;]+/g, moveSegment);
+}
+
+/**
+ * Create the map from a rewritten text to the authored one, for the tools that compile the rewritten text themselves
+ * @param fileName - the authored file
+ * @param file - its text and its edits
+ * @returns the map, with a position for each word and each sign
+ */
+export function rewrittenSourceMap(
+  fileName: string,
+  file: RewrittenFile
+): Required<SourceMap> & { version: 3; names: string[] } {
+  const move = authoredPositions(file);
+  let last = { line: 0, character: 0 };
+  const mappings = linesOf(applyEdits(file.original, file.edits)).map((text, line) => {
+    let column = 0;
+    const segments: string[] = [];
+    for (const { index } of text.matchAll(/[\w$]+|\s+|[^\w$\s]/g)) {
+      const to = move({ line, character: index });
+      // All of a generated line can be at the same place
+      if (segments.length && to.line === last.line && to.character === last.character) continue;
+      segments.push([index - column, 0, to.line - last.line, to.character - last.character].map(encode).join(""));
+      column = index;
+      last = to;
+    }
+    return segments.join(",");
+  });
+  return { version: 3, sources: [fileName], sourcesContent: [file.original], names: [], mappings: mappings.join(";") };
 }
 
 /**

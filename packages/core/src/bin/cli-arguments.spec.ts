@@ -462,13 +462,16 @@ class CliStrictArgumentsTest {
       }
     }
     // Without Core, there is nothing to debug nor to restart
-    for (const option of ["--devMode", "--dev-mode", "--watch"]) {
+    for (const option of ["--devMode", "--dev-mode", "--watch", "-w"]) {
       const { codes, error, calls } = await this.run("config", "encrypt", option);
       assert.deepStrictEqual([codes, calls], [[1], []], option);
       assert.match(error, new RegExp(`Option '${option}' has no effect on command 'webda config encrypt'\n$`));
       // Nor listed in its usage
       assert.doesNotMatch(error, /^ .*--(devMode|watch|dry-run)/m);
     }
+    // The letter grouped with an unknown one, then a positional of one letter
+    assert.match((await this.run("serve", "-zy")).error, /Unknown option '-z' for.*\nUnknown option '-y' for/);
+    assert.match((await this.run("serve", "w")).error, /Unknown argument 'w' for command 'webda serve'\n$/);
     for (const option of ["--no-d", "--no-deployment"]) {
       const { codes, error, calls } = await this.run("package", option);
       assert.deepStrictEqual([codes, calls], [[1], []]);

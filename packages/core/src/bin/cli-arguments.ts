@@ -344,6 +344,26 @@ interface UnknownArgument {
 }
 
 /**
+ * Find an option in the arguments typed
+ *
+ * @param argv - the arguments
+ * @param names - the names of the option in kebab-case, and its letters
+ * @returns the option as typed, without its value (`--name`, `--no-name`, `-n`), undefined when it is not given
+ */
+function findOption(argv: string[], names: string[]): string | undefined {
+  const long = argv
+    .filter(arg => arg.startsWith("--"))
+    .map(arg => arg.replace(/=.*$/s, ""))
+    // --a.b sets the option `a`
+    .find(arg => names.some(name => [name, `no-${name}`].includes(kebabCase(arg.substring(2)).split(".")[0])));
+  // Letters can be grouped: -abc
+  const letter = names.find(
+    name => name.length === 1 && argv.some(arg => /^-[a-z]/i.test(arg) && arg.split("=")[0].includes(name))
+  );
+  return long ?? (letter && `-${letter}`);
+}
+
+/**
  * Match the names reported by yargs with the arguments typed
  *
  * @param names - the unknown names, an option in camelCase and kebab-case being reported twice
@@ -353,16 +373,13 @@ interface UnknownArgument {
 function describeUnknown(names: string[], argv: string[]): UnknownArgument[] {
   const unknown = new Map<string, UnknownArgument>();
   for (const reported of names) {
-    const name = kebabCase(reported);
-    const typed = argv
-      .filter(arg => arg.startsWith("--"))
-      .map(arg => arg.replace(/=.*$/s, ""))
-      // --a.b sets the option `a`
-      .find(arg => [name, `no-${name}`].includes(kebabCase(arg.substring(2)).split(".")[0]));
+    const name = reported.length === 1 ? reported : kebabCase(reported);
+    // `--watch` is reported for `-w`
+    const spellings = [name, ...Object.keys(OPTION_SPELLINGS).filter(spelling => OPTION_SPELLINGS[spelling] === name)];
+    // A positional of one letter is not the option of this letter
+    const typed = name.length === 1 && argv.includes(name) ? undefined : findOption(argv, spellings);
     if (typed) {
       unknown.set(name, { name, typed, option: true });
-    } else if (/^[a-z]$/i.test(reported) && !argv.includes(reported)) {
-      unknown.set(reported, { name: reported, typed: `-${reported}`, option: true });
     } else {
       unknown.set(reported, { name: reported, typed: reported, option: false });
     }

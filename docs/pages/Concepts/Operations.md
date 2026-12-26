@@ -253,6 +253,27 @@ Dry mode can be activated via:
    ```
 3. **Programmatically**: Using the `runDryRun(fn)` helper in tests or scripts.
 
+## Input limits
+
+The input of an operation is parsed and sanitized before anything else runs. It can nest up to 1,000 levels of arrays
+and objects: beyond it, the request is refused with a `400` (`Input nests more than 1000 levels`), on every transport
+(REST, GraphQL arguments, gRPC and MCP). Most of the code that handles an input is recursive, so a deeper one would fail
+later, half-way through. Change the limit with `parameters.maxInputDepth`:
+
+```json
+{
+  "parameters": {
+    "maxInputDepth": 100
+  }
+}
+```
+
+The messages of a streamed input are not sanitized, so the limit does not apply to them, nor to a value read with the
+`raw` option of `getInput()`.
+
+An input that does not match its schema is a `400` whose `details.errors` lists the first 100 validation errors; the
+message ends with the number of the others (`; and 12 more`).
+
 ## Operation lifecycle and transactions
 
 `callOperation` runs every operation through the same steps, whatever the transport:

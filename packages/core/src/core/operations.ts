@@ -11,6 +11,7 @@ import { OperationContext } from "../contexts/operationcontext.js";
 import {
   DEFAULT_SANITIZE_OPTIONS,
   getSanitizeModes,
+  InputTooDeep,
   SanitizerUnavailable,
   type SanitizeModes
 } from "../contexts/sanitize.js";
@@ -319,7 +320,14 @@ function computeStreaming(definition: OperationDefinition): OperationStreaming {
 }
 
 /**
- * Turn an AJV validation error into the BadRequest an operation answers
+ * Validation errors an operation answers: each one names its whole path, so an input that is wrong everywhere would
+ * be answered with far more than what was sent
+ */
+const MAX_REPORTED_ERRORS = 100;
+
+/**
+ * Turn an AJV validation error into the BadRequest an operation answers, with its first {@link MAX_REPORTED_ERRORS}
+ * errors
  * @param operationId - the operation
  * @param err - the validation error
  * @returns the error to throw
@@ -329,7 +337,9 @@ function invalidInput(operationId: string, err: ValidationError): WebdaError.Bad
   // message so the client can tell *which* field is invalid; attach the
   // raw `errors[]` as structured `details` so consumers can map errors
   // to fields without parsing the string.
-  const summary = err.errors
+  const errors = err.errors.slice(0, MAX_REPORTED_ERRORS);
+  const omitted = err.errors.length - errors.length;
+  const summary = errors
     .map(e => {
       const path =
         e.instancePath ||
@@ -337,7 +347,10 @@ function invalidInput(operationId: string, err: ValidationError): WebdaError.Bad
       return `${path} ${e.message}`;
     })
     .join("; ");
-  return new WebdaError.BadRequest(`${operationId} InvalidInput: ${summary}`, { errors: err.errors });
+  return new WebdaError.BadRequest(
+    `${operationId} InvalidInput: ${summary}${omitted > 0 ? `; and ${omitted} more` : ""}`,
+    { errors }
+  );
 }
 
 /**
@@ -739,8 +752,8 @@ async function getOperationInput(
   try {
     input = await readOperationBody(context, operationId);
   } catch (err) {
-    // A text that cannot be sanitized is never taken for an absent one
-    if (err instanceof SanitizerUnavailable) {
+    // A text that cannot be sanitized, or a body that is refused, is never taken for an absent one
+    if (err instanceof SanitizerUnavailable || err instanceof InputTooDeep) {
       throw err;
     }
     // No input (e.g., GET request)

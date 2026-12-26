@@ -160,6 +160,13 @@ export type UnpackedConfiguration = {
      */
     configurationEncryption?: ConfigurationEncryption;
     /**
+     * Levels of arrays and objects a client input can nest, on every transport: beyond it, the request is refused
+     * with a 400
+     *
+     * @default 1000
+     */
+    maxInputDepth?: number;
+    /**
      * Dry run configuration for operations
      */
     dryRun?: {

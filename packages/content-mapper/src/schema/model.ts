@@ -31,7 +31,7 @@ import type { Checker, Project, Signature, Type } from "typescript/sync";
 import type { ClassDeclaration, Node } from "typescript/ast";
 import { SchemaConverter } from "./converter.ts";
 import { hasGeneratedJSON, ownSerialiser } from "./publicform.ts";
-import { pruneServerOnly } from "./serveronly.ts";
+import { pruneServerOnly, removeServerOnly } from "./serveronly.ts";
 import type { JSONSchema7 } from "./types.ts";
 
 /** The three views of a model, as recorded in `webda.module.json`. */
@@ -127,15 +127,18 @@ export function generateModelSchemas(declaration: ClassDeclaration, options: Mod
     if (!declared?.properties) return shape;
     // The documentation of the model, not the one of a utility type such as `Omit`
     declared.description = shape.description;
-    if (!ownDTO) {
-      // The default `toDTO()` removes them from the JSON form
-      const removed = Object.entries<any>((ServerOnly as any)?.properties ?? {})
-        .filter(([, property]) => property.serverOnly === true)
-        .map(([name]) => name);
-      removed.forEach(name => delete declared.properties![name]);
-      declared.required = declared.required?.filter(name => !removed.includes(name));
+    if (own.holder) {
+      const inherited = new Set(checker.getPropertiesOfType(own.holder).map(property => property.name));
+      const added = Object.keys(shape.properties!).filter(name => !inherited.has(name));
+      added.forEach(name => (declared.properties![name] = shape.properties![name]));
+      declared.required = [
+        ...(declared.required ?? []),
+        ...added.filter(name => shape.required?.includes(name))
+      ].sort();
+      declared.definitions = { ...shape.definitions, ...declared.definitions };
     }
-    return declared;
+    // The default `toDTO()` removes them from the JSON form
+    return !ownDTO && ServerOnly ? removeServerOnly(declared, ServerOnly) : declared;
   };
   return {
     Output: output(),

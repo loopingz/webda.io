@@ -83,6 +83,71 @@ describe("the public form of a model", () => {
     });
   });
 
+  it("removes what the default toDTO() does from a declared toJSON(), at any depth", () => {
+    const { Output } = schemasOf("Restating") as any;
+    expect(Object.keys(Output.properties)).toEqual([
+      "byName",
+      "creds",
+      "either",
+      "free",
+      "list",
+      "pair",
+      "tree",
+      "uuid"
+    ]);
+    const definitions = Output.definitions;
+    const read = (node: any) => (node.$ref ? definitions[decodeURIComponent(node.$ref.split("/").pop())] : node);
+    const attributes = (node: any) => Object.keys(read(node).properties);
+    const { creds, list, byName, pair, either, free } = Output.properties;
+    for (const node of [
+      creds,
+      read(list).items,
+      read(byName).additionalProperties,
+      read(pair).items[1],
+      read(either).anyOf.find((branch: any) => attributes(branch).includes("label"))
+    ]) {
+      expect(attributes(node)).toEqual(node === creds ? ["label"] : ["label", "next"]);
+      expect(read(node).required).toEqual(["label"]);
+    }
+    // The same type where nothing is kept for the server
+    expect(attributes(free)).toEqual(["hash", "label", "next"]);
+    expect(attributes(read(free).properties.next)).toEqual(["hash", "label", "next"]);
+    // A type holding itself
+    const { tree } = Output.properties;
+    expect(attributes(tree)).toEqual(["children", "label"]);
+    expect(read(read(tree).properties.children).items).toEqual(tree);
+    // No definition is left without use
+    const text = JSON.stringify(Output);
+    for (const name of Object.keys(definitions)) expect(text).toContain(`#/definitions/${encodeURIComponent(name)}"`);
+  });
+
+  it("follows the class for a type written from `this`", () => {
+    const { Output, Stored } = schemasOf("Without");
+    expect(summary(Output)).toEqual(["toDTO$return", ["createdAt", "name", "uuid"]]);
+    expect(Output.description).toBe(Stored.description);
+    const more = schemasOf("WithoutMore").Output as any;
+    expect(summary(more)).toEqual(["toDTO$return", ["createdAt", "extra", "name", "uuid"]]);
+    expect(more.properties.extra.description).toBe("Its own");
+    expect(more.required).toEqual(["createdAt", "extra", "name", "uuid"]);
+    // `toDTO()` of a class not using `this` returns the same attributes for every class
+    expect(summary(schemasOf("Inherited").Output)[1]).not.toContain("more");
+    const json = schemasOf("JsonWithoutMore").Output as any;
+    expect(summary(json)).toEqual(["toJSON$return", ["createdAt", "extra", "name", "uuid"]]);
+    expect(json.required).toEqual(["createdAt", "extra", "name", "uuid"]);
+    expect(Object.keys(json.definitions.Creds.properties)).toEqual(["label"]);
+    const optional = schemasOf("JsonOptionalMore").Output;
+    expect(summary(optional)).toEqual(["toJSON$return", ["extra", "name"]]);
+    expect(optional.required).toEqual(["extra"]);
+    expect(summary(schemasOf("Extended").Output)).toEqual(["toDTO$open", ALL]);
+  });
+
+  it("does not trust what TypeScript infers for a held object", () => {
+    const { definitions, properties } = schemasOf("InferredHolder").Output as any;
+    expect(Object.keys(properties)).toEqual(["createdAt", "dto", "json", "uuid"]);
+    expect(definitions.InferredJson.$webda).toBe("toJSON$open");
+    expect(definitions.InferredDTO.$webda).toBe("toDTO$open");
+  });
+
   it("says which attributes an open object never holds, and which object is not known", () => {
     const { Output, Stored } = schemasOf("Holder");
     expect(Output.propertyNames).toEqual({ not: { enum: ["hash", "internal", "own"] } });

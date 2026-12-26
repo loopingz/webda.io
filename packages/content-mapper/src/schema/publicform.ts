@@ -21,18 +21,29 @@ export interface OwnSerialiser {
    * The declared return type, undefined when it says nothing: not written, `any`, `unknown`, or the whole class (`this`)
    */
   returns?: Type;
+  /**
+   * The class the return type was read for, when it is a parent class: a generated `toJSON()` adds the attributes of the
+   * class to a type written from `this`
+   */
+  holder?: Type;
 }
 
+/** The utility types saying which attributes are left. */
+const NARROWING_TYPES = ["Omit", "Pick"];
+
 /**
- * Whether a type node names `this`: the class as a whole, whatever the method removes from it
+ * Whether a type node names `this`
  * @param node - the type node
+ * @param narrowed - whether `this` counts under an `Omit` or a `Pick`, which say which attributes are left. Alone it is
+ * the class as a whole, whatever the method removes from it
  * @returns true when it does
  */
-function mentionsThis(node: Node): boolean {
+function mentionsThis(node: Node, narrowed: boolean): boolean {
   if (node.kind === SyntaxKind.ThisType) return true;
+  if (!narrowed && NARROWING_TYPES.includes((node as any).typeName?.text)) return false;
   let found = false;
   node.forEachChild(child => {
-    found ||= mentionsThis(child);
+    found ||= mentionsThis(child, narrowed);
   });
   return found;
 }
@@ -96,9 +107,10 @@ export function ownSerialiser(
       const returns = checker.getReturnTypeOfSignature(signature);
       const known =
         method.type &&
-        !mentionsThis(method.type) &&
+        !mentionsThis(method.type, false) &&
         !(returns.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.TypeParameter));
-      return known ? { returns } : {};
+      if (!known) return {};
+      return holder !== type && mentionsThis(method.type, true) ? { returns, holder } : { returns };
     }
     // It adds the stored values to what the parent class returns
     const parent: any = checker.getTypeAtLocation(method.parent);

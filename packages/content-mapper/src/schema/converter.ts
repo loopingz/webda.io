@@ -511,8 +511,10 @@ export class SchemaConverter {
 
       if (this.mode === "dto-out" && context) {
         const produced = this.methodReturnType(type, ["toDTO", "toDto"], context);
-        if (produced) {
-          if (produced.flags & (TypeFlags.Void | TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Never)) return SKIP;
+        if (produced && produced.flags & (TypeFlags.Void | TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Never)) {
+          return SKIP;
+        }
+        if (produced && !this.undeclared(type, "toDTO")) {
           this.property(this.simplifyIntersection(produced), definition, path, node, depth + 1);
           return KEEP;
         }
@@ -529,9 +531,10 @@ export class SchemaConverter {
         // A `toJSON(): this` says nothing new; only a concrete return type is
         // worth substituting for the class shape.
         const ignored =
-          this.classShape &&
-          (flags & TypeFlags.Object) !== 0 &&
-          ownSerialiser(type, "toJSON", this.checker, this.project) !== undefined;
+          (this.mode === "dto-out" && this.undeclared(type, "toJSON")) ||
+          (this.classShape &&
+            (flags & TypeFlags.Object) !== 0 &&
+            ownSerialiser(type, "toJSON", this.checker, this.project) !== undefined);
         if (returned !== typeName && !(flags & TypeFlags.Any) && !ignored) {
           this.property(this.simplifyIntersection(serialized), definition, path, node, depth + 1);
           return KEEP;
@@ -544,9 +547,9 @@ export class SchemaConverter {
     const structural = this.structuralType(type);
     const shape = this.objectShape(structural, path);
     if (path !== "/" && this.mode === "dto-out") {
-      const own = ownSerialiser(type, "toJSON", this.checker, this.project);
-      // Its `toJSON()` may hide any of these attributes
-      if (own && !own.returns) shape.$webda = "toJSON$open";
+      // Its serialiser may hide any of these attributes
+      const method = (["toDTO", "toJSON"] as const).find(name => this.undeclared(type, name));
+      if (method) shape.$webda = `${method}$open`;
     }
     // Annotations already collected outranks the structural keywords.
     const merged: JSONSchema7 = { ...shape, ...definition };
@@ -559,6 +562,18 @@ export class SchemaConverter {
 
     this.registerDefinition(typeName, merged, definition, path);
     return KEEP;
+  }
+
+  /**
+   * Whether a class has a serialiser that does not declare what it returns: its type may be inferred, which says what
+   * the code is written like, not what it promises.
+   * @param type - the type of the class
+   * @param name - the serialiser
+   * @returns true when what it returns is not known
+   */
+  private undeclared(type: Type, name: "toDTO" | "toJSON"): boolean {
+    const own = ownSerialiser(type, name, this.checker, this.project);
+    return own !== undefined && !own.returns;
   }
 
   /**

@@ -68,6 +68,8 @@ export interface TransformOutcome extends MappedText {
    * Edit count
    */
   editCount: number;
+  /** The edits, on the text that was given. */
+  edits: Edit[];
   /** Generator diagnostics, for `TransformResult.diagnostics`. */
   diagnostics: GeneratedDiagnostic[];
 }
@@ -206,6 +208,7 @@ export class WarmSession {
       ...mapped,
       diagnostics,
       editCount: edits.length,
+      edits,
       timing: { snapshotMs, analyzeMs, spliceMs, totalMs: ms(t0), changed }
     };
   }

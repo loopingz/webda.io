@@ -1,0 +1,130 @@
+import { spawnSync } from "node:child_process";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { webdaContentMapper } from "./vite.ts";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const vitest = join(here, "..", "node_modules", "vitest");
+
+describe("the cache of Vitest", () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "content-mapper-cache-")));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  /**
+   * Write a file of the project
+   * @param file - its path
+   * @param text - its content
+   */
+  function write(file: string, text: string) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), text);
+  }
+
+  /**
+   * Run the test of the project, with its cache in the project
+   * @returns whether the model has the marker, or the output of a failure
+   */
+  function run(): string {
+    const { VITEST: _vitest, ...env } = process.env;
+    const { status, stdout, stderr } = spawnSync(process.execPath, [join(vitest, "vitest.mjs"), "run", "--root", dir], {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        ...env,
+        NO_COLOR: "1",
+        FORCE_COLOR: "0",
+        VITEST_FS_MODULE_CACHE: "true",
+        VITEST_FS_MODULE_CACHE_PATH: join(dir, "cache")
+      }
+    });
+    if (status) return stdout + stderr;
+    return readFileSync(join(dir, "result.txt"), "utf8");
+  }
+
+  it("does not give the code of another version of the plugin", () => {
+    const models = "node_modules/@webda/models";
+    write("package.json", `{ "type": "module" }`);
+    write(`${models}/package.json`, `{ "name": "@webda/models", "type": "module", "main": "index.js" }`);
+    write(
+      `${models}/index.js`,
+      `export const WEBDA_STORAGE = Symbol.for("webda.storage");\nexport class Model { [WEBDA_STORAGE] = {}; }\n`
+    );
+    write(
+      `${models}/index.d.ts`,
+      `export declare const WEBDA_STORAGE: unique symbol;\nexport declare class Model { [WEBDA_STORAGE]: any; }\n`
+    );
+    write(
+      "tsconfig.json",
+      JSON.stringify({
+        compilerOptions: { target: "es2022", module: "nodenext", types: [] },
+        include: ["src"],
+        exclude: ["src/*.spec.ts"]
+      })
+    );
+    write(
+      "vitest.config.mjs",
+      `import { webdaContentMapper } from "@webda/content-mapper/vite";\nexport default { plugins: [webdaContentMapper()] };\n`
+    );
+    write(
+      "src/task.model.ts",
+      `import { Model } from "@webda/models";\nexport class Task extends Model {\n  due: Date;\n}\n`
+    );
+    write(
+      "src/task.spec.ts",
+      `import { writeFileSync } from "node:fs";
+import { it } from "vitest";
+import { Task } from "./task.model.js";
+it("shows the code", () => {
+  const { get } = Object.getOwnPropertyDescriptor(Task.prototype, "due")!;
+  writeFileSync("result.txt", String(get!.toString().includes("marker")));
+});
+`
+    );
+    symlinkSync(vitest, join(dir, "node_modules", "vitest"), "junction");
+    // A copy of the package, that this test can change
+    const copy = join(dir, "node_modules/@webda/content-mapper");
+    mkdirSync(copy, { recursive: true });
+    cpSync(join(here, "../lib"), join(copy, "lib"), { recursive: true });
+    cpSync(join(here, "../package.json"), join(copy, "package.json"));
+    symlinkSync(join(here, "../node_modules"), join(copy, "node_modules"), "junction");
+    expect(run()).toBe("false");
+
+    // Another version, that generates something else
+    const plugin = join(copy, "lib/vite.js");
+    const text = readFileSync(plugin, "utf8");
+    const changed = text.replace(
+      "code: outcome.text",
+      `code: outcome.text.replace(/(get due\\(\\)[^{]*{)/, "$1 'marker';")`
+    );
+    expect(changed).not.toBe(text);
+    writeFileSync(plugin, changed);
+    expect(run()).toBe("true");
+  }, 60_000);
+
+  it("has the same key for the same code, and none without the cache", () => {
+    const keys = [1, 2].map(() => {
+      let key: string | undefined;
+      webdaContentMapper().configureVitest({ defineCacheKeyGenerator: generator => (key = generator()) });
+      return key;
+    });
+    expect(keys[0]).toMatch(/^[0-9a-f]{64}$/);
+    expect(keys[1]).toBe(keys[0]);
+    expect(() => webdaContentMapper().configureVitest({})).not.toThrow();
+  });
+});

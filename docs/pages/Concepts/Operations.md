@@ -272,7 +272,9 @@ The messages of a streamed input are not sanitized, so the limit does not apply 
 `raw` option of `getInput()`.
 
 An input that does not match its schema is a `400` whose `details.errors` lists the first 100 validation errors; the
-message ends with the number of the others (`; and 12 more`).
+message ends with the number of the others (`; and 12 more`). The size of the error does not depend on the input: a path
+over 256 characters is cut in the middle (`/labels/aaaa...(1500 characters omitted)...aaaa/names/0`), a message or a
+parameter over 1,024 characters too, and fewer errors are listed when they exceed 128 KB.
 
 ## Operation lifecycle and transactions
 

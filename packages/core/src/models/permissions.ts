@@ -6,6 +6,7 @@ import { runWithContext } from "../contexts/execution.js";
 import type { IOperationContext } from "../contexts/icontext.js";
 import { toOperationOutput } from "../contexts/output.js";
 import * as WebdaError from "../errors/errors.js";
+import { excerpt } from "../errors/excerpt.js";
 import { useApplication, useModel } from "../application/hooks.js";
 import { useDynamicService, useModelMetadata } from "../core/hooks.js";
 import { getModelSanitizeModes, getSanitizeMode, sanitizeString } from "../contexts/sanitize.js";
@@ -566,7 +567,7 @@ export function assertSelectFields(model: any, query: QueryValidator): void {
       segments.some(segment => segment === "__proto__" || segment === "constructor" || segment === "prototype") ||
       (allowed && !allowed.has(segments[0]))
     ) {
-      throw new WebdaError.BadRequest(`Unknown field "${field}"`);
+      throw new WebdaError.BadRequest(`Unknown field "${excerpt(field)}"`);
     }
   }
 }

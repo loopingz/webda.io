@@ -33,6 +33,11 @@ function getAjv(): Ajv & { rawSchema: Record<string, JSONSchema7> } {
   return ajvInstance;
 }
 /**
+ * Number of validation errors listed in an error: an input can hold millions of them
+ */
+export const MAX_VALIDATION_ERRORS = 100;
+
+/**
  * Copy from https://github.com/ajv-validator/ajv/blob/master/lib/runtime/validation_error.ts
  * It is not exported by ajv
  */
@@ -54,7 +59,12 @@ export class ValidationError extends Error {
    * @param errors - the validation error objects
    */
   constructor(errors: Partial<ErrorObject>[]) {
-    super(`validation failed: ${errors.map(e => e.message).join("; ")}`);
+    const omitted = errors.length - MAX_VALIDATION_ERRORS;
+    const summary = errors
+      .slice(0, MAX_VALIDATION_ERRORS)
+      .map(e => e.message)
+      .join("; ");
+    super(`validation failed: ${summary}${omitted > 0 ? `; and ${omitted} more` : ""}`);
     this.errors = errors;
     this.ajv = this.validation = true;
   }

@@ -17,7 +17,8 @@ import {
 } from "../contexts/sanitize.js";
 import { WebContext } from "../contexts/webcontext.js";
 import * as WebdaError from "../errors/errors.js";
-import { validateSchema, ValidationError } from "../schemas/hooks.js";
+import { MAX_VALIDATION_ERRORS, validateSchema, ValidationError } from "../schemas/hooks.js";
+import { excerpt } from "../errors/excerpt.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import { useApplication, useModel, useParameters } from "../application/hooks.js";
 import { useDynamicService, useModelMetadata, useService } from "./hooks.js";
@@ -320,14 +321,42 @@ function computeStreaming(definition: OperationDefinition): OperationStreaming {
 }
 
 /**
- * Validation errors an operation answers: each one names its whole path, so an input that is wrong everywhere would
- * be answered with far more than what was sent
+ * Size of the validation errors a refused input answers, in bytes of JSON: `details.errors` and their part of the
+ * message
  */
-const MAX_REPORTED_ERRORS = 100;
+const MAX_ERRORS_SIZE = 128 * 1024;
 
 /**
- * Turn an AJV validation error into the BadRequest an operation answers, with its first {@link MAX_REPORTED_ERRORS}
- * errors
+ * Number of characters kept of the message and of the parameters of a validation error
+ */
+const MAX_ERROR_TEXT = 1024;
+
+/**
+ * Cut the strings of a validation error that can hold a name found in the input
+ * @param error - the AJV error
+ * @returns the same error, with strings of a limited length
+ */
+function limitError(error: ValidationError["errors"][number]): ValidationError["errors"][number] {
+  const limited = { ...error };
+  limited.instancePath = excerpt(error.instancePath);
+  limited.message = excerpt(error.message, MAX_ERROR_TEXT);
+  limited.params = Object.fromEntries(
+    Object.entries(error.params).map(([key, value]) => [
+      key,
+      typeof value === "string" ? excerpt(value, MAX_ERROR_TEXT) : value
+    ])
+  );
+  if (error.propertyName !== undefined) {
+    limited.propertyName = excerpt(error.propertyName, MAX_ERROR_TEXT);
+  }
+  return limited;
+}
+
+/**
+ * Turn an AJV validation error into the BadRequest an operation answers
+ *
+ * Its size does not depend on the input: it holds the first {@link MAX_VALIDATION_ERRORS} errors, less when they
+ * exceed {@link MAX_ERRORS_SIZE}, and long names are cut.
  * @param operationId - the operation
  * @param err - the validation error
  * @returns the error to throw
@@ -337,18 +366,25 @@ function invalidInput(operationId: string, err: ValidationError): WebdaError.Bad
   // message so the client can tell *which* field is invalid; attach the
   // raw `errors[]` as structured `details` so consumers can map errors
   // to fields without parsing the string.
-  const errors = err.errors.slice(0, MAX_REPORTED_ERRORS);
+  const errors: ValidationError["errors"] = [];
+  const summary: string[] = [];
+  let size = 0;
+  for (const [i, error] of err.errors.slice(0, MAX_VALIDATION_ERRORS).entries()) {
+    const e = limitError(error);
+    // Reading a path makes the engine build it whole: release it before the next one
+    err.errors[i] = e;
+    const path = e.instancePath || ((e.params as any).missingProperty ? `/${(e.params as any).missingProperty}` : "/");
+    const line = `${path} ${e.message}`;
+    size += Buffer.byteLength(JSON.stringify([e, line]));
+    if (i > 0 && size > MAX_ERRORS_SIZE) {
+      break;
+    }
+    errors.push(e);
+    summary.push(line);
+  }
   const omitted = err.errors.length - errors.length;
-  const summary = errors
-    .map(e => {
-      const path =
-        e.instancePath ||
-        (e.params && (e.params as any).missingProperty ? `/${(e.params as any).missingProperty}` : "/");
-      return `${path} ${e.message}`;
-    })
-    .join("; ");
   return new WebdaError.BadRequest(
-    `${operationId} InvalidInput: ${summary}${omitted > 0 ? `; and ${omitted} more` : ""}`,
+    `${operationId} InvalidInput: ${summary.join("; ")}${omitted > 0 ? `; and ${omitted} more` : ""}`,
     { errors }
   );
 }

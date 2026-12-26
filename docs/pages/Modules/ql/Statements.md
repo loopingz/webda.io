@@ -108,7 +108,8 @@ A query without a field list returns whole objects, as before.
   more, and it does not make the store query cheaper.
 - The page, the `continuationToken` and the `total` are those of the same query without the field list. A token can
   be sent back with another field list.
-- `WHERE` and `ORDER BY` can use fields that are not selected.
+- `WHERE` and `ORDER BY` can use fields that are not selected, as long as they are in the Output schema: see
+  [What a client query can read](../../Concepts/Models/Models.md#what-a-client-query-can-read).
 
 **Projection rules** (`projectFields(object, paths)` of `@webda/ql`, applied to the `toDTO()` form of each row)
 
@@ -129,14 +130,15 @@ A query without a field list returns whole objects, as before.
 | Query                                                  | Message                                    |
 | ------------------------------------------------------ | ------------------------------------------ |
 | A field that is not in the model's Output schema       | `Unknown field "<path>"`                   |
-| A `__` segment (`SELECT __secret`, `SELECT a.__hash`)  | `Private fields cannot be queried`         |
+| A `WHERE` or `ORDER BY` field a client cannot read     | `Unknown field "<path>"`                   |
 | A `constructor` or `prototype` segment                 | `Unknown field "<path>"`                   |
 | Aggregate functions or `GROUP BY`                      | `Aggregations are not accepted by queries` |
 | More than 64 paths, or a path of more than 16 segments | a message giving the limit                 |
 
-A selected path must start with a field of the Output schema of the model or of one of its subclasses (a query on a
-model returns the rows of its subclasses), or with a primary key field. The rest of a dotted path is not checked: a
-sub-path that does not exist is absent from the results. A model without Output schema metadata is not checked at all.
+A selected path must be in the Output schema of the model or of one of its subclasses (a query on a model returns the
+rows of its subclasses), or start with a primary key field. What is under a part that the schema does not describe
+(`any`, a record of `any`) is accepted, and is absent from the results when it does not exist. The selected paths of a
+model without Output schema metadata are not checked: they are read from what is sent.
 A field that `toDTO()` hides from the caller is absent too, not an error: whether it is visible can depend on the row.
 
 **Per transport**

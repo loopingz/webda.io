@@ -171,6 +171,27 @@ Only the first and the third are reported: with `JSON.stringify()`, the query co
 quotes and finds nothing, and a whole filter interpolated in the template is quoted as one value. A query built in a
 variable is not escaped: put its values in [parameters](../Modules/ql/Parameters.md).
 
+## Attributes in the client queries
+
+A query sent by a client can only filter and sort on the attributes of the output schema of the model
+([rule](../Concepts/Models/Models.md#what-a-client-query-can-read)). This is a breaking change for the clients that
+filtered on an attribute the API does not send: they are answered `400` with `Unknown field "<path>"` (it was
+`Private fields cannot be queried` for a `@serverOnly` attribute, and accepted for the others).
+
+What to do:
+
+- build every package that has models again with `webdac build`, the ones your models extend first: **every filter is
+  refused on a model built before**. This also corrects the schema of the models that extend a class of another package,
+  such as `class User extends WebdaUser`: their default `toDTO()` sent the `@serverOnly` attributes of the behaviors
+  they hold;
+- on a model overriding `toDTO()` or `toJSON()`, declare what it returns
+  ([how](../Concepts/Models/Models.md#what-todto-returns)): clients cannot filter on it otherwise. The API contracts of
+  the model then follow the declared type;
+- for a filter that clients need on an attribute they do not see, write an operation that takes the value and runs the
+  query on the server.
+
+`assertNoPrivateFields()` of `@webda/core` is replaced by `assertVisibleFields(query, model)`.
+
 ## `_creationDate` and `_lastUpdate`
 
 Webda 3 set `_creationDate` when an object was created and `_lastUpdate` on every write, on every model. Webda 4

@@ -84,7 +84,7 @@ needs `micromark` and `micromark-util-decode-string` installed in the applicatio
 
 A scope query is a WebdaQL filter, empty to sync the whole model. Requests are rejected with a `400` when there is no
 scope, more than `maxScopes`, a model the service does not sync, a query longer than `maxQueryLength`, a syntax error,
-a `DELETE` / `UPDATE` statement or a field list, a private field, or a `LIMIT`, `OFFSET` or `ORDER BY`.
+a `DELETE` / `UPDATE` statement or a field list, a field that is not in the output schema, or a `LIMIT`, `OFFSET` or `ORDER BY`.
 
 A scope query is not HTML-sanitized (comparisons with `<` and `>` work); the server sanitizes its string literals
 like the attribute they are compared with, so `title = 'R&D'` matches the text a client pushed as `R&D`. The client

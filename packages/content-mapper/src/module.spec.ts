@@ -1142,6 +1142,68 @@ describe("module primary key separator", () => {
     }
   });
 
+  it("refuses the visibility tags TypeScript does not read", () => {
+    const tmpDir = realpathSync(mkdtempSync(join(tmpdir(), "content-mapper-docs-")));
+    try {
+      const modelsPkg = join(tmpDir, "node_modules", "@webda", "models");
+      mkdirSync(modelsPkg, { recursive: true });
+      mkdirSync(join(tmpDir, "src"));
+      writeFileSync(join(modelsPkg, "package.json"), JSON.stringify({ name: "@webda/models", types: "index.d.ts" }));
+      writeFileSync(join(modelsPkg, "index.d.ts"), "export class Model { a: string; /** @serverOnly */ b: string; }\n");
+      writeFileSync(join(tmpDir, "package.json"), JSON.stringify({ name: "app" }));
+      writeFileSync(
+        join(tmpDir, "tsconfig.json"),
+        JSON.stringify({ compilerOptions: { strict: false, types: [] }, include: ["src/**/*"] })
+      );
+      writeFileSync(
+        join(tmpDir, "src", "users.model.ts"),
+        `import { Model } from "@webda/models";
+declare function Dec(): any;
+export class User extends Model {
+  name: string; /** @serverOnly */ same: string;
+  /** @serverOnly */ read: string;
+  /**
+   * Read too
+   * @readOnly
+   */
+  above: string;
+  @Dec() /** @readOnly */ decorated: string;
+  /** @serverOnly */ /** Documented twice */ twice: string;
+  held: { /** @serverOnly */ inline: string; plain: string };
+  [key: string]: any; /** Not a visibility */ other: string;
+  before: string; /** @readonly */
+  constructor(/** @readOnly */ public parameter: string) { super(); }
+  last: string; /** @SchemaIgnore */
+}
+export class Empty {}
+`
+      );
+      const session = openSession(join(tmpDir, "tsconfig.json"), tmpDir);
+      try {
+        const { errors, module } = generateWebdaModule(session.ctx, { appPath: tmpDir, namespace: "Test" });
+        const message = (tag: string, place: string) =>
+          `${join(tmpDir, "src", "users.model.ts")}: @${tag} is not read ${place}: TypeScript ignores this comment. ` +
+          "Write it in the last comment above the attribute, on a line of its own";
+        expect(errors).toEqual([
+          message("serverOnly", "before same in User"),
+          message("readOnly", "before decorated in User"),
+          message("serverOnly", "before twice in User"),
+          message("readonly", "in User"),
+          message("SchemaIgnore", "at the end of User"),
+          message("serverOnly", "before inline in a type")
+        ]);
+        // The reason of the error: these are sent
+        const { Output } = module.models["Test/User"].Schemas as any;
+        expect(Object.keys(Output.properties)).toEqual(expect.arrayContaining(["same", "twice"]));
+        expect(Object.keys(Output.properties)).not.toContain("read");
+      } finally {
+        session.dispose();
+      }
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it("refuses to extend a model built by a former compiler", () => {
     const tmpDir = realpathSync(mkdtempSync(join(tmpdir(), "content-mapper-former-")));
     try {

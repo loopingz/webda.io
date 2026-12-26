@@ -54,6 +54,7 @@ import {
   type RelationDependent
 } from "./relations.ts";
 import { generateModelSchemas } from "./schema/model.ts";
+import { unreadVisibilityErrors } from "./schema/unreaddocs.ts";
 import { actionNameOption, generateTopLevelSchemas } from "./schema/project.ts";
 import { findParametersNode, findStaticParametersDeclaration, generateServiceSchema } from "./schema/service.ts";
 import type { JSONSchema7 } from "./schema/types.ts";
@@ -2670,7 +2671,7 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     if (aliases.length) entry.Aliases = aliases;
   }
 
-  errors.push(...permissionQueryErrors(ctx));
+  errors.push(...permissionQueryErrors(ctx), ...unreadVisibilityErrors(ctx, options.appPath));
 
   // Flows: a forbidden construct fails the build, as it is a diagnostic in the editor
   const flows = compileFlows(ctx);

@@ -114,6 +114,12 @@ Registration is a tsconfig option plus a package manifest:
 language-server features per span. Untouched regions map verbatim, which is what keeps
 diagnostics, hover and rename landing on the authored text.
 
+An error in generated text is reported on what caused it: the name of the property, or of the class for a generated
+member, or the query for an added import. A generator gives this position as the `anchor` of its edit, and lists what it
+copied from the authored text (a type, an initializer, the values of a query) in `origins`, which keeps its exact
+position. The build has no span map: `positions.ts` moves its diagnostics with the same edits, so `webdac build` and
+the editor report the same positions.
+
 Content mappers are trust-gated: `tsc --runExternalCode` on the command line, and
 `initializationOptions.runExternalCode` over LSP. Note it is **not** an LSP command-line
 flag — `tsc --lsp --runExternalCode` fails with `flag provided but not defined`.

@@ -55,6 +55,8 @@ export interface ModelSchemaOptions {
   project: Project;
   /** The resident checker. */
   checker: Checker;
+  /** Called with the declaration of each attribute read, in the model and in the types it holds. */
+  onAttribute?: (declaration: Node) => void;
 }
 
 /**
@@ -65,7 +67,7 @@ export interface ModelSchemaOptions {
  * `@serverOnly` attributes
  */
 export function generateModelSchemas(declaration: ClassDeclaration, options: ModelSchemaOptions): ModelSchemas {
-  const { checker, project } = options;
+  const { checker, project, onAttribute } = options;
   const classType = checker.getTypeAtLocation(declaration);
 
   /**
@@ -96,7 +98,8 @@ export function generateModelSchemas(declaration: ClassDeclaration, options: Mod
     classShape: boolean = false
   ): JSONSchema7 => {
     // Stored is the only view with the `@serverOnly` properties
-    const converter = new SchemaConverter({ project, checker, mode, keepServerOnly: mode === "output", classShape });
+    const keepServerOnly = mode === "output";
+    const converter = new SchemaConverter({ project, checker, mode, keepServerOnly, classShape, onAttribute });
     const schema = explicit ? converter.fromType(explicit, declaration) : converter.fromNode(declaration);
     schema.$webda = marker;
     return schema;

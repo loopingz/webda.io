@@ -82,6 +82,8 @@ export interface ConverterOptions {
    * attributes a class keeps for the server are said by the class, not by the type its `toJSON()` declares.
    */
   classShape?: boolean;
+  /** Called with the declaration of each attribute read, in the types it goes through too. */
+  onAttribute?: (declaration: Node) => void;
   /** Representation for `Buffer` / `ArrayBuffer`. */
   bufferStrategy?: BufferStrategy;
 }
@@ -128,6 +130,8 @@ export class SchemaConverter {
   private readonly keepServerOnly: boolean;
   /** Whether a nested class is read from its attributes, whatever object its `toJSON()` declares. */
   private readonly classShape: boolean;
+  /** Called with the declaration of each attribute read. */
+  private readonly onAttribute: ConverterOptions["onAttribute"];
   /**
    * Buffer strategy
    */
@@ -150,6 +154,7 @@ export class SchemaConverter {
     this.booleanDefaultFalse = !options.disableBooleanDefaultToFalse;
     this.keepServerOnly = options.keepServerOnly === true;
     this.classShape = options.classShape === true;
+    this.onAttribute = options.onAttribute;
     this.bufferStrategy = options.bufferStrategy ?? "base64";
   }
 
@@ -618,6 +623,7 @@ export class SchemaConverter {
     const never: string[] = [];
     for (const prop of this.checker.getPropertiesOfType(type)) {
       const declaration = this.declarationOf(prop);
+      if (declaration) this.onAttribute?.(declaration);
       if (this.isSymbolKeyed(prop, declaration)) continue;
       // An ES private field (`#name`) is never serialized, and the compiler names it `__#<n>@#name`
       // with a counter that depends on the order the classes were checked in

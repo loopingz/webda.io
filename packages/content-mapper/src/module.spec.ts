@@ -1142,22 +1142,53 @@ describe("module primary key separator", () => {
     }
   });
 
-  it("refuses the visibility tags TypeScript does not read", () => {
+  /**
+   * The errors of a project about its visibility tags.
+   * @param files - its files, by path; an application in `app`
+   * @returns the errors, the path of the application left out, and the module
+   */
+  const visibilityErrors = (files: Record<string, string>) => {
     const tmpDir = realpathSync(mkdtempSync(join(tmpdir(), "content-mapper-docs-")));
+    const appPath = join(tmpDir, "app");
     try {
-      const modelsPkg = join(tmpDir, "node_modules", "@webda", "models");
-      mkdirSync(modelsPkg, { recursive: true });
-      mkdirSync(join(tmpDir, "src"));
-      writeFileSync(join(modelsPkg, "package.json"), JSON.stringify({ name: "@webda/models", types: "index.d.ts" }));
-      writeFileSync(join(modelsPkg, "index.d.ts"), "export class Model { a: string; /** @serverOnly */ b: string; }\n");
-      writeFileSync(join(tmpDir, "package.json"), JSON.stringify({ name: "app" }));
-      writeFileSync(
-        join(tmpDir, "tsconfig.json"),
-        JSON.stringify({ compilerOptions: { strict: false, types: [] }, include: ["src/**/*"] })
-      );
-      writeFileSync(
-        join(tmpDir, "src", "users.model.ts"),
-        `import { Model } from "@webda/models";
+      const all: Record<string, string> = {
+        "app/node_modules/@webda/models/package.json": '{ "name": "@webda/models", "types": "index.d.ts" }',
+        "app/node_modules/@webda/models/index.d.ts":
+          "export class Model { a: string; /** @serverOnly */ b: string; }\n",
+        "app/package.json": '{ "name": "app" }',
+        "app/tsconfig.json": '{ "compilerOptions": { "strict": false, "types": [] }, "include": ["src/**/*"] }',
+        ...files
+      };
+      for (const [path, content] of Object.entries(all)) {
+        mkdirSync(dirname(join(tmpDir, path)), { recursive: true });
+        writeFileSync(join(tmpDir, path), content);
+      }
+      const session = openSession(join(appPath, "tsconfig.json"), appPath);
+      try {
+        const { errors, module } = generateWebdaModule(session.ctx, { appPath, namespace: "Test" });
+        return { errors: errors.map(error => error.replace(`${appPath.replace(/\\/g, "/")}/`, "")), module };
+      } finally {
+        session.dispose();
+      }
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  };
+  /**
+   * The error of a tag TypeScript does not read.
+   * @param file - the file
+   * @param tag - the tag
+   * @param place - where it is
+   * @returns the message
+   */
+  const unread = (file: string, tag: string, place: string) =>
+    `${file}: @${tag} is not read ${place}: TypeScript ignores this comment. ` +
+    "Write it in the last comment above the attribute, on a line of its own";
+
+  it("refuses the visibility tags TypeScript does not read", () => {
+    const { errors, module } = visibilityErrors({
+      "app/src/users.model.ts": `import { Model } from "@webda/models";
+import { Address, Card } from "./types";
 declare function Dec(): any;
 export class User extends Model {
   name: string; /** @serverOnly */ same: string;
@@ -1170,38 +1201,105 @@ export class User extends Model {
   @Dec() /** @readOnly */ decorated: string;
   /** @serverOnly */ /** Documented twice */ twice: string;
   held: { /** @serverOnly */ inline: string; plain: string };
-  [key: string]: any; /** Not a visibility */ other: string;
+  addresses: Address[];
+  inferred = { shown: "", /** @serverOnly */ kept: "" };
+  [key: string]: any; /** Not a visibility */ other: any;
   before: string; /** @readonly */
   constructor(/** @readOnly */ public parameter: string) { super(); }
-  last: string; /** @SchemaIgnore */
+  last: string; /**
+   * @SchemaIgnore
+   */
 }
 export class Empty {}
+/** @WebdaBehavior */
+export class Vault {
+  hint: string; /** @serverOnly */ pin: string;
+  card: Card;
+  pattern: \`a-\${string}\`;
+}
+`,
+      "app/src/types.ts": `export interface Address { street: string; /** @readOnly */ code: string }
+export type Card = { brand: string; /** @serverOnly */ number: string };
 `
-      );
-      const session = openSession(join(tmpDir, "tsconfig.json"), tmpDir);
-      try {
-        const { errors, module } = generateWebdaModule(session.ctx, { appPath: tmpDir, namespace: "Test" });
-        const message = (tag: string, place: string) =>
-          `${tmpDir.replace(/\\/g, "/")}/src/users.model.ts: @${tag} is not read ${place}: TypeScript ignores this comment. ` +
-          "Write it in the last comment above the attribute, on a line of its own";
-        expect(errors).toEqual([
-          message("serverOnly", "before same in User"),
-          message("readOnly", "before decorated in User"),
-          message("serverOnly", "before twice in User"),
-          message("readonly", "in User"),
-          message("SchemaIgnore", "at the end of User"),
-          message("serverOnly", "before inline in a type")
-        ]);
-        // The reason of the error: these are sent
-        const { Output } = module.models["Test/User"].Schemas as any;
-        expect(Object.keys(Output.properties)).toEqual(expect.arrayContaining(["same", "twice"]));
-        expect(Object.keys(Output.properties)).not.toContain("read");
-      } finally {
-        session.dispose();
-      }
-    } finally {
-      rmSync(tmpDir, { recursive: true, force: true });
-    }
+    });
+    const file = "src/users.model.ts";
+    expect(errors.sort()).toEqual(
+      [
+        unread(file, "serverOnly", "before same in User"),
+        unread(file, "readOnly", "before decorated in User"),
+        unread(file, "serverOnly", "before twice in User"),
+        unread(file, "readonly", "in User"),
+        unread(file, "SchemaIgnore", "at the end of User"),
+        unread(file, "serverOnly", "before inline in a type"),
+        unread(file, "serverOnly", "before kept in a type"),
+        unread(file, "serverOnly", "before pin in Vault"),
+        unread("src/types.ts", "readOnly", "before code in Address"),
+        unread("src/types.ts", "serverOnly", "before number in a type")
+      ].sort()
+    );
+    // The reason of the error: these are sent
+    const { Output } = module.models["Test/User"].Schemas as any;
+    expect(Object.keys(Output.properties)).toEqual(expect.arrayContaining(["same", "twice"]));
+    expect(Object.keys(Output.properties)).not.toContain("read");
+  });
+
+  it.each([
+    [
+      "in a type no model holds",
+      `export interface Props { /** @readonly */ id: string }
+export function render(props: { /** @readonly */ id: string }) { return props; }
+export enum Level { /** @readonly */ LOW, HIGH }
+export class User extends Model {
+  level: Level;
+  show(options: { /** @readOnly */ id: string }): Props { return options; }
+}`
+    ],
+    [
+      "documenting an attribute in a comment",
+      `export class User extends Model {
+  /** @serverOnly */
+  // private readonly token?: string;
+  /** The name */
+  name: string;
+  /** @serverOnly */
+  /* secret: string; */
+  /** The label */
+  label: string;
+  /** @serverOnly */
+  // token: string;
+}`
+    ],
+    [
+      "documenting nothing",
+      `export class User extends Model {
+  name: string;
+  /** @serverOnly */
+}`
+    ],
+    [
+      "named in the text of a comment",
+      `export class User extends Model {
+  /** This one is not @serverOnly */
+  /** The name */
+  name: string;
+}`
+    ]
+  ])("accepts a visibility tag %s", (_place, content) => {
+    const { errors, module } = visibilityErrors({
+      "app/src/users.model.ts": `import { Model } from "@webda/models";\n${content}\n`
+    });
+    expect(errors).toEqual([]);
+    expect(Object.keys(module.models)).toEqual(["Test/User"]);
+  });
+
+  it("only checks the visibility tags of the files of the project", () => {
+    const { errors } = visibilityErrors({
+      "application/held.ts": "export interface Held { a: string; /** @serverOnly */ b: string }\n",
+      "app/src/users.model.ts":
+        'import { Model } from "@webda/models";\nimport type { Held } from "../../application/held";\n' +
+        "export class User extends Model { held: Held }\n"
+    });
+    expect(errors).toEqual([]);
   });
 
   it("refuses to extend a model built by a former compiler", () => {

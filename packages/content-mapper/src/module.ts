@@ -54,7 +54,7 @@ import {
   type RelationDependent
 } from "./relations.ts";
 import { generateModelSchemas } from "./schema/model.ts";
-import { unreadVisibilityErrors } from "./schema/unreaddocs.ts";
+import { AttributeOwners } from "./schema/unreaddocs.ts";
 import { actionNameOption, generateTopLevelSchemas } from "./schema/project.ts";
 import { findParametersNode, findStaticParametersDeclaration, generateServiceSchema } from "./schema/service.ts";
 import type { JSONSchema7 } from "./schema/types.ts";
@@ -2517,6 +2517,10 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     capabilities: options.capabilities ?? manifestOf(options.appPath).webda?.capabilities
   };
 
+  // The types of the attributes of the models and behaviors, to check their documentation
+  const owners = new AttributeOwners();
+  const onAttribute = (attribute: Node) => owners.add(attribute);
+
   // Schemas and Configuration — `WebdaSchemaResults.generateSchemas`.
   for (const { object, declaration } of discovered) {
     if (object.section === "models") {
@@ -2525,7 +2529,11 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
       warnings.push(...visibilityWarnings(declaration, object.fileName, true));
       warnings.push(...timestampWarnings(declaration, object.fileName));
       try {
-        entry.Schemas = generateModelSchemas(declaration, { project: ctx.project, checker: ctx.checker }) as any;
+        entry.Schemas = generateModelSchemas(declaration, {
+          project: ctx.project,
+          checker: ctx.checker,
+          onAttribute
+        }) as any;
         const dates = timestampsOf(entry.Schemas.Stored);
         if (dates.timestamps) entry.Timestamps = dates.timestamps;
         errors.push(...dates.errors.map(error => `${object.name}: ${error}`));
@@ -2619,6 +2627,18 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     const exportName = exportedName(ctx, sf, declaration)!;
     warnings.push(...visibilityWarnings(declaration, sf.fileName, false));
     try {
+      new SchemaConverter({
+        project: ctx.project,
+        checker: ctx.checker,
+        mode: "output",
+        keepServerOnly: true,
+        classShape: true,
+        onAttribute
+      }).fromNode(declaration);
+    } catch {
+      // Only read for its attributes: a type without schema is an error of the models holding the behavior
+    }
+    try {
       const actions = buildBehaviorActions(ctx, declaration, identifier);
       module.behaviors[identifier] = {
         Identifier: identifier,
@@ -2671,7 +2691,7 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     if (aliases.length) entry.Aliases = aliases;
   }
 
-  errors.push(...permissionQueryErrors(ctx), ...unreadVisibilityErrors(ctx, options.appPath));
+  errors.push(...permissionQueryErrors(ctx), ...owners.unreadVisibilityErrors(options.appPath));
 
   // Flows: a forbidden construct fails the build, as it is a diagnostic in the editor
   const flows = compileFlows(ctx);

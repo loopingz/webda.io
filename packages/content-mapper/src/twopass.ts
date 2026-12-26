@@ -47,7 +47,10 @@ export interface TwoPassOptions extends AccessorOptions {
 export interface TwoPassResult {
   /** Rewritten text per file, for inspection. */
   injected: Map<string, string>;
-  /** Diagnostics from pass 2, i.e. on the generated code, at their position in the authored sources. */
+  /**
+   * The syntax errors of the authored sources when there are, otherwise the diagnostics of pass 2, i.e. on the
+   * generated code, at their position in the authored sources.
+   */
   diagnostics: any[];
   /** What the generators reported against the authored sources in pass 1 (the editor shows these too). */
   generated: FileDiagnostic[];
@@ -64,7 +67,8 @@ export interface TwoPassResult {
 }
 
 /**
- * Run both passes.
+ * Run both passes, or only the start of the first one when a source does not parse: as `tsc` does, its syntax errors are
+ * then the only ones reported, and nothing is emitted.
  * @param options - run options
  * @returns the result of pass 2, plus the plan that produced it
  */
@@ -78,6 +82,19 @@ export function runTwoPass(options: TwoPassOptions): TwoPassResult {
   const all = [];
   const editCounts: Record<string, number> = {};
   try {
+    const syntax = [...session.ctx.program.getSyntacticDiagnostics()];
+    if (syntax.length) {
+      const totalMs = Number(process.hrtime.bigint() - t0) / 1e6;
+      return {
+        injected: new Map(),
+        diagnostics: syntax,
+        generated: [],
+        emitted: new Map(),
+        conflicts: [],
+        editCounts,
+        timing: { pass1Ms: totalMs, pass2Ms: 0, totalMs }
+      };
+    }
     for (const sf of session.ctx.sourceFiles) originals.set(sf.fileName, sf.text);
     for (const g of generators) {
       const produced = g.analyze(session.ctx);

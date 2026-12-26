@@ -146,11 +146,12 @@ export function build(projectRoot: string, options: BuildOptions = {}): BuildRes
     throw new Error(`Build worker failed (${run.status}): ${(run.stderr || "").trim().slice(0, 4000)}`);
   }
   const response = JSON.parse(run.stdout);
+  const emit: EmitReport | undefined = response.results.emit;
   const failed = Object.entries(response.errors ?? {});
-  if (failed.length) {
+  // The module of sources that do not compile may be impossible to generate: their diagnostics say why
+  if (!emit || (failed.length && !emit.diagnosticCount)) {
     throw new Error(`Build worker rejected ${failed.map(([id, message]) => `${id}: ${message}`).join("; ")}`);
   }
-  const emit: EmitReport = response.results.emit;
   useLog(
     "DEBUG",
     `Build worker: ${emit.written} files, edits ${JSON.stringify(emit.editCounts)}, ${Date.now() - started}ms`

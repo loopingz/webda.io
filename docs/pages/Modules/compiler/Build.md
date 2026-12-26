@@ -39,6 +39,16 @@ webdac build --watch
 webdac build --appPath /path/to/my-app
 ```
 
+## Errors
+
+A build with an error exits with code 1 and writes nothing; `--watch` reports it and waits for the next change. As with
+`tsc`, the syntax errors are reported alone: the types are checked once every file parses.
+
+:::note
+Up to `4.0.0-rc.2`, most syntax errors were not reported, and the invalid JavaScript was written. A build that passed
+with a file nothing loads can fail now.
+:::
+
 ## Options
 
 | Flag             | Default | Description                                                 |

@@ -1,0 +1,387 @@
+import type { Argv } from "yargs";
+import type { ConsoleLogStream } from "@webda/workout";
+import * as WebdaError from "../errors/errors.js";
+
+/**
+ * Global options read from the raw arguments, before the application is loaded and yargs parses
+ */
+const EARLY_OPTIONS = {
+  deployment: { alias: "d", boolean: false },
+  "log-stream": { alias: undefined, boolean: false },
+  "console-patch": { alias: undefined, boolean: true },
+  tty: { alias: undefined, boolean: true }
+};
+
+/**
+ * Argument yargs adds when the shell asks for completions: the command line is incomplete by nature
+ */
+const COMPLETION_ARGUMENT = "--get-yargs-completions";
+
+/**
+ * The kebab-case form of an option name: yargs accepts `--logStream` for `--log-stream`
+ *
+ * @param name - the option name
+ * @returns the kebab-case name
+ */
+function kebabCase(name: string): string {
+  return name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
+}
+
+/**
+ * Read a global option from the raw arguments, at any position before `--`, with the syntax yargs accepts
+ *
+ * @param argv - the raw CLI arguments
+ * @param name - the option
+ * @returns the value (`"true"` or `"false"` for a boolean option, empty when missing), undefined when the option is
+ *   not given, and the arguments without the option
+ * @throws CodeError DUPLICATE_OPTION if the option is given twice with different values
+ */
+function readEarlyOption(argv: string[], name: keyof typeof EARLY_OPTIONS): { value?: string; argv: string[] } {
+  const { alias, boolean } = EARLY_OPTIONS[name];
+  const separator = argv.indexOf("--");
+  const end = separator < 0 ? argv.length : separator;
+  const remaining: string[] = [];
+  let value: string | undefined;
+  for (let i = 0; i < end; i++) {
+    const arg = argv[i];
+    const [, long, longValue] = /^--([^=]+)(?:=(.*))?$/s.exec(arg) ?? [];
+    const key = long && kebabCase(long);
+    let current: string;
+    if (boolean && arg === `--no-${name}`) {
+      current = "false";
+    } else if (key === name || (alias && key === alias)) {
+      current = longValue;
+    } else if (alias && arg.startsWith(`-${alias}`)) {
+      // -d <value>, -d<value> or -d=<value>
+      current = arg.length > 2 ? arg.substring(2).replace(/^=/, "") : undefined;
+    } else {
+      remaining.push(arg);
+      continue;
+    }
+    if (current === undefined) {
+      const next = i + 1 < end ? argv[i + 1] : "-";
+      if (boolean ? ["true", "false"].includes(next) : !next.startsWith("-")) {
+        current = next;
+        i++;
+      } else {
+        current = boolean ? "true" : "";
+      }
+    }
+    if (value !== undefined && value !== current) {
+      throw new WebdaError.CodeError(
+        "DUPLICATE_OPTION",
+        `Option --${name} is given twice with different values: '${value}' and '${current}'`
+      );
+    }
+    value = current;
+  }
+  return { value, argv: [...remaining, ...argv.slice(end)] };
+}
+
+/**
+ * Resolve where log lines go, from the raw CLI arguments
+ *
+ * `--log-stream=auto` (the default) sends logs to stderr when stdout is not a
+ * TTY, so a piped command result stays clean; `stdout` or `stderr` force it.
+ * Read from raw argv because the logger is created before yargs parses.
+ * @param argv - the raw CLI arguments
+ * @param stdoutIsTTY - whether stdout is a terminal
+ * @returns the stream for log lines
+ */
+export function resolveLogStream(argv: string[], stdoutIsTTY: boolean): ConsoleLogStream {
+  const { value } = readEarlyOption(argv, "log-stream");
+  if (value === "stdout" || value === "stderr") {
+    return value;
+  }
+  return stdoutIsTTY ? "stdout" : "stderr";
+}
+
+/**
+ * Whether to route `console.*` calls to the logger, from the raw CLI arguments
+ * @param argv - the raw CLI arguments
+ * @returns false when `--no-console-patch` is given
+ */
+export function shouldPatchConsole(argv: string[]): boolean {
+  return (readEarlyOption(argv, "console-patch").value ?? "true") === "true";
+}
+
+/**
+ * Whether the output can be interactive (progress, prompts), from the raw CLI arguments
+ * @param argv - the raw CLI arguments
+ * @param stdoutIsTTY - whether stdout is a terminal
+ * @returns false without terminal or when `--no-tty` is given
+ */
+export function isInteractive(argv: string[], stdoutIsTTY: boolean): boolean {
+  return stdoutIsTTY && (readEarlyOption(argv, "tty").value ?? "true") === "true";
+}
+
+/**
+ * Whether the shell is asking for completions
+ * @param argv - the raw CLI arguments
+ * @returns true when the arguments are the command line being typed
+ */
+export function isCompletionRequest(argv: string[]): boolean {
+  return argv.includes(COMPLETION_ARGUMENT);
+}
+
+/**
+ * Extract the deployment selection from the raw CLI arguments
+ *
+ * `-d <name>` (or `-d<name>`) and `--deployment <name>` (or `--deployment=<name>`) are accepted before and after the
+ * command, up to `--`.
+ *
+ * @param argv - the raw CLI arguments
+ * @returns the deployment name and the arguments without the deployment option
+ * @throws CodeError DEPLOYMENT_REQUIRED if the name is missing
+ * @throws CodeError DUPLICATE_OPTION if two different deployments are given
+ */
+export function extractDeploymentArgument(argv: string[]): { deployment?: string; argv: string[] } {
+  const { value: deployment, argv: remaining } = readEarlyOption(argv, "deployment");
+  if (deployment === "") {
+    throw new WebdaError.CodeError("DEPLOYMENT_REQUIRED", "Option -d (--deployment) requires a deployment name");
+  }
+  const separator = remaining.indexOf("--");
+  const grouped = remaining.find((arg, index) => (separator < 0 || index < separator) && /^-[a-zA-Z]+d$/.test(arg));
+  if (grouped) {
+    // yargs reads it as -d, too late to load the deployment
+    throw new WebdaError.CodeError(
+      "DEPLOYMENT_REQUIRED",
+      `Option -d cannot be grouped with others in '${grouped}': write it as -d <name>`
+    );
+  }
+  return { deployment, argv: remaining };
+}
+
+/**
+ * Top-level commands that ship in optional packages, so an unknown command can
+ * point to the package to install
+ */
+const OPTIONAL_COMMANDS: Record<string, string[]> = {
+  async: ["@webda/async"],
+  auth: ["@webda/auth"],
+  aws: ["@webda/aws"],
+  container: ["@webda/oci"],
+  debug: ["@webda/debug"],
+  deploy: ["@webda/aws", "@webda/oci"],
+  kubernetes: ["@webda/kubernetes"],
+  mcp: ["@webda/mcp"]
+};
+
+/**
+ * What to use instead of a command or option the CLI does not have
+ */
+export interface CliHint {
+  /** Explanation, `%s` stands for the replacements */
+  text: string;
+  /** Command lines or options to use instead, `<...>` stands for a value */
+  replacements: string[];
+}
+
+/**
+ * Commands of Webda 3 that no longer exist, used only when the command is unknown
+ */
+export const REMOVED_COMMANDS: Record<string, CliHint> = {
+  build: {
+    text: "Compile the application with %s. 'webda build' only runs the build hooks, and no service has one.",
+    replacements: ["webdac build"]
+  },
+  config: {
+    text: "To export the configuration of a deployment, use %s.",
+    replacements: ["webda -d <name> package --configOnly --output <file>"]
+  },
+  "config-encrypt": {
+    text: "'config-encrypt' was removed: use %s.",
+    replacements: ["webda config encrypt --file <file>"]
+  },
+  launch: {
+    text:
+      "'launch' was removed: declare the method with @Command or @Operation and call it by its command name, " +
+      "listed by %s.",
+    replacements: ["webda --help"]
+  },
+  operations: {
+    text: "'operations' was removed: %s writes .webda/operations.json.",
+    replacements: ["webdac build"]
+  },
+  "rotate-keys": {
+    text:
+      "'rotate-keys' was removed: the CryptoService rotates its keys with its autoRotate parameter. " +
+      "%s generates a keys file.",
+    replacements: ["webda crypto generate-keys"]
+  },
+  stores: { text: "'stores' was removed, without replacement.", replacements: [] }
+};
+
+/**
+ * Options to explain when they are unknown, in kebab-case: the ones of Webda 3, and `--watch`
+ */
+export const REMOVED_OPTIONS: Record<string, CliHint> = {
+  "app-path": {
+    text: "'--app-path' was removed: run the command in the application folder or set %s.",
+    replacements: ["WEBDA_APP_PATH=<folder>"]
+  },
+  "log-level": {
+    text: "'--log-level' was removed: set the environment variable %s.",
+    replacements: ["LOG_LEVEL=<level>"]
+  },
+  "no-compile": {
+    text: "'--no-compile' was removed: 'webda' never compiles the application, %s does.",
+    replacements: ["webdac build"]
+  },
+  notty: { text: "'--notty' was removed: use %s.", replacements: ["--no-tty"] },
+  watch: { text: "'--watch' requires @webda/compiler in the dependencies of the application.", replacements: [] }
+};
+
+/**
+ * Other spellings of {@link REMOVED_OPTIONS}, as yargs reports them
+ */
+const OPTION_SPELLINGS: Record<string, string> = { compile: "no-compile", w: "watch" };
+
+/**
+ * Write a hint
+ * @param hint - the hint
+ * @returns the text with its replacements
+ */
+function formatHint(hint: CliHint): string {
+  return hint.text.replace("%s", hint.replacements.map(replacement => `'${replacement}'`).join(" or "));
+}
+
+/**
+ * Error shown when the command matches none the application provides
+ *
+ * @param command - the command typed
+ * @param available - top-level commands of the application
+ * @param program - the program name
+ * @returns the message, with what replaces a removed command, or the package to install when the command ships in one
+ */
+export function unknownCommandMessage(command: string, available: string[], program: string = "webda"): string {
+  const lines = [`Unknown command '${command}'.`];
+  if (Object.hasOwn(REMOVED_COMMANDS, command)) {
+    lines.push(formatHint(REMOVED_COMMANDS[command]));
+  }
+  if (Object.hasOwn(OPTIONAL_COMMANDS, command)) {
+    const packages = OPTIONAL_COMMANDS[command];
+    lines.push(
+      `'webda ${command}' is provided by ${packages.join(" or ")}: add it to your dependencies (pnpm add -D ${packages[0]}).`
+    );
+  }
+  lines.push(
+    `Available commands: ${[...new Set(available)].sort().join(", ")}`,
+    `Run '${program} --help' for details.`
+  );
+  return lines.join("\n");
+}
+
+/**
+ * Command each CLI is parsing, without the program name (`"config encrypt"`)
+ */
+const currentCommands = new WeakMap<Argv, string>();
+
+/**
+ * Record the command being parsed, to name it in the errors of {@link strictArguments}
+ *
+ * @param cli - the yargs instance given to the command builder
+ * @param command - the command, space-separated
+ */
+export function enterCommand(cli: Argv, command: string): void {
+  currentCommands.set(cli, command);
+}
+
+/**
+ * An argument the command does not declare
+ */
+interface UnknownArgument {
+  /** Name in kebab-case, as in {@link REMOVED_OPTIONS} */
+  name: string;
+  /** How the user wrote it */
+  typed: string;
+  /** Whether it is an option, else a positional */
+  option: boolean;
+}
+
+/**
+ * Match the names reported by yargs with the arguments typed
+ *
+ * @param names - the unknown names, an option in camelCase and kebab-case being reported twice
+ * @param argv - the arguments parsed
+ * @returns the unknown arguments, once each
+ */
+function describeUnknown(names: string[], argv: string[]): UnknownArgument[] {
+  const unknown = new Map<string, UnknownArgument>();
+  for (const reported of names) {
+    const name = kebabCase(reported);
+    const typed = argv
+      .filter(arg => arg.startsWith("--"))
+      .map(arg => arg.replace(/=.*$/s, ""))
+      // --a.b sets the option `a`
+      .find(arg => [name, `no-${name}`].includes(kebabCase(arg.substring(2)).split(".")[0]));
+    if (typed) {
+      unknown.set(name, { name, typed, option: true });
+    } else if (/^[a-z]$/i.test(reported) && !argv.includes(reported)) {
+      unknown.set(reported, { name: reported, typed: `-${reported}`, option: true });
+    } else {
+      unknown.set(reported, { name: reported, typed: reported, option: false });
+    }
+  }
+  return [...unknown.values()];
+}
+
+/**
+ * Refuse the arguments a command does not declare, instead of ignoring them
+ *
+ * An unknown option, an extra positional or anything after `--` rejects the parsing with an error holding the usage
+ * of the command, the argument, and what to use instead for a removed command or option.
+ *
+ * @param cli - the CLI, its commands calling {@link enterCommand}
+ * @param argv - the arguments parsed
+ * @param program - the program name
+ * @param available - top-level commands of the application
+ * @returns the CLI
+ */
+export function strictArguments(cli: Argv, argv: string[], program: string, available: string[]): Argv {
+  const separator = argv.indexOf("--");
+  const parsed = separator < 0 ? argv : argv.slice(0, separator);
+  const ignored = separator < 0 ? [] : argv.slice(separator + 1);
+  return (
+    cli
+      // The names are read from the message of yargs
+      .locale("en")
+      .strict()
+      .check(() => {
+        if (ignored.length) {
+          throw new WebdaError.CodeError(
+            "INVALID_ARGUMENTS",
+            `No command takes arguments after '--': ${ignored.join(" ")}`
+          );
+        }
+        return true;
+      }, true)
+      .fail((message, error, usage) => {
+        const command = currentCommands.get(cli);
+        const [, names] = /^Unknown arguments?: (.*)$/s.exec(message ?? "") ?? [];
+        const unknown = names === undefined ? [] : describeUnknown(names.split(", "), parsed);
+        const words = unknown.filter(arg => !arg.option);
+        if (command === undefined && words.length) {
+          throw new WebdaError.CodeError("UNKNOWN_COMMAND", unknownCommandMessage(words[0].typed, available, program));
+        }
+        const target = command === undefined ? "" : ` for command '${program} ${command}'`;
+        const lines = unknown.map(arg => `Unknown ${arg.option ? "option" : "argument"} '${arg.typed}'${target}`);
+        for (const { name } of unknown.filter(arg => arg.option)) {
+          const removed = OPTION_SPELLINGS[name] ?? name;
+          if (Object.hasOwn(REMOVED_OPTIONS, removed)) {
+            lines.push(formatHint(REMOVED_OPTIONS[removed]));
+          }
+        }
+        // `config [file]` exported the configuration: not a mistyped subcommand
+        if (command === "config" && words.every(arg => /[./]/.test(arg.typed))) {
+          lines.push(formatHint(REMOVED_COMMANDS.config));
+        }
+        if (!unknown.length) {
+          lines.unshift(message ?? error.message);
+        }
+        // yargs gives its usage object, not the CLI its types declare
+        const help = (usage as unknown as { help(): string }).help();
+        throw new WebdaError.CodeError("INVALID_ARGUMENTS", `${help}\n\n${lines.join("\n")}`);
+      })
+  );
+}

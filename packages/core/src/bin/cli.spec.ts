@@ -12,6 +12,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
+  extractDeploymentArgument,
+  resolveLogStream,
+  shouldPatchConsole,
+  unknownCommandMessage
+} from "./cli-arguments.js";
+import {
   applyDefaultCommand,
   buildCli,
   createCommandShutdown,
@@ -20,17 +26,13 @@ import {
   reportServiceCommand,
   settleServiceCommand,
   ensureCommandServices,
-  extractDeploymentArgument,
   isPackagedApplication,
   loadApplication,
   prepareDeploymentUnits,
   resolveCapabilities,
   loadOperations,
   addServiceCommandsToCli,
-  resolveLogStream,
   runCli,
-  shouldPatchConsole,
-  unknownCommandMessage,
   type OperationsFile,
   type OperationCall,
   type OperationEntry
@@ -688,22 +690,14 @@ function deploymentApp(deployment: any, services: any = {}): any {
 class CliDeploymentTest {
   @test
   extractDeployment() {
-    assert.deepStrictEqual(extractDeploymentArgument(["-d", "Production", "deploy", "-d"]), {
-      deployment: "Production",
-      argv: ["deploy", "-d"]
-    });
     assert.deepStrictEqual(extractDeploymentArgument(["--log-stream", "stderr", "-dProduction", "deploy"]), {
       deployment: "Production",
       argv: ["--log-stream", "stderr", "deploy"]
     });
+    // Before or after the command name
     assert.deepStrictEqual(extractDeploymentArgument(["--console-patch", "deploy", "-d", "x"]), {
-      deployment: undefined,
-      argv: ["--console-patch", "deploy", "-d", "x"]
-    });
-    // After the command name, -d belongs to the command
-    assert.deepStrictEqual(extractDeploymentArgument(["deploy", "-d", "x"]), {
-      deployment: undefined,
-      argv: ["deploy", "-d", "x"]
+      deployment: "x",
+      argv: ["--console-patch", "deploy"]
     });
     // --deployment is accepted anywhere
     assert.deepStrictEqual(extractDeploymentArgument(["deploy", "--deployment=Dev"]), {
@@ -828,6 +822,12 @@ class CliRunCliTest {
       "get"
     ]);
     assert.deepStrictEqual(applyDefaultCommand(["unknown"], "serve", commands), ["unknown"]);
+    // The value of a global option is not the command, even named like one
+    assert.deepStrictEqual(applyDefaultCommand(["--service", "debug"], "serve", commands), [
+      "serve",
+      "--service",
+      "debug"
+    ]);
     // --help and --version keep the global help and version
     assert.deepStrictEqual(applyDefaultCommand(["--help"], "serve", commands), ["--help"]);
     assert.deepStrictEqual(applyDefaultCommand(["--version"], "serve", commands), ["--version"]);

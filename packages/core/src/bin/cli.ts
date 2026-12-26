@@ -10,6 +10,7 @@ import {
   collectServiceCommands,
   getCliConfiguration,
   executeServiceCommand,
+  operationCommandName,
   selectOperations,
   type ServiceCommandInfo,
   type ServiceCommandTarget
@@ -21,6 +22,15 @@ import * as WebdaError from "../errors/errors.js";
 import { Core } from "../core/core.js";
 import { STORE_CAPABILITY } from "../stores/capability.js";
 import { bootCoreForCommand, createCoreForCommand, executeApplicationCommand, selectPhase } from "./cli-phase.js";
+import {
+  enterCommand,
+  extractDeploymentArgument,
+  isCompletionRequest,
+  isInteractive,
+  resolveLogStream,
+  shouldPatchConsole,
+  strictArguments
+} from "./cli-arguments.js";
 import { runDryRun } from "../contexts/dryrun.js";
 import { useSystem } from "../contexts/globaloperationcontext.js";
 import { callOperation, listOperations } from "../core/operations.js";
@@ -28,7 +38,6 @@ import { runWithInstanceStorage, useInstanceStorage } from "../core/instancestor
 import { CancelablePromise, FileUtils, parseImportDescriptor, toImportSpecifier } from "@webda/utils";
 import {
   InteractiveConsoleLogger,
-  type ConsoleLogStream,
   patchConsole,
   useLog,
   useLogLevel,
@@ -137,10 +146,14 @@ function paramDefOf(
  * @returns Map of property names to yargs {@link Options} definitions
  */
 function schemaToOptions(schema: JSONSchema7): Record<string, Options> {
-  if (schema.type !== "object" || !schema.properties) return {};
+  if (!schema.properties) return {};
   const opts: Record<string, Options> = {};
   for (const [name, prop] of Object.entries(schema.properties)) {
-    if (typeof prop === "boolean") continue;
+    if (typeof prop === "boolean") {
+      // `true` accepts any value, `false` none
+      if (prop) opts[name] = { describe: name };
+      continue;
+    }
     const o: Options = { describe: prop.description || name, demandOption: false };
     if (prop.type === "number" || prop.type === "integer") o.type = "number";
     else if (prop.type === "boolean") o.type = "boolean";
@@ -151,6 +164,31 @@ function schemaToOptions(schema: JSONSchema7): Record<string, Options> {
     opts[name] = o;
   }
   return opts;
+}
+
+/**
+ * Declare an option of a command
+ *
+ * `-d` selects the deployment wherever it is: the option or alias `d` of a command is not declared, with a warning.
+ * An option named `version` replaces the `--version` of the CLI for this command.
+ *
+ * @param y - the yargs instance of the command
+ * @param name - the option name
+ * @param option - the option definition
+ */
+function declareOption(y: Argv, name: string, option: Options): void {
+  if (name === "d") {
+    useLog("WARN", "Option '-d' of the command is not available: -d selects the deployment");
+    return;
+  }
+  if (option.alias === "d") {
+    useLog("WARN", `Alias '-d' of option '--${name}' is not available: -d selects the deployment`);
+    option = { ...option, alias: undefined };
+  }
+  if (name === "version") {
+    y.version(false);
+  }
+  y.option(name, option);
 }
 
 /**
@@ -193,6 +231,7 @@ function groupOperations(operations: Record<string, OperationEntry>): Map<string
 function addOperationOptions(y: Argv, op: OperationEntry, ops: OperationsFile): Argv {
   const hasInput = op.input && op.input !== "void";
   const paramDef = paramDefOf(op, ops);
+  enterCommand(y, operationCommandName(op.id));
 
   // Add well-known parameter options (e.g., uuidRequest -> positional uuid)
   if (paramDef?.options) {
@@ -202,14 +241,14 @@ function addOperationOptions(y: Argv, op: OperationEntry, ops: OperationsFile): 
   }
 
   // Add custom input options from schema
-  if (hasInput && (!paramDef || paramDef.request) && ops.schemas[op.input]) {
+  if (hasInput && (!paramDef || paramDef.request)) {
     // Offer both raw JSON/file and per-property CLI options
     y.option("json", { type: "string", describe: "JSON input (inline)" });
     y.option("file", { type: "string", alias: "f", describe: "JSON input from file" });
-    for (const [name, opt] of Object.entries(schemaToOptions(ops.schemas[op.input]))) {
+    for (const [name, opt] of Object.entries(schemaToOptions(ops.schemas[op.input] ?? {}))) {
       // The positional is not an option
       if (name === paramDef?.positional) continue;
-      y.option(name, opt);
+      declareOption(y, name, opt);
     }
   }
 
@@ -312,6 +351,7 @@ export function buildCli(ops: OperationsFile, handler: OperationHandler, argv?: 
 
   for (const [group, operations] of groups) {
     cli.command(group.toLowerCase(), `${group} operations`, groupY => {
+      enterCommand(groupY, group.toLowerCase());
       for (const op of operations) {
         const action = op.id.substring(op.id.indexOf(".") + 1).toLowerCase();
         const hasInput = op.input && op.input !== "void";
@@ -338,10 +378,16 @@ export function buildCli(ops: OperationsFile, handler: OperationHandler, argv?: 
     });
   }
 
-  return cli
+  cli
     .completion("completion", false as any)
     .demandCommand(1, "Specify a command")
     .help();
+  return strictArguments(
+    cli,
+    normalizedArgv,
+    "webda",
+    [...groups.keys()].map(group => group.toLowerCase())
+  );
 }
 
 /**
@@ -439,7 +485,7 @@ function addCommandTree(
       y.command(
         word,
         leaf.info.description,
-        sub => addCommandArgs(sub, leaf.info.args),
+        sub => addCommandArgs(sub, leaf.name, leaf.info.args),
         async args => handler(leaf.name, args as Record<string, any>)
       );
       continue;
@@ -447,12 +493,13 @@ function addCommandTree(
     // Command group with subcommands
     const path = [...prefix, word].join(" ");
     y.command(word, `${path} commands`, groupY => {
+      enterCommand(groupY, path);
       if (leaf) {
         // The group command itself is reachable as `<group> <group>`
         groupY.command(
           word,
           leaf.info.description,
-          sub => addCommandArgs(sub, leaf.info.args),
+          sub => addCommandArgs(sub, leaf.name, leaf.info.args),
           async args => handler(leaf.name, args as Record<string, any>)
         );
       }
@@ -467,17 +514,31 @@ function addCommandTree(
 /**
  * Add command argument definitions to a yargs builder.
  * @param y - the yargs instance
- * @returns the result
+ * @param name - the command name
+ * @param args - the arguments of the command
+ * @returns the yargs instance
  */
-function addCommandArgs(y: Argv, args: { [name: string]: import("@webda/compiler").CommandArgDefinition }): Argv {
+function addCommandArgs(
+  y: Argv,
+  name: string,
+  args: { [name: string]: import("@webda/compiler").CommandArgDefinition }
+): Argv {
+  enterCommand(y, name);
   for (const [argName, argDef] of Object.entries(args)) {
-    y.option(argName, {
+    declareOption(y, argName, {
       type: argDef.type as "string" | "number" | "boolean",
       default: argDef.default,
       alias: argDef.alias,
       description: argDef.description,
       demandOption: argDef.required
     });
+  }
+  if (!args.dryRun && !args["dry-run"]) {
+    // Global for the operations: ignoring it here would run the command for real
+    y.check(argv => {
+      if (argv.dryRun) throw new WebdaError.CodeError("INVALID_ARGUMENTS", "Unknown argument: dry-run");
+      return true;
+    }, false);
   }
   return y;
 }
@@ -582,78 +643,6 @@ async function ensureServiceInConfig(app: Application, serviceName: string): Pro
 
 /** Values accepted by the `--log-stream` option */
 const LOG_STREAM_CHOICES = ["auto", "stdout", "stderr"] as const;
-
-/**
- * Resolve where log lines go, from the raw CLI arguments
- *
- * `--log-stream=auto` (the default) sends logs to stderr when stdout is not a
- * TTY, so a piped command result stays clean; `stdout` or `stderr` force it.
- * Read from raw argv because the logger is created before yargs parses.
- * @param argv - the raw CLI arguments
- * @param stdoutIsTTY - whether stdout is a terminal
- * @returns the stream for log lines
- */
-export function resolveLogStream(argv: string[], stdoutIsTTY: boolean): ConsoleLogStream {
-  let value: string | undefined;
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i].startsWith("--log-stream=")) {
-      value = argv[i].substring("--log-stream=".length);
-    } else if (argv[i] === "--log-stream") {
-      value = argv[i + 1];
-    }
-  }
-  if (value === "stdout" || value === "stderr") {
-    return value;
-  }
-  return stdoutIsTTY ? "stdout" : "stderr";
-}
-
-/**
- * Whether to route `console.*` calls to the logger, from the raw CLI arguments
- * @param argv - the raw CLI arguments
- * @returns false when `--no-console-patch` is given
- */
-export function shouldPatchConsole(argv: string[]): boolean {
-  return !argv.includes("--no-console-patch") && !argv.includes("--console-patch=false");
-}
-
-/**
- * Top-level commands that ship in optional packages, so an unknown command can
- * point to the package to install
- */
-const OPTIONAL_COMMANDS: Record<string, string[]> = {
-  async: ["@webda/async"],
-  auth: ["@webda/auth"],
-  aws: ["@webda/aws"],
-  container: ["@webda/oci"],
-  debug: ["@webda/debug"],
-  deploy: ["@webda/aws", "@webda/oci"],
-  kubernetes: ["@webda/kubernetes"],
-  mcp: ["@webda/mcp"]
-};
-
-/**
- * Error shown when the command matches none the application provides
- *
- * @param command - the command typed
- * @param available - top-level commands of the application
- * @param program - the program name
- * @returns the message, with the package to install when the command ships in one
- */
-export function unknownCommandMessage(command: string, available: string[], program: string = "webda"): string {
-  const lines = [`Unknown command '${command}'.`];
-  const packages = OPTIONAL_COMMANDS[command];
-  if (packages) {
-    lines.push(
-      `'webda ${command}' is provided by ${packages.join(" or ")}: add it to your dependencies (pnpm add -D ${packages[0]}).`
-    );
-  }
-  lines.push(
-    `Available commands: ${[...new Set(available)].sort().join(", ")}`,
-    `Run '${program} --help' for details.`
-  );
-  return lines.join("\n");
-}
 
 /**
  * Extensions of the configuration file, in the order {@link FileUtils.getConfigurationFile} picks them
@@ -814,49 +803,6 @@ export function isDeployerType(app: Pick<Application, "getModules">, type: strin
  * Global options taking a separate value, used to find the command name in the raw arguments
  */
 const GLOBAL_OPTIONS_WITH_VALUE = ["--log-stream", "--service"];
-
-/**
- * Extract the deployment selection from the raw CLI arguments
- *
- * `-d <name>` (or `-d<name>`) selects the deployment when it comes before the command name, so a
- * command keeps its own `-d` alias; `--deployment <name>` (or `--deployment=<name>`) is accepted anywhere.
- *
- * @param argv - the raw CLI arguments
- * @returns the deployment name and the arguments without the deployment option
- */
-export function extractDeploymentArgument(argv: string[]): { deployment?: string; argv: string[] } {
-  const remaining: string[] = [];
-  let deployment: string | undefined;
-  let commandSeen = false;
-  const valueOf = (option: string, index: number): string => {
-    const value = argv[index + 1];
-    if (value === undefined || value.startsWith("-")) {
-      throw new WebdaError.CodeError("DEPLOYMENT_REQUIRED", `Option ${option} requires a deployment name`);
-    }
-    return value;
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--") {
-      remaining.push(...argv.slice(i));
-      break;
-    }
-    if (arg === "--deployment" || (!commandSeen && arg === "-d")) {
-      deployment = valueOf(arg, i++);
-    } else if (arg.startsWith("--deployment=")) {
-      deployment = arg.substring("--deployment=".length);
-    } else if (!commandSeen && arg.startsWith("-d") && !arg.startsWith("--") && arg.length > 2) {
-      deployment = arg.substring(2);
-    } else {
-      // A bare word is the command, unless it is the value of a global option
-      if (!arg.startsWith("-") && !GLOBAL_OPTIONS_WITH_VALUE.includes(remaining[remaining.length - 1])) {
-        commandSeen = true;
-      }
-      remaining.push(arg);
-    }
-  }
-  return { deployment, argv: remaining };
-}
 
 /**
  * Add the units of the selected deployment that run a command as services
@@ -1199,16 +1145,15 @@ export function applyDefaultCommand(argv: string[], defaultCommand?: string, com
     if (arg.startsWith("-")) {
       continue;
     }
-    if (commands?.includes(arg)) {
-      return argv;
-    }
     const previous = argv[i - 1];
+    if (GLOBAL_OPTIONS_WITH_VALUE.includes(previous)) {
+      // The value of a global option, even when it is named like a command
+      continue;
+    }
     const optionValue =
-      previous?.startsWith("-") &&
-      !previous.includes("=") &&
-      (GLOBAL_OPTIONS_WITH_VALUE.includes(previous) || commands !== undefined);
+      previous?.startsWith("-") && !previous.includes("=") && commands !== undefined && !commands.includes(arg);
     if (!optionValue) {
-      // A command, even an unknown one: let the CLI report it
+      // A command, even an unknown one: the CLI reports it
       return argv;
     }
   }
@@ -1243,6 +1188,161 @@ export async function runCli(options: RunCliOptions = {}): Promise<void> {
 }
 
 /**
+ * Command selected by the arguments, with its input
+ */
+export type MatchedCommand =
+  { type: "operation"; call: OperationCall } | { type: "service"; name: string; args: Record<string, any> };
+
+/**
+ * What the command line of an application is made of
+ */
+export interface CommandLineDefinition {
+  /** Arguments to parse, without the deployment selection */
+  argv: string[];
+  /** Program name */
+  program: string;
+  /** Service commands, from {@link collectServiceCommands} */
+  serviceCommands: { [name: string]: ServiceCommandInfo };
+  /** Operations offered as commands */
+  operations?: OperationsFile;
+  /** Whether `--watch` is available: it requires `@webda/compiler` */
+  watch: boolean;
+}
+
+/**
+ * The first word of every command
+ * @param serviceCommands - the service commands
+ * @param operations - the operations offered as commands
+ * @returns the top-level commands
+ */
+function topLevelCommands(
+  serviceCommands: { [name: string]: ServiceCommandInfo },
+  operations?: OperationsFile
+): string[] {
+  return [
+    ...Object.keys(serviceCommands).map(name => name.split(" ")[0]),
+    ...(operations ? [...groupOperations(operations.operations).keys()].map(group => group.toLowerCase()) : [])
+  ];
+}
+
+/**
+ * Build the command line of an application: its global options, service commands and operation commands
+ *
+ * Arguments a command does not declare are refused, see {@link strictArguments}.
+ *
+ * @param definition - the commands and arguments
+ * @param onCommand - called with the command selected, once its arguments are valid
+ * @returns the CLI, to parse
+ */
+export function createCommandLine(
+  definition: CommandLineDefinition,
+  onCommand: (command: MatchedCommand) => void
+): Argv {
+  const { argv, program, serviceCommands, operations: ops } = definition;
+  const cli = yargs(argv).scriptName(program).usage("$0 <command> [options]");
+
+  // Extracted from raw argv before loading the application; declared here for --help
+  cli.option("deployment", {
+    alias: "d",
+    type: "string",
+    description: "Deployment to apply (deployments/<name>), or WEBDA_DEPLOYMENT"
+  });
+
+  // Logging options are applied from raw argv before parsing; declared here for --help and validation
+  cli.option("log-stream", {
+    choices: LOG_STREAM_CHOICES,
+    default: "auto",
+    description: "Where logs go: auto sends them to stderr when stdout is not a TTY"
+  });
+  cli.option("console-patch", {
+    type: "boolean",
+    default: true,
+    description: "Route console.log/info/warn/error/debug/trace to the logger"
+  });
+  cli.option("tty", {
+    type: "boolean",
+    default: true,
+    description: "Interactive output on a terminal, --no-tty to disable it"
+  });
+  cli.option("dry-run", {
+    type: "boolean",
+    describe: "Run operation in dry mode"
+  });
+
+  if (definition.watch) {
+    cli.option("watch", {
+      alias: "w",
+      type: "boolean",
+      description: "Watch for changes, recompile and restart (requires @webda/compiler)",
+      default: false
+    });
+  }
+
+  // Operation commands, grouped by service or model
+  const operationGroups = new Map<string, { group: string; add: OperationGroup }>();
+  for (const [group, operations] of ops ? groupOperations(ops.operations) : []) {
+    operationGroups.set(group.toLowerCase(), {
+      group,
+      add: (groupY, taken) => {
+        for (const op of operations) {
+          const action = op.id.substring(op.id.indexOf(".") + 1).toLowerCase();
+          if (taken.has(action)) {
+            useLog("WARN", `Operation ${op.id} is hidden by the command '${group.toLowerCase()} ${action}'`);
+            continue;
+          }
+          const hasInput = op.input && op.input !== "void";
+          const paramDef = paramDefOf(op, ops);
+          const cmd = paramDef?.positional ? `${action} <${paramDef.positional}>` : action;
+          groupY.command(
+            cmd,
+            op.id,
+            y => addOperationOptions(y, op, ops),
+            async args => {
+              onCommand({
+                type: "operation",
+                call: {
+                  id: op.id,
+                  parameters: extractParameters(args, op, ops),
+                  input: hasInput ? extractInput(args, op, ops) : undefined,
+                  dryRun: args["dry-run"] ? true : undefined
+                }
+              });
+            }
+          );
+        }
+      }
+    });
+  }
+  // A service command whose first word is an operation group (`notifier work` and the Notifier operations)
+  // shares one command group with it
+  const commandWords = new Set(Object.keys(serviceCommands).map(name => name.split(" ")[0]));
+  const sharedGroups = new Map(
+    [...operationGroups].filter(([word]) => commandWords.has(word)).map(([word, { add }]) => [word, add])
+  );
+
+  // Add service commands (serve, build, etc. from @Command decorators)
+  addServiceCommandsToCli(
+    cli,
+    serviceCommands,
+    async (cmdName, args) => onCommand({ type: "service", name: cmdName, args }),
+    sharedGroups
+  );
+
+  // Add the other operation groups
+  for (const [word, { group, add }] of operationGroups) {
+    if (sharedGroups.has(word)) continue;
+    cli.command(word, `${group} operations`, groupY => {
+      enterCommand(groupY, word);
+      add(groupY, new Set());
+      return groupY.demandCommand(1, `Specify an action for ${word}`);
+    });
+  }
+
+  cli.completion("completion", false as any).help();
+  return strictArguments(cli, argv, program, topLevelCommands(serviceCommands, ops));
+}
+
+/**
  * Run the CLI
  *
  * @param options - application folder, arguments, default command and program name
@@ -1253,19 +1353,17 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
   const appPath = resolve(options.appPath ?? (process.env.WEBDA_APP_PATH || "."));
   const rawArgv = options.argv ?? process.argv.slice(2);
   await runWithInstanceStorage({}, async () => {
-    // Ensure console output is available before anything else (interactive on TTY unless --no-tty)
-    new InteractiveConsoleLogger(
-      useWorkerOutput(),
-      undefined,
-      undefined,
-      resolveLogStream(rawArgv, !!process.stdout.isTTY)
-    );
-    if (shouldPatchConsole(rawArgv)) {
-      patchConsole();
-    }
     try {
-      // The deployment is applied when loading the application
-      const { deployment, argv: extractedArgv } = extractDeploymentArgument(rawArgv);
+      // Ensure console output is available before anything else (interactive on TTY unless --no-tty)
+      const output = useWorkerOutput();
+      new InteractiveConsoleLogger(output, undefined, undefined, resolveLogStream(rawArgv, !!process.stdout.isTTY));
+      output.setInteractive(isInteractive(rawArgv, !!process.stdout.isTTY));
+      if (shouldPatchConsole(rawArgv)) {
+        patchConsole();
+      }
+      // The deployment is applied when loading the application, the arguments being completed may miss its name
+      const completing = isCompletionRequest(rawArgv);
+      const { deployment, argv: extractedArgv } = completing ? { argv: rawArgv } : extractDeploymentArgument(rawArgv);
       const app = loadApplication(appPath);
       if (deployment) {
         app.setCurrentDeployment(deployment);
@@ -1292,10 +1390,7 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
       }
 
       // Track which command was matched so we know whether to boot Core
-      let matchedCommand:
-        | { type: "operation"; call: OperationCall }
-        | { type: "service"; name: string; args: Record<string, any> }
-        | undefined;
+      let matchedCommand: MatchedCommand | undefined;
 
       // Detect if @webda/compiler is available for --watch support
       let hasCompiler = false;
@@ -1306,127 +1401,30 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
         // @webda/compiler not installed
       }
 
-      const available = [
-        ...Object.keys(serviceCommands).map(name => name.split(" ")[0]),
-        ...(ops ? [...groupOperations(ops.operations).keys()].map(group => group.toLowerCase()) : [])
-      ];
       const cliConfiguration = applicationCli ? selection : undefined;
-      const cliArgv = applyDefaultCommand(extractedArgv, options.defaultCommand ?? cliConfiguration?.defaultCommand, [
-        ...available,
-        "completion"
-      ]);
+      const cliArgv = completing
+        ? rawArgv
+        : applyDefaultCommand(extractedArgv, options.defaultCommand ?? cliConfiguration?.defaultCommand, [
+            ...topLevelCommands(serviceCommands, ops),
+            "completion"
+          ]);
 
-      // Build the CLI with operations (if available) and service commands
-      const program = options.name ?? cliConfiguration?.name ?? "webda";
-      const cli = yargs(cliArgv).scriptName(program).usage("$0 <command> [options]");
-
-      // Extracted from raw argv before loading the application; declared here for --help
-      cli.option("deployment", {
-        type: "string",
-        description: "Deployment to apply (deployments/<name>), also -d <name> before the command or WEBDA_DEPLOYMENT"
-      });
-
-      // Logging options are applied from raw argv before parsing; declared here for --help and validation
-      cli.option("log-stream", {
-        choices: LOG_STREAM_CHOICES,
-        default: "auto",
-        description: "Where logs go: auto sends them to stderr when stdout is not a TTY"
-      });
-      cli.option("console-patch", {
-        type: "boolean",
-        default: true,
-        description: "Route console.log/info/warn/error/debug/trace to the logger"
-      });
-      cli.option("dry-run", {
-        type: "boolean",
-        describe: "Run operation in dry mode"
-      });
-
-      // Add --watch flag only if compiler is available
-      if (hasCompiler) {
-        cli.option("watch", {
-          alias: "w",
-          type: "boolean",
-          description: "Watch for changes, recompile and restart (requires @webda/compiler)",
-          default: false
-        });
-      }
-
-      // Operation commands, grouped by service or model
-      const operationGroups = new Map<string, { group: string; add: OperationGroup }>();
-      for (const [group, operations] of ops ? groupOperations(ops.operations) : []) {
-        operationGroups.set(group.toLowerCase(), {
-          group,
-          add: (groupY, taken) => {
-            for (const op of operations) {
-              const action = op.id.substring(op.id.indexOf(".") + 1).toLowerCase();
-              if (taken.has(action)) {
-                useLog("WARN", `Operation ${op.id} is hidden by the command '${group.toLowerCase()} ${action}'`);
-                continue;
-              }
-              const hasInput = op.input && op.input !== "void";
-              const paramDef = paramDefOf(op, ops!);
-              const cmd = paramDef?.positional ? `${action} <${paramDef.positional}>` : action;
-              groupY.command(
-                cmd,
-                op.id,
-                y => addOperationOptions(y, op, ops!),
-                async args => {
-                  matchedCommand = {
-                    type: "operation",
-                    call: {
-                      id: op.id,
-                      parameters: extractParameters(args, op, ops!),
-                      input: hasInput ? extractInput(args, op, ops!) : undefined,
-                      dryRun: args["dry-run"] ? true : undefined
-                    }
-                  };
-                }
-              );
-            }
-          }
-        });
-      }
-      // A service command whose first word is an operation group (`notifier work` and the Notifier operations)
-      // shares one command group with it
-      const commandWords = new Set(Object.keys(serviceCommands).map(name => name.split(" ")[0]));
-      const sharedGroups = new Map(
-        [...operationGroups].filter(([word]) => commandWords.has(word)).map(([word, { add }]) => [word, add])
-      );
-
-      // Add service commands (serve, build, etc. from @Command decorators)
-      addServiceCommandsToCli(
-        cli,
-        serviceCommands,
-        async (cmdName, args) => {
-          matchedCommand = { type: "service", name: cmdName, args };
+      const cli = createCommandLine(
+        {
+          argv: cliArgv,
+          program: options.name ?? cliConfiguration?.name ?? "webda",
+          serviceCommands,
+          operations: ops,
+          watch: hasCompiler
         },
-        sharedGroups
+        matched => {
+          matchedCommand = matched;
+        }
       );
-
-      // Add the other operation groups
-      for (const [word, { group, add }] of operationGroups) {
-        if (sharedGroups.has(word)) continue;
-        cli.command(word, `${group} operations`, groupY => {
-          add(groupY, new Set());
-          return groupY.demandCommand(1, `Specify an action for ${word}`);
-        });
-      }
-
-      cli
-        .completion("completion", false as any)
-        .demandCommand(1, "Specify a command")
-        .help();
-
-      const parsed = await cli.parseAsync();
+      await cli.parseAsync();
 
       if (!matchedCommand) {
-        // yargs reports a missing command or action itself, but accepts an unknown command silently
-        const command = String(parsed._[0] ?? "");
-        if (command && !available.includes(command)) {
-          console.error(unknownCommandMessage(command, available, program));
-        }
-        process.exit(1);
+        throw new WebdaError.CodeError("COMMAND_REQUIRED", `${await cli.getHelp()}\n\nSpecify a command`);
       }
 
       if (matchedCommand.type === "operation") {

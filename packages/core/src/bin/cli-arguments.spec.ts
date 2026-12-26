@@ -1,0 +1,575 @@
+import { suite, test } from "@webda/test";
+import * as assert from "assert";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { vi } from "vitest";
+import yargs from "yargs";
+import { Core } from "../core/core.js";
+import type { Application } from "../application/application.js";
+import { useWorkerOutput } from "@webda/workout";
+import {
+  extractDeploymentArgument,
+  isCompletionRequest,
+  isInteractive,
+  REMOVED_COMMANDS,
+  REMOVED_OPTIONS,
+  resolveLogStream,
+  shouldPatchConsole,
+  strictArguments,
+  unknownCommandMessage
+} from "./cli-arguments.js";
+import { buildCli, createCommandLine, runCli } from "./cli.js";
+
+@suite
+class CliEarlyOptionsTest {
+  @test
+  deploymentBeforeAndAfterTheCommand() {
+    for (const option of [
+      ["-d", "Production"],
+      ["-dProduction"],
+      ["-d=Production"],
+      ["--d", "Production"],
+      ["--deployment", "Production"],
+      ["--deployment=Production"]
+    ]) {
+      for (const argv of [
+        [...option, "config", "pki", "list", "-f", "x"],
+        ["config", ...option, "pki", "list", "-f", "x"],
+        ["config", "pki", "list", "-f", "x", ...option]
+      ]) {
+        assert.deepStrictEqual(
+          extractDeploymentArgument(argv),
+          { deployment: "Production", argv: ["config", "pki", "list", "-f", "x"] },
+          argv.join(" ")
+        );
+      }
+    }
+    assert.deepStrictEqual(extractDeploymentArgument(["serve"]), { deployment: undefined, argv: ["serve"] });
+  }
+
+  @test
+  deploymentNamedLikeACommand() {
+    assert.deepStrictEqual(extractDeploymentArgument(["-d", "serve", "serve"]), {
+      deployment: "serve",
+      argv: ["serve"]
+    });
+    assert.deepStrictEqual(extractDeploymentArgument(["--service", "serve", "debug", "-d", "x"]), {
+      deployment: "x",
+      argv: ["--service", "serve", "debug"]
+    });
+  }
+
+  @test
+  deploymentStopsAtTheDoubleDash() {
+    assert.deepStrictEqual(extractDeploymentArgument(["serve", "--", "-d", "x", "-wd"]), {
+      deployment: undefined,
+      argv: ["serve", "--", "-d", "x", "-wd"]
+    });
+    assert.throws(() => extractDeploymentArgument(["serve", "-d", "--", "x"]), /requires a deployment name/);
+  }
+
+  @test
+  invalidDeployments() {
+    for (const argv of [["-d"], ["serve", "-d", "--port"], ["-d", "", "serve"], ["--deployment="]]) {
+      assert.throws(() => extractDeploymentArgument(argv), /requires a deployment name/, argv.join(" "));
+    }
+    assert.throws(
+      () => extractDeploymentArgument(["-d", "Dev", "serve", "--deployment", "Production"]),
+      /--deployment is given twice with different values: 'Dev' and 'Production'/
+    );
+    assert.strictEqual(extractDeploymentArgument(["-d", "Dev", "serve", "-d", "Dev"]).deployment, "Dev");
+    assert.throws(() => extractDeploymentArgument(["serve", "-wd", "Dev"]), /cannot be grouped with others in '-wd'/);
+    assert.throws(() => extractDeploymentArgument(["serve", "-wd", "Dev", "--"]), /cannot be grouped/);
+  }
+
+  @test
+  loggingOptions() {
+    for (const argv of [
+      ["--log-stream", "stdout", "serve"],
+      ["serve", "--log-stream=stdout"],
+      ["serve", "--logStream", "stdout"]
+    ]) {
+      assert.strictEqual(resolveLogStream(argv, false), "stdout", argv.join(" "));
+    }
+    assert.strictEqual(resolveLogStream(["serve", "--", "--log-stream=stdout"], false), "stderr");
+    assert.throws(
+      () => resolveLogStream(["--log-stream=stdout", "serve", "--log-stream=stderr"], false),
+      /--log-stream is given twice/
+    );
+    for (const option of [["--no-console-patch"], ["--console-patch=false"], ["--console-patch", "false"]]) {
+      assert.strictEqual(shouldPatchConsole([...option, "serve"]), false);
+      assert.strictEqual(shouldPatchConsole(["serve", ...option]), false);
+    }
+    assert.strictEqual(shouldPatchConsole(["--console-patch", "serve"]), true);
+    assert.strictEqual(shouldPatchConsole(["serve", "--", "--no-console-patch"]), true);
+    assert.throws(() => shouldPatchConsole(["--console-patch", "serve", "--no-console-patch"]), /given twice/);
+  }
+
+  @test
+  interactiveOutput() {
+    assert.strictEqual(isInteractive(["serve"], true), true);
+    assert.strictEqual(isInteractive(["serve"], false), false);
+    assert.strictEqual(isInteractive(["--no-tty", "serve"], true), false);
+    assert.strictEqual(isInteractive(["serve", "--tty=false"], true), false);
+    assert.strictEqual(isInteractive(["serve", "--", "--no-tty"], true), true);
+  }
+
+  @test
+  completionRequest() {
+    assert.strictEqual(isCompletionRequest(["--get-yargs-completions", "webda", "serve", "-d"]), true);
+    assert.strictEqual(isCompletionRequest(["serve"]), false);
+  }
+
+  @test
+  hintsOfUnknownCommands() {
+    for (const [command, { replacements }] of Object.entries(REMOVED_COMMANDS)) {
+      const message = unknownCommandMessage(command, ["serve"]);
+      assert.ok(message.startsWith(`Unknown command '${command}'.\n`), message);
+      assert.ok(!message.includes("%s"), message);
+      for (const replacement of replacements) {
+        assert.ok(message.includes(`'${replacement}'`), message);
+      }
+    }
+    // Not looked up in the prototype of the tables
+    assert.ok(unknownCommandMessage("constructor", ["serve"]).split("\n")[1].startsWith("Available commands"));
+  }
+
+  @test
+  async withoutCommandEntered() {
+    // A CLI whose builders do not name their command
+    const cli = yargs([]).command("known", "Known command");
+    strictArguments(cli, ["--other"], "mini", ["known"]);
+    await assert.rejects(async () => cli.parseAsync(["--other"]), /Unknown option '--other'$/);
+  }
+}
+
+/** Operations of the fixture application */
+const OPERATIONS = {
+  operations: {
+    "Task.Create": { id: "Task.Create", input: "task", output: "void" },
+    "Task.Get": { id: "Task.Get", input: "uuidRequest", output: "void" }
+  },
+  schemas: {
+    task: {
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        dueDate: { type: "string" },
+        version: { type: "string" },
+        d: { type: "number" },
+        any: true,
+        never: false
+      }
+    }
+  }
+};
+
+/**
+ * Result of a command line
+ */
+interface Run {
+  /** Exit codes */
+  codes: number[];
+  /** What was written on the error output */
+  error: string;
+  /** Command handlers called, with their arguments */
+  calls: any[][];
+  /** Application the Core was created with */
+  application?: Application;
+}
+
+@suite
+class CliStrictArgumentsTest {
+  app: string;
+  calls: any[][];
+
+  /**
+   * Write a file of the application
+   * @param file - path in the application
+   * @param content - the content, objects are written as JSON
+   */
+  write(file: string, content: any) {
+    const path = join(this.app, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, typeof content === "string" ? content : JSON.stringify(content));
+  }
+
+  /**
+   * Create an application with the real commands of @webda/core, a service command and operations
+   */
+  beforeEach() {
+    this.app = realpathSync(mkdtempSync(join(tmpdir(), "webda-cli-strict-")));
+    this.calls = [];
+    const core = JSON.parse(readFileSync(new URL("../../webda.module.json", import.meta.url), "utf-8"));
+    const moddas: Record<string, any> = {
+      "Mini/Report": {
+        Import: "service.js:Service",
+        commands: {
+          "report build": {
+            method: "build",
+            description: "Build the report",
+            args: { title: { type: "string" }, depth: { type: "number", alias: "d" } }
+          },
+          "report retire": {
+            method: "retire",
+            description: "Retire a version",
+            args: { version: { type: "string", required: true }, dryRun: { type: "boolean" } }
+          }
+        }
+      }
+    };
+    for (const section of ["moddas", "beans", "deployers"]) {
+      for (const [type, { commands }] of Object.entries<any>(core[section] ?? {})) {
+        if (commands) moddas[type] = { Import: "service.js:Service", commands };
+      }
+    }
+    const methods = new Set(
+      Object.values(moddas).flatMap(({ commands }) => Object.values<any>(commands).map(command => command.method))
+    );
+    this.write("package.json", { name: "mini", version: "1.0.0", type: "module" });
+    this.write("webda.config.json", { version: 4, parameters: { env: "base" }, services: {} });
+    this.write("deployments/Production.json", { parameters: { env: "production" }, units: [], resources: {} });
+    this.write(
+      "service.js",
+      `export class Service {\n${[...methods].map(m => `static ${m}(...args) { globalThis.webdaCliCalls.push(["${m}", ...args]); }`).join("\n")}\n}\n`
+    );
+    this.write("webda.module.json", {
+      $schema: "https://webda.io/schemas/webda.module.v4.json",
+      moddas,
+      beans: {},
+      deployers: {},
+      models: {},
+      schemas: {}
+    });
+    this.write(".webda/operations.json", OPERATIONS);
+  }
+
+  /**
+   * Remove the application
+   */
+  afterEach() {
+    rmSync(this.app, { recursive: true, force: true });
+  }
+
+  /**
+   * Run a command line on the application, its services recording the calls
+   * @param argv - the arguments
+   * @returns the outcome
+   */
+  async run(...argv: string[]): Promise<Run> {
+    const result: Run = { codes: [], error: "", calls: [] };
+    (globalThis as any).webdaCliCalls = result.calls;
+    const service = new Proxy({} as Record<string, any>, {
+      get: (_target, method: string) =>
+        method === "constructor" || method === "getName"
+          ? undefined
+          : (...args: any[]) => void result.calls.push([method, ...args])
+    });
+    /**
+     * Keep the application of the Core instead of starting it
+     * @returns the Core
+     */
+    const boot = async function boot(this: Core) {
+      result.application = (this as any).application;
+      return this as any;
+    };
+    const services = new Proxy(
+      {},
+      {
+        get: () => service
+      }
+    );
+    const spies = [
+      vi.spyOn(Core.prototype, "init").mockImplementation(boot),
+      vi.spyOn(Core.prototype, "resolve").mockImplementation(boot),
+      vi.spyOn(Core.prototype, "stop").mockResolvedValue(undefined),
+      vi.spyOn(Core.prototype, "getServices").mockReturnValue(services as any),
+      vi.spyOn(process, "exit").mockImplementation(((code: number) => void result.codes.push(code)) as any),
+      vi.spyOn(console, "error").mockImplementation((...args: any[]) => {
+        result.error += `${args.join(" ")}\n`;
+      })
+    ];
+    const isTTY = process.stdin.isTTY;
+    try {
+      process.stdin.isTTY = false;
+      await runCli({ appPath: this.app, argv: ["--console-patch=false", ...argv] });
+      await vi.waitFor(() => assert.ok(result.codes.length));
+    } finally {
+      process.stdin.isTTY = isTTY;
+      spies.forEach(spy => spy.mockRestore());
+      delete (globalThis as any).webdaCliCalls;
+    }
+    return result;
+  }
+
+  @test
+  async deploymentLoadedFromBothPositions() {
+    for (const [command, call] of [
+      [["serve", "--port", "3000"], "serve"],
+      [["report", "build", "--title", "x"], "build"],
+      [["task", "create", "--title", "x"], "create"]
+    ] as [string[], string][]) {
+      const before = await this.run("-d", "Production", ...command);
+      const after = await this.run(...command, "-d", "Production");
+      const inside = await this.run(command[0], "--deployment=Production", ...command.slice(1));
+      for (const { codes, error, calls, application } of [before, after, inside]) {
+        assert.deepStrictEqual(codes, [0], error);
+        assert.strictEqual(calls[0][0], call);
+        assert.strictEqual(application.getCurrentDeployment(), "Production");
+        assert.strictEqual(application.getConfiguration().parameters.env, "production");
+      }
+      assert.deepStrictEqual(before.calls, after.calls);
+      const none = await this.run(...command);
+      assert.strictEqual(none.application.getConfiguration().parameters.env, "base");
+    }
+    const conflict = await this.run("-d", "Production", "serve", "-d", "Dev");
+    assert.deepStrictEqual([conflict.codes, conflict.calls], [[1], []]);
+    assert.match(conflict.error, /given twice with different values/);
+  }
+
+  @test
+  async undeclaredArgumentsAreRefused() {
+    for (const command of [
+      ["serve"],
+      ["config", "encrypt"],
+      ["report", "build"],
+      ["task", "create"],
+      ["task", "get", "id"]
+    ]) {
+      const name = `webda ${command.slice(0, 2).join(" ")}`;
+      for (const [args, message] of [
+        [["--bogus"], `Unknown option '--bogus' for command '${name}'`],
+        [["--bogusName=1"], `Unknown option '--bogusName' for command '${name}'`],
+        [["--bogus-name", "1"], `Unknown option '--bogus-name' for command '${name}'`],
+        [["--no-bogus"], `Unknown option '--no-bogus' for command '${name}'`],
+        [["--bogus.sub=1"], `Unknown option '--bogus.sub' for command '${name}'`],
+        [["-z"], `Unknown option '-z' for command '${name}'`],
+        [["extra"], `Unknown argument 'extra' for command '${name}'`],
+        [["--", "extra", "-d"], "No command takes arguments after '--': extra -d"]
+      ] as [string[], string][]) {
+        const { codes, error, calls } = await this.run(...command, ...args);
+        assert.deepStrictEqual([codes, calls], [[1], []], `${command} ${args}`);
+        assert.ok(error.startsWith(name), `usage of the command first: ${error}`);
+        assert.ok(error.includes("Options:"), error);
+        // Reported once, as typed
+        assert.ok(error.trimEnd().endsWith(`\n\n${message}`), error);
+      }
+    }
+    // An unknown option before the command does not hide behind a missing command
+    assert.match((await this.run("--bogus", "serve")).error, /Unknown option '--bogus'\n$/);
+    const several = await this.run("serve", "3000", "--bogus");
+    assert.match(several.error, /Unknown option '--bogus' for.*\nUnknown argument '3000' for/);
+  }
+
+  @test
+  async declaredArgumentsAreKept() {
+    const port = await this.run("serve", "--port", "3000", "--devMode", "--no-tty", "--service=HttpServer", "--");
+    assert.deepStrictEqual([port.codes, port.calls], [[0], [["serve", undefined, 3000]]], port.error);
+    const create = await this.run("task", "create", "--due-date", "today", "--version", "2", "--any", "x", "--dry-run");
+    assert.deepStrictEqual([create.codes, create.calls], [[0], [["create", "today", "2", "x"]]], create.error);
+    const json = await this.run("task", "create", "--json", '{"title":"x"}');
+    assert.deepStrictEqual(json.calls, [["create", "x"]], json.error);
+    this.write("input.json", { title: "y" });
+    const file = await this.run("task", "create", "-f", join(this.app, "input.json"));
+    assert.deepStrictEqual(file.calls, [["create", "y"]], file.error);
+    assert.deepStrictEqual((await this.run("task", "get", "some-id")).codes, [0]);
+    const retire = await this.run("report", "retire", "--version", "1.4.0", "--dry-run");
+    assert.deepStrictEqual(retire.calls, [["retire", "1.4.0", true]], retire.error);
+    const invalid = await this.run("task", "create", "--json", "{");
+    assert.deepStrictEqual([invalid.codes, invalid.calls], [[1], []]);
+    assert.match(invalid.error, /JSON/);
+  }
+
+  @test
+  async optionsWithoutEffectAreRefused() {
+    // The command would run for real
+    const dryRun = await this.run("serve", "--dry-run");
+    assert.deepStrictEqual([dryRun.codes, dryRun.calls], [[1], []]);
+    assert.match(dryRun.error, /Unknown option '--dry-run' for command 'webda serve'/);
+    // -d always selects the deployment, also for a command or an input using the letter
+    const depth = await this.run("report", "build", "--depth", "2", "-d", "Production");
+    assert.deepStrictEqual(depth.calls, [["build", undefined, 2]], depth.error);
+    assert.strictEqual(depth.application.getCurrentDeployment(), "Production");
+    // Without @webda/compiler
+    const parse = async (watch: boolean) =>
+      createCommandLine(
+        {
+          argv: ["serve", "-w"],
+          program: "webda",
+          serviceCommands: { serve: { description: "Serve", services: [], args: {}, requires: [], phases: [] } },
+          watch
+        },
+        () => {}
+      ).parseAsync();
+    assert.strictEqual((await parse(true)).watch, true);
+    await assert.rejects(
+      () => parse(false),
+      /Unknown option '-w' for command 'webda serve'\n'--watch' requires @webda\/compiler/
+    );
+  }
+
+  @test
+  async missingCommands() {
+    const none = await this.run();
+    assert.deepStrictEqual(none.codes, [1]);
+    assert.match(none.error, /^webda <command> \[options\][^]*Specify a command\n$/);
+    const group = await this.run("report");
+    assert.match(group.error, /Specify a subcommand for report\n$/);
+    const action = await this.run("task", "nope");
+    assert.match(action.error, /Unknown argument 'nope' for command 'webda task'\n$/);
+    const required = await this.run("report", "retire");
+    assert.match(required.error, /^webda report retire[^]*Missing required argument: version\n$/);
+  }
+
+  @test
+  async removedCommands() {
+    for (const [argv, command] of [
+      [["launch", "Report", "rebuild", "--fast"], "launch"],
+      [["config-encrypt", "webda.config.json"], "config-encrypt"],
+      [["operations", "operations.json"], "operations"],
+      [["stores"], "stores"],
+      [["rotate-keys"], "rotate-keys"],
+      [["build"], "build"]
+    ] as [string[], string][]) {
+      const { codes, error, calls } = await this.run(...argv);
+      assert.deepStrictEqual([codes, calls], [[1], []]);
+      assert.ok(error.startsWith(unknownCommandMessage(command, ["serve"]).split("\nAvailable")[0]), error);
+    }
+    // `config` still exists, for its subcommands
+    const hint = /'webda -d <name> package --configOnly --output <file>'/;
+    assert.match((await this.run("config", "-d", "Production", "out.json")).error, hint);
+    assert.match((await this.run("config", "-d", "Production")).error, hint);
+    assert.doesNotMatch((await this.run("config", "encyrpt")).error, hint);
+  }
+
+  @test
+  async removedOptions() {
+    for (const [option, name] of [
+      ["--notty", "notty"],
+      ["--logLevel=DEBUG", "log-level"],
+      ["--log-level=DEBUG", "log-level"],
+      ["--noCompile", "no-compile"],
+      ["--no-compile", "no-compile"],
+      ["--app-path=/app", "app-path"]
+    ]) {
+      const { replacements } = REMOVED_OPTIONS[name];
+      for (const argv of [
+        [option, "serve"],
+        ["serve", option]
+      ]) {
+        const { codes, error, calls } = await this.run(...argv);
+        assert.deepStrictEqual([codes, calls], [[1], []]);
+        assert.ok(error.includes(`Unknown option '${option.replace(/=.*/, "")}'`), error);
+        assert.ok(error.includes(`'--${name}' was removed`) && error.includes(`'${replacements[0]}'`), error);
+      }
+    }
+  }
+
+  @test
+  async replacementsOfTheHintsExist() {
+    const values: Record<string, string> = {
+      "<name>": "Production",
+      "<file>": "out.json",
+      "<folder>": this.app,
+      "<level>": "DEBUG"
+    };
+    const seen = new Set<string>();
+    for (const hint of [...Object.values(REMOVED_COMMANDS), ...Object.values(REMOVED_OPTIONS)]) {
+      for (const replacement of hint.replacements) {
+        const words = replacement.split(" ").map(word => word.replace(/<\w+>/, value => values[value]));
+        assert.ok(!words.join(" ").includes("undefined"), replacement);
+        seen.add(words[0].replace(/=.*/, ""));
+        if (words[0] === "webda" && words[1] !== "--help") {
+          const { codes, error, calls } = await this.run(...words.slice(1));
+          assert.deepStrictEqual([codes, calls.length], [[0], 1], `${replacement}: ${error}`);
+        } else if (words[0].startsWith("--")) {
+          const { codes, error } = await this.run("serve", ...words);
+          assert.deepStrictEqual(codes, [0], `${replacement}: ${error}`);
+        }
+      }
+    }
+    // The others: a new kind of replacement needs its own check
+    assert.deepStrictEqual([...seen].sort(), ["--no-tty", "LOG_LEVEL", "WEBDA_APP_PATH", "webda", "webdac"]);
+    const compiler = dirname(createRequire(import.meta.url).resolve("@webda/compiler/package.json"));
+    const { bin } = JSON.parse(readFileSync(join(compiler, "package.json"), "utf-8"));
+    const webdac = spawnSync(process.execPath, [join(compiler, bin.webdac), "--help"], { encoding: "utf-8" });
+    assert.match(webdac.stdout, /webdac(\.js)? build|shell\.js build/);
+  }
+
+  @test
+  async environmentReplacements() {
+    // The variables the hints name are the ones read
+    const { WEBDA_APP_PATH, LOG_LEVEL } = process.env;
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as any);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const debug: string[] = [];
+    const write = vi.spyOn(process.stderr, "write").mockImplementation(((text: string) => debug.push(text)) as any);
+    const out = vi.spyOn(process.stdout, "write").mockImplementation(((text: string) => debug.push(text)) as any);
+    try {
+      process.env.WEBDA_APP_PATH = this.app;
+      process.env.LOG_LEVEL = "DEBUG";
+      await runCli({ argv: ["report", "nope", "--console-patch=false"] });
+      // The commands of the fixture are the ones of the application folder
+      assert.match(error.mock.calls.flat().join("\n"), /webda report retire/);
+      useWorkerOutput().log("DEBUG", "shown at debug level");
+      assert.ok(debug.join("").includes("shown at debug level"));
+    } finally {
+      out.mockRestore();
+      write.mockRestore();
+      error.mockRestore();
+      exit.mockRestore();
+      for (const [name, value] of Object.entries({ WEBDA_APP_PATH, LOG_LEVEL })) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  }
+
+  @test
+  async informationOptionsStillWork() {
+    const print = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const help = await this.run("serve", "--help");
+      assert.strictEqual(help.codes[0], 0, help.error);
+      assert.match(print.mock.calls.flat().join("\n"), /-d, --deployment[^]*--port/);
+      print.mockClear();
+      const version = await this.run("--version");
+      assert.strictEqual(version.codes[0], 0, version.error);
+      print.mockClear();
+      const script = await this.run("completion");
+      assert.strictEqual(script.codes[0], 0, script.error);
+      assert.match(print.mock.calls.flat().join("\n"), /get-yargs-completions/);
+      print.mockClear();
+      // The name of the deployment is not typed yet
+      const completion = await this.run("--get-yargs-completions", "webda", "serve", "-d", "x", "--po");
+      assert.strictEqual(completion.codes[0], 0, completion.error);
+      assert.match(print.mock.calls.flat().join("\n"), /--port/);
+    } finally {
+      print.mockRestore();
+    }
+  }
+
+  @test
+  async standaloneOperationCli() {
+    const calls: any[] = [];
+    const parse = async (...argv: string[]) =>
+      buildCli(
+        OPERATIONS as any,
+        async call => {
+          calls.push(call.id);
+        },
+        argv
+      ).parseAsync();
+    await parse("Task", "Create", "--title", "x");
+    await assert.rejects(
+      () => parse("task", "create", "--bogus"),
+      /Unknown option '--bogus' for command 'webda task create'/
+    );
+    await assert.rejects(() => parse("task", "get", "a", "b"), /Unknown argument 'b' for command 'webda task get'/);
+    await assert.rejects(() => parse("nope"), /Unknown command 'nope'[^]*Available commands: task/);
+    assert.deepStrictEqual(calls, ["Task.Create"]);
+  }
+}

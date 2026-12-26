@@ -4,7 +4,7 @@ import { readFileSync, existsSync, realpathSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { JSONSchema7 } from "json-schema";
-import { Application, installConfigurationFactories } from "../application/application.js";
+import { Application, installConfigurationFactories, resolveModuleFile } from "../application/application.js";
 import { UnpackedApplication } from "../application/unpackedapplication.js";
 import {
   collectServiceCommands,
@@ -705,14 +705,15 @@ async function ensureServiceInConfig(app: Application, serviceName: string): Pro
         // Beans aren't loaded as moddas by default — register them so Core can find the type
         if (!app.getModdas()[fullName]) {
           const meta = modules[section][fullName];
-          const constructor = await importExport(join(resolve(app.getPath()), meta.Import));
+          const constructor = await importExport(resolveModuleFile(resolve(app.getPath()), meta.Import));
           if (constructor) {
             app.getModdas()[fullName] = constructor;
             // Set up filterParameters and createConfiguration like sectionLoader does
             const { ServiceParameters: DefaultParams } = await import("../services/serviceparameters.js");
             let configClass = DefaultParams;
             if (meta.Configuration) {
-              configClass = (await importExport(join(resolve(app.getPath()), meta.Configuration))) || DefaultParams;
+              configClass =
+                (await importExport(resolveModuleFile(resolve(app.getPath()), meta.Configuration))) || DefaultParams;
             }
             installConfigurationFactories(constructor, configClass, meta.Schema);
           }

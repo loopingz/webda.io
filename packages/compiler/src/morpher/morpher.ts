@@ -1,5 +1,7 @@
 import { Project, ProjectOptions, SourceFile } from "ts-morph";
 import { updateImports } from "./imports.js";
+import { replacePackages } from "./importMap.js";
+import { addExcludedSpecs, reportImports } from "./project.js";
 import { removeFilterRegistrations } from "./capabilities.js";
 import { renameModelFiles, renameServiceFiles } from "./modelFiles.js";
 import { annotatePrefixedAttributes } from "./visibility.js";
@@ -12,27 +14,6 @@ import { migrateCron } from "./cron.js";
 import { replaceThrownStatus } from "./throwStatus.js";
 import { useLog, useWorkerOutput } from "@webda/workout";
 import { diffLines } from "diff";
-
-// Replace all imports
-// Specify after a : the exported name to replace
-const replacePackages = {
-  // Move to @webda/fs
-  "@webda/core:FileStore,FileBinary,FileQueue,FileQueueParameters": "@webda/fs",
-  // Move to @webda/utils
-  "@webda/core:DeepPartial,NotEnumerable,FilterAttributes,Throttler,NDJSONStream,NDJSonReader,BufferWritableStream,GunzipConditional,StorageFinder,YAMLUtils,TransformCase,TransformCaseType,getCommonJS,JSONUtils,FileUtils,WaitFor,WaitLinearDelay,WaitDelayer,sleep,WaitExponentialDelay,WaitDelayerFactory,WaitDelayerDefinition,WaitDelayerFactories,CancelablePromise,CancelableLoopPromise":
-    "@webda/utils",
-  // Move to @webda/models
-  "@webda/core:ModelRef,ModelRefWithCreate,UuidModel,ModelRelated,ModelLinker,ModelLink,ModelLinksSimpleArray,ModelLinksArray,ModelParent":
-    "@webda/models",
-  // Move to @webda/test
-  "@testdeck/mocha": "@webda/test",
-  // Rename WebdaQL to WebdaQL in its own module
-  "@webda/core:WebdaQL": "@webda/ql:*WebdaQL",
-  // Rename CoreModelDefinition to ModelClass
-  "@webda/core:CoreModelDefinition": "@webda/core:ModelClass",
-  "@webda/core/lib/test:WebdaTest": "@webda/core/lib/test/test:WebdaApplicationTest",
-  "@webda/core/lib/test:WebdaSimpleTest": "@webda/core/lib/test/test:WebdaSimpleTest"
-};
 
 // TODO Replace this.metrics to this[WEBDA_METRICS] in Services
 // TODO Ensure tsconfig.json does not have experimentalDecorators true
@@ -113,6 +94,7 @@ export class WebdaMorpher {
    * @returns promise resolving when all files are saved
    */
   async check() {
+    const skipped = addExcludedSpecs(this.project);
     const sourceFiles = this.project.getSourceFiles();
     const modules = Object.keys(this.modules).filter(key => this.options.modules?.includes(key));
     useWorkerOutput().startProgress("check", sourceFiles.length * modules.length, "Updating source files");
@@ -165,6 +147,10 @@ export class WebdaMorpher {
     const result = await Promise.all(p);
     const summary = summarizeExpose(this.project);
     if (summary) useLog("WARN", summary);
+    if (modules.includes("updateImports")) reportImports(this.project);
+    if (skipped.length) {
+      useLog("WARN", `Excluded by tsconfig.json, not migrated:\n${skipped.map(path => `  ${path}`).join("\n")}`);
+    }
     return result;
   }
 

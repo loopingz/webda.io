@@ -11,7 +11,17 @@ webdac code                            # run every migration module
 webdac code --module updateImports     # run only one module
 ```
 
-See [`webdac code`](../Modules/compiler/CodeGen.md) for the migration modules.
+See [`webdac code`](../Modules/compiler/CodeGen.md) for the migration modules. It also migrates the `*.spec.ts` files that
+the `tsconfig.json` excludes, and ends with the packages to add to `package.json`.
+
+What it leaves to you:
+
+- The paths in the JSDoc links (`{@link import("./notes.js").NoteService}`) are not updated when a file is renamed.
+- The imports of a path in a `@webda` package are only moved for the files renamed in the same package. The others, and
+  `import * as`, are named at the end when they do not resolve: import from the index of the package that has the symbol.
+- The test classes are renamed, not their hooks: `before()` and `after()` of `WebdaTest` are now `beforeAll()`,
+  `beforeEach()` and `afterAll()`. The application is built once per class, not before each test.
+- The files that the `tsconfig.json` excludes, other than `*.spec.ts`, are named and not migrated.
 
 The v3 to v4 guides cover the changes `webdac code` does not rewrite:
 

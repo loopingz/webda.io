@@ -443,4 +443,291 @@ export class Task extends Model {
       `src/task.model.ts(9,18): error WQL9007: ${reason.replace("%", "kept")} remove 'accessor', which its decorators depend on`
     ]);
   });
+
+  const STRICT = {
+    noUncheckedIndexedAccess: true,
+    noUnusedParameters: true,
+    noUnusedLocals: true,
+    exactOptionalPropertyTypes: true,
+    noImplicitReturns: true,
+    noPropertyAccessFromIndexSignature: true
+  };
+
+  it.each([
+    ["standard", {}],
+    ["standard, isolated", { isolatedDeclarations: true }],
+    ["legacy", { experimentalDecorators: true }],
+    ["legacy with metadata", { experimentalDecorators: true, emitDecoratorMetadata: true }],
+    ["legacy, isolated", { experimentalDecorators: true, isolatedDeclarations: true }]
+  ])("builds with the strictest options: %s", async (_name, options) => {
+    const legacy = "experimentalDecorators" in options;
+    const decorators = legacy
+      ? `export function keyed<T, K extends keyof T>(_target: T, _key: K): void {}
+export function named(_target: { at?: Date }, _key: "at"): void {}
+export function any(..._args: any[]): any {}`
+      : `export function keyed<T, V>(_: undefined, _context: ClassFieldDecoratorContext<T, V>): void {}
+export function named(_: undefined, _context: ClassFieldDecoratorContext<object, Date> & { name: "at"; static: false }): void {}
+export function any(..._args: any[]): any {}`;
+    const base = `${HEAD.replace(/\{.*\}/, "{ Model, ModelLink, ServiceParameters, Size }")}import { any, keyed, named } from "./decorators.js";
+export class Target extends Model {}
+export class Base extends Model {
+  @keyed first: Date;
+  readonly second: Date;
+  override toJSON(): any { return super.toJSON(); }
+  start(): Date { return new Date(3); }
+}
+export class Task<T extends object = object> extends Base {
+  @keyed @named at: Date = new Date(1);
+  @keyed readonly fixed: Date;
+  readonly plain: Date;
+  readonly parent: Date = super.start();
+  @any private hidden?: Date;
+  @any private readonly kept: Date = new Date(4);
+  @keyed size?: Size;
+  @keyed readonly link: ModelLink<Target>;
+  @any override first: Date = new Date(5);
+  override readonly second: Date = new Date(6);
+  data?: T;
+  constructor(at?: Date) {
+    super();
+    if (at) ${"isolatedDeclarations" in options && legacy ? "this.plain = at" : "this.plain = this.fixed = at"};
+  }
+  all(): (Date | undefined)[] { return [this.hidden, this.kept]; }
+  override toJSON(): any { return super.toJSON(); }
+}
+export class Params extends ServiceParameters {
+  @keyed at: Date;
+  @any readonly fixed: Date = new Date(7);
+  override toJSON(): any { return super.toJSON(); }
+}
+`;
+    const files = { "decorators.ts": decorators, "task.model.ts": base };
+    if ("isolatedDeclarations" in options) {
+      // The stand-ins have members with a computed name, as a package can but not the project
+      build({});
+      write("src/runtime.d.ts", read("lib/runtime.d.ts"));
+      rmSync(join(dir, "src/runtime.ts"));
+    }
+    expect(build(files, { ...STRICT, noImplicitOverride: true, ...options })).toEqual({ diagnostics: "", tsc: "" });
+    const { Task, Params } = await load("lib/task.model.js");
+    const task = new Task(new Date(2));
+    expect(task.plain).toEqual(new Date(2));
+    expect([task.at, task.parent, task.first, task.second]).toEqual([1, 3, 5, 6].map(time => new Date(time)));
+    expect(task.all()).toEqual([undefined, new Date(4)]);
+    const params = new Params();
+    expect(params.fixed).toEqual(new Date(7));
+    for (const name of ["at", "fixed", "plain", "parent", "hidden", "kept", "first", "second"]) {
+      task[name] = "2020-01-01";
+      expect(task[name], name).toEqual(new Date("2020-01-01"));
+    }
+    task.link = "key";
+    expect(task.link.key).toBe("key");
+    params.at = params.fixed = "2020-01-01";
+    expect([params.at, params.fixed]).toEqual(Array(2).fill(new Date("2020-01-01")));
+    expect(Object.keys(task)).toEqual(Object.keys(new Task()));
+    expect(Reflect.ownKeys(task).filter(key => typeof key === "string" && key !== "data")).toEqual([]);
+  });
+
+  it("leaves nothing of what it generates in the declarations", () => {
+    const task = `${HEAD}const deco = (..._: any[]): any => {};
+export class Task extends Model {
+  @deco at: Date;
+  @deco readonly fixed: Date;
+}
+`;
+    expect(build({ "task.model.ts": task })).toEqual({ diagnostics: "", tsc: "" });
+    expect(read("lib/task.model.d.ts").replace(/\s+/g, " ")).toContain(
+      "class Task extends Model { get at(): Date; set at(value: string | number | Date); readonly fixed: Date;"
+    );
+  });
+
+  it.each([true, false])("evaluates an initial value that uses super (define: %s)", async useDefineForClassFields => {
+    const task = `${HEAD}const deco = (..._: any[]): any => {};
+export class Base extends Model {
+  offset = 5;
+  start(days = 0) { return new Date(this.offset + days); }
+}
+export class Task<T = object> extends Base {
+  readonly at: Date = super.start();
+  @deco readonly due: Date = super.start(1);
+  end: Date = super.start(2);
+  override start() { return new Date(0); }
+}
+`;
+    expect(build({ "task.model.ts": task }, { useDefineForClassFields })).toEqual({ diagnostics: "", tsc: "" });
+    for (const out of ["lib", "tsc"]) {
+      const { Task } = await load(`${out}/task.model.js`);
+      const values = new Task();
+      expect([values.at, values.due, values.end], out).toEqual([5, 6, 7].map(time => new Date(time)));
+    }
+    const wrong = `${HEAD}export class Task extends Model { readonly at: Date = super.missing(); }`;
+    const failed = build({ "task.model.ts": wrong }, { useDefineForClassFields });
+    expect(failed.tsc).toContain("TS2339");
+    expect(failed.diagnostics).toBe(failed.tsc);
+  });
+
+  it.each([true, false])("runs the decorators in the order of the fields (define: %s)", async define => {
+    const task = `${HEAD}export const log: string[] = [];
+const show = (value: any) => (value instanceof Date ? value.getTime() : value);
+/** Record what the instance holds when the attribute is initialised */
+const id = (_: undefined, context: any): any => {
+  log.push("apply " + context.name);
+  context.addInitializer(function (this: any) {
+    log.push(["added", context.name, this.before, this.after, show(this[context.name])].join());
+  });
+  return function (this: any, value: any) {
+    log.push(["init", context.name, this.before, this.after, show(value)].join());
+    return value;
+  };
+};
+const plus = (days: number) => (_: undefined, _context: any) => (value: Date) => new Date(value.getTime() + days);
+export class Base extends Model {
+  @id at: Date = this.compute(1);
+  handler = () => 1;
+  compute(days: number) { return new Date(days); }
+  super() { return new Date(40); }
+}
+export class Task extends Base {
+  @id early: Date = this.compute(1);
+  before = 10;
+  @id readonly middle: Date = this.compute(2);
+  @id title = "text";
+  @id private hidden: Date = super.super();
+  after = 1000;
+  copy = this.late;
+  @id @plus(3) late: Date = this.compute(this.middle.getTime());
+  copied = this.late;
+  named = () => 1;
+  constructor(readonly param = 5) { super(); log.push("constructor " + show(this.late) + show(this.hidden)); }
+  override compute(days: number) { return new Date(days + (this.before ?? 0) + (this.after ?? 0)); }
+}
+export class Param extends Model {
+  @id at: Date = new Date(this.offset());
+  constructor(private before = 7) { super(); }
+  offset() { return this.before ?? 0; }
+}
+export class Params extends ServiceParameters {
+  before = 3;
+  @id at: Date = new Date(this.before);
+}
+export const run = () => {
+  const task = new Task();
+  log.push([show(task.early), show(task.middle), show(task.late), show(task.copied), task.named.name, task.handler.name].join());
+  log.push(String(show(new Param().at)));
+  log.push(String(show(new Params().at)));
+  return log;
+};
+`.replace("copy = this.late;", "copy = (this as any).none;");
+    expect(build({ "task.model.ts": task }, { useDefineForClassFields: define })).toEqual({ diagnostics: "", tsc: "" });
+    const built = (await load("lib/task.model.js")).run();
+    const plain = (await load("tsc/task.model.js")).run();
+    expect(plain).toHaveLength(28);
+    expect(built).toEqual(plain);
+  });
+
+  it("replaces the value and the visibility of an attribute declared again", async () => {
+    const task = `${HEAD}type Context = ClassFieldDecoratorContext<any, any>;
+const hide = (_: undefined, context: Context) =>
+  context.addInitializer(function (this: any) {
+    Object.defineProperty(this, context.name, { enumerable: false, configurable: true, writable: true });
+  });
+const id = (_: undefined, _context: Context) => (value: any) => value;
+export class Base extends Model {
+  @hide at: Date;
+  @hide @id due: Date = new Date(1);
+  @id end: Date = new Date(1);
+  @hide kept: Date;
+}
+export class Task extends Base {
+  // @ts-ignore TypeScript asks for an initial value
+  override at: Date;
+  override due: Date = new Date(2);
+  override end: Date = new Date(3);
+}
+export class Again extends Base {
+  @hide override end: Date = new Date(4);
+}
+`;
+    expect(build({ "task.model.ts": task })).toEqual({ diagnostics: "", tsc: "" });
+    const shown = async (out: string) => {
+      const { Base, Task, Again } = await load(`${out}/task.model.js`);
+      return [Base, Task, Again].map(type => {
+        const values = new type();
+        const read = [values.due, values.end];
+        values.at = values.due = values.end = values.kept = new Date(9);
+        return [read, Object.keys(JSON.parse(JSON.stringify(values))).sort()];
+      });
+    };
+    const built = await shown("lib");
+    expect(built).toEqual(await shown("tsc"));
+    expect(built).toEqual([
+      [[new Date(1), new Date(1)], ["end"]],
+      [
+        [new Date(2), new Date(3)],
+        ["at", "due", "end"]
+      ],
+      [[new Date(1), new Date(4)], []]
+    ]);
+  });
+
+  it("accepts a type read from a namespace, as that of a value", async () => {
+    const types = `export namespace Units { export interface Length { meters: number } }
+export class Format {
+  /** @WebdaAutoSetter */
+  constructor(public v: Intl.NumberFormat | Clock.Timeout) {}
+}
+export class Meters {
+  /** @WebdaAutoSetter */
+  constructor(public v: Units.Length) {}
+}
+`;
+    const global = `declare namespace Clock { interface Timeout { ref(): this } }`;
+    const task = `import { Model } from "./runtime.js";
+import { Format, Meters } from "./types.js";
+export class Task extends Model {
+  format: Format;
+  length: Meters;
+}
+export const task = new Task();
+`;
+    const files = { "clock.d.ts": global, "types.ts": types, "task.model.ts": task };
+    expect(build(files)).toEqual({ diagnostics: "", tsc: "" });
+    const { task: values } = await load("lib/task.model.js");
+    values.format = values.length = { meters: 1 };
+    expect([values.format.v, values.length.v]).toEqual([{ meters: 1 }, { meters: 1 }]);
+  });
+
+  it("declares again an attribute that is read-only in the base class", async () => {
+    const task = `${HEAD}export abstract class Base extends Model {
+  readonly first: Date = new Date(1);
+  readonly second: Date = new Date(2);
+  readonly third: Date = new Date(3);
+  end: Date = new Date(4);
+  abstract readonly shape: Date;
+  constructor() { super(); this.first = new Date(5); }
+}
+export class Task extends Base {
+  override readonly first: Date = new Date(11);
+  override second: Date = new Date(12);
+  override readonly end: Date = new Date(14);
+  override readonly shape: Date = new Date(15);
+  constructor() { super(); this.first = new Date(16); this.shape = new Date(17); }
+}
+export class Last extends Task {
+  override readonly end: Date = new Date(24);
+}
+`;
+    expect(build({ "task.model.ts": task })).toEqual({ diagnostics: "", tsc: "" });
+    const { Task, Last } = await load("lib/task.model.js");
+    const times = (values: any) => ["first", "second", "third", "end", "shape"].map(name => values[name].getTime());
+    expect([times(new Task()), times(new Last())]).toEqual([
+      [16, 12, 3, 14, 17],
+      [16, 12, 3, 24, 17]
+    ]);
+    const values = new Task();
+    for (const name of ["first", "second", "end", "shape"]) {
+      values[name] = "2020-01-01";
+      expect(values[name], name).toEqual(new Date("2020-01-01"));
+    }
+  });
 });

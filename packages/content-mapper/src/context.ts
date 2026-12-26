@@ -86,7 +86,7 @@ export function memoizeChecker(checker: Checker): Checker {
   const memoized = Object.create(checker);
   for (const name of MEMOIZED_QUERIES) {
     const query = (checker as any)[name] as (...args: unknown[]) => unknown;
-    // One level of Map per argument, the answer under the last one
+    // By number of arguments, then one level of Map per argument, the answer under the last one
     const answers = new Map<unknown, any>();
     Object.defineProperty(memoized, name, {
       /**
@@ -96,9 +96,9 @@ export function memoizeChecker(checker: Checker): Checker {
        */
       value: function memoizedQuery(...args: unknown[]) {
         let level = answers;
-        for (let i = 0; i < args.length - 1; i++) {
-          let next = level.get(args[i]);
-          if (!next) level.set(args[i], (next = new Map()));
+        for (const key of [args.length, ...args.slice(0, -1)]) {
+          let next = level.get(key);
+          if (!next) level.set(key, (next = new Map()));
           level = next;
         }
         const last = args[args.length - 1];

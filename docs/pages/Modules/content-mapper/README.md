@@ -30,10 +30,13 @@ Only an assignment is coerced.
 The rest of the declaration is kept:
 
 - `private`, `protected`, `readonly` and `override` apply as on any attribute. A `readonly` one is still converted when a
-  stored value is restored. If it is decorated or also declared by a base class, its constructor cannot assign it: give it
-  an initial value.
+  stored value is restored. If it overrides an attribute that is not `readonly`, its constructor cannot assign it
+  (`TS2540`): give it an initial value. An attribute that is not `readonly` but overrides one that is only accepts its own
+  type: `Date`, and not a `string`.
 - Its decorators run and are told that they decorate a field (`context.kind` is `"field"`). What `@NotEnumerable` hides
-  stays hidden.
+  stays hidden, unless a subclass declares the attribute again without it. With the standard decorators, what they do to
+  an instance happens where the attribute is declared, after the attributes above it. An initial value no decorator
+  changes is computed when the attribute is first read.
 - An `abstract` attribute has no accessor: the one that implements it has.
 
 An attribute that cannot have its accessor is an error (`WQL9007` in `webdac build`, `webda9007` in `tsc` and the editor):

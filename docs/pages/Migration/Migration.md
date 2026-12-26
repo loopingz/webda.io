@@ -206,6 +206,32 @@ to keep them on every model. See [Creation and update dates](../Concepts/Models/
 The stores no longer write `_lastUpdate` by themselves in `incrementAttributes`, `upsertItemToCollection` and
 `deleteItemFromCollection`: they write the `@updatedAt` attribute of the model, when it tags one.
 
+## Declaration of the converted attributes
+
+An attribute whose values are converted, such as a `Date` or a relation, keeps everything its declaration says. Earlier
+releases of Webda 4 dropped the modifiers and the decorators, so code they accepted can change:
+
+- `private`, `protected` and `readonly` are enforced: an assignment to a `readonly` attribute outside its constructor is
+  an error (`TS2540`). In the constructor, `@NotEnumerable readonly closedAt: Date` can be assigned, but not a `readonly`
+  attribute that overrides one that is not:
+
+  ```typescript
+  class Task extends Model {
+    closedAt: Date;
+  }
+  class ClosedTask extends Task {
+    @NotEnumerable override readonly closedAt: Date;
+    constructor(closedAt: Date) {
+      super();
+      this.closedAt = closedAt; // TS2540: use an initial value, or remove `readonly`
+    }
+  }
+  ```
+
+- Its decorators run. `@NotEnumerable` dates also leave `toDTO` and are not restored, as for plain fields. Remove the
+  decorator from a date that has to be stored.
+- An attribute that cannot be converted is an error (`WQL9007`), where it was stored as it was given.
+
 ## Input is validated against the model schema
 
 A request is checked against the input schema `webdac build` generates from the model: a payload Webda 3 let

@@ -208,7 +208,7 @@ export class Other extends Model {
   },
   "accessors: the generated accessors and toJSON": {
     files: {
-      "base.ts": `${HEAD}export class Base extends Model {\n  readonly due: string = "";\n}\nexport class Text extends Model {
+      "base.ts": `${HEAD}export class Base extends Model {\n  due: string = "";\n}\nexport class Text extends Model {
   toJSON(): { text: string } {\n    return { text: "" };\n  }\n}\n`,
       "task.model.ts": `import { Base, Text } from "./base.js";
 export class Task extends Base {

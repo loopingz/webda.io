@@ -145,18 +145,16 @@ interface Declared {
   decorators: Authored[];
   /** `private`, `protected`, `public` and `override`, each followed by a space. */
   modifiers: string;
-  /** Whether a base class has it too. */
-  isInherited: boolean;
+  /** What a base class has under its name. */
+  inherited?: "abstract" | "accessor" | "readonly";
   /** Whether it is `readonly`. */
   isReadonly: boolean;
   /** Whether it has a `?`. */
   isOptional: boolean;
   /** Name of its class. */
   className: string;
-  /** Type parameters of its class, as written. */
-  typeParameters: string[];
-  /** Their names. */
-  typeArguments: string[];
+  /** How many type parameters its class has. */
+  typeParameters: number;
 }
 
 /** A property resolved to a coercion. */
@@ -268,6 +266,27 @@ function builtinOf(ctx: AnalysisContext, typeNode: any, head: string): BuiltinRu
 }
 
 /**
+ * What a class inherits under a name: TypeScript refuses an accessor that overrides a property (TS2611) and the reverse
+ * (TS2610), and does not mind for what is abstract. A `readonly` attribute stays a property, unless it overrides an
+ * accessor, and the others get an accessor.
+ * @param ctx - analysis context
+ * @param cls - the class declaration
+ * @param name - the name of the member
+ * @returns its kind, undefined when no base class has it
+ */
+function inheritedKind(ctx: AnalysisContext, cls: any, name: string): Declared["inherited"] {
+  const heritage = cls.heritageClauses?.find((clause: any) => clause.token === SyntaxKind.ExtendsKeyword)?.types[0];
+  const base = heritage && ctx.checker.getTypeAtLocation(heritage);
+  const symbol = base && ctx.checker.getPropertyOfType(base, name);
+  if (!symbol) return undefined;
+  const member: any = symbol.valueDeclaration?.resolve(ctx.project);
+  const kinds = new Set([...(member?.modifiers ?? [])].map(modifier => modifier.kind));
+  if (kinds.has(SyntaxKind.AbstractKeyword)) return "abstract";
+  if (!is.isPropertyDeclaration(member) || !kinds.has(SyntaxKind.ReadonlyKeyword)) return "accessor";
+  return inheritedKind(ctx, member.parent, name) === "accessor" ? "accessor" : "readonly";
+}
+
+/**
  * Read what is declared with a property.
  * @param ctx - analysis context
  * @param sf - file declaring the class
@@ -292,21 +311,17 @@ function declaredOf(
     [SyntaxKind.PrivateKeyword, "private "],
     [SyntaxKind.OverrideKeyword, "override "]
   ];
-  const typeParameters: any[] = [...(cls.typeParameters ?? [])];
-  const heritage = cls.heritageClauses?.find((clause: any) => clause.token === SyntaxKind.ExtendsKeyword)?.types[0];
-  const base = heritage && ctx.checker.getTypeAtLocation(heritage);
   return {
     name: { text: ctx.textOf(sf, member.name), start: member.name.getStart() },
     decorators: modifiers
       .filter(modifier => is.isDecorator(modifier))
       .map(({ expression }) => ({ text: ctx.textOf(sf, expression), start: expression.getStart() })),
     modifiers: kept.flatMap(([kind, text]) => (kinds.has(kind) ? [text] : [])).join(""),
-    isInherited: !!base && !!ctx.checker.getPropertyOfType(base, member.name.text),
+    inherited: inheritedKind(ctx, cls, member.name.text),
     isReadonly: kinds.has(SyntaxKind.ReadonlyKeyword),
     isOptional,
     className: cls.name.text,
-    typeParameters: typeParameters.map(parameter => ctx.textOf(sf, parameter)),
-    typeArguments: typeParameters.map(parameter => parameter.name.text)
+    typeParameters: cls.typeParameters?.length ?? 0
   };
 }
 
@@ -334,7 +349,7 @@ function autoSetterConstructor(
     if (!owner || !/@WebdaAutoSetter\b/.test(ctx.triviaOf(owner, declNode))) continue;
     if (!(declNode as any).parameters?.length) continue;
     const param = ctx.checker.getParameterType(sig, 0);
-    return { runtimeClass: symbol.name, paramType: ctx.checker.typeToString(param) };
+    return { runtimeClass: symbol.name, paramType: ctx.checker.typeToString(param, typeNode) };
   }
   return undefined;
 }
@@ -365,7 +380,7 @@ function autoSetterParamType(ctx: AnalysisContext, typeNode: any): string | unde
   const sigs = ctx.checker.getSignaturesOfType(setType, 0 as any);
   if (!sigs.length) return undefined;
   const param = ctx.checker.getParameterType(sigs[0], 0);
-  return param ? ctx.checker.typeToString(param) : undefined;
+  return param ? ctx.checker.typeToString(param, typeNode) : undefined;
 }
 
 /**
@@ -374,15 +389,17 @@ function autoSetterParamType(ctx: AnalysisContext, typeNode: any): string | unde
  * Read from its tokens: the text also holds string literals (`"Small" | "Large"`), names of properties
  * (`{ Unit: string }`) and members of a namespace, which are not to be imported.
  * @param text - the type
- * @returns the capitalised names
+ * @returns the capitalised names, with whether each is a namespace
  */
-function typeNamesOf(text: string): string[] {
-  const names = new Set<string>();
+function typeNamesOf(text: string): [name: string, isNamespace: boolean][] {
+  const names = new Map<string, boolean>();
   const scanner = createScanner(true, undefined, text);
   let previous = SyntaxKind.Unknown;
   let candidate: string | undefined;
   for (let token = scanner.scan(); ; token = scanner.scan()) {
-    if (candidate && token !== SyntaxKind.ColonToken && token !== SyntaxKind.QuestionToken) names.add(candidate);
+    if (candidate && token !== SyntaxKind.ColonToken && token !== SyntaxKind.QuestionToken) {
+      names.set(candidate, token === SyntaxKind.DotToken);
+    }
     if (token === SyntaxKind.EndOfFile) return [...names];
     const isName = token === SyntaxKind.Identifier && previous !== SyntaxKind.DotToken;
     candidate = isName && /^[A-Z]/.test(scanner.getTokenValue()) ? scanner.getTokenValue() : undefined;
@@ -627,39 +644,86 @@ function renderSetterBody(r: Resolved, i: string): string {
 /** Name of the function {@link renderFieldDecorator} generates. */
 const FIELD_DECORATOR = "__webdaField";
 
-/** How the decorators of the project are compiled. */
-interface DecoratorMode {
+/** The options of the project the generated code depends on. */
+interface Mode {
   /** `experimentalDecorators` */
   legacy: boolean;
   /** `emitDecoratorMetadata`, which only applies to the previous one. */
   metadata: boolean;
+  /** `isolatedDeclarations`, which refuses a member with a computed name. */
+  isolated: boolean;
 }
 
 /**
- * Render the decorators of a property for its getter, see {@link renderFieldDecorator}.
+ * Name of a generated member the types should not have, where `isolatedDeclarations` refuses to hide it.
+ * @param r - the resolved coercion
+ * @param role - what the member is for
+ * @returns the name
+ */
+function isolatedName(r: Resolved, role: "accessor" | "initializer"): string {
+  return `__webda_${r.declared.className}_${r.name.replace(/\W/g, "_")}_${role}`;
+}
+
+/**
+ * Render the arguments a decorator of a property starts with.
+ * @param r - the resolved coercion
+ * @param types - its type arguments after the class
+ * @returns the text, up to the parenthesis
+ */
+function fieldDecoratorOf(r: Resolved, types: string[]): string {
+  const { className, typeParameters } = r.declared;
+  // The type parameters of the class do not exist where a decorator is evaluated
+  const self = className + (typeParameters ? `<${Array(typeParameters).fill("any").join(", ")}>` : "");
+  return `@${FIELD_DECORATOR}<${[self, ...types, JSON.stringify(r.name)].join(", ")}>(`;
+}
+
+/**
+ * Render the legacy decorators of a property for its getter, see {@link renderFieldDecorator}.
  * @param r - the resolved coercion
  * @param out - where to add them
  * @param mode - how they are compiled
  */
-function renderDecorators(r: Resolved, out: Rendered, mode: DecoratorMode): void {
-  const { decorators, className, typeArguments } = r.declared;
-  if (!decorators.length) return;
-  // The type parameters of the class do not exist where a decorator is evaluated
-  const self = className + (typeArguments.length ? `<${typeArguments.map(() => "any").join(", ")}>` : "");
-  out.add(`@${FIELD_DECORATOR}<${self}`);
-  if (mode.legacy) {
-    const type = mode.metadata ? (r.runtimeClass ?? "Date") : "undefined";
-    out.add(`>(${type}`);
-  } else {
-    const storage = r.storageExpr.replace("this", "self");
-    out.add(`, ${typeArguments.length ? "any" : r.typeText}>((self: any) => ${storage}`);
+function renderLegacyDecorators(r: Resolved, out: Rendered, mode: Mode): void {
+  if (!mode.legacy || !r.declared.decorators.length) return;
+  out.add(fieldDecoratorOf(r, []));
+  let separator = "";
+  if (mode.metadata) {
+    out.add(r.runtimeClass ?? "Date");
+    separator = ", ";
   }
-  for (const { text, start } of decorators) out.add(", ").copy(text, start);
+  for (const { text, start } of r.declared.decorators) {
+    out.add(separator).copy(text, start);
+    separator = ", ";
+  }
   out.add(`)\n${r.indent}`);
 }
 
 /**
- * The function that applies the decorators of a property to the getter that replaces it.
+ * Render the standard decorators of a property, see {@link renderFieldDecorator}.
+ *
+ * What they do to an instance happens where the attribute is declared: after the attributes above it, before the ones
+ * below. Only a field runs there, so they decorate one. It gives its own value back to the storage, which every instance
+ * has, and so leaves nothing on the instance. Neither the types nor the `.d.ts` see it, as its name has the type `never`:
+ * TypeScript refuses such a name for a field (TS1166), but not what it means.
+ * @param r - the resolved coercion
+ * @param out - where to add them
+ * @param mode - the options of the project
+ */
+function renderStandardDecorators(r: Resolved, out: Rendered, mode: Mode): void {
+  const { decorators, className, typeParameters } = r.declared;
+  if (mode.legacy || !decorators.length) return;
+  const key = r.storageExpr === "this.__storage" ? `"__storage"` : "WEBDA_STORAGE";
+  const i = r.indent;
+  out.add(`\n${i}${fieldDecoratorOf(r, [typeParameters ? "any" : r.typeText])}() => ${className}, ${key}`);
+  out.add(`, ${JSON.stringify(r.name)}`);
+  for (const { text, start } of decorators) out.add(", ").copy(text, start);
+  out.add(`)\n${i}`);
+  out.add(mode.isolated ? `protected ${isolatedName(r, "initializer")}` : `// @ts-ignore\n${i}[${key} as never]`);
+  out.add(`: any = ${r.storageExpr};`);
+}
+
+/**
+ * The function that applies the decorators of a property that has an accessor.
  *
  * A decorator written for a field must still be told it decorates one: most of them test `context.kind`, and the ones
  * of `@webda/decorators` take anything else for a call with arguments. It is generated in the file, and not imported,
@@ -667,41 +731,52 @@ function renderDecorators(r: Resolved, out: Rendered, mode: DecoratorMode): void
  *
  * With the standard decorators, what a decorator does to the value goes through the accessor: the initialiser it returns
  * is given what the getter reads. A decorator that redefines the property of the instance, as `@NotEnumerable` does,
- * would hide the accessor: its flags are moved to the slot, that `toJSON` reads.
+ * would hide the accessor: its flags are moved to the slot, that `toJSON` reads. A subclass that declares the attribute
+ * again replaces its value and its flags, as it does for a field.
  *
  * With the legacy ones, a decorator receives the prototype, the name and no descriptor, and `design:type` is the declared
  * type and not the one of the setter.
  * @param mode - how the decorators are compiled
  * @returns the function
  */
-function renderFieldDecorator(mode: DecoratorMode): string {
+function renderFieldDecorator(mode: Mode): string {
   const doc =
     "\n/** Generated by @webda/content-mapper: decorate an attribute that has an accessor, as the field it was. */\n";
   if (mode.legacy) {
-    return `${doc}function ${FIELD_DECORATOR}<This>(type: unknown, ...decorators: ((target: This, name: string) => unknown)[]) {
+    return `${doc}function ${FIELD_DECORATOR}<This, Name>(${mode.metadata ? "type: unknown, " : ""}...decorators: ((target: This, name: Name) => unknown)[]) {
   return (target: This, name: string): any => {${mode.metadata ? '\n    (Reflect as any).metadata?.("design:type", type)(target, name);' : ""}
     let descriptor: any;
-    for (let i = decorators.length - 1; i >= 0; i--) {
-      descriptor = (decorators[i] as any)(target, name, descriptor) || descriptor;
+    for (const decorator of decorators.reverse() as any[]) {
+      descriptor = decorator(target, name, descriptor) || descriptor;
     }
     return descriptor ?? Object.getOwnPropertyDescriptor(target, name);
   };
 }
 `;
   }
-  return `${doc}function ${FIELD_DECORATOR}<This, Value>(
-  storageOf: (self: any) => any,
+  return `${doc}function ${FIELD_DECORATOR}<This, Value, Name>(
+  classOf: () => { prototype: any },
+  key: PropertyKey,
+  name: string,
   ...decorators: ((
     value: undefined,
-    context: ClassFieldDecoratorContext<This, Value>
+    context: ClassFieldDecoratorContext<This, Value> & { name: Name; private: false; static: false }
   ) => ((this: This, value: Value) => Value) | void)[]
 ) {
-  return (_getter: (this: This) => Value, context: ClassGetterDecoratorContext<This, Value>): void => {
-    const name = context.name;
+  const isRedeclared = (self: any) => {
+    const { prototype } = classOf();
+    for (let p = Object.getPrototypeOf(self); p && p !== prototype; p = Object.getPrototypeOf(p)) {
+      if (Object.getOwnPropertyDescriptor(p, name)) return true;
+    }
+    return false;
+  };
+  return (_: undefined, context: ClassFieldDecoratorContext<any, any>): any => {
     const initializers: any[] = [];
-    const added: any[] = [];
-    for (let i = decorators.length - 1; i >= 0; i--) {
-      const initializer = decorators[i](undefined, {
+    context.addInitializer(function (this: any) {
+      if (context.name !== key) delete this[context.name];
+    });
+    for (const decorator of decorators.reverse() as any[]) {
+      const initializer = decorator(undefined, {
         kind: "field",
         name,
         static: false,
@@ -712,24 +787,25 @@ function renderFieldDecorator(mode: DecoratorMode): string {
           get: (self: any) => self[name],
           set: (self: any, value: any) => void (self[name] = value)
         },
-        addInitializer: (added_: any) => void added.push(added_)
-      } as any);
+        addInitializer: (added: any) => context.addInitializer(added)
+      });
       if (initializer) initializers.unshift(initializer);
     }
-    if (!initializers.length && !added.length) return;
     context.addInitializer(function (this: any) {
-      for (const initializer of initializers) {
-        const value = initializer.call(this, this[name]);
-        if (value !== undefined) this[name] = value;
-      }
-      for (const initializer of added) initializer.call(this);
       const own = Object.getOwnPropertyDescriptor(this, name);
       if (!own?.configurable || !("value" in own)) return;
       delete this[name];
+      if (isRedeclared(this)) return;
       if (own.value !== undefined) this[name] = own.value;
-      const storage = storageOf(this);
-      Object.defineProperty(storage, name, { ...own, value: storage[name] });
+      Object.defineProperty(this[key], name, { ...own, value: this[key][name] });
     });
+    if (!initializers.length) return;
+    return function (this: any, storage: any) {
+      let value = Reflect.get(classOf().prototype, name, this);
+      for (const initializer of initializers) value = initializer.call(this, value);
+      if (value !== undefined && !isRedeclared(this)) this[name] = value;
+      return storage;
+    };
   };
 }
 `;
@@ -738,15 +814,13 @@ function renderFieldDecorator(mode: DecoratorMode): string {
 /**
  * Render the generated members for one resolved property.
  * @param r - the resolved coercion
- * @param mode - how the decorators of the project are compiled
+ * @param mode - the options of the project
  * @returns generated TypeScript source, and what it copies from the authored one
  */
-function render(r: Resolved, mode: DecoratorMode): Rendered {
+function render(r: Resolved, mode: Mode): Rendered {
   const out = new Rendered();
-  const { name, decorators, modifiers, isInherited, isReadonly, isOptional, className } = r.declared;
+  const { name, decorators, modifiers, inherited, isReadonly, isOptional } = r.declared;
   const i = r.indent;
-  // An `override` of nothing is an error, reported once
-  const setterModifiers = isInherited ? modifiers : modifiers.replace("override ", "");
 
   if (r.kind === "relation-initializer") {
     // Not assignable, so no accessor pair — just a readonly initialised field.
@@ -759,48 +833,51 @@ function render(r: Resolved, mode: DecoratorMode): Rendered {
     return out.add(` = new ${r.runtimeClass}(${r.ctorArg}) as ${r.typeText};`);
   }
 
-  if (!isReadonly) {
-    renderDecorators(r, out, mode);
-    out.add(`${modifiers}get `).copy(name.text, name.start).add("(): ").type(r);
-    renderGetterBody(r, out, i);
-    return out.add(`\n${i}${setterModifiers}set ${name.text}(value: ${r.setterType})${renderSetterBody(r, i)}`);
+  // The authored declaration is kept: the constructor can assign the attribute, and nothing else. It is not possible over
+  // the accessor of a base class, and an `override` of nothing is left for TypeScript to report.
+  const isDeclared = isReadonly
+    ? inherited !== "accessor" &&
+      (!!inherited || !modifiers.includes("override")) &&
+      !(mode.isolated && mode.legacy && decorators.length > 0)
+    : inherited === "readonly";
+  if (isDeclared) {
+    // A `declare` never has an `override`, even with `noImplicitOverride`
+    out
+      .add(`${modifiers.replace("override ", "")}declare ${isReadonly ? "readonly " : ""}`)
+      .copy(name.text, name.start)
+      .add(isOptional ? "?: " : ": ");
+    out.copy(r.typeText.slice(0, r.typeLength), r.typeStart).add(`;\n${i}`);
   }
+  // What restores a stored value needs the setter of a `readonly` attribute, but the types must not have it: a member
+  // whose name has the type `never` is a member of the class at run time only.
+  const isolated = isolatedName(r, "accessor");
+  // TypeScript loses the name of a member with legacy decorators when it is a literal between brackets.
+  const key = JSON.stringify(r.name) + (mode.legacy && decorators.length ? ".toString()" : "");
+  const hidden = mode.isolated ? isolated : `[${key} as never]`;
+  const hiddenModifiers = mode.isolated ? "protected " : "";
 
-  // The setter exists for what restores a stored value, and for the constructor, but not in the type: the authored
-  // declaration is kept, and the accessor is defined next to it.
-  const generic = r.declared.typeParameters.length > 0;
-  const self = className + (generic ? `<${r.declared.typeArguments.join(", ")}>` : "");
-  const key = JSON.stringify(r.name);
-  const setter = `${i}      set(this: ${self}, value: ${r.setterType})${renderSetterBody(r, `${i}      `)}\n`;
-  /**
-   * Define the accessor on the prototype
-   * @param first - adds the first members of its descriptor
-   */
-  const define = (first: () => void) => {
-    // The type parameters of a class are not in the scope of its static block
-    out.add(`\n${i}static {\n${i}  ${generic ? `(<${r.declared.typeParameters.join(", ")}>() =>\n${i}    ` : "  "}`);
-    out.add(`Object.defineProperty(this.prototype, ${key}, {\n`);
-    first();
-    out.add(`${setter}${i}    })${generic ? ")()" : ""};\n${i}}`);
-  };
-  if (decorators.length || isInherited || modifiers.includes("override")) {
-    // A `declare` cannot be decorated, nor redeclare what is an accessor in the base class
-    renderDecorators(r, out, mode);
-    out.add(`${modifiers}get `).copy(name.text, name.start).add("(): ").type(r);
-    renderGetterBody(r, out, i);
-    define(() => out.add(`${i}      ...Object.getOwnPropertyDescriptor(this.prototype, ${key}),\n`));
-    return out;
+  renderLegacyDecorators(r, out, mode);
+  if (isDeclared) out.add(`${hiddenModifiers}get ${hidden}`);
+  else out.add(`${modifiers}get `).copy(name.text, name.start);
+  out.add("(): ").type(r);
+  renderGetterBody(r, out, i);
+
+  // An `override` of nothing is an error, reported once
+  const setterModifiers = inherited ? modifiers : modifiers.replace("override ", "");
+  out.add(
+    `\n${i}${isReadonly || isDeclared ? `${hiddenModifiers}set ${hidden}` : `${setterModifiers}set ${name.text}`}`
+  );
+  out.add(`(value: ${r.setterType})${renderSetterBody(r, i)}`);
+  if ((isReadonly || isDeclared) && mode.isolated) {
+    const descriptorOf = (member: string) => `Object.getOwnPropertyDescriptor(prototype, ${JSON.stringify(member)})!`;
+    out.add(`\n${i}static {\n${i}  const prototype: any = this.prototype;\n`);
+    out.add(
+      `${i}  Object.defineProperty(prototype, ${JSON.stringify(r.name)}, {\n${i}    ...${descriptorOf(isolated)}`
+    );
+    if (!isDeclared) out.add(`,\n${i}    get: ${descriptorOf(r.name)}.get!`);
+    out.add(`\n${i}  });\n${i}  delete prototype.${isolated};\n${i}}`);
   }
-  out
-    .add(`${modifiers}declare readonly `)
-    .copy(name.text, name.start)
-    .add(isOptional ? "?: " : ": ");
-  out.copy(r.typeText.slice(0, r.typeLength), r.typeStart).add(";");
-  define(() => {
-    out.add(`${i}      configurable: true,\n${i}      get(this: ${self}): ${r.typeText}`);
-    renderGetterBody(r, out, `${i}      `);
-    out.add(",\n");
-  });
+  renderStandardDecorators(r, out, mode);
   return out;
 }
 
@@ -853,8 +930,12 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
      */
     analyze(ctx: AnalysisContext): FileEdits[] {
       const out: FileEdits[] = [];
-      const { experimentalDecorators, emitDecoratorMetadata } = ctx.program.getCompilerOptions();
-      const mode: DecoratorMode = { legacy: !!experimentalDecorators, metadata: !!emitDecoratorMetadata };
+      const { experimentalDecorators, emitDecoratorMetadata, isolatedDeclarations } = ctx.program.getCompilerOptions();
+      const mode: Mode = {
+        legacy: !!experimentalDecorators,
+        metadata: !!emitDecoratorMetadata,
+        isolated: !!isolatedDeclarations
+      };
 
       for (const sf of ctx.sourceFiles) {
         const edits: Edit[] = [];
@@ -1050,11 +1131,11 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
             // where `ModelLink` is looked for.
             const via = [head, ...new Set(typeText.match(/[A-Za-z_$][\w$]*/g) ?? [])];
             const typeNames = typeNamesOf(resolved.setterType ?? "").filter(
-              typeName => !runtimeNames.includes(typeName)
+              ([typeName]) => !runtimeNames.includes(typeName)
             );
             const missing =
               runtimeNames.find(runtime => !imports.ensure(runtime, m, via)) ??
-              typeNames.find(typeName => !imports.ensureType(typeName, m, via));
+              typeNames.find(([typeName, isNamespace]) => !imports.ensureType(typeName, m, via, isNamespace))?.[0];
             if (missing !== undefined) {
               rollback();
               refuse(`'${missing}' cannot be imported in this file`);

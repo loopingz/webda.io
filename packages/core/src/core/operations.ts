@@ -1058,7 +1058,8 @@ export function maskArguments(args: unknown[]): unknown[] {
 /**
  * Call an operation within the framework
  *
- * The result is written in its public form ({@link toOperationOutput}), built as the caller.
+ * All of it runs in the context of the operation: `useContext()` is the caller in the checks, the listeners and the
+ * method, whatever the transport. The result is written in its public form ({@link toOperationOutput}).
  * When transaction participants are registered (see {@link registerOperationTransactionParticipant}), the outermost
  * operation runs in a transaction: begun after the checks and before `Webda.BeforeOperation`, committed once the
  * method resolved (a streamed result fully written) and before `Webda.OperationSuccess`, rolled back before
@@ -1072,14 +1073,15 @@ export async function callOperation(context: OperationContext, operationId: stri
   // A nested operation joins the transaction of the outermost one
   const transaction =
     participants.length > 0 && !useOperationTransaction() ? new OperationTransaction(context) : undefined;
-  if (transaction) {
-    return transaction.run(() => executeOperation(context, operationId, transaction, participants));
-  }
-  return executeOperation(context, operationId);
+  return runWithContext(context, () =>
+    transaction
+      ? transaction.run(() => executeOperation(context, operationId, transaction, participants))
+      : executeOperation(context, operationId)
+  );
 }
 
 /**
- * Run an operation: checks, events, method call and result writing
+ * Run an operation, within its context: checks, events, method call and result writing
  * @param context - the execution context
  * @param operationId - the operation identifier
  * @param transaction - the transaction to drive, undefined when the operation does not own one
@@ -1172,10 +1174,9 @@ async function executeOperation(
       return;
     }
 
-    // Call the method with resolved arguments, wrapped in runWithContext
-    // so that useContext() returns the operation context inside the method.
+    // Call the method with resolved arguments
     if (opDef.service) {
-      result = await runWithContext(context, () => useService(opDef.service as any)[opDef.method](...callArgs));
+      result = await useService(opDef.service as any)[opDef.method](...callArgs);
     } else if (opDef.model) {
       const modelClass = useModel(opDef.model);
       const method = opDef.method;
@@ -1184,16 +1185,12 @@ async function executeOperation(
         // not read answer the same NotFound; a refused method is Forbidden) and call the method on it
         // The first argument should be the primary key (uuid)
         const uuid = callArgs[0];
-        result = await runWithContext(context, async () => {
-          const instance = await loadModelForAction(modelClass, uuid, context, method);
-          return instance[method](...callArgs.slice(1));
-        });
+        const instance = await loadModelForAction(modelClass, uuid, context, method);
+        result = await instance[method](...callArgs.slice(1));
       } else {
         // Static/class method — the model's static canAct is asked without object
-        result = await runWithContext(context, async () => {
-          await checkStaticModelPermission(modelClass, context, method);
-          return modelClass[method](...callArgs);
-        });
+        await checkStaticModelPermission(modelClass, context, method);
+        result = await modelClass[method](...callArgs);
       }
     } else {
       throw new Error(`${operationId} NoServiceOrModel`);
@@ -1206,17 +1203,14 @@ async function executeOperation(
       if (typeof result[Symbol.asyncIterator] === "function") {
         // AsyncGenerator — stream each yielded value; flag it so contexts
         // (e.g. MCP) can tell streamed chunks from a single written result.
-        // The generator body runs during iteration: iterate inside the context so useContext() keeps working
-        // after a yield, and wait whenever the client cannot take more (backpressure)
+        // The generator body runs during iteration: wait whenever the client cannot take more (backpressure)
         context.setExtension("operationStreaming", true);
-        await runWithContext(context, async () => {
-          for await (const chunk of result) {
-            if (context.write(toOperationOutput(chunk)) === false) await context.drained();
-          }
-        });
+        for await (const chunk of result) {
+          if (context.write(toOperationOutput(chunk)) === false) await context.drained();
+        }
       } else if (context.getOutput() === undefined) {
         // Normal return — write to context only if nothing written yet, built as the caller (a DTO may depend on it)
-        context.write(await runWithContext(context, () => toOperationOutput(result)));
+        context.write(await toOperationOutput(result));
       }
     }
 

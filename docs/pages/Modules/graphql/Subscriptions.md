@@ -55,6 +55,20 @@ And with `globalSubscription: true`:
 
 An events subscription has one field per event of the model (its `WEBDA_EVENTS`: `Created`, `Updated`, `Patched`, `Deleted`, …), plus `latestEventTime: Long`. Each event field is the `Object` JSON scalar carrying the event payload (`{ object_id, object }` for `Created`, `{ object_id }` for `Deleted`, …), so it has no sub-selection.
 
+### What a payload contains
+
+The models of a payload are sent as their `toDTO()`, built as the subscriber. The raw data of a write (`patch`, `partial_update`, and an `object` or `previous` that is not a model instance) is not a model, so it depends on what the model and its subclasses may hide:
+
+| The model, or one of its subclasses | `patch`, plain `object` and `previous` | `partial_update` |
+|---|---|---|
+| hides nothing | sent | sent |
+| has `@serverOnly` attributes | the declared attributes, without the `@serverOnly` ones at any depth | left out |
+| overrides `toDTO()` or `toJSON()` | left out | left out |
+
+The declared attributes are those of the `Output` schema of the model and its subclasses. A write that names an attribute by its path (`setAttribute(key, "profile.city", ...)`) is not one of them: its `patch` is empty, read the value from `object`.
+
+The other keys of an event are sent as they are: do not put in a custom event a value its subscribers may not see. An event whose `toDTO()` throws is logged and not sent.
+
 Select the events you want in your subscription query:
 
 ```graphql
@@ -153,6 +167,7 @@ const unsubscribe = client.subscribe(
 
 - The WebSocket server is created by `GraphQLService` using the `ws` package and attached to the same Node.js HTTP server as the REST handler.
 - Each subscription uses an `EventIterator` or `MergedIterator` (from `@webda/runtime`) to bridge Webda's EventEmitter-based store events to the async iterator protocol required by `graphql-ws`.
+- Every message of the socket, and every event a subscription handles, runs in the context of the request that opened the socket: `useContext()` is the subscriber, as over HTTP.
 - Per-object subscriptions filter events by primary key server-side, so clients only receive events for the requested object.
 
 ## Verify

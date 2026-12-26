@@ -41,35 +41,51 @@ function schemaBranches(schema: any, root: any, seen: Set<any> = new Set()): any
  *
  * The compiler records them for a model in its `ServerOnly` schema (`Metadata.Schemas.ServerOnly`), read from the
  * declared shape of the model: a model overriding `toJSON()` keeps them.
+ * A value can be circular, and its schema recursive: each object is read once with each schema.
  * @param value - a JSON value, modified in place
  * @param schema - its schema
  * @param root - the schema holding the definitions (the schema itself by default)
- * @param depth - current depth
+ * @param visited - the schemas each object was already read with, to share between calls on the same objects
  * @returns the value
  */
-export function stripServerOnly<T = any>(value: T, schema: any, root: any = schema, depth: number = 0): T {
-  if (!value || typeof value !== "object" || !schema || depth > MAX_DEPTH) {
-    return value;
-  }
-  for (const node of schemaBranches(schema, root)) {
-    if (Array.isArray(value)) {
-      if (node.items && typeof node.items === "object") {
-        value.forEach((item, index) =>
-          stripServerOnly(item, Array.isArray(node.items) ? node.items[index] : node.items, root, depth + 1)
-        );
-      }
+export function stripServerOnly<T = any>(
+  value: T,
+  schema: any,
+  root: any = schema,
+  visited: WeakMap<object, Set<any>> = new WeakMap()
+): T {
+  // Not recursive: the depth of the value is not limited by the stack
+  const pending: [any, any][] = [[value, schema]];
+  while (pending.length) {
+    const [current, currentSchema] = pending.pop()!;
+    if (!current || typeof current !== "object" || !currentSchema) {
       continue;
     }
-    const properties: Record<string, any> = node.properties ?? {};
-    for (const name of Object.keys(value)) {
-      if (Object.hasOwn(properties, name)) {
-        if (properties[name]?.serverOnly === true) {
-          delete (value as any)[name];
-        } else {
-          stripServerOnly((value as any)[name], properties[name], root, depth + 1);
+    const schemas = visited.get(current) ?? new Set();
+    if (schemas.has(currentSchema)) {
+      continue;
+    }
+    visited.set(current, schemas.add(currentSchema));
+    for (const node of schemaBranches(currentSchema, root)) {
+      if (Array.isArray(current)) {
+        if (node.items && typeof node.items === "object") {
+          current.forEach((item, index) =>
+            pending.push([item, Array.isArray(node.items) ? node.items[index] : node.items])
+          );
         }
-      } else if (node.additionalProperties && typeof node.additionalProperties === "object") {
-        stripServerOnly((value as any)[name], node.additionalProperties, root, depth + 1);
+        continue;
+      }
+      const properties: Record<string, any> = node.properties ?? {};
+      for (const name of Object.keys(current)) {
+        if (Object.hasOwn(properties, name)) {
+          if (properties[name]?.serverOnly === true) {
+            delete current[name];
+          } else {
+            pending.push([current[name], properties[name]]);
+          }
+        } else if (node.additionalProperties && typeof node.additionalProperties === "object") {
+          pending.push([current[name], node.additionalProperties]);
+        }
       }
     }
   }

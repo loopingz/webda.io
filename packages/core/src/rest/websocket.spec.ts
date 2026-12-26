@@ -2,7 +2,17 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { EventEmitter } from "node:events";
 import WebSocket from "ws";
-import { registerOperation, useContext, useCore, useParameters, useService } from "../index.js";
+import {
+  type OperationAuthorizer,
+  registerOperation,
+  registerOperationAuthorizer,
+  unregisterOperationAuthorizer,
+  useContext,
+  useCore,
+  useCoreEvents,
+  useParameters,
+  useService
+} from "../index.js";
 import type { WebContext } from "../contexts/webcontext.js";
 import { WebSocketOperationContext } from "../contexts/websocketcontext.js";
 import { HttpContext } from "../contexts/httpcontext.js";
@@ -216,6 +226,41 @@ class WebSocketOperationTest extends WebdaApplicationTest {
     assert.strictEqual(await closed, 1000);
     assert.deepStrictEqual(messages, [{ frame: "hello Bearer w1" }, { frame: "echo a" }]);
     assert.ok(state.closed);
+  }
+
+  @test
+  async checksAndListenersRunAsTheCaller() {
+    /** What useContext() gives to each code called around the operation */
+    const seen: string[] = [];
+    const record = (name: string) => {
+      const context = useContext<WebContext>();
+      const caller = context.isGlobalContext()
+        ? "system"
+        : context.getHttpContext().getUniqueHeader("authorization", "none");
+      seen.push(`${name} ${caller}`);
+    };
+    const authorizer: OperationAuthorizer = async () => {
+      record("authorizer");
+      return true;
+    };
+    const unsubscribe = (["Webda.BeforeOperation", "Webda.OperationSuccess"] as const).map(event =>
+      useCoreEvents(event, () => record(event))
+    );
+    registerOperationAuthorizer(authorizer);
+    try {
+      const ws = new WebSocket(`ws://${await this.url()}/ws/connect`, { headers: { authorization: "Bearer c1" } });
+      const { closed } = watch(ws);
+      await new Promise(r => ws.on("open", r));
+      ws.send(JSON.stringify({ frame: "bye" }));
+      assert.strictEqual(await closed, 1000);
+    } finally {
+      unregisterOperationAuthorizer(authorizer);
+      unsubscribe.forEach(stop => stop());
+    }
+    assert.deepStrictEqual(
+      [...new Set(seen)],
+      ["authorizer Bearer c1", "Webda.BeforeOperation Bearer c1", "Webda.OperationSuccess Bearer c1"]
+    );
   }
 
   @test

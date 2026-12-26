@@ -227,7 +227,8 @@ export class User extends CoreModel {
 ```
 
 The transports build their contract from these schemas (the OpenAPI definition, the gRPC messages...). Every
-transport sends a model as its `toDTO()`: the default one leaves out the `@serverOnly` attributes, at any depth
+transport sends a model as its `toDTO()`, wherever it is in the result (held by another model, by an object or by what
+a `toDTO()` returns): the default one leaves out the `@serverOnly` attributes, at any depth
 (the hash of a `Password` behavior held by the model, the items of an array...). A model overriding `toDTO()`
 decides what it returns: start from `super.toDTO()` to keep them out. A client query cannot filter or sort on a
 `@serverOnly` attribute, and an `UPDATE` statement cannot set one.
@@ -489,10 +490,37 @@ model.ref().removeAttribute(...);
 ## Methods
 
 `toJSON` method is used to serialize the object to JSON.
-`toDTO` method is used to serialize the object for external usage: the operation transports answer a returned model with it, as the caller
+`toDTO` method is used to serialize the object for external usage: the operation transports answer a returned model with it, as the caller (see [What `toDTO()` returns](#what-todto-returns))
 `toProxy` method is used to proxy the object, allowing to have a secure behavior based on context
 `deserialize` method is used to deserialize the object from JSON, it is used by the `load` method and autocompleted by the webda compiler.
 `fromDTO` method is used to deserialize the object for external usage
+
+### What `toDTO()` returns
+
+Start from the default one, and remove or add attributes:
+
+```typescript
+toDTO() {
+  const { salary, ...dto } = super.toDTO();
+  return { ...dto, reviews: this.reviews.length };
+}
+```
+
+What it returns is converted too, until no model is left in it:
+
+- **plain data** is sent as it is, and each model it holds is replaced by its own `toDTO()`. This applies to the models
+  held by the default `toDTO()`, by a class instance or by what a `toJSON()` returns;
+- **the model itself** (`return this`) is sent as its JSON form, without its `@serverOnly` attributes: nothing else is
+  hidden;
+- **another model**, of the same class or not, is replaced by the `toDTO()` of that one;
+- **a new model of its own class** (a clone) has the same `toDTO()`, which returns a new one again: the conversion never
+  ends, and is refused with an error after 1,000 models. Return plain data instead.
+
+The default `toDTO()` of a model that holds itself, directly or not, throws an error.
+
+Models that hold each other may be nested 100 deep when their `toDTO()` calls `super.toDTO()`: a deeper one is refused
+with an error, never sent in part. This limit does not apply to the models that keep the default `toDTO()`, or whose own
+one returns the models it holds without calling `super.toDTO()`.
 
 ## Sharing methods with the frontend
 

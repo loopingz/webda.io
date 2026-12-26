@@ -1546,10 +1546,126 @@ class CallOperationReturnValueTest extends WebdaApplicationTest {
     for (const value of ["text", 3, null, undefined]) {
       assert.strictEqual(toOperationOutput(value), value);
     }
-    // A circular structure is left to the serializer
+    // A circular structure is left to the serializer: its copy is circular too
     const circular: any = { name: "loop" };
     circular.self = circular;
-    assert.strictEqual(toOperationOutput(circular).self, circular);
+    const copy = toOperationOutput(circular);
+    assert.notStrictEqual(copy, circular);
+    assert.strictEqual(copy.self, copy);
+    // A `__proto__` entry, as JSON.parse() creates one, is copied like the others
+    const text = '{"__proto__":{"a":1},"b":2}';
+    assert.strictEqual(JSON.stringify(toOperationOutput(JSON.parse(text))), text);
+  }
+
+  @test
+  toOperationOutputConvertsSharedReferences() {
+    const model = { secret: "s", toDTO: () => ({ ok: 1 }) };
+    // An object or an array met again has the copy made the first time, not the original
+    const item = { model };
+    const list = [model];
+    assert.deepStrictEqual(toOperationOutput({ first: item, second: item, lists: [list, list] }), {
+      first: { model: { ok: 1 } },
+      second: { model: { ok: 1 } },
+      lists: [[{ ok: 1 }], [{ ok: 1 }]]
+    });
+    // Through a circular reference too
+    const circular: any = { model, items: [] };
+    circular.items.push(circular, circular.items);
+    const copy = toOperationOutput(circular);
+    assert.deepStrictEqual(copy.items[0].model, { ok: 1 });
+    assert.strictEqual(copy.items[0], copy);
+    assert.strictEqual(copy.items[1], copy.items);
+  }
+
+  @test
+  toOperationOutputConvertsTheModelsHeldByAnything() {
+    /** Hides an attribute */
+    class Hiding {
+      /** Hidden */
+      secret = "s";
+      /**
+       * The public form
+       * @returns the DTO
+       */
+      toDTO(): any {
+        return { ok: 1 };
+      }
+    }
+    /** Holds a value */
+    class Holder {
+      /**
+       * Create a holder
+       * @param held - the value
+       */
+      constructor(public held: any) {}
+    }
+    /** Serialized as something else */
+    class Serialized extends Holder {
+      /**
+       * What is serialized
+       * @returns the held value
+       */
+      toJSON(): any {
+        return this.held;
+      }
+    }
+    /** A model whose public form is something else */
+    class Adding extends Holder {
+      /**
+       * The public form
+       * @returns the held value
+       */
+      toDTO(): any {
+        return this.held;
+      }
+    }
+    const model = new Hiding();
+    const ok = { ok: 1 };
+    const cases: [any, any][] = [
+      // A class instance
+      [new Holder(model), { held: ok }],
+      [new Holder([new Holder(model)]), { held: [{ held: ok }] }],
+      // What a toJSON() returns
+      [new Serialized(model), ok],
+      [new Serialized({ model }), { model: ok }],
+      [{ model, toJSON: () => ({ list: [model] }) }, { list: [ok] }],
+      // What a toDTO() returns
+      [new Adding({ model }), { model: ok }],
+      [new Adding(new Holder(model)), { held: ok }],
+      [new Adding(model), ok],
+      [new Adding(undefined), undefined]
+    ];
+    for (const [value, expected] of cases) {
+      assert.deepStrictEqual(toOperationOutput(value), expected);
+      assert.deepStrictEqual(toOperationOutput([value, value]), [expected, expected]);
+    }
+    // A toDTO() returning the model itself is not called again, one returning another model hands over to it
+    const same: any = new Adding(undefined);
+    same.held = same;
+    const copy = toOperationOutput(same);
+    assert.strictEqual(copy.held, copy);
+    const other = new Adding({ model });
+    assert.deepStrictEqual(toOperationOutput(new Adding(other)), { model: ok });
+    // Two models that hold each other
+    const parent = new Adding({ name: "parent" });
+    parent.held.child = new Adding({ name: "child", parent });
+    const family = toOperationOutput(parent);
+    assert.strictEqual(family.child.name, "child");
+    assert.strictEqual(family.child.parent, family);
+  }
+
+  @test
+  toOperationOutputKeepsWhatTheSerializerWrites() {
+    const bytes = new Uint8Array([1]);
+    const text = new String("text");
+    const url = new URL("https://example.com/");
+    for (const value of [bytes, text]) {
+      assert.strictEqual(toOperationOutput(value), value);
+    }
+    const values = [url, new Map([["a", 1]]), new Set([1]), new (class Empty {})(), { d: new Date(0), text, url }];
+    for (const value of values) {
+      assert.strictEqual(JSON.stringify(toOperationOutput(value)), JSON.stringify(value));
+    }
   }
 
   @test

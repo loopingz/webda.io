@@ -20,9 +20,12 @@ import {
   useContext,
   useCoreEvents,
   useInstanceStorage,
+  useService,
   WebdaError
 } from "../index.js";
 import { WebdaApplicationTest } from "../test";
+import type { TestApplication } from "../test/objects.js";
+import { HttpServer } from "./httpserver.service.js";
 
 /**
  * Register an operation input schema in the application and the validator
@@ -707,6 +710,90 @@ class CronCommandTest extends WebdaApplicationTest {
       unregisterOperationAuthorizer(authorizer);
       delete this.webda.getServices()["tick"];
     }
+  }
+}
+
+/** What the cron documentation says of the operations only the scheduler calls */
+class NightlyService extends Service {
+  calls: string[] = [];
+
+  /** Served as any other operation */
+  @Operation()
+  @Cron("0 3 * * *", "open")
+  async open() {
+    this.calls.push(`open by ${useContext().getCurrentUserId()}`);
+  }
+
+  /** Kept out of every transport */
+  @Operation({ hidden: true })
+  @Cron("0 3 * * *", "internal")
+  async internal() {
+    this.calls.push(`internal by ${useContext().getCurrentUserId()}`);
+  }
+
+  /** Kept out of the transports that have an option */
+  @Operation({ rest: false, graphql: false, grpc: false, mcp: false })
+  @Cron("0 3 * * *", "partial")
+  async partial() {
+    this.calls.push(`partial by ${useContext().getCurrentUserId()}`);
+  }
+}
+
+@suite
+class CronExposureTest extends WebdaApplicationTest {
+  /** @returns the application configuration */
+  getTestConfiguration(): any {
+    return {
+      parameters: { ignoreBeans: true },
+      services: {
+        Nightly: { type: "Webda/NightlyService" },
+        HttpServer: { type: "Webda/HttpServer" },
+        Rest: { type: "Webda/RESTOperationsTransport" },
+        Operations: { type: "Webda/OperationsTransport" }
+      }
+    };
+  }
+
+  /**
+   * Register the service of the test
+   * @param app - the test application
+   */
+  async tweakApp(app: TestApplication): Promise<void> {
+    await super.tweakApp(app);
+    app.addModda("Webda/NightlyService", NightlyService);
+  }
+
+  @test
+  async hiddenKeepsACronOutOfTheTransports() {
+    const nightly = useService("Nightly" as any) as unknown as NightlyService;
+    const server = useService<HttpServer>("HttpServer");
+    await server.start("127.0.0.1", 0);
+    try {
+      const url = `http://127.0.0.1:${(server as any).server.address().port}`;
+      /**
+       * Call a url anonymously
+       * @param method - the HTTP method
+       * @param path - the path
+       * @returns the status of the response
+       */
+      const status = async (method: string, path: string) => (await fetch(`${url}${path}`, { method })).status;
+      assert.ok((await status("PUT", "/nightly/open")) < 300);
+      assert.strictEqual(nightly.calls.length, 1);
+      assert.strictEqual(await status("PUT", "/nightly/internal"), 404);
+      assert.strictEqual(await status("POST", "/operations/Nightly.Internal"), 404);
+      assert.strictEqual(nightly.calls.length, 1);
+      // The options of the transports leave the calls by operation id
+      assert.strictEqual(await status("PUT", "/nightly/partial"), 404);
+      assert.ok((await status("POST", "/operations/Nightly.Partial")) < 300);
+      assert.strictEqual(nightly.calls.length, 2);
+    } finally {
+      await server.stop();
+    }
+    // The scheduler runs a hidden operation
+    nightly.calls = [];
+    const cron = CronService.resolveCrons({ Nightly: nightly }).find(c => c.method === "internal");
+    await new CronService("cron", {}).runCron(CronService.getExportId(cron));
+    assert.deepStrictEqual(nightly.calls, ["internal by system"]);
   }
 }
 

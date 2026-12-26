@@ -106,12 +106,25 @@ class VisibilityTest {
     assert.deepStrictEqual(stripServerOnly({ p: { h: 1 } }, { properties: { p: { $ref: "#/definitions/P" } } }), {
       p: { h: 1 }
     });
-    // Deeper than any real schema: left as is, never an endless walk
-    const deep: any = { type: "array" };
+    // At any depth, whatever the stack allows
+    const deep: any = { type: "array", properties: { hash: SERVER_ONLY } };
     deep.items = deep;
-    let nested: any = [{ hash: "h" }];
-    for (let i = 0; i < 80; i++) nested = [nested];
-    assert.doesNotThrow(() => stripServerOnly(nested, deep));
+    const last = { hash: "h", ok: 1 };
+    let nested: any = [last];
+    for (let i = 0; i < 20000; i++) nested = [nested];
+    stripServerOnly(nested, deep);
+    assert.deepStrictEqual(last, { ok: 1 });
+  }
+
+  @test
+  stripsACircularValueOnce() {
+    const tree: any = { secret: "s", children: [] };
+    for (let i = 0; i < 50; i++) tree.children.push({ secret: "s", i, children: [tree, ...tree.children] });
+    const start = Date.now();
+    stripServerOnly({ tree }, SCHEMA);
+    assert.ok(Date.now() - start < 2000);
+    assert.strictEqual(tree.secret, undefined);
+    assert.ok(tree.children.every((child: any) => child.secret === undefined && child.i !== undefined));
   }
 
   @test

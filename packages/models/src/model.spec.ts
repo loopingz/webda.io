@@ -168,6 +168,65 @@ class ModelTest {
   }
 
   @test
+  toDTOUsesTheDTOOfTheModelsItHolds() {
+    class Hiding extends TestModel {
+      /** @override */
+      toDTO(): any {
+        const { secret, ...dto } = super.toDTO() as any;
+        return dto;
+      }
+    }
+    /** Keeps the model as its public form, serialized by its toJSON() */
+    class Same extends TestModel {
+      /** @override */
+      toJSON(): any {
+        return { id: this.id };
+      }
+      /** @override */
+      toDTO(): any {
+        return this;
+      }
+    }
+    /** Has another model as its public form */
+    class Alias extends TestModel {
+      /** The other model */
+      target: any;
+      /** @override */
+      toDTO(): any {
+        return this.target;
+      }
+    }
+    /** Has no public form */
+    class Hidden extends TestModel {
+      /** @override */
+      toDTO(): any {
+        return undefined;
+      }
+    }
+    const hiding = Object.assign(new Hiding(), { id: "h", secret: "s" });
+    const model: any = new TestModel();
+    Object.assign(model, {
+      id: "1",
+      direct: hiding,
+      list: [hiding],
+      nested: { wrapped: { hiding } },
+      serialized: { toJSON: () => hiding },
+      same: Object.assign(new Same(), { id: "s", secret: "s" }),
+      alias: Object.assign(new Alias(), { id: "a", target: hiding }),
+      hidden: Object.assign(new Hidden(), { id: "x" })
+    });
+    const dto: any = model.toDTO();
+    assert.ok(!JSON.stringify(dto).includes("secret"));
+    for (const held of [dto.direct, dto.list[0], dto.nested.wrapped.hiding, dto.serialized, dto.alias]) {
+      assert.strictEqual(held.id, "h");
+    }
+    assert.deepStrictEqual(dto.same, { id: "s" });
+    assert.ok(!("hidden" in dto));
+    // The stored form keeps it
+    assert.strictEqual(JSON.parse(JSON.stringify(model)).direct.secret, "s");
+  }
+
+  @test
   async repositories() {
     // Ensuring that the repositories are re  gistered correctly
     const repo1 = new MemoryRepository(UuidModel, ["uuid"]);

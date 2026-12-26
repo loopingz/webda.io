@@ -132,6 +132,8 @@ export class ReportService extends Service {
   throws a `WebdaError.FatalInitError`, so `Core.init()` rejects and the command (`webda serve`, `webda cron`) exits
   non-zero. Commands that do not init the services (`kubernetes cronExport`) fail the same way when they read the
   crons. A cron whose operation is disabled by configuration is skipped with a warning.
+- The operation is also served by the transports, as any other: set the `permission` it requires, or
+  `@Operation({ hidden: true })` when only the scheduler calls it. The scheduler runs a hidden operation.
 - Each tick calls `callOperation(useSystem(input), operationId)`: the call runs as the system and gets input
   validation, the operation authorizers and the `Webda.Operation*` events. A failed tick is logged, the next ones
   still run.

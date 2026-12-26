@@ -19,6 +19,7 @@
 import type { SourceFile } from "typescript/ast";
 import * as is from "typescript/ast/is";
 import { classesOf, isStatic, memberName } from "../context.ts";
+import { GENERATED_BY } from "../schema/publicform.ts";
 import { ValueImports } from "./imports.ts";
 import type { AnalysisContext, Edit, FileEdits, Generator } from "../plan.ts";
 
@@ -136,6 +137,7 @@ function declaredMembers(cls: any): Set<string> {
  */
 function renderToJSON(i: string): string {
   return [
+    `${i}/** ${GENERATED_BY}: the attributes of the behavior, without its parent. */`,
     `${i}toJSON() {`,
     `${i}  const result: Record<string, any> = {};`,
     `${i}  for (const key of Object.keys(this)) {`,
@@ -244,7 +246,8 @@ export function behaviorsGenerator(options: BehaviorOptions = {}): Generator {
               edits.push({
                 start: closePos,
                 end: closePos,
-                text: `${memberIndent}get parent() { return this[WEBDA_STORAGE][${JSON.stringify(
+                // Never part of a schema: toJSON() leaves it out
+                text: `${memberIndent}/** @SchemaIgnore */\n${memberIndent}get parent() { return this[WEBDA_STORAGE][${JSON.stringify(
                   BEHAVIOR_PARENT_KEY
                 )}]; }\n`,
                 source: "behaviors"

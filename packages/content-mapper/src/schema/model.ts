@@ -24,6 +24,7 @@ import { SignatureKind } from "typescript/sync";
 import type { Checker, Project, Signature, Type } from "typescript/sync";
 import type { ClassDeclaration, Node } from "typescript/ast";
 import { SchemaConverter } from "./converter.ts";
+import { hasGeneratedJSON } from "./publicform.ts";
 import { pruneServerOnly } from "./serveronly.ts";
 import type { JSONSchema7 } from "./types.ts";
 
@@ -93,13 +94,13 @@ export function generateModelSchemas(declaration: ClassDeclaration, options: Mod
   const fromDto = signatureOf("fromDto");
   const toJSON = signatureOf("toJSON");
 
-  const Stored = build(
-    "output",
-    toJSON && checker.getReturnTypeOfSignature(toJSON),
-    toJSON ? "toJSON$return" : "toJSON$auto"
-  );
+  // A generated `toJSON(): any` says nothing of what is stored: the shape of the class does
+  const storedType = toJSON && checker.getReturnTypeOfSignature(toJSON);
+  const stored = hasGeneratedJSON(classType, checker, project) ? undefined : storedType;
+  const Stored = build("output", stored, stored ? "toJSON$return" : "toJSON$auto");
   // The return type of an explicit `toJSON` says nothing of the attributes of the class: read them from its shape
-  const ServerOnly = pruneServerOnly(toJSON ? build("output", undefined, "toJSON$auto") : Stored);
+  const ServerOnly = pruneServerOnly(stored ? build("output", undefined, "toJSON$auto") : Stored);
+
   return {
     Output: build("dto-out", toDto && checker.getReturnTypeOfSignature(toDto), toDto ? "toDto$return" : "toDto$auto"),
     Input: build(

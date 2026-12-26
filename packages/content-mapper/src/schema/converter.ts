@@ -40,6 +40,7 @@ import { ModifierFlags, SyntaxKind } from "typescript/ast";
 import type { Expression, Node } from "typescript/ast";
 import * as is from "typescript/ast/is";
 import { applyDocs, SEALED_KEYWORD, SECRET_KEYWORD } from "./annotations.ts";
+import { hasGeneratedJSON } from "./publicform.ts";
 import { SchemaConversionError, type JSONSchema7 } from "./types.ts";
 
 export { SECRET_KEYWORD };
@@ -509,7 +510,10 @@ export class SchemaConverter {
         }
       }
 
-      const serialized = context ? this.methodReturnType(type, ["toJSON"], context) : undefined;
+      const serialized =
+        context && !hasGeneratedJSON(type, this.checker, this.project)
+          ? this.methodReturnType(type, ["toJSON"], context)
+          : undefined;
       if (serialized) {
         const flags = serialized.flags;
         if (flags & (TypeFlags.Void | TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Never)) return SKIP;

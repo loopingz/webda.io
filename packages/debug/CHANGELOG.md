@@ -1,5 +1,28 @@
 # Changelog
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/debug-v4.0.0-rc.2...debug-v4.0.0-rc.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* **async:** close the operations whose access rules are not known ([b0dddb8](https://github.com/loopingz/webda.io/commit/b0dddb83a3e589f922504a5e55dcc86b34725f80))
+* **core:** refuse to register an operation with a permissionQuery ([0654b0c](https://github.com/loopingz/webda.io/commit/0654b0c26dd7be1b6be4c88723a3138f1b1b53fb))
+* **debug:** do not start the terminal UI without a terminal ([#1268](https://github.com/loopingz/webda.io/issues/1268)) ([07300c7](https://github.com/loopingz/webda.io/commit/07300c737aa01f49abe31c38d5964478bdbc90db)), refs [#1255](https://github.com/loopingz/webda.io/issues/1255)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @webda/utils bumped to 4.0.0-rc.3
+    * @webda/workout bumped to 4.0.0-rc.3
+  * devDependencies
+    * @webda/compiler bumped to 4.0.0-rc.3
+    * @webda/core bumped to 4.0.0-rc.3
+    * @webda/test bumped to 4.0.0-rc.3
+  * peerDependencies
+    * @webda/core bumped from ^4.0.0-beta.1 to ^4.0.0-rc.3
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/debug-v4.0.0-rc.1...debug-v4.0.0-rc.2) (2026-12-12)
 
 

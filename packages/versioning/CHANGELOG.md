@@ -1,5 +1,24 @@
 # Changelog
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/versioning-v4.0.0-rc.2...versioning-v4.0.0-rc.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* **versioning:** do not confuse document keys with Object.prototype members ([#1264](https://github.com/loopingz/webda.io/issues/1264)) ([53141a3](https://github.com/loopingz/webda.io/commit/53141a3d97190e770c0110ac31269a2c8259b44a))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @webda/core bumped to 4.0.0-rc.3
+    * @webda/models bumped to 4.0.0-rc.3
+    * @webda/test bumped to 4.0.0-rc.3
+  * peerDependencies
+    * @webda/core bumped to 4.0.0-rc.3
+    * @webda/models bumped to 4.0.0-rc.3
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/versioning-v4.0.0-rc.1...versioning-v4.0.0-rc.2) (2026-12-12)
 
 

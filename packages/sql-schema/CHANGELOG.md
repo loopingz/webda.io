@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/sql-schema-v4.0.0-rc.2...sql-schema-v4.0.0-rc.3) (2026-12-26)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @webda/models bumped to 4.0.0-rc.3
+  * peerDependencies
+    * @webda/models bumped to 4.0.0-rc.3
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/sql-schema-v4.0.0-rc.1...sql-schema-v4.0.0-rc.2) (2026-12-12)
 
 

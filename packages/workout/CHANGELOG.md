@@ -24,6 +24,13 @@
   * devDependencies
     * @webda/tsc-esm bumped from ^1.2.0 to ^1.3.0
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/workout-v4.0.0-rc.2...workout-v4.0.0-rc.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* **compiler:** print every compile error before the build exits ([#1299](https://github.com/loopingz/webda.io/issues/1299)) ([d848bc6](https://github.com/loopingz/webda.io/commit/d848bc6c016ee733384f0223c105a692045b2494))
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/workout-v4.0.0-rc.1...workout-v4.0.0-rc.2) (2026-12-12)
 
 

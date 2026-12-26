@@ -278,7 +278,7 @@ class GraphQLServiceTest extends WebdaApplicationTest {
         Relations: definition.relations ?? {},
         PrimaryKey: ["uuid"],
         Events: definition.events ?? [],
-        Schemas: { Input: <any>schema },
+        Schemas: { Input: <any>schema, Output: <any>schema },
         Actions: {},
         Import: "",
         Plural: definition.plural ?? `${name}s`,

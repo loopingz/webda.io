@@ -40,6 +40,7 @@ import { ModifierFlags, SyntaxKind } from "typescript/ast";
 import type { Expression, Node } from "typescript/ast";
 import * as is from "typescript/ast/is";
 import { applyDocs, SEALED_KEYWORD, SECRET_KEYWORD } from "./annotations.ts";
+import { hasGeneratedJSON, ownSerialiser } from "./publicform.ts";
 import { SchemaConversionError, type JSONSchema7 } from "./types.ts";
 
 export { SECRET_KEYWORD };
@@ -76,6 +77,13 @@ export interface ConverterOptions {
    * They are left out of every other schema, whatever the mode.
    */
   keepServerOnly?: boolean;
+  /**
+   * Read the attributes of a nested class from the class itself when it has a `toJSON()` returning an object: the
+   * attributes a class keeps for the server are said by the class, not by the type its `toJSON()` declares.
+   */
+  classShape?: boolean;
+  /** Called with the declaration of each attribute read, in the types it goes through too. */
+  onAttribute?: (declaration: Node) => void;
   /** Representation for `Buffer` / `ArrayBuffer`. */
   bufferStrategy?: BufferStrategy;
 }
@@ -120,6 +128,10 @@ export class SchemaConverter {
   private readonly booleanDefaultFalse: boolean;
   /** Whether the `@serverOnly` properties are kept: the stored form of a model. */
   private readonly keepServerOnly: boolean;
+  /** Whether a nested class is read from its attributes, whatever object its `toJSON()` declares. */
+  private readonly classShape: boolean;
+  /** Called with the declaration of each attribute read. */
+  private readonly onAttribute: ConverterOptions["onAttribute"];
   /**
    * Buffer strategy
    */
@@ -141,6 +153,8 @@ export class SchemaConverter {
     this.mode = options.mode ?? "input";
     this.booleanDefaultFalse = !options.disableBooleanDefaultToFalse;
     this.keepServerOnly = options.keepServerOnly === true;
+    this.classShape = options.classShape === true;
+    this.onAttribute = options.onAttribute;
     this.bufferStrategy = options.bufferStrategy ?? "base64";
   }
 
@@ -502,21 +516,31 @@ export class SchemaConverter {
 
       if (this.mode === "dto-out" && context) {
         const produced = this.methodReturnType(type, ["toDTO", "toDto"], context);
-        if (produced) {
-          if (produced.flags & (TypeFlags.Void | TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Never)) return SKIP;
+        if (produced && produced.flags & (TypeFlags.Void | TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Never)) {
+          return SKIP;
+        }
+        if (produced && !this.undeclared(type, "toDTO")) {
           this.property(this.simplifyIntersection(produced), definition, path, node, depth + 1);
           return KEEP;
         }
       }
 
-      const serialized = context ? this.methodReturnType(type, ["toJSON"], context) : undefined;
+      const serialized =
+        context && !hasGeneratedJSON(type, this.checker, this.project)
+          ? this.methodReturnType(type, ["toJSON"], context)
+          : undefined;
       if (serialized) {
         const flags = serialized.flags;
         if (flags & (TypeFlags.Void | TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Never)) return SKIP;
         const returned = this.checker.typeToString(serialized);
         // A `toJSON(): this` says nothing new; only a concrete return type is
         // worth substituting for the class shape.
-        if (returned !== typeName && !(flags & TypeFlags.Any)) {
+        const ignored =
+          (this.mode === "dto-out" && this.undeclared(type, "toJSON")) ||
+          (this.classShape &&
+            (flags & TypeFlags.Object) !== 0 &&
+            ownSerialiser(type, "toJSON", this.checker, this.project) !== undefined);
+        if (returned !== typeName && !(flags & TypeFlags.Any) && !ignored) {
           this.property(this.simplifyIntersection(serialized), definition, path, node, depth + 1);
           return KEEP;
         }
@@ -527,6 +551,11 @@ export class SchemaConverter {
     // type is the one with enumerable properties.
     const structural = this.structuralType(type);
     const shape = this.objectShape(structural, path);
+    if (path !== "/" && this.mode === "dto-out") {
+      // Its serialiser may hide any of these attributes
+      const method = (["toDTO", "toJSON"] as const).find(name => this.undeclared(type, name));
+      if (method) shape.$webda = `${method}$open`;
+    }
     // Annotations already collected outranks the structural keywords.
     const merged: JSONSchema7 = { ...shape, ...definition };
 
@@ -538,6 +567,18 @@ export class SchemaConverter {
 
     this.registerDefinition(typeName, merged, definition, path);
     return KEEP;
+  }
+
+  /**
+   * Whether a class has a serialiser that does not declare what it returns: its type may be inferred, which says what
+   * the code is written like, not what it promises.
+   * @param type - the type of the class
+   * @param name - the serialiser
+   * @returns true when what it returns is not known
+   */
+  private undeclared(type: Type, name: "toDTO" | "toJSON"): boolean {
+    const own = ownSerialiser(type, name, this.checker, this.project);
+    return own !== undefined && !own.returns;
   }
 
   /**
@@ -578,8 +619,11 @@ export class SchemaConverter {
       schema.additionalProperties = false;
     }
 
+    // The attributes an open object never holds: its other keys are not described
+    const never: string[] = [];
     for (const prop of this.checker.getPropertiesOfType(type)) {
       const declaration = this.declarationOf(prop);
+      if (declaration) this.onAttribute?.(declaration);
       if (this.isSymbolKeyed(prop, declaration)) continue;
       // An ES private field (`#name`) is never serialized, and the compiler names it `__#<n>@#name`
       // with a counter that depends on the order the classes were checked in
@@ -589,7 +633,10 @@ export class SchemaConverter {
       if (!location) continue;
 
       const modifiers = declaration ? modifierFlagsOf(declaration) : 0;
-      if (modifiers & (ModifierFlags.Private | ModifierFlags.Protected)) continue;
+      if (modifiers & (ModifierFlags.Private | ModifierFlags.Protected)) {
+        never.push(prop.name);
+        continue;
+      }
       if (declaration && isMethodLike(declaration)) continue;
 
       const propertyType = this.readableType(prop, declaration, location);
@@ -600,9 +647,15 @@ export class SchemaConverter {
       const outcome = this.property(propertyType, propSchema, propPath, location, depth + 1);
       applyDocs(propSchema, prop, this.checker, this.project);
       if (propSchema.$ref && propSchema.additionalProperties !== undefined) this.inlineReference(propSchema);
-      if (outcome.decision === "skip" || propSchema.SchemaIgnore === true) continue;
+      if ((this.mode.startsWith("dto-") || this.classShape) && this.keptByParent(prop.name, declaration)) {
+        propSchema.serverOnly = true;
+      }
       // `@serverOnly`: the property is stored, and is neither sent nor accepted
-      if (propSchema.serverOnly === true && !this.keepServerOnly) continue;
+      const hidden = propSchema.serverOnly === true && !this.keepServerOnly;
+      if (outcome.decision === "skip" || propSchema.SchemaIgnore === true || hidden) {
+        never.push(prop.name);
+        continue;
+      }
 
       // `@readOnly` on the property is equivalent to the modifier — and so is
       // `@readonly`, which is the spelling most of the corpus actually uses.
@@ -648,8 +701,27 @@ export class SchemaConverter {
       }
     }
 
+    if (indexType && never.length && this.mode === "dto-out") schema.propertyNames = { not: { enum: never.sort() } };
     schema.required?.sort();
     return schema;
+  }
+
+  /**
+   * Whether an attribute is one a parent class keeps for the server: it is not taken from a client, and the default
+   * `toDTO()` removes it, even when the class declares it again without `@serverOnly`.
+   * @param name - the attribute
+   * @param declaration - its declaration
+   * @returns true when a parent class marks it
+   */
+  private keptByParent(name: string, declaration: Node | undefined): boolean {
+    let owner = declaration?.parent;
+    while (owner && is.isClassDeclaration(owner)) {
+      const parent: Type | undefined = this.checker.getBaseTypes(this.checker.getTypeAtLocation(owner) as any)[0];
+      const inherited = parent && this.checker.getPropertyOfType(parent, name);
+      if (inherited?.getJsDocTags(this.checker).some(tag => tag.name === "serverOnly")) return true;
+      owner = this.declarationOf(inherited)?.parent;
+    }
+    return false;
   }
 
   /**

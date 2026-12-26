@@ -17,7 +17,7 @@ import {
   countModelWithPermissions,
   type QueryTotal,
   getServerOnlyAttributes,
-  assertNoPrivateFields,
+  assertVisibleFields,
   assertFilterOnly,
   sanitizeQueryLiterals,
   callOperation,
@@ -854,12 +854,12 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   }
 
   /**
-   * Parse the `filter` argument of a links or maps field: WebdaQL evaluated on the linked objects, which may not read
-   * their `@serverOnly` attributes
+   * Parse the `filter` argument of a links or maps field: WebdaQL evaluated on the linked objects, which may only
+   * read what a client sees of them
    * @param filter - the client filter
    * @param model - the model of the linked objects, for the sanitization of the literals
    * @returns the validator, undefined without filter
-   * @throws GraphQLError BAD_USER_INPUT for an invalid filter, one reading private fields, or a statement (DELETE,
+   * @throws GraphQLError BAD_USER_INPUT for an invalid filter, one reading hidden fields, or a statement (DELETE,
    * UPDATE, SELECT field list): GraphQL selection sets choose the fields
    */
   async parseFilter(filter?: string, model?: any): Promise<WebdaQL.PartialValidator | undefined> {
@@ -868,8 +868,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     }
     try {
       const validator = new WebdaQL.PartialValidator(filter);
-      assertNoPrivateFields(validator, model);
       this.assertNoStatement(validator);
+      assertVisibleFields(validator, model);
       // Evaluated on the linked objects as they are stored: its literals are sanitized like their texts were
       await sanitizeQueryLiterals(model, validator);
       return validator;
@@ -1685,7 +1685,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     context: any
   ): Promise<QueryResultWithTotal> {
     this.assertFilterQuery(query);
-    return this.withTotal(model, related.getQuery(query), context);
+    await enforceModelOperationPermission(model, context, "query", { query: related.getQuery(query) });
+    return this.withTotal(model, query, context, related.getQuery(""));
   }
 
   /**
@@ -1698,26 +1699,36 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    */
   async queryModel(model: any, query: string, context: any): Promise<QueryResultWithTotal> {
     this.assertFilterQuery(query);
+    await enforceModelOperationPermission(model, context, "query", { query });
     return this.withTotal(model, query, context);
   }
 
   /**
    * Query a model as the caller and attach the lazy total of the query, resolved by the `total` field
    * @param model - the model class
-   * @param query - the query, with its relation condition
+   * @param query - the client query
    * @param context - the caller context
+   * @param condition - the relation condition: written by the server, it may read what the client does not see
    * @returns the readable results
    */
-  protected async withTotal(model: any, query: string, context: any): Promise<QueryResultWithTotal> {
-    await enforceModelOperationPermission(model, context, "query", { query });
-    const res: QueryResultWithTotal = await queryModelWithPermissions(model, query, context).catch(err => {
-      // The answer of the query operation on the other transports: the query is not echoed
-      throw err instanceof SyntaxError
-        ? new GraphQLError("Query syntax error", { extensions: { code: "BAD_USER_INPUT" } })
-        : err;
-    });
+  protected async withTotal(
+    model: any,
+    query: string,
+    context: any,
+    condition?: string
+  ): Promise<QueryResultWithTotal> {
+    const res: QueryResultWithTotal = await queryModelWithPermissions(model, query, context, { condition }).catch(
+      err => {
+        // The answer of the query operation on the other transports: the query is not echoed
+        throw err instanceof SyntaxError
+          ? new GraphQLError("Query syntax error", { extensions: { code: "BAD_USER_INPUT" } })
+          : err;
+      }
+    );
     // Not enumerable: never serialized, only reached by the field resolver
-    Object.defineProperty(res, QUERY_TOTAL, { value: () => countModelWithPermissions(model, query, context) });
+    Object.defineProperty(res, QUERY_TOTAL, {
+      value: () => countModelWithPermissions(model, query, context, { condition })
+    });
     return res;
   }
 

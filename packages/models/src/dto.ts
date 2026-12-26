@@ -1,4 +1,4 @@
-import { stripServerOnly, type VisitedSchemas } from "./visibility.js";
+import { serverOnlySchemas, stripServerOnly, type VisitedSchemas } from "./visibility.js";
 
 /**
  * Models a public form can go through, one after the other (the versions of a document...), before the conversion is
@@ -182,9 +182,8 @@ export function convertToPublicForm(value: any, self?: any): any {
     // Before it is filled: a circular reference gets it
     (source, copy) => seen.set(source, copy),
     (_source, copy, owner) => {
-      const serverOnly = !Array.isArray(copy) && owner?.constructor?.Metadata?.Schemas?.ServerOnly;
-      if (serverOnly) {
-        owned.push([copy, serverOnly]);
+      if (owner && !Array.isArray(copy)) {
+        serverOnlySchemas(owner.constructor).forEach(serverOnly => owned.push([copy, serverOnly]));
       }
     },
     setItem

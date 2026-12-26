@@ -211,7 +211,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -305,7 +305,105 @@
         },
         "Stored": {
           "$schema": "http://json-schema.org/draft-07/schema#",
-          "$webda": "toJSON$return"
+          "WebdaModel": true,
+          "additionalProperties": false,
+          "definitions": {
+            "Partial<Record<\"DELETE\" | \"GET\" | \"OPTIONS\" | \"POST\" | \"PUT\", string[]>>": {
+              "additionalProperties": false,
+              "description": "Make all properties in T optional",
+              "properties": {
+                "DELETE": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "GET": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "OPTIONS": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "POST": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "PUT": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "description": "Api Key to use with hawk",
+          "properties": {
+            "__secret": {
+              "description": "Secret that will stay within server",
+              "serverOnly": true,
+              "type": "string"
+            },
+            "_user": {
+              "description": "Default owner of the object",
+              "readOnly": true,
+              "type": "string"
+            },
+            "algorithm": {
+              "default": "sha256",
+              "description": "Algorithm to use with hawk",
+              "type": "string"
+            },
+            "name": {
+              "description": "Friendly user name of the key",
+              "type": "string"
+            },
+            "origins": {
+              "description": "Authorize those origins only (regexp)",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "permissions": {
+              "$ref": "#/definitions/Partial%3CRecord%3C%22DELETE%22%20%7C%20%22GET%22%20%7C%20%22OPTIONS%22%20%7C%20%22POST%22%20%7C%20%22PUT%22%2C%20string%5B%5D%3E%3E",
+              "description": "Retriction on URL to apply to the key\n\nSplit per method, each item of the array contains\na regexp to validate the url used"
+            },
+            "public": {
+              "default": false,
+              "description": "Define if the object is publicly readable",
+              "type": "boolean"
+            },
+            "uuid": {
+              "description": "UUID of the model",
+              "format": "uuid",
+              "type": "string"
+            },
+            "whitelist": {
+              "description": "If defined the key is only usable from these ips\n\nSupport of DNS is not yet ready",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "__secret",
+            "_user",
+            "name",
+            "uuid"
+          ],
+          "type": "object",
+          "$webda": "toJSON$auto"
         },
         "ServerOnly": {
           "properties": {

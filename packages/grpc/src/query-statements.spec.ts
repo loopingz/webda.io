@@ -25,10 +25,13 @@ class GrpcNote extends CoreModel {
   }
 }
 GrpcNote.registerSerializer();
-// What the compiler generates for `@serverOnly`
+// What the compiler generates for a model with a `@serverOnly` attribute
 (GrpcNote as any).Metadata = {
   ...(GrpcNote as any).Metadata,
-  Schemas: { ServerOnly: { properties: { __secret: { serverOnly: true } } } }
+  Schemas: {
+    Output: { properties: { uuid: { type: "string" }, title: { type: "string" } } },
+    ServerOnly: { properties: { __secret: { serverOnly: true } } }
+  }
 };
 
 /**
@@ -103,7 +106,7 @@ class GrpcQueryStatementsTest extends WebdaApplicationTest {
     }
     this.registerService(new DomainService("GrpcDomain", new DomainServiceParameters().load({})));
     registerRepository(GrpcNote, new MemoryRepository(GrpcNote, ["uuid"]));
-    await GrpcNote.create({ uuid: "n1", title: "keep" } as any);
+    await GrpcNote.create({ uuid: "n1", title: "keep", margin: "hidden" } as any);
     registerOperation("GrpcNotes.Query", {
       service: "GrpcDomain",
       method: "modelQuery",
@@ -117,6 +120,10 @@ class GrpcQueryStatementsTest extends WebdaApplicationTest {
       "UPDATE SET title = 'pwned'",
       "SELECT COUNT(*) AS n",
       "SELECT __secret",
+      // Stored and not in the output schema: refused whether an object matches or not
+      "margin = 'hidden'",
+      "margin = 'other'",
+      "title = 'keep' ORDER BY margin ASC",
       "SELECT title.constructor"
     ]) {
       const res = await this.unary(query);
@@ -134,8 +141,9 @@ class GrpcQueryStatementsTest extends WebdaApplicationTest {
     const partial = await this.unary("SELECT title WHERE title = 'keep'");
     assert.strictEqual(partial.status, undefined, partial.message);
     assert.deepStrictEqual(partial.response.results, [{ uuid: "n1", title: "keep" }]);
-    const keyOnly = await this.unary("SELECT missing");
+    const keyOnly = await this.unary("SELECT uuid");
     assert.deepStrictEqual(keyOnly.response.results, [{ uuid: "n1" }]);
+    assert.strictEqual((await this.unary("SELECT missing")).status, GrpcStatus.INVALID_ARGUMENT);
   }
 
   @test

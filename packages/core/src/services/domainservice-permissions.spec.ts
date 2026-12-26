@@ -30,7 +30,7 @@ import {
   unsealContinuationToken,
   MAX_REFILL_PAGES,
   assertFilterOnly,
-  assertNoPrivateFields,
+  assertVisibleFields,
   assertQueryStatement,
   assertSelectFields,
   MAX_SELECT_DEPTH,
@@ -257,6 +257,62 @@ class OffsetRepository extends MemoryRepository<any> {
   }
 }
 
+/**
+ * Model whose `toDTO()` hides the stored `margin`, and says whether there is a `note`
+ */
+class Quote extends UuidModel {
+  declare static Metadata: any;
+  title: string;
+  margin?: string;
+  note?: string;
+  client?: string;
+
+  static canAct(): boolean {
+    return true;
+  }
+
+  toDTO(): any {
+    const { margin: _margin, client: _client, note, ...dto } = super.toDTO() as any;
+    return { ...dto, note: note !== undefined, pages: 3 };
+  }
+}
+/** Subclass keeping the public form of its parent */
+class QuoteDraft extends Quote {}
+/** Subclass hiding one more attribute */
+class QuoteSealed extends Quote {
+  toDTO(): any {
+    const { title: _title, ...dto } = super.toDTO();
+    return dto;
+  }
+}
+/** Subclass whose class was never compiled: the metadata of its parent does not describe its `toDTO()` */
+class QuoteUnknown extends Quote {
+  toDTO(): any {
+    return {};
+  }
+}
+Quote.registerSerializer();
+QuoteDraft.registerSerializer();
+QuoteSealed.registerSerializer();
+
+/**
+ * The schemas the compiler writes for the quotes
+ * @param sent - the attributes their `toDTO()` declares
+ * @returns the schemas
+ */
+function quoteSchemas(...sent: string[]): any {
+  const str = { type: "string" };
+  const types: any = { uuid: str, title: str, note: { type: "boolean" }, pages: { type: "number" } };
+  return {
+    Output: {
+      $webda: "toDTO$return",
+      type: "object",
+      properties: Object.fromEntries(sent.map(name => [name, types[name]]))
+    },
+    Stored: { type: "object", properties: { uuid: str, title: str, margin: str, note: str, client: str } }
+  };
+}
+
 Slugged.registerSerializer();
 Account.registerSerializer();
 PublicNote.registerSerializer();
@@ -320,6 +376,11 @@ DenyBase.registerSerializer();
 OpenChild.registerSerializer();
 LegacyReport.registerSerializer();
 
+/** What the clients see of the test models */
+const VISIBLE: Record<string, any> = Object.fromEntries(
+  ["uuid", "title", "text", "owner", "name", "label", "task", "slug", "_user"].map(name => [name, { type: "string" }])
+);
+
 /**
  * Minimal metadata for a model registered at runtime
  * @param id - the model identifier
@@ -334,7 +395,7 @@ function metadata(id: string, actions: Record<string, any> = {}): any {
     Relations: {},
     PrimaryKey: ["uuid"],
     Events: [],
-    Schemas: {},
+    Schemas: { Output: { type: "object", properties: VISIBLE } },
     Actions: actions,
     ActionsAccess: true,
     Import: "",
@@ -347,10 +408,15 @@ function metadata(id: string, actions: Record<string, any> = {}): any {
  * Schemas of a test model, marking what `@serverOnly` and `@readOnly` mark on a compiled model: the compiler writes
  * the first in `ServerOnly`, the second in the schemas of the model
  * @param properties - the marked properties
+ * @param visible - more properties the clients see
  * @returns the schemas
  */
-function storedSchema(properties: Record<string, any>): any {
-  return { Stored: { type: "object", properties }, ServerOnly: { type: "object", properties } };
+function storedSchema(properties: Record<string, any>, visible: Record<string, any> = {}): any {
+  return {
+    Output: { type: "object", properties: { ...VISIBLE, ...visible } },
+    Stored: { type: "object", properties: { ...VISIBLE, ...visible, ...properties } },
+    ServerOnly: { type: "object", properties }
+  };
 }
 
 /** A `@serverOnly` attribute, and an object holding one */
@@ -382,7 +448,11 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     const app = useApplication<Application>();
     app.addModel("WebdaDemo/PermTask", PermTask, {
       ...metadata("WebdaDemo/PermTask", { publish: { method: "PUT" } }),
-      Schemas: storedSchema(SECRETS)
+      Schemas: storedSchema(SECRETS, {
+        select: { type: "number" },
+        delete: { type: "number" },
+        update: { type: "number" }
+      })
     });
     app.addModel("WebdaDemo/OpenNote", OpenNote, {
       ...metadata("WebdaDemo/OpenNote"),
@@ -390,7 +460,7 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     });
     app.addModel("WebdaDemo/PublicNote", PublicNote, {
       ...metadata("WebdaDemo/PublicNote", { echoAll: { global: true, method: "PUT" } }),
-      Schemas: { Output: { properties: { stamp: { type: "string", readOnly: true } } } }
+      Schemas: { Output: { properties: { ...VISIBLE, stamp: { type: "string", readOnly: true } } } }
     });
     app.addModel("WebdaDemo/SecretChild", SecretChild, metadata("WebdaDemo/SecretChild"));
     app.addModel("WebdaDemo/PubChild", PubChild, metadata("WebdaDemo/PubChild"));
@@ -429,23 +499,26 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
       Plural: "Slugged"
     });
     app.addModel("WebdaDemo/Account", Account, metadata("WebdaDemo/Account"));
+    app.addModel("WebdaDemo/Quote", Quote, {
+      ...metadata("WebdaDemo/Quote"),
+      Schemas: quoteSchemas("uuid", "title", "note", "pages"),
+      // Nested under a task, by an attribute that is not sent
+      Relations: { parent: { attribute: "client", model: "WebdaDemo/PermTask" } }
+    });
     app.addModel("WebdaDemo/Dossier", Dossier, {
       ...metadata("WebdaDemo/Dossier"),
       Schemas: {
         Output: {
           type: "object",
           properties: {
+            uuid: { type: "string" },
             title: { type: "string" },
             team: { type: "string" },
             salary: { type: "number" },
-            profile: { type: "object" },
+            profile: { type: "object", properties: { email: { type: "string" }, phone: { type: "string" } } },
             tags: { type: "array" }
           }
-        },
-        ...storedSchema({
-          __secret: { type: "string", serverOnly: true },
-          profile: { type: "object", properties: { __hash: { type: "string", serverOnly: true } } }
-        })
+        }
       }
     });
     const router = new Router("Router", new RouterParameters().load({}));
@@ -488,6 +561,7 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     registerRepository(Slugged as any, new MemoryRepository(Slugged as any, ["slug"]) as any);
     registerRepository(Account, new MemoryRepository(Account, ["uuid"]));
     registerRepository(Dossier, new MemoryRepository(Dossier, ["uuid"]));
+    registerRepository(Quote, new MemoryRepository(Quote, ["uuid"]));
     registerRepository(PermUser as any, new MemoryRepository(PermUser as any, ["uuid"]) as any);
     await PermTask.create({ uuid: "task-a", title: "A private", _user: USER_A } as any);
     await PermTask.create({ uuid: "task-b", title: "B private", _user: USER_B } as any);
@@ -1241,9 +1315,196 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
       // The post-filtered path too
       assert.strictEqual((await this.request(USER_B, "PUT", "/perm/aclDocs", { q })).status, 400, q);
     }
-    // A read-only attribute stays queryable, and so does a `__` name the model does not mark
+    // A read-only attribute stays queryable. An attribute the output schema does not have is not, whatever its name
     assert.strictEqual((await this.request(USER_A, "PUT", "/perm/permTasks", { q: "_user = 'user-a'" })).status, 200);
-    assert.strictEqual((await this.request(USER_A, "PUT", "/perm/permTasks", { q: "__other = 'x'" })).status, 200);
+    assert.strictEqual((await this.request(USER_A, "PUT", "/perm/permTasks", { q: "__other = 'x'" })).status, 400);
+  }
+
+  @test
+  async hiddenAttributesCannotBeCompared() {
+    await Quote.create({ uuid: "q1", title: "one", margin: "secret", note: "n", client: "task-a" } as any);
+    await Quote.create({ uuid: "q2", title: "two", margin: "other", client: "task-b" } as any);
+    const spy = sinon.spy(Quote.getRepository(), "query");
+    // The answer of REST and of the operation every other transport calls
+    const ask = async (q: string) => {
+      const rest = await this.request(USER_A, "PUT", "/perm/permTasks/task-a/quotes", { q });
+      const ctx = new SimpleOperationContext();
+      await ctx.init();
+      ctx.setInput(Buffer.from(JSON.stringify({ query: q })));
+      ctx.setParameters({ query: q });
+      const error: any = await callOperation(ctx, "Quotes.Query").catch(err => err);
+      const counted: any = await countModelWithPermissions(Quote, q, ctx).catch(err => err);
+      assert.strictEqual(counted?.message, error?.message, q);
+      return { status: rest.status, body: rest.body, message: error?.message };
+    };
+    // Whether a row matches or not, the answer is the same: the one of an attribute that does not exist
+    for (const [field, ...values] of [
+      ["margin", "secret", "nope"],
+      ["client", "task-a", "nope"],
+      ["missing", "a", "b"],
+      // Sent as something else than what is stored, or not stored
+      ["note", "n", "x"],
+      ["pages", "3", "4"]
+    ]) {
+      const expected = `Unknown field "${field}"`;
+      for (const value of values) {
+        for (const q of [
+          `${field} = '${value}'`,
+          `${field} != '${value}'`,
+          `${field} LIKE '${value.substring(0, 1)}%'`,
+          `${field} IN ['${value}']`,
+          `${field} CONTAINS '${value}'`,
+          `${field} >= '${value}'`,
+          `uuid = 'q1' AND (title = 'x' OR ${field} = '${value}')`
+        ]) {
+          const answer = await ask(q);
+          assert.deepStrictEqual([answer.status, answer.message], [400, expected], q);
+          assert.ok(!JSON.stringify(answer.body ?? "").includes(value + "'"), q);
+        }
+      }
+      for (const q of [
+        `ORDER BY ${field} ASC`,
+        `ORDER BY title ASC, ${field} DESC LIMIT 1`,
+        `${field} IS NULL`,
+        `${field} IS NOT NULL`,
+        `SELECT title WHERE ${field} = 'x'`
+      ]) {
+        const answer = await ask(q);
+        assert.deepStrictEqual([answer.status, answer.message], [400, expected], q);
+      }
+    }
+    assert.strictEqual(spy.callCount, 0, "the store was never asked");
+    spy.restore();
+    // What clients see is compared as before, a computed attribute can be selected
+    const seen = await ask("title = 'one' ORDER BY title DESC");
+    assert.deepStrictEqual(seen.body.results, [{ uuid: "q1", title: "one", note: true, pages: 3 }]);
+    assert.deepStrictEqual((await ask("SELECT pages WHERE uuid = 'q1'")).body.results, [{ uuid: "q1", pages: 3 }]);
+    // The code of the application is not limited
+    assert.deepStrictEqual(
+      (await Quote.query("margin = 'secret' ORDER BY margin ASC")).results.map((row: any) => row.uuid),
+      ["q1"]
+    );
+    // Nor is a permission query
+    let allowed: string;
+    (Quote as any).getPermissionQuery = () => ({ query: allowed, partial: true });
+    try {
+      for (const [query, count] of [
+        ["margin = 'secret'", 1],
+        ["margin = 'other'", 0]
+      ] as const) {
+        allowed = query;
+        assert.strictEqual((await ask("title = 'one'")).body.results.length, count);
+      }
+    } finally {
+      delete (Quote as any).getPermissionQuery;
+    }
+  }
+
+  @test
+  async whatTheAnswerLeavesOutCannotBeCompared() {
+    // The declared type names an attribute of the held object that is kept for the server
+    const before = Quote.Metadata;
+    const creds = { type: "object", properties: { label: { type: "string" }, hash: { type: "string" } } };
+    const Schemas = quoteSchemas("uuid", "title");
+    Schemas.Output.properties.creds = Schemas.Stored.properties.creds = creds;
+    const ServerOnly = { properties: { creds: { properties: { hash: { serverOnly: true } } } } };
+    class QuoteLeaf extends Quote {}
+    const metadata = (value: any) => ({ value: { ...before, ...value }, configurable: true, writable: true });
+    await Quote.create({ uuid: "q1", title: "one", client: "task-a", creds: { label: "l", hash: "secret" } } as any);
+    const list = async (q: string) => {
+      const { status, body } = await this.request(USER_A, "PUT", "/perm/permTasks/task-a/quotes", { q });
+      return status === 200 ? body.results.length : status;
+    };
+    try {
+      Object.defineProperty(Quote, "Metadata", metadata({ Schemas: { ...Schemas, ServerOnly } }));
+      assert.strictEqual(await list("creds.label = 'l'"), 1);
+      for (const value of ["secret", "nope"]) {
+        assert.strictEqual(await list(`creds.hash = '${value}'`), 400);
+        assert.strictEqual(await list(`creds.hash LIKE '${value.substring(0, 2)}%'`), 400);
+      }
+      assert.strictEqual(await list("ORDER BY creds.hash ASC"), 400);
+      // A parent class says it, the module of the subclass does not
+      Object.defineProperty(QuoteLeaf, "Metadata", metadata({ Schemas }));
+      assertVisibleFields(new QueryValidator("creds.label = 'l'"), QuoteLeaf);
+      assert.throws(
+        () => assertVisibleFields(new QueryValidator("creds.hash = 'secret'"), QuoteLeaf),
+        /Unknown field "creds.hash"/
+      );
+    } finally {
+      Object.defineProperty(Quote, "Metadata", metadata({}));
+    }
+  }
+
+  @test
+  async theParentOfARouteMayBeHidden() {
+    await Quote.create({ uuid: "q1", title: "one", margin: "secret", client: "task-a" } as any);
+    await Quote.create({ uuid: "q2", title: "one", margin: "secret", client: "task-b" } as any);
+    const url = "/perm/permTasks/task-a/quotes";
+    const list = async (q: string) => {
+      const { status, body } = await this.request(USER_A, "PUT", url, { q });
+      return status === 200 ? body.results.map((row: any) => row.uuid) : status;
+    };
+    assert.deepStrictEqual(await list(""), ["q1"]);
+    assert.deepStrictEqual(await list("title = 'one' OR uuid = 'q2'"), ["q1"]);
+    // The client does not get to read it by itself
+    assert.strictEqual(await list("client = 'task-a'"), 400);
+    assert.strictEqual(await list("margin = 'secret'"), 400);
+    // The parts are only used for the query they were made from
+    const ctx = new SimpleOperationContext();
+    await ctx.init();
+    ctx.setExtension("conditionedQuery", { query: "title = 'a'", client: "", condition: "client = 'task-a'" });
+    ctx.setParameters({ query: "client = 'task-a'" });
+    ctx.setInput(Buffer.from("{}"));
+    await assert.rejects(() => callOperation(ctx, "Quotes.Query"), /Unknown field "client"/);
+    // Neither parts nor query: everything the caller can read
+    const all = new SimpleOperationContext();
+    await all.init();
+    all.setParameters({});
+    all.setInput(Buffer.from("{}"));
+    const answer: any = await callOperation(all, "Quotes.Query");
+    assert.deepStrictEqual((answer ?? JSON.parse(all.getOutput() as string)).results.length, 2);
+  }
+
+  @test
+  subclassesAreCheckedToo() {
+    const refused = (model: any, field: string) => {
+      try {
+        assertVisibleFields(new QueryValidator(`${field} = 'x'`), model);
+        return false;
+      } catch (err) {
+        assert.strictEqual(err.message, `Unknown field "${field}"`);
+        return true;
+      }
+    };
+    const before = Quote.Metadata;
+    const subclass = (clazz: any, ...sent: string[]) =>
+      Object.defineProperty(clazz, "Metadata", {
+        value: { ...metadata(`WebdaDemo/${clazz.name}`), Schemas: quoteSchemas(...sent) },
+        configurable: true
+      });
+    // No metadata of its own: the ones of the parent describe it as long as it keeps its `toDTO()`
+    assert.ok(!refused(QuoteDraft, "title"));
+    assert.ok(refused(QuoteDraft, "margin"));
+    assert.ok(refused(QuoteUnknown, "title"));
+    subclass(QuoteDraft, "uuid", "title");
+    subclass(QuoteSealed, "uuid");
+    try {
+      Object.defineProperty(Quote, "Metadata", { value: { ...before, Subclasses: [QuoteDraft] }, configurable: true });
+      assert.ok(!refused(Quote, "title"));
+      // The rows of a query on the parent are the ones of the subclass too: it hides `title`
+      Object.defineProperty(Quote, "Metadata", {
+        value: { ...before, Subclasses: [QuoteDraft, QuoteSealed] },
+        configurable: true
+      });
+      assert.ok(refused(Quote, "title"));
+      assert.ok(!refused(Quote, "uuid"));
+      assert.ok(!refused(QuoteDraft, "title"));
+      assert.ok(refused(QuoteSealed, "title"));
+    } finally {
+      Object.defineProperty(Quote, "Metadata", { value: before, configurable: true, writable: true });
+      delete (QuoteDraft as any).Metadata;
+      delete (QuoteSealed as any).Metadata;
+    }
   }
 
   @test
@@ -1280,29 +1541,28 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
   }
 
   @test
-  privateFieldsInStatements() {
-    for (const query of [
-      "SELECT __secret",
-      "SELECT title, inner.__hash WHERE a = 1",
-      "UPDATE SET __secret = 'x'",
-      "UPDATE SET a = 1, inner.__hash = 'x' WHERE b = 2",
-      "DELETE WHERE __secret = 'x'",
-      "SELECT a ORDER BY __secret"
+  hiddenFieldsInStatements() {
+    for (const [query, field] of [
+      ["DELETE WHERE __secret = 'x'", "__secret"],
+      ["UPDATE SET __secret = 'x'", "__secret"],
+      ["UPDATE SET title = 'a', inner.__hash = 'x' WHERE text = 'b'", "inner.__hash"],
+      ["SELECT title ORDER BY __secret", "__secret"],
+      ["NOT_IN.THE.SCHEMA = 'x'", "NOT_IN.THE.SCHEMA"]
     ]) {
-      assert.throws(() => assertNoPrivateFields(new QueryValidator(query), OpenNote), WebdaError.BadRequest, query);
+      assert.throws(
+        () => assertVisibleFields(new QueryValidator(query), OpenNote),
+        (err: any) => err instanceof WebdaError.BadRequest && err.message === `Unknown field "${field}"`,
+        query
+      );
     }
-    for (const query of [
-      "SELECT title, inner.hash",
-      "UPDATE SET _user = 'x'",
-      "DELETE WHERE _user = 'x'",
-      // The name of a field means nothing: only what the model marks `@serverOnly` is refused
-      "SELECT __other WHERE other.__secret = 'x'"
-    ]) {
-      assertNoPrivateFields(new QueryValidator(query), OpenNote);
+    for (const query of ["UPDATE SET _user = 'x'", "DELETE WHERE _user = 'x' OR title IS NULL", "", "TRUE", "FALSE"]) {
+      assertVisibleFields(new QueryValidator(query), OpenNote);
     }
-    // A model without schema marks nothing
-    assertNoPrivateFields(new QueryValidator("SELECT __secret"), PublicNote);
-    assertNoPrivateFields(new QueryValidator("SELECT __secret"), undefined);
+    // Without output schema nothing is known to be visible: only a query reading nothing is accepted
+    for (const model of [class {}, { Metadata: {} }, { Metadata: { Schemas: {} } }]) {
+      assertVisibleFields(new QueryValidator("LIMIT 10"), model);
+      assert.throws(() => assertVisibleFields(new QueryValidator("uuid = 'x'"), model), /Unknown field "uuid"/);
+    }
   }
 
   @test
@@ -1484,8 +1744,8 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
         ["SELECT title, missing.sub WHERE uuid = 'd1'", 'Unknown field "missing.sub"'],
         ["SELECT title.constructor", 'Unknown field "title.constructor"'],
         ["SELECT title.__proto__", 'Unknown field "title.__proto__"'],
-        ["SELECT __secret", "Private fields cannot be queried"],
-        ["SELECT profile.__hash", "Private fields cannot be queried"],
+        ["SELECT __secret", 'Unknown field "__secret"'],
+        ["SELECT profile.__hash", 'Unknown field "profile.__hash"'],
         ["SELECT team, COUNT(*) AS n GROUP BY team", "Aggregations are not accepted by queries"],
         ["DELETE WHERE uuid = 'd1'", "DELETE statements are not accepted by queries"],
         ["UPDATE SET title = 'x'", "UPDATE statements are not accepted by queries"]
@@ -1560,7 +1820,7 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     select(Project, "attribute1");
     assert.throws(() => select(Project, "nope"), /Unknown field "nope"/);
     const Contact: any = useModel("WebdaDemo/Contact");
-    select(Contact, "firstName, lastName, owner, photos.location");
+    select(Contact, "firstName, lastName, owner, photos.name");
     // `custom` is @SchemaIgnore: stored, but not part of what clients see
     assert.throws(() => select(Contact, "custom"), /Unknown field "custom"/);
 
@@ -1653,7 +1913,7 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     );
     assert.ok(selected.flat().every(r => Object.keys(r).join() === "uuid,title"));
     // A token is bound to the filter and the ORDER BY, not to the field list: it can change between pages
-    const mixed = await pages(["SELECT title", "", "SELECT acl.principal, title"]);
+    const mixed = await pages(["SELECT title", "", "SELECT _user, title"]);
     assert.deepStrictEqual(
       mixed.map(page => page.map(r => r.uuid)),
       plain.map(page => page.map(r => r.uuid))
@@ -2166,7 +2426,10 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
       (PermTask as any).count = original;
     }
     // The client query is checked like a query
-    await assert.rejects(() => countModelWithPermissions(PermTask, "__secret = 1", ctx(USER_B)), /Private fields/);
+    await assert.rejects(
+      () => countModelWithPermissions(PermTask, "__secret = 1", ctx(USER_B)),
+      /Unknown field "__secret"/
+    );
     await assert.rejects(() => countModelWithPermissions(PermTask, "DELETE", ctx(USER_B)), /DELETE statements/);
   }
 

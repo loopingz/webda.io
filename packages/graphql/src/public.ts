@@ -1,4 +1,4 @@
-import { CoreModel, getServerOnlySchema, runWithContext, useModelMetadata, type WebContext } from "@webda/core";
+import { CoreModel, runWithContext, serverOnlySchemas, useModelMetadata, type WebContext } from "@webda/core";
 import {
   defaultFieldResolver,
   getNamedType,
@@ -30,7 +30,7 @@ export function hidesAttributes(object: any): boolean {
   if (typeof object?.toDTO !== "function") {
     return false;
   }
-  return overridesPublicForm(object) || getServerOnlySchema(object.constructor) !== undefined;
+  return overridesPublicForm(object) || serverOnlySchemas(object.constructor).length > 0;
 }
 
 /**

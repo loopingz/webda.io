@@ -551,7 +551,7 @@
             "acls"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -796,7 +796,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -1013,7 +1013,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -1163,7 +1163,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -1451,7 +1451,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -1777,7 +1777,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -1941,7 +1941,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -2279,7 +2279,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -2635,7 +2635,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -2831,7 +2831,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -3165,7 +3165,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -3377,7 +3377,217 @@
         },
         "Stored": {
           "$schema": "http://json-schema.org/draft-07/schema#",
-          "$webda": "toJSON$return"
+          "WebdaModel": true,
+          "additionalProperties": false,
+          "definitions": {
+            "JsonWebKey": {
+              "additionalProperties": false,
+              "description": "JSON Web Key (RFC 7517): same members as the DOM `JsonWebKey`, so DOM values are assignable",
+              "properties": {
+                "alg": {
+                  "description": "Alg",
+                  "type": "string"
+                },
+                "crv": {
+                  "description": "Crv",
+                  "type": "string"
+                },
+                "d": {
+                  "description": "D",
+                  "type": "string"
+                },
+                "dp": {
+                  "description": "Dp",
+                  "type": "string"
+                },
+                "dq": {
+                  "description": "Dq",
+                  "type": "string"
+                },
+                "e": {
+                  "description": "E",
+                  "type": "string"
+                },
+                "ext": {
+                  "default": false,
+                  "description": "Whether ext is enabled",
+                  "type": "boolean"
+                },
+                "k": {
+                  "description": "K",
+                  "type": "string"
+                },
+                "key_ops": {
+                  "description": "Key ops",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "kty": {
+                  "description": "Kty",
+                  "type": "string"
+                },
+                "n": {
+                  "description": "N",
+                  "type": "string"
+                },
+                "oth": {
+                  "description": "Oth",
+                  "items": {
+                    "$ref": "#/definitions/content%232%24epk%24oth%5B%5D"
+                  },
+                  "type": "array"
+                },
+                "p": {
+                  "description": "P",
+                  "type": "string"
+                },
+                "q": {
+                  "description": "Q",
+                  "type": "string"
+                },
+                "qi": {
+                  "description": "Qi",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "Use",
+                  "type": "string"
+                },
+                "x": {
+                  "description": "X",
+                  "type": "string"
+                },
+                "y": {
+                  "description": "Y",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "Partial<SealedEnvelope>": {
+              "additionalProperties": false,
+              "description": "Make all properties in T optional",
+              "properties": {
+                "ct": {
+                  "type": "string"
+                },
+                "epk": {
+                  "$ref": "#/definitions/JsonWebKey"
+                },
+                "iv": {
+                  "type": "string"
+                },
+                "kid": {
+                  "type": "string"
+                },
+                "v": {
+                  "const": 1,
+                  "type": "number"
+                }
+              },
+              "type": "object"
+            },
+            "SealedEnvelope": {
+              "additionalProperties": false,
+              "description": "Sealed value envelope: ECDH-ES (ephemeral key `epk`) + HKDF-SHA-256 + AES-256-GCM",
+              "properties": {
+                "ct": {
+                  "type": "string"
+                },
+                "epk": {
+                  "$ref": "#/definitions/JsonWebKey"
+                },
+                "iv": {
+                  "type": "string"
+                },
+                "kid": {
+                  "type": "string"
+                },
+                "v": {
+                  "const": 1,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "ct",
+                "epk",
+                "iv",
+                "kid",
+                "v"
+              ],
+              "type": "object"
+            },
+            "content#1$epk$oth[]": {
+              "additionalProperties": false,
+              "properties": {
+                "d": {
+                  "type": "string"
+                },
+                "r": {
+                  "type": "string"
+                },
+                "t": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "content#2$epk$oth[]": {
+              "additionalProperties": false,
+              "properties": {
+                "d": {
+                  "type": "string"
+                },
+                "r": {
+                  "type": "string"
+                },
+                "t": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "description": "A private note: its content is sealed end-to-end to the owner, the server only ever stores the envelope\n\nThe owner devices open `content` with their `KeyVault` (`@webda/sealed-client`).",
+          "properties": {
+            "_user": {
+              "description": "Default owner of the object",
+              "readOnly": true,
+              "type": "string"
+            },
+            "content": {
+              "WebdaBehavior": "Webda/Sealed",
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SealedEnvelope"
+                },
+                {
+                  "$ref": "#/definitions/Partial%3CSealedEnvelope%3E"
+                }
+              ],
+              "description": "Sealed to the owner: `await note.content.seal({ title, body })`",
+              "x-webda-sealed": true
+            },
+            "public": {
+              "default": false,
+              "description": "Define if the object is publicly readable",
+              "type": "boolean"
+            },
+            "uuid": {
+              "description": "UUID of the model",
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          "required": [
+            "_user",
+            "content",
+            "uuid"
+          ],
+          "type": "object",
+          "$webda": "toJSON$auto"
         }
       },
       "Actions": {},
@@ -3540,7 +3750,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -3876,7 +4086,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -4190,7 +4400,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -4516,7 +4726,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -4797,7 +5007,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -5022,10 +5232,262 @@
           "$schema": "http://json-schema.org/draft-07/schema#",
           "additionalProperties": false,
           "definitions": {
-            "Record<string, any>": {
-              "WebdaBehavior": "Webda/UserKeys",
-              "additionalProperties": {},
-              "description": "Construct a type with a set of properties K of type T",
+            "EncryptedField<TotpSecret>": {
+              "WebdaBehavior": "Webda/Encrypted",
+              "additionalProperties": false,
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "type": "object"
+            },
+            "EncryptedField<any>": {
+              "WebdaBehavior": "Webda/Encrypted",
+              "additionalProperties": false,
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "type": "object"
+            },
+            "EscrowBlob": {
+              "additionalProperties": false,
+              "description": "Keyring key wrapped by a KDF-derived KEK (AES-GCM), the parameters are stored so they can evolve\n\n`kid` is the active key the keyring was encrypted for when the escrow was made, in clear and outside the AAD: the\nserver refuses an escrow made for another key than its active one (a device that missed a rotation).",
+              "properties": {
+                "ct": {
+                  "type": "string"
+                },
+                "iv": {
+                  "type": "string"
+                },
+                "kdf": {
+                  "description": "Supported password KDFs",
+                  "enum": [
+                    "argon2id",
+                    "pbkdf2-sha256"
+                  ],
+                  "type": "string"
+                },
+                "kdfParams": {
+                  "type": "object"
+                },
+                "kid": {
+                  "description": "Active key id when the escrow was created",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "password",
+                    "recovery"
+                  ],
+                  "type": "string"
+                },
+                "salt": {
+                  "type": "string"
+                },
+                "v": {
+                  "const": 1,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "ct",
+                "iv",
+                "kdf",
+                "kdfParams",
+                "kid",
+                "kind",
+                "salt",
+                "v"
+              ],
+              "type": "object"
+            },
+            "FactorEntry<any>": {
+              "additionalProperties": false,
+              "description": "Stored state for one second factor method",
+              "properties": {
+                "data": {
+                  "$ref": "#/definitions/EncryptedField%3Cany%3E",
+                  "description": "Secret or credential data encrypted at rest"
+                },
+                "enabledAt": {
+                  "description": "Timestamp when factor was confirmed/enabled",
+                  "type": "number"
+                },
+                "lastStep": {
+                  "description": "Last accepted time step for step-based factors (replay protection)",
+                  "type": "number"
+                },
+                "lastUsed": {
+                  "description": "Timestamp when factor was last used",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "data"
+              ],
+              "type": "object"
+            },
+            "JsonWebKey": {
+              "additionalProperties": false,
+              "description": "JSON Web Key (RFC 7517): same members as the DOM `JsonWebKey`, so DOM values are assignable",
+              "properties": {
+                "alg": {
+                  "description": "Alg",
+                  "type": "string"
+                },
+                "crv": {
+                  "description": "Crv",
+                  "type": "string"
+                },
+                "d": {
+                  "description": "D",
+                  "type": "string"
+                },
+                "dp": {
+                  "description": "Dp",
+                  "type": "string"
+                },
+                "dq": {
+                  "description": "Dq",
+                  "type": "string"
+                },
+                "e": {
+                  "description": "E",
+                  "type": "string"
+                },
+                "ext": {
+                  "default": false,
+                  "description": "Whether ext is enabled",
+                  "type": "boolean"
+                },
+                "k": {
+                  "description": "K",
+                  "type": "string"
+                },
+                "key_ops": {
+                  "description": "Key ops",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "kty": {
+                  "description": "Kty",
+                  "type": "string"
+                },
+                "n": {
+                  "description": "N",
+                  "type": "string"
+                },
+                "oth": {
+                  "description": "Oth",
+                  "items": {
+                    "$ref": "#/definitions/keys%24publicKeys%5B%5D%24jwk%24oth%5B%5D"
+                  },
+                  "type": "array"
+                },
+                "p": {
+                  "description": "P",
+                  "type": "string"
+                },
+                "q": {
+                  "description": "Q",
+                  "type": "string"
+                },
+                "qi": {
+                  "description": "Qi",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "Use",
+                  "type": "string"
+                },
+                "x": {
+                  "description": "X",
+                  "type": "string"
+                },
+                "y": {
+                  "description": "Y",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "KeyringBlob": {
+              "additionalProperties": false,
+              "description": "Encrypted keyring: `kid` is the active key, in clear but bound by the AAD",
+              "properties": {
+                "ct": {
+                  "type": "string"
+                },
+                "iv": {
+                  "type": "string"
+                },
+                "kid": {
+                  "type": "string"
+                },
+                "v": {
+                  "const": 1,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "ct",
+                "iv",
+                "kid",
+                "v"
+              ],
+              "type": "object"
+            },
+            "MFA": {
+              "WebdaBehavior": "Webda/MFA",
+              "additionalProperties": false,
+              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`.",
+              "properties": {
+                "factors": {
+                  "$ref": "#/definitions/mfa%24factors",
+                  "description": "State of each configured second-factor method"
+                },
+                "totp": {
+                  "$ref": "#/definitions/EncryptedField%3CTotpSecret%3E",
+                  "description": "Encrypted TOTP secret field",
+                  "returns": "the encrypted TOTP field"
+                },
+                "totpEnabledAt": {
+                  "description": "Timestamp when TOTP was enabled\nSet timestamp when TOTP was enabled",
+                  "returns": "enabled timestamp or undefined",
+                  "type": "number"
+                },
+                "totpLastStep": {
+                  "description": "Last accepted time step for TOTP\nSet last accepted time step for TOTP",
+                  "returns": "last step number or undefined",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "factors",
+                "totp"
+              ],
+              "type": "object"
+            },
+            "Partial<Record<\"password\" | \"recovery\", EscrowBlob>>": {
+              "additionalProperties": false,
+              "description": "Make all properties in T optional",
+              "properties": {
+                "password": {
+                  "$ref": "#/definitions/EscrowBlob"
+                },
+                "recovery": {
+                  "$ref": "#/definitions/EscrowBlob"
+                }
+              },
+              "type": "object"
+            },
+            "Password": {
+              "WebdaBehavior": "Webda/Password",
+              "additionalProperties": false,
+              "description": "Password credential of a user: bcrypt hash and change timestamp",
+              "properties": {
+                "changedAt": {
+                  "description": "Last change, ms since epoch",
+                  "type": "number"
+                }
+              },
               "type": "object"
             },
             "StoredBinaryInfo<{ width: number; height: number; }>": {
@@ -5094,8 +5556,118 @@
               ],
               "type": "object"
             },
+            "UserDevice": {
+              "additionalProperties": false,
+              "description": "A device holding the keyring locally: metadata only, the device blob never reaches the server",
+              "properties": {
+                "createdAt": {
+                  "description": "Registration, ms since epoch",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "Device id",
+                  "type": "string"
+                },
+                "lastSeenAt": {
+                  "description": "Last use, ms since epoch",
+                  "type": "number"
+                },
+                "name": {
+                  "description": "Name chosen by the user",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "createdAt",
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "UserKeys": {
+              "WebdaBehavior": "Webda/UserKeys",
+              "additionalProperties": false,
+              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, the lockout decays after\n`escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
+              "properties": {
+                "devices": {
+                  "description": "Devices holding the keyring (metadata only)",
+                  "items": {
+                    "$ref": "#/definitions/UserDevice"
+                  },
+                  "type": "array"
+                },
+                "publicKeys": {
+                  "description": "Public keys, oldest first: the newest non-retired one is active",
+                  "items": {
+                    "$ref": "#/definitions/UserPublicKey"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "devices",
+                "publicKeys"
+              ],
+              "type": "object"
+            },
+            "UserPublicKey": {
+              "additionalProperties": false,
+              "description": "A user public key, the recipient of the values sealed while it is active",
+              "properties": {
+                "alg": {
+                  "const": "ECDH-ES+A256GCM",
+                  "description": "Seal algorithm",
+                  "type": "string"
+                },
+                "createdAt": {
+                  "description": "Creation, ms since epoch",
+                  "type": "number"
+                },
+                "jwk": {
+                  "$ref": "#/definitions/JsonWebKey",
+                  "description": "P-256 public JWK"
+                },
+                "kid": {
+                  "description": "Key id: the first 16 characters of the key fingerprint",
+                  "type": "string"
+                },
+                "retiredAt": {
+                  "description": "Retirement (replaced by a rotation), ms since epoch: no new value is sealed to a retired key",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "alg",
+                "createdAt",
+                "jwk",
+                "kid"
+              ],
+              "type": "object"
+            },
             "images[]$metadata": {
               "additionalProperties": false,
+              "type": "object"
+            },
+            "keys$publicKeys[]$jwk$oth[]": {
+              "additionalProperties": false,
+              "properties": {
+                "d": {
+                  "type": "string"
+                },
+                "r": {
+                  "type": "string"
+                },
+                "t": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "mfa$factors": {
+              "additionalProperties": {
+                "$ref": "#/definitions/FactorEntry%3Cany%3E"
+              },
+              "description": "State of each configured second-factor method",
               "type": "object"
             },
             "profilePicture$metadata": {
@@ -5166,7 +5738,7 @@
               "type": "array"
             },
             "keys": {
-              "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
+              "$ref": "#/definitions/UserKeys",
               "description": "End-to-end encryption keys: public keys, encrypted keyring and its escrows, devices"
             },
             "locale": {
@@ -5174,7 +5746,7 @@
               "type": "string"
             },
             "mfa": {
-              "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
+              "$ref": "#/definitions/MFA",
               "description": "Multi-Factor Authentication credentials"
             },
             "name": {
@@ -5182,7 +5754,7 @@
               "type": "string"
             },
             "password": {
-              "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
+              "$ref": "#/definitions/Password",
               "description": "Password credential"
             },
             "profilePicture": {
@@ -5206,16 +5778,366 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
           "additionalProperties": false,
           "definitions": {
-            "Record<string, any>": {
+            "EncryptedField<any>": {
+              "WebdaBehavior": "Webda/Encrypted",
+              "additionalProperties": false,
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "type": "object"
+            },
+            "EscrowBlob": {
+              "additionalProperties": false,
+              "description": "Keyring key wrapped by a KDF-derived KEK (AES-GCM), the parameters are stored so they can evolve\n\n`kid` is the active key the keyring was encrypted for when the escrow was made, in clear and outside the AAD: the\nserver refuses an escrow made for another key than its active one (a device that missed a rotation).",
+              "properties": {
+                "ct": {
+                  "type": "string"
+                },
+                "iv": {
+                  "type": "string"
+                },
+                "kdf": {
+                  "description": "Supported password KDFs",
+                  "enum": [
+                    "argon2id",
+                    "pbkdf2-sha256"
+                  ],
+                  "type": "string"
+                },
+                "kdfParams": {
+                  "type": "object"
+                },
+                "kid": {
+                  "description": "Active key id when the escrow was created",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "password",
+                    "recovery"
+                  ],
+                  "type": "string"
+                },
+                "salt": {
+                  "type": "string"
+                },
+                "v": {
+                  "const": 1,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "ct",
+                "iv",
+                "kdf",
+                "kdfParams",
+                "kid",
+                "kind",
+                "salt",
+                "v"
+              ],
+              "type": "object"
+            },
+            "FactorEntry<any>": {
+              "additionalProperties": false,
+              "description": "Stored state for one second factor method",
+              "properties": {
+                "data": {
+                  "$ref": "#/definitions/EncryptedField%3Cany%3E",
+                  "description": "Secret or credential data encrypted at rest"
+                },
+                "enabledAt": {
+                  "description": "Timestamp when factor was confirmed/enabled",
+                  "type": "number"
+                },
+                "lastStep": {
+                  "description": "Last accepted time step for step-based factors (replay protection)",
+                  "type": "number"
+                },
+                "lastUsed": {
+                  "description": "Timestamp when factor was last used",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "data"
+              ],
+              "type": "object"
+            },
+            "JsonWebKey": {
+              "additionalProperties": false,
+              "description": "JSON Web Key (RFC 7517): same members as the DOM `JsonWebKey`, so DOM values are assignable",
+              "properties": {
+                "alg": {
+                  "description": "Alg",
+                  "type": "string"
+                },
+                "crv": {
+                  "description": "Crv",
+                  "type": "string"
+                },
+                "d": {
+                  "description": "D",
+                  "type": "string"
+                },
+                "dp": {
+                  "description": "Dp",
+                  "type": "string"
+                },
+                "dq": {
+                  "description": "Dq",
+                  "type": "string"
+                },
+                "e": {
+                  "description": "E",
+                  "type": "string"
+                },
+                "ext": {
+                  "default": false,
+                  "description": "Whether ext is enabled",
+                  "type": "boolean"
+                },
+                "k": {
+                  "description": "K",
+                  "type": "string"
+                },
+                "key_ops": {
+                  "description": "Key ops",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "kty": {
+                  "description": "Kty",
+                  "type": "string"
+                },
+                "n": {
+                  "description": "N",
+                  "type": "string"
+                },
+                "oth": {
+                  "description": "Oth",
+                  "items": {
+                    "$ref": "#/definitions/keys%24publicKeys%5B%5D%24jwk%24oth%5B%5D"
+                  },
+                  "type": "array"
+                },
+                "p": {
+                  "description": "P",
+                  "type": "string"
+                },
+                "q": {
+                  "description": "Q",
+                  "type": "string"
+                },
+                "qi": {
+                  "description": "Qi",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "Use",
+                  "type": "string"
+                },
+                "x": {
+                  "description": "X",
+                  "type": "string"
+                },
+                "y": {
+                  "description": "Y",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "KeyringBlob": {
+              "additionalProperties": false,
+              "description": "Encrypted keyring: `kid` is the active key, in clear but bound by the AAD",
+              "properties": {
+                "ct": {
+                  "type": "string"
+                },
+                "iv": {
+                  "type": "string"
+                },
+                "kid": {
+                  "type": "string"
+                },
+                "v": {
+                  "const": 1,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "ct",
+                "iv",
+                "kid",
+                "v"
+              ],
+              "type": "object"
+            },
+            "MFA": {
+              "WebdaBehavior": "Webda/MFA",
+              "additionalProperties": false,
+              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`.",
+              "properties": {
+                "factors": {
+                  "$ref": "#/definitions/mfa%24factors",
+                  "description": "State of each configured second-factor method"
+                },
+                "totpEnabledAt": {
+                  "description": "Timestamp when TOTP was enabled\nSet timestamp when TOTP was enabled",
+                  "returns": "enabled timestamp or undefined",
+                  "type": "number"
+                },
+                "totpLastStep": {
+                  "description": "Last accepted time step for TOTP\nSet last accepted time step for TOTP",
+                  "returns": "last step number or undefined",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "factors"
+              ],
+              "type": "object"
+            },
+            "Partial<Record<\"password\" | \"recovery\", EscrowBlob>>": {
+              "additionalProperties": false,
+              "description": "Make all properties in T optional",
+              "properties": {
+                "password": {
+                  "$ref": "#/definitions/EscrowBlob"
+                },
+                "recovery": {
+                  "$ref": "#/definitions/EscrowBlob"
+                }
+              },
+              "type": "object"
+            },
+            "Password": {
+              "WebdaBehavior": "Webda/Password",
+              "additionalProperties": false,
+              "description": "Password credential of a user: bcrypt hash and change timestamp",
+              "properties": {
+                "changedAt": {
+                  "description": "Last change, ms since epoch",
+                  "type": "number"
+                }
+              },
+              "type": "object"
+            },
+            "UserDevice": {
+              "additionalProperties": false,
+              "description": "A device holding the keyring locally: metadata only, the device blob never reaches the server",
+              "properties": {
+                "createdAt": {
+                  "description": "Registration, ms since epoch",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "Device id",
+                  "type": "string"
+                },
+                "lastSeenAt": {
+                  "description": "Last use, ms since epoch",
+                  "type": "number"
+                },
+                "name": {
+                  "description": "Name chosen by the user",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "createdAt",
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "UserKeys": {
               "WebdaBehavior": "Webda/UserKeys",
-              "additionalProperties": {},
-              "description": "Construct a type with a set of properties K of type T",
+              "additionalProperties": false,
+              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, the lockout decays after\n`escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
+              "properties": {
+                "devices": {
+                  "description": "Devices holding the keyring (metadata only)",
+                  "items": {
+                    "$ref": "#/definitions/UserDevice"
+                  },
+                  "type": "array"
+                },
+                "publicKeys": {
+                  "description": "Public keys, oldest first: the newest non-retired one is active",
+                  "items": {
+                    "$ref": "#/definitions/UserPublicKey"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "devices",
+                "publicKeys"
+              ],
+              "type": "object"
+            },
+            "UserPublicKey": {
+              "additionalProperties": false,
+              "description": "A user public key, the recipient of the values sealed while it is active",
+              "properties": {
+                "alg": {
+                  "const": "ECDH-ES+A256GCM",
+                  "description": "Seal algorithm",
+                  "type": "string"
+                },
+                "createdAt": {
+                  "description": "Creation, ms since epoch",
+                  "type": "number"
+                },
+                "jwk": {
+                  "$ref": "#/definitions/JsonWebKey",
+                  "description": "P-256 public JWK"
+                },
+                "kid": {
+                  "description": "Key id: the first 16 characters of the key fingerprint",
+                  "type": "string"
+                },
+                "retiredAt": {
+                  "description": "Retirement (replaced by a rotation), ms since epoch: no new value is sealed to a retired key",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "alg",
+                "createdAt",
+                "jwk",
+                "kid"
+              ],
+              "type": "object"
+            },
+            "keys$publicKeys[]$jwk$oth[]": {
+              "additionalProperties": false,
+              "properties": {
+                "d": {
+                  "type": "string"
+                },
+                "r": {
+                  "type": "string"
+                },
+                "t": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "mfa$factors": {
+              "additionalProperties": {
+                "$ref": "#/definitions/FactorEntry%3Cany%3E"
+              },
+              "description": "State of each configured second-factor method",
               "type": "object"
             }
           },
@@ -5236,7 +6158,7 @@
               "type": "string"
             },
             "keys": {
-              "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
+              "$ref": "#/definitions/UserKeys",
               "description": "End-to-end encryption keys: public keys, encrypted keyring and its escrows, devices"
             },
             "locale": {
@@ -5244,7 +6166,7 @@
               "type": "string"
             },
             "mfa": {
-              "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
+              "$ref": "#/definitions/MFA",
               "description": "Multi-Factor Authentication credentials"
             },
             "name": {
@@ -5252,7 +6174,7 @@
               "type": "string"
             },
             "password": {
-              "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
+              "$ref": "#/definitions/Password",
               "description": "Password credential"
             },
             "uuid": {
@@ -5274,10 +6196,289 @@
           "$schema": "http://json-schema.org/draft-07/schema#",
           "additionalProperties": false,
           "definitions": {
-            "Record<string, any>": {
-              "WebdaBehavior": "Webda/UserKeys",
-              "additionalProperties": {},
-              "description": "Construct a type with a set of properties K of type T",
+            "EncryptedField<TotpSecret>": {
+              "WebdaBehavior": "Webda/Encrypted",
+              "additionalProperties": false,
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "properties": {
+                "__ciphertext": {
+                  "description": "Encrypted value (a JWT wrapping the AES ciphertext), never output",
+                  "serverOnly": true,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "EncryptedField<any>": {
+              "WebdaBehavior": "Webda/Encrypted",
+              "additionalProperties": false,
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "properties": {
+                "__ciphertext": {
+                  "description": "Encrypted value (a JWT wrapping the AES ciphertext), never output",
+                  "serverOnly": true,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "EscrowBlob": {
+              "additionalProperties": false,
+              "description": "Keyring key wrapped by a KDF-derived KEK (AES-GCM), the parameters are stored so they can evolve\n\n`kid` is the active key the keyring was encrypted for when the escrow was made, in clear and outside the AAD: the\nserver refuses an escrow made for another key than its active one (a device that missed a rotation).",
+              "properties": {
+                "ct": {
+                  "type": "string"
+                },
+                "iv": {
+                  "type": "string"
+                },
+                "kdf": {
+                  "description": "Supported password KDFs",
+                  "enum": [
+                    "argon2id",
+                    "pbkdf2-sha256"
+                  ],
+                  "type": "string"
+                },
+                "kdfParams": {
+                  "type": "object"
+                },
+                "kid": {
+                  "description": "Active key id when the escrow was created",
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "password",
+                    "recovery"
+                  ],
+                  "type": "string"
+                },
+                "salt": {
+                  "type": "string"
+                },
+                "v": {
+                  "const": 1,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "ct",
+                "iv",
+                "kdf",
+                "kdfParams",
+                "kid",
+                "kind",
+                "salt",
+                "v"
+              ],
+              "type": "object"
+            },
+            "FactorEntry<any>": {
+              "additionalProperties": false,
+              "description": "Stored state for one second factor method",
+              "properties": {
+                "data": {
+                  "$ref": "#/definitions/EncryptedField%3Cany%3E",
+                  "description": "Secret or credential data encrypted at rest"
+                },
+                "enabledAt": {
+                  "description": "Timestamp when factor was confirmed/enabled",
+                  "type": "number"
+                },
+                "lastStep": {
+                  "description": "Last accepted time step for step-based factors (replay protection)",
+                  "type": "number"
+                },
+                "lastUsed": {
+                  "description": "Timestamp when factor was last used",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "data"
+              ],
+              "type": "object"
+            },
+            "JsonWebKey": {
+              "additionalProperties": false,
+              "description": "JSON Web Key (RFC 7517): same members as the DOM `JsonWebKey`, so DOM values are assignable",
+              "properties": {
+                "alg": {
+                  "description": "Alg",
+                  "type": "string"
+                },
+                "crv": {
+                  "description": "Crv",
+                  "type": "string"
+                },
+                "d": {
+                  "description": "D",
+                  "type": "string"
+                },
+                "dp": {
+                  "description": "Dp",
+                  "type": "string"
+                },
+                "dq": {
+                  "description": "Dq",
+                  "type": "string"
+                },
+                "e": {
+                  "description": "E",
+                  "type": "string"
+                },
+                "ext": {
+                  "default": false,
+                  "description": "Whether ext is enabled",
+                  "type": "boolean"
+                },
+                "k": {
+                  "description": "K",
+                  "type": "string"
+                },
+                "key_ops": {
+                  "description": "Key ops",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "kty": {
+                  "description": "Kty",
+                  "type": "string"
+                },
+                "n": {
+                  "description": "N",
+                  "type": "string"
+                },
+                "oth": {
+                  "description": "Oth",
+                  "items": {
+                    "$ref": "#/definitions/keys%24publicKeys%5B%5D%24jwk%24oth%5B%5D"
+                  },
+                  "type": "array"
+                },
+                "p": {
+                  "description": "P",
+                  "type": "string"
+                },
+                "q": {
+                  "description": "Q",
+                  "type": "string"
+                },
+                "qi": {
+                  "description": "Qi",
+                  "type": "string"
+                },
+                "use": {
+                  "description": "Use",
+                  "type": "string"
+                },
+                "x": {
+                  "description": "X",
+                  "type": "string"
+                },
+                "y": {
+                  "description": "Y",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "KeyringBlob": {
+              "additionalProperties": false,
+              "description": "Encrypted keyring: `kid` is the active key, in clear but bound by the AAD",
+              "properties": {
+                "ct": {
+                  "type": "string"
+                },
+                "iv": {
+                  "type": "string"
+                },
+                "kid": {
+                  "type": "string"
+                },
+                "v": {
+                  "const": 1,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "ct",
+                "iv",
+                "kid",
+                "v"
+              ],
+              "type": "object"
+            },
+            "MFA": {
+              "WebdaBehavior": "Webda/MFA",
+              "additionalProperties": false,
+              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`.",
+              "properties": {
+                "__recoveryCodes": {
+                  "description": "SHA-256 hashes of unused recovery codes, never output",
+                  "items": {
+                    "type": "string"
+                  },
+                  "serverOnly": true,
+                  "type": "array"
+                },
+                "factors": {
+                  "$ref": "#/definitions/mfa%24factors",
+                  "description": "State of each configured second-factor method"
+                },
+                "totp": {
+                  "$ref": "#/definitions/EncryptedField%3CTotpSecret%3E",
+                  "description": "Encrypted TOTP secret field",
+                  "returns": "the encrypted TOTP field"
+                },
+                "totpEnabledAt": {
+                  "description": "Timestamp when TOTP was enabled\nSet timestamp when TOTP was enabled",
+                  "returns": "enabled timestamp or undefined",
+                  "type": "number"
+                },
+                "totpLastStep": {
+                  "description": "Last accepted time step for TOTP\nSet last accepted time step for TOTP",
+                  "returns": "last step number or undefined",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "factors",
+                "totp"
+              ],
+              "type": "object"
+            },
+            "Partial<Record<\"password\" | \"recovery\", EscrowBlob>>": {
+              "additionalProperties": false,
+              "description": "Make all properties in T optional",
+              "properties": {
+                "password": {
+                  "$ref": "#/definitions/EscrowBlob"
+                },
+                "recovery": {
+                  "$ref": "#/definitions/EscrowBlob"
+                }
+              },
+              "type": "object"
+            },
+            "Password": {
+              "WebdaBehavior": "Webda/Password",
+              "additionalProperties": false,
+              "description": "Password credential of a user: bcrypt hash and change timestamp",
+              "properties": {
+                "__hash": {
+                  "description": "bcrypt hash, never output",
+                  "serverOnly": true,
+                  "type": "string"
+                },
+                "changedAt": {
+                  "description": "Last change, ms since epoch",
+                  "type": "number"
+                }
+              },
               "type": "object"
             },
             "StoredBinaryInfo<{ width: number; height: number; }>": {
@@ -5346,8 +6547,128 @@
               ],
               "type": "object"
             },
+            "UserDevice": {
+              "additionalProperties": false,
+              "description": "A device holding the keyring locally: metadata only, the device blob never reaches the server",
+              "properties": {
+                "createdAt": {
+                  "description": "Registration, ms since epoch",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "Device id",
+                  "type": "string"
+                },
+                "lastSeenAt": {
+                  "description": "Last use, ms since epoch",
+                  "type": "number"
+                },
+                "name": {
+                  "description": "Name chosen by the user",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "createdAt",
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "UserKeys": {
+              "WebdaBehavior": "Webda/UserKeys",
+              "additionalProperties": false,
+              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, the lockout decays after\n`escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
+              "properties": {
+                "__escrows": {
+                  "$ref": "#/definitions/Partial%3CRecord%3C%22password%22%20%7C%20%22recovery%22%2C%20EscrowBlob%3E%3E",
+                  "description": "Escrows of the keyring key by kind",
+                  "serverOnly": true
+                },
+                "__keyring": {
+                  "$ref": "#/definitions/KeyringBlob",
+                  "description": "Encrypted keyring",
+                  "serverOnly": true
+                },
+                "devices": {
+                  "description": "Devices holding the keyring (metadata only)",
+                  "items": {
+                    "$ref": "#/definitions/UserDevice"
+                  },
+                  "type": "array"
+                },
+                "publicKeys": {
+                  "description": "Public keys, oldest first: the newest non-retired one is active",
+                  "items": {
+                    "$ref": "#/definitions/UserPublicKey"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "devices",
+                "publicKeys"
+              ],
+              "type": "object"
+            },
+            "UserPublicKey": {
+              "additionalProperties": false,
+              "description": "A user public key, the recipient of the values sealed while it is active",
+              "properties": {
+                "alg": {
+                  "const": "ECDH-ES+A256GCM",
+                  "description": "Seal algorithm",
+                  "type": "string"
+                },
+                "createdAt": {
+                  "description": "Creation, ms since epoch",
+                  "type": "number"
+                },
+                "jwk": {
+                  "$ref": "#/definitions/JsonWebKey",
+                  "description": "P-256 public JWK"
+                },
+                "kid": {
+                  "description": "Key id: the first 16 characters of the key fingerprint",
+                  "type": "string"
+                },
+                "retiredAt": {
+                  "description": "Retirement (replaced by a rotation), ms since epoch: no new value is sealed to a retired key",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "alg",
+                "createdAt",
+                "jwk",
+                "kid"
+              ],
+              "type": "object"
+            },
             "images[]$metadata": {
               "additionalProperties": false,
+              "type": "object"
+            },
+            "keys$publicKeys[]$jwk$oth[]": {
+              "additionalProperties": false,
+              "properties": {
+                "d": {
+                  "type": "string"
+                },
+                "r": {
+                  "type": "string"
+                },
+                "t": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "mfa$factors": {
+              "additionalProperties": {
+                "$ref": "#/definitions/FactorEntry%3Cany%3E"
+              },
+              "description": "State of each configured second-factor method",
               "type": "object"
             },
             "profilePicture$metadata": {
@@ -5418,7 +6739,7 @@
               "type": "array"
             },
             "keys": {
-              "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
+              "$ref": "#/definitions/UserKeys",
               "description": "End-to-end encryption keys: public keys, encrypted keyring and its escrows, devices"
             },
             "locale": {
@@ -5426,7 +6747,7 @@
               "type": "string"
             },
             "mfa": {
-              "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
+              "$ref": "#/definitions/MFA",
               "description": "Multi-Factor Authentication credentials"
             },
             "name": {
@@ -5434,7 +6755,7 @@
               "type": "string"
             },
             "password": {
-              "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
+              "$ref": "#/definitions/Password",
               "description": "Password credential"
             },
             "profilePicture": {
@@ -5459,6 +6780,77 @@
           ],
           "type": "object",
           "$webda": "toJSON$return"
+        },
+        "ServerOnly": {
+          "properties": {
+            "keys": {
+              "$ref": "#/definitions/UserKeys"
+            },
+            "mfa": {
+              "$ref": "#/definitions/MFA"
+            },
+            "password": {
+              "$ref": "#/definitions/Password"
+            }
+          },
+          "definitions": {
+            "EncryptedField<TotpSecret>": {
+              "properties": {
+                "__ciphertext": {
+                  "serverOnly": true
+                }
+              }
+            },
+            "EncryptedField<any>": {
+              "properties": {
+                "__ciphertext": {
+                  "serverOnly": true
+                }
+              }
+            },
+            "FactorEntry<any>": {
+              "properties": {
+                "data": {
+                  "$ref": "#/definitions/EncryptedField%3Cany%3E"
+                }
+              }
+            },
+            "MFA": {
+              "properties": {
+                "__recoveryCodes": {
+                  "serverOnly": true
+                },
+                "factors": {
+                  "$ref": "#/definitions/mfa%24factors"
+                },
+                "totp": {
+                  "$ref": "#/definitions/EncryptedField%3CTotpSecret%3E"
+                }
+              }
+            },
+            "Password": {
+              "properties": {
+                "__hash": {
+                  "serverOnly": true
+                }
+              }
+            },
+            "UserKeys": {
+              "properties": {
+                "__escrows": {
+                  "serverOnly": true
+                },
+                "__keyring": {
+                  "serverOnly": true
+                }
+              }
+            },
+            "mfa$factors": {
+              "additionalProperties": {
+                "$ref": "#/definitions/FactorEntry%3Cany%3E"
+              }
+            }
+          }
         }
       },
       "Actions": {},

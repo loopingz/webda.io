@@ -22,6 +22,8 @@ import {
   checkModelParent,
   checkModelPermission,
   checkStaticModelPermission,
+  CONDITIONED_QUERY,
+  type ConditionedQuery,
   createModel,
   getParentRelation,
   hasModelPermissionCheck,
@@ -39,14 +41,15 @@ import {
   MODEL_OPERATIONS
 } from "../models/restrict.js";
 import { ActionAccessResolver } from "../models/actionaccess.js";
-import { getReadOnlyAttributes, getServerOnlyAttributes } from "../models/visibility.js";
+import { getReadOnlyAttributes, getServerOnlyAttributes, removeRedeclaredServerOnly } from "../models/visibility.js";
 
 /**
  * Remove from client input the attributes a client cannot write, before it reaches a model (REST, gRPC, MCP and
  * GraphQL). The HTML sanitization of the texts is done before, by the operation input (`context.getInput()`) or by
  * {@link sanitizeModelText}:
  * - the attributes the model marks `@readOnly` are removed: they are server-managed;
- * - the attributes the model marks `@serverOnly` are removed;
+ * - the attributes the model marks `@serverOnly` are removed, and at any depth the ones a parent class marks in an
+ *   attribute the model declares again;
  * - Behavior-typed attributes (Metadata.Relations.behaviors) are removed: behavior state can only be changed through
  *   the behavior's own actions;
  * - the attributes of the model's static `getProtectedAttributes(context)` are removed: the caller context is
@@ -64,6 +67,7 @@ export function sanitizeModelInput<T = any>(model: ModelClass<any>, input: T, co
   if (!out || typeof out !== "object" || Array.isArray(out)) {
     return out;
   }
+  removeRedeclaredServerOnly(model, out);
   const removed = new Set<string>([
     ...getReadOnlyAttributes(model),
     ...getServerOnlyAttributes(model),
@@ -605,12 +609,16 @@ export class DomainService<
   async modelQuery(query: string, count?: boolean): Promise<any> {
     const context = useContext<OperationContext>();
     const { model } = context.getExtension<{ model: ModelClass }>("operationContext");
+    // Set by the transport, never by the client: the parent of a nested route
+    const conditioned = context.getExtension<ConditionedQuery>(CONDITIONED_QUERY);
+    const { client, condition } =
+      conditioned && conditioned.query === query ? conditioned : { client: query, condition: undefined };
     if (query !== undefined && query !== null && typeof query !== "string") {
       throw new WebdaError.BadRequest("Query must be a string");
     }
     return runWithContext(context, async () => {
       try {
-        return await queryModelWithPermissions(model, query, context, { count: count === true });
+        return await queryModelWithPermissions(model, client, context, { count: count === true, condition });
       } catch (err) {
         if (err instanceof SyntaxError) {
           this.log("INFO", "Query syntax error");

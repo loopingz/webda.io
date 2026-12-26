@@ -137,6 +137,22 @@ export function resolveModuleFile(moduleFolder: string, info: string): string {
 }
 
 /**
+ * Name of the package a file is in
+ * @param file - the path of the file
+ * @returns the name in the closest `package.json` that has one, undefined when there is none
+ */
+function packageNameOf(file: string): string | undefined {
+  for (let folder = dirname(file), last = ""; folder !== last; last = folder, folder = dirname(folder)) {
+    const manifest = join(folder, "package.json");
+    const name = existsSync(manifest) && JSON.parse(readFileSync(manifest, "utf8")).name;
+    if (name) {
+      return name;
+    }
+  }
+  return undefined;
+}
+
+/**
  * Application state type definition
  */
 export type ApplicationState = "initial" | "loading" | "ready";
@@ -190,6 +206,11 @@ export class Application {
    * Deployers type registry
    */
   protected deployers: { [key: string]: any } = {};
+
+  /**
+   * Modules built by a former compiler that were already reported
+   */
+  private readonly formerModules = new Set<string>();
 
   /**
    * Moddas registry
@@ -969,7 +990,36 @@ export class Application {
     await Promise.all([sectionLoader("moddas"), sectionLoader("models"), sectionLoader("beans")]);
     // Set metadata on models - need to be done after all models are loaded
     this.setModelMetadata(info.models);
+    this.warnFormerModules(info.models, parent);
     this.checkRelations();
+  }
+
+  /**
+   * Warn about the modules built by a former compiler, once each
+   *
+   * It did not see the `@serverOnly` attributes of the classes of another package: the packages may be up to date while
+   * the module of the application still lets them out. The marker of the output schema tells which compiler wrote it.
+   * @param models - the models of the module, or of all of them once merged
+   * @param parent - the module folder
+   */
+  protected warnFormerModules(models: WebdaModule["models"], parent: string) {
+    for (const [id, { Import, Schemas }] of Object.entries(models ?? {})) {
+      if (!(Schemas?.Output as any)?.$webda?.startsWith("toDto$")) {
+        continue;
+      }
+      // Without package.json (a bundle), the namespace of the module
+      const name = packageNameOf(resolve(this.getModuleFilePath(parent, Import))) ?? id.split("/")[0];
+      if (this.formerModules.has(name)) {
+        continue;
+      }
+      this.formerModules.add(name);
+      this.log(
+        "WARN",
+        `Module '${name}' was built by a former version of the Webda compiler: @serverOnly attributes that its models ` +
+          "hold from another package may be sent to clients, and clients cannot filter its models. " +
+          "Upgrade this module if it is a dependency, then rebuild the application"
+      );
+    }
   }
 
   /**

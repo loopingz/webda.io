@@ -392,6 +392,8 @@ export class AsyncOperationAction extends AsyncAction {
    * server-only, read by the runner from the store or from the HMAC-authenticated status hook
    * @returns the action without its context
    */
+  toDTO(): Omit<AsyncOperationAction, "context">;
+  toDTO(): any;
   toDTO(): any {
     const { context, ...dto } = super.toDTO() as any;
     return dto;

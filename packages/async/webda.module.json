@@ -701,7 +701,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -984,8 +984,6 @@
       "Schemas": {
         "Output": {
           "$schema": "http://json-schema.org/draft-07/schema#",
-          "WebdaModel": true,
-          "WebdaPlural": "AsyncOperationActions",
           "additionalProperties": false,
           "description": "Operation called asynchronously",
           "properties": {
@@ -1002,9 +1000,6 @@
               "description": "Arguments of the action",
               "items": {},
               "type": "array"
-            },
-            "context": {
-              "description": "Context to call the operation with"
             },
             "errorMessage": {
               "description": "If an error occured it should contain the message",
@@ -1079,7 +1074,6 @@
           },
           "required": [
             "_lastJobUpdate",
-            "context",
             "job",
             "logLevel",
             "logs",
@@ -1090,7 +1084,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$return"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -1521,7 +1515,7 @@
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDto$auto"
+          "$webda": "toDTO$auto"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",

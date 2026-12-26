@@ -185,8 +185,13 @@ export class User extends UuidModel {
    * not persisted (the password hash, the email, the dates). The responses send `toDTO()`, which removes the
    * `@serverOnly` attributes from it, so they never leave the server. The owner also gets its email as `email`: derived for
    * the current viewer, never taken from a stored copy.
+   *
+   * The first signature says what clients see, and may query: every attribute of the user, except the `@serverOnly` ones
+   * that `toDTO()` removes. The second one is the signature of the base class, which TypeScript asks for.
    * @returns the user fields
    */
+  toJSON(): User;
+  toJSON(): any;
   toJSON(): any {
     // Same fields as the toJSON the content mapper generates for the other models: the own fields and the values held
     // in WEBDA_STORAGE by the generated accessors (dates)

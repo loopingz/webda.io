@@ -1142,6 +1142,323 @@ describe("module primary key separator", () => {
     }
   });
 
+  /**
+   * The errors of a project about its visibility tags.
+   * @param files - its files, by path; an application in `app`
+   * @returns the errors, the path of the application left out, and the module
+   */
+  const visibilityErrors = (files: Record<string, string>) => {
+    const tmpDir = realpathSync(mkdtempSync(join(tmpdir(), "content-mapper-docs-")));
+    const appPath = join(tmpDir, "app");
+    try {
+      const all: Record<string, string> = {
+        "app/node_modules/@webda/models/package.json": '{ "name": "@webda/models", "types": "index.d.ts" }',
+        "app/node_modules/@webda/models/index.d.ts":
+          "export class Model { a: string; /** @serverOnly */ b: string; }\n",
+        "app/package.json": '{ "name": "app" }',
+        "app/tsconfig.json": '{ "compilerOptions": { "strict": false, "types": [] }, "include": ["src/**/*"] }',
+        ...files
+      };
+      for (const [path, content] of Object.entries(all)) {
+        mkdirSync(dirname(join(tmpDir, path)), { recursive: true });
+        writeFileSync(join(tmpDir, path), content);
+      }
+      const session = openSession(join(appPath, "tsconfig.json"), appPath);
+      try {
+        const { errors, module } = generateWebdaModule(session.ctx, { appPath, namespace: "Test" });
+        return { errors: errors.map(error => error.replace(`${appPath.replace(/\\/g, "/")}/`, "")), module };
+      } finally {
+        session.dispose();
+      }
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  };
+  /**
+   * The error of a tag TypeScript does not read.
+   * @param file - the file
+   * @param tag - the tag
+   * @param place - where it is
+   * @returns the message
+   */
+  const unread = (file: string, tag: string, place: string) =>
+    `${file}: @${tag} is not read ${place}: TypeScript ignores this comment. ` +
+    "Write it in the last comment above the attribute, on a line of its own";
+
+  it("refuses the visibility tags TypeScript does not read", () => {
+    const { errors, module } = visibilityErrors({
+      "app/src/users.model.ts": `import { Model } from "@webda/models";
+import { Address, Card } from "./types";
+declare function Dec(): any;
+export class User extends Model {
+  name: string; /** @serverOnly */ same: string;
+  /** @serverOnly */ read: string;
+  /**
+   * Read too
+   * @readOnly
+   */
+  above: string;
+  @Dec() /** @readOnly */ decorated: string;
+  /** @serverOnly */ /** Documented twice */ twice: string;
+  held: { /** @serverOnly */ inline: string; plain: string };
+  addresses: Address[];
+  inferred = { shown: "", /** @serverOnly */ kept: "" };
+  [key: string]: any; /** Not a visibility */ other: any;
+  before: string; /** @readonly */
+  constructor(/** @readOnly */ public parameter: string) { super(); }
+  last: string; /**
+   * @SchemaIgnore
+   */
+}
+export class Empty {}
+/** @WebdaBehavior */
+export class Vault {
+  hint: string; /** @serverOnly */ pin: string;
+  card: Card;
+  pattern: \`a-\${string}\`;
+}
+`,
+      "app/src/types.ts": `export interface Address { street: string; /** @readOnly */ code: string }
+export type Card = { brand: string; /** @serverOnly */ number: string };
+`
+    });
+    const file = "src/users.model.ts";
+    expect(errors.sort()).toEqual(
+      [
+        unread(file, "serverOnly", "before same in User"),
+        unread(file, "readOnly", "before decorated in User"),
+        unread(file, "serverOnly", "before twice in User"),
+        unread(file, "readonly", "in User"),
+        unread(file, "SchemaIgnore", "at the end of User"),
+        unread(file, "serverOnly", "before inline in a type"),
+        unread(file, "serverOnly", "before kept in a type"),
+        unread(file, "serverOnly", "before pin in Vault"),
+        unread("src/types.ts", "readOnly", "before code in Address"),
+        unread("src/types.ts", "serverOnly", "before number in a type")
+      ].sort()
+    );
+    // The reason of the error: these are sent
+    const { Output } = module.models["Test/User"].Schemas as any;
+    expect(Object.keys(Output.properties)).toEqual(expect.arrayContaining(["same", "twice"]));
+    expect(Object.keys(Output.properties)).not.toContain("read");
+  });
+
+  it.each([
+    [
+      "in a type no model holds",
+      `export interface Props { /** @readonly */ id: string }
+export function render(props: { /** @readonly */ id: string }) { return props; }
+export enum Level { /** @readonly */ LOW, HIGH }
+export class User extends Model {
+  level: Level;
+  show(options: { /** @readOnly */ id: string }): Props { return options; }
+}`
+    ],
+    [
+      "documenting an attribute in a comment",
+      `export class User extends Model {
+  /** @serverOnly */
+  // private readonly token?: string;
+  /** The name */
+  name: string;
+  /** @serverOnly */
+  /* secret: string; */
+  /** The label */
+  label: string;
+  /** @serverOnly */
+  // token: string;
+}`
+    ],
+    [
+      "documenting nothing",
+      `export class User extends Model {
+  name: string;
+  /** @serverOnly */
+}`
+    ],
+    [
+      "named in the text of a comment",
+      `export class User extends Model {
+  /** This one is not @serverOnly */
+  /** The name */
+  name: string;
+}`
+    ]
+  ])("accepts a visibility tag %s", (_place, content) => {
+    const { errors, module } = visibilityErrors({
+      "app/src/users.model.ts": `import { Model } from "@webda/models";\n${content}\n`
+    });
+    expect(errors).toEqual([]);
+    expect(Object.keys(module.models)).toEqual(["Test/User"]);
+  });
+
+  it.each(["// bcrypt: never sent", "// bcrypt hash; private", "/* old: string */"])(
+    "refuses a visibility tag after an attribute, whatever ordinary comment follows: %s",
+    comment => {
+      for (const end of ["", "\n  name: string;", "\n  /** The name */\n  name: string;"]) {
+        const { errors } = visibilityErrors({
+          "app/src/users.model.ts":
+            'import { Model } from "@webda/models";\n' +
+            `export class User extends Model {\n  hash: string; /** @serverOnly */ ${comment}${end}\n}\n`
+        });
+        const place = end ? "before name in User" : "at the end of User";
+        expect(errors).toEqual([unread("src/users.model.ts", "serverOnly", place)]);
+      }
+    }
+  );
+
+  it("refuses a visibility tag inside the declaration of an attribute", () => {
+    const { errors } = visibilityErrors({
+      "app/src/users.model.ts": `import { Model } from "@webda/models";
+export interface Held { "quoted-name": string /** @serverOnly */, other: string }
+export class User extends Model {
+  after: string /** @serverOnly */;
+  before: /** @serverOnly */ string;
+  colon /** @serverOnly */: string;
+  nested: Array</** @serverOnly */ string>;
+  value = /** @serverOnly */ "";
+  shape: /** @serverOnly */ { a: string };
+  last: string // Its own text
+    /** The hash. @serverOnly */;
+  ["computed"]: string /** @serverOnly */;
+  get read(): /** @serverOnly */ string { return ""; }
+  held: Held;
+  text = "/** @serverOnly */";
+  template = \`/** @serverOnly */\`;
+  empty: { /** @serverOnly */ };
+  object = { /** @serverOnly */
+    /** The name */
+    a: "" };
+  call: (/** @readOnly */ id: string) => void = (/** @readOnly */ id: string) => {
+    /** @readOnly */
+    id.toString();
+  };
+  method(/** @readOnly */ id: string) { /** @readOnly */ }
+}
+`
+    });
+    const file = "src/users.model.ts";
+    const inside = (name: string, owner: string = "User") =>
+      unread(file, "serverOnly", `in the declaration of ${name} in ${owner}`);
+    expect(errors.sort()).toEqual(
+      [
+        ...["after", "before", "colon", "nested", "value", "shape", "last", "an attribute", "read"].map(name =>
+          inside(name)
+        ),
+        inside("quoted-name", "Held"),
+        unread(file, "serverOnly", "before a in a type")
+      ].sort()
+    );
+  });
+
+  it("refuses out of place the tags the compiler reads in place, and only them", () => {
+    const comments: [comment: string, read: boolean][] = [
+      ["/** @serverOnly */", true],
+      ["/**@serverOnly*/", true],
+      ["/** The hash. @serverOnly */", true],
+      ["/**\n * Some text @serverOnly more text\n */", true],
+      ["/**\n * Some text\n *@serverOnly\n */", true],
+      ["/**\n * - @serverOnly\n */", true],
+      ["/** ( @serverOnly ) */", true],
+      ["/** @see a @serverOnly */", true],
+      ["/** @default `a` @serverOnly */", true],
+      ["/** An open ` quote\n * @serverOnly */", true],
+      ["/** {@link Foo} @serverOnly */", true],
+      ["/** Not `@serverOnly` */", false],
+      ["/** Not ` @serverOnly ` */", false],
+      ["/** @see ` @serverOnly ` */", false],
+      ["/** An open ` quote @serverOnly */", false],
+      ["/**\n * ```ts\n * @serverOnly\n * text @serverOnly\n * ```\n */", false],
+      ["/**\n * ```\n * @serverOnly\n */", false],
+      ["/** See {@link Foo @serverOnly} */", false],
+      ["/** See {@linkcode @serverOnly} */", false],
+      ["/** See {@link Foo\n * @serverOnly } */", false],
+      ["/** (@serverOnly) */", false],
+      ["/** me@serverOnly.com */", false],
+      ["/** `a`@serverOnly */", false],
+      ["/** @serverOnly-ish */", false],
+      ["/** @serverOnlyish */", false]
+    ];
+    const names = comments.map((_, index) => `p${index}`);
+    const model = (attributes: string[]) =>
+      `import { Model } from "@webda/models";\nexport class User extends Model {\n${attributes.join("\n")}\n}\n`;
+    const inPlace = visibilityErrors({
+      "app/src/users.model.ts": model(comments.map(([comment], index) => `${comment}\np${index}: string;`))
+    });
+    const sent = Object.keys((inPlace.module.models["Test/User"].Schemas as any).Output.properties);
+    const outOfPlace = visibilityErrors({
+      "app/src/users.model.ts": model(
+        comments.map(([comment], index) => `a${index}: string; ${comment} p${index}: string;`)
+      )
+    });
+    const expected = names.filter((_, index) => comments[index][1]);
+    expect(inPlace.errors).toEqual([]);
+    expect(names.filter(name => !sent.includes(name))).toEqual(expected);
+    expect(outOfPlace.errors).toEqual(
+      expected.map(name => unread("src/users.model.ts", "serverOnly", `before ${name} in User`))
+    );
+  });
+
+  it("only checks the visibility tags of the files of the project", () => {
+    const { errors } = visibilityErrors({
+      "application/held.ts": "export interface Held { a: string; /** @serverOnly */ b: string }\n",
+      "app/src/users.model.ts":
+        'import { Model } from "@webda/models";\nimport type { Held } from "../../application/held";\n' +
+        "export class User extends Model { held: Held }\n"
+    });
+    expect(errors).toEqual([]);
+  });
+
+  it("refuses to extend a model built by a former compiler", () => {
+    const tmpDir = realpathSync(mkdtempSync(join(tmpdir(), "content-mapper-former-")));
+    try {
+      /**
+       * Write a file of the project.
+       * @param path - its path
+       * @param content - its content, an object as JSON
+       */
+      const write = (path: string, content: string | object) => {
+        mkdirSync(dirname(join(tmpDir, path)), { recursive: true });
+        writeFileSync(join(tmpDir, path), typeof content === "string" ? content : JSON.stringify(content));
+      };
+      write("node_modules/@webda/models/package.json", { name: "@webda/models", types: "index.d.ts" });
+      write("node_modules/@webda/models/index.d.ts", "export class Model { uuid: string; }\n");
+      for (const [name, marker] of [
+        ["former", "toDto$auto"],
+        ["current", "toDTO$auto"]
+      ]) {
+        write(`node_modules/${name}/package.json`, { name, types: "lib/index.d.ts" });
+        write(
+          `node_modules/${name}/lib/index.d.ts`,
+          'import { Model } from "@webda/models";\nexport declare class Account extends Model {}\n'
+        );
+        write(`node_modules/${name}/webda.module.json`, {
+          models: { [`${name}/Account`]: { Import: "lib/index:Account", Schemas: { Output: { $webda: marker } } } }
+        });
+      }
+      write("package.json", { name: "app" });
+      write("tsconfig.json", { compilerOptions: { strict: false, types: [] }, include: ["src/**/*"] });
+      write(
+        "src/users.model.ts",
+        'import { Account as Former } from "former";\nimport { Account as Current } from "current";\n' +
+          "export class One extends Former {}\nexport class Two extends One {}\nexport class Three extends Current {}\n"
+      );
+      const session = openSession(join(tmpDir, "tsconfig.json"), tmpDir);
+      try {
+        const { errors, module } = generateWebdaModule(session.ctx, { appPath: tmpDir, namespace: "Test" });
+        expect(module.models["Test/Two"].Ancestors).toEqual(["Test/One", "former/Account"]);
+        const reason =
+          'extends former/Account of the package "former", built by a former version of the Webda compiler: which of ' +
+          "its attributes are only for the server is not known. Rebuild or upgrade this package first";
+        expect(errors).toEqual([`Test/One ${reason}`, `Test/Two ${reason}`]);
+      } finally {
+        session.dispose();
+      }
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it("handles declarative WEBDA_ACTIONS, bare @NotEnumerable, ModelLinksMap, unresolvable ModelLinksAny, and unexported parameters", () => {
     const tmpDir = realpathSync(mkdtempSync(join(tmpdir(), "content-mapper-mod-")));
     try {

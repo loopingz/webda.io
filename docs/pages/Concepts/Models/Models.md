@@ -230,13 +230,14 @@ The transports build their contract from these schemas (the OpenAPI definition, 
 transport sends a model as its `toDTO()`, wherever it is in the result (held by another model, by an object or by what
 a `toDTO()` returns): the default one leaves out the `@serverOnly` attributes, at any depth
 (the hash of a `Password` behavior held by the model, the items of an array...). A model overriding `toDTO()`
-decides what it returns: start from `super.toDTO()` to keep them out. A client query cannot filter or sort on a
-`@serverOnly` attribute, and an `UPDATE` statement cannot set one.
+decides what it returns: start from `super.toDTO()` to keep them out. A client query only reads
+[what the output schema has](#what-a-client-query-can-read), and an `UPDATE` statement cannot set a `@serverOnly`
+attribute.
 
 A value written by the path of an attribute (`setAttribute("password.hash", value)`) is stored under that key: the
 default `toDTO()` treats it as the attribute it names, and leaves it out when that attribute is `@serverOnly`.
 The key of a record may hold dots too (`byEmail.john@x.com.token`), so a path can have several readings: it is
-`@serverOnly` as soon as one of them is, here, in a client query and in an `UPDATE` statement.
+`@serverOnly` as soon as one of them is, here and in an `UPDATE` statement.
 
 The entries of a record held by the model are always kept, whatever their key: only the `@serverOnly` attributes inside
 them are left out. An entry is left out of the DTO, without an error, only when its key is at the root of the model:
@@ -256,6 +257,20 @@ such a key (`patch({ map: { "a.hash": {...} } })`) is taken for an entry named `
 
 The compiler records the `@serverOnly` attributes of a model in its metadata (`Schemas.ServerOnly` in
 `webda.module.json`), read from the declaration of the class: a model overriding `toJSON()` keeps them.
+After an upgrade of the compiler, build the packages your models extend before your application. A subclass cannot send
+again an attribute that a parent class marks `@serverOnly`, nor take it from a client: declared again without the tag, it
+stays out of the input and output schemas. The same goes for the attributes marked inside an object, at any depth, when
+the subclass declares the whole object again.
+
+Write these tags in a JSDoc comment on its own line, right above the attribute. TypeScript ignores one that follows
+another attribute, a brace or a decorator on the same line, that is inside the declaration (before the type or the `;`),
+or that is followed by a second comment: the build fails on a `@serverOnly`, `@readOnly` or `@SchemaIgnore` written there,
+in a model, in a behavior or in a type they hold. The tag of an attribute that is itself in a comment is accepted, when it
+is on a line of its own.
+
+A tag counts anywhere in the comment after a space, even in the middle of a line: `/** Not @serverOnly */` does hide the
+attribute. To name a tag in the text, write it in a code span. In a comment followed by a second one, which is
+the documentation, only a tag at the start of a line fails the build.
 
 A client sending a `@readOnly` or `@serverOnly` attribute is answered `400`: the attribute is not part of the
 input schema, which refuses unknown properties. A client that sends back an object it read must leave these
@@ -521,11 +536,57 @@ model.ref().removeAttribute(...);
 Start from the default one, and remove or add attributes:
 
 ```typescript
-toDTO() {
-  const { salary, ...dto } = super.toDTO();
-  return { ...dto, reviews: this.reviews.length };
+toDTO(): Omit<this, "salary">;
+toDTO(): any;
+toDTO(): any {
+  const { salary, ...dto } = super.toDTO() as any;
+  return dto;
 }
 ```
+
+The first signature **declares** what is sent: the compiler reads it to write the output schema of the model
+(`Schemas.Output` in `webda.module.json`), used by the API contracts and by the client queries. The second one is always
+needed: TypeScript refuses an override that returns less than the method of the base class. The compiler does not read
+the body of the method.
+
+Prefer `Omit<this, ...>` or `Pick<this, ...>`: it is read for each class, so a subclass keeps its own attributes in its
+output schema. A type that does not use `this` (`Omit<Employee, "salary">`, `{ uuid: string }`) is the output schema of
+every subclass too: right for a method that returns these attributes only, wrong for one that starts from
+`super.toDTO()`, whose subclasses send more than they declare.
+
+| `toDTO()` of the model                                   | Output schema                    | Client queries        |
+| -------------------------------------------------------- | -------------------------------- | --------------------- |
+| not overridden                                           | the class, without `@serverOnly` | its attributes        |
+| declares its return type                                 | the declared type                | its attributes        |
+| declares nothing, `any`, `this` or a type parameter only | the class, marked as not known   | no attribute, a `400` |
+
+An inferred return type declares nothing. A query on a model returns the objects of its subclasses: **one subclass whose
+`toDTO()` declares nothing blocks every filter and sort on its parent models too**.
+
+A `toJSON()` of the model, which the default `toDTO()` uses, is read in the same way, without the `@serverOnly`
+attributes that the default `toDTO()` removes from it. Declare what is really sent: an
+attribute that is in the declared type and removed by the method can still be compared by a client.
+
+### What a client query can read
+
+A query sent by a client (REST, GraphQL, gRPC, MCP, offline scopes) can only filter and sort on the attributes of the
+output schema, of the model and of each of its subclasses. Anything else is answered `400` with
+`Unknown field "<path>"`, whether an object matches or not, and whether the attribute exists or not. Are refused too:
+
+- an attribute of a part that the schema does not describe (`any`, a record of `any`);
+- an attribute sent with another type than the stored one (`hasNote: boolean` for a stored text): the comparison would
+  be made with the stored value;
+- the comparison of a whole object: only `IS NULL` and `IS NOT NULL` accept one;
+- every attribute of a model without output schema, or built by a compiler older than this rule: build it again.
+
+Nor can a `@serverOnly` attribute of the model or of a parent class, even named by the declared type.
+
+**A masked value can still be compared.** When `toDTO()` replaces a value by another one of the same type (`"***"` for a
+phone number), or sends it to some callers only, the schema does not say it, and a client can find the stored value by
+filtering: mark the attribute `@serverOnly`, or leave it out of the declared type.
+
+The code of the application (`Model.query()`, the repositories, `getPermissionQuery()`, the condition of a relation) can
+read every attribute.
 
 What it returns is converted too, until no model is left in it:
 

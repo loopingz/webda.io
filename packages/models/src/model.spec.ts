@@ -5,6 +5,7 @@ import { isStorable, isModelClass, PrimaryKeyEquals, ModelClass, WEBDA_PRIMARY_K
 import { MemoryRepository } from "./repositories/memory";
 import { DTO, SelfDTO, SelfJSONed, WebdaFieldsMixIn } from "./types";
 import { registerRepository } from "./repositories/hooks";
+import { serverOnlySchemas } from "./visibility";
 import { Merge, track } from "@webda/utils";
 import { hasSerializer, serializeRaw, unregisterSerializer } from "@webda/serialize";
 import { supportsAtomicOperations, supportsCollectionOperations } from "./repositories/repository";
@@ -133,6 +134,59 @@ class ModelTest {
     assert.deepStrictEqual(dto.nested, { passwordHash: "kept: not an attribute" });
     // The stored form keeps it
     assert.strictEqual(JSON.parse(JSON.stringify(model)).passwordHash, "h");
+  }
+
+  @test
+  async theServerOnlyAttributesOfTheParentClassesAreStripped() {
+    // The module of a package, and the ones of the applications extending its model
+    const Credential = { properties: { hash: { serverOnly: true } } };
+    class Base extends TestModel {
+      static Metadata: any = {
+        Schemas: {
+          ServerOnly: { properties: { password: { $ref: "#/definitions/Credential" } }, definitions: { Credential } }
+        }
+      };
+    }
+    // As a former compiler wrote it: no `ServerOnly`, the `Credential` is not described
+    class Former extends Base {
+      static Metadata: any = {
+        Schemas: {
+          Output: { $webda: "toDto$auto", properties: { password: { type: "object", additionalProperties: {} } } }
+        }
+      };
+    }
+    // The definition of the same name is another one here
+    class Leaf extends Former {
+      static Metadata: any = {
+        Schemas: {
+          ServerOnly: {
+            properties: { token: { serverOnly: true }, own: { $ref: "#/definitions/Credential" } },
+            definitions: { Credential: { properties: { key: { serverOnly: true } } } }
+          }
+        }
+      };
+    }
+    class Undescribed extends Leaf {}
+    for (const [type, dto] of [
+      [Former, { password: { changedAt: 1 }, token: "t", own: { key: "k", hash: "h" } }],
+      [Leaf, { password: { changedAt: 1 }, own: { hash: "h" } }],
+      [Undescribed, { password: { changedAt: 1 }, own: { hash: "h" } }]
+    ] as const) {
+      const model = new type();
+      Object.assign(model, {
+        password: { hash: "h", changedAt: 1 },
+        "password.hash": "h",
+        token: "t",
+        own: { key: "k", hash: "h" }
+      });
+      const { createdAt: _createdAt, updatedAt: _updatedAt, ...sent } = JSON.parse(JSON.stringify(model.toDTO()));
+      assert.deepStrictEqual(sent, dto, type.name);
+      const repository = new MemoryRepository(type as any, ["id"] as any);
+      await assert.rejects(() => repository.updateMany("UPDATE SET password.hash = 'x'"), /server-only field/);
+    }
+    assert.strictEqual(serverOnlySchemas(Undescribed).length, 2);
+    assert.deepStrictEqual(serverOnlySchemas(TestModel), []);
+    assert.deepStrictEqual(serverOnlySchemas(undefined), []);
   }
 
   @test

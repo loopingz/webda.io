@@ -280,7 +280,7 @@ describe("model schemas", () => {
     // `$webda` is part of the committed artefact, so the provenance marker is
     // output, not diagnostics.
     expect(invoice.Input.$webda).toBe("fromDto$auto");
-    expect(invoice.Output.$webda).toBe("toDto$auto");
+    expect(invoice.Output.$webda).toBe("toDTO$auto");
     expect(invoice.Stored.$webda).toBe("toJSON$auto");
 
     const receipt = generateModelSchemas(classOf("dto.model.ts", "Receipt"), {
@@ -902,10 +902,11 @@ describe("less travelled conversions", () => {
     expect(schema!.title).toBeUndefined();
   });
 
-  it("uses an explicit toDto for Output, and ignores a data property named like a serialiser", () => {
+  it("ignores a data property named like a serialiser, and a method the runtime never calls", () => {
+    // `toDto` is the conversion of an attribute: a model is sent as its `toDTO()`
     const money = generateModelSchemas(classOf("dto.model.ts", "Money"), options);
-    expect(money.Output.$webda).toBe("toDto$return");
-    expect(money.Output.type).toBe("string");
+    expect(money.Output.$webda).toBe("toDTO$auto");
+    expect(Object.keys(money.Output.properties!)).toEqual(["cents"]);
     expect(money.Stored.$webda).toBe("toJSON$auto");
 
     const misnamed = generateModelSchemas(declarationOf("Misnamed"), options);

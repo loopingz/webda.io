@@ -8,6 +8,10 @@ import { GraphQLService } from "./graphql.service.js";
  * Model readable by its owner
  */
 class Note extends OwnerModel {
+  static Metadata: any = {
+    ...OwnerModel.Metadata,
+    Schemas: { Output: { properties: { uuid: { type: "string" }, _user: { type: "string" } } } }
+  };
   parent?: string;
 }
 Note.registerSerializer();
@@ -56,6 +60,42 @@ describe("GraphQL query arguments take a filter only", () => {
     await Note.create({ uuid: "n-alice", _user: "alice", parent: "p1" } as any);
     await Note.create({ uuid: "n-bob", _user: "bob", parent: "p1" } as any);
   }
+
+  it("a query only reads what the output schema has, whether an object matches or not", async () => {
+    await seed();
+    const svc = service();
+    const related = { getQuery: () => "parent = 'p1'" };
+    const answers = new Set<string>();
+    for (const value of ["p1", "nope"]) {
+      for (const query of [
+        `parent = '${value}'`,
+        `parent LIKE '${value}%'`,
+        `uuid = 'n-alice' OR parent = '${value}'`
+      ]) {
+        for (const ask of [
+          async () => svc.queryModel(Note, query, alice),
+          async () => svc.queryRelated(related, Note, query, alice),
+          async () => svc.registerAsyncIteratorQuery(Note as any, "Notes", query, alice),
+          async () => svc.parseFilter(query, Note)
+        ]) {
+          answers.add(
+            await ask().then(
+              () => "accepted",
+              err => err.message
+            )
+          );
+        }
+      }
+    }
+    assert.deepStrictEqual([...answers], ['Unknown field "parent"']);
+    await assert.rejects(() => svc.queryModel(Note, "ORDER BY parent ASC", alice), /Unknown field "parent"/);
+    // The condition of the relation is the server's: it reads the hidden attribute
+    const res = await svc.queryRelated(related, Note, "uuid = 'n-alice'", alice);
+    assert.deepStrictEqual(
+      res.results.map((note: any) => note.uuid),
+      ["n-alice"]
+    );
+  });
 
   it("root queries, subscriptions and related queries refuse statements with BAD_USER_INPUT", async () => {
     await seed();

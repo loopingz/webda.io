@@ -23,6 +23,7 @@ import {
 } from "../contexts/sanitize.js";
 import { callOperation, readOperationBody, registerOperation } from "../core/operations.js";
 import { AndExpression, BooleanExpression, QueryValidator } from "@webda/ql";
+import { removeRedeclaredServerOnly } from "../models/visibility.js";
 import { queryModelWithPermissions, sanitizeQueryLiterals } from "../models/permissions.js";
 import { useApplication } from "../application/hooks.js";
 import { useDynamicService } from "../core/hooks.js";
@@ -131,6 +132,45 @@ const TEAM_NOTE_SCHEMA: any = {
   }
 };
 
+/**
+ * Keeps attributes for the server, at several depths
+ */
+class Vault extends UuidModel {
+  box?: any;
+  code?: string;
+  rack?: any;
+  slots?: any[];
+  kept?: any;
+  static canAct(): boolean {
+    return true;
+  }
+}
+
+/**
+ * Declares them again without the tag: neither its input schema nor its `ServerOnly` says it
+ */
+class OpenVault extends Vault {}
+
+/**
+ * Two classes below
+ */
+class OpenVaultBelow extends OpenVault {}
+
+const SERVER = { serverOnly: true };
+const VAULT_SERVER_ONLY: any = {
+  properties: {
+    code: SERVER,
+    box: { properties: { pin: SERVER } },
+    rack: { properties: { inner: { properties: { key: SERVER } } } },
+    slots: { items: { properties: { pin: SERVER } } },
+    kept: { properties: { hash: SERVER } }
+  }
+};
+const VAULT_SCHEMA: any = {
+  type: "object",
+  properties: { uuid: { type: "string" }, code: { type: "string" }, box: {}, rack: {}, slots: {}, kept: {} }
+};
+
 const ECHO_SCHEMA: any = {
   type: "object",
   properties: {
@@ -160,6 +200,7 @@ function metadata(id: string, schema: any, relations: any = {}): any {
     // `__hash` is `@serverOnly`: stored, and not part of the input schema
     Schemas: {
       Input: schema,
+      Output: schema,
       ServerOnly: { properties: { __hash: { serverOnly: true } } }
     },
     Actions: {},
@@ -198,6 +239,20 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
       TeamNote,
       metadata("WebdaDemo/TeamNote", TEAM_NOTE_SCHEMA, { parent: { attribute: "team", model: "WebdaDemo/Team" } })
     );
+    for (const [clazz, serverOnly] of [
+      [Vault, { ServerOnly: VAULT_SERVER_ONLY }],
+      // Not declared again: its own schema has it, as the compiler writes it
+      [OpenVault, { ServerOnly: { properties: { kept: VAULT_SERVER_ONLY.properties.kept } } }],
+      [OpenVaultBelow, {}]
+    ] as [any, any][]) {
+      const id = `WebdaDemo/${clazz.name}`;
+      const meta = metadata(id, VAULT_SCHEMA);
+      delete meta.Schemas.ServerOnly;
+      Object.assign(meta.Schemas, serverOnly);
+      app.getSchemas()[id] = VAULT_SCHEMA;
+      app.addModel(id, clazz, meta);
+      clazz.registerSerializer(true, id);
+    }
     const router = new Router("Router", new RouterParameters().load({}));
     this.registerService(router);
     router.resolve();
@@ -239,6 +294,9 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
     await super.beforeEach();
     registerRepository(Team, new MemoryRepository(Team, ["uuid"]));
     registerRepository(TeamNote, new MemoryRepository(TeamNote, ["uuid"]));
+    for (const clazz of [Vault, OpenVault, OpenVaultBelow]) {
+      registerRepository(clazz, new MemoryRepository(clazz, ["uuid"]) as any);
+    }
     await Team.create({ uuid: "team-a", displayName: "Initial", description: "Initial" } as any);
   }
 
@@ -293,6 +351,117 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
     await ctx.init();
     ctx.setInput(Buffer.from(JSON.stringify(body)));
     return ctx;
+  }
+
+  @test
+  async whatAParentKeepsForTheServerIsNotStored() {
+    const sent = (label: string) => ({
+      code: label,
+      box: { pin: label, label },
+      rack: { inner: { key: label, label } },
+      slots: [{ pin: label, label }, null, label]
+    });
+    const stored = (label: string) => ({
+      box: { label },
+      rack: { inner: { label } },
+      slots: [{ label }, null, label]
+    });
+    for (const [clazz, url] of [
+      [OpenVault, "/s/openVaults"],
+      [OpenVaultBelow, "/s/openVaultBelows"]
+    ] as [any, string][]) {
+      const created = await this.request("POST", url, sent("created"));
+      assert.strictEqual(created.status, 200, JSON.stringify(created.body));
+      const read = async () => {
+        const { code, box, rack, slots }: any = await clazz.ref(created.body.uuid).get();
+        return JSON.parse(JSON.stringify({ code, box, rack, slots }));
+      };
+      assert.deepStrictEqual(await read(), stored("created"));
+      for (const method of ["PATCH", "PUT"] as const) {
+        const updated = await this.request(method, `${url}/${created.body.uuid}`, sent(method));
+        assert.strictEqual(updated.status < 300, true, JSON.stringify(updated.body));
+        assert.deepStrictEqual(await read(), stored(method));
+      }
+    }
+  }
+
+  @test
+  redeclaredServerOnlyInputs() {
+    const bytes = Buffer.from("pin");
+    const input = { "box.pin": "x", box: Object.assign(Object.create(null), { pin: "x", bytes }), kept: { hash: "x" } };
+    // An attribute that is not declared again is left to the input schema of the model
+    const output: any = sanitizeModelInput(OpenVault, input);
+    assert.deepStrictEqual(Object.keys(output), ["box", "kept"]);
+    assert.deepStrictEqual(Object.keys(output.box), ["bytes"]);
+    assert.strictEqual(output.box.bytes, bytes);
+    assert.deepStrictEqual(output.kept, { hash: "x" });
+    // Nothing is declared again in the class marking them
+    assert.deepStrictEqual(sanitizeModelInput(Vault, { box: { pin: "x" } }), { box: { pin: "x" } });
+  }
+
+  /**
+   * A model declaring again what its parent marks, counting the readings of the parent schema
+   * @param serverOnly - the schema of the parent class
+   * @returns the removal, giving the number of schema nodes read for an input
+   */
+  private counted(serverOnly: any) {
+    let reads = 0;
+    // The definitions are looked up, not read
+    const count = (schema: any): any =>
+      new Proxy(schema, {
+        get: (target, name) => {
+          if (name === "properties") reads++;
+          const value = target[name];
+          return value && typeof value === "object" && name !== "serverOnly" ? count(value) : value;
+        }
+      });
+    class Marking {
+      static Metadata: any = { Schemas: { ServerOnly: count(serverOnly) } };
+    }
+    class Redeclaring extends Marking {
+      static Metadata: any = { Schemas: {} };
+    }
+    return (input: any) => {
+      reads = 0;
+      removeRedeclaredServerOnly(Redeclaring, input);
+      return reads;
+    };
+  }
+
+  @test
+  redeclaredServerOnlyCostIsLinear() {
+    /**
+     * @param depth - the number of objects
+     * @returns nested objects
+     */
+    const chain = (depth: number, leaf: any = {}): any => {
+      let value = leaf;
+      for (let i = 0; i < depth; i++) value = { a: value };
+      return value;
+    };
+    // Nothing is marked below `list`: it is not read, whatever its size
+    const marked = this.counted(VAULT_SERVER_ONLY);
+    const body = (count: number, depth: number) => ({
+      rack: { list: Array.from({ length: count }, () => chain(depth)), inner: { key: "x" } }
+    });
+    const small = marked(body(1, 1));
+    const input = body(40, 1000);
+    assert.strictEqual(marked(input), small);
+    assert.deepStrictEqual(input.rack.inner, {});
+    assert.strictEqual(marked({ meta: chain(50000) }), marked({ meta: 1 }));
+    // Marked at every depth: each object is read once more, however deep it is
+    const Tree = { properties: { pin: SERVER, a: { $ref: "#/definitions/Tree" } } };
+    const deep = this.counted({ ...Tree, definitions: { Tree } });
+    const [one, two, four] = [1000, 2000, 4000].map(depth => deep(chain(depth)));
+    assert.strictEqual(two - one, 1000);
+    assert.strictEqual(four - two, 2000);
+    // Deeper than the stack
+    const leaf = { pin: "x", kept: 1 };
+    deep(chain(100000, leaf));
+    assert.deepStrictEqual(leaf, { kept: 1 });
+    // A class whose parents mark nothing reads nothing
+    const vault = { box: { pin: "x" } };
+    removeRedeclaredServerOnly(Vault, new Proxy(vault, { ownKeys: () => assert.fail("read") }));
   }
 
   @test
@@ -918,8 +1087,8 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
     // Nested attributes: each with its own mode
     assert.deepStrictEqual(await this.found("profile.bio = 'A-->B & C'"), [rd]);
     assert.deepStrictEqual(await this.found("profile.motto = 'R&D'"), [rd]);
-    // An attribute the schema does not know is a text like any other; numbers, booleans and null are not texts
-    assert.deepStrictEqual(await this.found("unknown = 'R&D' OR count = 12 OR nickname IS NULL AND FALSE"), []);
+    // Numbers, booleans and null are not texts
+    assert.deepStrictEqual(await this.found("description = 'nothing' OR count = 12 OR nickname IS NULL AND FALSE"), []);
     assert.deepStrictEqual((await this.found("TRUE")).length, 3);
     // A field list chooses what is returned: it is left as it is, the literals of its filter are sanitized
     for (const q of [

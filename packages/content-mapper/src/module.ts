@@ -28,7 +28,8 @@ import type { Symbol as TsSymbol, Type } from "typescript/sync";
 import {
   chainExtends,
   classTree,
-  dependencyModelName,
+  dependencyModel,
+  type DependencyModel,
   discoverWebdaObjects,
   exportedName,
   instantiatedLinkTarget,
@@ -53,6 +54,7 @@ import {
   type RelationDependent
 } from "./relations.ts";
 import { generateModelSchemas } from "./schema/model.ts";
+import { AttributeOwners } from "./schema/unreaddocs.ts";
 import { actionNameOption, generateTopLevelSchemas } from "./schema/project.ts";
 import { findParametersNode, findStaticParametersDeclaration, generateServiceSchema } from "./schema/service.ts";
 import type { JSONSchema7 } from "./schema/types.ts";
@@ -2049,7 +2051,7 @@ function processModels(
   // property carries the type argument its class tree bound to `T`
   const instantiatedModelOf = (property: TsSymbol, declaration: ClassDeclaration): string | undefined => {
     const target = instantiatedLinkTarget(ctx, property, declaration);
-    return target && (byTypeId.get(declaredId(ctx, target)) ?? dependencyModelOf(ctx, target, appPath));
+    return target && (byTypeId.get(declaredId(ctx, target)) ?? dependencyModelOf(ctx, target, appPath)?.name);
   };
 
   const entries: Record<string, ModelEntry> = {};
@@ -2151,7 +2153,7 @@ function processModels(
         case "ModelLinksAny": {
           const targets = polymorphicTargetTypes(ctx, property, declaration);
           const resolved = targets?.map(
-            target => byTypeId.get(declaredId(ctx, target)) ?? dependencyModelOf(ctx, target, appPath)
+            target => byTypeId.get(declaredId(ctx, target)) ?? dependencyModelOf(ctx, target, appPath)?.name
           );
           if (resolved?.some(model => !model))
             errors.push(`Cannot resolve polymorphic targets for ${name}.${attribute}`);
@@ -2208,7 +2210,12 @@ function processModels(
     const entry = entries[object.name];
     if (!entry) continue;
     entry.Ancestors = classTree(ctx, declaration)
-      .map((type: Type) => byTypeId.get(declaredId(ctx, type)) ?? dependencyModelOf(ctx, type, appPath))
+      .map((type: Type) => {
+        const local = byTypeId.get(declaredId(ctx, type));
+        const inherited = local ? undefined : dependencyModelOf(ctx, type, appPath);
+        if (inherited?.former) errors.push(formerModelError(object.name, inherited));
+        return local ?? inherited?.name;
+      })
       .filter(
         (ancestor): ancestor is string =>
           ancestor !== undefined && ancestor !== "Webda/CoreModel" && ancestor !== object.name
@@ -2251,19 +2258,33 @@ function declarationFileGetter(ctx: AnalysisContext, property: TsSymbol, member:
 const FRAMEWORK_BASE_MODELS = new Set(["Webda/Model", "Webda/UuidModel"]);
 
 /**
- * Namespaced name of a class declared as a model by a dependency package.
+ * The model a class is declared as by a dependency package.
  * @param ctx - analysis context
  * @param type - a class in a model's class tree
  * @param appPath - project directory
- * @returns the model name, when the class is a dependency's domain model
+ * @returns the model, when the class is a dependency's domain model
  */
-function dependencyModelOf(ctx: AnalysisContext, type: Type, appPath: string): string | undefined {
+function dependencyModelOf(ctx: AnalysisContext, type: Type, appPath: string): DependencyModel | undefined {
   const symbol: any = (type as any).getSymbol?.() ?? (type as any).symbol;
   const declaration = valueDeclarationOf(ctx, symbol);
   const fileName = declaration ? sourceFileOf(declaration)?.fileName : undefined;
   if (!fileName || !symbol?.name) return undefined;
-  const name = dependencyModelName(fileName, symbol.name, appPath);
-  return name && !FRAMEWORK_BASE_MODELS.has(name) ? name : undefined;
+  const model = dependencyModel(fileName, symbol.name, appPath);
+  return model && !FRAMEWORK_BASE_MODELS.has(model.name) ? model : undefined;
+}
+
+/**
+ * The error of a model extending one whose package has to be built again
+ * @param name - the model
+ * @param inherited - the model it extends
+ * @returns the message
+ */
+function formerModelError(name: string, inherited: DependencyModel): string {
+  const { name: packageName } = manifestOf(inherited.root);
+  return (
+    `${name} extends ${inherited.name} of the package "${packageName}", built by a former version of the Webda ` +
+    "compiler: which of its attributes are only for the server is not known. Rebuild or upgrade this package first"
+  );
 }
 
 /**
@@ -2496,6 +2517,10 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     capabilities: options.capabilities ?? manifestOf(options.appPath).webda?.capabilities
   };
 
+  // The types of the attributes of the models and behaviors, to check their documentation
+  const owners = new AttributeOwners();
+  const onAttribute = (attribute: Node) => owners.add(attribute);
+
   // Schemas and Configuration — `WebdaSchemaResults.generateSchemas`.
   for (const { object, declaration } of discovered) {
     if (object.section === "models") {
@@ -2504,7 +2529,11 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
       warnings.push(...visibilityWarnings(declaration, object.fileName, true));
       warnings.push(...timestampWarnings(declaration, object.fileName));
       try {
-        entry.Schemas = generateModelSchemas(declaration, { project: ctx.project, checker: ctx.checker }) as any;
+        entry.Schemas = generateModelSchemas(declaration, {
+          project: ctx.project,
+          checker: ctx.checker,
+          onAttribute
+        }) as any;
         const dates = timestampsOf(entry.Schemas.Stored);
         if (dates.timestamps) entry.Timestamps = dates.timestamps;
         errors.push(...dates.errors.map(error => `${object.name}: ${error}`));
@@ -2598,6 +2627,18 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     const exportName = exportedName(ctx, sf, declaration)!;
     warnings.push(...visibilityWarnings(declaration, sf.fileName, false));
     try {
+      new SchemaConverter({
+        project: ctx.project,
+        checker: ctx.checker,
+        mode: "output",
+        keepServerOnly: true,
+        classShape: true,
+        onAttribute
+      }).fromNode(declaration);
+    } catch {
+      // Only read for its attributes: a type without schema is an error of the models holding the behavior
+    }
+    try {
       const actions = buildBehaviorActions(ctx, declaration, identifier);
       module.behaviors[identifier] = {
         Identifier: identifier,
@@ -2650,7 +2691,7 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     if (aliases.length) entry.Aliases = aliases;
   }
 
-  errors.push(...permissionQueryErrors(ctx));
+  errors.push(...permissionQueryErrors(ctx), ...owners.unreadVisibilityErrors(options.appPath));
 
   // Flows: a forbidden construct fails the build, as it is a diagnostic in the editor
   const flows = compileFlows(ctx);

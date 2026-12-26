@@ -24,10 +24,13 @@ class McpNote extends CoreModel {
   }
 }
 McpNote.registerSerializer();
-// What the compiler generates for `@serverOnly`
+// What the compiler generates for a model with a `@serverOnly` attribute
 (McpNote as any).Metadata = {
   ...(McpNote as any).Metadata,
-  Schemas: { ServerOnly: { properties: { __secret: { serverOnly: true } } } }
+  Schemas: {
+    Output: { properties: { uuid: { type: "string" }, title: { type: "string" } } },
+    ServerOnly: { properties: { __secret: { serverOnly: true } } }
+  }
 };
 
 @suite
@@ -38,7 +41,7 @@ class McpQueryStatementsTest extends McpFixtureTest {
     const domain = new DomainService("McpDomain", new DomainServiceParameters().load({}));
     this.registerService(domain);
     registerRepository(McpNote, new MemoryRepository(McpNote, ["uuid"]));
-    await McpNote.create({ uuid: "n1", title: "keep" } as any);
+    await McpNote.create({ uuid: "n1", title: "keep", margin: "hidden" } as any);
     registerOperation("McpNotes.Query", {
       service: "McpDomain",
       method: "modelQuery",
@@ -52,6 +55,10 @@ class McpQueryStatementsTest extends McpFixtureTest {
       "UPDATE SET title = 'pwned'",
       "SELECT COUNT(*) AS n",
       "SELECT __secret",
+      // Stored and not in the output schema: refused whether an object matches or not
+      "margin = 'hidden'",
+      "margin = 'other'",
+      "title = 'keep' ORDER BY margin ASC",
       "SELECT title.constructor"
     ]) {
       let error: unknown;

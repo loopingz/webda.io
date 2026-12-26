@@ -124,3 +124,109 @@ export function pruneServerOnly(schema: JSONSchema7): JSONSchema7 | undefined {
   const kept = [...holders].sort().map(name => [name, prune(definitions[name])!] as const);
   return (kept.length ? { ...reduced, definitions: Object.fromEntries(kept) } : reduced) as JSONSchema7;
 }
+
+/**
+ * Remove from a schema the attributes another one keeps for the server, at any depth: what the default `toDTO()` does
+ * to the value the schema describes.
+ *
+ * A definition is described differently where something is removed from it: it is copied there, and kept as it is
+ * elsewhere.
+ * @param schema - the schema of the value
+ * @param serverOnly - the `ServerOnly` schema of the model
+ * @returns the schema without these attributes, the same one when it has none
+ */
+export function removeServerOnly(schema: JSONSchema7, serverOnly: JSONSchema7): JSONSchema7 {
+  const definitions: Record<string, SchemaNode> = { ...((schema as SchemaNode).definitions ?? {}) };
+  const keptDefinitions: Record<string, SchemaNode> = (serverOnly as SchemaNode).definitions ?? {};
+  const ids = new Map<SchemaNode, number>();
+  const copies = new Map<string, string>();
+  let removed = false;
+
+  /**
+   * The nodes saying what is removed at one place, with the ones they refer to.
+   * @param places - the nodes
+   * @returns the nodes, without the ones only referring to another: the same place gives the same nodes
+   */
+  const resolve = (places: (SchemaNode | undefined)[]): SchemaNode[] => {
+    const found = new Set(places.filter(place => place !== undefined));
+    for (const place of found) {
+      if (!ids.has(place)) ids.set(place, ids.size);
+      const name = definitionName(place.$ref, keptDefinitions);
+      if (name !== undefined) found.add(keptDefinitions[name]);
+      BRANCHES.flatMap(keyword => place[keyword] ?? []).forEach(branch => found.add(branch));
+    }
+    return [...found].filter(place => Object.keys(place).some(keyword => keyword !== "$ref"));
+  };
+
+  /**
+   * Remove the attributes from a node.
+   * @param node - the node
+   * @param places - what is removed at this place
+   * @returns the node, a copy when something may be removed below it
+   */
+  const reduce = (node: SchemaNode, places: (SchemaNode | undefined)[]): SchemaNode => {
+    const known = resolve(places);
+    if (!known.length) return node;
+    const reduced: SchemaNode = { ...node };
+    const name = definitionName(node.$ref, definitions);
+    if (name !== undefined) {
+      const key = JSON.stringify([name, ...known.map(place => ids.get(place)!).sort()]);
+      if (!copies.has(key)) {
+        const copy = `${name}$public${copies.size || ""}`;
+        // Known before it is filled: a definition can hold itself
+        copies.set(key, copy);
+        definitions[copy] = reduce(definitions[name], known);
+      }
+      reduced.$ref = `#/definitions/${encodeURIComponent(copies.get(key)!)}`;
+    }
+    if (node.properties) {
+      reduced.properties = {};
+      for (const [property, value] of Object.entries<SchemaNode>(node.properties)) {
+        const held = known.map(place =>
+          Object.hasOwn(place.properties ?? {}, property) ? place.properties[property] : place.additionalProperties
+        );
+        if (held.some(place => place?.serverOnly === true)) removed = true;
+        else reduced.properties[property] = reduce(value, held);
+      }
+      reduced.required = node.required?.filter((property: string) => Object.hasOwn(reduced.properties, property));
+    }
+    if (node.items) {
+      const items = (index?: number) =>
+        known.flatMap(({ items: kept }) => (Array.isArray(kept) && index !== undefined ? kept[index] : kept));
+      reduced.items = Array.isArray(node.items)
+        ? node.items.map((item, index) => reduce(item, items(index)))
+        : reduce(node.items, items());
+    }
+    if (node.additionalProperties && typeof node.additionalProperties === "object") {
+      reduced.additionalProperties = reduce(
+        node.additionalProperties,
+        known.map(place => place.additionalProperties)
+      );
+    }
+    for (const keyword of BRANCHES) {
+      if (node[keyword]) reduced[keyword] = node[keyword].map((branch: SchemaNode) => reduce(branch, known));
+    }
+    return reduced;
+  };
+
+  const { definitions: _definitions, ...root } = schema as SchemaNode;
+  const result = reduce(root, [serverOnly as SchemaNode]);
+  if (!removed) return schema;
+  // The definitions still in use, from the root
+  const used = new Set<string>();
+  /**
+   * Keep the definitions a node refers to.
+   * @param node - the node
+   */
+  const keep = (node: SchemaNode): void => {
+    const name = definitionName(node.$ref, definitions);
+    if (name !== undefined && !used.has(name)) {
+      used.add(name);
+      keep(definitions[name]);
+    }
+    children(node).forEach(child => keep(child.schema));
+  };
+  keep(result);
+  if (used.size) result.definitions = Object.fromEntries([...used].sort().map(name => [name, definitions[name]]));
+  return result as JSONSchema7;
+}

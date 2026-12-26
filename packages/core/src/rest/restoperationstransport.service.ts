@@ -23,7 +23,12 @@ import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import { hasSchema } from "../schemas/hooks.js";
-import { QUERY_DESCRIPTION, QUERY_RESULTS_DESCRIPTION, QUERY_TOTAL_SCHEMA } from "../models/permissions.js";
+import {
+  CONDITIONED_QUERY,
+  QUERY_DESCRIPTION,
+  QUERY_RESULTS_DESCRIPTION,
+  QUERY_TOTAL_SCHEMA
+} from "../models/permissions.js";
 import type { ModelClass } from "@webda/models";
 import type { ModelAction } from "../models/types.js";
 import { isModelRestricted } from "../models/restrict.js";
@@ -827,10 +832,13 @@ export class RESTOperationsTransport<
           throw new WebdaError.BadRequest("Query syntax error");
         }
 
-        // Inject parent attribute
+        // The parent of the route, apart from the client query: it may be an attribute a client does not see
         if (injectAttribute) {
           // The parent id comes from the URL: bind it as an escaped value
-          query.merge(bind(`${injectAttribute} = ?`, [context.parameter(parentId)]));
+          const condition = bind(`${injectAttribute} = ?`, [context.parameter(parentId)]);
+          const client = query.toString();
+          query.merge(condition);
+          context.setExtension(CONDITIONED_QUERY, { query: query.toString(), client, condition });
         }
         context.getParameters().query = query.toString();
         if (count !== undefined) {

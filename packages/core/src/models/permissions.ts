@@ -1,5 +1,5 @@
 import { ComparisonExpression, LogicalExpression, projectFields, QueryValidator, type Expression } from "@webda/ql";
-import { isServerOnlyPath, Model } from "@webda/models";
+import { isComparablePath, isOutputPath, isServerOnlyPath, Model, serverOnlySchemas } from "@webda/models";
 import { useLog } from "@webda/workout";
 import { createHash } from "node:crypto";
 import { runWithContext } from "../contexts/execution.js";
@@ -10,7 +10,6 @@ import { useApplication, useModel } from "../application/hooks.js";
 import { useDynamicService, useModelMetadata } from "../core/hooks.js";
 import { getModelSanitizeModes, getSanitizeMode, sanitizeString } from "../contexts/sanitize.js";
 import { isInstanceRestricted, isModelRestricted } from "./restrict.js";
-import { getServerOnlySchema } from "./visibility.js";
 import type { CryptoService } from "../services/cryptoservice.service.js";
 
 /**
@@ -416,41 +415,115 @@ export const MAX_SCANNED_ROWS = 10000;
  */
 export const MAX_REFILL_PAGES = 100;
 /**
+ * Context extension of a query a transport added a condition to (the parent of a nested route): the parts of `query`,
+ * so that the condition of the server is not taken for one of the client. Holds a {@link ConditionedQuery}
+ */
+export const CONDITIONED_QUERY = "conditionedQuery";
+/**
+ * A client query and the condition the server added to it
+ */
+export type ConditionedQuery = {
+  /**
+   * The whole query, as the operation receives it
+   */
+  query: string;
+  /**
+   * What the client sent
+   */
+  client: string;
+  /**
+   * What the server added
+   */
+  condition: string;
+};
+/**
  * Lifetime of a continuation token (one hour): paging has to resume within it
  */
 export const CONTINUATION_TOKEN_TTL_MS = 60 * 60 * 1000;
 
 /**
- * Refuse a client query that reads a `@serverOnly` attribute, of the model or of a behavior or object it holds, or
- * anything below one, in its filter or ORDER BY: a filter on such a field (a password hash...) would reveal its value
- * through which rows match. The field list of a SELECT and the targets of an UPDATE SET are checked too.
+ * The model classes whose objects a query on a model returns: the class and its subclasses
+ * @param model - the model class
+ * @returns the classes, the ones of other modules included
+ */
+function queriedClasses(model: any): any[] {
+  let registered: any[] = [];
+  try {
+    // The metadata of a class may not name the subclasses of other modules
+    registered = Object.values(useApplication().getModels()).filter(
+      clazz => typeof clazz === "function" && clazz.prototype instanceof model
+    );
+  } catch {
+    // No application: the metadata only
+  }
+  return [...new Set([model, ...subclassesOf(model), ...registered])];
+}
+
+/**
+ * The schemas saying what the objects of a class store and send
+ *
+ * A class defined without metadata inherits the `Metadata` of its parent class: they do not describe a `toDTO()` or a
+ * `toJSON()` it overrides.
+ * @param model - the model class
+ * @returns the schemas, undefined when none describes the class
+ */
+function schemasOf(model: any): any {
+  let described = model;
+  while (described && !Object.hasOwn(described, "Metadata")) {
+    described = Object.getPrototypeOf(described);
+  }
+  const inherited = ["toDTO", "toJSON"].every(name => model.prototype?.[name] === described?.prototype?.[name]);
+  return described && inherited ? described.Metadata?.Schemas : undefined;
+}
+
+/**
+ * Check that a client query only reads what a client can see: the one rule of every client query, whatever its transport
+ *
+ * An attribute a filter compares or an `ORDER BY` sorts on tells its value through which rows match, and in which order.
+ * It must be in the output schema of the queried model, and in the one of each of its subclasses, whose rows the query
+ * returns too: see `isComparablePath` of `@webda/models`. The attributes marked `@serverOnly` and the ones a `toDTO()`
+ * removes are not in it.
+ *
+ * The fields of a SELECT are taken from the public form of each row: see {@link assertSelectFields}.
+ *
+ * The answer comes from the schemas, never from the rows, and is the same for an attribute that does not exist. The code
+ * of the application (`Model.query()`, a permission query) is not limited.
  * @param query - the parsed client query
  * @param model - the model the query runs on
- * @throws WebdaError.BadRequest when a field path reads a server-only attribute
+ * @throws WebdaError.BadRequest naming the path a client cannot read
  */
-export function assertNoPrivateFields(query: QueryValidator, model: any): void {
-  const serverOnly = getServerOnlySchema(model);
-  const isPrivate = (path: string[]) => isServerOnlyPath(serverOnly, path);
+export function assertVisibleFields(query: QueryValidator, model: any): void {
+  const classes = queriedClasses(model);
+  const schemas = classes.map(schemasOf);
+  // The ones of the parent classes too: the default `toDTO()` removes what they keep for the server
+  const serverOnly = [...new Set(classes.flatMap(serverOnlySchemas))];
+  const check = (path: string[], nullOnly?: boolean): void => {
+    if (
+      !schemas.every(known => isComparablePath(known, path, nullOnly)) ||
+      serverOnly.some(kept => isServerOnlyPath(kept, path))
+    ) {
+      throw unknownField(path.join("."));
+    }
+  };
   const visit = (expression: Expression): void => {
     if (expression instanceof LogicalExpression) {
       expression.children.forEach(visit);
-    } else if (expression instanceof ComparisonExpression && isPrivate(expression.attribute)) {
-      throw new WebdaError.BadRequest("Private fields cannot be queried");
+    } else if (expression instanceof ComparisonExpression) {
+      check(expression.attribute, expression.rawValue === null);
     }
   };
   visit(query.getExpression());
   const parsed = query.getQuery();
-  if (
-    [
-      ...(parsed.orderBy ?? []).map(o => o.field),
-      ...(parsed.fields ?? []),
-      ...(parsed.assignments ?? []).map(a => a.field)
-    ]
-      .map(field => field.split("."))
-      .some(isPrivate)
-  ) {
-    throw new WebdaError.BadRequest("Private fields cannot be queried");
-  }
+  [...(parsed.orderBy ?? []), ...(parsed.assignments ?? [])].forEach(({ field }) => check(field.split(".")));
+}
+
+/**
+ * The refusal of a path a client cannot read, whether it is hidden or does not exist
+ * @param field - the path
+ * @returns the error
+ */
+function unknownField(field: string): WebdaError.BadRequest {
+  return new WebdaError.BadRequest(`Unknown field "${field}"`);
 }
 
 /**
@@ -517,24 +590,12 @@ function primaryKeyFields(model: any): string[] {
 }
 
 /**
- * The fields of the Output schema of a model class, from its own metadata: a class defined without metadata inherits
- * the `Metadata` of its parent class, whose schema does not describe it
- * @param model - the model class
- * @returns the field names, undefined without Output schema metadata
- */
-function outputFields(model: any): string[] | undefined {
-  const properties =
-    model && Object.hasOwn(model, "Metadata") ? model.Metadata?.Schemas?.Output?.properties : undefined;
-  return properties && typeof properties === "object" ? Object.keys(properties) : undefined;
-}
-
-/**
  * Check the field list of a client query (`SELECT f1, f2.g`) against what a client can see of the model
  *
- * A selected path must start with a field of the Output schema of the model or of one of its subclasses (a query
- * on a model returns the rows of its subclasses), or with a primary key field. The Stored and Input schemas are not
- * used: they can name server-only fields. A model without Output schema metadata of its own is not checked: unknown
- * paths are then absent from the results.
+ * A selected path must be in the Output schema of the model or of one of its subclasses (a query on a model returns the
+ * rows of its subclasses), or be a primary key field. The Stored and Input schemas are not used: they can name
+ * server-only fields. A model without Output schema metadata of its own is not checked: the fields are taken from the
+ * public form of each row, so a path it does not have is absent from the results.
  *
  * The error names the refused path only, and is decided from the schema, never from the rows.
  * @param model - the queried model class
@@ -550,13 +611,10 @@ export function assertSelectFields(model: any, query: QueryValidator): void {
   if (fields.length > MAX_SELECT_FIELDS) {
     throw new WebdaError.BadRequest(`A query cannot select more than ${MAX_SELECT_FIELDS} fields`);
   }
-  let allowed: Set<string> | undefined;
-  if (outputFields(model)) {
-    allowed = new Set(primaryKeyFields(model));
-    for (const clazz of [model, ...subclassesOf(model)]) {
-      outputFields(clazz)?.forEach(name => allowed.add(name));
-    }
-  }
+  const outputOf = (clazz: any) =>
+    clazz && Object.hasOwn(clazz, "Metadata") ? clazz.Metadata?.Schemas?.Output : undefined;
+  const outputs = outputOf(model)?.properties && queriedClasses(model).map(outputOf);
+  const keys = primaryKeyFields(model);
   for (const field of fields) {
     const segments = field.split(".");
     if (segments.length > MAX_SELECT_DEPTH) {
@@ -564,9 +622,9 @@ export function assertSelectFields(model: any, query: QueryValidator): void {
     }
     if (
       segments.some(segment => segment === "__proto__" || segment === "constructor" || segment === "prototype") ||
-      (allowed && !allowed.has(segments[0]))
+      (outputs && !keys.includes(field) && !outputs.some((output: any) => isOutputPath(output, segments)))
     ) {
-      throw new WebdaError.BadRequest(`Unknown field "${field}"`);
+      throw unknownField(field);
     }
   }
 }
@@ -724,7 +782,7 @@ type ClientQuery = {
 };
 
 /**
- * Check a client query: no private field, no DELETE, UPDATE or aggregation, and a field list the model allows
+ * Check a client query: no field a client cannot see, no DELETE, UPDATE or aggregation, and a field list the model allows
  * @param model - the model class
  * @param query - the client query
  * @returns the parsed client query
@@ -732,8 +790,8 @@ type ClientQuery = {
  */
 function checkClientQuery(model: any, query: string): QueryValidator {
   const client = new QueryValidator(query ?? "");
-  assertNoPrivateFields(client, model);
   assertQueryStatement(client);
+  assertVisibleFields(client, model);
   assertSelectFields(model, client);
   return client;
 }
@@ -808,14 +866,16 @@ export async function sanitizeQueryLiterals(model: any, query: QueryValidator): 
  * @param model - the model class
  * @param query - the client query
  * @param context - the caller context
+ * @param condition - a condition of the server, ANDed into the client query
  * @returns the checked queries, undefined when the model defines no permission check (no row can be read)
- * @throws WebdaError.BadRequest for a private field ({@link assertNoPrivateFields}), a statement
+ * @throws WebdaError.BadRequest for a field a client cannot see ({@link assertVisibleFields}), a statement
  * ({@link assertQueryStatement}) or a field list the model does not allow ({@link assertSelectFields})
  */
 async function prepareClientQuery(
   model: any,
   query: string,
-  context: IOperationContext
+  context: IOperationContext,
+  condition?: string
 ): Promise<ClientQuery | undefined> {
   const client = checkClientQuery(model, query);
   if (!hasModelPermissionCheck(model)) {
@@ -823,7 +883,8 @@ async function prepareClientQuery(
   }
   // Before the permission query is merged (its literals are the application's) and before the query is bound to
   // the continuation token: the same client query always gives the same sanitized query
-  const text = (await sanitizeQueryLiterals(model, client)) ? client.toString() : (query ?? "");
+  const sanitized = (await sanitizeQueryLiterals(model, client)) ? client.toString() : (query ?? "");
+  const text = condition ? new QueryValidator(sanitized).merge(condition).toString() : sanitized;
   const permission: PermissionQuery | null | undefined =
     typeof model.getPermissionQuery === "function" ? model.getPermissionQuery(context) : undefined;
   return { client, permission, merged: new QueryValidator(mergePermissionQuery(text, permission)) };
@@ -879,16 +940,7 @@ export function hasRestrictedSubclass(model: any, operation: string): boolean {
   if (typeof model !== "function" || isModelRestricted(model, operation)) {
     return false;
   }
-  let registered: any[] = [];
-  try {
-    // The metadata of a class may not name the subclasses of other modules
-    registered = Object.values(useApplication().getModels()).filter(
-      clazz => typeof clazz === "function" && clazz.prototype instanceof model
-    );
-  } catch {
-    // No application: the metadata only
-  }
-  return [...subclassesOf(model), ...registered].some(clazz => isModelRestricted(clazz, operation));
+  return queriedClasses(model).some(clazz => clazz !== model && isModelRestricted(clazz, operation));
 }
 
 /**
@@ -946,7 +998,7 @@ async function countClientQuery(model: any, prepared: ClientQuery | undefined): 
 /**
  * Count the objects a client query matches, as the caller
  *
- * The client query is checked like {@link queryModelWithPermissions} (400 for a private field or a statement) and
+ * The client query is checked like {@link queryModelWithPermissions} (400 for a hidden field or a statement) and
  * counted with the model's permission query ANDed into it, without field list, ORDER BY, LIMIT or OFFSET, up to
  * {@link MAX_QUERY_COUNT}. `queryModelWithPermissions` drops the rows refused by `canAct` after the store query, so a
  * store count would count rows the caller cannot read and reveal them: a total is only given when the model's static
@@ -958,21 +1010,27 @@ async function countClientQuery(model: any, prepared: ClientQuery | undefined): 
  * @param model - the model class
  * @param query - the client query
  * @param context - the caller context
+ * @param options - `condition` is a condition of the server
+ * @param options.condition - a condition ANDed into the client query, which may read any attribute
  * @returns the total, undefined when the model defines no permission check, its permission query is missing or
  * partial, or its store refuses an in-memory count (`aggregationFallback: "deny"`)
  */
 export async function countModelWithPermissions(
   model: any,
   query: string,
-  context: IOperationContext
+  context: IOperationContext,
+  options?: { condition?: string }
 ): Promise<QueryTotal | undefined> {
-  return countClientQuery(model, await prepareClientQuery(model, query, context));
+  return countClientQuery(model, await prepareClientQuery(model, query, context, options?.condition));
 }
 
 /**
  * Query a model as the caller
  *
- * - the client query may not read `@serverOnly` attributes (400), and its LIMIT is lowered to {@link MAX_QUERY_LIMIT};
+ * - the client query may only read what a client sees (400, {@link assertVisibleFields}), and its LIMIT is lowered to
+ *   {@link MAX_QUERY_LIMIT};
+ * - `options.condition` is the condition of the server (the parent of a nested route, a relation): it is ANDed into the
+ *   client query and may read any attribute;
  * - the client query is a filter, optionally with a field list: DELETE, UPDATE and aggregations are refused (400,
  *   {@link assertQueryStatement});
  * - a model defining neither `canAct` form refuses every row: the store is not asked;
@@ -997,8 +1055,9 @@ export async function countModelWithPermissions(
  * @param model - the model class
  * @param query - the client query
  * @param context - the caller context
- * @param options - `count` adds the total of the query
+ * @param options - `count` adds the total of the query, `condition` is a condition of the server
  * @param options.count - count the total of the query
+ * @param options.condition - a condition ANDed into the client query, which may read any attribute
  * @returns the query results the caller may read (partial plain objects with a field list), and the total when
  * asked and allowed
  */
@@ -1006,9 +1065,9 @@ export async function queryModelWithPermissions<T = any>(
   model: any,
   query: string,
   context: IOperationContext,
-  options?: { count?: boolean }
+  options?: { count?: boolean; condition?: string }
 ): Promise<{ results: T[]; continuationToken?: string; total?: QueryTotal }> {
-  const prepared = await prepareClientQuery(model, query, context);
+  const prepared = await prepareClientQuery(model, query, context, options?.condition);
   if (!prepared) {
     // Deny by default: no row can be read, the store is not even asked
     return { results: [], continuationToken: undefined };

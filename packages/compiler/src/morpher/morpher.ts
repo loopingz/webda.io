@@ -1,7 +1,7 @@
 import { Project, ProjectOptions, SourceFile } from "ts-morph";
 import { updateImports } from "./imports.js";
 import { replacePackages } from "./importMap.js";
-import { addExcludedSpecs, reportImports } from "./project.js";
+import { addExcludedSpecs, reportImports, reportTestHooks } from "./project.js";
 import { removeFilterRegistrations } from "./capabilities.js";
 import { renameModelFiles, renameServiceFiles } from "./modelFiles.js";
 import { annotatePrefixedAttributes } from "./visibility.js";
@@ -147,7 +147,10 @@ export class WebdaMorpher {
     const result = await Promise.all(p);
     const summary = summarizeExpose(this.project);
     if (summary) useLog("WARN", summary);
-    if (modules.includes("updateImports")) reportImports(this.project);
+    if (modules.includes("updateImports")) {
+      reportImports(this.project);
+      reportTestHooks(this.project);
+    }
     if (skipped.length) {
       useLog("WARN", `Excluded by tsconfig.json, not migrated:\n${skipped.map(path => `  ${path}`).join("\n")}`);
     }

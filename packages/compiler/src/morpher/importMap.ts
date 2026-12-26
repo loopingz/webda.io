@@ -1,3 +1,6 @@
+/** Module of the test classes */
+export const TEST_CLASSES = "@webda/core/lib/test/index.js";
+
 /**
  * Files of the Webda 3 packages renamed to `*.service.js` or `*.model.js`, with the names the index of their package
  * exports. `Name=default` is the default export of the file, that the index exports as `Name`.
@@ -100,7 +103,7 @@ export const replacePackages: Record<string, string> = {
   // Rename CoreModelDefinition to ModelClass
   "@webda/core:CoreModelDefinition": "@webda/core:ModelClass",
   // The test classes have their own directory
-  "@webda/core/lib/test:TestApplication": "@webda/core/lib/test/index.js",
-  "@webda/core/lib/test:WebdaTest": "@webda/core/lib/test/index.js:WebdaApplicationTest",
-  "@webda/core/lib/test:WebdaSimpleTest": "@webda/core/lib/test/index.js:WebdaInternalSimpleTest"
+  "@webda/core/lib/test:TestApplication": TEST_CLASSES,
+  "@webda/core/lib/test:WebdaTest": `${TEST_CLASSES}:WebdaApplicationTest`,
+  "@webda/core/lib/test:WebdaSimpleTest": `${TEST_CLASSES}:WebdaInternalSimpleTest`
 };

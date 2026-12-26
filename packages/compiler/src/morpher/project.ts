@@ -1,7 +1,8 @@
-import { Project, ts } from "ts-morph";
+import { ClassDeclaration, Project, SyntaxKind, ts } from "ts-morph";
 import { useLog } from "@webda/workout";
 import { dirname, join } from "node:path/posix";
-import { replacePackages } from "./importMap.js";
+import { getHierarchy } from "./helpers.js";
+import { replacePackages, TEST_CLASSES } from "./importMap.js";
 
 /** Modules the imports are moved to */
 const TARGETS = new Set(Object.values(replacePackages).map(target => target.split(":")[0]));
@@ -50,6 +51,41 @@ export function reportImports(project: Project): void {
   const missing = [...packages].filter(name => declared && !declared.has(name)).sort();
   if (missing.length) {
     useLog("WARN", `Add the packages now imported to package.json: ${missing.join(", ")}`);
+  }
+}
+
+/**
+ * Whether a class extends one of the test classes of Webda, directly or not
+ * @param cls - class to check
+ * @returns true when it, or a parent, extends a class imported from their module
+ */
+function isWebdaTest(cls: ClassDeclaration): boolean {
+  return getHierarchy(cls).some(parent => {
+    const base = parent.getExtends()?.getExpression().getText();
+    return parent
+      .getSourceFile()
+      .getImportDeclarations()
+      .filter(declaration => declaration.getModuleSpecifierValue() === TEST_CLASSES)
+      .flatMap(declaration => declaration.getNamedImports())
+      .some(named => (named.getAliasNode() ?? named.getNameNode()).getText() === base);
+  });
+}
+
+/**
+ * Report the hooks of the Webda 3 test classes: Webda 4 never calls them, and the tests can pass without them
+ * @param project - the migrated project
+ */
+export function reportTestHooks(project: Project): void {
+  for (const sourceFile of project.getSourceFiles().filter(file => !file.isInNodeModules())) {
+    for (const cls of sourceFile.getDescendantsOfKind(SyntaxKind.ClassDeclaration)) {
+      const hooks = ["before", "after"].filter(name => cls.getInstanceMethod(name));
+      if (!hooks.length || !isWebdaTest(cls)) continue;
+      const renames = hooks.map(name => `${name}() to ${name}Each()`).join(" and ");
+      useLog(
+        "WARN",
+        `${sourceFile.getFilePath()}: ${cls.getName() ?? "an anonymous class"} has hooks that Webda 4 does not call, rename ${renames}, super calls included`
+      );
+    }
   }
 }
 

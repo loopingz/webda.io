@@ -21,6 +21,9 @@ What it leaves to you:
   `import * as`, are named at the end when they do not resolve: import from the index of the package that has the symbol.
 - The test classes are renamed, not their hooks: `before()` and `after()` of `WebdaTest` are now `beforeAll()`,
   `beforeEach()` and `afterAll()`. The application is built once per class, not before each test.
+  Webda 4 never calls `before()` and `after()`: the command names the classes that still have them.
+- `WebdaSimpleTest` becomes `WebdaInternalSimpleTest`, which does not load the `webda.config.json` of the working
+  directory and ignores the beans: a test that uses a configured service or a bean needs `WebdaApplicationTest`.
 - The files that the `tsconfig.json` excludes, other than `*.spec.ts`, are named and not migrated.
 
 The v3 to v4 guides cover the changes `webdac code` does not rewrite:

@@ -91,6 +91,30 @@ import "@webda/app";
     expect(await migrate()).toHaveLength(1);
   });
 
+  test("names the hooks of the moved test classes", async () => {
+    write({
+      "tsconfig.json": { include: ["src/**/*"] },
+      "src/base.ts": `import { WebdaTest } from "@webda/core/lib/test";
+export class Base extends WebdaTest {}
+export class NoHook extends Base { async beforeEach() {} }
+`,
+      "src/a.ts": `import { WebdaSimpleTest as Simple } from "@webda/core/lib/test.js";
+import { Base } from "./base";
+export class Both extends Simple { async before() {} async after() {} }
+export class Indirect extends Base { async before() {} }
+export class Other { async before() {} }
+export default class extends Simple { after() {} }
+`
+    });
+    const warn = (name: string, renames: string) =>
+      `src/a.ts: ${name} has hooks that Webda 4 does not call, rename ${renames}, super calls included`;
+    expect(await migrate()).toEqual([
+      warn("Both", "before() to beforeEach() and after() to afterEach()"),
+      warn("Indirect", "before() to beforeEach()"),
+      warn("an anonymous class", "after() to afterEach()")
+    ]);
+  });
+
   test("migrates a project without tsconfig", async () => {
     const morpher = new WebdaMorpher({ project: { useInMemoryFileSystem: true }, modules: ["updateImports"] });
     const file = morpher.project.createSourceFile("a.ts", `import { suite } from "@testdeck/mocha";\n`);

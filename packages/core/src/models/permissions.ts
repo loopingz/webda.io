@@ -1,5 +1,5 @@
 import { ComparisonExpression, LogicalExpression, projectFields, QueryValidator, type Expression } from "@webda/ql";
-import { isComparablePath, isOutputPath, Model } from "@webda/models";
+import { isComparablePath, isOutputPath, isServerOnlyPath, Model, serverOnlySchemas } from "@webda/models";
 import { useLog } from "@webda/workout";
 import { createHash } from "node:crypto";
 import { runWithContext } from "../contexts/execution.js";
@@ -493,9 +493,15 @@ function schemasOf(model: any): any {
  * @throws WebdaError.BadRequest naming the path a client cannot read
  */
 export function assertVisibleFields(query: QueryValidator, model: any): void {
-  const schemas = queriedClasses(model).map(schemasOf);
+  const classes = queriedClasses(model);
+  const schemas = classes.map(schemasOf);
+  // The ones of the parent classes too: the default `toDTO()` removes what they keep for the server
+  const serverOnly = [...new Set(classes.flatMap(serverOnlySchemas))];
   const check = (path: string[], nullOnly?: boolean): void => {
-    if (!schemas.every(known => isComparablePath(known, path, nullOnly))) {
+    if (
+      !schemas.every(known => isComparablePath(known, path, nullOnly)) ||
+      serverOnly.some(kept => isServerOnlyPath(kept, path))
+    ) {
       throw unknownField(path.join("."));
     }
   };

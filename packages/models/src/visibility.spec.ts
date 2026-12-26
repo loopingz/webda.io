@@ -1,4 +1,6 @@
 import { suite, test } from "@webda/test";
+import { toPublicForm } from "./dto";
+import { UuidModel } from "./model.model";
 import * as assert from "assert";
 import { isComparablePath, isOutputPath, isServerOnlyPath, stripServerOnly, type VisitedSchemas } from "./visibility";
 
@@ -635,7 +637,26 @@ class VisibilityTest {
   }
 
   @test
-  noComparableValueIsHidden() {
+  nothingKeptForTheServerIsComparable() {
+    // Whatever the output schema says: the default `toDTO()` removes it from the answer
+    const str = { type: "string" };
+    const creds = { type: "object", properties: { label: str, hash: str } };
+    const Output = {
+      $webda: "toJSON$return",
+      properties: { creds, byName: { type: "object", additionalProperties: creds } }
+    };
+    const kept = { properties: { hash: { serverOnly: true } } };
+    const ServerOnly = { properties: { creds: kept, byName: { additionalProperties: kept } } };
+    for (const path of ["creds.hash", "byName.a.hash"]) {
+      assert.ok(isComparablePath({ Output }, path.split(".")), path);
+      assert.ok(!isComparablePath({ Output, ServerOnly }, path.split(".")), path);
+      assert.ok(!isComparablePath({ Output, ServerOnly }, path.split("."), true), path);
+    }
+    assert.ok(isComparablePath({ Output, ServerOnly }, ["creds", "label"]));
+  }
+
+  @test
+  whatTheAnswerDoesNotHoldIsNotComparable() {
     // A fixed seed: a failure can be reproduced
     let seed = 7;
     const random = (max: number) => {
@@ -643,87 +664,151 @@ class VisibilityTest {
       return Math.floor((seed / 2147483648) * max);
     };
     const pick = <T>(list: T[]): T => list[random(list.length)];
-    const MARKER = "never sent";
     const NAMES = ["a", "b", "c", "d"];
-    type Case = { stored: any; sent: any; value: any };
+    /**
+     * An attribute: its stored schema, the one a serialiser declares, a stored value, and what the serialiser makes of
+     * the value it is given
+     */
+    type Case = { stored: any; sent: any; value: any; serialize: (value: any) => any };
+    let count = 0;
     /**
      * @param depth - the levels left
-     * @returns an attribute: how it is stored, how it is sent, and a value with the marker in what is not sent
+     * @returns an attribute that is sent
      */
     const attribute = (depth: number): Case => {
       const kind = depth === 0 ? random(2) : random(6);
-      if (kind === 0) return { stored: { type: "string" }, sent: { type: "string" }, value: "public" };
-      if (kind === 1) return { stored: { type: "number" }, sent: { type: "number" }, value: 1 };
+      const same = (value: any) => value;
+      if (kind === 0)
+        return { stored: { type: "string" }, sent: { type: "string" }, value: `s${count++}`, serialize: same };
+      if (kind === 1) return { stored: { type: "number" }, sent: { type: "number" }, value: count++, serialize: same };
+      const { stored, sent, value, serialize } = attribute(depth - 1);
       if (kind === 2) {
-        const item = attribute(depth - 1);
         return {
-          stored: { type: "array", items: item.stored },
-          sent: { type: "array", items: item.sent },
-          value: [item.value]
+          stored: { type: "array", items: stored },
+          sent: { type: "array", items: sent },
+          value: [value],
+          serialize: list => list.map(serialize)
         };
       }
       if (kind === 3) {
-        const entry = attribute(depth - 1);
         return {
-          stored: { type: "object", additionalProperties: entry.stored },
-          sent: { type: "object", additionalProperties: entry.sent },
-          value: { a: entry.value, b: entry.value }
+          stored: { type: "object", additionalProperties: stored },
+          sent: { type: "object", additionalProperties: sent },
+          value: { a: value, x: value },
+          serialize: record => ({ a: serialize(record.a), x: serialize(record.x) })
         };
       }
       return object(depth - 1);
     };
     /**
      * @param depth - the levels left
-     * @returns an object with sent, removed, computed and undescribed attributes
+     * @returns an object some attributes of which are left out, computed, not described or kept for the server. The
+     * declared type says what the serialiser returns, and may name the attributes kept for the server
      */
     const object = (depth: number): Case => {
-      const result: Case = {
-        stored: { type: "object", properties: {}, additionalProperties: false },
-        sent: { type: "object", properties: {}, additionalProperties: false },
-        value: {}
-      };
+      const properties: Record<string, Case> = {};
       for (const name of NAMES) {
-        const how = random(6);
+        const how = random(8);
+        const sent = attribute(depth);
         if (how === 0) continue;
-        const { stored, sent, value } = attribute(depth);
-        result.stored.properties[name] = stored;
-        result.sent.properties[name] = sent;
-        result.value[name] = value;
-        if (how > 2) continue;
-        // Not sent, sent as something else, or not described
-        const hidden = pick([undefined, { type: "boolean" }, {}, { type: "object", additionalProperties: true }]);
-        result.stored.properties[name] = pick([{ type: "string" }, { type: "string", serverOnly: true }]);
-        result.value[name] = MARKER;
-        if (hidden === undefined) delete result.sent.properties[name];
-        else result.sent.properties[name] = hidden;
+        if (how === 1) properties[name] = { ...sent, sent: undefined, serialize: () => undefined };
+        else if (how === 2) properties[name] = { ...sent, sent: { type: "boolean" }, serialize: () => true };
+        else if (how === 3) properties[name] = { ...sent, sent: {}, serialize: () => "not described" };
+        else if (how === 4) {
+          properties[name] = {
+            ...sent,
+            stored: { ...sent.stored, serverOnly: true },
+            sent: pick([undefined, sent.sent])
+          };
+        } else properties[name] = sent;
       }
-      return result;
+      const entries = Object.entries(properties);
+      const schemaOf = (key: "stored" | "sent") => ({
+        type: "object",
+        properties: Object.fromEntries(
+          entries.filter(([, item]) => item[key]).map(([name, item]) => [name, item[key]])
+        ),
+        additionalProperties: false
+      });
+      return {
+        stored: schemaOf("stored"),
+        sent: schemaOf("sent"),
+        value: Object.fromEntries(entries.map(([name, item]) => [name, item.value])),
+        serialize: value =>
+          Object.fromEntries(
+            entries.filter(([name]) => name in value).map(([name, item]) => [name, item.serialize(value[name])])
+          )
+      };
+    };
+    /**
+     * What a store compares at a path: in each item of an array, and an object as its whole text
+     * @param value - the object
+     * @param path - the segments of the path
+     * @returns the text of the values found
+     */
+    const readAt = (value: any, path: string[]): string => {
+      let found = [value];
+      for (const segment of path) {
+        found = found.flatMap(item =>
+          Array.isArray(item) && segment !== "0"
+            ? item.flat(9).map(entry => entry?.[segment])
+            : [item !== null && typeof item === "object" ? item[segment] : undefined]
+        );
+      }
+      return JSON.stringify(found.filter(item => item !== undefined));
+    };
+    /**
+     * @param value - the object
+     * @returns a path in it, the index of an item being optional
+     */
+    const pathIn = (value: any): string[] => {
+      const path: string[] = [];
+      for (let current = value; current !== null && typeof current === "object" && random(8) > 0;) {
+        const key = pick(Object.keys(current));
+        if (key === undefined) break;
+        if (!Array.isArray(current) || random(2) > 0) path.push(key);
+        current = current[key];
+      }
+      return path.length ? path : [pick(NAMES)];
     };
     let accepted = 0;
     let refused = 0;
-    for (let run = 0; run < 3000; run++) {
-      const { stored, sent, value } = object(3);
-      const path = Array.from({ length: random(5) + 1 }, () => pick([...NAMES, "0"]));
-      // What a store compares: the value at the path, in each item of an array, an object as its whole text
-      let read = [value];
-      for (const segment of path) {
-        read = read.flatMap(item =>
-          Array.isArray(item) && segment !== "0"
-            ? item.flat(9).map(entry => entry?.[segment])
-            : [typeof item === "object" ? item[segment] : undefined]
-        );
+    let named = 0;
+    for (let run = 0; run < 4000; run++) {
+      const { stored, sent, value, serialize } = object(3);
+      // Declaring its JSON form, a model is stored as this form: `Stored` is the declared type, without any marker
+      const isStored = random(2) === 0;
+      const Schemas = { Output: sent, Stored: isStored ? sent : stored, ServerOnly: stored };
+      const saved = isStored ? serialize(value) : value;
+      class Sent extends UuidModel {
+        static Metadata: any = { Schemas };
+        /** @returns what is saved */
+        toJSON(): any {
+          return saved;
+        }
+        /** @returns the default public form, or one made from it */
+        toDTO(): any {
+          return isStored ? super.toDTO() : serialize(super.toDTO());
+        }
       }
-      const text = JSON.stringify(read.filter(item => item !== undefined));
-      const context = `${path.join(".")} in ${JSON.stringify({ stored, sent, value })}`;
-      if (isComparablePath({ Output: sent, Stored: stored }, path)) {
-        assert.ok(!text.includes(MARKER), context);
+      const answer = JSON.parse(JSON.stringify(toPublicForm(new Sent())));
+      const path = random(10) === 0 ? [pick(NAMES), pick(NAMES)] : pathIn(value);
+      const context = `${path.join(".")} in ${JSON.stringify({ stored, sent, value, answer })}`;
+      const kept = readAt(saved, path);
+      const hidden = kept !== readAt(answer, path);
+      if (hidden && isComparablePath({ ...Schemas, ServerOnly: undefined }, path)) named++;
+      if (isComparablePath(Schemas, path)) {
+        assert.ok(!hidden, context);
         accepted++;
       } else {
-        // Refused for a reason: hidden, an object, or nothing there
-        assert.ok(text === "[]" || text.includes(MARKER) || text.includes("{"), context);
+        // Refused for a reason: not what is sent, not described, an object, or nothing there
+        assert.ok(hidden || kept.includes("not described") || kept === "[]" || kept.includes("{"), context);
         refused++;
       }
     }
-    assert.ok(accepted > 200 && refused > 200, `${accepted} accepted, ${refused} refused`);
+    assert.ok(
+      accepted > 200 && refused > 200 && named > 20,
+      `${accepted} accepted, ${refused} refused, ${named} named`
+    );
   }
 }

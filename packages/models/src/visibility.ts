@@ -331,7 +331,7 @@ export function isOutputPath(output: any, path: string[]): boolean {
  * Whether a client query can compare or sort on the attribute at a path: which objects match tells its value, so it has
  * to be a value the client sees
  *
- * The output schema of the model decides alone. It has to declare the attribute, and to say what it holds:
+ * The output schema of the model has to declare the attribute, and to say what it holds:
  *
  * - nothing is comparable without output schema, or with one that does not describe what is sent: marked `$open` (the
  *   `toDTO()` or `toJSON()` of the model does not declare its return type), or written by a former compiler
@@ -340,15 +340,17 @@ export function isOutputPath(output: any, path: string[]): boolean {
  * - nor is an object: a store may compare its whole JSON text, with the attributes that are not sent. Whether it is null
  *   can be asked;
  * - nor is an attribute stored with another type than the one sent (`Schemas.Stored`): the client sees something
- *   computed from it.
+ *   computed from it;
+ * - nor is what the model keeps for the server (`Schemas.ServerOnly`), even named by the declared type of its `toJSON()`:
+ *   the default `toDTO()` removes it.
  * @param schemas - the schemas of the model
  * @param path - the segments of the path
  * @param nullOnly - the query only asks whether the attribute is null
  * @returns true when it can
  */
 export function isComparablePath(schemas: any, path: string[], nullOnly: boolean = false): boolean {
-  const { Output: output, Stored: stored } = schemas ?? {};
-  if (!output || output.$webda === "toDto$auto") {
+  const { Output: output, Stored: stored, ServerOnly: serverOnly } = schemas ?? {};
+  if (!output || output.$webda === "toDto$auto" || isServerOnlyPath(serverOnly, path)) {
     return false;
   }
   const typesAt = (schema: any) =>

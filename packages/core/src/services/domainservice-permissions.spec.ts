@@ -1401,6 +1401,41 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
   }
 
   @test
+  async whatTheAnswerLeavesOutCannotBeCompared() {
+    // The declared type names an attribute of the held object that is kept for the server
+    const before = Quote.Metadata;
+    const creds = { type: "object", properties: { label: { type: "string" }, hash: { type: "string" } } };
+    const Schemas = quoteSchemas("uuid", "title");
+    Schemas.Output.properties.creds = Schemas.Stored.properties.creds = creds;
+    const ServerOnly = { properties: { creds: { properties: { hash: { serverOnly: true } } } } };
+    class QuoteLeaf extends Quote {}
+    const metadata = (value: any) => ({ value: { ...before, ...value }, configurable: true, writable: true });
+    await Quote.create({ uuid: "q1", title: "one", client: "task-a", creds: { label: "l", hash: "secret" } } as any);
+    const list = async (q: string) => {
+      const { status, body } = await this.request(USER_A, "PUT", "/perm/permTasks/task-a/quotes", { q });
+      return status === 200 ? body.results.length : status;
+    };
+    try {
+      Object.defineProperty(Quote, "Metadata", metadata({ Schemas: { ...Schemas, ServerOnly } }));
+      assert.strictEqual(await list("creds.label = 'l'"), 1);
+      for (const value of ["secret", "nope"]) {
+        assert.strictEqual(await list(`creds.hash = '${value}'`), 400);
+        assert.strictEqual(await list(`creds.hash LIKE '${value.substring(0, 2)}%'`), 400);
+      }
+      assert.strictEqual(await list("ORDER BY creds.hash ASC"), 400);
+      // A parent class says it, the module of the subclass does not
+      Object.defineProperty(QuoteLeaf, "Metadata", metadata({ Schemas }));
+      assertVisibleFields(new QueryValidator("creds.label = 'l'"), QuoteLeaf);
+      assert.throws(
+        () => assertVisibleFields(new QueryValidator("creds.hash = 'secret'"), QuoteLeaf),
+        /Unknown field "creds.hash"/
+      );
+    } finally {
+      Object.defineProperty(Quote, "Metadata", metadata({}));
+    }
+  }
+
+  @test
   async theParentOfARouteMayBeHidden() {
     await Quote.create({ uuid: "q1", title: "one", margin: "secret", client: "task-a" } as any);
     await Quote.create({ uuid: "q2", title: "one", margin: "secret", client: "task-b" } as any);

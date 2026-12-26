@@ -91,7 +91,7 @@ function insertedParts(original: string, edit: Edit, at: number): SpanMapping[] 
   const add = (to: number, start: number) => {
     if (to > end) {
       // The whole name, or one character of anything else
-      const name = /^[A-Za-z_$][\w$]*|/.exec(original.slice(start))![0] || original[start];
+      const name = /^[A-Za-z_$][\w$]*|/.exec(original.slice(start))![0] || original[start] || "";
       spans.push([at + end, to - end, start, name.length, SpanMapKind.Atom, DIAGNOSTICS_ONLY]);
     }
     end = to;

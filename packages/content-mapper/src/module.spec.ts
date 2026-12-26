@@ -1182,7 +1182,7 @@ export class Empty {}
       try {
         const { errors, module } = generateWebdaModule(session.ctx, { appPath: tmpDir, namespace: "Test" });
         const message = (tag: string, place: string) =>
-          `${join(tmpDir, "src", "users.model.ts")}: @${tag} is not read ${place}: TypeScript ignores this comment. ` +
+          `${tmpDir.replace(/\\/g, "/")}/src/users.model.ts: @${tag} is not read ${place}: TypeScript ignores this comment. ` +
           "Write it in the last comment above the attribute, on a line of its own";
         expect(errors).toEqual([
           message("serverOnly", "before same in User"),

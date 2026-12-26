@@ -274,6 +274,27 @@ function primaryKeyFields(model: any): string[] {
 }
 
 /**
+ * Primary key of the target of a relation
+ * @param reference - what the relation holds: the key itself, a relation object (`ModelLink`), or an object with the
+ * key fields next to a copy of other attributes
+ * @param model - model class of the target
+ * @returns the key, an empty string when the reference has none
+ */
+export function referenceKey(reference: any, model: any): any {
+  if (typeof reference !== "object" || reference === null) {
+    return reference ?? "";
+  }
+  const fields = primaryKeyFields(model);
+  if (fields.every(field => reference[field] !== undefined)) {
+    return fields.length === 1
+      ? reference[fields[0]]
+      : Object.fromEntries(fields.map(field => [field, reference[field]]));
+  }
+  // `uuid` names the key of a stored copy whatever the primary key of the model
+  return typeof reference.getPrimaryKey === "function" ? reference.getPrimaryKey() : (reference.uuid ?? "");
+}
+
+/**
  * Update mutation: like the REST update, the sanitized input (its texts with the modes of the model) is loaded onto
  * the stored object, so the stored behavior state is kept
  * @param model - model class

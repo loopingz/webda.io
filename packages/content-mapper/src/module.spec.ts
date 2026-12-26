@@ -1399,6 +1399,30 @@ export class User extends Model {
     );
   });
 
+  it("reads the comments of a type one by one", () => {
+    const { errors } = visibilityErrors({
+      "app/src/users.model.ts": `import { Model } from "@webda/models";
+export class User extends Model {
+  hash: string; /** The hash. @serverOnly */ /* Its own text */
+  name: string; /* Other text */ /** The label */ label: string; /**/ /** @readOnly */ code: string;
+}
+`
+    });
+    expect(errors.sort()).toEqual([
+      unread("src/users.model.ts", "readOnly", "before code in User"),
+      unread("src/users.model.ts", "serverOnly", "before name in User")
+    ]);
+  });
+
+  it.each(["//", "/", "//\n", "/**/"])("checks a file of 1 MB of %j", unit => {
+    const { errors } = visibilityErrors({
+      "app/src/users.model.ts":
+        'import { Model } from "@webda/models";\n' +
+        `export class User extends Model {\n  hash: string; /** @serverOnly */ //${unit.repeat(1_000_000 / unit.length)}\n}\n`
+    });
+    expect(errors).toEqual([unread("src/users.model.ts", "serverOnly", "at the end of User")]);
+  });
+
   it("only checks the visibility tags of the files of the project", () => {
     const { errors } = visibilityErrors({
       "application/held.ts": "export interface Held { a: string; /** @serverOnly */ b: string }\n",

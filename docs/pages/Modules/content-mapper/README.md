@@ -100,6 +100,8 @@ export default defineConfig({
 });
 ```
 
+Vitest keeps the transformed files on disk (`fsModuleCache`). Those of another version of the plugin are not used again.
+
 ## Entry points
 
 | Export                                | Use                                                        |

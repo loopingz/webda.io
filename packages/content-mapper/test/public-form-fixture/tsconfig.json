@@ -7,5 +7,5 @@
     "noEmit": true,
     "types": []
   },
-  "include": ["src/**/*.ts", "lib/**/*.ts"]
+  "include": ["src/**/*.ts", "packages/**/*.ts"]
 }

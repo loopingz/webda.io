@@ -462,22 +462,37 @@ export function packageRootOf(fileName: string): string | undefined {
 }
 
 /** `Import` target → model name, per dependency package directory. */
-const dependencyModelsCache = new Map<string, Map<string, string>>();
+const dependencyModelsCache = new Map<string, Map<string, DependencyModel>>();
+
+/** A model a dependency package declares in its `webda.module.json`. */
+export interface DependencyModel {
+  /** Namespaced name of the model. */
+  name: string;
+  /** Directory of the package. */
+  root: string;
+  /**
+   * Whether a former compiler wrote the module: it read `toDto()` for the output schema, and did not see the server-only
+   * attributes of the classes of the packages this one uses.
+   */
+  former: boolean;
+}
 
 /**
  * Models a dependency package declares in its `webda.module.json`, keyed by
  * their `Import` target.
  * @param root - the dependency's package directory
- * @returns import target → namespaced model name
+ * @returns import target → model
  */
-function dependencyModels(root: string): Map<string, string> {
+function dependencyModels(root: string): Map<string, DependencyModel> {
   let models = dependencyModelsCache.get(root);
   if (models) return models;
   models = new Map();
   try {
     const module = JSON.parse(readFileSync(join(root, "webda.module.json"), "utf8"));
     for (const [name, entry] of Object.entries<any>(module.models ?? {})) {
-      if (typeof entry?.Import === "string") models.set(entry.Import, name);
+      if (typeof entry?.Import !== "string") continue;
+      const former = String(entry.Schemas?.Output?.$webda).startsWith("toDto$");
+      models.set(entry.Import, { name, root, former });
     }
   } catch {
     // No module, or not readable: the package declares no models
@@ -487,7 +502,7 @@ function dependencyModels(root: string): Map<string, string> {
 }
 
 /**
- * Name of a model declared by a dependency package, as its own
+ * A model declared by a dependency package, as its own
  * `webda.module.json` records it.
  *
  * The class is matched on its `Import` target: the declaring file relative to
@@ -496,9 +511,9 @@ function dependencyModels(root: string): Map<string, string> {
  * @param fileName - file declaring the class
  * @param className - exported name of the class
  * @param appPath - the project being compiled, whose own module is skipped
- * @returns the namespaced model name, when the dependency declares one
+ * @returns the model, when the dependency declares one
  */
-export function dependencyModelName(fileName: string, className: string, appPath: string): string | undefined {
+export function dependencyModel(fileName: string, className: string, appPath: string): DependencyModel | undefined {
   const root = packageRootOf(fileName);
   if (!root || root === appPath) return undefined;
   const models = dependencyModels(root);
@@ -508,16 +523,16 @@ export function dependencyModelName(fileName: string, className: string, appPath
     .replace(/(\.d)?\.[cm]?[jt]sx?$/, "");
   const paths = path.startsWith("src/") ? [path, `lib/${path.substring(4)}`] : [path];
   for (const candidate of paths) {
-    const name = models.get(`${candidate}:${className}`);
-    if (name) return name;
+    const model = models.get(`${candidate}:${className}`);
+    if (model) return model;
   }
   // A default export is recorded as `:default`; only trust it when it is the
   // file's only one.
   const defaults = paths.flatMap(candidate => {
-    const name = models.get(`${candidate}:default`);
-    return name ? [name] : [];
+    const model = models.get(`${candidate}:default`);
+    return model ? [model] : [];
   });
-  return defaults.length === 1 && defaults[0].split("/").pop() === className ? defaults[0] : undefined;
+  return defaults.length === 1 && defaults[0].name.split("/").pop() === className ? defaults[0] : undefined;
 }
 
 /**

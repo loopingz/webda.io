@@ -77,6 +77,11 @@ export interface ConverterOptions {
    * They are left out of every other schema, whatever the mode.
    */
   keepServerOnly?: boolean;
+  /**
+   * Read the attributes of a nested class from the class itself when it has a `toJSON()` returning an object: the
+   * attributes a class keeps for the server are said by the class, not by the type its `toJSON()` declares.
+   */
+  classShape?: boolean;
   /** Representation for `Buffer` / `ArrayBuffer`. */
   bufferStrategy?: BufferStrategy;
 }
@@ -121,6 +126,8 @@ export class SchemaConverter {
   private readonly booleanDefaultFalse: boolean;
   /** Whether the `@serverOnly` properties are kept: the stored form of a model. */
   private readonly keepServerOnly: boolean;
+  /** Whether a nested class is read from its attributes, whatever object its `toJSON()` declares. */
+  private readonly classShape: boolean;
   /**
    * Buffer strategy
    */
@@ -142,6 +149,7 @@ export class SchemaConverter {
     this.mode = options.mode ?? "input";
     this.booleanDefaultFalse = !options.disableBooleanDefaultToFalse;
     this.keepServerOnly = options.keepServerOnly === true;
+    this.classShape = options.classShape === true;
     this.bufferStrategy = options.bufferStrategy ?? "base64";
   }
 
@@ -520,7 +528,11 @@ export class SchemaConverter {
         const returned = this.checker.typeToString(serialized);
         // A `toJSON(): this` says nothing new; only a concrete return type is
         // worth substituting for the class shape.
-        if (returned !== typeName && !(flags & TypeFlags.Any)) {
+        const ignored =
+          this.classShape &&
+          (flags & TypeFlags.Object) !== 0 &&
+          ownSerialiser(type, "toJSON", this.checker, this.project) !== undefined;
+        if (returned !== typeName && !(flags & TypeFlags.Any) && !ignored) {
           this.property(this.simplifyIntersection(serialized), definition, path, node, depth + 1);
           return KEEP;
         }

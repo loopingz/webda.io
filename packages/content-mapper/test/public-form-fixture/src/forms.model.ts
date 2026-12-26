@@ -2,7 +2,8 @@
  * Models declaring their public form in every way: `Output` follows the declared return type of their `toDTO()`, or of
  * their `toJSON()`, and says when it is not known.
  */
-import { Credential, Dated } from "../lib/models/lib/model.model.js";
+import { Credential, Dated } from "../packages/models/src/model.model.js";
+import { FormerCredential, Restated } from "../packages/vault/src/vault.js";
 
 /** Keeps the public form of its base classes. */
 export class Plain extends Dated {
@@ -139,4 +140,11 @@ export class Holder extends Dated {
   /** @SchemaIgnore */
   internal: string;
   protected own: string;
+}
+
+/** Holds the classes of another package whose `toJSON()` says nothing of their server-only attributes. */
+export class Borrower extends Dated {
+  former: FormerCredential;
+  restated: Restated[];
+  at: Date;
 }

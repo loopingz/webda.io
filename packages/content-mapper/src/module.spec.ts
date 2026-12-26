@@ -1142,6 +1142,56 @@ describe("module primary key separator", () => {
     }
   });
 
+  it("refuses to extend a model built by a former compiler", () => {
+    const tmpDir = realpathSync(mkdtempSync(join(tmpdir(), "content-mapper-former-")));
+    try {
+      /**
+       * Write a file of the project.
+       * @param path - its path
+       * @param content - its content, an object as JSON
+       */
+      const write = (path: string, content: string | object) => {
+        mkdirSync(dirname(join(tmpDir, path)), { recursive: true });
+        writeFileSync(join(tmpDir, path), typeof content === "string" ? content : JSON.stringify(content));
+      };
+      write("node_modules/@webda/models/package.json", { name: "@webda/models", types: "index.d.ts" });
+      write("node_modules/@webda/models/index.d.ts", "export class Model { uuid: string; }\n");
+      for (const [name, marker] of [
+        ["former", "toDto$auto"],
+        ["current", "toDTO$auto"]
+      ]) {
+        write(`node_modules/${name}/package.json`, { name, types: "lib/index.d.ts" });
+        write(
+          `node_modules/${name}/lib/index.d.ts`,
+          'import { Model } from "@webda/models";\nexport declare class Account extends Model {}\n'
+        );
+        write(`node_modules/${name}/webda.module.json`, {
+          models: { [`${name}/Account`]: { Import: "lib/index:Account", Schemas: { Output: { $webda: marker } } } }
+        });
+      }
+      write("package.json", { name: "app" });
+      write("tsconfig.json", { compilerOptions: { strict: false, types: [] }, include: ["src/**/*"] });
+      write(
+        "src/users.model.ts",
+        'import { Account as Former } from "former";\nimport { Account as Current } from "current";\n' +
+          "export class One extends Former {}\nexport class Two extends One {}\nexport class Three extends Current {}\n"
+      );
+      const session = openSession(join(tmpDir, "tsconfig.json"), tmpDir);
+      try {
+        const { errors, module } = generateWebdaModule(session.ctx, { appPath: tmpDir, namespace: "Test" });
+        expect(module.models["Test/Two"].Ancestors).toEqual(["Test/One", "former/Account"]);
+        const reason =
+          'extends former/Account of the package "former", built by a former version of the Webda compiler: which of ' +
+          "its attributes are only for the server is not known. Rebuild or upgrade this package first";
+        expect(errors).toEqual([`Test/One ${reason}`, `Test/Two ${reason}`]);
+      } finally {
+        session.dispose();
+      }
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it("handles declarative WEBDA_ACTIONS, bare @NotEnumerable, ModelLinksMap, unresolvable ModelLinksAny, and unexported parameters", () => {
     const tmpDir = realpathSync(mkdtempSync(join(tmpdir(), "content-mapper-mod-")));
     try {

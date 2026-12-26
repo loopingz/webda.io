@@ -74,6 +74,15 @@ describe("the public form of a model", () => {
     expect((ServerOnly as any).definitions.Credential).toEqual({ properties: { hash: { serverOnly: true } } });
   });
 
+  it("reads the server-only attributes from the classes, whatever their toJSON() declares", () => {
+    const { ServerOnly } = schemasOf("Borrower") as any;
+    expect(Object.keys(ServerOnly.properties)).toEqual(["former", "restated"]);
+    expect(ServerOnly.definitions).toEqual({
+      FormerCredential: { properties: { hash: { serverOnly: true } } },
+      Restated: { properties: { hash: { serverOnly: true } } }
+    });
+  });
+
   it("says which attributes an open object never holds, and which object is not known", () => {
     const { Output, Stored } = schemasOf("Holder");
     expect(Output.propertyNames).toEqual({ not: { enum: ["hash", "internal", "own"] } });

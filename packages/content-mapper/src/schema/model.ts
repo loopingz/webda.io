@@ -86,11 +86,17 @@ export function generateModelSchemas(declaration: ClassDeclaration, options: Mod
    * @param mode - which view to build
    * @param explicit - the declared type, when the model provides one
    * @param marker - the `$webda` value for whichever applied
+   * @param classShape - read the nested classes from their attributes, whatever their `toJSON()` declares
    * @returns the schema
    */
-  const build = (mode: "dto-in" | "dto-out" | "output", explicit: Type | undefined, marker: string): JSONSchema7 => {
+  const build = (
+    mode: "dto-in" | "dto-out" | "output",
+    explicit: Type | undefined,
+    marker: string,
+    classShape: boolean = false
+  ): JSONSchema7 => {
     // Stored is the only view with the `@serverOnly` properties
-    const converter = new SchemaConverter({ project, checker, mode, keepServerOnly: mode === "output" });
+    const converter = new SchemaConverter({ project, checker, mode, keepServerOnly: mode === "output", classShape });
     const schema = explicit ? converter.fromType(explicit, declaration) : converter.fromNode(declaration);
     schema.$webda = marker;
     return schema;
@@ -105,8 +111,8 @@ export function generateModelSchemas(declaration: ClassDeclaration, options: Mod
   const storedType = toJSON && checker.getReturnTypeOfSignature(toJSON);
   const stored = hasGeneratedJSON(classType, checker, project) ? undefined : (ownJSON?.returns ?? storedType);
   const Stored = build("output", stored, stored ? "toJSON$return" : "toJSON$auto");
-  // The return type of an explicit `toJSON` says nothing of the attributes of the class: read them from its shape
-  const ServerOnly = pruneServerOnly(stored ? build("output", undefined, "toJSON$auto") : Stored);
+  // The return type of an explicit `toJSON` says nothing of the attributes of a class: read them from its shape
+  const ServerOnly = pruneServerOnly(build("output", undefined, "toJSON$auto", true));
 
   /**
    * The Output schema: what the `toDTO()` of the model declares, or its `toJSON()` that the default `toDTO()` sends.

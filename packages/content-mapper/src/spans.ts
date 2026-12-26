@@ -12,14 +12,15 @@
  * - **gap** (no edit) — `Verbatim`, identical length. Positions are unchanged, so
  *   every existing column outside a rewritten region is exact.
  * - **replacement** — the identifier is re-found in the generated text and mapped
- *   `Verbatim` (equal length, so it stays rename-safe); the surrounding generated
- *   text is `Atom`, which keeps diagnostics anchored on the declaration.
- * - **pure insertion** (`start === end`) — deliberately *unmapped*. The protocol
- *   treats gaps as fully synthesised content, which is exactly right for a
- *   generated `loadParameters()`: a diagnostic inside it is reported against the
- *   generated snippet rather than being falsely attributed to authored code.
+ *   `Verbatim` (equal length, so it stays rename-safe), as is what the generator
+ *   copied from the authored text; the surrounding generated text is `Atom`, which
+ *   keeps diagnostics anchored on the declaration.
+ * - **pure insertion** (`start === end`) — `Atom` on the construct that caused it, for
+ *   the diagnostics only: no hover nor rename goes there. This is where the build
+ *   reports them too ({@link ./positions.ts}). Unmapped when the edit names no construct:
+ *   TypeScript then shows the generated snippet.
  */
-import type { Edit } from "./plan.ts";
+import { appliedEdits, type Edit, type EditOrigin } from "./plan.ts";
 
 /** `[virtualStart, virtualLength, originalStart, originalLength, kind, features?]` */
 export type SpanMapping = [number, number, number, number, number, number?];
@@ -33,6 +34,9 @@ export const SpanMapKind = {
   /** Corresponding, and diagnostics display the original text. */
   Alias: 2
 } as const;
+
+/** `SpanMapFeature` of a span that only the diagnostics use: they ignore the features. */
+const DIAGNOSTICS_ONLY = 0;
 
 /** Result of splicing a plan into one file. */
 export interface MappedText {
@@ -49,13 +53,64 @@ export interface MappedText {
 const IDENT = /[A-Za-z_$][\w$]*/;
 
 /**
+ * Parts of a replacement that are in the authored text too: the name the edit is about, and what it copies
+ * @param original - authored file text
+ * @param edit - the replacement
+ * @returns the parts, in order
+ */
+function authoredParts(original: string, edit: Edit): Omit<EditOrigin, "copied">[] {
+  const copies = (edit.origins ?? []).filter(origin => origin.copied);
+  const anchor = edit.anchor ?? edit.start;
+  const match = IDENT.exec(original.slice(anchor, edit.end));
+  if (!match) return copies;
+  const name = { at: edit.text.indexOf(match[0]), length: match[0].length, start: anchor + match.index };
+  const [first] = copies;
+  // A name met in a copy, or after it, is already mapped
+  if (name.at < 0 || (first && (name.at + name.length > first.at || name.start + name.length > first.start))) {
+    return copies;
+  }
+  return [name, ...copies];
+}
+
+/**
+ * Map an insertion to what caused it
+ * @param original - authored file text
+ * @param edit - the insertion
+ * @param at - its offset in the generated text
+ * @returns its spans, none when what caused it is unknown
+ */
+function insertedParts(original: string, edit: Edit, at: number): SpanMapping[] {
+  if (edit.anchor === undefined) return [];
+  const spans: SpanMapping[] = [];
+  let end = 0;
+  /**
+   * Map the text up to an offset
+   * @param to - the offset in the insertion
+   * @param start - what it is for, in the authored text
+   */
+  const add = (to: number, start: number) => {
+    if (to > end) {
+      // The whole name, or one character of anything else
+      const name = /^[A-Za-z_$][\w$]*|/.exec(original.slice(start))![0] || original[start];
+      spans.push([at + end, to - end, start, name.length, SpanMapKind.Atom, DIAGNOSTICS_ONLY]);
+    }
+    end = to;
+  };
+  for (const origin of edit.origins ?? []) {
+    add(origin.at, edit.anchor);
+    add(origin.at + origin.length, origin.start);
+  }
+  add(edit.text.length, edit.anchor);
+  return spans;
+}
+
+/**
  * Apply edits and record the span map in one pass.
  * @param original - authored file text
  * @param edits - this file's edits, any order
  * @returns generated text plus its span map
  */
 export function buildMappedText(original: string, edits: Edit[]): MappedText {
-  const sorted = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);
   const mappings: SpanMapping[] = [];
   let out = "";
   let cursor = 0;
@@ -66,37 +121,34 @@ export function buildMappedText(original: string, edits: Edit[]): MappedText {
     out += original.slice(oStart, oStart + len);
   };
 
-  for (const edit of sorted) {
-    // Overlapping edits would corrupt the map; the planner reports them separately.
-    if (edit.start < cursor) continue;
+  for (const edit of appliedEdits(edits)) {
     verbatim(cursor, edit.start - cursor);
 
     if (edit.start === edit.end) {
-      // Synthesised: leave it unmapped so diagnostics are attributed honestly.
+      mappings.push(...insertedParts(original, edit, out.length));
       out += edit.text;
       cursor = edit.end;
       continue;
     }
 
-    const originalSlice = original.slice(edit.start, edit.end);
-    const originalLength = edit.end - edit.start;
-    const name = IDENT.exec(originalSlice)?.[0];
-    const vName = name ? edit.text.indexOf(name) : -1;
-    const oName = name ? edit.start + originalSlice.indexOf(name) : -1;
-
-    if (name && vName >= 0) {
-      if (vName > 0) {
-        mappings.push([out.length, vName, edit.start, originalLength, SpanMapKind.Atom]);
+    /**
+     * Map a part to the whole of what is replaced
+     * @param from - its start in the replacement
+     * @param to - its end
+     */
+    const atom = (from: number, to: number) => {
+      if (to > from) {
+        mappings.push([out.length + from, to - from, edit.start, edit.end - edit.start, SpanMapKind.Atom]);
       }
+    };
+    let end = 0;
+    for (const part of authoredParts(original, edit)) {
+      atom(end, part.at);
       // Equal-length verbatim span: the only kind that is edit-safe, so rename works.
-      mappings.push([out.length + vName, name.length, oName, name.length, SpanMapKind.Verbatim]);
-      const tail = edit.text.length - vName - name.length;
-      if (tail > 0) {
-        mappings.push([out.length + vName + name.length, tail, edit.start, originalLength, SpanMapKind.Atom]);
-      }
-    } else {
-      mappings.push([out.length, edit.text.length, edit.start, originalLength, SpanMapKind.Atom]);
+      mappings.push([out.length + part.at, part.length, part.start, part.length, SpanMapKind.Verbatim]);
+      end = part.at + part.length;
     }
+    atom(end, edit.text.length);
 
     out += edit.text;
     cursor = edit.end;

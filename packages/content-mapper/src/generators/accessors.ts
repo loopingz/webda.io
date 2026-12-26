@@ -19,7 +19,7 @@ import type { SourceFile } from "typescript/ast";
 import * as is from "typescript/ast/is";
 import { DEFAULT_COERCIONS } from "../coercions.ts";
 import { classesOf, isStatic, memberName } from "../context.ts";
-import type { AnalysisContext, Edit, FileEdits, Generator } from "../plan.ts";
+import type { AnalysisContext, Edit, EditOrigin, FileEdits, Generator } from "../plan.ts";
 import { ValueImports } from "./imports.ts";
 
 /** Widened setter type + coercion expression for registry types. */
@@ -151,6 +151,12 @@ interface Resolved {
   ctorValues?: string[];
   /** Author's initialiser, relocated into the getter as a fallback. */
   defaultExpr?: string;
+  /** Offset of the initialiser in the file. */
+  defaultStart?: number;
+  /** Offset of the declared type in the file. */
+  typeStart: number;
+  /** Length of the declared type, as `typeText` can end with an added `| undefined`. */
+  typeLength: number;
   /**
    * Start
    */
@@ -457,28 +463,46 @@ function indentAt(text: string, offset: number): string {
 /**
  * Render the generated members for one resolved property.
  * @param r - the resolved coercion
- * @returns generated TypeScript source
+ * @returns generated TypeScript source, and what it copies from the authored one
  */
-function render(r: Resolved): string {
+function render(r: Resolved): { text: string; origins: EditOrigin[] } {
   const slot = `${r.storageExpr}[${JSON.stringify(r.name)}]`;
   const i = r.indent;
 
   if (r.kind === "relation-initializer") {
     // Not assignable, so no accessor pair — just a readonly initialised field.
-    return `readonly ${r.name}: ${r.typeText} = new ${r.runtimeClass}(${r.ctorArg ?? ""}) as ${r.typeText};`;
+    const field = `readonly ${r.name}: `;
+    return {
+      text: `${field}${r.typeText} = new ${r.runtimeClass}(${r.ctorArg}) as ${r.typeText};`,
+      origins: [{ at: field.length, length: r.typeLength, start: r.typeStart, copied: true }]
+    };
   }
 
   const lines: string[] = [];
-  lines.push(`get ${r.name}(): ${r.typeText} {`);
+  const getter = `get ${r.name}(): `;
+  const origins: EditOrigin[] = [{ at: getter.length, length: r.typeLength, start: r.typeStart, copied: true }];
+  /**
+   * Add a line that ends with the initialiser
+   * @param before - what precedes it
+   */
+  const pushDefault = (before: string) => {
+    const at = lines.join("\n").length + 1 + before.length;
+    origins.push({ at, length: r.defaultExpr!.length, start: r.defaultStart!, copied: true });
+    lines.push(`${before}${r.defaultExpr};`);
+  };
+  lines.push(`${getter}${r.typeText} {`);
   if (r.runtimeClass === "ModelLinksAny") {
     if (r.defaultExpr === undefined) {
       lines.push(`${i}  return ${slot} ??= new ${r.runtimeClass}(${r.ctorArg ?? ""}) as ${r.typeText};`);
     } else {
-      lines.push(`${i}  if (${slot} === undefined) this.${r.name} = ${r.defaultExpr};`);
+      pushDefault(`${i}  if (${slot} === undefined) this.${r.name} = `);
       lines.push(`${i}  return ${slot};`);
     }
-  } else
-    lines.push(r.defaultExpr === undefined ? `${i}  return ${slot};` : `${i}  return ${slot} ?? ${r.defaultExpr};`);
+  } else if (r.defaultExpr === undefined) {
+    lines.push(`${i}  return ${slot};`);
+  } else {
+    pushDefault(`${i}  return ${slot} ?? `);
+  }
   lines.push(`${i}}`);
   lines.push(`${i}set ${r.name}(value: ${r.setterType}) {`);
 
@@ -514,7 +538,7 @@ function render(r: Resolved): string {
   }
 
   lines.push(`${i}}`);
-  return lines.join("\n");
+  return { text: lines.join("\n"), origins };
 }
 
 /**
@@ -570,7 +594,8 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
       for (const sf of ctx.sourceFiles) {
         const edits: Edit[] = [];
         const imports = new ValueImports(ctx, sf, "accessors");
-        let needsStorage = false;
+        // The first property that needs it
+        let storageAnchor: number | undefined;
 
         for (const cls of classesOf(sf)) {
           const isModel = derivesFromBase(ctx, sf, cls, MODEL_BASES);
@@ -605,6 +630,12 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
               Boolean((m as any).questionToken) ||
               (typeof typeStart === "number" && sf.text.slice(m.name.end, typeStart).includes("?"));
             const typeText = ctx.textOf(sf, m.type);
+            const authored = {
+              defaultExpr,
+              defaultStart: initializer?.getStart(),
+              typeStart: (m.type as any).getStart(),
+              typeLength: typeText.length
+            };
             const getterType = isOptional && !/\bundefined\b/.test(typeText) ? `${typeText} | undefined` : typeText;
             const start = (m as any).getStart();
             const indent = indentAt(sf.text, start);
@@ -630,7 +661,7 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
                 storageExpr,
                 setterType,
                 coerce: builtin.coerce,
-                defaultExpr,
+                ...authored,
                 start,
                 end: m.end,
                 indent
@@ -657,7 +688,7 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
                   storageExpr,
                   setterType,
                   runtimeClass: ctorValue.runtimeClass,
-                  defaultExpr,
+                  ...authored,
                   start,
                   end: m.end,
                   indent
@@ -676,6 +707,7 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
                     runtimeClass,
                     ctorArg: ctor.text,
                     ctorValues: ctor.values,
+                    ...authored,
                     start,
                     end: m.end,
                     indent
@@ -697,7 +729,7 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
                       runtimeClass,
                       ctorArg: ctor.text,
                       ctorValues: ctor.values,
-                      defaultExpr,
+                      ...authored,
                       start,
                       end: m.end,
                       indent
@@ -708,7 +740,8 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
             }
 
             if (!resolved) continue;
-            const rendered = render(resolved);
+            const { text: rendered, origins } = render(resolved);
+            const anchor = (m.name as any).getStart();
             // Whatever the generated members construct or test with
             // `instanceof` must survive emit as a value. Promoted or added
             // imports are rolled back if any name cannot be made available, so
@@ -731,9 +764,9 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
               rollback();
               continue;
             }
-            if (resolved.kind !== "relation-initializer" && !isParameters) needsStorage = true;
+            if (resolved.kind !== "relation-initializer" && !isParameters) storageAnchor ??= anchor;
             transformed = true;
-            edits.push({ start, end: m.end, text: rendered, source: "accessors" });
+            edits.push({ start, end: m.end, text: rendered, source: "accessors", anchor, origins });
           }
 
           // Any model class this generator touched gets the TypeScript 6
@@ -743,21 +776,23 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
           // accessor's value would be silently dropped from serialisation.
           // Parameters already define `toJSON()` merging `this.__storage`.
           if (transformed && !isParameters && !cls.members.some((member: any) => memberName(member) === "toJSON")) {
-            needsStorage = true;
+            const anchor = cls.name.getStart();
+            storageAnchor ??= anchor;
             const close = cls.end - 1;
             const indent = indentAt(sf.text, (cls.members[0] as any)?.getStart?.() ?? close);
-            edits.push({ start: close, end: close, text: renderToJson(indent), source: "accessors" });
+            edits.push({ start: close, end: close, text: renderToJson(indent), source: "accessors", anchor });
           }
         }
 
         if (edits.length) {
           edits.push(...imports.collect());
-          if (needsStorage && !new RegExp(`\\bWEBDA_STORAGE\\b`).test(sf.text)) {
+          if (storageAnchor !== undefined && !new RegExp(`\\bWEBDA_STORAGE\\b`).test(sf.text)) {
             edits.push({
               start: 0,
               end: 0,
               text: `import { WEBDA_STORAGE } from ${JSON.stringify(storageModule)};\n`,
-              source: "accessors"
+              source: "accessors",
+              anchor: storageAnchor
             });
           }
           out.push({ fileName: sf.fileName, edits });

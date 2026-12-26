@@ -243,6 +243,11 @@ function addOperationOptions(y: Argv, op: OperationEntry, ops: OperationsFile): 
   const paramDef = paramDefOf(op, ops);
   enterCommand(y, operationCommandName(op.id));
 
+  if (paramDef?.positional) {
+    // A string even when it looks like a number: `1e5` is not 100000
+    y.positional(paramDef.positional, { type: "string", describe: "Identifier of the object" });
+  }
+
   // Add well-known parameter options (e.g., uuidRequest -> positional uuid)
   if (paramDef?.options) {
     for (const [name, opt] of Object.entries(paramDef.options)) {
@@ -1499,13 +1504,21 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
         // Prompt for missing required properties if interactive
         const opEntry = ops?.operations[call.id];
         if (opEntry?.input && ops.schemas[opEntry.input]) {
-          const inputSchema = ops.schemas[opEntry.input];
+          // The parameters given on the command line are not missing from the body
+          const inputSchema = { ...ops.schemas[opEntry.input] };
+          if (inputSchema.properties) {
+            inputSchema.properties = Object.fromEntries(
+              Object.entries(inputSchema.properties).filter(([name]) => call.parameters[name] === undefined)
+            );
+          }
           call.input = await promptForMissingInput(call.input ?? {}, inputSchema);
         }
 
         let result: any;
         if (listOperations()[call.id]) {
+          // As a REST request: the parameters identify the object or the query, the input is the body
           const ctx = useSystem(call.input);
+          ctx.setParameters(call.parameters);
           const executeCall = async () => {
             await callOperation(ctx, call.id);
             return ctx.getOutput();
@@ -1533,7 +1546,7 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
             useLog("ERROR", `Method '${methodName}' not found on service '${serviceName}'`);
             process.exit(1);
           }
-          const inputArgs = call.input ? Object.values(call.input) : [];
+          const inputArgs = Object.values({ ...call.parameters, ...call.input });
           const executeCall = async () => service[methodName](...inputArgs);
           result = await (call.dryRun ? runDryRun(executeCall) : executeCall());
         }

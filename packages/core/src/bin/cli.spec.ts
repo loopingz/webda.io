@@ -1707,9 +1707,11 @@ class CliOperationEdgeCasesTest {
       await run("runner", "hello");
       assert.deepStrictEqual(called.pop(), ["hello"]);
       assert.deepStrictEqual(application.getConfiguration().services.Runner, { type: "Mini/Runner" });
-      // Positional uuid of a well-known request
+      // Positional uuid of a well-known request, a string even when it looks like a number
       await run("runner", "get", "abc-123");
-      assert.deepStrictEqual(called.pop(), ["get"]);
+      assert.deepStrictEqual(called.pop(), ["get", "abc-123"]);
+      await run("runner", "get", "1e5");
+      assert.deepStrictEqual(called.pop(), ["get", "1e5"]);
       // Free-form object input: nothing to prompt for
       await run("runner", "free", "--json", '{"a":1,"b":"two"}');
       assert.deepStrictEqual(called.pop(), ["free", 1, "two"]);
@@ -1720,7 +1722,7 @@ class CliOperationEdgeCasesTest {
       assert.deepStrictEqual(application.getConfiguration().services.Listed, { type: "Mini/Listed" });
       assert.deepStrictEqual(
         exit.mock.calls.map(call => call[0]),
-        [0, 0, 0, 0]
+        [0, 0, 0, 0, 0]
       );
     } finally {
       error.mockRestore();
@@ -1931,5 +1933,161 @@ class CliOperationEdgeCasesTest {
       exit.mockRestore();
       rmSync(app, { recursive: true, force: true });
     }
+  }
+}
+
+@suite
+class CliOperationParametersTest {
+  /** Folder of the application */
+  app: string;
+
+  /**
+   * Create an application with a persisted model, its operations being the ones the DomainService registers
+   */
+  beforeEach() {
+    this.app = realpathSync(mkdtempSync(join(tmpdir(), "webda-cli-params-")));
+    const properties = { uuid: { type: "string" }, title: { type: "string" }, priority: { type: "number" } };
+    const model = { type: "object", properties, required: ["title"] };
+    const archive = {
+      type: "object",
+      properties: { reason: { type: "string" }, days: { type: "number" }, silent: { type: "boolean" } },
+      required: ["reason"],
+      "x-webda-arguments": ["reason", "days", "silent"]
+    };
+    const request = {
+      ...archive,
+      properties: { uuid: { type: "string" }, ...archive.properties },
+      required: ["uuid", "reason"],
+      "x-webda-arguments": ["uuid", ...archive["x-webda-arguments"]]
+    };
+    write(join(this.app, "package.json"), {
+      name: "mini",
+      version: "1.0.0",
+      type: "module",
+      webda: { namespace: "Mini" }
+    });
+    write(join(this.app, "webda.config.json"), {
+      version: 4,
+      services: {
+        Tasks: { type: "Webda/MemoryStore", models: ["Mini/Task"], persistence: { path: join(this.app, "tasks.db") } },
+        DomainService: { type: "Webda/DomainService" }
+      }
+    });
+    write(
+      join(this.app, "task.js"),
+      `import { UuidModel } from "@webda/models";
+export class Task extends UuidModel {
+  static getPermissionQuery() { return { query: "priority > 0", partial: false }; }
+  async canAct() { return true; }
+  async archive(...args) { return { title: this.title, args }; }
+}
+`
+    );
+    const packages = join(this.app, "node_modules/@webda");
+    mkdirSync(packages, { recursive: true });
+    for (const name of ["core", "models"]) {
+      symlinkSync(fileURLToPath(new URL(`../../../${name}`, import.meta.url)), join(packages, name));
+    }
+    write(join(this.app, "webda.module.json"), {
+      ...webdaModule({}),
+      models: {
+        "Mini/Task": {
+          Identifier: "Mini/Task",
+          Import: "task.js:Task",
+          Plural: "Tasks",
+          PrimaryKey: ["uuid"],
+          Ancestors: ["Webda/UuidModel"],
+          Subclasses: [],
+          Relations: {},
+          Reflection: {},
+          Events: [],
+          Actions: { archive: {} },
+          ActionsAccess: true,
+          Schemas: { Input: model, Output: model, Stored: model }
+        }
+      },
+      schemas: { "Mini/Task.archive.input": archive }
+    });
+    write(join(this.app, ".webda/operations.json"), {
+      operations: Object.fromEntries(
+        [
+          ["Task.Create", "Mini/Task?"],
+          ["Task.Get", "uuidRequest"],
+          ["Tasks.Query", "searchRequest"],
+          ["Task.Archive", "Mini/Task.archive.request"]
+        ].map(([id, input]) => [id, { id, input, output: "void" }])
+      ),
+      schemas: { "Mini/Task?": { ...model, required: [] }, "Mini/Task.archive.request": request }
+    });
+  }
+
+  /**
+   * Remove the application
+   */
+  afterEach() {
+    rmSync(this.app, { recursive: true, force: true });
+  }
+
+  /**
+   * Run the compiled CLI in its own process: the objects are read back from the store file
+   * @param argv - the arguments
+   * @returns the exit code, the JSON written on the standard output and the error output
+   */
+  run(...argv: string[]): { status: number; output: any; stderr: string } {
+    const cli = fileURLToPath(new URL("../../lib/bin/cli.js", import.meta.url));
+    const { status, stdout, stderr } = spawnSync(process.execPath, [cli, ...argv], {
+      cwd: this.app,
+      env: { ...process.env, WEBDA_APP_PATH: this.app },
+      encoding: "utf-8",
+      timeout: 60000
+    });
+    return { status, output: stdout.startsWith("{") ? JSON.parse(stdout) : stdout, stderr };
+  }
+
+  /**
+   * The body, the uuid, the query and the action parameters reach the operations
+   */
+  @test
+  parametersReachTheOperations() {
+    write(join(this.app, "second.json"), { title: "second", priority: 2 });
+    const uuids: string[] = [];
+    for (const [title, ...body] of [
+      ["first", "--json", '{"title":"first","priority":1}'],
+      ["second", "--file", join(this.app, "second.json")],
+      ["third", "--title", "third", "--priority", "3"]
+    ]) {
+      const { status, output, stderr } = this.run("task", "create", ...body);
+      assert.strictEqual(status, 0, stderr);
+      assert.strictEqual(output.title, title);
+      uuids.push(output.uuid);
+    }
+    const [first, second, third] = uuids;
+
+    const get = this.run("task", "get", second);
+    assert.strictEqual(get.status, 0, get.stderr);
+    assert.deepStrictEqual([get.output.uuid, get.output.title, get.output.priority], [second, "second", 2]);
+    const missing = this.run("task", "get", "unknown");
+    assert.strictEqual(missing.status, 1);
+    assert.match(missing.stderr, /not found/);
+
+    const titles = ({ output }: { output: any }) => output.results.map((task: any) => task.title);
+    assert.deepStrictEqual(titles(this.run("tasks", "query")).sort(), ["first", "second", "third"]);
+    const query = this.run("tasks", "query", "--query", "priority > 1 ORDER BY priority DESC LIMIT 1", "--count");
+    assert.deepStrictEqual(titles(query), ["third"], query.stderr);
+    assert.strictEqual(query.output.total?.value, 2);
+    assert.strictEqual(this.run("tasks", "query", "-q", "priority > 1").output.total, undefined);
+
+    const action = this.run("task", "archive", first, "--reason", "done", "--days", "3", "--silent");
+    assert.deepStrictEqual(action.output, { title: "first", args: ["done", 3, true] }, action.stderr);
+    const json = this.run("task", "archive", third, "--json", '{"reason":"old"}');
+    assert.deepStrictEqual(json.output.title, "third", json.stderr);
+    assert.strictEqual(json.output.args[0], "old");
+    // The body cannot name another object
+    const conflict = this.run("task", "archive", third, "--json", JSON.stringify({ uuid: first, reason: "old" }));
+    assert.strictEqual(conflict.status, 1);
+    assert.match(conflict.stderr, /uuid conflicts/);
+    const invalid = this.run("task", "archive", third);
+    assert.strictEqual(invalid.status, 1);
+    assert.match(invalid.stderr, /required property 'reason'/);
   }
 }

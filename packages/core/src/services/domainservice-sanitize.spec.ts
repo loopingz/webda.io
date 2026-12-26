@@ -23,6 +23,7 @@ import {
 } from "../contexts/sanitize.js";
 import { callOperation, readOperationBody, registerOperation } from "../core/operations.js";
 import { AndExpression, BooleanExpression, QueryValidator } from "@webda/ql";
+import { removeRedeclaredServerOnly } from "../models/visibility.js";
 import { queryModelWithPermissions, sanitizeQueryLiterals } from "../models/permissions.js";
 import { useApplication } from "../application/hooks.js";
 import { useDynamicService } from "../core/hooks.js";
@@ -396,6 +397,71 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
     assert.deepStrictEqual(output.kept, { hash: "x" });
     // Nothing is declared again in the class marking them
     assert.deepStrictEqual(sanitizeModelInput(Vault, { box: { pin: "x" } }), { box: { pin: "x" } });
+  }
+
+  /**
+   * A model declaring again what its parent marks, counting the readings of the parent schema
+   * @param serverOnly - the schema of the parent class
+   * @returns the removal, giving the number of schema nodes read for an input
+   */
+  private counted(serverOnly: any) {
+    let reads = 0;
+    // The definitions are looked up, not read
+    const count = (schema: any): any =>
+      new Proxy(schema, {
+        get: (target, name) => {
+          if (name === "properties") reads++;
+          const value = target[name];
+          return value && typeof value === "object" && name !== "serverOnly" ? count(value) : value;
+        }
+      });
+    class Marking {
+      static Metadata: any = { Schemas: { ServerOnly: count(serverOnly) } };
+    }
+    class Redeclaring extends Marking {
+      static Metadata: any = { Schemas: {} };
+    }
+    return (input: any) => {
+      reads = 0;
+      removeRedeclaredServerOnly(Redeclaring, input);
+      return reads;
+    };
+  }
+
+  @test
+  redeclaredServerOnlyCostIsLinear() {
+    /**
+     * @param depth - the number of objects
+     * @returns nested objects
+     */
+    const chain = (depth: number, leaf: any = {}): any => {
+      let value = leaf;
+      for (let i = 0; i < depth; i++) value = { a: value };
+      return value;
+    };
+    // Nothing is marked below `list`: it is not read, whatever its size
+    const marked = this.counted(VAULT_SERVER_ONLY);
+    const body = (count: number, depth: number) => ({
+      rack: { list: Array.from({ length: count }, () => chain(depth)), inner: { key: "x" } }
+    });
+    const small = marked(body(1, 1));
+    const input = body(40, 1000);
+    assert.strictEqual(marked(input), small);
+    assert.deepStrictEqual(input.rack.inner, {});
+    assert.strictEqual(marked({ meta: chain(50000) }), marked({ meta: 1 }));
+    // Marked at every depth: each object is read once more, however deep it is
+    const Tree = { properties: { pin: SERVER, a: { $ref: "#/definitions/Tree" } } };
+    const deep = this.counted({ ...Tree, definitions: { Tree } });
+    const [one, two, four] = [1000, 2000, 4000].map(depth => deep(chain(depth)));
+    assert.strictEqual(two - one, 1000);
+    assert.strictEqual(four - two, 2000);
+    // Deeper than the stack
+    const leaf = { pin: "x", kept: 1 };
+    deep(chain(100000, leaf));
+    assert.deepStrictEqual(leaf, { kept: 1 });
+    // A class whose parents mark nothing reads nothing
+    const vault = { box: { pin: "x" } };
+    removeRedeclaredServerOnly(Vault, new Proxy(vault, { ownKeys: () => assert.fail("read") }));
   }
 
   @test

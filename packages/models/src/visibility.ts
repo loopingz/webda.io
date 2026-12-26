@@ -216,6 +216,78 @@ export function isServerOnlyPath(schema: any, path: string[], root: any = schema
   return readPath(schema, path.flatMap(toSegments), root) === undefined;
 }
 
+/** Where a path leads in a schema: what is needed to read its next key without reading the path again */
+export interface ServerOnlyPlace {
+  /** The schema holding the definitions */
+  root: any;
+  /** The schemas of the value */
+  schemas: any[];
+  /** The values of the records met: the key of a record takes one or more segments */
+  records: any[];
+  /** The attributes whose name has more segments, with the ones left */
+  names: { left: string[]; schema: any }[];
+}
+
+/**
+ * The place a schema starts from, to follow a value along it with {@link serverOnlyBelow}
+ * @param schema - the `ServerOnly` schema of a model
+ * @returns the place
+ */
+export function serverOnlyPlace(schema: any): ServerOnlyPlace {
+  return { root: schema, schemas: [schema], records: [], names: [] };
+}
+
+/**
+ * Follow a key from a place: the same reading as {@link isServerOnlyPath}, whose cost depends on the key and on the
+ * schema, not on the depth of the place
+ * @param from - the place of the value holding the key
+ * @param key - the key, which can be written as a path
+ * @returns the place of the value of the key, `true` when it is server-only, `undefined` when nothing is below it
+ */
+export function serverOnlyBelow(from: ServerOnlyPlace, key: string): ServerOnlyPlace | true | undefined {
+  const { root } = from;
+  let place = from;
+  for (const segment of toSegments(key)) {
+    const next = new Set<any>();
+    const records = new Set(place.records);
+    const names: ServerOnlyPlace["names"] = [];
+    const candidates = [...place.names];
+    // Grows while it is read: the index of an array item is optional
+    const schemas = new Set(place.schemas);
+    for (const schema of schemas) {
+      for (const node of schemaBranches(schema, root)) {
+        for (const item of [node.items ?? []].flat()) {
+          (/^(-?\d+|\*)$/.test(segment) ? next : schemas).add(item);
+        }
+        for (const [name, property] of Object.entries<any>(node.properties ?? {})) {
+          candidates.push({ left: PATH_CHARACTERS.test(name) ? toSegments(name) : [name], schema: property });
+        }
+        if (node.additionalProperties) {
+          records.add(node.additionalProperties);
+        }
+      }
+    }
+    for (const { left, schema } of candidates) {
+      if (left[0] !== segment) {
+        continue;
+      }
+      if (left.length > 1) {
+        names.push({ left: left.slice(1), schema });
+      } else if (schema?.serverOnly === true) {
+        return true;
+      } else {
+        next.add(schema);
+      }
+    }
+    records.forEach(value => next.add(value));
+    if (next.size + names.length === 0) {
+      return undefined;
+    }
+    place = { root, schemas: [...next], records: [...records], names };
+  }
+  return place;
+}
+
 /** What an attribute holds, when it is not only scalars */
 type Shape =
   /** An object, or a list of objects */

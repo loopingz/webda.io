@@ -1,4 +1,4 @@
-import { isServerOnlyPath, serverOnlySchemas } from "@webda/models";
+import { serverOnlyBelow, serverOnlyPlace, serverOnlySchemas, type ServerOnlyPlace } from "@webda/models";
 import { useModelMetadata } from "../core/hooks.js";
 
 export { serverOnlySchemas };
@@ -60,30 +60,38 @@ export function getServerOnlyAttributes(model: any): string[] {
  * of the model itself, its input one included, may not say it
  *
  * What the `ServerOnly` schema of the model has is left as is: its input schema already decides of it.
+ *
+ * The schemas are followed along with the value, and a value is only read where a parent class marks something below it.
  * @param model - the model class
  * @param input - a copy of the input, modified in place
  */
 export function removeRedeclaredServerOnly(model: any, input: any): void {
   const own = getServerOnlySchema(model);
   const inherited = serverOnlySchemas(model).filter(schema => schema !== own);
-  /**
-   * Remove the attributes below a value
-   * @param value - the value
-   * @param path - its path in the model
-   */
-  const remove = (value: any, path: string[]) => {
-    // Binary data, a date...
-    const isData = Array.isArray(value) || [Object.prototype, null].includes(Object.getPrototypeOf(value ?? 0));
-    for (const key of isData ? Object.keys(value) : []) {
-      const place = [...path, key];
-      if (!inherited.some(schema => isServerOnlyPath(schema, place)) || isServerOnlyPath(own, place)) {
-        remove(value[key], place);
-      } else {
+  // Not recursive: the depth of the input is not limited by the stack
+  const pending: [value: any, inherited: ServerOnlyPlace[], own: ServerOnlyPlace | undefined][] = [];
+  if (inherited.length) {
+    pending.push([input, inherited.map(serverOnlyPlace), serverOnlyPlace(own)]);
+  }
+  while (pending.length) {
+    const [value, places, ownPlace] = pending.pop()!;
+    for (const key of Object.keys(value)) {
+      const ownBelow = ownPlace ? serverOnlyBelow(ownPlace, key) : undefined;
+      if (ownBelow === true) {
+        continue;
+      }
+      const below = places.map(place => serverOnlyBelow(place, key));
+      if (below.includes(true)) {
         delete value[key];
+        continue;
+      }
+      const marked = below.filter((place): place is ServerOnlyPlace => place !== undefined);
+      const child = value[key];
+      // Not in binary data, a date...
+      const isData = Array.isArray(child) || [Object.prototype, null].includes(Object.getPrototypeOf(child ?? 0));
+      if (marked.length && isData) {
+        pending.push([child, marked, ownBelow]);
       }
     }
-  };
-  if (inherited.length) {
-    remove(input, []);
   }
 }

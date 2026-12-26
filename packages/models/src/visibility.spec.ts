@@ -2,7 +2,15 @@ import { suite, test } from "@webda/test";
 import { toPublicForm } from "./dto";
 import { UuidModel } from "./model.model";
 import * as assert from "assert";
-import { isComparablePath, isOutputPath, isServerOnlyPath, stripServerOnly, type VisitedSchemas } from "./visibility";
+import {
+  isComparablePath,
+  isOutputPath,
+  isServerOnlyPath,
+  serverOnlyBelow,
+  serverOnlyPlace,
+  stripServerOnly,
+  type VisitedSchemas
+} from "./visibility";
 
 /** `@serverOnly` as the compiler writes it in a stored schema */
 const SERVER_ONLY = { serverOnly: true };
@@ -810,5 +818,52 @@ class VisibilityTest {
       accepted > 200 && refused > 200 && named > 20,
       `${accepted} accepted, ${refused} refused, ${named} named`
     );
+  }
+
+  @test
+  followsAPathKeyByKey() {
+    // A fixed seed: a failure can be reproduced
+    let seed = 11;
+    const random = (max: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return Math.floor((seed / 2147483648) * max);
+    };
+    const pick = <T>(list: T[]): T => list[random(list.length)];
+    const NAMES = ["a", "b", "a.b", "b.a.c", "c", "0", "s", ""];
+    /**
+     * @param depth - the levels left
+     * @returns a random schema, with references to itself
+     */
+    const build = (depth: number): any => {
+      const kind = depth === 0 ? 0 : random(9);
+      if (kind === 0)
+        return pick([{}, { ...SERVER_ONLY }, { $ref: "#/definitions/Self" }, { $ref: "#/definitions/None" }]);
+      if (kind === 1) return { items: build(depth - 1) };
+      if (kind === 2) return { items: [build(depth - 1), build(depth - 1)] };
+      if (kind === 3) return { additionalProperties: pick([build(depth - 1), true, false]) };
+      if (kind === 4) return { [pick(["anyOf", "oneOf", "allOf"])]: [build(depth - 1), build(depth - 1)] };
+      const properties: any = {};
+      for (let i = random(4); i >= 0; i--) properties[pick(NAMES)] = build(depth - 1);
+      return { properties, ...(random(4) ? {} : { additionalProperties: build(depth - 1) }) };
+    };
+    const seen = { marked: 0, nothing: 0, below: 0 };
+    for (let run = 0; run < 20000; run++) {
+      const schema = { ...build(4), definitions: { Self: build(2) } };
+      const keys = Array.from({ length: 1 + random(5) }, () =>
+        pick([...NAMES, "x", "1", "*", "a[0].b", "a..s", "x.a"])
+      );
+      let place: any = serverOnlyPlace(schema);
+      for (const key of keys) {
+        if (place && place !== true) place = serverOnlyBelow(place, key);
+      }
+      const context = `${JSON.stringify(keys)} in ${JSON.stringify(schema)}`;
+      assert.strictEqual(place === true, isServerOnlyPath(schema, keys), context);
+      if (place === undefined) {
+        // Nothing is below: whatever comes next
+        assert.ok(!isServerOnlyPath(schema, [...keys, ...Array.from({ length: 3 }, () => pick(NAMES))]), context);
+      }
+      seen[place === true ? "marked" : place ? "below" : "nothing"]++;
+    }
+    assert.ok(Math.min(...Object.values(seen)) > 500, JSON.stringify(seen));
   }
 }

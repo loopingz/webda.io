@@ -233,6 +233,27 @@ a `toDTO()` returns): the default one leaves out the `@serverOnly` attributes, a
 decides what it returns: start from `super.toDTO()` to keep them out. A client query cannot filter or sort on a
 `@serverOnly` attribute, and an `UPDATE` statement cannot set one.
 
+A value written by the path of an attribute (`setAttribute("password.hash", value)`) is stored under that key: the
+default `toDTO()` treats it as the attribute it names, and leaves it out when that attribute is `@serverOnly`.
+The key of a record may hold dots too (`byEmail.john@x.com.token`), so a path can have several readings: it is
+`@serverOnly` as soon as one of them is, here, in a client query and in an `UPDATE` statement.
+
+The entries of a record held by the model are always kept, whatever their key: only the `@serverOnly` attributes inside
+them are left out. An entry is left out of the DTO, without an error, only when its key is at the root of the model:
+written by its path (`setAttribute("accounts.github.token", {...})`), or in a model that is a record itself (an index
+signature). It is when the key, split on `.`, `[` and `]`, has a segment after the first one of the entry that is the
+name (case-sensitive) of a `@serverOnly` attribute of the entries. With a `@serverOnly` attribute `token`:
+
+- kept: `john@x.com`, `john@token.io`, `a.token@x.com`, `v1.2.3`, `https://api.example.com/token`;
+- left out: `github.token`, `john@mail.token.io`, `https://auth.token.example.com`.
+
+A client that sends the DTO back would then delete the entry: write the whole record (`setAttribute("accounts", {...})`)
+when its keys may read so.
+
+In a record, write nested objects, never the path of an attribute as a key: an object that an application writes under
+such a key (`patch({ map: { "a.hash": {...} } })`) is taken for an entry named `a.hash`, and is sent as is even when
+`hash` is `@serverOnly`. Write `patch({ map: { a: { hash: {...} } } })` instead.
+
 The compiler records the `@serverOnly` attributes of a model in its metadata (`Schemas.ServerOnly` in
 `webda.module.json`), read from the declaration of the class: a model overriding `toJSON()` keeps them.
 
@@ -521,6 +542,9 @@ The default `toDTO()` of a model that holds itself, directly or not, throws an e
 Models that hold each other may be nested 100 deep when their `toDTO()` calls `super.toDTO()`: a deeper one is refused
 with an error, never sent in part. This limit does not apply to the models that keep the default `toDTO()`, or whose own
 one returns the models it holds without calling `super.toDTO()`.
+
+When a client decides how deep such models are nested (a tree of comments it sends, for example), limit the depth when
+you accept them: the 101st nested one makes the whole response fail, not only its own part.
 
 ## Sharing methods with the frontend
 

@@ -1,4 +1,4 @@
-import { stripServerOnly } from "./visibility.js";
+import { stripServerOnly, type VisitedSchemas } from "./visibility.js";
 
 /**
  * Models a public form can go through, one after the other (the versions of a document...), before the conversion is
@@ -190,7 +190,7 @@ export function convertToPublicForm(value: any, self?: any): any {
     setItem
   );
   // Once every copy is filled: a circular one is reached before
-  const visited = new WeakMap<object, Set<any>>();
+  const visited: VisitedSchemas = new WeakMap();
   for (const [copy, serverOnly] of owned) {
     stripServerOnly(copy, serverOnly, serverOnly, visited);
   }

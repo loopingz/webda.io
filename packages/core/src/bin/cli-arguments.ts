@@ -28,6 +28,33 @@ export function kebabCase(name: string): string {
 }
 
 /**
+ * Names no command can use for its own options: the ones read before yargs parses, and `--help`
+ */
+const CLI_OPTIONS = [
+  "help",
+  ...Object.entries(EARLY_OPTIONS).flatMap(([name, { alias }]) => (alias ? [name, alias] : name))
+];
+
+/**
+ * Names an operation cannot use either: the other global options, and the ones holding the whole input
+ *
+ * A `@Command` method can declare them, its parameter replaces the global option for this command.
+ */
+const OPERATION_OPTIONS = ["version", "dry-run", "watch", "w", "service", "dev-mode", "json", "file", "f"];
+
+/**
+ * Whether the CLI uses an option name for itself
+ *
+ * @param name - the option name, camelCase or kebab-case
+ * @param operation - whether the option is a property of the input of an operation, else a parameter of a command
+ * @returns true if the option cannot be declared
+ */
+export function isReservedOption(name: string, operation: boolean): boolean {
+  const option = kebabCase(name);
+  return CLI_OPTIONS.includes(option) || (operation && OPERATION_OPTIONS.includes(option));
+}
+
+/**
  * Read a global option from the raw arguments, at any position before `--`, with the syntax yargs accepts
  *
  * @param argv - the raw CLI arguments
@@ -329,6 +356,24 @@ export function refuseOptions(cli: Argv, options: string[]): void {
     const given = options.filter(option => args[option] !== undefined);
     if (given.length) {
       throw new WebdaError.CodeError("INVALID_ARGUMENTS", `${REFUSED_OPTIONS}${given.join(", ")}`);
+    }
+    return true;
+  }, false);
+}
+
+/**
+ * Refuse the positional of a command given as an option: yargs accepts `--uuid` for `<uuid>`, and ignores it when both
+ * are given
+ *
+ * @param cli - the yargs instance given to the command builder
+ * @param positional - the name of the positional
+ * @param argv - the arguments parsed
+ */
+export function refusePositionalOption(cli: Argv, positional: string, argv: string[]): void {
+  cli.check(() => {
+    if (findOption(argv, [positional])) {
+      // The message of yargs for an option not declared
+      throw new WebdaError.CodeError("INVALID_ARGUMENTS", `Unknown argument: ${positional}`);
     }
     return true;
   }, false);

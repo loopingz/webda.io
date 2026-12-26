@@ -219,8 +219,9 @@ webda serve -d production
 
 `--deployment`, `--log-stream`, `--console-patch` and `--tty` are read before the application is loaded. The deployment
 and the code of the application are only loaded once the arguments are valid. Giving one of them
-twice with different values is an error. `-d` always selects the deployment: a command cannot use the letter for one of its
-own options (its alias is dropped with a warning), and `-d` cannot be grouped with other letters (`-wd production`).
+twice with different values is an error. `-d` always selects the deployment, and cannot be grouped with other letters
+(`-wd production`). A `@Command` method cannot use their names, `-d` nor `--help` for its own parameters or aliases: they are
+dropped with a warning.
 
 ## Unknown arguments
 
@@ -235,7 +236,12 @@ webda serve -- -d production   # No command takes arguments after '--': -d produ
 
 - The parameters of a `@Command` method are its options: such a command takes no positional argument.
 - An operation declares the properties of its input schema as options, with `--json` and `--file`, and the `uuid` of an
-  object as positional.
+  object as positional: `--uuid` is refused there.
+- `--json` and `--file` hold the whole input of an operation: with one of them, the other one and the options of the
+  properties are refused.
+- A property named like an option of the CLI (`help`, `version`, `deployment`, `d`, `log-stream`, `console-patch`, `tty`,
+  `dry-run`, `watch`, `w`, `service`, `devMode`, `json`, `file`, `f`) is not an option of the operation, and a warning names
+  it: send it with `--json` or `--file`.
 - An option expecting a value never takes an argument starting with `-`, and what follows it is not read as another option:
   `webda package --output -draft` is refused, write `--output=-draft`.
 - Nothing after `--` is parsed, and no command takes such arguments: they are refused too. Some package managers pass the

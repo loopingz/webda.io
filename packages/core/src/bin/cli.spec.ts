@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import { Core } from "../core/core.js";
 import { useDryRun } from "../contexts/dryrun.js";
 import { suite, test } from "@webda/test";
@@ -173,7 +174,7 @@ class CliSchemaToOptionsTest {
   }
 
   @test
-  async buildCliJsonInputOverridesCliOptions() {
+  async buildCliJsonInput() {
     const ops = makeOps(
       {
         "Svc.Run": { id: "Svc.Run", input: "Svc.Run.input" }
@@ -191,7 +192,6 @@ class CliSchemaToOptionsTest {
       calls.push(call);
     });
 
-    // --json should take precedence
     await cli.parseAsync(["svc", "run", "--json", '{"count":99}']);
     assert.strictEqual(calls.length, 1);
     assert.deepStrictEqual(calls[0].input, { count: 99 });
@@ -1936,6 +1936,27 @@ class CliOperationEdgeCasesTest {
   }
 }
 
+/**
+ * Every option of the CLI an operation property can be named like
+ */
+const RESERVED = [
+  "help",
+  "version",
+  "deployment",
+  "d",
+  "logStream",
+  "consolePatch",
+  "tty",
+  "dryRun",
+  "watch",
+  "w",
+  "service",
+  "devMode",
+  "json",
+  "file",
+  "f"
+];
+
 @suite
 class CliOperationParametersTest {
   /** Folder of the application */
@@ -1960,6 +1981,14 @@ class CliOperationParametersTest {
       required: ["uuid", "reason"],
       "x-webda-arguments": ["uuid", ...archive["x-webda-arguments"]]
     };
+    const clash = {
+      type: "object",
+      properties: {
+        ...Object.fromEntries(RESERVED.map(name => [name, { type: "string" }])),
+        level: { type: "string", default: "low" }
+      },
+      "x-webda-arguments": [...RESERVED, "level"]
+    };
     write(join(this.app, "package.json"), {
       name: "mini",
       version: "1.0.0",
@@ -1980,6 +2009,7 @@ export class Task extends UuidModel {
   static getPermissionQuery() { return { query: "priority > 0", partial: false }; }
   async canAct() { return true; }
   async archive(...args) { return { title: this.title, args }; }
+  async clash(...args) { return { args }; }
 }
 `
     );
@@ -2001,12 +2031,12 @@ export class Task extends UuidModel {
           Relations: {},
           Reflection: {},
           Events: [],
-          Actions: { archive: {} },
+          Actions: { archive: {}, clash: {} },
           ActionsAccess: true,
           Schemas: { Input: model, Output: model, Stored: model }
         }
       },
-      schemas: { "Mini/Task.archive.input": archive }
+      schemas: { "Mini/Task.archive.input": archive, "Mini/Task.clash.input": clash }
     });
     write(join(this.app, ".webda/operations.json"), {
       operations: Object.fromEntries(
@@ -2014,10 +2044,19 @@ export class Task extends UuidModel {
           ["Task.Create", "Mini/Task?"],
           ["Task.Get", "uuidRequest"],
           ["Tasks.Query", "searchRequest"],
-          ["Task.Archive", "Mini/Task.archive.request"]
+          ["Task.Archive", "Mini/Task.archive.request"],
+          ["Task.Clash", "Mini/Task.clash.request"]
         ].map(([id, input]) => [id, { id, input, output: "void" }])
       ),
-      schemas: { "Mini/Task?": { ...model, required: [] }, "Mini/Task.archive.request": request }
+      schemas: {
+        "Mini/Task?": { ...model, required: [] },
+        "Mini/Task.archive.request": request,
+        "Mini/Task.clash.request": {
+          ...clash,
+          properties: { uuid: { type: "string" }, ...clash.properties },
+          "x-webda-arguments": ["uuid", ...clash["x-webda-arguments"]]
+        }
+      }
     });
   }
 
@@ -2041,7 +2080,11 @@ export class Task extends UuidModel {
       encoding: "utf-8",
       timeout: 60000
     });
-    return { status, output: stdout.startsWith("{") ? JSON.parse(stdout) : stdout, stderr };
+    return {
+      status,
+      output: stdout.startsWith("{") ? JSON.parse(stdout) : stdout,
+      stderr: stripVTControlCharacters(stderr)
+    };
   }
 
   /**
@@ -2089,5 +2132,76 @@ export class Task extends UuidModel {
     const invalid = this.run("task", "archive", third);
     assert.strictEqual(invalid.status, 1);
     assert.match(invalid.stderr, /required property 'reason'/);
+  }
+
+  /**
+   * An argument which would be ignored is an error: nothing runs
+   */
+  @test
+  ignoredArgumentsAreRefused() {
+    const { uuid } = this.run("task", "create", "--title", "first").output;
+    write(join(this.app, "input.json"), { reason: "f" });
+    const json = ["--json", '{"reason":"j"}'];
+    for (const [args, message] of [
+      [[...json, "--reason", "other"], "Option '--json' holds the whole input: it cannot be used with '--reason'"],
+      [[...json, "--no-silent"], "Option '--json' holds the whole input: it cannot be used with '--silent'"],
+      [["--file", "nofile", ...json], "Option '--json' holds the whole input: it cannot be used with '--file'"],
+      [
+        ["-f", "input.json", "--days", "3", "--reason", "x"],
+        "Option '--file' holds the whole input: it cannot be used with '--reason', '--days'"
+      ],
+      [["--reason", "x", "--uuid", "other"], "Unknown option '--uuid' for command 'webda task archive'"],
+      [["--reason", "x", "--uuid=other"], "Unknown option '--uuid' for command 'webda task archive'"],
+      [["--reason", "-x"], "Option '--reason' requires a value: one starting with '-' is written '--reason=-x'"],
+      [["--reason"], "Option '--reason' requires a value: one starting with '-' is written '--reason=-<value>'"],
+      [["-f"], "Option '-f' requires a value: one starting with '-' is written '-f=-<value>'"]
+    ] as [string[], string][]) {
+      const { status, output, stderr } = this.run("task", "archive", uuid, ...args);
+      assert.deepStrictEqual([status, output], [1, ""], stderr);
+      assert.ok(stderr.includes("webda task archive <uuid>"), stderr);
+      assert.ok(stderr.trimEnd().endsWith(`\n\n${message}`), stderr);
+    }
+    const get = this.run("task", "get", uuid, "--uuid", "other");
+    assert.deepStrictEqual([get.status, get.output], [1, ""]);
+    assert.match(get.stderr, /Unknown option '--uuid' for command 'webda task get'\n$/);
+    // An empty input is not the absence of input
+    assert.strictEqual(this.run("task", "archive", uuid, "--json=").status, 1);
+
+    const dash = this.run("task", "archive", uuid, "--reason=-x", "--days", "-3");
+    assert.deepStrictEqual(dash.output.args.slice(0, 2), ["-x", -3], dash.stderr);
+    assert.strictEqual(this.run("task", "archive", uuid, "--reason", "").output.args[0], "");
+    const file = this.run("task", "archive", uuid, "--file", join(this.app, "input.json"));
+    assert.strictEqual(file.output.args[0], "f", file.stderr);
+  }
+
+  /**
+   * A property named like an option of the CLI is not an option: it is sent with the whole input
+   */
+  @test
+  reservedNamesAreNotOptions() {
+    write(join(this.app, "deployments/Production.json"), { parameters: {}, units: [], resources: {} });
+    const { uuid } = this.run("task", "create", "--title", "first").output;
+    const input = Object.fromEntries(RESERVED.map(name => [name, `${name} value`]));
+    // The default of the schema is not an option given with --json
+    const json = this.run("task", "clash", uuid, "--json", JSON.stringify(input));
+    assert.deepStrictEqual(json.output.args?.slice(0, RESERVED.length), Object.values(input), json.stderr);
+    write(join(this.app, "input.json"), input);
+    const file = this.run("task", "clash", uuid, "-f", join(this.app, "input.json"));
+    assert.deepStrictEqual(file.output.args?.slice(0, RESERVED.length), Object.values(input), file.stderr);
+
+    // The options keep their meaning, and are not sent
+    const options = this.run("task", "clash", uuid, "--deployment", "Production", "--no-tty", "--devMode");
+    assert.deepStrictEqual(options.output.args, [...RESERVED.map(() => null), "low"], options.stderr);
+    const help = this.run("task", "clash", "--help");
+    assert.strictEqual(help.status, 0);
+    assert.match(help.stderr, /webda task clash <uuid>/);
+    assert.match(help.stderr, /--level .*\[default: "low"\]/);
+    assert.doesNotMatch(help.stderr, /--(version|service|watch|f|w)\b/);
+    for (const name of RESERVED) {
+      assert.ok(help.stderr.includes(`Property '${name}' of Task.Clash is not available as an option`), name);
+    }
+    const version = this.run("task", "clash", uuid, "--version", "2");
+    assert.deepStrictEqual([version.status, version.output], [1, ""]);
+    assert.match(version.stderr, /Unknown option '--version' for command 'webda task clash'/);
   }
 }

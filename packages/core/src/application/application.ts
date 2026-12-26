@@ -110,11 +110,16 @@ export function installConfigurationFactories(
  * The compiler writes a dependency's file as `node_modules/<package>/<path>`, relative to the module folder. The
  * dependency is not always nested in it: pnpm (and Bazel rules_js) install it as a sibling of the package, so it
  * is looked up like Node does, in the `node_modules` of the module folder then of each parent folder.
+ *
+ * An absolute path is kept: on Windows, the relative path to a dependency on another drive is its absolute path.
  * @param moduleFolder - the folder of the webda.module.json
  * @param info - the `path:export` descriptor
  * @returns the descriptor joined to the folder holding the file (to the module folder when not found)
  */
 export function resolveModuleFile(moduleFolder: string, info: string): string {
+  if (isAbsolute(info)) {
+    return info;
+  }
   const target = join(moduleFolder, info);
   if (!/^node_modules[\\/]/.test(info)) {
     return target;

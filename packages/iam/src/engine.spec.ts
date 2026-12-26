@@ -247,4 +247,19 @@ class EngineTest {
     assert.strictEqual(await num(2), true);
     assert.notStrictEqual(await num(0), true);
   }
+
+  @test
+  async aCallWithoutInputIsRefusedByAnInputCondition() {
+    // The call of an operation that consumes a stream: unlike a probe, the condition is not skipped
+    const refused = await this.engine.decide(
+      ["user:root"],
+      "Billing.Refund",
+      ctx("Billing.Refund", { input: undefined })
+    );
+    assert.match(String(refused), /condition error/);
+    assert.strictEqual(
+      await this.engine.decide(["user:root"], "Tasks.Update", ctx("Tasks.Update", { input: undefined })),
+      true
+    );
+  }
 }

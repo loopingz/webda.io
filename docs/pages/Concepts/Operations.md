@@ -100,6 +100,10 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
 
 - Each incoming message is validated against `T` as it is read; an invalid one fails the call (`INVALID_ARGUMENT`,
   WebSocket close `4400`).
+- The operation authorizers (token scopes, IAM policies, fail2ban, `registerOperationAuthorizer`) run once, before the
+  first message is read, with `probe: false` and no `input`. The messages are not submitted to them: an authorizer that
+  needs the input refuses the call, and a rule on the content of a message belongs in the operation. A WebSocket is
+  also checked at its upgrade, with `probe: true`; a refusal that only comes with the call closes it with `4403`.
 - The request headers (gRPC metadata included) and the session are available through `useContext()`, also after a
   `yield`.
 - When the client goes away, the input ends and the generator is closed (`finally` blocks run) at its next write or

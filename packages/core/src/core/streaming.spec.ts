@@ -10,6 +10,10 @@ import { ServiceParameters } from "../services/serviceparameters.js";
 import { useApplication } from "../application/hooks.js";
 import { registerSchema } from "../schemas/hooks.js";
 import { useInstanceStorage } from "./instancestorage.js";
+import { registerOperationAuthorizer, unregisterOperationAuthorizer, type OperationAuthorizer } from "./operations.js";
+import { useCoreEvents } from "../events/events.js";
+import { Session } from "../session/session.js";
+import { InsufficientScope, scopeAuthorizer } from "../services/scopeauthorizer.js";
 
 const state = { relayClosed: false };
 
@@ -194,6 +198,64 @@ class StreamingOperationTest extends WebdaApplicationTest {
     this.register();
     const ctx = await this.context();
     await assert.rejects(() => callOperation(ctx, "Stream.Sum"), /expects a stream/);
+  }
+
+  @test
+  async authorizersGateAStreamedInput() {
+    this.register();
+    const calls: any[] = [];
+    const before: string[] = [];
+    let answer: () => true | string = () => "no";
+    const authorizer: OperationAuthorizer = async (_ctx, operationId, _operation, options) => {
+      calls.push({ operationId, ...options });
+      return answer();
+    };
+    const off = useCoreEvents("Webda.BeforeOperation", evt => {
+      before.push(evt.operationId);
+    });
+    registerOperationAuthorizer(authorizer);
+    try {
+      for (const id of ["Stream.Sum", "Stream.Relay"]) {
+        const frames = [{ value: 2, text: "a" }];
+        const refused = await this.context(frames);
+        // The input of a previous operation on the same context is not the one of this operation
+        refused.setExtension("operationResolvedInput", { value: 1 });
+        await assert.rejects(() => callOperation(refused, id), WebdaError.Forbidden);
+        assert.deepStrictEqual(calls.splice(0), [{ operationId: id, input: undefined, probe: false }]);
+        assert.deepStrictEqual(refused.chunks, []);
+        assert.deepStrictEqual(before, [], "the operation did not start");
+      }
+      // An authorizer that needs the input refuses
+      answer = () => {
+        throw new TypeError("no input");
+      };
+      await assert.rejects(async () => callOperation(await this.context([]), "Stream.Sum"), WebdaError.Forbidden);
+      answer = () => true;
+      const allowed = await this.context([{ value: 2 }, { value: 3 }]);
+      await callOperation(allowed, "Stream.Sum");
+      assert.deepStrictEqual(JSON.parse(allowed.getOutput()), { total: 5 });
+      assert.deepStrictEqual(before, ["Stream.Sum"]);
+    } finally {
+      unregisterOperationAuthorizer(authorizer);
+      off();
+    }
+  }
+
+  @test
+  async tokenScopesCoverAStreamedInput() {
+    this.register();
+    registerOperationAuthorizer(scopeAuthorizer);
+    try {
+      const ctx = await this.context([{ value: 2 }]);
+      ctx.setSession(Object.assign(new Session(), { scopes: ["Stream.Plain"] }));
+      await assert.rejects(() => callOperation(ctx, "Stream.Sum"), InsufficientScope);
+      const covered = await this.context([{ value: 2 }]);
+      covered.setSession(Object.assign(new Session(), { scopes: ["Stream.Sum"] }));
+      await callOperation(covered, "Stream.Sum");
+      assert.deepStrictEqual(JSON.parse(covered.getOutput()), { total: 2 });
+    } finally {
+      unregisterOperationAuthorizer(scopeAuthorizer);
+    }
   }
 
   @test

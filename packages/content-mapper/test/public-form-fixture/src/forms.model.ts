@@ -357,3 +357,35 @@ export class RegainedPart extends GuardedPart {
 export class RegainedHolder extends Dated {
   held: RegainedPart;
 }
+
+/** Keeps attributes for the server inside objects. */
+export class Boxed extends Dated {
+  box: { label: string; inner: GuardedPart };
+  parts: GuardedPart[];
+  same: GuardedPart;
+}
+
+/** Declares the objects again, without the tags. */
+export class Reboxed extends Boxed {
+  declare box: { label: string; inner: { code: string; label: string } };
+  declare parts: { code: string; label: string }[];
+}
+
+/** Declares nothing again. */
+export class ReboxedBelow extends Reboxed {
+  extra: string;
+}
+
+/** Declares its JSON form, and the objects again. */
+export class ReboxedJson extends Boxed {
+  declare box: { label: string; inner: { code: string; label: string } };
+  /**
+   * The JSON form.
+   * @returns the JSON form
+   */
+  toJSON(): { box: { label: string; inner: { code: string; label: string } } };
+  toJSON(): any;
+  toJSON(): any {
+    return {};
+  }
+}

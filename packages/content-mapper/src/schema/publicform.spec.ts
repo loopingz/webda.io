@@ -67,6 +67,32 @@ describe("the public form of a model", () => {
     expect(summary(schemasOf("UntypedJson").Output)).toEqual(["toJSON$open", ALL]);
   });
 
+  it("leaves out what a parent class keeps for the server inside an attribute declared again", () => {
+    /**
+     * The attributes of a schema at a path.
+     * @param schema - the schema
+     * @param path - the attributes to follow, `[]` for the items of an array
+     * @returns the names
+     */
+    const at = (schema: any, ...path: string[]): string[] => {
+      const read = (node: any) =>
+        node.$ref ? schema.definitions[decodeURIComponent(node.$ref.slice("#/definitions/".length))] : node;
+      const node = path.reduce((from, name) => read(name === "[]" ? from.items : from.properties[name]), schema);
+      return Object.keys(node.properties);
+    };
+    for (const name of ["Reboxed", "ReboxedBelow"]) {
+      const { Input, Output, Stored } = schemasOf(name);
+      for (const schema of [Input, Output]) {
+        expect(at(schema, "box"), name).toEqual(["inner", "label"]);
+        expect(at(schema, "box", "inner"), name).toEqual(["label"]);
+        expect(at(schema, "parts", "[]"), name).toEqual(["label"]);
+        expect(at(schema, "same"), name).toEqual(["label"]);
+      }
+      expect(at(Stored, "box", "inner"), name).toEqual(["code", "label"]);
+    }
+    expect(at(schemasOf("ReboxedJson").Output, "box", "inner")).toEqual(["label"]);
+  });
+
   it("leaves out an attribute a parent class keeps for the server, declared again without the tag", () => {
     const hidden = { code: { serverOnly: true }, pin: { serverOnly: true } };
     for (const name of ["Regained", "RegainedBelow"]) {
@@ -75,12 +101,13 @@ describe("the public form of a model", () => {
       expect(summary(Output), name).toEqual(["toDTO$auto", sent]);
       expect(Output.required, name).toEqual(sent);
       expect(ServerOnly?.properties, name).toEqual(hidden);
-      // What is stored, and what a client may write, are the ones of the declaration
+      // Nor is it taken from a client
+      expect(Object.keys(Input.properties!), name).toEqual(sent);
       expect(Object.keys(Stored.properties!), name).toEqual(expect.arrayContaining(["code", "pin"]));
-      expect(Object.keys(Input.properties!), name).toEqual(expect.arrayContaining(["code"]));
     }
-    const { Output, ServerOnly } = schemasOf("RegainedHolder") as any;
+    const { Input, Output, ServerOnly } = schemasOf("RegainedHolder") as any;
     expect(Object.keys(Output.definitions.RegainedPart.properties)).toEqual(["label"]);
+    expect(Object.keys(Input.definitions.RegainedPart.properties)).toEqual(["label"]);
     expect(ServerOnly.definitions.RegainedPart.properties).toEqual({ code: { serverOnly: true } });
   });
 

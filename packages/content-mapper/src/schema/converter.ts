@@ -647,7 +647,7 @@ export class SchemaConverter {
       const outcome = this.property(propertyType, propSchema, propPath, location, depth + 1);
       applyDocs(propSchema, prop, this.checker, this.project);
       if (propSchema.$ref && propSchema.additionalProperties !== undefined) this.inlineReference(propSchema);
-      if ((this.mode === "dto-out" || this.classShape) && this.keptByParent(prop.name, declaration)) {
+      if ((this.mode.startsWith("dto-") || this.classShape) && this.keptByParent(prop.name, declaration)) {
         propSchema.serverOnly = true;
       }
       // `@serverOnly`: the property is stored, and is neither sent nor accepted
@@ -707,8 +707,8 @@ export class SchemaConverter {
   }
 
   /**
-   * Whether an attribute is one a parent class keeps for the server: the default `toDTO()` removes it, even when the
-   * class declares it again without `@serverOnly`.
+   * Whether an attribute is one a parent class keeps for the server: it is not taken from a client, and the default
+   * `toDTO()` removes it, even when the class declares it again without `@serverOnly`.
    * @param name - the attribute
    * @param declaration - its declaration
    * @returns true when a parent class marks it

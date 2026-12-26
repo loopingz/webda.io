@@ -41,14 +41,15 @@ import {
   MODEL_OPERATIONS
 } from "../models/restrict.js";
 import { ActionAccessResolver } from "../models/actionaccess.js";
-import { getReadOnlyAttributes, getServerOnlyAttributes } from "../models/visibility.js";
+import { getReadOnlyAttributes, getServerOnlyAttributes, removeRedeclaredServerOnly } from "../models/visibility.js";
 
 /**
  * Remove from client input the attributes a client cannot write, before it reaches a model (REST, gRPC, MCP and
  * GraphQL). The HTML sanitization of the texts is done before, by the operation input (`context.getInput()`) or by
  * {@link sanitizeModelText}:
  * - the attributes the model marks `@readOnly` are removed: they are server-managed;
- * - the attributes the model marks `@serverOnly` are removed;
+ * - the attributes the model marks `@serverOnly` are removed, and at any depth the ones a parent class marks in an
+ *   attribute the model declares again;
  * - Behavior-typed attributes (Metadata.Relations.behaviors) are removed: behavior state can only be changed through
  *   the behavior's own actions;
  * - the attributes of the model's static `getProtectedAttributes(context)` are removed: the caller context is
@@ -66,6 +67,7 @@ export function sanitizeModelInput<T = any>(model: ModelClass<any>, input: T, co
   if (!out || typeof out !== "object" || Array.isArray(out)) {
     return out;
   }
+  removeRedeclaredServerOnly(model, out);
   const removed = new Set<string>([
     ...getReadOnlyAttributes(model),
     ...getServerOnlyAttributes(model),

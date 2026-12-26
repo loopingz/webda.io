@@ -1,4 +1,4 @@
-import { serverOnlySchemas } from "@webda/models";
+import { isServerOnlyPath, serverOnlySchemas } from "@webda/models";
 import { useModelMetadata } from "../core/hooks.js";
 
 export { serverOnlySchemas };
@@ -53,4 +53,37 @@ export function getServerOnlyAttributes(model: any): string[] {
       .map(([name]) => name)
   );
   return [...new Set(names)];
+}
+
+/**
+ * Remove from client input what a parent class keeps for the server in an attribute the model declares again: the schemas
+ * of the model itself, its input one included, may not say it
+ *
+ * What the `ServerOnly` schema of the model has is left as is: its input schema already decides of it.
+ * @param model - the model class
+ * @param input - a copy of the input, modified in place
+ */
+export function removeRedeclaredServerOnly(model: any, input: any): void {
+  const own = getServerOnlySchema(model);
+  const inherited = serverOnlySchemas(model).filter(schema => schema !== own);
+  /**
+   * Remove the attributes below a value
+   * @param value - the value
+   * @param path - its path in the model
+   */
+  const remove = (value: any, path: string[]) => {
+    // Binary data, a date...
+    const isData = Array.isArray(value) || [Object.prototype, null].includes(Object.getPrototypeOf(value ?? 0));
+    for (const key of isData ? Object.keys(value) : []) {
+      const place = [...path, key];
+      if (!inherited.some(schema => isServerOnlyPath(schema, place)) || isServerOnlyPath(own, place)) {
+        remove(value[key], place);
+      } else {
+        delete value[key];
+      }
+    }
+  };
+  if (inherited.length) {
+    remove(input, []);
+  }
 }

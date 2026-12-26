@@ -131,6 +131,45 @@ const TEAM_NOTE_SCHEMA: any = {
   }
 };
 
+/**
+ * Keeps attributes for the server, at several depths
+ */
+class Vault extends UuidModel {
+  box?: any;
+  code?: string;
+  rack?: any;
+  slots?: any[];
+  kept?: any;
+  static canAct(): boolean {
+    return true;
+  }
+}
+
+/**
+ * Declares them again without the tag: neither its input schema nor its `ServerOnly` says it
+ */
+class OpenVault extends Vault {}
+
+/**
+ * Two classes below
+ */
+class OpenVaultBelow extends OpenVault {}
+
+const SERVER = { serverOnly: true };
+const VAULT_SERVER_ONLY: any = {
+  properties: {
+    code: SERVER,
+    box: { properties: { pin: SERVER } },
+    rack: { properties: { inner: { properties: { key: SERVER } } } },
+    slots: { items: { properties: { pin: SERVER } } },
+    kept: { properties: { hash: SERVER } }
+  }
+};
+const VAULT_SCHEMA: any = {
+  type: "object",
+  properties: { uuid: { type: "string" }, code: { type: "string" }, box: {}, rack: {}, slots: {}, kept: {} }
+};
+
 const ECHO_SCHEMA: any = {
   type: "object",
   properties: {
@@ -199,6 +238,20 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
       TeamNote,
       metadata("WebdaDemo/TeamNote", TEAM_NOTE_SCHEMA, { parent: { attribute: "team", model: "WebdaDemo/Team" } })
     );
+    for (const [clazz, serverOnly] of [
+      [Vault, { ServerOnly: VAULT_SERVER_ONLY }],
+      // Not declared again: its own schema has it, as the compiler writes it
+      [OpenVault, { ServerOnly: { properties: { kept: VAULT_SERVER_ONLY.properties.kept } } }],
+      [OpenVaultBelow, {}]
+    ] as [any, any][]) {
+      const id = `WebdaDemo/${clazz.name}`;
+      const meta = metadata(id, VAULT_SCHEMA);
+      delete meta.Schemas.ServerOnly;
+      Object.assign(meta.Schemas, serverOnly);
+      app.getSchemas()[id] = VAULT_SCHEMA;
+      app.addModel(id, clazz, meta);
+      clazz.registerSerializer(true, id);
+    }
     const router = new Router("Router", new RouterParameters().load({}));
     this.registerService(router);
     router.resolve();
@@ -240,6 +293,9 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
     await super.beforeEach();
     registerRepository(Team, new MemoryRepository(Team, ["uuid"]));
     registerRepository(TeamNote, new MemoryRepository(TeamNote, ["uuid"]));
+    for (const clazz of [Vault, OpenVault, OpenVaultBelow]) {
+      registerRepository(clazz, new MemoryRepository(clazz, ["uuid"]) as any);
+    }
     await Team.create({ uuid: "team-a", displayName: "Initial", description: "Initial" } as any);
   }
 
@@ -294,6 +350,52 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
     await ctx.init();
     ctx.setInput(Buffer.from(JSON.stringify(body)));
     return ctx;
+  }
+
+  @test
+  async whatAParentKeepsForTheServerIsNotStored() {
+    const sent = (label: string) => ({
+      code: label,
+      box: { pin: label, label },
+      rack: { inner: { key: label, label } },
+      slots: [{ pin: label, label }, null, label]
+    });
+    const stored = (label: string) => ({
+      box: { label },
+      rack: { inner: { label } },
+      slots: [{ label }, null, label]
+    });
+    for (const [clazz, url] of [
+      [OpenVault, "/s/openVaults"],
+      [OpenVaultBelow, "/s/openVaultBelows"]
+    ] as [any, string][]) {
+      const created = await this.request("POST", url, sent("created"));
+      assert.strictEqual(created.status, 200, JSON.stringify(created.body));
+      const read = async () => {
+        const { code, box, rack, slots }: any = await clazz.ref(created.body.uuid).get();
+        return JSON.parse(JSON.stringify({ code, box, rack, slots }));
+      };
+      assert.deepStrictEqual(await read(), stored("created"));
+      for (const method of ["PATCH", "PUT"] as const) {
+        const updated = await this.request(method, `${url}/${created.body.uuid}`, sent(method));
+        assert.strictEqual(updated.status < 300, true, JSON.stringify(updated.body));
+        assert.deepStrictEqual(await read(), stored(method));
+      }
+    }
+  }
+
+  @test
+  redeclaredServerOnlyInputs() {
+    const bytes = Buffer.from("pin");
+    const input = { "box.pin": "x", box: Object.assign(Object.create(null), { pin: "x", bytes }), kept: { hash: "x" } };
+    // An attribute that is not declared again is left to the input schema of the model
+    const output: any = sanitizeModelInput(OpenVault, input);
+    assert.deepStrictEqual(Object.keys(output), ["box", "kept"]);
+    assert.deepStrictEqual(Object.keys(output.box), ["bytes"]);
+    assert.strictEqual(output.box.bytes, bytes);
+    assert.deepStrictEqual(output.kept, { hash: "x" });
+    // Nothing is declared again in the class marking them
+    assert.deepStrictEqual(sanitizeModelInput(Vault, { box: { pin: "x" } }), { box: { pin: "x" } });
   }
 
   @test

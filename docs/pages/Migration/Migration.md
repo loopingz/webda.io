@@ -214,8 +214,9 @@ The build also refuses, on the attributes of the models, of the behaviors and of
 `@readOnly` and `@SchemaIgnore` tags that TypeScript does not read
 ([where to write them](../Concepts/Models/Models.md#attributes)). Such a tag had no effect until now.
 
-An attribute that a parent class marks `@serverOnly` is not in the output schema of a subclass that declares it again
-without the tag: it was listed there, and never sent.
+An attribute that a parent class marks `@serverOnly` is not in the schemas of a subclass that declares it again without
+the tag, itself or the object holding it. The output schema listed it, while it was never sent. The input schema listed it
+too: a client sending it is now answered `400`, and one marked inside an object, which was stored, no longer is.
 
 ## `_creationDate` and `_lastUpdate`
 

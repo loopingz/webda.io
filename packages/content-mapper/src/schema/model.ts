@@ -117,13 +117,29 @@ export function generateModelSchemas(declaration: ClassDeclaration, options: Mod
   // The return type of an explicit `toJSON` says nothing of the attributes of a class: read them from its shape
   const ServerOnly = pruneServerOnly(build("output", undefined, "toJSON$auto", true));
 
+  // What each parent class keeps for the server in the attributes this class declares again: its own `ServerOnly` does
+  // not have what is inside them
+  const redeclared: JSONSchema7[] = [];
+  for (let parent = parentOf(classType, checker); parent; parent = parentOf(parent, checker)) {
+    const names = checker
+      .getPropertiesOfType(parent)
+      .map(property => property.name)
+      .filter(name => isRedeclared(name, classType, parent!, options));
+    if (!names.length) continue;
+    const kept: any = pruneServerOnly(build("output", parent, "toJSON$auto", true));
+    const properties = Object.entries<any>(kept?.properties ?? {}).filter(([name]) => names.includes(name));
+    redeclared.push({ properties: Object.fromEntries(properties), definitions: kept?.definitions });
+  }
+  const withoutRedeclared = (schema: JSONSchema7) =>
+    redeclared.reduce((reduced, kept) => removeServerOnly(reduced, kept), schema);
+
   /**
    * The Output schema: what the `toDTO()` of the model declares, or its `toJSON()` that the default `toDTO()` sends.
    * @returns the schema, the shape of the class marked `$open` when the method of the model does not say what it returns
    */
   const output = (): JSONSchema7 => {
     const own = ownDTO ?? ownJSON;
-    if (!own) return build("dto-out", undefined, "toDTO$auto");
+    if (!own) return withoutRedeclared(build("dto-out", undefined, "toDTO$auto"));
     const method = ownDTO ? "toDTO" : "toJSON";
     const declared = own.returns && build("dto-out", own.returns, `${method}$return`);
     const shape = build("dto-out", undefined, `${method}$open`);
@@ -141,18 +157,43 @@ export function generateModelSchemas(declaration: ClassDeclaration, options: Mod
       declared.definitions = { ...shape.definitions, ...declared.definitions };
     }
     // The default `toDTO()` removes them from the JSON form
-    return !ownDTO && ServerOnly ? removeServerOnly(declared, ServerOnly) : declared;
+    if (ownDTO) return declared;
+    return withoutRedeclared(ServerOnly ? removeServerOnly(declared, ServerOnly) : declared);
   };
   return {
     Output: output(),
-    Input: build(
-      "dto-in",
-      fromDto && firstParameterType(fromDto, declaration, options),
-      fromDto ? "fromDto$param" : "fromDto$auto"
-    ),
+    Input: fromDto
+      ? build("dto-in", firstParameterType(fromDto, declaration, options), "fromDto$param")
+      : withoutRedeclared(build("dto-in", undefined, "fromDto$auto")),
     Stored,
     ...(ServerOnly ? { ServerOnly } : {})
   };
+}
+
+/**
+ * The parent class of a class.
+ * @param type - the type of the class
+ * @param checker - the resident checker
+ * @returns the type of the parent class, when there is one
+ */
+function parentOf(type: Type, checker: Checker): Type | undefined {
+  return checker.getBaseTypes(type as any)[0];
+}
+
+/**
+ * Whether a class, or a class between them, declares again an attribute of a parent class.
+ * @param name - the attribute
+ * @param type - the type of the class
+ * @param parent - the type of the parent class
+ * @param options - project and checker
+ * @returns true when the declarations differ
+ */
+function isRedeclared(name: string, type: Type, parent: Type, options: ModelSchemaOptions): boolean {
+  const [own, inherited] = [type, parent].map(holder => {
+    const node = options.checker.getPropertyOfType(holder, name)?.declarations[0]?.resolve(options.project);
+    return node && `${node.getSourceFile().fileName}:${node.pos}`;
+  });
+  return own !== inherited;
 }
 
 /**

@@ -258,13 +258,15 @@ such a key (`patch({ map: { "a.hash": {...} } })`) is taken for an entry named `
 The compiler records the `@serverOnly` attributes of a model in its metadata (`Schemas.ServerOnly` in
 `webda.module.json`), read from the declaration of the class: a model overriding `toJSON()` keeps them.
 After an upgrade of the compiler, build the packages your models extend before your application. A subclass cannot send
-again an attribute that a parent class marks `@serverOnly`: declared again without the tag, it stays out of the output
-schema.
+again an attribute that a parent class marks `@serverOnly`, nor take it from a client: declared again without the tag, it
+stays out of the input and output schemas. The same goes for the attributes marked inside an object, at any depth, when
+the subclass declares the whole object again.
 
 Write these tags in a JSDoc comment on its own line, right above the attribute. TypeScript ignores one that follows
-another attribute, a brace or a decorator on the same line, or that is followed by a second comment: the build fails on a
-`@serverOnly`, `@readOnly` or `@SchemaIgnore` written there, in a model, in a behavior or in a type they hold. The tag of
-an attribute that is itself in a comment is accepted.
+another attribute, a brace or a decorator on the same line, that is inside the declaration (before the type or the `;`),
+or that is followed by a second comment: the build fails on a `@serverOnly`, `@readOnly` or `@SchemaIgnore` written there,
+in a model, in a behavior or in a type they hold. The tag of an attribute that is itself in a comment is accepted, when it
+is on a line of its own.
 
 A tag counts anywhere in the comment after a space, even in the middle of a line: `/** Not @serverOnly */` does hide the
 attribute. To name a tag in the text, write it in a code span. In a comment followed by a second one, which is

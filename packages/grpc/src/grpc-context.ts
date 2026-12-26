@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import type { ServerResponse } from "node:http";
-import { HttpContext, StreamingOperationContext, toPublicChunk } from "@webda/core";
+import { HttpContext, limitMessage, StreamingOperationContext, toPublicChunk } from "@webda/core";
 import type { GrpcStream } from "./grpc-stream.js";
 
 /**
@@ -53,7 +53,7 @@ export class GrpcOperationContext extends StreamingOperationContext {
    * @override
    */
   async getRawInput(limit: number = 10 * 1024 * 1024): Promise<Buffer> {
-    return (this.message ?? Buffer.from("{}")).subarray(0, limit);
+    return limitMessage(this.message ?? Buffer.from("{}"), limit);
   }
 
   /**

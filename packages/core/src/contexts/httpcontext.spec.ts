@@ -208,6 +208,37 @@ class HttpContextTest {
   }
 
   @test
+  async bodyThatCannotBeRead() {
+    const context = (stream: Readable) => new HttpContext("test.webda.io", "POST", "/test", "http", 80).setBody(stream);
+    const aborted = (err: any) => err.message === "Request aborted" && err.getResponseCode() === 400;
+    // The client leaves, seen as an error or as the end of the stream
+    for (const leave of [
+      (stream: Readable) => stream.destroy(Object.assign(new Error("aborted"), { code: "ECONNRESET" })),
+      (stream: Readable) => stream.destroy()
+    ]) {
+      const stream = new FakeReadable();
+      const ctx = context(stream);
+      const reads = [ctx.getRawBody(), ctx.getRawBody()];
+      leave(stream);
+      for (const read of reads) await assert.rejects(read, aborted);
+      // Known at once by the next reader
+      await assert.rejects(() => ctx.getRawBody(), aborted);
+      await assert.rejects(() => context(stream).getRawBody(), aborted, "a stream already gone");
+    }
+    // An HTTP/2 request that its client resets can end as a complete one
+    const reset = Object.assign(new FakeReadable(), { aborted: true });
+    const cut = context(reset).getRawBody();
+    reset.push(Buffer.from("{}"));
+    reset.push(null);
+    await assert.rejects(cut, aborted);
+    // Any other failure is reported as it is
+    const failing = new FakeReadable();
+    const read = context(failing).getRawBody();
+    failing.destroy(new Error("disk failure"));
+    await assert.rejects(read, /disk failure/);
+  }
+
+  @test
   async oversizeManyChunks() {
     const ctx = new HttpContext("test.webda.io", "POST", "/test", "http", 80);
     // 64 chunks of 4 bytes: each chunk is small, the total is over the limit

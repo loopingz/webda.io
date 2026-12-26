@@ -5,7 +5,6 @@ import { Session } from "../session/session.js";
 import { NotEnumerable, JSONUtils } from "@webda/utils";
 import { DEFAULT_SANITIZE_OPTIONS, sanitizeInputWith, type SanitizeInputOptions } from "./sanitize.js";
 import { useLog } from "../loggers/hooks.js";
-import { HttpError } from "../errors/errors.js";
 import { runAsSystem } from "./execution.js";
 import { toOperationOutput } from "./output.js";
 import { IUser } from "../models/types.js";
@@ -38,6 +37,10 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
    * Contain the sanitized request body if computed
    */
   protected _sanitized: any;
+  /**
+   * The last body read is not JSON
+   */
+  private _invalidInput = false;
   /**
    * The sanitization modes (path and mode) the cached body was sanitized with, null when the input was cleared
    */
@@ -159,10 +162,19 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
   }
 
   /**
+   * Whether the last `getInput()` ignored a body that is not JSON: it gave its default value, as without a body
+   * @returns true when there is such a body
+   */
+  hasInvalidInput(): boolean {
+    return this._invalidInput;
+  }
+
+  /**
    * Remove the input
    */
   clearInput() {
     this._sanitized = {};
+    this._invalidInput = false;
     // A cleared input stays cleared, whatever the modes the next reader asks for
     this._modes = null;
   }
@@ -191,10 +203,9 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
       return this._sanitized;
     }
     let data: string | undefined;
+    this._invalidInput = false;
     try {
-      // TODO define this
-      const { requestLimit, requestTimeout } = { requestLimit: 10 * 1024 * 1024, requestTimeout: 60000 };
-      data = await this.getRawInputAsString(requestLimit, requestTimeout);
+      data = await this.getRawInputAsString();
       if (sanitizedOptions.raw === true) {
         return JSON.parse(data || sanitizedOptions.defaultValue);
       }
@@ -205,16 +216,13 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
       }
       this._sanitized = await sanitizeInputWith(JSON.parse(data), sanitizedOptions);
     } catch (err) {
-      // Unsupported charset, oversized or timed out body are client errors to report
-      if (err instanceof HttpError) {
+      // A body that cannot be read is never taken for an absent one
+      if (!(err instanceof SyntaxError)) {
         throw err;
       }
       // Never log the body: it is client data, possibly large or sensitive
-      if (err instanceof SyntaxError) {
-        useLog("WARN", "Request body is not valid JSON, ignored");
-      } else {
-        useLog("ERROR", err);
-      }
+      useLog("WARN", "Request body is not valid JSON, ignored");
+      this._invalidInput = Boolean(data?.trim());
       this._sanitized = sanitizedOptions.defaultValue;
     }
     return this._sanitized;
@@ -227,18 +235,14 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
    * @param encoding - the encoding to use
    * @returns the result string
    */
-  async getRawInputAsString(
-    limit: number = 1024 * 1024 * 10,
-    timeout: number = 60000,
-    encoding?: BufferEncoding
-  ): Promise<string> {
+  async getRawInputAsString(limit?: number, timeout?: number, encoding?: BufferEncoding): Promise<string> {
     return (await this.getRawInput(limit, timeout)).toString(encoding);
   }
 
   /**
    * @override
    */
-  async getRawInput(_limit: number = 1024 * 1024 * 10, _timeout: number = 60000): Promise<Buffer> {
+  async getRawInput(_limit?: number, _timeout?: number): Promise<Buffer> {
     return Buffer.from("");
   }
 

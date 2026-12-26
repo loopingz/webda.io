@@ -242,6 +242,15 @@ export class Account extends UuidModel {
 
 See [Open objects](../Concepts/Models/Models.md#open-objects).
 
+## Bodies that cannot be read
+
+An operation used to run without input when its body could not be read. It now answers 400 (malformed JSON), 408, 413 or
+415, see [Operations](../Concepts/Operations.md#bodies-that-cannot-be-read). The `requestLimit` and `requestTimeout` of
+the `HttpServer` are now applied: check their values if your configuration sets them.
+
+`context.getInput()` throws when the body cannot be read. It still ignores a body that is not JSON:
+`context.hasInvalidInput()` tells it.
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below

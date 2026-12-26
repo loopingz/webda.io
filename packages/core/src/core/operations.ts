@@ -8,12 +8,7 @@ import {
   type DryRunResult
 } from "./icore.js";
 import { OperationContext } from "../contexts/operationcontext.js";
-import {
-  DEFAULT_SANITIZE_OPTIONS,
-  getSanitizeModes,
-  SanitizerUnavailable,
-  type SanitizeModes
-} from "../contexts/sanitize.js";
+import { DEFAULT_SANITIZE_OPTIONS, getSanitizeModes, type SanitizeModes } from "../contexts/sanitize.js";
 import { WebContext } from "../contexts/webcontext.js";
 import * as WebdaError from "../errors/errors.js";
 import { validateSchema, ValidationError } from "../schemas/hooks.js";
@@ -712,11 +707,53 @@ function getOperationSanitizeModes(context: OperationContext, operationId: strin
  * @param context - the execution context
  * @param operationId - the operation identifier
  * @returns the body, undefined when there is none
+ * @throws HttpError if the body cannot be read, see {@link checkInputRead} for one that is not JSON
  */
 export async function readOperationBody(context: OperationContext, operationId: string): Promise<any> {
   const modes = getOperationSanitizeModes(context, operationId);
   // Without a mode the context is called as before, so a context that overrides getInput keeps working
-  return Object.keys(modes).length > 0 ? context.getInput({ ...DEFAULT_SANITIZE_OPTIONS, modes }) : context.getInput();
+  const input = await (Object.keys(modes).length > 0
+    ? context.getInput({ ...DEFAULT_SANITIZE_OPTIONS, modes })
+    : context.getInput());
+  checkInputRead(context, useInstanceStorage().operations[operationId]);
+  return input;
+}
+
+/**
+ * Whether an operation takes input values from the request body, and not only from the URL
+ * @param operation - the operation definition
+ * @returns true when it does, undefined when it does not describe its input
+ */
+function hasBodyInput(operation?: OperationDefinition): boolean | undefined {
+  // Without schema ("void" by default), the method gets the body as its only argument
+  const schema: any = operation?.input && operation.input !== "void" && useApplication().getSchema(operation.input);
+  if (!schema) return undefined;
+  if (!schema.properties) return true;
+  const { path = "", method = "post", body } = operation!.rest || {};
+  const { binding } = bindRestInput(path, method, schema, body);
+  return binding.body.length > 0;
+}
+
+/**
+ * Refuse a request whose body `context.getInput()` ignored because it is not JSON, when the operation needs it: it would
+ * run as if nothing was sent
+ *
+ * An operation without input in its body can read it on its own, a file upload for example.
+ * @param context - the execution context, once its input is read
+ * @param operation - the operation definition
+ * @throws BadRequest if the body is said to be JSON, or nothing says what it is
+ * @throws UnsupportedMediaType if the body is said to be something else
+ */
+export function checkInputRead(context: OperationContext, operation?: OperationDefinition): void {
+  if (!context.hasInvalidInput?.()) return;
+  const type = context instanceof WebContext ? context.getHttpContext().getUniqueHeader("content-type") : undefined;
+  const isJson = /^[^;]*json/i.test(type ?? "");
+  // Without description, only a body that claims to be JSON is meant for it
+  if (!(hasBodyInput(operation) ?? isJson)) return;
+  if (type && !isJson) {
+    throw new WebdaError.UnsupportedMediaType("Request body must be JSON");
+  }
+  throw new WebdaError.BadRequest("Request body is not valid JSON");
 }
 
 /**
@@ -729,22 +766,15 @@ export async function readOperationBody(context: OperationContext, operationId: 
  * @param operationId - the operation identifier
  * @returns the raw body, the parameters, the body object and the merged input
  * @throws BadRequest if a body value conflicts with a parameter
+ * @throws HttpError if the body cannot be read
  */
 async function getOperationInput(
   context: OperationContext,
   operationId: string
 ): Promise<{ input: any; params: Record<string, any>; body: Record<string, any>; merged: any }> {
   const params = context.getParameters() || {};
-  let input: any;
-  try {
-    input = await readOperationBody(context, operationId);
-  } catch (err) {
-    // A text that cannot be sanitized is never taken for an absent one
-    if (err instanceof SanitizerUnavailable) {
-      throw err;
-    }
-    // No input (e.g., GET request)
-  }
+  // An error stops the operation: it must not run as if there was no body
+  const input: any = await readOperationBody(context, operationId);
   const operation = useInstanceStorage().operations[operationId];
   const bodyParameter = getBodyParameter(context, operation);
   const body = bodyParameter

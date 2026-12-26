@@ -9,8 +9,8 @@ import { emitCoreEvent } from "../events/events.js";
 import * as WebdaError from "../errors/errors.js";
 import { createServer, IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
-import { createSecureServer, createServer as createHttp2Server, Http2SecureServer } from "node:http2";
-import type { Http2Server } from "node:http2";
+import { constants, createSecureServer, createServer as createHttp2Server, Http2SecureServer } from "node:http2";
+import type { Http2Server, Http2ServerResponse } from "node:http2";
 import { HttpContext, HttpMethodType } from "../contexts/httpcontext.js";
 import { AddressInfo, Socket } from "node:net";
 import { createSubnetChecker, normalizeIp } from "./subnetchecker.js";
@@ -40,6 +40,11 @@ import {
  * while it is not yet known whether it speaks TLS or plain HTTP
  */
 const TLS_GATE_TIMEOUT = 30000;
+
+/**
+ * How long a connection stays open after the response to a request whose body is not read to its end, in milliseconds
+ */
+const CLOSE_DELAY = 1000;
 
 /** Parameters for the HTTP server including request limits, timeouts, TLS, and proxy settings */
 export class HttpServerParameters extends ServiceParameters {
@@ -984,9 +989,43 @@ export class HttpServer<
     httpContext.setClientCertificate(clientCertificate);
 
     if (["PUT", "PATCH", "POST", "DELETE"].includes(req.method)) {
-      httpContext.setBody(req);
+      httpContext.setBody(req, {
+        limit: this.parameters.requestLimit,
+        timeout: this.parameters.requestTimeout,
+        onAbandoned: res && (() => this.closeAfterResponse(req, res))
+      });
     }
     return this.newContext({ http: httpContext, stream: <Writable>res });
+  }
+
+  /**
+   * End the connection of a request once it is answered, or its stream with HTTP/2: the rest of its body is not read,
+   * so nothing can follow it
+   * @param req - the incoming message
+   * @param res - the server response
+   */
+  protected closeAfterResponse(req: IncomingMessage, res: ServerResponse): void {
+    if (req.httpVersionMajor === 2) {
+      const { stream } = res as unknown as Http2ServerResponse;
+      // The response itself only finishes once its stream is closed
+      stream.once("finish", () => stream.close(constants.NGHTTP2_NO_ERROR));
+      return;
+    }
+    // Node reads to the end a body that nobody started to read
+    req.read(0);
+    const socket = req.socket;
+    // Closing at once resets the connection while the client still sends, and it could lose the response
+    socket.destroySoon = () => {
+      socket.end();
+      setTimeout(() => socket.destroy(), CLOSE_DELAY).unref();
+    };
+    if (res.writableFinished) {
+      socket.destroySoon();
+    } else if (res.headersSent) {
+      res.once("finish", () => socket.destroySoon());
+    } else {
+      res.setHeader("Connection", "close");
+    }
   }
 
   /**

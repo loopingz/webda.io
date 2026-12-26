@@ -249,7 +249,7 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     return {
       services: {
         Fake: { type: "Webda/FakeEventsService" },
-        HttpServer: { type: "Webda/HttpServer", port: 0 },
+        HttpServer: { type: "Webda/HttpServer", port: 0, requestLimit: 100000 },
         GraphQL: { type: "Webda/GraphQLService", userModel: "Person", exposeGraphiQL: false }
       }
     };
@@ -765,6 +765,21 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     } finally {
       await client.dispose();
     }
+  }
+
+  @test
+  async bodyThatCannotBeReadIsNotAnEmptyOne() {
+    const url = (await this.wsUrl()).replace(/^ws/, "http");
+    const post = async (body: string, type = "application/json") => {
+      const started = Date.now();
+      const res = await fetch(url, { method: "POST", headers: { "content-type": type }, body });
+      assert.ok(Date.now() - started < 1000);
+      return res.status;
+    };
+    assert.strictEqual(await post(JSON.stringify({ query: "{ __typename }" })), 200);
+    assert.strictEqual(await post(JSON.stringify({ query: "{ __typename }", padding: "a".repeat(200000) })), 413);
+    assert.strictEqual(await post("{}", "application/json; charset=unknown"), 415);
+    assert.strictEqual(await post("{"), 400);
   }
 
   @test

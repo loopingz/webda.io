@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { findTscBinary } from "./patch-tsc.ts";
 import { emitProject } from "./schema/worker.ts";
+import { runTwoPass } from "./twopass.ts";
 
 /** Stand-ins with one type of each kind an accessor is generated for */
 const RUNTIME = `
@@ -16,7 +17,8 @@ export class Model {
 }
 export class ServiceParameters {
   protected __storage: Record<string, any> = {};
-  toJSON(): any { return { ...this.__storage }; }
+  constructor() { Object.defineProperty(this, "__storage", { enumerable: false }); }
+  toJSON(): any { return { ...this, ...this.__storage }; }
 }
 class Secret {
   /** @WebdaAutoSetter */
@@ -729,5 +731,117 @@ export class Last extends Task {
       values[name] = "2020-01-01";
       expect(values[name], name).toEqual(new Date("2020-01-01"));
     }
+  });
+
+  // What each kind of class with accessors keeps its values in
+  const KINDS = {
+    model: "extends Model",
+    parameters: "extends ServiceParameters",
+    // With `accessorsForAll`, such as the implementation of a behavior
+    other: "extends Holder"
+  };
+  const combinations = Object.keys(KINDS).flatMap(kind =>
+    ["es2020", "es2022"].flatMap(target => [true, false].map(define => ({ kind, target, define })))
+  );
+  it.each(combinations)("adds nothing to an instance: $kind, $target, define $define", async options => {
+    const { kind, target, define } = options;
+    const heritage = KINDS[kind as keyof typeof KINDS];
+    const classOf = (name: string, decorator: string) =>
+      `export class ${name} ${heritage} {
+  first = 1;
+  ${decorator} at?: Date;
+  ${decorator} readonly due: Date = new Date(1);
+  x = "1";
+}`;
+    const task = `${HEAD.replace("{ Hidden", "{ WEBDA_STORAGE, Hidden")}
+class Holder {
+  [WEBDA_STORAGE]: Record<string, any> = {};
+  toJSON(): any { return this; }
+}
+const keep = (_: undefined, _context: any) => {};
+const same = (_: undefined, _context: any) => (value: any) => value;
+const hide = (_: undefined, context: any) =>
+  context.addInitializer(function (this: any) {
+    Object.defineProperty(this, context.name, { enumerable: false, configurable: true, writable: true });
+  });
+${classOf("Plain", "")}
+${classOf("Kept", "@keep")}
+${classOf("Same", "@same")}
+${classOf("Shy", "@hide")}
+`;
+    write("src/task.model.ts", task);
+    write(
+      "tsconfig.json",
+      JSON.stringify({
+        compilerOptions: {
+          target,
+          useDefineForClassFields: define,
+          lib: ["es2022", "esnext.decorators"],
+          module: "nodenext",
+          strict: true,
+          types: [],
+          rootDir: "src",
+          outDir: "lib"
+        },
+        include: ["src"]
+      })
+    );
+    const { diagnostics, emitted } = runTwoPass({
+      configFile: join(dir, "tsconfig.json"),
+      rootDir: join(dir, "src"),
+      storageModule: "./runtime.js",
+      accessorsForAll: true,
+      emit: true
+    });
+    expect(diagnostics).toEqual([]);
+    for (const [file, text] of emitted) {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    }
+    const built = await load("lib/task.model.js");
+    const seen = (name: string) => {
+      const values = new built[name]();
+      const stored = Object.getOwnPropertyDescriptor(values, "__storage");
+      values.at = "2020-01-01";
+      const inherited: string[] = [];
+      for (const key in values) inherited.push(key);
+      return {
+        keys: Object.keys(values),
+        spread: Object.keys({ ...values }),
+        inherited,
+        own: Reflect.ownKeys(values).map(String),
+        json: JSON.parse(JSON.stringify(values)),
+        stored: stored && [stored.enumerable, stored.writable, stored.configurable]
+      };
+    };
+    const storage = kind === "parameters" ? "__storage" : "Symbol(webda.storage)";
+    const at = "2020-01-01T00:00:00.000Z";
+    const plain = {
+      keys: ["first", "x"],
+      spread: ["first", "x"],
+      inherited: ["first", "x"],
+      json: { first: 1, x: "1", at },
+      stored: kind === "parameters" ? [false, true, true] : undefined
+    };
+    expect(seen("Plain")).toEqual({ ...plain, own: expect.arrayContaining([storage, "first", "x"]) });
+    expect(seen("Plain").own).toHaveLength(3);
+    expect(seen("Kept")).toEqual(seen("Plain"));
+    const due = "1970-01-01T00:00:00.001Z";
+    expect(seen("Same")).toEqual({ ...seen("Plain"), json: { ...plain.json, due } });
+    expect(seen("Shy")).toEqual({ ...seen("Plain"), json: { first: 1, x: "1" } });
+  });
+
+  it.each(["\n", "\r\n"])("reports an error next to a decorated attribute, at its position (%j)", eol => {
+    const task = `${HEAD}const deco = (..._: any[]): any => {};
+export class Task extends Model {
+  @deco private h?: Date; next: number = "s"; @deco i: Date; more: number = "s";
+  @deco j: Date; /* after */ @deco readonly k: Date = "s"; last = this.missing1;
+  end = this.missing2;
+}
+`.replaceAll("\n", eol);
+    const { diagnostics, tsc } = build({ "task.model.ts": task });
+    const errors = (output: string) => output.split("\n").sort();
+    expect(errors(tsc)).toHaveLength(5);
+    expect(errors(diagnostics)).toEqual(errors(tsc));
   });
 });

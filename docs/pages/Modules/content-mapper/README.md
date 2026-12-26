@@ -30,9 +30,9 @@ Only an assignment is coerced.
 The rest of the declaration is kept:
 
 - `private`, `protected`, `readonly` and `override` apply as on any attribute. A `readonly` one is still converted when a
-  stored value is restored. If it overrides an attribute that is not `readonly`, its constructor cannot assign it
-  (`TS2540`): give it an initial value. An attribute that is not `readonly` but overrides one that is only accepts its own
-  type: `Date`, and not a `string`.
+  stored value is restored. If a base class declares it without `readonly`, its constructor cannot assign it (`TS2540`),
+  with or without the `override` keyword: give it an initial value. An attribute that is `readonly` in a base
+  class, and not where it is declared again, only accepts its own type: `Date`, and not a `string`.
 - Its decorators run and are told that they decorate a field (`context.kind` is `"field"`). What `@NotEnumerable` hides
   stays hidden, unless a subclass declares the attribute again without it. With the standard decorators, what they do to
   an instance happens where the attribute is declared, after the attributes above it. An initial value no decorator

@@ -213,14 +213,14 @@ releases of Webda 4 dropped the modifiers and the decorators, so code they accep
 
 - `private`, `protected` and `readonly` are enforced: an assignment to a `readonly` attribute outside its constructor is
   an error (`TS2540`). In the constructor, `@NotEnumerable readonly closedAt: Date` can be assigned, but not a `readonly`
-  attribute that overrides one that is not:
+  attribute that a base class declares without `readonly`, with or without the `override` keyword:
 
   ```typescript
   class Task extends Model {
     closedAt: Date;
   }
   class ClosedTask extends Task {
-    @NotEnumerable override readonly closedAt: Date;
+    readonly closedAt: Date;
     constructor(closedAt: Date) {
       super();
       this.closedAt = closedAt; // TS2540: use an initial value, or remove `readonly`

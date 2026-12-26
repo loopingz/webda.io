@@ -701,9 +701,9 @@ function renderLegacyDecorators(r: Resolved, out: Rendered, mode: Mode): void {
  * Render the standard decorators of a property, see {@link renderFieldDecorator}.
  *
  * What they do to an instance happens where the attribute is declared: after the attributes above it, before the ones
- * below. Only a field runs there, so they decorate one. It gives its own value back to the storage, which every instance
- * has, and so leaves nothing on the instance. Neither the types nor the `.d.ts` see it, as its name has the type `never`:
- * TypeScript refuses such a name for a field (TS1166), but not what it means.
+ * below. Only a field runs there, so they decorate one, and remove it from the instance as soon as it is defined. Neither
+ * the types nor the `.d.ts` see it, as its name has the type `never`: TypeScript refuses such a name for a field (TS1166),
+ * but not what it means. The error is ignored on a line that has nothing of the author.
  * @param r - the resolved coercion
  * @param out - where to add them
  * @param mode - the options of the project
@@ -717,8 +717,11 @@ function renderStandardDecorators(r: Resolved, out: Rendered, mode: Mode): void 
   out.add(`, ${JSON.stringify(r.name)}`);
   for (const { text, start } of decorators) out.add(", ").copy(text, start);
   out.add(`)\n${i}`);
-  out.add(mode.isolated ? `protected ${isolatedName(r, "initializer")}` : `// @ts-ignore\n${i}[${key} as never]`);
-  out.add(`: any = ${r.storageExpr};`);
+  out.add(
+    mode.isolated
+      ? `protected ${isolatedName(r, "initializer")}: any;`
+      : `// @ts-ignore\n${i}["${FIELD_DECORATOR}" as never]: any;\n`
+  );
 }
 
 /**
@@ -772,7 +775,7 @@ function renderFieldDecorator(mode: Mode): string {
   return (_: undefined, context: ClassFieldDecoratorContext<any, any>): any => {
     const initializers: any[] = [];
     context.addInitializer(function (this: any) {
-      if (context.name !== key) delete this[context.name];
+      delete this[context.name];
     });
     for (const decorator of decorators.reverse() as any[]) {
       const initializer = decorator(undefined, {
@@ -799,11 +802,10 @@ function renderFieldDecorator(mode: Mode): string {
       Object.defineProperty(this[key], name, { ...own, value: this[key][name] });
     });
     if (!initializers.length) return;
-    return function (this: any, storage: any) {
+    return function (this: any) {
       let value = Reflect.get(classOf().prototype, name, this);
       for (const initializer of initializers) value = initializer.call(this, value);
       if (value !== undefined && !isRedeclared(this)) this[name] = value;
-      return storage;
     };
   };
 }

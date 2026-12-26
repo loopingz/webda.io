@@ -195,15 +195,27 @@ What to do:
 A former compiler did not see the `@serverOnly` attributes of the classes of another package. The answers held them: the
 password hash of the users for an application with a `class User extends WebdaUser`.
 
-**Upgrading the packages is not enough: build the application again.** Until then:
+**Upgrading the packages is not enough: build the application again.** The application warns at startup when it loads a
+module written by a former compiler, and names it. Until then:
 
 - what a parent model keeps for the server is removed from the answers, even with the module built before;
 - **what your own models hold from another package is still sent**: the `@serverOnly` attributes of a behavior or an
   object that you added to a model, when its class comes from a package.
 
-The build refuses a model that extends one of a package built by a former compiler, and names the package: upgrade it, or
-build it again, first. It also refuses the `@serverOnly`, `@readOnly` and `@SchemaIgnore` tags that TypeScript does not
-read ([where to write them](../Concepts/Models/Models.md#attributes)).
+Two consequences for the order of the upgrade:
+
+- **an application that extends a model of a package built by a former compiler does not build** until a version of that
+  package built by the new one is published. The error names the package. There is no option to ignore it: the build
+  cannot know which attributes of the parent model are only for the server;
+- **an application that extends the models of `@webda/core` or `@webda/models` needs the new version of these packages
+  and of the compiler together**: upgrade all the `@webda/*` packages in one step.
+
+The build also refuses, on the attributes of the models, of the behaviors and of the types they hold, the `@serverOnly`,
+`@readOnly` and `@SchemaIgnore` tags that TypeScript does not read
+([where to write them](../Concepts/Models/Models.md#attributes)). Such a tag had no effect until now.
+
+An attribute that a parent class marks `@serverOnly` is not in the output schema of a subclass that declares it again
+without the tag: it was listed there, and never sent.
 
 ## `_creationDate` and `_lastUpdate`
 

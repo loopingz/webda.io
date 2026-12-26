@@ -258,11 +258,13 @@ such a key (`patch({ map: { "a.hash": {...} } })`) is taken for an entry named `
 The compiler records the `@serverOnly` attributes of a model in its metadata (`Schemas.ServerOnly` in
 `webda.module.json`), read from the declaration of the class: a model overriding `toJSON()` keeps them.
 After an upgrade of the compiler, build the packages your models extend before your application. A subclass cannot send
-again an attribute that a parent class marks `@serverOnly`.
+again an attribute that a parent class marks `@serverOnly`: declared again without the tag, it stays out of the output
+schema.
 
 Write these tags in a JSDoc comment on its own line, right above the attribute. TypeScript ignores one that follows
 another attribute, a brace or a decorator on the same line, or that is followed by a second comment: the build fails on a
-`@serverOnly`, `@readOnly` or `@SchemaIgnore` written there.
+`@serverOnly`, `@readOnly` or `@SchemaIgnore` that starts a line of such a comment, in a model, in a behavior or in a type
+they hold. The one of an attribute that is itself in a comment is accepted.
 
 A client sending a `@readOnly` or `@serverOnly` attribute is answered `400`: the attribute is not part of the
 input schema, which refuses unknown properties. A client that sends back an object it read must leave these

@@ -22,6 +22,26 @@ export interface Edit {
   text: string;
   /** Generator that produced this edit, for diagnostics and conflict reports. */
   source: string;
+  /**
+   * Offset in the authored text of the construct that caused the edit (the name of a property or of a class, a query):
+   * a diagnostic in `text` is reported there. `start` by default, which is nowhere useful for an insertion at the top
+   * or at the end of the file.
+   */
+  anchor?: number;
+  /** Parts of `text` with a more precise origin than `anchor`, in order and without overlap. */
+  origins?: EditOrigin[];
+}
+
+/** Where a part of a generated text comes from. */
+export interface EditOrigin {
+  /** Offset of the part in the `text` of the edit. */
+  at: number;
+  /** Length of the part. */
+  length: number;
+  /** Offset in the authored text. */
+  start: number;
+  /** The part is a copy of the authored text: each character has its own position, not only the first one. */
+  copied?: boolean;
 }
 
 /**
@@ -147,6 +167,23 @@ export function mergePlan(all: FileEdits[]): {
 }
 
 /**
+ * The edits that are applied to a file, in order: every walk of the edits of a file goes through it, as a position is
+ * right only when it is computed from what was applied.
+ * @param edits - edits of a file, in any order
+ * @returns the edits by position, without the ones overlapping a previous one (reported as conflicts by the planner)
+ */
+export function appliedEdits(edits: Edit[]): Edit[] {
+  let cursor = 0;
+  return [...edits]
+    .sort((a, b) => a.start - b.start || a.end - b.end)
+    .filter(edit => {
+      if (edit.start < cursor) return false;
+      cursor = edit.end;
+      return true;
+    });
+}
+
+/**
  * Apply edits to a source text.
  * @param text - original file text
  * @param edits - edits for that file
@@ -157,11 +194,9 @@ export function applyEdits(text: string, edits: Edit[]): string {
   // back-to-front, which reverses insertions sharing an offset — so the build
   // and the editor emitted the same members in a different order. Both paths
   // must walk edits identically or they drift silently.
-  const ordered = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);
   let out = "";
   let cursor = 0;
-  for (const edit of ordered) {
-    if (edit.start < cursor) continue;
+  for (const edit of appliedEdits(edits)) {
     out += text.slice(cursor, edit.start) + edit.text;
     cursor = edit.end;
   }

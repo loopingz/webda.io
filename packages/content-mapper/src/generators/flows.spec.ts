@@ -147,7 +147,13 @@ describe("flows generator: typed declarations", () => {
         const result = session.transform(fileName, content);
         expect(result.text.startsWith(content)).toBe(true);
         expect(result.text.length).toBeGreaterThan(content.length);
-        expect(result.mappings).toEqual([[0, content.length, 0, content.length, 0]]);
+        expect(result.mappings[0]).toEqual([0, content.length, 0, content.length, 0]);
+        // The rest is for the diagnostics only, on the name of the flow class
+        const name = content.indexOf("OrderFlows");
+        expect(result.mappings.length).toBeGreaterThan(1);
+        for (const [, , start, length, kind, features] of result.mappings.slice(1)) {
+          expect([start, length, kind, features]).toEqual([name, "OrderFlows".length, 1, 0]);
+        }
       }
     } finally {
       session.dispose();

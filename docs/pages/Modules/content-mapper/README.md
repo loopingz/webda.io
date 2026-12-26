@@ -27,6 +27,19 @@ You rarely use it directly: `webdac build` (from `@webda/compiler`) runs it for 
 An initial value must have the declared type of the attribute, as in any class: `createdAt: Date = new Date("2020-01-01")`.
 Only an assignment is coerced.
 
+The rest of the declaration is kept:
+
+- `private`, `protected`, `readonly` and `override` apply as on any attribute. A `readonly` one is still converted when a
+  stored value is restored. If it is decorated or also declared by a base class, its constructor cannot assign it: give it
+  an initial value.
+- Its decorators run and are told that they decorate a field (`context.kind` is `"field"`). What `@NotEnumerable` hides
+  stays hidden.
+- An `abstract` attribute has no accessor: the one that implements it has.
+
+An attribute that cannot have its accessor is an error (`WQL9007` in `webdac build`, `webda9007` in `tsc` and the editor):
+its values would be stored without being converted. Export the class or the type the message names from the module that the
+file imports the attribute type from.
+
 It also discovers the Webda objects of a project and produces the JSON schemas of models, services and operations
 used in `webda.module.json`.
 

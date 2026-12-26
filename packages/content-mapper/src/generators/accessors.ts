@@ -15,11 +15,12 @@
  * any compiler produces the right `.js` and `.d.ts` with no plugin.
  */
 import { SymbolFlags, TypeFlags } from "typescript/sync";
-import type { SourceFile } from "typescript/ast";
+import { SyntaxKind, type SourceFile } from "typescript/ast";
 import * as is from "typescript/ast/is";
+import { createScanner } from "typescript/ast/scanner";
 import { DEFAULT_COERCIONS } from "../coercions.ts";
 import { classesOf, isStatic, memberName } from "../context.ts";
-import type { AnalysisContext, Edit, EditOrigin, FileEdits, Generator } from "../plan.ts";
+import type { AnalysisContext, Edit, EditOrigin, FileEdits, GeneratedDiagnostic, Generator } from "../plan.ts";
 import { ValueImports } from "./imports.ts";
 
 /** Widened setter type + coercion expression for registry types. */
@@ -51,6 +52,9 @@ const BUILTINS: Record<string, BuiltinRule> = Object.fromEntries(
     .filter(([name]) => COERCE_EXPRESSIONS[name])
     .map(([name, rule]) => [name, { setterType: rule.setterType, coerce: COERCE_EXPRESSIONS[name] }])
 );
+
+/** An attribute whose type is coerced, that cannot get its accessor. */
+const WQL_NO_ACCESSOR = 9007;
 
 /** Class names treated as model bases. */
 const MODEL_BASES = new Set(["Model", "UuidModel", "CoreModel"]);
@@ -125,6 +129,36 @@ export interface AccessorOptions {
   storageModule?: string;
 }
 
+/** A part of the authored text. */
+interface Authored {
+  /** The text. */
+  text: string;
+  /** Its offset in the file. */
+  start: number;
+}
+
+/** The declaration of a property, apart from its type and its initialiser. */
+interface Declared {
+  /** Its name, as written. */
+  name: Authored;
+  /** Its decorators, without the `@`. */
+  decorators: Authored[];
+  /** `private`, `protected`, `public` and `override`, each followed by a space. */
+  modifiers: string;
+  /** Whether a base class has it too. */
+  isInherited: boolean;
+  /** Whether it is `readonly`. */
+  isReadonly: boolean;
+  /** Whether it has a `?`. */
+  isOptional: boolean;
+  /** Name of its class. */
+  className: string;
+  /** Type parameters of its class, as written. */
+  typeParameters: string[];
+  /** Their names. */
+  typeArguments: string[];
+}
+
 /** A property resolved to a coercion. */
 interface Resolved {
   /**
@@ -157,6 +191,8 @@ interface Resolved {
   typeStart: number;
   /** Length of the declared type, as `typeText` can end with an added `| undefined`. */
   typeLength: number;
+  /** What else the author declared. */
+  declared: Declared;
   /**
    * Start
    */
@@ -201,6 +237,77 @@ function unwrapNullableType(type: any): any {
     return nonNull.length === 1 ? nonNull[0] : undefined;
   }
   return type;
+}
+
+/**
+ * Whether a type includes `null` or `undefined`, as written or through an alias.
+ * @param ctx - analysis context
+ * @param typeNode - the property's type node
+ * @param typeText - the type, as written
+ * @param empty - which one
+ * @returns true when it does
+ */
+function accepts(ctx: AnalysisContext, typeNode: any, typeText: string, empty: "null" | "undefined"): boolean {
+  if (new RegExp(`\\b${empty}\\b`).test(typeText)) return true;
+  const type: any = ctx.checker.getTypeFromTypeNode(typeNode);
+  const flag = empty === "null" ? TypeFlags.Null : TypeFlags.Undefined;
+  return !!type?.isUnionType?.() && type.getTypes().some((member: any) => member.flags & flag);
+}
+
+/**
+ * The registry rule of a type: the one of the class it is, through any alias and without `null` and `undefined`. A
+ * union of a registry type with others has the rule of the type it starts with.
+ * @param ctx - analysis context
+ * @param typeNode - the property's type node
+ * @param head - first name of the type, as written
+ * @returns the rule, if any
+ */
+function builtinOf(ctx: AnalysisContext, typeNode: any, head: string): BuiltinRule | undefined {
+  const name = unwrapNullableType(ctx.checker.getTypeFromTypeNode(typeNode))?.getSymbol?.()?.name ?? head;
+  return Object.hasOwn(BUILTINS, name) ? BUILTINS[name] : undefined;
+}
+
+/**
+ * Read what is declared with a property.
+ * @param ctx - analysis context
+ * @param sf - file declaring the class
+ * @param cls - the class declaration
+ * @param member - the property
+ * @param modifiers - its modifiers and decorators
+ * @param isOptional - whether it has a `?`
+ * @returns the declaration
+ */
+function declaredOf(
+  ctx: AnalysisContext,
+  sf: SourceFile,
+  cls: any,
+  member: any,
+  modifiers: any[],
+  isOptional: boolean
+): Declared {
+  const kinds = new Set(modifiers.map(modifier => modifier.kind));
+  const kept: [SyntaxKind, string][] = [
+    [SyntaxKind.PublicKeyword, "public "],
+    [SyntaxKind.ProtectedKeyword, "protected "],
+    [SyntaxKind.PrivateKeyword, "private "],
+    [SyntaxKind.OverrideKeyword, "override "]
+  ];
+  const typeParameters: any[] = [...(cls.typeParameters ?? [])];
+  const heritage = cls.heritageClauses?.find((clause: any) => clause.token === SyntaxKind.ExtendsKeyword)?.types[0];
+  const base = heritage && ctx.checker.getTypeAtLocation(heritage);
+  return {
+    name: { text: ctx.textOf(sf, member.name), start: member.name.getStart() },
+    decorators: modifiers
+      .filter(modifier => is.isDecorator(modifier))
+      .map(({ expression }) => ({ text: ctx.textOf(sf, expression), start: expression.getStart() })),
+    modifiers: kept.flatMap(([kind, text]) => (kinds.has(kind) ? [text] : [])).join(""),
+    isInherited: !!base && !!ctx.checker.getPropertyOfType(base, member.name.text),
+    isReadonly: kinds.has(SyntaxKind.ReadonlyKeyword),
+    isOptional,
+    className: cls.name.text,
+    typeParameters: typeParameters.map(parameter => ctx.textOf(sf, parameter)),
+    typeArguments: typeParameters.map(parameter => parameter.name.text)
+  };
 }
 
 /**
@@ -262,74 +369,25 @@ function autoSetterParamType(ctx: AnalysisContext, typeNode: any): string | unde
 }
 
 /**
- * Whether every identifier a generated snippet references is usable here.
+ * The types a printed type names.
  *
- * The emit-time transformer erased types, so a printed type could name classes
- * the file never imported and nothing noticed. Generated *source* is checked,
- * so `set x(value: string | Classroom | ...)` is TS2304 when `Classroom` is not
- * in scope, and `new BinariesImpl()` is TS2304 when the file imports the public
- * alias instead of the implementation.
- *
- * Conservative on purpose: anything not clearly resolvable means the property
- * is skipped and keeps today's behaviour.
- * @param ctx - analysis context
- * @param sf - file the snippet will live in
- * @param snippet - generated text to check
- * @param location - node used for scope resolution
- * @param provided - names the caller has just made available through imports
- * @returns true when every referenced name resolves
+ * Read from its tokens: the text also holds string literals (`"Small" | "Large"`), names of properties
+ * (`{ Unit: string }`) and members of a namespace, which are not to be imported.
+ * @param text - the type
+ * @returns the capitalised names
  */
-function referencesResolve(
-  ctx: AnalysisContext,
-  sf: SourceFile,
-  snippet: string,
-  location: any,
-  provided: Set<string> = new Set()
-): boolean {
-  const skip = new Set([
-    "string",
-    "number",
-    "boolean",
-    "any",
-    "unknown",
-    "never",
-    "void",
-    "null",
-    "undefined",
-    "object",
-    "symbol",
-    "bigint",
-    "this",
-    "value",
-    "readonly",
-    "get",
-    "set",
-    "new",
-    "return",
-    "if",
-    "else",
-    "const",
-    "instanceof",
-    "true",
-    "false",
-    "Date",
-    "Record",
-    "Array",
-    "Promise",
-    // Injected by this generator, so not yet resolvable in the authored text.
-    "WEBDA_STORAGE"
-  ]);
-  for (const match of snippet.matchAll(/\b[A-Z][\w$]*\b/g)) {
-    const name = match[0];
-    if (skip.has(name) || provided.has(name)) continue;
-    // A type-only import is legitimate inside a type annotation, so the test is
-    // simply whether the name means anything here at all. Value positions are
-    // checked separately by the caller, where the distinction matters.
-    const asValue = ctx.checker.resolveName(name, SymbolFlags.Value, location);
-    const asType = ctx.checker.resolveName(name, SymbolFlags.Type, location);
-    if (!asValue && !asType) return false;
+function typeNamesOf(text: string): string[] {
+  const names = new Set<string>();
+  const scanner = createScanner(true, undefined, text);
+  let previous = SyntaxKind.Unknown;
+  let candidate: string | undefined;
+  for (let token = scanner.scan(); ; token = scanner.scan()) {
+    if (candidate && token !== SyntaxKind.ColonToken && token !== SyntaxKind.QuestionToken) names.add(candidate);
+    if (token === SyntaxKind.EndOfFile) return [...names];
+    const isName = token === SyntaxKind.Identifier && previous !== SyntaxKind.DotToken;
+    candidate = isName && /^[A-Z]/.test(scanner.getTokenValue()) ? scanner.getTokenValue() : undefined;
+    previous = token;
   }
-  return true;
 }
 
 /**
@@ -379,7 +437,8 @@ function runtimeClassOf(ctx: AnalysisContext, arg: any): string | undefined {
       undefined;
   }
   const name = arg?.getSymbol?.()?.name;
-  return name && /^[A-Za-z_$][\w$]*$/.test(name) ? name : undefined;
+  // `__type` is a type literal
+  return name && name !== "__type" && /^[A-Za-z_$][\w$]*$/.test(name) ? name : undefined;
 }
 
 /**
@@ -460,57 +519,79 @@ function indentAt(text: string, offset: number): string {
   return /^[ \t]*$/.test(prefix) ? prefix : "  ";
 }
 
-/**
- * Render the generated members for one resolved property.
- * @param r - the resolved coercion
- * @returns generated TypeScript source, and what it copies from the authored one
- */
-function render(r: Resolved): { text: string; origins: EditOrigin[] } {
-  const slot = `${r.storageExpr}[${JSON.stringify(r.name)}]`;
-  const i = r.indent;
+/** A generated text, with the origin of the parts copied from the authored one. */
+class Rendered {
+  /** The text so far. */
+  text = "";
+  /** Where its copied parts come from. */
+  readonly origins: EditOrigin[] = [];
 
-  if (r.kind === "relation-initializer") {
-    // Not assignable, so no accessor pair — just a readonly initialised field.
-    const field = `readonly ${r.name}: `;
-    return {
-      text: `${field}${r.typeText} = new ${r.runtimeClass}(${r.ctorArg}) as ${r.typeText};`,
-      origins: [{ at: field.length, length: r.typeLength, start: r.typeStart, copied: true }]
-    };
+  /**
+   * Add generated text
+   * @param text - the text
+   * @returns this
+   */
+  add(text: string): this {
+    this.text += text;
+    return this;
   }
 
-  const lines: string[] = [];
-  const getter = `get ${r.name}(): `;
-  const origins: EditOrigin[] = [{ at: getter.length, length: r.typeLength, start: r.typeStart, copied: true }];
   /**
-   * Add a line that ends with the initialiser
-   * @param before - what precedes it
+   * Add a copy of the authored text
+   * @param text - the text
+   * @param start - its offset in the file
+   * @returns this
    */
-  const pushDefault = (before: string) => {
-    const at = lines.join("\n").length + 1 + before.length;
-    origins.push({ at, length: r.defaultExpr!.length, start: r.defaultStart!, copied: true });
-    lines.push(`${before}${r.defaultExpr};`);
-  };
-  lines.push(`${getter}${r.typeText} {`);
+  copy(text: string, start: number): this {
+    this.origins.push({ at: this.text.length, length: text.length, start, copied: true });
+    return this.add(text);
+  }
+
+  /**
+   * Add the declared type
+   * @param r - the resolved coercion
+   * @returns this
+   */
+  type(r: Resolved): this {
+    return this.copy(r.typeText.slice(0, r.typeLength), r.typeStart).add(r.typeText.slice(r.typeLength));
+  }
+}
+
+/**
+ * Render the body of a getter, from the brace that opens it to the one that closes it.
+ * @param r - the resolved coercion
+ * @param out - where to add it
+ * @param i - indentation of the getter
+ */
+function renderGetterBody(r: Resolved, out: Rendered, i: string): void {
+  const slot = `${r.storageExpr}[${JSON.stringify(r.name)}]`;
+  out.add(" {\n");
   if (r.runtimeClass === "ModelLinksAny") {
     if (r.defaultExpr === undefined) {
-      lines.push(`${i}  return ${slot} ??= new ${r.runtimeClass}(${r.ctorArg ?? ""}) as ${r.typeText};`);
-    } else {
-      lines.push(`${i}  if (${slot} === undefined) {`);
-      // The setter accepts more than the declared type
-      pushDefault(`${i}    const initial: ${r.typeText} = `);
-      lines.push(`${i}    this.${r.name} = initial;`);
-      lines.push(`${i}  }`);
-      lines.push(`${i}  return ${slot};`);
+      out.add(`${i}  return ${slot} ??= new ${r.runtimeClass}(${r.ctorArg}) as ${r.typeText};\n${i}}`);
+      return;
     }
-  } else {
+    // The setter accepts more than the declared type
+    out.add(`${i}  if (${slot} === undefined) {\n${i}    const initial: ${r.typeText} = `);
+    out.copy(r.defaultExpr, r.defaultStart!);
+    out.add(`;\n${i}    (this as any)[${JSON.stringify(r.name)}] = initial;\n${i}  }\n`);
+  } else if (r.defaultExpr !== undefined) {
     // Returned alone, the initialiser is checked against the declared type: the slot is `any`, and so is
     // `slot ?? initialiser`, which also splits an initialiser made of `||` or `? :`.
-    if (r.defaultExpr !== undefined) pushDefault(`${i}  if (${slot} == null) return `);
-    lines.push(`${i}  return ${slot};`);
+    out.add(`${i}  if (${slot} == null) return `).copy(r.defaultExpr, r.defaultStart!).add(";\n");
   }
-  lines.push(`${i}}`);
-  lines.push(`${i}set ${r.name}(value: ${r.setterType}) {`);
+  out.add(`${i}  return ${slot};\n${i}}`);
+}
 
+/**
+ * Render the body of a setter.
+ * @param r - the resolved coercion
+ * @param i - indentation of the setter
+ * @returns the body, with its braces
+ */
+function renderSetterBody(r: Resolved, i: string): string {
+  const slot = `${r.storageExpr}[${JSON.stringify(r.name)}]`;
+  const lines: string[] = [" {"];
   if (r.kind === "builtin") {
     lines.push(`${i}  ${slot} = value !== undefined && value !== null ? ${r.coerce!("value")} : value;`);
   } else if (r.kind === "ctor-value") {
@@ -522,7 +603,7 @@ function render(r: Resolved): { text: string; origins: EditOrigin[] } {
     // oracle proves equivalence instead of it being argued. `null` /
     // `undefined` clear the relation rather than being wrapped in a new one.
     if (r.runtimeClass === "ModelLinksAny") {
-      lines.push(`${i}  const inst: ${r.typeText} = new ${r.runtimeClass}(${r.ctorArg ?? ""});`);
+      lines.push(`${i}  const inst: ${r.typeText} = new ${r.runtimeClass}(${r.ctorArg});`);
       lines.push(`${i}  inst.set(value instanceof ${r.runtimeClass} ? value.toJSON() : value as any);`);
       lines.push(`${i}  ${slot} = inst;`);
     } else {
@@ -531,9 +612,7 @@ function render(r: Resolved): { text: string; origins: EditOrigin[] } {
       lines.push(`${i}  } else if (value != null) {`);
       // `typeText` is the getter's type, with `| undefined` for an optional relation; the slot is `any`, so the
       // declared type is not narrowed by the `|| new ...` and `inst.set()` would fail a strict build (TS18048).
-      lines.push(
-        `${i}    const inst: NonNullable<${r.typeText}> = ${slot} || new ${r.runtimeClass}(${r.ctorArg ?? ""});`
-      );
+      lines.push(`${i}    const inst: NonNullable<${r.typeText}> = ${slot} || new ${r.runtimeClass}(${r.ctorArg});`);
       lines.push(`${i}    inst.set(value as any);`);
       lines.push(`${i}    ${slot} = inst;`);
       lines.push(`${i}  } else {`);
@@ -541,9 +620,188 @@ function render(r: Resolved): { text: string; origins: EditOrigin[] } {
       lines.push(`${i}  }`);
     }
   }
-
   lines.push(`${i}}`);
-  return { text: lines.join("\n"), origins };
+  return lines.join("\n");
+}
+
+/** Name of the function {@link renderFieldDecorator} generates. */
+const FIELD_DECORATOR = "__webdaField";
+
+/** How the decorators of the project are compiled. */
+interface DecoratorMode {
+  /** `experimentalDecorators` */
+  legacy: boolean;
+  /** `emitDecoratorMetadata`, which only applies to the previous one. */
+  metadata: boolean;
+}
+
+/**
+ * Render the decorators of a property for its getter, see {@link renderFieldDecorator}.
+ * @param r - the resolved coercion
+ * @param out - where to add them
+ * @param mode - how they are compiled
+ */
+function renderDecorators(r: Resolved, out: Rendered, mode: DecoratorMode): void {
+  const { decorators, className, typeArguments } = r.declared;
+  if (!decorators.length) return;
+  // The type parameters of the class do not exist where a decorator is evaluated
+  const self = className + (typeArguments.length ? `<${typeArguments.map(() => "any").join(", ")}>` : "");
+  out.add(`@${FIELD_DECORATOR}<${self}`);
+  if (mode.legacy) {
+    const type = mode.metadata ? (r.runtimeClass ?? "Date") : "undefined";
+    out.add(`>(${type}`);
+  } else {
+    const storage = r.storageExpr.replace("this", "self");
+    out.add(`, ${typeArguments.length ? "any" : r.typeText}>((self: any) => ${storage}`);
+  }
+  for (const { text, start } of decorators) out.add(", ").copy(text, start);
+  out.add(`)\n${r.indent}`);
+}
+
+/**
+ * The function that applies the decorators of a property to the getter that replaces it.
+ *
+ * A decorator written for a field must still be told it decorates one: most of them test `context.kind`, and the ones
+ * of `@webda/decorators` take anything else for a call with arguments. It is generated in the file, and not imported,
+ * so that a file with a decorated attribute needs no more dependency than any other.
+ *
+ * With the standard decorators, what a decorator does to the value goes through the accessor: the initialiser it returns
+ * is given what the getter reads. A decorator that redefines the property of the instance, as `@NotEnumerable` does,
+ * would hide the accessor: its flags are moved to the slot, that `toJSON` reads.
+ *
+ * With the legacy ones, a decorator receives the prototype, the name and no descriptor, and `design:type` is the declared
+ * type and not the one of the setter.
+ * @param mode - how the decorators are compiled
+ * @returns the function
+ */
+function renderFieldDecorator(mode: DecoratorMode): string {
+  const doc =
+    "\n/** Generated by @webda/content-mapper: decorate an attribute that has an accessor, as the field it was. */\n";
+  if (mode.legacy) {
+    return `${doc}function ${FIELD_DECORATOR}<This>(type: unknown, ...decorators: ((target: This, name: string) => unknown)[]) {
+  return (target: This, name: string): any => {${mode.metadata ? '\n    (Reflect as any).metadata?.("design:type", type)(target, name);' : ""}
+    let descriptor: any;
+    for (let i = decorators.length - 1; i >= 0; i--) {
+      descriptor = (decorators[i] as any)(target, name, descriptor) || descriptor;
+    }
+    return descriptor ?? Object.getOwnPropertyDescriptor(target, name);
+  };
+}
+`;
+  }
+  return `${doc}function ${FIELD_DECORATOR}<This, Value>(
+  storageOf: (self: any) => any,
+  ...decorators: ((
+    value: undefined,
+    context: ClassFieldDecoratorContext<This, Value>
+  ) => ((this: This, value: Value) => Value) | void)[]
+) {
+  return (_getter: (this: This) => Value, context: ClassGetterDecoratorContext<This, Value>): void => {
+    const name = context.name;
+    const initializers: any[] = [];
+    const added: any[] = [];
+    for (let i = decorators.length - 1; i >= 0; i--) {
+      const initializer = decorators[i](undefined, {
+        kind: "field",
+        name,
+        static: false,
+        private: false,
+        metadata: context.metadata,
+        access: {
+          has: (self: any) => name in self,
+          get: (self: any) => self[name],
+          set: (self: any, value: any) => void (self[name] = value)
+        },
+        addInitializer: (added_: any) => void added.push(added_)
+      } as any);
+      if (initializer) initializers.unshift(initializer);
+    }
+    if (!initializers.length && !added.length) return;
+    context.addInitializer(function (this: any) {
+      for (const initializer of initializers) {
+        const value = initializer.call(this, this[name]);
+        if (value !== undefined) this[name] = value;
+      }
+      for (const initializer of added) initializer.call(this);
+      const own = Object.getOwnPropertyDescriptor(this, name);
+      if (!own?.configurable || !("value" in own)) return;
+      delete this[name];
+      if (own.value !== undefined) this[name] = own.value;
+      const storage = storageOf(this);
+      Object.defineProperty(storage, name, { ...own, value: storage[name] });
+    });
+  };
+}
+`;
+}
+
+/**
+ * Render the generated members for one resolved property.
+ * @param r - the resolved coercion
+ * @param mode - how the decorators of the project are compiled
+ * @returns generated TypeScript source, and what it copies from the authored one
+ */
+function render(r: Resolved, mode: DecoratorMode): Rendered {
+  const out = new Rendered();
+  const { name, decorators, modifiers, isInherited, isReadonly, isOptional, className } = r.declared;
+  const i = r.indent;
+  // An `override` of nothing is an error, reported once
+  const setterModifiers = isInherited ? modifiers : modifiers.replace("override ", "");
+
+  if (r.kind === "relation-initializer") {
+    // Not assignable, so no accessor pair — just a readonly initialised field.
+    for (const { text, start } of decorators) out.add("@").copy(text, start).add(" ");
+    out
+      .add(`${modifiers}readonly `)
+      .copy(name.text, name.start)
+      .add(isOptional ? "?: " : ": ")
+      .type(r);
+    return out.add(` = new ${r.runtimeClass}(${r.ctorArg}) as ${r.typeText};`);
+  }
+
+  if (!isReadonly) {
+    renderDecorators(r, out, mode);
+    out.add(`${modifiers}get `).copy(name.text, name.start).add("(): ").type(r);
+    renderGetterBody(r, out, i);
+    return out.add(`\n${i}${setterModifiers}set ${name.text}(value: ${r.setterType})${renderSetterBody(r, i)}`);
+  }
+
+  // The setter exists for what restores a stored value, and for the constructor, but not in the type: the authored
+  // declaration is kept, and the accessor is defined next to it.
+  const generic = r.declared.typeParameters.length > 0;
+  const self = className + (generic ? `<${r.declared.typeArguments.join(", ")}>` : "");
+  const key = JSON.stringify(r.name);
+  const setter = `${i}      set(this: ${self}, value: ${r.setterType})${renderSetterBody(r, `${i}      `)}\n`;
+  /**
+   * Define the accessor on the prototype
+   * @param first - adds the first members of its descriptor
+   */
+  const define = (first: () => void) => {
+    // The type parameters of a class are not in the scope of its static block
+    out.add(`\n${i}static {\n${i}  ${generic ? `(<${r.declared.typeParameters.join(", ")}>() =>\n${i}    ` : "  "}`);
+    out.add(`Object.defineProperty(this.prototype, ${key}, {\n`);
+    first();
+    out.add(`${setter}${i}    })${generic ? ")()" : ""};\n${i}}`);
+  };
+  if (decorators.length || isInherited || modifiers.includes("override")) {
+    // A `declare` cannot be decorated, nor redeclare what is an accessor in the base class
+    renderDecorators(r, out, mode);
+    out.add(`${modifiers}get `).copy(name.text, name.start).add("(): ").type(r);
+    renderGetterBody(r, out, i);
+    define(() => out.add(`${i}      ...Object.getOwnPropertyDescriptor(this.prototype, ${key}),\n`));
+    return out;
+  }
+  out
+    .add(`${modifiers}declare readonly `)
+    .copy(name.text, name.start)
+    .add(isOptional ? "?: " : ": ");
+  out.copy(r.typeText.slice(0, r.typeLength), r.typeStart).add(";");
+  define(() => {
+    out.add(`${i}      configurable: true,\n${i}      get(this: ${self}): ${r.typeText}`);
+    renderGetterBody(r, out, `${i}      `);
+    out.add(",\n");
+  });
+  return out;
 }
 
 /**
@@ -595,10 +853,14 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
      */
     analyze(ctx: AnalysisContext): FileEdits[] {
       const out: FileEdits[] = [];
+      const { experimentalDecorators, emitDecoratorMetadata } = ctx.program.getCompilerOptions();
+      const mode: DecoratorMode = { legacy: !!experimentalDecorators, metadata: !!emitDecoratorMetadata };
 
       for (const sf of ctx.sourceFiles) {
         const edits: Edit[] = [];
+        const diagnostics: GeneratedDiagnostic[] = [];
         const imports = new ValueImports(ctx, sf, "accessors");
+        let needsFieldDecorator: number | undefined;
         // The first property that needs it
         let storageAnchor: number | undefined;
 
@@ -624,6 +886,23 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
             const name = memberName(m);
             if (!name || existing.has(name)) continue;
             if (!m.type) continue;
+            const modifiers: any[] = [...((m as any).modifiers ?? [])];
+            const has = (kind: SyntaxKind) => modifiers.some(modifier => modifier.kind === kind);
+            // It has no value: the class that implements it has the accessor
+            if (has(SyntaxKind.AbstractKeyword)) continue;
+            const anchor = (m.name as any).getStart();
+            /**
+             * Report that the attribute has no accessor: its values would be stored as they are given
+             * @param reason - why
+             */
+            const refuse = (reason: string) => {
+              diagnostics.push({
+                start: anchor,
+                length: m.name.end - anchor,
+                code: WQL_NO_ACCESSOR,
+                messageText: `The values assigned to '${name}' cannot be converted to its type: ${reason}`
+              });
+            };
             // An initialiser is preserved by moving it into the getter as a
             // fallback. The observable trade-off is that an explicit
             // `undefined` now reads back as the default.
@@ -639,7 +918,8 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
               defaultExpr,
               defaultStart: initializer?.getStart(),
               typeStart: (m.type as any).getStart(),
-              typeLength: typeText.length
+              typeLength: typeText.length,
+              declared: declaredOf(ctx, sf, cls, m, modifiers, isOptional)
             };
             const getterType = isOptional && !/\bundefined\b/.test(typeText) ? `${typeText} | undefined` : typeText;
             const start = (m as any).getStart();
@@ -648,10 +928,10 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
 
             let resolved: Resolved | undefined;
 
-            const builtin = BUILTINS[head];
+            const builtin = builtinOf(ctx, m.type, head);
             if (builtin) {
-              const hasUndefined = isOptional || /\bundefined\b/.test(typeText);
-              const hasNull = /\bnull\b/.test(typeText);
+              const hasUndefined = isOptional || accepts(ctx, m.type, typeText, "undefined");
+              const hasNull = accepts(ctx, m.type, typeText, "null");
               let setterType = builtin.setterType;
               if (hasNull && !/\bnull\b/.test(setterType)) {
                 setterType = `${setterType} | null`;
@@ -674,8 +954,8 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
             } else {
               const ctorValue = autoSetterConstructor(ctx, m.type);
               if (ctorValue) {
-                const hasUndefined = isOptional || /\bundefined\b/.test(typeText);
-                const hasNull = /\bnull\b/.test(typeText);
+                const hasUndefined = isOptional || accepts(ctx, m.type, typeText, "undefined");
+                const hasNull = accepts(ctx, m.type, typeText, "null");
                 let setterType = ctorValue.paramType;
                 if (!new RegExp(`\\b${ctorValue.runtimeClass}\\b`).test(setterType)) {
                   setterType = `${setterType} | ${ctorValue.runtimeClass}`;
@@ -703,7 +983,11 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
                 if (runtimeClass === RELATION_CONTAINER) {
                   const ctor = constructorArguments(ctx, m.type, "relation-initializer");
                   // An author-written initialiser wins for a readonly field.
-                  if (defaultExpr !== undefined || !ctor) continue;
+                  if (defaultExpr !== undefined) continue;
+                  if (!ctor) {
+                    refuse(`the class '${typeText}' links to is not known`);
+                    continue;
+                  }
                   resolved = {
                     name,
                     typeText,
@@ -739,36 +1023,45 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
                       end: m.end,
                       indent
                     };
+                  } else if (param) {
+                    refuse(`the class '${typeText}' links to is not known`);
                   }
                 }
               }
             }
 
             if (!resolved) continue;
-            const { text: rendered, origins } = render(resolved);
-            const anchor = (m.name as any).getStart();
+            const decorated = resolved.declared.decorators.length > 0 && resolved.kind !== "relation-initializer";
+            if (decorated && has(SyntaxKind.AccessorKeyword)) {
+              refuse("remove 'accessor', which its decorators depend on");
+              continue;
+            }
             // Whatever the generated members construct or test with
-            // `instanceof` must survive emit as a value. Promoted or added
-            // imports are rolled back if any name cannot be made available, so
-            // a skipped property leaves nothing behind.
+            // `instanceof` must survive emit as a value, and the types the
+            // printed setter signature names but the file lacks
+            // (`PrimaryKeyType<User>`) get an erased `import type`. The type
+            // and the initialiser are the author's: if a name in them means
+            // nothing, TypeScript says so. Promoted or added imports are
+            // rolled back if any name cannot be made available, so a refused
+            // property leaves nothing behind.
             const rollback = imports.checkpoint();
             const runtimeNames = [resolved.runtimeClass, ...(resolved.ctorValues ?? [])].filter(Boolean) as string[];
             // `BelongTo<User>` names the alias; the module that exports it is
             // where `ModelLink` is looked for.
             const via = [head, ...new Set(typeText.match(/[A-Za-z_$][\w$]*/g) ?? [])];
-            // Then everything else they mention must already exist here. The
-            // runtime names were just made available, so they count.
-            // Types the printed setter signature names but the file lacks
-            // (`PrimaryKeyType<User>`) get an erased `import type`.
-            const typeNames = [...new Set(resolved.setterType?.match(/\b[A-Z][\w$]*\b/g) ?? [])];
-            if (
-              !runtimeNames.every(runtime => imports.ensure(runtime, m, via)) ||
-              !typeNames.every(typeName => runtimeNames.includes(typeName) || imports.ensureType(typeName, m, via)) ||
-              !referencesResolve(ctx, sf, rendered, m, new Set([...runtimeNames, ...typeNames]))
-            ) {
+            const typeNames = typeNamesOf(resolved.setterType ?? "").filter(
+              typeName => !runtimeNames.includes(typeName)
+            );
+            const missing =
+              runtimeNames.find(runtime => !imports.ensure(runtime, m, via)) ??
+              typeNames.find(typeName => !imports.ensureType(typeName, m, via));
+            if (missing !== undefined) {
               rollback();
+              refuse(`'${missing}' cannot be imported in this file`);
               continue;
             }
+            const { text: rendered, origins } = render(resolved, mode);
+            if (decorated) needsFieldDecorator ??= anchor;
             if (resolved.kind !== "relation-initializer" && !isParameters) storageAnchor ??= anchor;
             transformed = true;
             edits.push({ start, end: m.end, text: rendered, source: "accessors", anchor, origins });
@@ -789,7 +1082,12 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
           }
         }
 
-        if (edits.length) {
+        if (needsFieldDecorator !== undefined) {
+          const end = sf.text.length;
+          const text = renderFieldDecorator(mode);
+          edits.push({ start: end, end, text, source: "accessors", anchor: needsFieldDecorator });
+        }
+        if (edits.length || diagnostics.length) {
           edits.push(...imports.collect());
           if (storageAnchor !== undefined && !new RegExp(`\\bWEBDA_STORAGE\\b`).test(sf.text)) {
             edits.push({
@@ -800,7 +1098,7 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
               anchor: storageAnchor
             });
           }
-          out.push({ fileName: sf.fileName, edits });
+          out.push({ fileName: sf.fileName, edits, diagnostics });
         }
       }
 

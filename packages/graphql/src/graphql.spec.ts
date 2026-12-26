@@ -1,7 +1,9 @@
 import { suite, test } from "@webda/test";
 import {
   CoreModel,
+  EventRepository,
   HttpContext,
+  MemoryRepository,
   MemoryStore,
   SecureCookie,
   Service,
@@ -9,8 +11,11 @@ import {
   ServiceParameters,
   WebContext,
   WebdaError,
+  registerRepository,
   registerUserResolver,
+  runWithContext,
   useApplication,
+  useContext,
   useRepository,
   useService
 } from "@webda/core";
@@ -20,7 +25,8 @@ import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
 import { PrependCondition } from "@webda/ql";
 import * as assert from "assert";
 import { Kind } from "graphql";
-import { createClient } from "graphql-ws";
+import { CloseCode, createClient } from "graphql-ws";
+import { EventEmitter } from "node:events";
 import { Duplex } from "node:stream";
 import { describe, it } from "vitest";
 import WebSocket from "ws";
@@ -460,8 +466,7 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     result = await this.gql(`{ Computer(uuid: "pc1") { name, owner { name } } }`, "test");
     assert.strictEqual(result.errors, undefined);
     assert.deepStrictEqual(result.data.Computer, { name: "laptop", owner: { name: "User 2" } });
-    // A map: duplicated data of the linked objects, an object that is gone is dropped (when its fields are not all
-    // known the object is read)
+    // A map: the duplicated data of the linked objects only gives their key, an object that is gone is dropped
     await Person.ref("u2").patch({
       laptops: [
         { uuid: "pc1", name: "laptop" },
@@ -471,9 +476,8 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     result = await this.gql(`{ Person(uuid: "u2") { laptops { name owner { name } } } }`, "test");
     assert.strictEqual(result.errors, undefined);
     assert.deepStrictEqual(result.data.Person.laptops, [{ name: "laptop", owner: { name: "User 2" } }]);
-    // Without the need to read them
     result = await this.gql(`{ Person(uuid: "u2") { laptops(filter:"name = 'x'") { name } } }`, "test");
-    assert.deepStrictEqual(result.data.Person.laptops, [{ name: "x" }]);
+    assert.deepStrictEqual(result.data.Person.laptops, []);
   }
 
   @test
@@ -977,12 +981,8 @@ class GraphQLServiceTest extends WebdaApplicationTest {
   async mappedObjectWithoutKeyIsLeftOut() {
     const context = await this.newContext();
     context.setExtension("graphql", { count: 0 });
-    // Not every selected field is known, and there is no key to load the object with: answered like a missing one
-    const field: any = { selectionSet: { selections: [{ kind: Kind.FIELD, name: { value: "owner" } }] } };
-    assert.strictEqual(
-      await this.service.loadListedInstance(<any>{ name: "orphan" }, Computer as any, context, field),
-      null
-    );
+    // There is no key to load the object with: answered like a missing one
+    assert.strictEqual(await this.service.loadListedInstance({ name: "orphan" }, Computer as any, context), null);
     assert.strictEqual(context.getExtension<any>("graphql").count, 1);
   }
 
@@ -1098,6 +1098,80 @@ class GraphQLServiceTest extends WebdaApplicationTest {
       this.service.generateSchema();
     }
     assert.strictEqual(this.service.modelFields[id], undefined);
+  }
+
+  @test
+  async socketMessagesRunAsTheCaller() {
+    // Its own repository: a subscription left by another test still listens to the previous one
+    const previous = useRepository(Course as any);
+    const repository: any = new EventRepository(Course, ["uuid"], new MemoryRepository(Course, ["uuid"]));
+    registerRepository(Course, repository);
+    await Course.ref("c1").create({ name: "one", value: 10 } as any);
+    const client = await this.client("test");
+    const other = new WebContext(new HttpContext("localhost", "GET", "/"));
+    other.setSession(Object.assign(new Session(), { userId: "other" }));
+    const { canAct } = Course;
+    const { get } = repository;
+    /** Who the current context is, each time an object is read or its access checked */
+    let callers: string[] = [];
+    const record = () =>
+      callers.push(useContext().isGlobalContext() ? "system" : (useContext().getCurrentUserId() ?? "nobody"));
+    Course.canAct = (...args) => {
+      record();
+      return canAct.apply(Course, args);
+    };
+    repository.get = function recordedGet(...args: any[]) {
+      record();
+      return get.apply(this, args);
+    };
+    try {
+      for (const query of [
+        `{ Course(uuid: "c1") { name } }`,
+        `{ Courses(query: "value = 10") { results { name } } }`
+      ]) {
+        callers = [];
+        await this.subscribe(client, query, () => true);
+        assert.deepStrictEqual([...new Set(callers)], ["test"], query);
+      }
+      // An event is handled as the subscriber too, not as the one who changed the object
+      const change = (run: () => Promise<any>) => {
+        callers = [];
+        return runWithContext(other, run);
+      };
+      for (const [query, run] of [
+        [`subscription { Course(uuid: "c1") { name } }`, () => Course.ref("c1").patch({ name: "two" } as any)],
+        [
+          `subscription { Courses(query: "value = 10") { results { name } } }`,
+          () => Course.ref("c2").create({ name: "three", value: 10 } as any)
+        ],
+        [`subscription { CoursesEvents { test } }`, () => repository.emit("test", { object_id: "c1", type: "changed" })]
+      ] as [string, () => Promise<any>][]) {
+        await this.subscribe(client, query, async (_data, i) => {
+          if (i > 1) return true;
+          await change(run);
+        });
+        assert.deepStrictEqual([...new Set(callers)], ["test"], query);
+      }
+    } finally {
+      Course.canAct = canAct;
+      registerRepository(Course, previous as any);
+      await client.dispose();
+    }
+  }
+
+  @test
+  async socketWithoutCallerIsClosed() {
+    // The messages of a socket nobody authenticated are refused, not run as the application itself
+    const socket: any = new EventEmitter();
+    socket.protocol = "graphql-transport-ws";
+    const answered = new Promise<any[]>(resolve => {
+      socket.send = (data: string) => resolve([data]);
+      socket.close = (...args: any[]) => resolve(args);
+    });
+    this.service.wss.emit("connection", socket, {} as any);
+    socket.emit("message", JSON.stringify({ type: "connection_init" }));
+    assert.deepStrictEqual(await answered, [CloseCode.InternalServerError, "Internal server error"]);
+    socket.emit("close", 1011, "Internal server error");
   }
 
   @test

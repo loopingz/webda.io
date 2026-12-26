@@ -10,9 +10,15 @@ import * as protoLoader from "@grpc/proto-loader";
 import {
   FeatureFlagProvider,
   HttpContext,
+  type OperationAuthorizer,
+  type WebContext,
   WebdaError,
   registerFeatureFlagProvider,
+  registerOperationAuthorizer,
   unregisterFeatureFlagProvider,
+  unregisterOperationAuthorizer,
+  useContext,
+  useCoreEvents,
   useRouter,
   useService
 } from "@webda/core";
@@ -101,6 +107,36 @@ class GrpcLiveTest extends WebdaApplicationTest {
       client.Echo({ text: "hi" }, metadata, (err: Error, res: any) => (err ? reject(err) : resolve(res)))
     );
     assert.deepStrictEqual(out, { text: "hi", authorization: "Bearer u1" });
+  }
+
+  @test
+  async checksAndListenersRunAsTheCaller() {
+    const client = await this.connect();
+    const seen: string[] = [];
+    const record = (name: string) => {
+      const context = useContext<WebContext>();
+      const caller = context.isGlobalContext()
+        ? "system"
+        : context.getHttpContext().getUniqueHeader("authorization", "none");
+      seen.push(`${name} ${caller}`);
+    };
+    const authorizer: OperationAuthorizer = async () => {
+      record("authorizer");
+      return true;
+    };
+    const unsubscribe = useCoreEvents("Webda.BeforeOperation", () => record("listener"));
+    registerOperationAuthorizer(authorizer);
+    try {
+      const metadata = new grpc.Metadata();
+      metadata.set("authorization", "Bearer c1");
+      await new Promise<any>((resolve, reject) =>
+        client.Echo({ text: "hi" }, metadata, (err: Error, res: any) => (err ? reject(err) : resolve(res)))
+      );
+    } finally {
+      unregisterOperationAuthorizer(authorizer);
+      unsubscribe();
+    }
+    assert.deepStrictEqual(seen, ["authorizer Bearer c1", "listener Bearer c1"]);
   }
 
   @test

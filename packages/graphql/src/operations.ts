@@ -7,6 +7,7 @@ import {
   WebContext,
   WebdaError,
   getOperationStreaming,
+  runWithContext,
   toPublicChunk
 } from "@webda/core";
 import { operationError } from "./mutations.js";
@@ -102,12 +103,13 @@ export function graphqlPlacement(id: string, op: OperationDefinition): GraphQLPl
 }
 
 /**
- * A value as it is sent: plain JSON
- * @param value - an operation result or chunk
+ * A value as it is sent: plain JSON, the models in it as their DTO, built as the caller
+ * @param value - an operation result or chunk, an event
+ * @param context - the context of the caller receiving it
  * @returns the copy (null for undefined)
  */
-export function publicCopy(value: unknown): unknown {
-  return value === undefined ? null : toPublicChunk(value);
+export function publicCopy(value: unknown, context: WebContext): unknown {
+  return value === undefined ? null : runWithContext(context, () => toPublicChunk(value));
 }
 
 /**
@@ -151,7 +153,7 @@ export class GraphQLOperationContext extends StreamingOperationContext {
   constructor(
     parent: WebContext,
     input: unknown,
-    private readonly transform: (chunk: unknown) => unknown = publicCopy
+    private readonly transform: (chunk: unknown, context: WebContext) => unknown = publicCopy
   ) {
     super(parent.getHttpContext?.() ?? new HttpContext("localhost", "POST", "/graphql"));
     this.setSession(parent.getSession() ?? new Session());
@@ -208,7 +210,7 @@ export class GraphQLOperationContext extends StreamingOperationContext {
    */
   protected sendChunk(chunk: any): boolean {
     if (this.finished) throw new WebdaError.OperationCancelledError();
-    this.queue.push(this.transform(chunk));
+    this.queue.push(this.transform(chunk, this));
     this.pending++;
     return this.pending < HIGH_WATER;
   }
@@ -257,10 +259,14 @@ export class GraphQLOperationContext extends StreamingOperationContext {
 
   /**
    * Return the chunks, for a subscription field (return() cancels the operation)
+   *
+   * The `Aggregate` subscription does not merge them: the iterator itself is the value of its field, sent as an empty
+   * object.
    * @returns the chunks, for a subscription field (return() cancels the operation)
    */
   chunks(): AsyncIterableIterator<unknown> {
-    const iterator: AsyncIterableIterator<unknown> = {
+    const iterator: AsyncIterableIterator<unknown> & { toJSON: () => object } = {
+      toJSON: () => ({}),
       next: async () => {
         const item = await this.queue.next();
         if (item.done) {

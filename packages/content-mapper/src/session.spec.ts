@@ -220,7 +220,7 @@ describe("constructor arguments and initialisers", () => {
       const out = session.transform(file, readFileSync(file, "utf8"));
       expect(out.text).toContain("get seenAt(): Date");
       // the author's default survives as a fallback on read
-      expect(out.text).toMatch(/return this\[WEBDA_STORAGE\]\["seenAt"\] \?\? new Date\(0\)/);
+      expect(out.text).toContain('if (this[WEBDA_STORAGE]["seenAt"] == null) return new Date(0);');
     } finally {
       session.dispose();
     }

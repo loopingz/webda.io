@@ -474,11 +474,19 @@ function render(r: Resolved): string {
     if (r.defaultExpr === undefined) {
       lines.push(`${i}  return ${slot} ??= new ${r.runtimeClass}(${r.ctorArg ?? ""}) as ${r.typeText};`);
     } else {
-      lines.push(`${i}  if (${slot} === undefined) this.${r.name} = ${r.defaultExpr};`);
+      lines.push(`${i}  if (${slot} === undefined) {`);
+      // The setter accepts more than the declared type
+      lines.push(`${i}    const initial: ${r.typeText} = ${r.defaultExpr};`);
+      lines.push(`${i}    this.${r.name} = initial;`);
+      lines.push(`${i}  }`);
       lines.push(`${i}  return ${slot};`);
     }
-  } else
-    lines.push(r.defaultExpr === undefined ? `${i}  return ${slot};` : `${i}  return ${slot} ?? ${r.defaultExpr};`);
+  } else {
+    // Returned alone, the initialiser is checked against the declared type: the slot is `any`, and so is
+    // `slot ?? initialiser`, which also splits an initialiser made of `||` or `? :`.
+    if (r.defaultExpr !== undefined) lines.push(`${i}  if (${slot} == null) return ${r.defaultExpr};`);
+    lines.push(`${i}  return ${slot};`);
+  }
   lines.push(`${i}}`);
   lines.push(`${i}set ${r.name}(value: ${r.setterType}) {`);
 

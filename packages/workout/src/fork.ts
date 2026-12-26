@@ -33,17 +33,23 @@ export class ForkParentLogger extends WorkerLogger {
 
   /**
    * Wait for all pending messages to be sent to the parent process
-   * @param timeout - Maximum time to wait in milliseconds (default: 30000)
-   * @returns Promise that resolves when all messages are sent or rejects on timeout
+   * @param timeout - Maximum time to wait without any message being sent, in milliseconds (default: 30000)
+   * @returns Promise that resolves when all messages are sent, or rejects with the number of messages left
    */
   flush(timeout: number = 30000): Promise<void> {
-    const start = Date.now();
+    let start = Date.now();
+    let pending = this.pending;
     return new Promise((resolve, reject) => {
       const checkPending = () => {
+        if (this.pending < pending) {
+          // The parent is slow, not stuck
+          pending = this.pending;
+          start = Date.now();
+        }
         if (this.pending === 0) {
           resolve();
         } else if (Date.now() - start > timeout) {
-          reject(new Error("Timeout waiting for pending messages to flush"));
+          reject(new Error(`Timeout waiting for pending messages to flush: ${this.pending} messages not sent`));
         } else {
           setImmediate(checkPending);
         }
@@ -110,8 +116,13 @@ export async function Fork(
     } catch (err) {
       useLog("ERROR", "Fork catch", err, err instanceof Error ? err.message : String(err));
       failed = true;
-    } finally {
+    }
+    try {
       await logger.flush();
+    } catch (err) {
+      // The parent does not read the logs anymore: stderr is what is left to say it
+      process.stderr.write(`${(err as Error).message}\n`);
+      failed = true;
     }
     process.exit(failed ? 1 : (process.exitCode ?? 0));
   } else {

@@ -43,8 +43,17 @@ describe("Fork", () => {
 
       // Timeout case
       logger.pending = 1;
-      await assert.rejects(() => logger.flush(5), /Timeout waiting for pending messages/);
-      logger.pending = 0;
+      await assert.rejects(() => logger.flush(5), /Timeout waiting for pending messages.*1 messages not sent/);
+
+      // A slow parent: the timeout is for each message, not for all of them
+      logger.pending = 5;
+      const slow = setInterval(() => logger.pending--, 100);
+      try {
+        await logger.flush(250);
+      } finally {
+        clearInterval(slow);
+      }
+      assert.strictEqual(logger.pending, 0);
 
       // Error in process.send
       (process as any).send = vi.fn(() => {
@@ -135,6 +144,20 @@ describe("Fork", () => {
       }
       assert.strictEqual(exitCodes[3], 3);
       assert.strictEqual((process.send as any).mock.calls.length, 0);
+
+      // The parent does not take the messages anymore
+      const flush = vi
+        .spyOn(ForkParentLogger.prototype, "flush")
+        .mockRejectedValueOnce(new Error("7 messages not sent"));
+      const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+      try {
+        await Fork(() => {});
+        assert.deepStrictEqual(stderr.mock.calls, [["7 messages not sent\n"]]);
+      } finally {
+        flush.mockRestore();
+        stderr.mockRestore();
+      }
+      assert.strictEqual(exitCodes[4], 1);
     } finally {
       if (origSend) {
         process.send = origSend;

@@ -19,6 +19,7 @@
 import { openSession } from "./context.ts";
 import { accessorsGenerator, type AccessorOptions } from "./generators/accessors.ts";
 import { defaultGenerators } from "./defaults.ts";
+import { authoredDiagnostics, type RewrittenFile } from "./positions.ts";
 import { applyEdits, mergePlan, type Edit, type GeneratedDiagnostic, type Generator } from "./plan.ts";
 
 /** A generator diagnostic with the file it was reported against. */
@@ -46,7 +47,10 @@ export interface TwoPassOptions extends AccessorOptions {
 export interface TwoPassResult {
   /** Rewritten text per file, for inspection. */
   injected: Map<string, string>;
-  /** The syntax errors of the authored sources when there are, otherwise what pass 2 reports on the generated code. */
+  /**
+   * The syntax errors of the authored sources when there are, otherwise the diagnostics of pass 2, i.e. on the
+   * generated code, at their position in the authored sources.
+   */
   diagnostics: any[];
   /** What the generators reported against the authored sources in pass 1 (the editor shows these too). */
   generated: FileDiagnostic[];
@@ -106,10 +110,12 @@ export function runTwoPass(options: TwoPassOptions): TwoPassResult {
 
   // Materialise the injected text once, so pass 2's readFile is a lookup.
   const injected = new Map<string, string>();
+  const rewritten = new Map<string, RewrittenFile>();
   for (const [fileName, edits] of plan) {
     const original = originals.get(fileName);
     if (original === undefined) continue;
     injected.set(fileName, applyEdits(original, edits));
+    rewritten.set(fileName, { original, edits });
   }
 
   // ---- Pass 2: compile against the injected text ----
@@ -132,7 +138,7 @@ export function runTwoPass(options: TwoPassOptions): TwoPassResult {
 
   return {
     injected,
-    diagnostics,
+    diagnostics: diagnostics.map(authoredDiagnostics(rewritten)),
     generated,
     emitted,
     conflicts,

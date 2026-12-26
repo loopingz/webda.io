@@ -70,7 +70,7 @@ export class ValueImports {
       const hinted = this.importOf(hint);
       if (!hinted || !this.moduleExportsValue(hinted.declaration, name)) continue;
       const text = `import { ${name} } from ${this.ctx.textOf(this.sf, hinted.declaration.moduleSpecifier)};\n`;
-      this.edits.set(`add:${name}`, { start: 0, end: 0, text, source: this.source });
+      this.edits.set(`add:${name}`, this.insertion(text, location));
       return true;
     }
     return false;
@@ -96,10 +96,20 @@ export class ValueImports {
       const hinted = this.importOf(hint);
       if (!hinted || !this.moduleExports(hinted.declaration, name, SymbolFlags.Type)) continue;
       const text = `import type { ${name} } from ${this.ctx.textOf(this.sf, hinted.declaration.moduleSpecifier)};\n`;
-      this.edits.set(`type:${name}`, { start: 0, end: 0, text, source: this.source });
+      this.edits.set(`type:${name}`, this.insertion(text, location));
       return true;
     }
     return false;
+  }
+
+  /**
+   * An import added at the top of the file.
+   * @param text - the import
+   * @param location - what needs it
+   * @returns the edit
+   */
+  private insertion(text: string, location: any): Edit {
+    return { start: 0, end: 0, text, source: this.source, anchor: (location.name ?? location).getStart() };
   }
 
   /**

@@ -22,7 +22,7 @@
 import type { SourceFile } from "typescript/ast";
 import { getJSDocTags, SyntaxKind } from "typescript/ast";
 import * as is from "typescript/ast/is";
-import type { AnalysisContext, Edit, FileEdits, GeneratedDiagnostic, Generator } from "../plan.ts";
+import type { AnalysisContext, Edit, EditOrigin, FileEdits, GeneratedDiagnostic, Generator } from "../plan.ts";
 
 /** Module providing the runtime `escape` helper. */
 const QL_MODULE = "@webda/ql";
@@ -351,17 +351,19 @@ export function qlValidatorGenerator(options: QlValidatorOptions = {}): Generato
       for (const sf of ctx.sourceFiles) {
         const edits: Edit[] = [];
         const diagnostics: GeneratedDiagnostic[] = [];
-        let needsEscape = false;
+        // The first query that needs it
+        let escapeAnchor: number | undefined;
 
         visit(sf);
 
         if (edits.length || diagnostics.length) {
-          if (needsEscape && !new RegExp(`\\bescape\\b`).test(sf.text)) {
+          if (escapeAnchor !== undefined && !new RegExp(`\\bescape\\b`).test(sf.text)) {
             edits.push({
               start: 0,
               end: 0,
               text: `import { escape } from ${JSON.stringify(qlModule)};\n`,
-              source: "qlvalidator"
+              source: "qlvalidator",
+              anchor: escapeAnchor
             });
           }
           out.push({ fileName: sf.fileName, edits, diagnostics });
@@ -548,15 +550,17 @@ export function qlValidatorGenerator(options: QlValidatorOptions = {}): Generato
             validateQuery(parts.join("?"), argument, target, statement);
             refuseQuotedInterpolations(argument, parts);
 
-            const values = argument.templateSpans.map((span: any) => ctx.textOf(sf, span.expression)).join(", ");
-            const partsLiteral = parts.map(part => JSON.stringify(part)).join(", ");
-            edits.push({
-              start: (argument as any).getStart(),
-              end: argument.end,
-              text: `escape([${partsLiteral}], [${values}])`,
-              source: "qlvalidator"
+            const start = (argument as any).getStart();
+            let text = `escape([${parts.map(part => JSON.stringify(part)).join(", ")}], [`;
+            const origins: EditOrigin[] = [];
+            argument.templateSpans.forEach((span: any, index: number) => {
+              if (index) text += ", ";
+              const value = ctx.textOf(sf, span.expression);
+              origins.push({ at: text.length, length: value.length, start: span.expression.getStart(), copied: true });
+              text += value;
             });
-            needsEscape = true;
+            edits.push({ start, end: argument.end, text: `${text}])`, source: "qlvalidator", origins });
+            escapeAnchor ??= start;
           }
         }
 

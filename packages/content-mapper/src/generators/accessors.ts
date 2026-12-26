@@ -379,8 +379,7 @@ function autoSetterParamType(ctx: AnalysisContext, typeNode: any): string | unde
   // 0 === SignatureKind.Call
   const sigs = ctx.checker.getSignaturesOfType(setType, 0 as any);
   if (!sigs.length) return undefined;
-  const param = ctx.checker.getParameterType(sigs[0], 0);
-  return param ? ctx.checker.typeToString(param, typeNode) : undefined;
+  return ctx.checker.typeToString(ctx.checker.getParameterType(sigs[0], 0), typeNode);
 }
 
 /**

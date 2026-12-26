@@ -1,4 +1,25 @@
-import { SourceFile, ts } from "ts-morph";
+import { ImportDeclaration, ImportSpecifier, SourceFile, ts } from "ts-morph";
+
+/**
+ * Write a default import as a named one: `import A from` becomes `import { default as A } from`
+ * @param importDeclaration - the import to update
+ */
+function nameDefaultImport(importDeclaration: ImportDeclaration): void {
+  const alias = importDeclaration.getDefaultImport()!.getText();
+  importDeclaration.removeDefaultImport();
+  importDeclaration.addNamedImport({ name: "default", alias });
+}
+
+/**
+ * The alias a specifier needs once it imports another name
+ * @param specifier - the specifier to move
+ * @param name - the name it will import
+ * @returns the alias, undefined when it is that name
+ */
+function getAlias(specifier: ImportSpecifier, name: string): string | undefined {
+  const alias = specifier.getAliasNode()?.getText();
+  return alias === name ? undefined : alias;
+}
 
 /**
  * Replace all packages according to the constant replacePackages
@@ -11,19 +32,20 @@ export function updateImports(sourceFile: SourceFile, replacePackages: { [key: s
   for (const i in replacePackages) {
     const [pkg, replace = "*"] = i.split(":");
     moveImports[pkg] ??= {};
-    if (replace.includes(",")) {
-      replace.split(",").forEach(r => {
-        moveImports[pkg][r] = replacePackages[i] + ":" + r;
-      });
-    } else {
+    if (replace === "*") {
       moveImports[pkg][replace] = replacePackages[i];
+    } else {
+      replace.split(",").forEach(r => {
+        moveImports[pkg][r] = replacePackages[i].includes(":") ? replacePackages[i] : `${replacePackages[i]}:${r}`;
+      });
     }
   }
   // Check for each moved import now
   for (const pkg in moveImports) {
-    const importDeclarations = sourceFile
-      .getImportDeclarations()
-      .filter(declaration => declaration.getModuleSpecifierValue() === pkg);
+    const importDeclarations = sourceFile.getImportDeclarations().filter(declaration => {
+      const specifier = declaration.getModuleSpecifierValue();
+      return specifier === pkg || (pkg.includes("/lib/") && specifier === `${pkg}.js`);
+    });
     const replacements = moveImports[pkg];
     // Update each import declaration
     importDeclarations.forEach(importDeclaration => {
@@ -33,6 +55,9 @@ export function updateImports(sourceFile: SourceFile, replacePackages: { [key: s
           // The whole module has been renamed
           importDeclaration.setModuleSpecifier(replacements[i]);
           continue;
+        }
+        if (i === "default" && importDeclaration.getDefaultImport()) {
+          nameDefaultImport(importDeclaration);
         }
         // If import is not there yet
         const original = importDeclaration.getNamedImports().find(n => n.getName() === i);
@@ -62,9 +87,18 @@ export function updateImports(sourceFile: SourceFile, replacePackages: { [key: s
             original.removeAlias();
           }
         } else {
+          if (namedImport !== i && !namedImport.startsWith("*") && !original.getAliasNode()) {
+            // The references follow the new name, unless the file already uses it
+            if (sourceFile.getDescendantsOfKind(ts.SyntaxKind.Identifier).some(id => id.getText() === namedImport)) {
+              original.setAlias(i);
+            } else {
+              original.renameAlias(namedImport);
+              original.setName(namedImport).removeAlias();
+            }
+          }
           const named = {
             name: namedImport,
-            alias: original.getAliasNode()?.getText(),
+            alias: getAlias(original, namedImport),
             isTypeOnly: original.isTypeOnly() || importDeclaration.isTypeOnly()
           };
           original.remove();

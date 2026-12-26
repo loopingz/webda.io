@@ -1,5 +1,43 @@
 # Changelog
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/models-v4.0.0-rc.2...models-v4.0.0-rc.3) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* an unannotated __name attribute is sent to clients and an unannotated _name one is accepted from them: run `webdac code --module visibility`. stripPrivateFields(), getClientWritableAttributes() and the fourth argument of JSONUtils.stringify() are removed. ctx.write(model) sends its toDTO(). gRPC messages keep their _name attributes. A __name attribute is exposed as _name in GraphQL. InvitationService refuses an attribute a client can set.
+* the `_` attributes of the framework models (`_user`, `_avatar`...) leave their Input schema and the `__` ones (`__profile`, `__data`...) their Input and Output schemas. The generated contracts (OpenAPI, gRPC) change accordingly.
+
+### Features
+
+* [@server](https://github.com/server)Only attributes, and annotations for the _ and __ prefixes ([#1261](https://github.com/loopingz/webda.io/issues/1261)) ([2101538](https://github.com/loopingz/webda.io/commit/2101538b1dbd599efea00c9ff49d6f0b1a0aa287))
+* **models:** [@created](https://github.com/created)At and [@updated](https://github.com/updated)At attributes set by the repository ([#1272](https://github.com/loopingz/webda.io/issues/1272)) ([ac10830](https://github.com/loopingz/webda.io/commit/ac108309cb50f6c65cd391101dc04668b02f2874)), refs [#1259](https://github.com/loopingz/webda.io/issues/1259)
+* **models:** add getOrNull() to references and links ([#1267](https://github.com/loopingz/webda.io/issues/1267)) ([feeb53d](https://github.com/loopingz/webda.io/commit/feeb53dccc01b4a888aa45c9d59437315e68e1e7)), refs [#1259](https://github.com/loopingz/webda.io/issues/1259)
+* the _ and __ prefixes of an attribute mean nothing at runtime ([#1262](https://github.com/loopingz/webda.io/issues/1262)) ([45d620f](https://github.com/loopingz/webda.io/commit/45d620f3078e51a2c74872af250adb64d1f1ef73))
+
+
+### Bug Fixes
+
+* **core:** send the DTO of a model wherever it is in a result ([7d0c536](https://github.com/loopingz/webda.io/commit/7d0c536d7d01b5f98c8e5a0f6051d6fec7f1a039))
+* **models:** convert a model to its public form whatever its toDTO() returns ([24aba17](https://github.com/loopingz/webda.io/commit/24aba17a0c65f788b48e95657af6200cb04f821f))
+* **models:** convert nested models at any depth, whatever the stack of the platform ([d4a65bd](https://github.com/loopingz/webda.io/commit/d4a65bd2078112959f325cf35fe0bb212ccc0720))
+* **models:** remove server-only values stored under a dotted key ([#1293](https://github.com/loopingz/webda.io/issues/1293)) ([ade5825](https://github.com/loopingz/webda.io/commit/ade5825420de044444a048d4a7c7717d08d7e114))
+* **models:** remove the server-only attributes of circular models in a linear time ([c413536](https://github.com/loopingz/webda.io/commit/c41353631a3a0df4e29c4a70224e34b797bedcdf))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @webda/serialize bumped to 4.0.0-rc.3
+  * devDependencies
+    * @webda/compiler bumped to 4.0.0-rc.3
+    * @webda/test bumped to 4.0.0-rc.3
+    * @webda/utils bumped to 4.0.0-rc.3
+  * peerDependencies
+    * @webda/ql bumped to 4.0.0-rc.3
+    * @webda/utils bumped to 4.0.0-rc.3
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/models-v4.0.0-rc.1...models-v4.0.0-rc.2) (2026-12-12)
 
 

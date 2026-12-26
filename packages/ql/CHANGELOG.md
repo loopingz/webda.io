@@ -1,5 +1,21 @@
 # Changelog
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/ql-v4.0.0-rc.2...ql-v4.0.0-rc.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* **content-mapper:** refuse a value interpolated between quotes in a query ([a7f8b9a](https://github.com/loopingz/webda.io/commit/a7f8b9a875b2e3dc9e6bbc5d3f512862d38a22f0))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @webda/utils bumped to 4.0.0-rc.3
+  * devDependencies
+    * @webda/test bumped to 4.0.0-rc.3
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/ql-v4.0.0-rc.1...ql-v4.0.0-rc.2) (2026-12-12)
 
 

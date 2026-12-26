@@ -1,5 +1,14 @@
 # Changelog
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/serialize-v4.0.0-rc.2...serialize-v4.0.0-rc.3) (2026-12-26)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @webda/test bumped to 4.0.0-rc.3
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/serialize-v4.0.0-rc.1...serialize-v4.0.0-rc.2) (2026-12-12)
 
 

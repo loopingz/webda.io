@@ -57,6 +57,9 @@ export class ForkParentLogger extends WorkerLogger {
  * Launch a forked process to run the callback
  * Automatically forwards all logging and progress events between parent and child processes
  *
+ * The callback fails the process by throwing, or by setting `process.exitCode` when it has already reported why. It must
+ * not call `process.exit()`: the messages not sent yet to the parent would be lost.
+ *
  * @param callback - Function to run in the forked child process
  * @param parentCallback - Optional function to run in the parent process while child executes
  * @param output - Optional WorkerOutput instance for logging (defaults to global instance)
@@ -101,16 +104,16 @@ export async function Fork(
       }
     });
     const logger = new ForkParentLogger(output);
-    let exitCode = 0;
+    let failed = false;
     try {
       await callback();
     } catch (err) {
       useLog("ERROR", "Fork catch", err, err instanceof Error ? err.message : String(err));
-      exitCode = 1;
+      failed = true;
     } finally {
       await logger.flush();
     }
-    process.exit(exitCode);
+    process.exit(failed ? 1 : (process.exitCode ?? 0));
   } else {
     const child: ChildProcess = fork(process.argv[1], process.argv.slice(2));
     const parentOutput = output ?? useWorkerOutput();
@@ -132,7 +135,8 @@ export async function Fork(
     child.on("error", err => {
       parentOutput.log("ERROR", "Child process error", err);
     });
-    child.on("exit", code => {
+    // Not "exit": it can come before the last messages of the child
+    child.on("close", code => {
       if (code !== 0) {
         parentOutput.log("ERROR", `Child process exited with code ${code}`);
       }
@@ -144,7 +148,7 @@ export async function Fork(
       if (parentCallback) {
         parentCallback();
       }
-      child.on("exit", code => {
+      child.on("close", code => {
         if (code === 0) {
           resolve();
         } else {

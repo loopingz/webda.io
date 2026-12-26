@@ -122,6 +122,19 @@ describe("Fork", () => {
         throw "string error";
       });
       assert.strictEqual(exitCodes[2], 1);
+
+      // Child callback that has reported its failure: no other error is logged
+      (process.send as any).mockClear();
+      const previousCode = process.exitCode;
+      try {
+        await Fork(() => {
+          process.exitCode = 3;
+        });
+      } finally {
+        process.exitCode = previousCode;
+      }
+      assert.strictEqual(exitCodes[3], 3);
+      assert.strictEqual((process.send as any).mock.calls.length, 0);
     } finally {
       if (origSend) {
         process.send = origSend;
@@ -161,7 +174,7 @@ describe("Fork", () => {
           currentMockChild.emit("message", "unrelated");
           currentMockChild.emit("error", new Error("child error"));
           process.emit("exit", 0);
-          setImmediate(() => currentMockChild.emit("exit", 0));
+          setImmediate(() => currentMockChild.emit("close", 0));
         },
         parentOutput
       );
@@ -172,7 +185,7 @@ describe("Fork", () => {
       const pFail = Fork(
         () => {},
         () => {
-          setImmediate(() => currentMockChild.emit("exit", 2));
+          setImmediate(() => currentMockChild.emit("close", 2));
         },
         parentOutput
       );
@@ -246,7 +259,7 @@ describe("Fork", () => {
       const childMsg = new WorkerMessage("log", new WorkerOutput(), { log: new WorkerLog("INFO", "from child") });
       (childMsg as any).pid = process.pid + 99;
       currentMockChild.emit("message", "ForkParentLogger:" + JSON.stringify(childMsg));
-      currentMockChild.emit("exit", 0);
+      currentMockChild.emit("close", 0);
       await p;
       assert.deepStrictEqual(
         forwarded.filter(m => m.type === "log").map(m => m.log.args),

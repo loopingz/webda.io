@@ -503,6 +503,10 @@ class AuditReadTest extends WebdaApplicationTest {
     // server recorded
     await this.seed({ operationId: op, error: "a < b & c" });
     const admin = { id: "root", roles: ["admin"] };
+    await assert.rejects(
+      () => this.call("Audit.Query", { q: "nothing = 'x'" }, admin),
+      (err: any) => err instanceof WebdaError.BadRequest && err.message === 'Unknown field "nothing"'
+    );
     const failed = await this.call("Audit.Query", { q: `operationId = '${op}' AND error = 'a < b & c'` }, admin);
     assert.strictEqual(failed.results.length, 1);
     const since = await this.call("Audit.Query", { q: `operationId = '${op}' AND timestamp > 0` }, admin);

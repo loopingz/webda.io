@@ -381,7 +381,21 @@ class SelectRow extends UuidModel {
   }
 }
 SelectRow.registerSerializer();
-(SelectRow as any).Metadata = { Identifier: "WebdaTest/SelectRow", PrimaryKey: ["uuid"], Subclasses: [] };
+(SelectRow as any).Metadata = {
+  Identifier: "WebdaTest/SelectRow",
+  PrimaryKey: ["uuid"],
+  Subclasses: [],
+  Schemas: {
+    Output: {
+      properties: {
+        uuid: { type: "string" },
+        state: { type: "string" },
+        order: { type: "number" },
+        team: { type: "object", properties: { id: { type: "number" }, name: { type: "string" } } }
+      }
+    }
+  }
+};
 
 @suite
 class StoreSelectFieldsTest extends WebdaApplicationTest {

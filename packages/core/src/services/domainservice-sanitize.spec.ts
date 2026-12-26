@@ -160,6 +160,7 @@ function metadata(id: string, schema: any, relations: any = {}): any {
     // `__hash` is `@serverOnly`: stored, and not part of the input schema
     Schemas: {
       Input: schema,
+      Output: schema,
       ServerOnly: { properties: { __hash: { serverOnly: true } } }
     },
     Actions: {},
@@ -918,8 +919,8 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
     // Nested attributes: each with its own mode
     assert.deepStrictEqual(await this.found("profile.bio = 'A-->B & C'"), [rd]);
     assert.deepStrictEqual(await this.found("profile.motto = 'R&D'"), [rd]);
-    // An attribute the schema does not know is a text like any other; numbers, booleans and null are not texts
-    assert.deepStrictEqual(await this.found("unknown = 'R&D' OR count = 12 OR nickname IS NULL AND FALSE"), []);
+    // Numbers, booleans and null are not texts
+    assert.deepStrictEqual(await this.found("description = 'nothing' OR count = 12 OR nickname IS NULL AND FALSE"), []);
     assert.deepStrictEqual((await this.found("TRUE")).length, 3);
     // A field list chooses what is returned: it is left as it is, the literals of its filter are sanitized
     for (const q of [

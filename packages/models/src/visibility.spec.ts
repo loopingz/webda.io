@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { isServerOnlyPath, stripServerOnly, type VisitedSchemas } from "./visibility";
+import { isComparablePath, isOutputPath, isServerOnlyPath, stripServerOnly, type VisitedSchemas } from "./visibility";
 
 /** `@serverOnly` as the compiler writes it in a stored schema */
 const SERVER_ONLY = { serverOnly: true };
@@ -472,5 +472,258 @@ class VisibilityTest {
       assert.strictEqual(isServerOnlyPath(SCHEMA, ["tree", ...levels(count), "secret"]), true, `${count} levels`);
       assert.strictEqual(isServerOnlyPath(SCHEMA, ["tree", ...levels(count), "other"]), false, `${count} levels`);
     }
+  }
+
+  @test
+  comparesOnlyWhatTheOutputSchemaDescribes() {
+    const str = { type: "string" };
+    const Output: any = {
+      properties: {
+        name: str,
+        count: { type: "integer" },
+        nothing: { type: "null" },
+        maybe: { anyOf: [{ type: "null" }, str] },
+        types: { type: ["string", "null"] },
+        status: { enum: ["open", "closed", null] },
+        version: { const: 1 },
+        fixed: { const: { a: 1 } },
+        labels: { type: "array", items: str },
+        profile: { $ref: "#/definitions/Profile" },
+        members: { type: "array", items: { $ref: "#/definitions/Profile" } },
+        pair: { type: "array", items: [str, { $ref: "#/definitions/Profile" }] },
+        aliases: { type: "object", additionalProperties: str },
+        tree: { $ref: "#/definitions/Tree" },
+        // Open parts
+        any: { description: "anything" },
+        list: { type: "array" },
+        object: { type: "object" },
+        record: { type: "object", additionalProperties: true },
+        untyped: { type: "object", additionalProperties: {} },
+        undeclared: { type: "object", properties: { hint: str }, $webda: "toJSON$open" },
+        closed: {
+          type: "object",
+          properties: { a: str },
+          additionalProperties: str,
+          propertyNames: { not: { enum: ["b"] } }
+        },
+        lost: { $ref: "#/definitions/Missing" },
+        lists: { $ref: "#/definitions/Lists" }
+      },
+      definitions: {
+        // Lists of itself, without a value anywhere
+        Lists: { type: "array", items: { $ref: "#/definitions/Lists" } },
+        Profile: { type: "object", properties: { email: str }, additionalProperties: false },
+        Tree: { properties: { label: str, children: { type: "array", items: { $ref: "#/definitions/Tree" } } } }
+      }
+    };
+    const visible = (path: string, nullOnly?: boolean) => isComparablePath({ Output }, path.split("."), nullOnly);
+    for (const path of [
+      "name",
+      "count",
+      "maybe",
+      "types",
+      "status",
+      "version",
+      "labels",
+      "labels.0",
+      "profile.email",
+      // The index of an item is optional
+      "members.email",
+      "members.0.email",
+      "pair.1.email",
+      "aliases.x",
+      "tree.children.children.0.label",
+      "closed.a",
+      "closed.other"
+    ]) {
+      assert.ok(visible(path), path);
+      assert.ok(visible(path, true), path);
+    }
+    // Objects: a store may compare their whole text. Whether they are null can be asked
+    for (const path of [
+      "profile",
+      "members",
+      "pair",
+      "aliases",
+      "tree",
+      "tree.children",
+      "closed",
+      "members.0",
+      "fixed"
+    ]) {
+      assert.ok(!visible(path), path);
+      assert.ok(visible(path, true), path);
+    }
+    for (const path of [
+      "secret",
+      "name.length",
+      "profile.phone",
+      "members.phone",
+      "closed.b",
+      "nothing",
+      "any",
+      "any.x",
+      "list",
+      "list.0",
+      "list.x",
+      "object.x",
+      "record.x",
+      "untyped.x",
+      "undeclared",
+      "undeclared.hint",
+      "lost",
+      "lists",
+      "lists.0.x",
+      "constructor",
+      "__proto__"
+    ]) {
+      assert.ok(!visible(path), path);
+      assert.ok(!visible(path, true), path);
+    }
+    // Selected in the public form of a row: what is under an open part is there or not
+    for (const path of ["name", "profile", "any.x", "list.x.y", "object.x", "record.x", "undeclared.other"]) {
+      assert.ok(isOutputPath(Output, path.split(".")), path);
+    }
+    for (const path of ["secret", "profile.phone", "name.length", "closed.b", "lost.x"]) {
+      assert.ok(!isOutputPath(Output, path.split(".")), path);
+    }
+  }
+
+  @test
+  comparesNothingWithoutADescribedOutput() {
+    const properties = { name: { type: "string" } };
+    for (const schemas of [
+      undefined,
+      {},
+      { Stored: { properties } },
+      { Output: {} },
+      { Output: { $webda: "toDTO$open", properties } },
+      { Output: { $webda: "toJSON$open", properties } },
+      // Written by a compiler that did not read `toDTO()`
+      { Output: { $webda: "toDto$auto", properties } }
+    ]) {
+      assert.ok(!isComparablePath(schemas, ["name"]), JSON.stringify(schemas));
+    }
+    for (const $webda of [undefined, "toDTO$auto", "toDTO$return", "toJSON$return"]) {
+      assert.ok(isComparablePath({ Output: { $webda, properties } }, ["name"]), $webda);
+    }
+  }
+
+  @test
+  comparesOnlyWhatIsStoredAsItIsSent() {
+    const check = (sent: any, stored: any, nullOnly?: boolean) =>
+      isComparablePath({ Output: { properties: { a: sent } }, Stored: { properties: { a: stored } } }, ["a"], nullOnly);
+    const str = { type: "string" };
+    const object = { type: "object", properties: { x: str } };
+    assert.ok(check(str, str));
+    assert.ok(check({ type: "number" }, { type: "integer" }));
+    assert.ok(check({ anyOf: [str, { type: "number" }] }, str));
+    assert.ok(check(str, { enum: ["a", "b"] }));
+    assert.ok(check({ type: "array", items: str }, { type: "array", items: { const: "a" } }));
+    assert.ok(check({ enum: ["a", 1, true] }, { enum: ["a", 1, true] }));
+    assert.ok(check(object, object, true));
+    // Something computed from what is stored
+    assert.ok(!check({ type: "boolean" }, str));
+    assert.ok(!check(str, { anyOf: [str, { type: "number" }] }));
+    assert.ok(!check({ const: "***" }, str));
+    assert.ok(!check(str, { type: "array", items: str }));
+    assert.ok(!check(str, object, true));
+    assert.ok(!check(str, {}));
+    assert.ok(!check(str, { ...str, serverOnly: true }));
+    // Not stored at all
+    assert.ok(!isComparablePath({ Output: { properties: { a: str } }, Stored: { properties: {} } }, ["a"]));
+  }
+
+  @test
+  noComparableValueIsHidden() {
+    // A fixed seed: a failure can be reproduced
+    let seed = 7;
+    const random = (max: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return Math.floor((seed / 2147483648) * max);
+    };
+    const pick = <T>(list: T[]): T => list[random(list.length)];
+    const MARKER = "never sent";
+    const NAMES = ["a", "b", "c", "d"];
+    type Case = { stored: any; sent: any; value: any };
+    /**
+     * @param depth - the levels left
+     * @returns an attribute: how it is stored, how it is sent, and a value with the marker in what is not sent
+     */
+    const attribute = (depth: number): Case => {
+      const kind = depth === 0 ? random(2) : random(6);
+      if (kind === 0) return { stored: { type: "string" }, sent: { type: "string" }, value: "public" };
+      if (kind === 1) return { stored: { type: "number" }, sent: { type: "number" }, value: 1 };
+      if (kind === 2) {
+        const item = attribute(depth - 1);
+        return {
+          stored: { type: "array", items: item.stored },
+          sent: { type: "array", items: item.sent },
+          value: [item.value]
+        };
+      }
+      if (kind === 3) {
+        const entry = attribute(depth - 1);
+        return {
+          stored: { type: "object", additionalProperties: entry.stored },
+          sent: { type: "object", additionalProperties: entry.sent },
+          value: { a: entry.value, b: entry.value }
+        };
+      }
+      return object(depth - 1);
+    };
+    /**
+     * @param depth - the levels left
+     * @returns an object with sent, removed, computed and undescribed attributes
+     */
+    const object = (depth: number): Case => {
+      const result: Case = {
+        stored: { type: "object", properties: {}, additionalProperties: false },
+        sent: { type: "object", properties: {}, additionalProperties: false },
+        value: {}
+      };
+      for (const name of NAMES) {
+        const how = random(6);
+        if (how === 0) continue;
+        const { stored, sent, value } = attribute(depth);
+        result.stored.properties[name] = stored;
+        result.sent.properties[name] = sent;
+        result.value[name] = value;
+        if (how > 2) continue;
+        // Not sent, sent as something else, or not described
+        const hidden = pick([undefined, { type: "boolean" }, {}, { type: "object", additionalProperties: true }]);
+        result.stored.properties[name] = pick([{ type: "string" }, { type: "string", serverOnly: true }]);
+        result.value[name] = MARKER;
+        if (hidden === undefined) delete result.sent.properties[name];
+        else result.sent.properties[name] = hidden;
+      }
+      return result;
+    };
+    let accepted = 0;
+    let refused = 0;
+    for (let run = 0; run < 3000; run++) {
+      const { stored, sent, value } = object(3);
+      const path = Array.from({ length: random(5) + 1 }, () => pick([...NAMES, "0"]));
+      // What a store compares: the value at the path, in each item of an array, an object as its whole text
+      let read = [value];
+      for (const segment of path) {
+        read = read.flatMap(item =>
+          Array.isArray(item) && segment !== "0"
+            ? item.flat(9).map(entry => entry?.[segment])
+            : [typeof item === "object" ? item[segment] : undefined]
+        );
+      }
+      const text = JSON.stringify(read.filter(item => item !== undefined));
+      const context = `${path.join(".")} in ${JSON.stringify({ stored, sent, value })}`;
+      if (isComparablePath({ Output: sent, Stored: stored }, path)) {
+        assert.ok(!text.includes(MARKER), context);
+        accepted++;
+      } else {
+        // Refused for a reason: hidden, an object, or nothing there
+        assert.ok(text === "[]" || text.includes(MARKER) || text.includes("{"), context);
+        refused++;
+      }
+    }
+    assert.ok(accepted > 200 && refused > 200, `${accepted} accepted, ${refused} refused`);
   }
 }

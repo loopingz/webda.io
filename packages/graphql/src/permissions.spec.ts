@@ -69,7 +69,10 @@ class Child extends OwnerModel {
     Identifier: "Test/Child",
     PrimaryKey: ["uuid"],
     Relations: {},
-    Schemas: { ServerOnly: { properties: { __secret: { serverOnly: true } } } }
+    Schemas: {
+      Output: { properties: { uuid: { type: "string" } } },
+      ServerOnly: { properties: { __secret: { serverOnly: true } } }
+    }
   };
   parent: string;
   /** @serverOnly */
@@ -200,7 +203,12 @@ describe("GraphQL permissions go through the core helper", () => {
     const info: any = { fieldNodes: [] };
     const source = { children: ["c-mine", "c-bob", "c-missing"], favorite: "c-bob", mapped: [{ uuid: "c-mine" }] };
     // Server-only attributes in the filter: refused before anything is evaluated
-    for (const filter of ["__secret = 'hunter2'", "__secret LIKE 'hunt%'", "uuid = 'c-mine' AND __secret = 'x'"]) {
+    for (const filter of [
+      "__secret = 'hunter2'",
+      "__secret LIKE 'hunt%'",
+      "uuid = 'c-mine' AND __secret = 'x'",
+      "parent = 'p1'"
+    ]) {
       for (const attribute of ["children", "mapped"]) {
         const err = await error(() => fields[attribute].resolve(source, { filter }, alice, info));
         assert.strictEqual(err?.code, "BAD_USER_INPUT", `${attribute} ${filter}`);

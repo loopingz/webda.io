@@ -14,6 +14,7 @@ class Child extends OwnerModel {
     PrimaryKey: ["uuid"],
     Relations: {},
     Schemas: {
+      Output: { properties: { uuid: { type: "string" }, _user: { type: "string" } } },
       ServerOnly: {
         properties: { __secret: { serverOnly: true }, inner: { properties: { __h: { serverOnly: true } } } }
       }
@@ -110,7 +111,11 @@ describe("GraphQL relation sub-queries", () => {
     const service: GraphQLService = Object.create(GraphQLService.prototype);
     const alice: any = { getCurrentUserId: () => "alice" };
     for (const q of ["__secret = 'hunter2'", "inner.__h LIKE 'x%'", "uuid = 'c' ORDER BY __secret"]) {
-      await assert.rejects(() => service.queryRelated(related as any, Child, q, alice), /Private fields/, q);
+      await assert.rejects(
+        () => service.queryRelated(related as any, Child, q, alice),
+        /Unknown field "(__secret|inner.__h)"/,
+        q
+      );
     }
   });
 

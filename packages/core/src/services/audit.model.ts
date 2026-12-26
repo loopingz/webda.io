@@ -5,7 +5,7 @@ import { CoreModel } from "../models/coremodel.model.js";
 import type { JSONSchema7 } from "json-schema";
 import { escape, QueryValidator } from "@webda/ql";
 import * as WebdaError from "../errors/errors.js";
-import { assertFilterOnly, checkModelPermission } from "../models/permissions.js";
+import { assertFilterOnly, assertVisibleFields, checkModelPermission } from "../models/permissions.js";
 import { useApplication, useModel } from "../application/hooks.js";
 import { useModelMetadata } from "../core/hooks.js";
 import { useContext } from "../contexts/execution.js";
@@ -483,6 +483,7 @@ export class AuditService extends Service<AuditServiceParameters> {
       }
       // A filter only: a DELETE or UPDATE must not run as its WHERE
       assertFilterOnly(query);
+      assertVisibleFields(query, AuditEntry);
       // The literals are compared as written: an entry is recorded by the server, its texts are not sanitized
       filter = query.getExpression().toString();
     }

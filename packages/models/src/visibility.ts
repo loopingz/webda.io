@@ -197,3 +197,155 @@ export function stripServerOnly<T = any>(
 export function isServerOnlyPath(schema: any, path: string[], root: any = schema): boolean {
   return readPath(schema, path.flatMap(toSegments), root) === undefined;
 }
+
+/** What an attribute holds, when it is not only scalars */
+type Shape =
+  /** An object, or a list of objects */
+  | "object"
+  /** Anything: its schema does not say */
+  | "open";
+
+/**
+ * Whether a schema says nothing of the value: `any`, an untyped record, an object whose `toJSON()` is not declared
+ * @param node - a schema, its `$ref` resolved
+ * @returns true when the attributes of the value are not known
+ */
+function isOpen(node: any): boolean {
+  return (
+    String(node.$webda ?? "").endsWith("$open") ||
+    (node.type === "object" && !node.properties && node.additionalProperties === undefined) ||
+    !["type", "const", "enum", "not", "properties", "anyOf", "oneOf", "allOf"].some(keyword => keyword in node)
+  );
+}
+
+/**
+ * The schemas of an attribute of a value, the index of an array item being optional
+ * @param places - the schemas of the value
+ * @param segment - the attribute, the key of a record or the index of an item
+ * @param root - the schema holding the definitions
+ * @returns the schemas of the attribute, none when they do not declare it
+ */
+function attributeOf(places: any[], segment: string, root: any): any[] {
+  const found: any[] = [];
+  // Grows while it is read: the items of an array are read too, each once
+  const pending = new Set(places);
+  for (const place of pending) {
+    for (const node of schemaBranches(place, root)) {
+      const properties: Record<string, any> = node.properties ?? {};
+      if (isOpen(node)) {
+        found.push({});
+      } else if (node.type === "array" || node.items) {
+        const target = /^\d+$/.test(segment) ? found : pending;
+        [node.items ?? {}].flat().forEach(item => (target === found ? found.push(item) : pending.add(item)));
+      } else if (Object.hasOwn(properties, segment)) {
+        // Stored for the server only, whatever is sent under its name
+        if (properties[segment]?.serverOnly !== true) {
+          found.push(properties[segment]);
+        }
+      } else if (node.additionalProperties && !node.propertyNames?.not?.enum?.includes(segment)) {
+        found.push(node.additionalProperties === true ? {} : node.additionalProperties);
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * What a value holds: its scalar types (`string`, `number`, `boolean`) and constants, `[]` before the ones of a list
+ * @param places - the schemas of the value
+ * @param root - the schema holding the definitions
+ * @param seen - the schemas already read, a list of itself is read once
+ * @returns the types, with {@link Shape} for the parts that are not scalars
+ */
+function typesOf(places: any[], root: any, seen: Set<any> = new Set()): Set<string | Shape> {
+  const types = new Set<string>();
+  for (const node of places.flatMap(place => schemaBranches(place, root))) {
+    if (seen.has(node)) {
+      continue;
+    }
+    seen.add(node);
+    if (isOpen(node)) {
+      types.add("open");
+    } else if ("const" in node || node.enum) {
+      (node.enum ?? [node.const]).forEach((value: any) =>
+        types.add(value && typeof value === "object" ? "object" : JSON.stringify(value))
+      );
+    } else {
+      for (const type of [node.type ?? (node.properties ? "object" : [])].flat()) {
+        if (type === "array") {
+          typesOf([node.items ?? {}].flat(), root, seen).forEach(item =>
+            types.add(item === "object" || item === "open" ? item : `[]${item}`)
+          );
+        } else if (type !== "null") {
+          types.add(type === "integer" ? "number" : type);
+        }
+      }
+    }
+  }
+  types.delete("null");
+  return types;
+}
+
+/**
+ * Whether what is stored is what is sent: each stored type is one the output schema has
+ * @param stored - the types of the stored attribute
+ * @param sent - the types of the attribute in the output schema
+ * @returns true when they agree
+ */
+function sameTypes(stored: Set<string>, sent: Set<string>): boolean {
+  return [...stored].every(type => {
+    const [, list, value] = /^((?:\[\])*)(.*)$/s.exec(type)!;
+    return sent.has(type) || (/^["\d-]|^true$|^false$/.test(value) && sent.has(list + typeof JSON.parse(value)));
+  });
+}
+
+/**
+ * Whether a client can see the attribute at a path, from the output schema of the model
+ * @param output - the output schema of the model (`Schemas.Output`)
+ * @param path - the segments of the path
+ * @returns true when the schema declares it, or leaves it under an attribute it does not describe
+ */
+export function isOutputPath(output: any, path: string[]): boolean {
+  return path.reduce((places, segment) => attributeOf(places, segment, output), [output]).length > 0;
+}
+
+/**
+ * Whether a client query can compare or sort on the attribute at a path: which objects match tells its value, so it has
+ * to be a value the client sees
+ *
+ * The output schema of the model decides alone. It has to declare the attribute, and to say what it holds:
+ *
+ * - nothing is comparable without output schema, or with one that does not describe what is sent: marked `$open` (the
+ *   `toDTO()` or `toJSON()` of the model does not declare its return type), or written by a former compiler
+ *   (`toDto$auto`), which did not read `toDTO()`;
+ * - nor is what is under an open part (`any`, an untyped record);
+ * - nor is an object: a store may compare its whole JSON text, with the attributes that are not sent. Whether it is null
+ *   can be asked;
+ * - nor is an attribute stored with another type than the one sent (`Schemas.Stored`): the client sees something
+ *   computed from it.
+ * @param schemas - the schemas of the model
+ * @param path - the segments of the path
+ * @param nullOnly - the query only asks whether the attribute is null
+ * @returns true when it can
+ */
+export function isComparablePath(schemas: any, path: string[], nullOnly: boolean = false): boolean {
+  const { Output: output, Stored: stored } = schemas ?? {};
+  if (!output || output.$webda === "toDto$auto") {
+    return false;
+  }
+  const typesAt = (schema: any) =>
+    typesOf(
+      path.reduce((places, segment) => attributeOf(places, segment, schema), [schema]),
+      schema
+    );
+  const sent = typesAt(output);
+  const comparable = (types: Set<string>) => types.size > 0 && !types.has("open") && (nullOnly || !types.has("object"));
+  if (!comparable(sent)) {
+    return false;
+  }
+  if (!stored) {
+    return true;
+  }
+  const kept = typesAt(stored);
+  return comparable(kept) && sameTypes(kept, sent);
+}

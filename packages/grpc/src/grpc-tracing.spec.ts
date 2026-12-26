@@ -28,6 +28,10 @@ class TracedNote extends CoreModel {
   }
 }
 TracedNote.registerSerializer();
+(TracedNote as any).Metadata = {
+  ...(TracedNote as any).Metadata,
+  Schemas: { Output: { properties: { uuid: { type: "string" }, title: { type: "string" } } } }
+};
 
 const PATH = "/webda.TracedNotes/Query";
 

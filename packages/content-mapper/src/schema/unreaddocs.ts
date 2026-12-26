@@ -8,8 +8,23 @@
  */
 import type { Node } from "typescript/ast";
 
-/** The tags deciding who sees an attribute, or writes it, first on a line of a comment: prose can name them too. */
-const VISIBILITY_TAG = /(?:^\/\*\*+|\n\s*\**)[ \t]*@(serverOnly|readOnly|readonly|SchemaIgnore)\b/;
+/**
+ * The parts of a comment where the compiler reads no tag: a block of code, a code span (up to the end of the line when it
+ * is not closed) and a link.
+ */
+const QUOTED = /```[^]*?(?:```|$)|`[^`\n]*`?|\{@link(?:code|plain)?\b[^}]*\}?/g;
+
+/**
+ * The tags deciding who sees an attribute, or writes it. Like the compiler, anywhere in a comment after a space, even in
+ * the middle of a line.
+ */
+const VISIBILITY_TAG = /(?:^\/\*\*|\s|\n\s*\*)@(serverOnly|readOnly|readonly|SchemaIgnore)(?![\w$-])/;
+
+/** The same tags, first on a line. */
+const LEADING_VISIBILITY_TAG = /(?:^\/\*\*+|\n\s*\**)[ \t]*@(serverOnly|readOnly|readonly|SchemaIgnore)(?![\w$-])/;
+
+/** Another JSDoc comment, right after a comment: it is the documentation, and the text before it can be prose. */
+const SECOND_COMMENT = /^(?:\s|\/\*(?!\*)[^]*?\*\/|\/\/.*)*\/\*\*/;
 
 /** The spaces and the comments a text starts with. */
 const LEADING_COMMENTS = /^(?:\s|\/\*[^]*?\*\/|\/\/.*)*/;
@@ -67,10 +82,12 @@ function unreadIn(node: Node, fileName: string): string[] {
    */
   const report = (from: number, to: number, place: string, read?: Node, before: number = to) => {
     for (const comment of text.slice(from, to).matchAll(/\/\*\*[^]*?\*\//g)) {
-      const tag = VISIBILITY_TAG.exec(comment[0])?.[1];
       const start = from + comment.index;
+      const next = text.slice(start + comment[0].length, node.end);
+      const pattern = SECOND_COMMENT.test(next) ? LEADING_VISIBILITY_TAG : VISIBILITY_TAG;
+      const tag = pattern.exec(comment[0].replace(QUOTED, "`"))?.[1];
       if (!tag || start >= before || (read && read.pos <= start && start < read.end)) continue;
-      if (COMMENTED_ATTRIBUTE.test(text.slice(start + comment[0].length, node.end))) continue;
+      if (COMMENTED_ATTRIBUTE.test(next)) continue;
       errors.push(
         `${fileName}: @${tag} is not read ${place}: TypeScript ignores this comment. ` +
           "Write it in the last comment above the attribute, on a line of its own"

@@ -263,8 +263,12 @@ schema.
 
 Write these tags in a JSDoc comment on its own line, right above the attribute. TypeScript ignores one that follows
 another attribute, a brace or a decorator on the same line, or that is followed by a second comment: the build fails on a
-`@serverOnly`, `@readOnly` or `@SchemaIgnore` that starts a line of such a comment, in a model, in a behavior or in a type
-they hold. The one of an attribute that is itself in a comment is accepted.
+`@serverOnly`, `@readOnly` or `@SchemaIgnore` written there, in a model, in a behavior or in a type they hold. The tag of
+an attribute that is itself in a comment is accepted.
+
+A tag counts anywhere in the comment after a space, even in the middle of a line: `/** Not @serverOnly */` does hide the
+attribute. To name a tag in the text, write it in a code span. In a comment followed by a second one, which is
+the documentation, only a tag at the start of a line fails the build.
 
 A client sending a `@readOnly` or `@serverOnly` attribute is answered `400`: the attribute is not part of the
 input schema, which refuses unknown properties. A client that sends back an object it read must leave these

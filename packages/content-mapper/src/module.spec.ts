@@ -1292,6 +1292,54 @@ export class User extends Model {
     expect(Object.keys(module.models)).toEqual(["Test/User"]);
   });
 
+  it("refuses out of place the tags the compiler reads in place, and only them", () => {
+    const comments: [comment: string, read: boolean][] = [
+      ["/** @serverOnly */", true],
+      ["/**@serverOnly*/", true],
+      ["/** The hash. @serverOnly */", true],
+      ["/**\n * Some text @serverOnly more text\n */", true],
+      ["/**\n * Some text\n *@serverOnly\n */", true],
+      ["/**\n * - @serverOnly\n */", true],
+      ["/** ( @serverOnly ) */", true],
+      ["/** @see a @serverOnly */", true],
+      ["/** @default `a` @serverOnly */", true],
+      ["/** An open ` quote\n * @serverOnly */", true],
+      ["/** {@link Foo} @serverOnly */", true],
+      ["/** Not `@serverOnly` */", false],
+      ["/** Not ` @serverOnly ` */", false],
+      ["/** @see ` @serverOnly ` */", false],
+      ["/** An open ` quote @serverOnly */", false],
+      ["/**\n * ```ts\n * @serverOnly\n * text @serverOnly\n * ```\n */", false],
+      ["/**\n * ```\n * @serverOnly\n */", false],
+      ["/** See {@link Foo @serverOnly} */", false],
+      ["/** See {@linkcode @serverOnly} */", false],
+      ["/** See {@link Foo\n * @serverOnly } */", false],
+      ["/** (@serverOnly) */", false],
+      ["/** me@serverOnly.com */", false],
+      ["/** `a`@serverOnly */", false],
+      ["/** @serverOnly-ish */", false],
+      ["/** @serverOnlyish */", false]
+    ];
+    const names = comments.map((_, index) => `p${index}`);
+    const model = (attributes: string[]) =>
+      `import { Model } from "@webda/models";\nexport class User extends Model {\n${attributes.join("\n")}\n}\n`;
+    const inPlace = visibilityErrors({
+      "app/src/users.model.ts": model(comments.map(([comment], index) => `${comment}\np${index}: string;`))
+    });
+    const sent = Object.keys((inPlace.module.models["Test/User"].Schemas as any).Output.properties);
+    const outOfPlace = visibilityErrors({
+      "app/src/users.model.ts": model(
+        comments.map(([comment], index) => `a${index}: string; ${comment} p${index}: string;`)
+      )
+    });
+    const expected = names.filter((_, index) => comments[index][1]);
+    expect(inPlace.errors).toEqual([]);
+    expect(names.filter(name => !sent.includes(name))).toEqual(expected);
+    expect(outOfPlace.errors).toEqual(
+      expected.map(name => unread("src/users.model.ts", "serverOnly", `before ${name} in User`))
+    );
+  });
+
   it("only checks the visibility tags of the files of the project", () => {
     const { errors } = visibilityErrors({
       "application/held.ts": "export interface Held { a: string; /** @serverOnly */ b: string }\n",

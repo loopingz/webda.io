@@ -196,6 +196,37 @@ class UnpackedApplicationTest extends WebdaApplicationTest {
     }
   }
 
+  /**
+   * On Windows, `relative` returns an absolute path between two drives (application on `C:`, dependency on `D:`)
+   */
+  @test
+  async modulesOnAnotherDrive() {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "webda-drive-app-")));
+    const other = realpathSync.native(mkdtempSync(join(tmpdir(), "webda-drive-dep-")));
+    try {
+      writeFileSync(join(root, "webda.config.json"), JSON.stringify({ version: 4 }));
+      writeFileSync(join(other, "package.json"), JSON.stringify({ type: "module" }));
+      writeFileSync(join(other, "service.js"), "export class Service {}\nexport class Parameters {}\n");
+      const app: any = new UnpackedApplication(root);
+      app.findModules = async () => ["dependency"];
+      app.loadWebdaModule = () => ({
+        moddas: {
+          "Mini/Other": {
+            Import: `${join(other, "service")}:Service`,
+            Configuration: `${join(other, "service")}:Parameters`
+          }
+        },
+        models: {},
+        schemas: {}
+      });
+      await app.load();
+      assert.strictEqual(app.getModda("Mini/Other").name, "Service");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(other, { recursive: true, force: true });
+    }
+  }
+
   @test
   async mergeModulesWithoutSchemas() {
     const { __dirname } = getCommonJS(import.meta.url);

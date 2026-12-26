@@ -57,7 +57,7 @@ With `keysFile`:
 Generate a file with the default algorithms (RSA 2048 bits, 256 bits symmetric key), then store it as a secret:
 
 ```bash
-webda crypto generate-keys keys.json
+webda crypto generate-keys --out keys.json
 kubectl create secret generic webda-crypto-keys --from-file=keys.json=keys.json
 rm keys.json
 ```

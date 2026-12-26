@@ -208,9 +208,6 @@ Fork(
       });
       project.on("compilationError", () => {
         useWorkerOutput().stopActivity("error", "Error during compilation");
-        if (!argv.watch) {
-          process.exit(1);
-        }
       });
       project.on("analyzing", () => {
         useWorkerOutput().startActivity("Analyzing…");
@@ -278,7 +275,11 @@ Fork(
           await new Promise(() => {});
         } else {
           const needsCompilation = argv.force || compiler.requireCompilation();
-          compiler.compile(argv.force);
+          if (!compiler.compile(argv.force)) {
+            // Not process.exit(): the errors are still being sent to the parent process
+            process.exitCode = 1;
+            return;
+          }
           if (!needsCompilation) {
             useWorkerOutput().log("INFO", "Cache up-to-date; skipping build (pass --force to recompile)");
           }
@@ -344,7 +345,7 @@ Fork(
                 const code = await spawnWebdaBuild(project.getAppPath());
                 if (code !== 0) {
                   useWorkerOutput().log("ERROR", `webda build exited with code ${code}`);
-                  process.exit(code);
+                  process.exitCode = code;
                 }
               }
             }
@@ -356,6 +357,7 @@ Fork(
   () => {
     //new InteractiveConsoleLogger(useWorkerOutput(), "WARN");
   }
-).catch(err => {
-  process.exit(1);
+).catch(() => {
+  // Once what is printed is written: a pipe can be asynchronous
+  process.stdout.write("", () => process.stderr.write("", () => process.exit(1)));
 });

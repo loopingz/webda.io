@@ -11,7 +11,20 @@ webdac code                            # run every migration module
 webdac code --module updateImports     # run only one module
 ```
 
-See [`webdac code`](../Modules/compiler/CodeGen.md) for the migration modules.
+See [`webdac code`](../Modules/compiler/CodeGen.md) for the migration modules. It also migrates the `*.spec.ts` files that
+the `tsconfig.json` excludes, and ends with the packages to add to `package.json`.
+
+What it leaves to you:
+
+- The paths in the JSDoc links (`{@link import("./notes.js").NoteService}`) are not updated when a file is renamed.
+- The imports of a path in a `@webda` package are only moved for the files renamed in the same package. The others, and
+  `import * as`, are named at the end when they do not resolve: import from the index of the package that has the symbol.
+- The test classes are renamed, not their hooks: `before()` and `after()` of `WebdaTest` are now `beforeAll()`,
+  `beforeEach()` and `afterAll()`. The application is built once per class, not before each test.
+  Webda 4 never calls `before()` and `after()`: the command names the classes that still have them.
+- `WebdaSimpleTest` becomes `WebdaInternalSimpleTest`, which does not load the `webda.config.json` of the working
+  directory and ignores the beans: a test that uses a configured service or a bean needs `WebdaApplicationTest`.
+- The files that the `tsconfig.json` excludes, other than `*.spec.ts`, are named and not migrated.
 
 The v3 to v4 guides cover the changes `webdac code` does not rewrite:
 
@@ -228,6 +241,33 @@ export class Account extends UuidModel {
 ```
 
 See [Open objects](../Concepts/Models/Models.md#open-objects).
+
+## Command line
+
+`webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below
+were removed; `webda` names the replacement when it receives one of them:
+
+| Webda 3                             | Webda 4                                                                                                      |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `webda build` (compile)             | `webdac build`. `webda build` only runs the build hooks of the services                                      |
+| `webda config -d <name> <file>`     | `webda -d <name> package --configOnly --output <file>`                                                       |
+| `webda config-encrypt <file>`       | `webda config encrypt --file <file>`                                                                         |
+| `webda launch <Service> <method>`   | none: declare the method with `@Command` or `@Operation` and call it by its command name                     |
+| `webda operations <file>`           | `webdac build` writes `.webda/operations.json`                                                               |
+| `webda rotate-keys`                 | none: the `CryptoService` rotates its keys with `autoRotate`. `webda crypto generate-keys` writes a key file |
+| `webda stores`                      | none                                                                                                         |
+| `--notty`                           | `--no-tty`                                                                                                   |
+| `--log-level <level>`, `--logLevel` | the environment variable `LOG_LEVEL=<level>`                                                                 |
+| `--no-compile`, `--noCompile`       | none: `webda` does not compile the application                                                               |
+| `--app-path <folder>`               | run the command in the folder, or set `WEBDA_APP_PATH=<folder>`                                              |
+
+**An argument that a command does not declare is now an error.** `webda` ignored unknown options and extra positional
+arguments: a script passing a stale one ran with another meaning and exited with `0`. It now exits with `1` without running
+the command. Run your scripts once, and check the ones that pass a file as positional (`webda openapi openapi.json` is
+`webda openapi --output openapi.json`). See [Unknown arguments](../Modules/core/CLI.md#unknown-arguments).
+
+`-d <name>` selects the deployment before and after the command: `webda serve -d production` applies it, where the first
+versions of Webda 4 ignored it.
 
 ## Node.js
 

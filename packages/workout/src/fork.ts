@@ -33,17 +33,23 @@ export class ForkParentLogger extends WorkerLogger {
 
   /**
    * Wait for all pending messages to be sent to the parent process
-   * @param timeout - Maximum time to wait in milliseconds (default: 30000)
-   * @returns Promise that resolves when all messages are sent or rejects on timeout
+   * @param timeout - Maximum time to wait without any message being sent, in milliseconds (default: 30000)
+   * @returns Promise that resolves when all messages are sent, or rejects with the number of messages left
    */
   flush(timeout: number = 30000): Promise<void> {
-    const start = Date.now();
+    let start = Date.now();
+    let pending = this.pending;
     return new Promise((resolve, reject) => {
       const checkPending = () => {
+        if (this.pending < pending) {
+          // The parent is slow, not stuck
+          pending = this.pending;
+          start = Date.now();
+        }
         if (this.pending === 0) {
           resolve();
         } else if (Date.now() - start > timeout) {
-          reject(new Error("Timeout waiting for pending messages to flush"));
+          reject(new Error(`Timeout waiting for pending messages to flush: ${this.pending} messages not sent`));
         } else {
           setImmediate(checkPending);
         }
@@ -56,6 +62,9 @@ export class ForkParentLogger extends WorkerLogger {
 /**
  * Launch a forked process to run the callback
  * Automatically forwards all logging and progress events between parent and child processes
+ *
+ * The callback fails the process by throwing, or by setting `process.exitCode` when it has already reported why. It must
+ * not call `process.exit()`: the messages not sent yet to the parent would be lost.
  *
  * @param callback - Function to run in the forked child process
  * @param parentCallback - Optional function to run in the parent process while child executes
@@ -101,16 +110,21 @@ export async function Fork(
       }
     });
     const logger = new ForkParentLogger(output);
-    let exitCode = 0;
+    let failed = false;
     try {
       await callback();
     } catch (err) {
       useLog("ERROR", "Fork catch", err, err instanceof Error ? err.message : String(err));
-      exitCode = 1;
-    } finally {
-      await logger.flush();
+      failed = true;
     }
-    process.exit(exitCode);
+    try {
+      await logger.flush();
+    } catch (err) {
+      // The parent does not read the logs anymore: stderr is what is left to say it
+      process.stderr.write(`${(err as Error).message}\n`);
+      failed = true;
+    }
+    process.exit(failed ? 1 : (process.exitCode ?? 0));
   } else {
     const child: ChildProcess = fork(process.argv[1], process.argv.slice(2));
     const parentOutput = output ?? useWorkerOutput();
@@ -132,7 +146,8 @@ export async function Fork(
     child.on("error", err => {
       parentOutput.log("ERROR", "Child process error", err);
     });
-    child.on("exit", code => {
+    // Not "exit": it can come before the last messages of the child
+    child.on("close", code => {
       if (code !== 0) {
         parentOutput.log("ERROR", `Child process exited with code ${code}`);
       }
@@ -144,7 +159,7 @@ export async function Fork(
       if (parentCallback) {
         parentCallback();
       }
-      child.on("exit", code => {
+      child.on("close", code => {
         if (code === 0) {
           resolve();
         } else {

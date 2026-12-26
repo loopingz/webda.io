@@ -20,7 +20,7 @@ import type { SourceFile } from "typescript/ast";
 import * as is from "typescript/ast/is";
 import { classesOf, isStatic, memberName } from "../context.ts";
 import { ValueImports } from "./imports.ts";
-import type { AnalysisContext, Edit, FileEdits, Generator } from "../plan.ts";
+import type { AnalysisContext, Edit, EditOrigin, FileEdits, Generator } from "../plan.ts";
 
 /**
  * Storage slot backing a Behaviour's `parent` reference.
@@ -218,7 +218,8 @@ export function behaviorsGenerator(options: BehaviorOptions = {}): Generator {
       for (const sf of ctx.sourceFiles) {
         const edits: Edit[] = [];
         const imports = new ValueImports(ctx, sf, "behaviors");
-        let needsStorage = false;
+        // The first class that needs it
+        let storageAnchor: number | undefined;
 
         for (const cls of classesOf(sf)) {
           const existing = declaredMembers(cls);
@@ -230,14 +231,16 @@ export function behaviorsGenerator(options: BehaviorOptions = {}): Generator {
 
           const memberIndent = `${ctx.textOf(sf, cls).match(/\n([ \t]+)\S/)?.[1] ?? "  "}`;
 
+          const anchor = cls.name.getStart();
           if (hasBehaviorTag(ctx, sf, cls)) {
-            needsStorage = true;
+            storageAnchor ??= anchor;
             if (!hasStorageSlot(ctx, sf, cls)) {
               edits.push({
                 start: openPos,
                 end: openPos,
                 text: `\n${memberIndent}[WEBDA_STORAGE]: Record<string, any> = {};`,
-                source: "behaviors"
+                source: "behaviors",
+                anchor
               });
             }
             if (!existing.has("parent")) {
@@ -247,7 +250,8 @@ export function behaviorsGenerator(options: BehaviorOptions = {}): Generator {
                 text: `${memberIndent}get parent() { return this[WEBDA_STORAGE][${JSON.stringify(
                   BEHAVIOR_PARENT_KEY
                 )}]; }\n`,
-                source: "behaviors"
+                source: "behaviors",
+                anchor
               });
             }
             // An author-written toJSON wins; replacing it would drop their shape.
@@ -256,14 +260,15 @@ export function behaviorsGenerator(options: BehaviorOptions = {}): Generator {
                 start: closePos,
                 end: closePos,
                 text: `${renderToJSON(memberIndent)}\n`,
-                source: "behaviors"
+                source: "behaviors",
+                anchor
               });
             }
           }
 
           // Behaviour-typed properties anywhere gain hydration.
           if (existing.has("__hydrateBehaviors")) continue;
-          const blocks: string[] = [];
+          const blocks: { text: string; start: number }[] = [];
           for (const member of cls.members ?? []) {
             if (!is.isPropertyDeclaration(member) || isStatic(member)) continue;
             const name = memberName(member);
@@ -276,7 +281,8 @@ export function behaviorsGenerator(options: BehaviorOptions = {}): Generator {
             const via = [...new Set(ctx.textOf(sf, typeNode).match(/[A-Za-z_$][\w$]*/g) ?? [])];
             if (!imports.ensure(behaviorClass, typeNode, via)) continue;
             const arrayLike = ctx.checker.isArrayLikeType(ctx.checker.getTypeFromTypeNode(typeNode));
-            blocks.push(renderHydrationBlock(name, behaviorClass, `${memberIndent}  `, arrayLike));
+            const text = renderHydrationBlock(name, behaviorClass, `${memberIndent}  `, arrayLike);
+            blocks.push({ text, start: (member as any).name.getStart() });
           }
           if (!blocks.length) continue;
 
@@ -285,27 +291,26 @@ export function behaviorsGenerator(options: BehaviorOptions = {}): Generator {
           const inherited = base
             ? `${memberIndent}  (${base}.prototype as any).__hydrateBehaviors?.call(this, rawData);\n`
             : "";
-          needsStorage = true;
-          edits.push({
-            start: closePos,
-            end: closePos,
-            text:
-              `${memberIndent}protected __hydrateBehaviors(rawData?: any): void {\n` +
-              inherited +
-              `${blocks.join("\n")}\n` +
-              `${memberIndent}}\n`,
-            source: "behaviors"
-          });
+          storageAnchor ??= blocks[0].start;
+          let text = `${memberIndent}protected __hydrateBehaviors(rawData?: any): void {\n${inherited}`;
+          const origins: EditOrigin[] = [];
+          for (const block of blocks) {
+            origins.push({ at: text.length, length: block.text.length, start: block.start });
+            text += `${block.text}\n`;
+          }
+          text += `${memberIndent}}\n`;
+          edits.push({ start: closePos, end: closePos, text, source: "behaviors", anchor, origins });
         }
 
         if (edits.length) {
           edits.push(...imports.collect());
-          if (needsStorage && !/\bWEBDA_STORAGE\b/.test(sf.text)) {
+          if (storageAnchor !== undefined && !/\bWEBDA_STORAGE\b/.test(sf.text)) {
             edits.push({
               start: 0,
               end: 0,
               text: `import { WEBDA_STORAGE } from ${JSON.stringify(storageModule)};\n`,
-              source: "behaviors"
+              source: "behaviors",
+              anchor: storageAnchor
             });
           }
           out.push({ fileName: sf.fileName, edits });

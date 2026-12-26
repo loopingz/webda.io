@@ -31,7 +31,8 @@ A `@Route` can be seen as an Operation
 
 Method parameters define the input schema; the return type defines the output (`Promise<T>` is described as `T`).
 An operation receives its arguments in declaration order, including `undefined` for omitted optional parameters so
-JavaScript defaults apply. Use `useContext()` or a parameter typed as `OperationContext` to access the caller.
+JavaScript defaults apply. Use `useContext()` or a parameter typed as `OperationContext` to access the caller. `useContext()` is the caller in
+the feature flag providers, the authorizers and the operation event listeners too, on every transport.
 
 When `rest` is omitted, `@Operation()` defaults to `PUT` at `/${operationId.toLowerCase().replace(".", "/")}` (for
 example, `Reports.exportFail` is served at `PUT /reports/exportfail`), matching the generated OpenAPI specification.

@@ -200,10 +200,46 @@ The process exits when the command completes. Importing the module does not star
 | Flag | Description |
 |------|-------------|
 | `--version` | Show version number |
+| `-d, --deployment <name>` | Apply `deployments/<name>`, before or after the command (or `WEBDA_DEPLOYMENT`) |
+| `--log-stream <stream>` | Where logs go: `stdout`, `stderr` or `auto` (default: `stderr` when stdout is not a terminal) |
+| `--no-console-patch` | Do not route `console.*` calls to the logger |
+| `--no-tty` | No interactive output on a terminal |
+| `--dry-run` | Run an operation in dry mode; refused by a service command that does not declare it |
 | `-w, --watch` | Watch for changes, recompile and restart |
 | `--service <names>` | Filter command to specific service(s), comma-separated |
 | `--devMode` | Run the application in debug mode (see [`webda debug`](#webda-debug)) |
 | `--help` | Show help |
+
+These options are accepted before and after the command, with the same effect:
+
+```bash
+webda -d production serve
+webda serve -d production
+```
+
+`--deployment`, `--log-stream`, `--console-patch` and `--tty` are read before the application is loaded. Giving one of them
+twice with different values is an error. `-d` always selects the deployment: a command cannot use the letter for one of its
+own options (its alias is dropped with a warning), and `-d` cannot be grouped with other letters (`-wd production`).
+
+## Unknown arguments
+
+`webda` refuses the arguments a command does not declare: it prints the usage of the command, names the argument and exits
+with the code 1, without running anything. This applies to the service commands and to the operation commands:
+
+```bash
+webda serve --prot 3000        # Unknown option '--prot' for command 'webda serve'
+webda serve 3000               # Unknown argument '3000' for command 'webda serve'
+webda serve -- -d production   # No command takes arguments after '--': -d production
+```
+
+- The parameters of a `@Command` method are its options: such a command takes no positional argument.
+- An operation declares the properties of its input schema as options, with `--json` and `--file`, and the `uuid` of an
+  object as positional.
+- Nothing after `--` is parsed, and no command takes such arguments: they are refused too. Some package managers pass the
+  `--` of `pnpm run serve -- -d production` to the script: write `pnpm run serve -d production`.
+
+A command or an option of Webda 3 that was removed is answered with its replacement, see the
+[migration guide](../../Migration/Migration.md#command-line).
 
 ## Compile cache
 

@@ -229,6 +229,33 @@ export class Account extends UuidModel {
 
 See [Open objects](../Concepts/Models/Models.md#open-objects).
 
+## Command line
+
+`webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below
+were removed; `webda` names the replacement when it receives one of them:
+
+| Webda 3                             | Webda 4                                                                                                      |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `webda build` (compile)             | `webdac build`. `webda build` only runs the build hooks of the services                                      |
+| `webda config -d <name> <file>`     | `webda -d <name> package --configOnly --output <file>`                                                       |
+| `webda config-encrypt <file>`       | `webda config encrypt --file <file>`                                                                         |
+| `webda launch <Service> <method>`   | none: declare the method with `@Command` or `@Operation` and call it by its command name                     |
+| `webda operations <file>`           | `webdac build` writes `.webda/operations.json`                                                               |
+| `webda rotate-keys`                 | none: the `CryptoService` rotates its keys with `autoRotate`. `webda crypto generate-keys` writes a key file |
+| `webda stores`                      | none                                                                                                         |
+| `--notty`                           | `--no-tty`                                                                                                   |
+| `--log-level <level>`, `--logLevel` | the environment variable `LOG_LEVEL=<level>`                                                                 |
+| `--no-compile`, `--noCompile`       | none: `webda` does not compile the application                                                               |
+| `--app-path <folder>`               | run the command in the folder, or set `WEBDA_APP_PATH=<folder>`                                              |
+
+**An argument that a command does not declare is now an error.** `webda` ignored unknown options and extra positional
+arguments: a script passing a stale one ran with another meaning and exited with `0`. It now exits with `1` without running
+the command. Run your scripts once, and check the ones that pass a file as positional (`webda openapi openapi.json` is
+`webda openapi --output openapi.json`). See [Unknown arguments](../Modules/core/CLI.md#unknown-arguments).
+
+`-d <name>` selects the deployment before and after the command: `webda serve -d production` applies it, where the first
+versions of Webda 4 ignored it.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

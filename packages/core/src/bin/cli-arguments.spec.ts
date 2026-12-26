@@ -262,7 +262,12 @@ class CliStrictArgumentsTest {
           "report build": {
             method: "build",
             description: "Build the report",
-            args: { title: { type: "string" }, depth: { type: "number", alias: "d" } }
+            args: {
+              title: { type: "string" },
+              depth: { type: "number", alias: "d" },
+              deployment: { type: "string" },
+              help: { type: "string" }
+            }
           },
           "report retire": {
             method: "retire",
@@ -406,7 +411,7 @@ class CliStrictArgumentsTest {
         [["--bogus.sub=1"], `Unknown option '--bogus.sub' for command '${name}'`],
         [["-z"], `Unknown option '-z' for command '${name}'`],
         [["extra"], `Unknown argument 'extra' for command '${name}'`],
-        [["--", "extra", "-d"], "No command takes arguments after '--': extra -d"]
+        [["--", "extra", "-d"], "Only the positional arguments of the command can follow '--': extra -d"]
       ] as [string[], string][]) {
         const { codes, error, calls } = await this.run(...command, ...args);
         assert.deepStrictEqual([codes, calls], [[1], []], `${command} ${args}`);
@@ -441,8 +446,8 @@ class CliStrictArgumentsTest {
   async declaredArgumentsAreKept() {
     const port = await this.run("serve", "--port", "3000", "--devMode", "--no-tty", "--service=HttpServer", "--");
     assert.deepStrictEqual([port.codes, port.calls], [[0], [["serve", undefined, 3000]]], port.error);
-    const create = await this.run("task", "create", "--due-date", "today", "--version", "2", "--any", "x", "--dry-run");
-    assert.deepStrictEqual([create.codes, create.calls], [[0], [["create", "today", "2", "x"]]], create.error);
+    const create = await this.run("task", "create", "--due-date", "today", "--any", "x", "--dry-run");
+    assert.deepStrictEqual([create.codes, create.calls], [[0], [["create", "today", "x"]]], create.error);
     const json = await this.run("task", "create", "--json", '{"title":"x"}');
     assert.deepStrictEqual(json.calls, [["create", "x"]], json.error);
     this.write("input.json", { title: "y" });
@@ -467,7 +472,7 @@ class CliStrictArgumentsTest {
     assert.match(dryRun.error, /Option '--dry-run' has no effect on command 'webda serve'\n$/);
     // -d always selects the deployment, also for a command or an input using the letter
     const depth = await this.run("report", "build", "--depth", "2", "-d", "Production");
-    assert.deepStrictEqual(depth.calls, [["build", undefined, 2]], depth.error);
+    assert.deepStrictEqual(depth.calls, [["build", undefined, 2, undefined, undefined]], depth.error);
     assert.strictEqual(depth.application.getCurrentDeployment(), "Production");
     // An operation runs once, on the service of its id
     for (const option of ["--service=Nope", "--watch"]) {
@@ -537,6 +542,61 @@ class CliStrictArgumentsTest {
       assert.deepStrictEqual([codes, calls], [[1], []], argv.join(" "));
       const message = `Option '${option}' requires a value: one starting with '-' is written '${option}=${value}'\n`;
       assert.ok(error.endsWith(message), error);
+    }
+  }
+
+  /**
+   * The names of the CLI keep their meaning, and an operation refuses what it would ignore
+   */
+  @test
+  async reservedAndIgnoredOptions() {
+    const command = await this.run("report", "build", "--title", "x", "--deployment", "Production");
+    assert.deepStrictEqual(command.calls, [["build", "x", undefined, undefined, undefined]], command.error);
+    assert.strictEqual(command.application.getCurrentDeployment(), "Production");
+    for (const [args, message] of [
+      [["create", "--version", "2"], "Unknown option '--version' for command 'webda task create'"],
+      [["create", "--json", "{}", "--title", "x"], "'--json' holds the whole input: it cannot be used with '--title'"],
+      [["get", "id", "--uuid", "other"], "Unknown option '--uuid' for command 'webda task get'"],
+      [["create", "--dueDate", "-x"], "'--dueDate' requires a value: one starting with '-' is written '--dueDate=-x'"],
+      [["create", "-f"], "Option '-f' requires a value: one starting with '-' is written '-f=-<value>'"]
+    ] as [string[], string][]) {
+      const { codes, error, calls } = await this.run("task", ...args);
+      assert.deepStrictEqual([codes, calls], [[1], []], args.join(" "));
+      assert.ok(error.endsWith(`${message}\n`), error);
+    }
+  }
+
+  /**
+   * The positional of an operation can follow `--`, and start with a dash
+   */
+  @test
+  async positionalAfterTheDoubleDash() {
+    for (const id of ["-abc", "--uuid", "-d", "id"]) {
+      let call: any;
+      await createCommandLine(
+        {
+          argv: ["task", "get", "--", id],
+          program: "webda",
+          serviceCommands: {},
+          operations: OPERATIONS,
+          watch: false
+        },
+        matched => (call = matched)
+      ).parseAsync();
+      assert.deepStrictEqual(call.call.parameters, { uuid: id });
+    }
+    for (const [args, message] of [
+      [["get", "--", "-a", "b"], "Only the positional arguments of the command can follow '--': -a b"],
+      [["--", "get", "-a"], "Only the positional arguments of the command can follow '--': get -a"],
+      [["get", "id", "--", "-a"], "Unknown argument '-a' for command 'webda task get'"],
+      [
+        ["get", "--log-stream", "--", "id"],
+        "'--log-stream' requires a value: one starting with '-' is written '--log-stream=-<value>'"
+      ]
+    ] as [string[], string][]) {
+      const { codes, error, calls } = await this.run("task", ...args);
+      assert.deepStrictEqual([codes, calls], [[1], []], args.join(" "));
+      assert.ok(error.endsWith(`${message}\n`), error);
     }
   }
 

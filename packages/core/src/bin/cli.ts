@@ -24,15 +24,19 @@ import { STORE_CAPABILITY } from "../stores/capability.js";
 import { bootCoreForCommand, createCoreForCommand, executeApplicationCommand, selectPhase } from "./cli-phase.js";
 import {
   enterCommand,
+  escapePositionals,
   enterCommandGroup,
   extractDeploymentArgument,
   isCompletionRequest,
   isInteractive,
+  isReservedOption,
   kebabCase,
   refuseOptions,
+  refusePositionalOption,
   resolveLogStream,
   shouldPatchConsole,
-  strictArguments
+  strictArguments,
+  unescapePositional
 } from "./cli-arguments.js";
 import { runDryRun } from "../contexts/dryrun.js";
 import { useSystem } from "../contexts/globaloperationcontext.js";
@@ -170,7 +174,8 @@ function schemaToOptions(schema: JSONSchema7): Record<string, Options> {
     else if (prop.type === "array") o.type = "array";
     else o.type = "string";
     if (prop.enum) o.choices = prop.enum as string[];
-    if (prop.default !== undefined) o.default = prop.default;
+    // Not given to yargs, which does not tell a default from an option: see extractInput
+    if (prop.default !== undefined) o.defaultDescription = JSON.stringify(prop.default);
     opts[name] = o;
   }
   return opts;
@@ -179,7 +184,7 @@ function schemaToOptions(schema: JSONSchema7): Record<string, Options> {
 /**
  * Declare an option of a command
  *
- * `-d` selects the deployment wherever it is: the option or alias `d` of a command is not declared, with a warning.
+ * The options the CLI reads itself are not declared, with a warning: `-d` selects the deployment wherever it is.
  * An option named `version` replaces the `--version` of the CLI for this command.
  *
  * @param y - the yargs instance of the command
@@ -187,8 +192,8 @@ function schemaToOptions(schema: JSONSchema7): Record<string, Options> {
  * @param option - the option definition
  */
 function declareOption(y: Argv, name: string, option: Options): void {
-  if (name === "d") {
-    useLog("WARN", "Option '-d' of the command is not available: -d selects the deployment");
+  if (isReservedOption(name, false)) {
+    useLog("WARN", `Option '${name}' of the command is not available: the name is reserved by the command line`);
     return;
   }
   if (option.alias === "d") {
@@ -233,15 +238,29 @@ function groupOperations(operations: Record<string, OperationEntry>): Map<string
 
 /**
  * Add parameter and input options to a yargs command
+ *
+ * A property named like an option of the CLI is not offered, with a warning: `--json` and `--file` can send it.
+ *
  * @param y - the yargs instance
  * @param op - the operation
  * @param ops - the operations list
+ * @param argv - the arguments parsed
  * @returns the result
  */
-function addOperationOptions(y: Argv, op: OperationEntry, ops: OperationsFile): Argv {
+function addOperationOptions(y: Argv, op: OperationEntry, ops: OperationsFile, argv: string[]): Argv {
   const hasInput = op.input && op.input !== "void";
   const paramDef = paramDefOf(op, ops);
-  enterCommand(y, operationCommandName(op.id));
+  enterCommand(y, operationCommandName(op.id), paramDef?.positional ? 1 : 0);
+
+  if (paramDef?.positional) {
+    // A string even when it looks like a number: `1e5` is not 100000
+    y.positional(paramDef.positional, {
+      type: "string",
+      describe: "Identifier of the object, after -- when it starts with a dash",
+      coerce: unescapePositional
+    });
+    refusePositionalOption(y, paramDef.positional, argv);
+  }
 
   // Add well-known parameter options (e.g., uuidRequest -> positional uuid)
   if (paramDef?.options) {
@@ -255,11 +274,37 @@ function addOperationOptions(y: Argv, op: OperationEntry, ops: OperationsFile): 
     // Offer both raw JSON/file and per-property CLI options
     y.option("json", { type: "string", requiresArg: true, describe: "JSON input (inline)" });
     y.option("file", { type: "string", alias: "f", requiresArg: true, describe: "JSON input from file" });
+    const names: string[] = [];
     for (const [name, opt] of Object.entries(schemaToOptions(ops.schemas[op.input] ?? {}))) {
       // The positional is not an option
       if (name === paramDef?.positional) continue;
-      declareOption(y, name, opt);
+      if (isReservedOption(name, true)) {
+        useLog(
+          "WARN",
+          `Property '${name}' of ${op.id} is not available as an option, the name is reserved by the command line: ` +
+            "send it with --json or --file"
+        );
+        // Else `--version 2` prints the version of the CLI, as if the operation had run
+        if (name === "version") y.version(false);
+        continue;
+      }
+      y.option(name, opt);
+      names.push(name);
     }
+    y.check(args => {
+      const whole = ["json", "file"].filter(name => args[name] !== undefined);
+      const given = [...whole, ...names.filter(name => args[name] !== undefined)];
+      if (whole.length && given.length > 1) {
+        throw new WebdaError.CodeError(
+          "INVALID_ARGUMENTS",
+          `Option '--${whole[0]}' holds the whole input: it cannot be used with ${given
+            .slice(1)
+            .map(name => `'--${name}'`)
+            .join(", ")}`
+        );
+      }
+      return true;
+    }, false);
   }
 
   return y;
@@ -304,18 +349,22 @@ function extractInput(args: Record<string, any>, op: OperationEntry, ops: Operat
   if (hasInput && KNOWN_PARAMS[op.input]) {
     return undefined;
   }
-  if (args.json) {
+  if (args.json !== undefined) {
     return JSON.parse(args.json as string);
   }
-  if (args.file) {
+  if (args.file !== undefined) {
     return JSON.parse(readFileSync(args.file as string, "utf-8"));
   }
   // Build input from individual CLI options matching the input schema properties
   if (hasInput && ops.schemas[op.input]?.properties) {
     const input: Record<string, any> = {};
     const positional = paramDefOf(op, ops)?.positional;
-    for (const name of Object.keys(ops.schemas[op.input].properties)) {
-      if (name !== positional && args[name] !== undefined) input[name] = args[name];
+    for (const [name, prop] of Object.entries(ops.schemas[op.input].properties)) {
+      if (name === positional) continue;
+      // The argument is the one of the CLI
+      const given = isReservedOption(name, true) ? undefined : args[name];
+      const value = given === undefined ? (prop as JSONSchema7).default : given;
+      if (value !== undefined) input[name] = value;
     }
     if (Object.keys(input).length > 0) return input;
   }
@@ -353,7 +402,7 @@ export function buildCli(ops: OperationsFile, handler: OperationHandler, argv?: 
     return positionalIndex < 2 ? arg.toLowerCase() : arg;
   });
 
-  const cli = yargs(normalizedArgv).scriptName("webda").usage("$0 <command> <action> [options]");
+  const cli = yargs(escapePositionals(normalizedArgv)).scriptName("webda").usage("$0 <command> <action> [options]");
   cli.option("dry-run", {
     type: "boolean",
     describe: "Run operation in dry mode"
@@ -373,7 +422,7 @@ export function buildCli(ops: OperationsFile, handler: OperationHandler, argv?: 
         groupY.command(
           cmd,
           op.id,
-          y => addOperationOptions(y, op, ops),
+          y => addOperationOptions(y, op, ops, normalizedArgv),
           async args => {
             await handler({
               id: op.id,
@@ -1275,7 +1324,7 @@ export function createCommandLine(
   onCommand: (command: MatchedCommand) => void
 ): Argv {
   const { argv, program, serviceCommands, operations: ops } = definition;
-  const cli = yargs(argv).scriptName(program).usage("$0 <command> [options]");
+  const cli = yargs(escapePositionals(argv)).scriptName(program).usage("$0 <command> [options]");
 
   // Extracted from raw argv; declared here for --help, and to end the option before it
   cli.option("deployment", {
@@ -1333,13 +1382,9 @@ export function createCommandLine(
             cmd,
             op.id,
             y => {
-              addOperationOptions(y, op, ops);
+              addOperationOptions(y, op, ops, argv);
               // An operation runs once, on the service of its id
-              const declared = Object.keys(ops.schemas[op.input]?.properties ?? {});
-              refuseOptions(
-                y,
-                ["service", "watch"].filter(option => !declared.includes(option))
-              );
+              refuseOptions(y, ["service", "watch"]);
               return y;
             },
             async args => {
@@ -1500,13 +1545,21 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
         // Prompt for missing required properties if interactive
         const opEntry = ops?.operations[call.id];
         if (opEntry?.input && ops.schemas[opEntry.input]) {
-          const inputSchema = ops.schemas[opEntry.input];
+          // The parameters given on the command line are not missing from the body
+          const inputSchema = { ...ops.schemas[opEntry.input] };
+          if (inputSchema.properties) {
+            inputSchema.properties = Object.fromEntries(
+              Object.entries(inputSchema.properties).filter(([name]) => call.parameters[name] === undefined)
+            );
+          }
           call.input = await promptForMissingInput(call.input ?? {}, inputSchema);
         }
 
         let result: any;
         if (listOperations()[call.id]) {
+          // As a REST request: the parameters identify the object or the query, the input is the body
           const ctx = useSystem(call.input);
+          ctx.setParameters(call.parameters);
           const executeCall = async () => {
             await callOperation(ctx, call.id);
             return ctx.getOutput();
@@ -1534,7 +1587,7 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
             useLog("ERROR", `Method '${methodName}' not found on service '${serviceName}'`);
             process.exit(1);
           }
-          const inputArgs = call.input ? Object.values(call.input) : [];
+          const inputArgs = Object.values({ ...call.parameters, ...call.input });
           const executeCall = async () => service[methodName](...inputArgs);
           result = await (call.dryRun ? runDryRun(executeCall) : executeCall());
         }

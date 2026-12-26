@@ -136,7 +136,7 @@ A query without a field list returns whole objects, as before.
 | More than 64 paths, or a path of more than 16 segments | a message giving the limit                 |
 
 A selected path must be in the Output schema of the model or of one of its subclasses (a query on a model returns the
-rows of its subclasses), or start with a primary key field. What is under a part that the schema does not describe
+rows of its subclasses), or be a primary key field. What is under a part that the schema does not describe
 (`any`, a record of `any`) is accepted, and is absent from the results when it does not exist. The selected paths of a
 model without Output schema metadata are not checked: they are read from what is sent.
 A field that `toDTO()` hides from the caller is absent too, not an error: whether it is visible can depend on the row.

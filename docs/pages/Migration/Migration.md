@@ -180,10 +180,8 @@ filtered on an attribute the API does not send: they are answered `400` with `Un
 
 What to do:
 
-- build every package that has models again with `webdac build`, the ones your models extend first: **every filter is
-  refused on a model built before**. This also corrects the schema of the models that extend a class of another package,
-  such as `class User extends WebdaUser`: their default `toDTO()` sent the `@serverOnly` attributes of the behaviors
-  they hold;
+- build every package that has models again with `webdac build --force`, the ones your models extend first: **every
+  filter is refused on a model built before**;
 - on a model overriding `toDTO()` or `toJSON()`, declare what it returns
   ([how](../Concepts/Models/Models.md#what-todto-returns)): clients cannot filter on it otherwise. The API contracts of
   the model then follow the declared type;
@@ -191,6 +189,21 @@ What to do:
   query on the server.
 
 `assertNoPrivateFields()` of `@webda/core` is replaced by `assertVisibleFields(query, model)`.
+
+## Server-only attributes of the models of another package
+
+A former compiler did not see the `@serverOnly` attributes of the classes of another package. The answers held them: the
+password hash of the users for an application with a `class User extends WebdaUser`.
+
+**Upgrading the packages is not enough: build the application again.** Until then:
+
+- what a parent model keeps for the server is removed from the answers, even with the module built before;
+- **what your own models hold from another package is still sent**: the `@serverOnly` attributes of a behavior or an
+  object that you added to a model, when its class comes from a package.
+
+The build refuses a model that extends one of a package built by a former compiler, and names the package: upgrade it, or
+build it again, first. It also refuses the `@serverOnly`, `@readOnly` and `@SchemaIgnore` tags that TypeScript does not
+read ([where to write them](../Concepts/Models/Models.md#attributes)).
 
 ## `_creationDate` and `_lastUpdate`
 

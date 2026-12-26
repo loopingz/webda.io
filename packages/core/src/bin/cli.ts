@@ -24,9 +24,12 @@ import { STORE_CAPABILITY } from "../stores/capability.js";
 import { bootCoreForCommand, createCoreForCommand, executeApplicationCommand, selectPhase } from "./cli-phase.js";
 import {
   enterCommand,
+  enterCommandGroup,
   extractDeploymentArgument,
   isCompletionRequest,
   isInteractive,
+  kebabCase,
+  refuseOptions,
   resolveLogStream,
   shouldPatchConsole,
   strictArguments
@@ -91,6 +94,8 @@ export interface OperationCall {
   input?: any;
   /** Whether dry run is requested */
   dryRun?: boolean;
+  /** Whether the Core runs in debug mode (`--devMode`) */
+  devMode?: boolean;
 }
 
 /**
@@ -351,7 +356,7 @@ export function buildCli(ops: OperationsFile, handler: OperationHandler, argv?: 
 
   for (const [group, operations] of groups) {
     cli.command(group.toLowerCase(), `${group} operations`, groupY => {
-      enterCommand(groupY, group.toLowerCase());
+      enterCommandGroup(groupY, group.toLowerCase(), `Specify an action for ${group.toLowerCase()}`);
       for (const op of operations) {
         const action = op.id.substring(op.id.indexOf(".") + 1).toLowerCase();
         const hasInput = op.input && op.input !== "void";
@@ -374,7 +379,7 @@ export function buildCli(ops: OperationsFile, handler: OperationHandler, argv?: 
           }
         );
       }
-      return groupY.demandCommand(1, `Specify an action for ${group.toLowerCase()}`);
+      return groupY;
     });
   }
 
@@ -485,7 +490,7 @@ function addCommandTree(
       y.command(
         word,
         leaf.info.description,
-        sub => addCommandArgs(sub, leaf.name, leaf.info.args),
+        sub => addCommandArgs(sub, leaf.name, leaf.info),
         async args => handler(leaf.name, args as Record<string, any>)
       );
       continue;
@@ -493,36 +498,52 @@ function addCommandTree(
     // Command group with subcommands
     const path = [...prefix, word].join(" ");
     y.command(word, `${path} commands`, groupY => {
-      enterCommand(groupY, path);
+      enterCommandGroup(groupY, path, `Specify a subcommand for ${path}`);
       if (leaf) {
         // The group command itself is reachable as `<group> <group>`
         groupY.command(
           word,
           leaf.info.description,
-          sub => addCommandArgs(sub, leaf.name, leaf.info.args),
+          sub => addCommandArgs(sub, leaf.name, leaf.info),
           async args => handler(leaf.name, args as Record<string, any>)
         );
       }
       addCommandTree(groupY, children, [...prefix, word], handler);
       // The operations of the service named like the command: its own subcommands keep their names
       operations?.(groupY, new Set([...(leaf ? [word] : []), ...children.map(c => c.parts[prefix.length + 1])]));
-      return groupY.demandCommand(1, `Specify a subcommand for ${path}`);
+      return groupY;
     });
   }
+}
+
+/**
+ * Read the services selected by `--service`
+ *
+ * @param value - the option as parsed: names separated by commas, an array of them when the option is repeated
+ * @returns the names, undefined without the option
+ * @throws CodeError INVALID_ARGUMENTS if a name is missing: an empty one would select every service
+ */
+function parseServiceFilter(value: unknown): string[] | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  // `--no-service` is parsed as false
+  const names = value === false ? [""] : [value].flat().flatMap(item => String(item).split(","));
+  if (names.includes("")) {
+    throw new WebdaError.CodeError("INVALID_ARGUMENTS", "Option --service requires service names, separated by commas");
+  }
+  return names;
 }
 
 /**
  * Add command argument definitions to a yargs builder.
  * @param y - the yargs instance
  * @param name - the command name
- * @param args - the arguments of the command
+ * @param info - the command: its arguments, and its phases deciding which global options apply
  * @returns the yargs instance
  */
-function addCommandArgs(
-  y: Argv,
-  name: string,
-  args: { [name: string]: import("@webda/compiler").CommandArgDefinition }
-): Argv {
+function addCommandArgs(y: Argv, name: string, info: Pick<ServiceCommandInfo, "args" | "phases">): Argv {
+  const { args, phases } = info;
   enterCommand(y, name);
   for (const [argName, argDef] of Object.entries(args)) {
     declareOption(y, argName, {
@@ -533,13 +554,18 @@ function addCommandArgs(
       demandOption: argDef.required
     });
   }
-  if (!args.dryRun && !args["dry-run"]) {
-    // Global for the operations: ignoring it here would run the command for real
-    y.check(argv => {
-      if (argv.dryRun) throw new WebdaError.CodeError("INVALID_ARGUMENTS", "Unknown argument: dry-run");
-      return true;
-    }, false);
-  }
+  // --dry-run is for the operations: ignoring it here would run the command for real. A command of the application
+  // phase has no Core to debug nor to restart
+  const withoutCore = phases?.length > 0 && phases.every(phase => phase === "application");
+  const declared = Object.keys(args).map(kebabCase);
+  refuseOptions(
+    y,
+    ["dry-run", ...(withoutCore ? ["watch", "devMode"] : [])].filter(option => !declared.includes(kebabCase(option)))
+  );
+  y.check(argv => {
+    parseServiceFilter(argv.service);
+    return true;
+  }, false);
   return y;
 }
 
@@ -1273,8 +1299,7 @@ export function createCommandLine(
     cli.option("watch", {
       alias: "w",
       type: "boolean",
-      description: "Watch for changes, recompile and restart (requires @webda/compiler)",
-      default: false
+      description: "Watch for changes, recompile and restart (requires @webda/compiler)"
     });
   }
 
@@ -1296,7 +1321,16 @@ export function createCommandLine(
           groupY.command(
             cmd,
             op.id,
-            y => addOperationOptions(y, op, ops),
+            y => {
+              addOperationOptions(y, op, ops);
+              // An operation runs once, on the service of its id
+              const declared = Object.keys(ops.schemas[op.input]?.properties ?? {});
+              refuseOptions(
+                y,
+                ["service", "watch"].filter(option => !declared.includes(option))
+              );
+              return y;
+            },
             async args => {
               onCommand({
                 type: "operation",
@@ -1304,7 +1338,8 @@ export function createCommandLine(
                   id: op.id,
                   parameters: extractParameters(args, op, ops),
                   input: hasInput ? extractInput(args, op, ops) : undefined,
-                  dryRun: args["dry-run"] ? true : undefined
+                  dryRun: args["dry-run"] ? true : undefined,
+                  devMode: args.devMode ? true : undefined
                 }
               });
             }
@@ -1332,9 +1367,9 @@ export function createCommandLine(
   for (const [word, { group, add }] of operationGroups) {
     if (sharedGroups.has(word)) continue;
     cli.command(word, `${group} operations`, groupY => {
-      enterCommand(groupY, word);
+      enterCommandGroup(groupY, word, `Specify an action for ${word}`);
       add(groupY, new Set());
-      return groupY.demandCommand(1, `Specify an action for ${word}`);
+      return groupY;
     });
   }
 
@@ -1438,7 +1473,7 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
           await ensureServiceInConfig(app, serviceName);
         }
 
-        const core = new Core(app);
+        const core = createCoreForCommand(app, {}, call);
         onInterrupt(createCommandShutdown(core).interrupt);
         await core.init();
 
@@ -1491,7 +1526,7 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
       } else {
         // Service command: boot Core and execute
         const cmdInfo = serviceCommands[matchedCommand.name];
-        const serviceFilter = matchedCommand.args.service?.split(",");
+        const serviceFilter = parseServiceFilter(matchedCommand.args.service);
 
         if (selectPhase(cmdInfo.phases, matchedCommand.name) === "application") {
           // Static method on the loaded application, without Core

@@ -25,6 +25,9 @@ import { buildCli, createCommandLine, runCli } from "./cli.js";
 
 @suite
 class CliEarlyOptionsTest {
+  /**
+   * Every form of the option selects the deployment at any position
+   */
   @test
   deploymentBeforeAndAfterTheCommand() {
     for (const option of [
@@ -50,6 +53,9 @@ class CliEarlyOptionsTest {
     assert.deepStrictEqual(extractDeploymentArgument(["serve"]), { deployment: undefined, argv: ["serve"] });
   }
 
+  /**
+   * A deployment or an option value can have the name of a command
+   */
   @test
   deploymentNamedLikeACommand() {
     assert.deepStrictEqual(extractDeploymentArgument(["-d", "serve", "serve"]), {
@@ -62,6 +68,9 @@ class CliEarlyOptionsTest {
     });
   }
 
+  /**
+   * Nothing is read after `--`
+   */
   @test
   deploymentStopsAtTheDoubleDash() {
     assert.deepStrictEqual(extractDeploymentArgument(["serve", "--", "-d", "x", "-wd"]), {
@@ -71,6 +80,9 @@ class CliEarlyOptionsTest {
     assert.throws(() => extractDeploymentArgument(["serve", "-d", "--", "x"]), /requires a deployment name/);
   }
 
+  /**
+   * Missing, conflicting and grouped values are errors
+   */
   @test
   invalidDeployments() {
     for (const argv of [["-d"], ["serve", "-d", "--port"], ["-d", "", "serve"], ["--deployment="]]) {
@@ -85,6 +97,9 @@ class CliEarlyOptionsTest {
     assert.throws(() => extractDeploymentArgument(["serve", "-wd", "Dev", "--"]), /cannot be grouped/);
   }
 
+  /**
+   * The logging options follow the rules of the deployment
+   */
   @test
   loggingOptions() {
     for (const argv of [
@@ -108,6 +123,9 @@ class CliEarlyOptionsTest {
     assert.throws(() => shouldPatchConsole(["--console-patch", "serve", "--no-console-patch"]), /given twice/);
   }
 
+  /**
+   * `--no-tty` disables the interactive output
+   */
   @test
   interactiveOutput() {
     assert.strictEqual(isInteractive(["serve"], true), true);
@@ -117,12 +135,18 @@ class CliEarlyOptionsTest {
     assert.strictEqual(isInteractive(["serve", "--", "--no-tty"], true), true);
   }
 
+  /**
+   * The request of the shell is recognized
+   */
   @test
   completionRequest() {
     assert.strictEqual(isCompletionRequest(["--get-yargs-completions", "webda", "serve", "-d"]), true);
     assert.strictEqual(isCompletionRequest(["serve"]), false);
   }
 
+  /**
+   * Each removed command names its replacements
+   */
   @test
   hintsOfUnknownCommands() {
     for (const [command, { replacements }] of Object.entries(REMOVED_COMMANDS)) {
@@ -137,6 +161,9 @@ class CliEarlyOptionsTest {
     assert.ok(unknownCommandMessage("constructor", ["serve"]).split("\n")[1].startsWith("Available commands"));
   }
 
+  /**
+   * The error names the option when no command is recorded
+   */
   @test
   async withoutCommandEntered() {
     // A CLI whose builders do not name their command
@@ -179,6 +206,8 @@ interface Run {
   calls: any[][];
   /** Application the Core was created with */
   application?: Application;
+  /** Whether the Core ran in debug mode */
+  debug?: boolean;
 }
 
 @suite
@@ -274,6 +303,7 @@ class CliStrictArgumentsTest {
      */
     const boot = async function boot(this: Core) {
       result.application = (this as any).application;
+      result.debug = this.isDebug();
       return this as any;
     };
     const services = new Proxy(
@@ -305,6 +335,9 @@ class CliStrictArgumentsTest {
     return result;
   }
 
+  /**
+   * The deployment is loaded for every kind of command, before and after it
+   */
   @test
   async deploymentLoadedFromBothPositions() {
     for (const [command, call] of [
@@ -330,6 +363,9 @@ class CliStrictArgumentsTest {
     assert.match(conflict.error, /given twice with different values/);
   }
 
+  /**
+   * Unknown options and positionals fail with the usage of the command
+   */
   @test
   async undeclaredArgumentsAreRefused() {
     for (const command of [
@@ -358,12 +394,27 @@ class CliStrictArgumentsTest {
         assert.ok(error.trimEnd().endsWith(`\n\n${message}`), error);
       }
     }
+    // Between the words of a command, it takes the next one as its value
+    for (const [argv, group] of [
+      [["config", "--bogus", "encrypt"], "config"],
+      [["config", "--bogus"], "config"],
+      [["config", "pki", "--bogus", "list"], "config pki"],
+      [["task", "--bogus", "create"], "task"]
+    ] as [string[], string][]) {
+      const { codes, error, calls } = await this.run(...argv);
+      assert.deepStrictEqual([codes, calls], [[1], []]);
+      // The last line: the hint for the Webda 3 `config` is not added
+      assert.ok(error.endsWith(`\n\nUnknown option '--bogus' for command 'webda ${group}'\n`), error);
+    }
     // An unknown option before the command does not hide behind a missing command
     assert.match((await this.run("--bogus", "serve")).error, /Unknown option '--bogus'\n$/);
     const several = await this.run("serve", "3000", "--bogus");
     assert.match(several.error, /Unknown option '--bogus' for.*\nUnknown argument '3000' for/);
   }
 
+  /**
+   * The declared arguments reach the command
+   */
   @test
   async declaredArgumentsAreKept() {
     const port = await this.run("serve", "--port", "3000", "--devMode", "--no-tty", "--service=HttpServer", "--");
@@ -383,17 +434,52 @@ class CliStrictArgumentsTest {
     assert.match(invalid.error, /JSON/);
   }
 
+  /**
+   * A global option is refused by the commands it has no effect on
+   */
   @test
   async optionsWithoutEffectAreRefused() {
     // The command would run for real
     const dryRun = await this.run("serve", "--dry-run");
     assert.deepStrictEqual([dryRun.codes, dryRun.calls], [[1], []]);
-    assert.match(dryRun.error, /Unknown option '--dry-run' for command 'webda serve'/);
+    assert.match(dryRun.error, /Option '--dry-run' has no effect on command 'webda serve'\n$/);
     // -d always selects the deployment, also for a command or an input using the letter
     const depth = await this.run("report", "build", "--depth", "2", "-d", "Production");
     assert.deepStrictEqual(depth.calls, [["build", undefined, 2]], depth.error);
     assert.strictEqual(depth.application.getCurrentDeployment(), "Production");
+    // An operation runs once, on the service of its id
+    for (const option of ["--service=Nope", "--watch"]) {
+      for (const argv of [
+        [option, "task", "create"],
+        ["task", "create", option]
+      ]) {
+        const { codes, error, calls } = await this.run(...argv);
+        assert.deepStrictEqual([codes, calls], [[1], []], argv.join(" "));
+        assert.match(
+          error,
+          new RegExp(`Option '${option.split("=")[0]}' has no effect on command 'webda task create'\n$`)
+        );
+      }
+    }
+    // Without Core, there is nothing to debug nor to restart
+    for (const option of ["--devMode", "--dev-mode", "--watch"]) {
+      const { codes, error, calls } = await this.run("config", "encrypt", option);
+      assert.deepStrictEqual([codes, calls], [[1], []], option);
+      assert.match(error, new RegExp(`Option '${option}' has no effect on command 'webda config encrypt'\n$`));
+      // Nor listed in its usage
+      assert.doesNotMatch(error, /^ .*--(devMode|watch|dry-run)/m);
+    }
+    for (const option of ["--no-d", "--no-deployment"]) {
+      const { codes, error, calls } = await this.run("package", option);
+      assert.deepStrictEqual([codes, calls], [[1], []]);
+      assert.match(error, new RegExp(`Unknown option '${option}': --deployment takes a value`));
+    }
     // Without @webda/compiler
+    /**
+     * Parse `serve -w`
+     * @param watch - whether the compiler is available
+     * @returns the arguments
+     */
     const parse = async (watch: boolean) =>
       createCommandLine(
         {
@@ -411,6 +497,45 @@ class CliStrictArgumentsTest {
     );
   }
 
+  /**
+   * `--devMode` applies to the service commands and to the operations
+   */
+  @test
+  async debugMode() {
+    for (const command of [["serve"], ["task", "create", "--title", "x"]]) {
+      assert.strictEqual((await this.run(...command, "--devMode")).debug, true, command[0]);
+      assert.strictEqual((await this.run(...command)).debug, false, command[0]);
+    }
+  }
+
+  /**
+   * `--service` accepts several names, and no empty one
+   */
+  @test
+  async serviceFilter() {
+    const one = await this.run("report", "build", "--service", "Report");
+    assert.deepStrictEqual([one.codes, one.calls.length], [[0], 1], one.error);
+    // Repeated or separated by commas
+    for (const filter of [
+      ["--service", "Nope", "--service", "Report"],
+      ["--service", "Nope,Report"]
+    ]) {
+      const { codes, error, calls } = await this.run("report", "build", ...filter);
+      assert.deepStrictEqual([codes, calls.length], [[0], 1], error);
+    }
+    const none = await this.run("report", "build", "--service", "Nope");
+    assert.deepStrictEqual([none.codes, none.calls], [[1], []]);
+    // An empty name matches every service
+    for (const filter of ["--service=", "--service", "--service=Report,", "--no-service"]) {
+      const { codes, error, calls } = await this.run("report", "build", filter);
+      assert.deepStrictEqual([codes, calls], [[1], []], filter);
+      assert.match(error, /^webda report build[^]*Option --service requires service names/);
+    }
+  }
+
+  /**
+   * A missing command, subcommand or argument is reported with the usage
+   */
   @test
   async missingCommands() {
     const none = await this.run();
@@ -424,6 +549,9 @@ class CliStrictArgumentsTest {
     assert.match(required.error, /^webda report retire[^]*Missing required argument: version\n$/);
   }
 
+  /**
+   * The commands of Webda 3 are answered with their replacement
+   */
   @test
   async removedCommands() {
     for (const [argv, command] of [
@@ -445,6 +573,9 @@ class CliStrictArgumentsTest {
     assert.doesNotMatch((await this.run("config", "encyrpt")).error, hint);
   }
 
+  /**
+   * The options of Webda 3 are answered with their replacement
+   */
   @test
   async removedOptions() {
     for (const [option, name] of [
@@ -468,6 +599,9 @@ class CliStrictArgumentsTest {
     }
   }
 
+  /**
+   * Every replacement named by a hint runs with the real commands
+   */
   @test
   async replacementsOfTheHintsExist() {
     const values: Record<string, string> = {
@@ -499,6 +633,9 @@ class CliStrictArgumentsTest {
     assert.match(webdac.stdout, /webdac(\.js)? build|shell\.js build/);
   }
 
+  /**
+   * The variables named by the hints are the ones read
+   */
   @test
   async environmentReplacements() {
     // The variables the hints name are the ones read
@@ -528,6 +665,9 @@ class CliStrictArgumentsTest {
     }
   }
 
+  /**
+   * Help, version and completion are not affected
+   */
   @test
   async informationOptionsStillWork() {
     const print = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -552,9 +692,17 @@ class CliStrictArgumentsTest {
     }
   }
 
+  /**
+   * The CLI made of operations only is strict too
+   */
   @test
   async standaloneOperationCli() {
     const calls: any[] = [];
+    /**
+     * Parse a command line, recording the operation called
+     * @param argv - the arguments
+     * @returns the arguments parsed
+     */
     const parse = async (...argv: string[]) =>
       buildCli(
         OPERATIONS as any,

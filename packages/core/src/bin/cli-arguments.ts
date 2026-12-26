@@ -23,7 +23,7 @@ const COMPLETION_ARGUMENT = "--get-yargs-completions";
  * @param name - the option name
  * @returns the kebab-case name
  */
-function kebabCase(name: string): string {
+export function kebabCase(name: string): string {
   return name.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
 }
 
@@ -35,6 +35,7 @@ function kebabCase(name: string): string {
  * @returns the value (`"true"` or `"false"` for a boolean option, empty when missing), undefined when the option is
  *   not given, and the arguments without the option
  * @throws CodeError DUPLICATE_OPTION if the option is given twice with different values
+ * @throws CodeError INVALID_ARGUMENTS if an option taking a value is negated
  */
 function readEarlyOption(argv: string[], name: keyof typeof EARLY_OPTIONS): { value?: string; argv: string[] } {
   const { alias, boolean } = EARLY_OPTIONS[name];
@@ -47,7 +48,10 @@ function readEarlyOption(argv: string[], name: keyof typeof EARLY_OPTIONS): { va
     const [, long, longValue] = /^--([^=]+)(?:=(.*))?$/s.exec(arg) ?? [];
     const key = long && kebabCase(long);
     let current: string;
-    if (boolean && arg === `--no-${name}`) {
+    if (arg === `--no-${name}` || (alias && arg === `--no-${alias}`)) {
+      if (!boolean) {
+        throw new WebdaError.CodeError("INVALID_ARGUMENTS", `Unknown option '${arg}': --${name} takes a value`);
+      }
       current = "false";
     } else if (key === name || (alias && key === alias)) {
       current = longValue;
@@ -275,7 +279,7 @@ export function unknownCommandMessage(command: string, available: string[], prog
 /**
  * Command each CLI is parsing, without the program name (`"config encrypt"`)
  */
-const currentCommands = new WeakMap<Argv, string>();
+const currentCommands = new WeakMap<Argv, { command: string; group: boolean }>();
 
 /**
  * Record the command being parsed, to name it in the errors of {@link strictArguments}
@@ -284,7 +288,47 @@ const currentCommands = new WeakMap<Argv, string>();
  * @param command - the command, space-separated
  */
 export function enterCommand(cli: Argv, command: string): void {
-  currentCommands.set(cli, command);
+  currentCommands.set(cli, { command, group: false });
+}
+
+/**
+ * Record the command group being parsed, and require one of its subcommands
+ *
+ * The missing subcommand is reported after the unknown arguments, unlike with `demandCommand`: an unknown option takes
+ * the subcommand following it as its value (`config --bogus encrypt`), so it is the one to name.
+ *
+ * @param cli - the yargs instance given to the group builder
+ * @param command - the group, space-separated
+ * @param message - the error without subcommand
+ */
+export function enterCommandGroup(cli: Argv, command: string, message: string): void {
+  currentCommands.set(cli, { command, group: true });
+  // Not global: dropped when yargs enters a subcommand
+  cli.check(() => {
+    throw new WebdaError.CodeError("COMMAND_REQUIRED", message);
+  }, false);
+}
+
+/**
+ * Start of the error of {@link refuseOptions}, followed by the options
+ */
+const REFUSED_OPTIONS = "Options without effect: ";
+
+/**
+ * Refuse global options that have no effect on a command, and leave them out of its help
+ *
+ * @param cli - the yargs instance given to the command builder
+ * @param options - the options, in kebab-case or as declared
+ */
+export function refuseOptions(cli: Argv, options: string[]): void {
+  options.forEach(option => cli.hide(option));
+  cli.check(args => {
+    const given = options.filter(option => args[option] !== undefined);
+    if (given.length) {
+      throw new WebdaError.CodeError("INVALID_ARGUMENTS", `${REFUSED_OPTIONS}${given.join(", ")}`);
+    }
+    return true;
+  }, false);
 }
 
 /**
@@ -357,23 +401,30 @@ export function strictArguments(cli: Argv, argv: string[], program: string, avai
         return true;
       }, true)
       .fail((message, error, usage) => {
-        const command = currentCommands.get(cli);
-        const [, names] = /^Unknown arguments?: (.*)$/s.exec(message ?? "") ?? [];
+        const { command, group } = currentCommands.get(cli) ?? {};
+        const refused = message?.startsWith(REFUSED_OPTIONS);
+        const names = refused
+          ? message.substring(REFUSED_OPTIONS.length)
+          : /^Unknown arguments?: (.*)$/s.exec(message ?? "")?.[1];
         const unknown = names === undefined ? [] : describeUnknown(names.split(", "), parsed);
         const words = unknown.filter(arg => !arg.option);
         if (command === undefined && words.length) {
           throw new WebdaError.CodeError("UNKNOWN_COMMAND", unknownCommandMessage(words[0].typed, available, program));
         }
         const target = command === undefined ? "" : ` for command '${program} ${command}'`;
-        const lines = unknown.map(arg => `Unknown ${arg.option ? "option" : "argument"} '${arg.typed}'${target}`);
-        for (const { name } of unknown.filter(arg => arg.option)) {
+        const lines = unknown.map(arg =>
+          refused
+            ? `Option '${arg.typed}' has no effect on command '${program} ${command}'`
+            : `Unknown ${arg.option ? "option" : "argument"} '${arg.typed}'${target}`
+        );
+        for (const { name } of refused ? [] : unknown.filter(arg => arg.option)) {
           const removed = OPTION_SPELLINGS[name] ?? name;
           if (Object.hasOwn(REMOVED_OPTIONS, removed)) {
             lines.push(formatHint(REMOVED_OPTIONS[removed]));
           }
         }
         // `config [file]` exported the configuration: not a mistyped subcommand
-        if (command === "config" && words.every(arg => /[./]/.test(arg.typed))) {
+        if (group && command === "config" && unknown.every(arg => !arg.option && /[./]/.test(arg.typed))) {
           lines.push(formatHint(REMOVED_COMMANDS.config));
         }
         if (!unknown.length) {

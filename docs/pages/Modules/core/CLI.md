@@ -204,9 +204,9 @@ The process exits when the command completes. Importing the module does not star
 | `--log-stream <stream>` | Where logs go: `stdout`, `stderr` or `auto` (default: `stderr` when stdout is not a terminal) |
 | `--no-console-patch` | Do not route `console.*` calls to the logger |
 | `--no-tty` | No interactive output on a terminal |
-| `--dry-run` | Run an operation in dry mode; refused by a service command that does not declare it |
+| `--dry-run` | Run an operation in dry mode |
 | `-w, --watch` | Watch for changes, recompile and restart |
-| `--service <names>` | Filter command to specific service(s), comma-separated |
+| `--service <names>` | Filter command to specific service(s), comma-separated or repeated |
 | `--devMode` | Run the application in debug mode (see [`webda debug`](#webda-debug)) |
 | `--help` | Show help |
 
@@ -237,6 +237,9 @@ webda serve -- -d production   # No command takes arguments after '--': -d produ
   object as positional.
 - Nothing after `--` is parsed, and no command takes such arguments: they are refused too. Some package managers pass the
   `--` of `pnpm run serve -- -d production` to the script: write `pnpm run serve -d production`.
+
+A global option is refused too by the commands it has no effect on: `--dry-run` by a service command that does not declare
+it, `--service` and `--watch` by an operation command, `--watch` and `--devMode` by a command of the `"application"` phase.
 
 A command or an option of Webda 3 that was removed is answered with its replacement, see the
 [migration guide](../../Migration/Migration.md#command-line).

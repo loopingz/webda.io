@@ -17,6 +17,8 @@
  *   own tsconfig without `runExternalCode`, so content mappers are inert there
  *   and no recursion is possible; the files are simply read as authored.
  */
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { API, type Checker, type Program, type Project } from "typescript/sync";
 import { createFileSystemLayer } from "typescript/fs";
 import type { SourceFile } from "typescript/ast";
@@ -128,6 +130,22 @@ export class WarmSession {
    */
   get fileCount(): number {
     return this.project().program.getSourceFileNames().length;
+  }
+
+  /**
+   * Identify what the generated code of a file can depend on, as it is on the disk: the options and every file of the
+   * program, those of the packages included.
+   * @returns the files of the program, and a digest of them all
+   */
+  inputs(): { files: Set<string>; digest: string } {
+    const { program } = this.project();
+    const files = new Set<string>(program.getSourceFileNames());
+    const hash = createHash("sha256").update(JSON.stringify(program.getCompilerOptions()));
+    for (const file of files) {
+      const content = readFileSync(file);
+      hash.update(`\0${file}\0${content.length}\0`).update(content);
+    }
+    return { files, digest: hash.digest("hex") };
   }
 
   /**

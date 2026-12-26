@@ -23,6 +23,30 @@ describe("the cache of Vitest", () => {
 
   beforeEach(() => {
     dir = realpathSync(mkdtempSync(join(tmpdir(), "content-mapper-cache-")));
+    const models = "node_modules/@webda/models";
+    write("package.json", `{ "type": "module" }`);
+    write(`${models}/package.json`, `{ "name": "@webda/models", "type": "module", "main": "index.js" }`);
+    write(
+      `${models}/index.js`,
+      `export const WEBDA_STORAGE = Symbol.for("webda.storage");\nexport class Model { [WEBDA_STORAGE] = {}; }\n`
+    );
+    write(
+      `${models}/index.d.ts`,
+      `export declare const WEBDA_STORAGE: unique symbol;\nexport declare class Model { [WEBDA_STORAGE]: any; }\n`
+    );
+    write(
+      "tsconfig.json",
+      JSON.stringify({
+        compilerOptions: { target: "es2022", module: "nodenext", types: [] },
+        include: ["src"],
+        exclude: ["src/*.spec.ts"]
+      })
+    );
+    write(
+      "vitest.config.mjs",
+      `import { webdaContentMapper } from "@webda/content-mapper/vite";\nexport default { plugins: [webdaContentMapper()] };\n`
+    );
+    symlinkSync(vitest, join(dir, "node_modules", "vitest"), "junction");
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -58,29 +82,6 @@ describe("the cache of Vitest", () => {
   }
 
   it("does not give the code of another version of the plugin", () => {
-    const models = "node_modules/@webda/models";
-    write("package.json", `{ "type": "module" }`);
-    write(`${models}/package.json`, `{ "name": "@webda/models", "type": "module", "main": "index.js" }`);
-    write(
-      `${models}/index.js`,
-      `export const WEBDA_STORAGE = Symbol.for("webda.storage");\nexport class Model { [WEBDA_STORAGE] = {}; }\n`
-    );
-    write(
-      `${models}/index.d.ts`,
-      `export declare const WEBDA_STORAGE: unique symbol;\nexport declare class Model { [WEBDA_STORAGE]: any; }\n`
-    );
-    write(
-      "tsconfig.json",
-      JSON.stringify({
-        compilerOptions: { target: "es2022", module: "nodenext", types: [] },
-        include: ["src"],
-        exclude: ["src/*.spec.ts"]
-      })
-    );
-    write(
-      "vitest.config.mjs",
-      `import { webdaContentMapper } from "@webda/content-mapper/vite";\nexport default { plugins: [webdaContentMapper()] };\n`
-    );
     write(
       "src/task.model.ts",
       `import { Model } from "@webda/models";\nexport class Task extends Model {\n  due: Date;\n}\n`
@@ -96,7 +97,6 @@ it("shows the code", () => {
 });
 `
     );
-    symlinkSync(vitest, join(dir, "node_modules", "vitest"), "junction");
     // A copy of the package, that this test can change
     const copy = join(dir, "node_modules/@webda/content-mapper");
     mkdirSync(copy, { recursive: true });
@@ -117,14 +117,90 @@ it("shows the code", () => {
     expect(run()).toBe("true");
   }, 60_000);
 
-  it("has the same key for the same code, and none without the cache", () => {
-    const keys = [1, 2].map(() => {
-      let key: string | undefined;
-      webdaContentMapper().configureVitest({ defineCacheKeyGenerator: generator => (key = generator()) });
-      return key;
-    });
-    expect(keys[0]).toMatch(/^[0-9a-f]{64}$/);
-    expect(keys[1]).toBe(keys[0]);
+  const STAMP = `export class Stamp {
+  /** @WebdaAutoSetter */
+  constructor(public value: string) {}
+}
+`;
+
+  it("does not give the code made for other types", () => {
+    write("src/stamp.ts", STAMP.replace("/** @WebdaAutoSetter */", ""));
+    write("src/base.ts", `import { Model } from "@webda/models";\nexport class Base {}\nexport const base = Model;\n`);
+    write(
+      "src/task.model.ts",
+      `import { Model } from "@webda/models";
+import { Base } from "./base.js";
+import { Stamp } from "./stamp.js";
+export class Task extends Model { at: Stamp; }
+export class Note extends Base { at: Date; }
+`
+    );
+    write(
+      "src/task.spec.ts",
+      `import { writeFileSync } from "node:fs";
+import { it } from "vitest";
+import { Note, Task } from "./task.model.js";
+it("shows the types", () => {
+  const values = [new Task(), new Note()].map((value: any) => {
+    value.at = "2020-01-01";
+    return value.at.constructor.name;
+  });
+  writeFileSync("result.txt", values.join());
+});
+`
+    );
+    mkdirSync(join(dir, "node_modules/@webda"), { recursive: true });
+    symlinkSync(join(here, ".."), join(dir, "node_modules/@webda/content-mapper"), "junction");
+    expect(run()).toBe("String,String");
+    write("src/stamp.ts", STAMP);
+    expect(run()).toBe("Stamp,String");
+    write("src/base.ts", `import { Model } from "@webda/models";\nexport class Base extends Model {}\n`);
+    expect(run()).toBe("Stamp,Date");
+  }, 60_000);
+
+  it("has a key for what the code of a file depends on", () => {
+    write("src/stamp.ts", STAMP.replace("/** @WebdaAutoSetter */", ""));
+    const task = `import { Model } from "@webda/models";
+import { Stamp } from "./stamp.js";
+export class Task extends Model { at: Stamp; }
+`;
+    write("src/task.model.ts", task);
+    write("src/task.spec.ts", "");
+    const plugin: any = webdaContentMapper();
+    plugin.configResolved({ root: dir });
+    let generator: (file: { id: string }) => string;
+    plugin.configureVitest({ defineCacheKeyGenerator: (defined: any) => (generator = defined) });
+    const keys = () =>
+      ["src/task.model.ts", "src/task.spec.ts", "src/style.css"].map(file => generator({ id: join(dir, file) }));
+    try {
+      const first = keys();
+      expect(first[1]).toMatch(/^[0-9a-f]{64}$/);
+      expect(first[2]).toBe(first[1]);
+      expect(first[0]).toMatch(new RegExp(`^${first[1]}[0-9a-f]{64}$`));
+      const id = join(dir, "src/task.model.ts");
+      expect(plugin.transform(task, id)).toBeUndefined();
+      // Another process has the same keys
+      plugin.buildEnd();
+      expect(keys()).toEqual(first);
+
+      write("src/stamp.ts", STAMP);
+      plugin.watchChange();
+      const second = keys();
+      expect(second[0]).not.toBe(first[0]);
+      expect(second.slice(1)).toEqual(first.slice(1));
+      expect(plugin.transform(task, id).code).toContain("new Stamp");
+
+      const config = JSON.parse(readFileSync(join(dir, "tsconfig.json"), "utf8"));
+      config.compilerOptions.experimentalDecorators = true;
+      write("tsconfig.json", JSON.stringify(config));
+      plugin.watchChange();
+      expect(keys()[0]).not.toBe(second[0]);
+    } finally {
+      plugin.buildEnd();
+    }
+  });
+
+  it("works with a Vitest that has no such key", () => {
     expect(() => webdaContentMapper().configureVitest({})).not.toThrow();
   });
 });

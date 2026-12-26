@@ -17,7 +17,7 @@ export interface WebdaContentMapperOptions {
 /** What the plugin uses of the context Vitest gives to `configureVitest`, declared here as only the tests need Vitest. */
 interface VitestContext {
   /** Add to the key under which Vitest keeps a transformed file. */
-  defineCacheKeyGenerator?: (generator: () => string) => void;
+  defineCacheKeyGenerator?: (generator: (file: { id: string }) => string) => void;
 }
 
 /**
@@ -49,7 +49,19 @@ export function webdaContentMapper(
 ): Plugin & { configureVitest(context: VitestContext): void } {
   const include = options.include ?? /^(?!.*node_modules).*(?<!\.d)\.(ts|wts)$/;
   let session: WarmSession | undefined;
+  let inputs: ReturnType<WarmSession["inputs"]> | undefined;
   let root = process.cwd();
+  /**
+   * The resident program, opened when it is first needed
+   * @returns it
+   */
+  const open = () =>
+    (session ??= new WarmSession({ configFile: resolve(root, options.tsconfig ?? "tsconfig.json"), cwd: root }));
+  /** Forget the program and what it read. */
+  const close = () => {
+    session?.dispose();
+    session = inputs = undefined;
+  };
   return {
     name: "webda-content-mapper",
     enforce: "pre",
@@ -61,13 +73,24 @@ export function webdaContentMapper(
       root = config.root;
     },
     /**
-     * Vitest keeps the transformed files on disk, and only knows the name of a plugin: another version of this one would
-     * be given the code of the previous one.
+     * Vitest keeps the transformed files on disk, by their content and the name of the plugins. The code generated in a
+     * file also depends on this package and on the types of the other files.
      * @param context - what Vitest gives to a plugin
      */
     configureVitest(context) {
       const key = fingerprint();
-      context.defineCacheKeyGenerator?.(() => key);
+      context.defineCacheKeyGenerator?.(({ id }) => {
+        const file = id.split("?")[0].replace(/\\/g, "/");
+        if (!include.test(file)) return key;
+        inputs ??= open().inputs();
+        return inputs.files.has(file) ? key + inputs.digest : key;
+      });
+    },
+    /**
+     * A file changed while watching: the types of the others can have changed with it
+     */
+    watchChange() {
+      close();
     },
     /**
      * Transform operation
@@ -80,8 +103,7 @@ export function webdaContentMapper(
       if (!include.test(file)) {
         return undefined;
       }
-      session ??= new WarmSession({ configFile: resolve(root, options.tsconfig ?? "tsconfig.json"), cwd: root });
-      const outcome = session.transform(file, code);
+      const outcome = open().transform(file, code);
       if (!outcome.editCount) {
         return undefined;
       }
@@ -92,8 +114,7 @@ export function webdaContentMapper(
      * Build end
      */
     buildEnd() {
-      session?.dispose();
-      session = undefined;
+      close();
     }
   };
 }

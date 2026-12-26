@@ -16,10 +16,12 @@
  * Nothing is written to disk, and real file paths are preserved, so `nodenext`
  * module-format resolution behaves normally.
  */
+import { dirname, resolve } from "node:path";
 import { openSession } from "./context.ts";
 import { accessorsGenerator, type AccessorOptions } from "./generators/accessors.ts";
 import { defaultGenerators } from "./defaults.ts";
 import { authoredDiagnostics, type RewrittenFile } from "./positions.ts";
+import { authoredSourceMaps } from "./source-maps.ts";
 import { applyEdits, mergePlan, type Edit, type GeneratedDiagnostic, type Generator } from "./plan.ts";
 
 /** A generator diagnostic with the file it was reported against. */
@@ -112,7 +114,13 @@ export function runTwoPass(options: TwoPassOptions): TwoPassResult {
   try {
     diagnostics = [...session2.ctx.program.getSemanticDiagnostics()];
     if (options.emit && !diagnostics.length) {
-      diagnostics.push(...session2.ctx.program.emit().diagnostics);
+      const { program } = session2.ctx;
+      diagnostics.push(...program.emit().diagnostics);
+      const moveMap = authoredSourceMaps(
+        rewritten,
+        resolve(dirname(options.configFile), program.getCompilerOptions().rootDir ?? "")
+      );
+      for (const [path, text] of emitted) emitted.set(path, moveMap(path, text));
     }
   } finally {
     session2.dispose();

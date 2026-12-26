@@ -231,7 +231,7 @@ with the code 1, without running anything. This applies to the service commands 
 ```bash
 webda serve --prot 3000        # Unknown option '--prot' for command 'webda serve'
 webda serve 3000               # Unknown argument '3000' for command 'webda serve'
-webda serve -- -d production   # No command takes arguments after '--': -d production
+webda serve -- -d production   # Only the positional arguments of the command can follow '--': -d production
 ```
 
 - The parameters of a `@Command` method are its options: such a command takes no positional argument.
@@ -244,7 +244,8 @@ webda serve -- -d production   # No command takes arguments after '--': -d produ
   it: send it with `--json` or `--file`.
 - An option expecting a value never takes an argument starting with `-`, and what follows it is not read as another option:
   `webda package --output -draft` is refused, write `--output=-draft`.
-- Nothing after `--` is parsed, and no command takes such arguments: they are refused too. Some package managers pass the
+- Only the `uuid` of an object can follow `--`, for one starting with `-`: `webda task get -- -abc`. Anything else there is
+  refused, `webda` does not read options after `--`. Some package managers pass the
   `--` of `pnpm run serve -- -d production` to the script: write `pnpm run serve -d production`.
 
 A global option is refused too by the commands it has no effect on: `--dry-run` by a service command that does not declare

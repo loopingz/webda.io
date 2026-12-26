@@ -307,18 +307,57 @@ export function unknownCommandMessage(command: string, available: string[], prog
 }
 
 /**
+ * Mark of the arguments following `--` that start with a dash, and name of the hidden option replacing `--`: no
+ * argument of a process can hold this character
+ */
+const ESCAPED = "\0";
+
+/**
+ * Give the arguments following `--` as positionals
+ *
+ * yargs does not count them as the positionals of a command. It also parses the value of a positional again, as if it
+ * were typed after an option, where `-abc` would be three options: the ones starting with a dash are marked.
+ *
+ * @param argv - the arguments
+ * @returns the arguments to give to yargs, its positionals being read with {@link unescapePositional}
+ */
+export function escapePositionals(argv: string[]): string[] {
+  const separator = argv.indexOf("--");
+  if (separator < 0) {
+    return argv;
+  }
+  return [
+    ...argv.slice(0, separator),
+    // Else an option before `--` takes the positional as its value
+    `--${ESCAPED}`,
+    ...argv.slice(separator + 1).map(arg => (arg.startsWith("-") ? ESCAPED + arg : arg))
+  ];
+}
+
+/**
+ * Read an argument marked by {@link escapePositionals}
+ *
+ * @param text - the argument, or a text holding some
+ * @returns the text as typed
+ */
+export function unescapePositional(text: string): string {
+  return text.replaceAll(ESCAPED, "");
+}
+
+/**
  * Command each CLI is parsing, without the program name (`"config encrypt"`)
  */
-const currentCommands = new WeakMap<Argv, { command: string; group: boolean }>();
+const currentCommands = new WeakMap<Argv, { command: string; group: boolean; positionals: number }>();
 
 /**
  * Record the command being parsed, to name it in the errors of {@link strictArguments}
  *
  * @param cli - the yargs instance given to the command builder
  * @param command - the command, space-separated
+ * @param positionals - how many positionals the command has
  */
-export function enterCommand(cli: Argv, command: string): void {
-  currentCommands.set(cli, { command, group: false });
+export function enterCommand(cli: Argv, command: string, positionals: number = 0): void {
+  currentCommands.set(cli, { command, group: false, positionals });
 }
 
 /**
@@ -332,7 +371,7 @@ export function enterCommand(cli: Argv, command: string): void {
  * @param message - the error without subcommand
  */
 export function enterCommandGroup(cli: Argv, command: string, message: string): void {
-  currentCommands.set(cli, { command, group: true });
+  currentCommands.set(cli, { command, group: true, positionals: 0 });
   // Not global: dropped when yargs enters a subcommand
   cli.check(() => {
     throw new WebdaError.CodeError("COMMAND_REQUIRED", message);
@@ -370,8 +409,10 @@ export function refuseOptions(cli: Argv, options: string[]): void {
  * @param argv - the arguments parsed
  */
 export function refusePositionalOption(cli: Argv, positional: string, argv: string[]): void {
+  const separator = argv.indexOf("--");
+  const options = separator < 0 ? argv : argv.slice(0, separator);
   cli.check(() => {
-    if (findOption(argv, [positional])) {
+    if (findOption(options, [positional])) {
       // The message of yargs for an option not declared
       throw new WebdaError.CodeError("INVALID_ARGUMENTS", `Unknown argument: ${positional}`);
     }
@@ -452,8 +493,8 @@ function missingValueMessage(name: string, argv: string[]): string {
 /**
  * Refuse the arguments a command does not declare, instead of ignoring them
  *
- * An unknown option, an extra positional or anything after `--` rejects the parsing with an error holding the usage
- * of the command, the argument, and what to use instead for a removed command or option.
+ * An unknown option or an extra positional, also after `--`, rejects the parsing with an error holding the usage of the
+ * command, the argument, and what to use instead for a removed command or option.
  *
  * @param cli - the CLI, its commands calling {@link enterCommand}
  * @param argv - the arguments as typed
@@ -465,21 +506,23 @@ export function strictArguments(cli: Argv, argv: string[], program: string, avai
   const separator = argv.indexOf("--");
   const parsed = separator < 0 ? argv : argv.slice(0, separator);
   const ignored = separator < 0 ? [] : argv.slice(separator + 1);
+  // The words of the command cannot follow `--` either: only the values of its positionals
+  const excess = () => ignored.length > (currentCommands.get(cli)?.positionals ?? 0);
+  const excessMessage = `Only the positional arguments of the command can follow '--': ${ignored.join(" ")}`;
   return (
     cli
       // The names are read from the message of yargs
       .locale("en")
+      .option(ESCAPED, { type: "boolean", hidden: true })
       .strict()
       .check(() => {
-        if (ignored.length) {
-          throw new WebdaError.CodeError(
-            "INVALID_ARGUMENTS",
-            `No command takes arguments after '--': ${ignored.join(" ")}`
-          );
+        if (excess()) {
+          throw new WebdaError.CodeError("INVALID_ARGUMENTS", excessMessage);
         }
         return true;
       }, true)
-      .fail((message, error, usage) => {
+      .fail((reported, error, usage) => {
+        const message = excess() ? excessMessage : reported && unescapePositional(reported);
         const { command, group } = currentCommands.get(cli) ?? {};
         const refused = message?.startsWith(REFUSED_OPTIONS);
         const names = refused

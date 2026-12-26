@@ -411,7 +411,7 @@ class CliStrictArgumentsTest {
         [["--bogus.sub=1"], `Unknown option '--bogus.sub' for command '${name}'`],
         [["-z"], `Unknown option '-z' for command '${name}'`],
         [["extra"], `Unknown argument 'extra' for command '${name}'`],
-        [["--", "extra", "-d"], "No command takes arguments after '--': extra -d"]
+        [["--", "extra", "-d"], "Only the positional arguments of the command can follow '--': extra -d"]
       ] as [string[], string][]) {
         const { codes, error, calls } = await this.run(...command, ...args);
         assert.deepStrictEqual([codes, calls], [[1], []], `${command} ${args}`);
@@ -559,6 +559,40 @@ class CliStrictArgumentsTest {
       [["get", "id", "--uuid", "other"], "Unknown option '--uuid' for command 'webda task get'"],
       [["create", "--dueDate", "-x"], "'--dueDate' requires a value: one starting with '-' is written '--dueDate=-x'"],
       [["create", "-f"], "Option '-f' requires a value: one starting with '-' is written '-f=-<value>'"]
+    ] as [string[], string][]) {
+      const { codes, error, calls } = await this.run("task", ...args);
+      assert.deepStrictEqual([codes, calls], [[1], []], args.join(" "));
+      assert.ok(error.endsWith(`${message}\n`), error);
+    }
+  }
+
+  /**
+   * The positional of an operation can follow `--`, and start with a dash
+   */
+  @test
+  async positionalAfterTheDoubleDash() {
+    for (const id of ["-abc", "--uuid", "-d", "id"]) {
+      let call: any;
+      await createCommandLine(
+        {
+          argv: ["task", "get", "--", id],
+          program: "webda",
+          serviceCommands: {},
+          operations: OPERATIONS,
+          watch: false
+        },
+        matched => (call = matched)
+      ).parseAsync();
+      assert.deepStrictEqual(call.call.parameters, { uuid: id });
+    }
+    for (const [args, message] of [
+      [["get", "--", "-a", "b"], "Only the positional arguments of the command can follow '--': -a b"],
+      [["--", "get", "-a"], "Only the positional arguments of the command can follow '--': get -a"],
+      [["get", "id", "--", "-a"], "Unknown argument '-a' for command 'webda task get'"],
+      [
+        ["get", "--log-stream", "--", "id"],
+        "'--log-stream' requires a value: one starting with '-' is written '--log-stream=-<value>'"
+      ]
     ] as [string[], string][]) {
       const { codes, error, calls } = await this.run("task", ...args);
       assert.deepStrictEqual([codes, calls], [[1], []], args.join(" "));

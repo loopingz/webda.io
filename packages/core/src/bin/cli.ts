@@ -24,6 +24,7 @@ import { STORE_CAPABILITY } from "../stores/capability.js";
 import { bootCoreForCommand, createCoreForCommand, executeApplicationCommand, selectPhase } from "./cli-phase.js";
 import {
   enterCommand,
+  escapePositionals,
   enterCommandGroup,
   extractDeploymentArgument,
   isCompletionRequest,
@@ -34,7 +35,8 @@ import {
   refusePositionalOption,
   resolveLogStream,
   shouldPatchConsole,
-  strictArguments
+  strictArguments,
+  unescapePositional
 } from "./cli-arguments.js";
 import { runDryRun } from "../contexts/dryrun.js";
 import { useSystem } from "../contexts/globaloperationcontext.js";
@@ -248,11 +250,15 @@ function groupOperations(operations: Record<string, OperationEntry>): Map<string
 function addOperationOptions(y: Argv, op: OperationEntry, ops: OperationsFile, argv: string[]): Argv {
   const hasInput = op.input && op.input !== "void";
   const paramDef = paramDefOf(op, ops);
-  enterCommand(y, operationCommandName(op.id));
+  enterCommand(y, operationCommandName(op.id), paramDef?.positional ? 1 : 0);
 
   if (paramDef?.positional) {
     // A string even when it looks like a number: `1e5` is not 100000
-    y.positional(paramDef.positional, { type: "string", describe: "Identifier of the object" });
+    y.positional(paramDef.positional, {
+      type: "string",
+      describe: "Identifier of the object, after -- when it starts with a dash",
+      coerce: unescapePositional
+    });
     refusePositionalOption(y, paramDef.positional, argv);
   }
 
@@ -396,7 +402,7 @@ export function buildCli(ops: OperationsFile, handler: OperationHandler, argv?: 
     return positionalIndex < 2 ? arg.toLowerCase() : arg;
   });
 
-  const cli = yargs(normalizedArgv).scriptName("webda").usage("$0 <command> <action> [options]");
+  const cli = yargs(escapePositionals(normalizedArgv)).scriptName("webda").usage("$0 <command> <action> [options]");
   cli.option("dry-run", {
     type: "boolean",
     describe: "Run operation in dry mode"
@@ -1317,7 +1323,7 @@ export function createCommandLine(
   onCommand: (command: MatchedCommand) => void
 ): Argv {
   const { argv, program, serviceCommands, operations: ops } = definition;
-  const cli = yargs(argv).scriptName(program).usage("$0 <command> [options]");
+  const cli = yargs(escapePositionals(argv)).scriptName(program).usage("$0 <command> [options]");
 
   // Extracted from raw argv; declared here for --help, and to end the option before it
   cli.option("deployment", {

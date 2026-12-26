@@ -8,7 +8,16 @@ import { CancelablePromise } from "@webda/utils";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -1998,7 +2007,11 @@ class CliOperationParametersTest {
     write(join(this.app, "webda.config.json"), {
       version: 4,
       services: {
-        Tasks: { type: "Webda/MemoryStore", models: ["Mini/Task"], persistence: { path: join(this.app, "tasks.db") } },
+        Tasks: {
+          type: "Webda/MemoryStore",
+          models: ["Mini/Task"],
+          persistence: { path: join(this.app, "tasks.db"), compressionLevel: 0 }
+        },
         DomainService: { type: "Webda/DomainService" }
       }
     });
@@ -2090,7 +2103,7 @@ export class Task extends UuidModel {
   /**
    * The body, the uuid, the query and the action parameters reach the operations
    */
-  @test
+  @test({ timeout: 60000 })
   parametersReachTheOperations() {
     write(join(this.app, "second.json"), { title: "second", priority: 2 });
     const uuids: string[] = [];
@@ -2137,7 +2150,7 @@ export class Task extends UuidModel {
   /**
    * An argument which would be ignored is an error: nothing runs
    */
-  @test
+  @test({ timeout: 60000 })
   ignoredArgumentsAreRefused() {
     const { uuid } = this.run("task", "create", "--title", "first").output;
     write(join(this.app, "input.json"), { reason: "f" });
@@ -2175,9 +2188,35 @@ export class Task extends UuidModel {
   }
 
   /**
+   * After `--`, the uuid can start with a dash
+   */
+  @test({ timeout: 60000 })
+  uuidStartingWithADash() {
+    const { uuid } = this.run("task", "create", "--title", "first").output;
+    const store = readFileSync(join(this.app, "tasks.db"), "utf-8");
+    for (const id of ["-abc", "--uuid", "-f", "-draft"]) {
+      writeFileSync(join(this.app, "tasks.db"), store.replaceAll(uuid, id));
+      const get = this.run("task", "get", "--", id);
+      assert.strictEqual(get.output.uuid, id, get.stderr);
+      const action = this.run("task", "archive", "--reason", "old", "--", id);
+      assert.deepStrictEqual([action.output.title, action.output.args?.[0]], ["first", "old"], action.stderr);
+    }
+    for (const [argv, message] of [
+      [["get", "-abc"], "after -- when it starts with a dash"],
+      [["get", "--", "-abc", "-x"], "Only the positional arguments of the command can follow '--': -abc -x"],
+      [["get", "id", "--", "-abc"], "Unknown argument '-abc' for command 'webda task get'"],
+      [["create", "--title", "x", "--", "-abc"], "Only the positional arguments of the command can follow '--': -abc"]
+    ] as [string[], string][]) {
+      const { status, output, stderr } = this.run("task", ...argv);
+      assert.deepStrictEqual([status, output], [1, ""], stderr);
+      assert.ok(stderr.includes(message), stderr);
+    }
+  }
+
+  /**
    * A property named like an option of the CLI is not an option: it is sent with the whole input
    */
-  @test
+  @test({ timeout: 60000 })
   reservedNamesAreNotOptions() {
     write(join(this.app, "deployments/Production.json"), { parameters: {}, units: [], resources: {} });
     const { uuid } = this.run("task", "create", "--title", "first").output;

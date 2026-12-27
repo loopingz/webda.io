@@ -412,6 +412,34 @@ transport. Review these lists before the upgrade.
 The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
 posts, its subscriptions and the relations to them.
 
+## Principals of the OIDC applications
+
+The applications authenticated by the `OIDCVerifier` of the first versions of Webda 4 shared one list of names: the
+principal was the subject of the token, whichever trusted issuer signed it, with a leading `app:` removed and the
+unusual characters replaced by `_`. A principal now belongs to its issuer:
+
+- Every trusted issuer with `session: "application"` (the default) declares a `namespace`, unique in the verifier. The
+  service does not start without it.
+- The principal is `<namespace>/<name>`, and IAM sees `app:<namespace>/<name>`. The name is the `principal` template
+  (`${sub}` by default) with nothing removed, and the characters outside `A-Z a-z 0-9 : . _ / @ -` percent-encoded
+  instead of replaced.
+
+To migrate, give each issuer a namespace and rename the principals in the `attachments` of the `IAMService`, in the
+`IAMPolicyAttachment` objects and in the conditions that read `application.principal`:
+
+| Before                                                        | After                                                                              |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Webda issuer, `sub: app:orders`, principal `app:orders`       | `namespace: "internal"`, `principal: "${webda_app}"`: `app:internal/orders`       |
+| `principal: "gha:${repository}"`, `app:gha:loopingz/orders`  | `namespace: "gha"`, `principal: "${repository}"`: `app:gha/loopingz/orders`       |
+| no `principal`, `sub: system:serviceaccount:prod:orders`      | `namespace: "k8s"`: `app:k8s/system:serviceaccount:prod:orders`                   |
+| a subject with a space, `team a`, principal `app:team_a`      | `app:<namespace>/team%20a`                                                         |
+
+Until an attachment is renamed its application is refused, never allowed more. See
+[OIDC](../Security/OIDC.md#oidcverifier).
+
+The verifier also reads at most `maxResponseSize` (1 MiB) of a discovery or JWKS document, and stops contacting an
+issuer that fails for 5 seconds, doubled at each failure up to 5 minutes.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

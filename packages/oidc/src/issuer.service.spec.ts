@@ -170,7 +170,12 @@ class OIDCIssuerTest extends OIDCTest {
     // Billing trusts orders: same process, the HTTP calls go through the fetch stub
     const verifier = await this.addService(
       OIDCVerifier,
-      { audience: AUDIENCE, trustedIssuers: [{ issuer: ORDERS, claims: { sub: "app:orders" } }] } as any,
+      {
+        audience: AUDIENCE,
+        trustedIssuers: [
+          { issuer: ORDERS, namespace: "internal", claims: { sub: "app:orders" }, principal: "${webda_app}" }
+        ]
+      } as any,
       "OIDCVerifier"
     );
     (IAMService as any).createConfiguration = (params: any = {}) => new IAMServiceParameters().load(params);
@@ -184,7 +189,7 @@ class OIDCIssuerTest extends OIDCTest {
         reloadInterval: 0,
         scope: ["Invoices.*"],
         policies: [{ name: "InvoiceWriter", statements: [{ effect: "allow", operations: ["Invoices.Create"] }] }],
-        attachments: { "app:orders": ["InvoiceWriter"] }
+        attachments: { "app:internal/orders": ["InvoiceWriter"] }
       } as any,
       "IAM"
     );
@@ -196,9 +201,9 @@ class OIDCIssuerTest extends OIDCTest {
       ctx.getHttpContext().headers["authorization"] = `Bearer ${token}`;
       const session = await useService("SessionManager").load(ctx);
       ctx.setSession(session);
-      assert.strictEqual(session.application.principal, "orders");
+      assert.strictEqual(session.application.principal, "internal/orders");
       assert.strictEqual(session.application.issuer, ORDERS);
-      // IAM sees app:orders
+      // IAM sees app:internal/orders
       await callOperation(ctx, "Invoices.Create");
       await assert.rejects(() => callOperation(ctx, "Invoices.Delete"), WebdaError.Forbidden);
       // The verifier fetched the discovery document and the JWKS of orders

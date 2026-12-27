@@ -138,6 +138,27 @@ class CertificateProviderTest extends AuthTest {
     params.allowedSubjects = ["^O=Webda, .*CN=alice$"];
     assert.ok(this.provider.isAccepted(this.alice));
     assert.ok(!this.provider.isAccepted(this.bob));
+    // A pattern matches the whole subject: neither a longer name nor the same text in another attribute passes
+    params.allowedSubjects = ["O=Webda, OU=ops, CN=alice"];
+    assert.ok(this.provider.isAccepted({ ...this.alice, subjectDN: "O=Webda, OU=ops, CN=alice" }));
+    for (const subjectDN of [
+      "O=Webda, OU=ops, CN=alice2",
+      "O=Webda, OU=ops, CN=alice, CN=mallory",
+      "CN=x, O=Webda, OU=ops, CN=alice"
+    ]) {
+      assert.ok(!this.provider.isAccepted({ ...this.alice, subjectDN }), subjectDN);
+    }
+    params.allowedSubjects = ["CN=alice|CN=bob"];
+    assert.ok(!this.provider.isAccepted({ ...this.alice, subjectDN: "CN=alice, O=Other" }));
+    assert.ok(this.provider.isAccepted({ ...this.alice, subjectDN: "CN=bob" }));
+    params.allowedSubjects = [".*CN=alice"];
+    assert.ok(this.provider.isAccepted({ ...this.alice, subjectDN: "O=Webda, OU=ops, CN=alice" }));
+    params.allowedSubjects = ["CN=(alice"];
+    assert.throws(() => this.provider.isAccepted(this.alice), /allowedSubjects/);
+    // The patterns are compiled when the service starts
+    assert.throws(() => this.provider.resolve(), /allowedSubjects/);
+    params.allowedSubjects = ["CN=alice"];
+    assert.strictEqual(this.provider.resolve(), this.provider);
     delete params.allowedSubjects;
     assert.ok(!this.provider.isAccepted({ ...this.alice, validTo: new Date(Date.now() - 1000) }));
     assert.ok(!this.provider.isAccepted({ ...this.alice, validFrom: new Date(Date.now() + 60000) }));

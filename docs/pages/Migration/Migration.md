@@ -440,6 +440,12 @@ Until an attachment is renamed its application is refused, never allowed more. S
 The verifier also reads at most `maxResponseSize` (1 MiB) of a discovery or JWKS document, and stops contacting an
 issuer that fails for 5 seconds, doubled at each failure up to 5 minutes.
 
+## Subjects accepted by the `CertificateProvider`
+
+A pattern of `allowedSubjects` now has to match the whole subject distinguished name, where it used to match any part
+of it: `CN=alice` no longer accepts `CN=alice2` nor `O=Webda, CN=alice`. Write the whole name, or say where the rest
+goes: `O=Webda, .*`, `.*, CN=alice`. A pattern already written with `^` and `$` keeps its meaning.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

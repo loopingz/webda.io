@@ -105,7 +105,7 @@ verified certificates to users through an `Ident` `<uid>:certificate`.
       "mode": "login", // "login" (default) | "factor"
       "identityField": "san.email", // "fingerprint256" (default) | "subject.CN" | "san.email" | "san.uri"
       "allowedIssuers": ["webda-client-ca"], // issuer CN or DN, optional
-      "allowedSubjects": ["^O=Webda, "], // regexps on the subject DN, optional
+      "allowedSubjects": ["O=Webda, .*"], // regexps matching the whole subject DN, optional
       "autoRegister": false, // default false
       "roles": { "OU=admins": ["admin"] }, // optional
       "cacheTtl": 60000 // ms, default 60000, 0 disables
@@ -132,7 +132,9 @@ then the matching certificate adds `mtls` for that request.
 - `identityField`: `fingerprint256` pins one certificate (a renewed certificate must be linked again), the other fields
   survive a renewal but trust the CA not to issue the same subject or SAN to someone else.
 - A certificate is accepted when it is valid now, its issuer CN or DN is in `allowedIssuers` (when set) and its subject
-  DN matches one of `allowedSubjects` (when set).
+  DN matches one of `allowedSubjects` (when set). A pattern has to match the whole DN: `CN=alice` accepts only a
+  certificate whose DN is exactly `CN=alice`, write `O=Webda, .*` or `.*, CN=alice` for a part of it. A pattern that
+  is not a regular expression stops the service at startup.
 - `autoRegister`: the first request of an unknown certificate goes through `Authentication.complete()`; the
   `registration` and `linking` policies apply (the email of the certificate is not considered verified), and the usual
   `Authentication.Register`/`Authentication.Login` events are emitted.

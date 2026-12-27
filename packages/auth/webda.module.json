@@ -127,7 +127,7 @@
             "type": "array"
           },
           "allowedSubjects": {
-            "description": "Only certificates whose subject distinguished name (\"O=Webda, CN=alice\") matches one of these regular\nexpressions are accepted, undefined accepts every subject",
+            "description": "Only certificates whose whole subject distinguished name (\"O=Webda, CN=alice\") matches one of these regular\nexpressions are accepted, undefined accepts every subject. A pattern is anchored at both ends: write\n\"O=Webda, .*\" for every subject of an organization",
             "items": {
               "type": "string"
             },

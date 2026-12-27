@@ -43,8 +43,9 @@ export class CertificateProviderParameters extends ServiceParameters {
    */
   allowedIssuers?: string[];
   /**
-   * Only certificates whose subject distinguished name ("O=Webda, CN=alice") matches one of these regular
-   * expressions are accepted, undefined accepts every subject
+   * Only certificates whose whole subject distinguished name ("O=Webda, CN=alice") matches one of these regular
+   * expressions are accepted, undefined accepts every subject. A pattern is anchored at both ends: write
+   * "O=Webda, .*" for every subject of an organization
    */
   allowedSubjects?: string[];
   /**
@@ -121,10 +122,13 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
   protected cache = new Map<string, { value: CertificateResolution; expires: number }>();
   /** Listeners to remove on stop */
   protected unsubscribers: (() => void)[] = [];
+  /** Compiled `allowedSubjects` */
+  protected subjectPatterns = new Map<string, RegExp>();
 
   /** @override */
   resolve(): this {
     super.resolve();
+    this.parameters.allowedSubjects?.forEach(pattern => this.subjectPattern(pattern));
     registerCertificateResolver(this);
     return this;
   }
@@ -181,10 +185,29 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
         return false;
       }
     }
-    if (allowedSubjects && !allowedSubjects.some(pattern => new RegExp(pattern).test(cert.subjectDN))) {
+    if (allowedSubjects && !allowedSubjects.some(pattern => this.subjectPattern(pattern).test(cert.subjectDN))) {
       return false;
     }
     return true;
+  }
+
+  /**
+   * Compile an `allowedSubjects` pattern so that it matches a whole subject distinguished name
+   * @param pattern - regular expression
+   * @returns the anchored regular expression
+   * @throws Error when the pattern is not a regular expression
+   */
+  protected subjectPattern(pattern: string): RegExp {
+    let compiled = this.subjectPatterns.get(pattern);
+    if (!compiled) {
+      try {
+        compiled = new RegExp(`^(?:${pattern})$`);
+      } catch {
+        throw new Error(`${this.getName()}: allowedSubjects "${pattern}" is not a regular expression`);
+      }
+      this.subjectPatterns.set(pattern, compiled);
+    }
+    return compiled;
   }
 
   /**

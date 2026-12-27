@@ -2016,6 +2016,13 @@
         },
         "description": "Parameters for the Prometheus metrics endpoint service",
         "properties": {
+          "allowedSubnets": {
+            "description": "Networks (CIDR or address) the metrics are served to, on the application port and on the dedicated one\n\nThe address is the client address of the request (the socket peer, or the client reported by a trusted proxy)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "bind": {
             "description": "If defined along with portNumber used to bind specific address\nfor dedicated http server",
             "type": "string"
@@ -2035,7 +2042,7 @@
             "description": "Labels to add"
           },
           "partitionHistogram": {
-            "description": "Do not partition histogram with requests labels",
+            "description": "Partition the histograms with the request labels (`handler`, `method`, `statuscode`)\n\nThe `handler` label is the template of the matched route (`/tasks/{uuid}`), or `unmatched`",
             "type": "boolean"
           },
           "portNumber": {
@@ -2044,6 +2051,10 @@
           },
           "prefix": {
             "description": "Prefix to add to metrics",
+            "type": "string"
+          },
+          "token": {
+            "description": "If defined, the scraper must send it as `Authorization: Bearer <token>`, in addition to the network check",
             "type": "string"
           },
           "type": {

@@ -1,9 +1,12 @@
 import * as http from "http";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { collectDefaultMetrics, Counter, Gauge, Histogram, register } from "prom-client";
 import { Service } from "./service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { useCoreEvents } from "../events/events.js";
 import { WebContext } from "../contexts/webcontext.js";
+import { createSubnetChecker, normalizeIp } from "./subnetchecker.js";
+import * as WebdaError from "../errors/errors.js";
 
 /**
  * Prometheus extension interface
@@ -13,6 +16,54 @@ interface PrometheusExtension {
    * Timer
    */
   timer: (labels?: Partial<Record<string, string | number>> | undefined) => number;
+  /**
+   * Template of the route the router matched, e.g. `/tasks/{uuid}`
+   */
+  route?: string;
+}
+
+/**
+ * Networks a scraper is expected in: loopback, private, shared (RFC 6598, used by some cluster networks) and
+ * link-local addresses
+ */
+export const PRIVATE_NETWORKS = [
+  "127.0.0.0/8",
+  "10.0.0.0/8",
+  "172.16.0.0/12",
+  "192.168.0.0/16",
+  "100.64.0.0/10",
+  "169.254.0.0/16",
+  "::1/128",
+  "fc00::/7",
+  "fe80::/10"
+];
+
+/**
+ * `handler` label of a request no route matched
+ */
+export const UNMATCHED_HANDLER = "unmatched";
+
+const KNOWN_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
+
+/**
+ * Labels of a request: each one takes its values in a fixed set, whatever the client sends
+ *
+ * @param route - the template of the matched route, undefined when no route matched
+ * @param method - the request method
+ * @param status - the response status code
+ * @returns the labels
+ */
+export function getRequestLabels(
+  route: string | undefined,
+  method: string,
+  status: number
+): { handler: string; method: string; statuscode: number | string } {
+  const verb = String(method).toUpperCase();
+  return {
+    handler: route || UNMATCHED_HANDLER,
+    method: KNOWN_METHODS.has(verb) ? verb : "_OTHER",
+    statuscode: Number.isInteger(status) && status >= 100 && status <= 599 ? status : "invalid"
+  };
 }
 
 /** Parameters for the Prometheus metrics endpoint service */
@@ -45,9 +96,22 @@ export class PrometheusParameters extends ServiceParameters {
    */
   includeRequestMetrics: boolean;
   /**
-   * Do not partition histogram with requests labels
+   * Partition the histograms with the request labels (`handler`, `method`, `statuscode`)
+   *
+   * The `handler` label is the template of the matched route (`/tasks/{uuid}`), or `unmatched`
    */
   partitionHistogram?: boolean;
+  /**
+   * Networks (CIDR or address) the metrics are served to, on the application port and on the dedicated one
+   *
+   * The address is the client address of the request (the socket peer, or the client reported by a trusted proxy)
+   * @default loopback, private, shared and link-local networks
+   */
+  allowedSubnets?: string[];
+  /**
+   * If defined, the scraper must send it as `Authorization: Bearer <token>`, in addition to the network check
+   */
+  token?: string;
   /**
    * Labels to add
    */
@@ -70,6 +134,7 @@ export class PrometheusParameters extends ServiceParameters {
     this.includeNodeMetrics ??= true;
     this.includeRequestMetrics ??= true;
     this.prefix ??= "";
+    this.allowedSubnets ??= PRIVATE_NETWORKS;
     return this;
   }
 }
@@ -105,6 +170,11 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
   http?: http.Server;
 
   /**
+   * Release the request listeners: they are registered again when the parameters change
+   */
+  protected unsubscribe: (() => void)[] = [];
+
+  /**
    * @override
    */
   initMetrics(): void {
@@ -114,35 +184,35 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
           <Counter>register.getSingleMetric(`${this.parameters.prefix}http_request_total`) ||
           new Counter({
             name: `${this.parameters.prefix}http_request_total`,
-            help: "metric_help",
+            help: "Requests served, by route template, method and status code",
             labelNames: ["method", "statuscode", "handler"]
           }),
         http_request_in_flight:
           <Gauge>register.getSingleMetric(`${this.parameters.prefix}http_request_in_flight`) ||
           new Gauge({
             name: `${this.parameters.prefix}http_request_in_flight`,
-            help: "in flight"
+            help: "Requests being served"
           }),
         http_request_duration_milliseconds:
           <Histogram>register.getSingleMetric(`${this.parameters.prefix}http_request_duration_milliseconds`) ||
           new Histogram({
             name: `${this.parameters.prefix}http_request_duration_milliseconds`,
             labelNames: ["method", "statuscode", "handler"],
-            help: "ms"
+            help: "Request duration"
           }),
         http_request_sizes:
           <Histogram>register.getSingleMetric(`${this.parameters.prefix}http_request_sizes`) ||
           new Histogram({
             name: `${this.parameters.prefix}http_request_sizes`,
             labelNames: ["method", "statuscode", "handler"],
-            help: "o"
+            help: "Request body size in bytes"
           }),
         http_response_sizes:
           <Histogram>register.getSingleMetric(`${this.parameters.prefix}http_response_sizes`) ||
           new Histogram({
             name: `${this.parameters.prefix}http_response_sizes`,
             labelNames: ["method", "statuscode", "handler"],
-            help: "o"
+            help: "Response body size in bytes"
           })
       };
     }
@@ -162,6 +232,82 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
   async stop(): Promise<void> {
     this.http?.close();
     this.http = undefined;
+    this.unsubscribe.splice(0).forEach(off => off());
+  }
+
+  /**
+   * Tell whether a scraper may read the metrics
+   *
+   * @param clientIp - the client address of the request
+   * @param authorization - its `Authorization` header
+   * @returns true when the address is in `allowedSubnets` and, with a `token`, the header carries it
+   */
+  isScraperAllowed(clientIp: string | undefined, authorization?: string): boolean {
+    const { allowedSubnets, token } = this.parameters;
+    if (!clientIp || !createSubnetChecker(allowedSubnets)(normalizeIp(clientIp))) {
+      return false;
+    }
+    if (!token) {
+      return true;
+    }
+    const digest = (value: string) => createHash("sha256").update(value).digest();
+    return timingSafeEqual(digest(authorization ?? ""), digest(`Bearer ${token}`));
+  }
+
+  /**
+   * Answer a request on the dedicated port
+   *
+   * @param req - the request
+   * @param res - the response
+   */
+  protected async serveDedicated(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    try {
+      if (req.method !== "GET" || req.url !== this.parameters.url) {
+        res.writeHead(404);
+      } else if (!this.isScraperAllowed(req.socket.remoteAddress, req.headers.authorization)) {
+        res.writeHead(403);
+      } else {
+        const metrics = await register.metrics();
+        res.writeHead(200, { "Content-Type": register.contentType });
+        res.write(metrics);
+      }
+    } catch (err) {
+      this.log("ERROR", "Cannot serve the metrics", err);
+      if (!res.headersSent) {
+        res.writeHead(500);
+      }
+    }
+    res.end();
+  }
+
+  /**
+   * Record a served request
+   *
+   * @param context - the context of the request
+   */
+  protected recordRequest(context: WebContext): void {
+    const extension = context.getExtension<PrometheusExtension>("prometheus");
+    if (!extension) {
+      return;
+    }
+    const httpContext = context.getHttpContext();
+    const labels = getRequestLabels(extension.route, httpContext.getMethod(), context.statusCode);
+    const histogramLabels = this.parameters.partitionHistogram ? labels : {};
+    extension.timer(histogramLabels);
+    this.metrics.http_request_total.inc(labels, 1);
+    if (["PUT", "POST", "PATCH"].includes(labels.method)) {
+      this.metrics.http_request_sizes.observe(
+        histogramLabels,
+        Number.parseInt(<string>httpContext.getHeaders()["content-length"]) || 0
+      );
+      const headers = context.getResponseHeaders();
+      const declared = Number.parseInt(String(headers["content-length"] ?? headers["Content-Length"]));
+      this.metrics.http_response_sizes.observe(
+        histogramLabels,
+        Number.isNaN(declared) ? Buffer.byteLength(String(context.getOutput() ?? "")) : declared
+      );
+    }
+    this.metrics.http_request_in_flight.dec();
   }
 
   /**
@@ -179,20 +325,18 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
         // Close previous server if any
         this.http?.close();
         this.http = http
-          .createServer(async (req, res) => {
-            if (req.method === "GET" && req.url === parameters.url) {
-              res.writeHead(200, { "Content-Type": register.contentType });
-              res.write(await register.metrics());
-            } else {
-              res.writeHead(404);
-            }
-            res.end();
-          })
+          .createServer((req, res) => this.serveDedicated(req, res))
           .listen(parameters.portNumber, parameters.bind);
       }
+      this.unsubscribe.splice(0).forEach(off => off());
       // Only register on events if we need to get metrics
       if (parameters.includeRequestMetrics) {
-        useCoreEvents("Webda.Request", ({ context }) => {
+        const on: typeof useCoreEvents = (event, listener) => {
+          const off = useCoreEvents(event, listener);
+          this.unsubscribe.push(off);
+          return off;
+        };
+        on("Webda.Request", ({ context }) => {
           if (context.getHttpContext().getRelativeUri() === parameters.url) {
             return;
           }
@@ -201,33 +345,15 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
             timer: this.metrics.http_request_duration_milliseconds.startTimer()
           });
         });
-        useCoreEvents("Webda.Result", ({ context }) => {
-          if (context.getHttpContext().getRelativeUri() === parameters.url) {
-            return;
+        // The label is the template the router matched, never the path the client sent: the number of series
+        // stays the number of routes
+        on("Webda.UpdateContextRoute", ({ context, route }) => {
+          const extension = context.getExtension<PrometheusExtension>("prometheus");
+          if (extension) {
+            extension.route = route;
           }
-          const staticLabels = parameters.labels || {};
-          const labels = {
-            handler: context.getHttpContext().getRelativeUri(),
-            method: context.getHttpContext().getMethod(),
-            statuscode: context.statusCode,
-            ...staticLabels
-          };
-          context
-            .getExtension<PrometheusExtension>("prometheus")
-            .timer(this.parameters.partitionHistogram ? labels : staticLabels);
-          this.metrics.http_request_total.inc(labels, 1);
-          if (["PUT", "POST", "PATCH"].includes(context.getHttpContext().getMethod())) {
-            this.metrics.http_request_sizes.observe(
-              this.parameters.partitionHistogram ? labels : staticLabels,
-              Number.parseInt(context.getHttpContext().getHeaders()["content-length"] || "0")
-            );
-            this.metrics.http_response_sizes.observe(
-              this.parameters.partitionHistogram ? labels : staticLabels,
-              Number.parseInt(context.getResponseHeaders["content-length"] || "0")
-            );
-          }
-          this.metrics.http_request_in_flight.dec(staticLabels, 1);
         });
+        on("Webda.Result", ({ context }) => this.recordRequest(<WebContext>context));
       }
     });
     return this;
@@ -238,6 +364,10 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
    * @param ctx - the operation context
    */
   async serveMetrics(ctx: WebContext) {
+    const httpContext = ctx.getHttpContext();
+    if (!this.isScraperAllowed(httpContext.getClientIp(), httpContext.getUniqueHeader("authorization"))) {
+      throw new WebdaError.Forbidden("Metrics are not served to this client");
+    }
     ctx.write(await register.metrics());
   }
 }

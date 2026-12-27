@@ -36,7 +36,7 @@ import axios from "axios";
 import * as crypto from "node:crypto";
 import * as sinon from "sinon";
 import { stub } from "sinon";
-import { AsyncTest } from "../../test/fixture.js";
+import { AsyncTest, jobHeaders } from "../../test/fixture.js";
 import { AsyncAction, AsyncOperationAction, AsyncWebdaAction } from "../asyncaction.model.js";
 import { AsyncJobService, AsyncJobServiceParameters } from "./asyncjobservice.service.js";
 import { Runner } from "./runner.service.js";
@@ -190,7 +190,7 @@ class AsyncJobServiceTest extends AsyncTest {
     // @ts-ignore
     const action = await AsyncAction.create(<any>{ uuid: "plop", __secretKey: "plop" });
     const jobTime = Date.now().toString();
-    const jobHash = crypto.createHmac(AsyncJobService.HMAC_ALGO, action.__secretKey).update(jobTime).digest("hex");
+    const jobHash = jobHeaders(action, undefined, "status", jobTime)["X-Job-Hash"];
     const context = await this.newContext();
     context.setHttpContext(new HttpContext("test.webda.io", "GET", "/", "https", 443, {}));
     assert.strictEqual(await this.service.checkRequest(context), false);
@@ -271,18 +271,52 @@ class AsyncJobServiceTest extends AsyncTest {
     const hook = new URL(jobInfo.JOB_HOOK);
     assert.strictEqual(`${hook.protocol}//${hook.host}`, "http://localhost:18080");
     // POST the status report exactly as a remote runner would
-    const httpContext = new HttpContext(hook.hostname, "POST", hook.pathname, "http", 80, {
-      ...service.getHeaders(jobInfo),
-      "content-type": "application/json"
-    });
-    httpContext.setBody(JSON.stringify({ status: "RUNNING", logs: ["from runner"] }));
-    const context = new WebContext(httpContext);
-    await runWithContext(context, () => useRouter().execute(context));
+    const post = async (headers: Record<string, string>, body: string) => {
+      const httpContext = new HttpContext(hook.hostname, "POST", hook.pathname, "http", 80, {
+        ...headers,
+        "content-type": "application/json"
+      });
+      httpContext.setBody(body);
+      const context = new WebContext(httpContext);
+      await runWithContext(context, () => useRouter().execute(context));
+      return context;
+    };
+    const body = JSON.stringify({ status: "RUNNING", logs: ["from runner"] });
+    const headers = service.getHeaders(jobInfo, body);
+    const context = await post(headers, body);
     assert.notStrictEqual(context.statusCode, 404, `${hook.pathname} is not a route`);
     assert.notStrictEqual(context.statusCode, 403, `${hook.pathname} is refused by the request filters`);
+    const answer = <string>context.getResponseBody();
+    assert.strictEqual(JSON.parse(answer).uuid, "hooked");
+    assert.ok(!answer.includes("secret"), answer);
     const updated = await AsyncAction.ref("hooked").get();
     assert.strictEqual(updated.status, "RUNNING");
     assert.deepStrictEqual(updated.logs, ["from runner"]);
+
+    // The headers of that report sign nothing else: not another report, not the same one again
+    const forged = JSON.stringify({ status: "SUCCESS", results: { forged: true }, logs: ["forged"] });
+    await assert.rejects(post(headers, forged), WebdaError.Forbidden);
+    await assert.rejects(post(headers, body), WebdaError.Forbidden);
+    // Signed for a report, the headers of a new request do not sign another one
+    await assert.rejects(post(service.getHeaders(jobInfo, body), forged), WebdaError.Forbidden);
+    // A job that does not exist answers like a wrong signature
+    const unknown = { ...service.getHeaders(jobInfo, body), "X-Job-Id": "unknown" };
+    await assert.rejects(
+      post(unknown, body),
+      (err: any) => err instanceof WebdaError.Forbidden && err.message === "Invalid Job HMAC"
+    );
+    const after = await AsyncAction.ref("hooked").get();
+    assert.strictEqual(after.status, "RUNNING");
+    assert.strictEqual(after.results, undefined);
+    assert.deepStrictEqual(after.logs, ["from runner"]);
+
+    // The times of the requests of a process always increase
+    const times = Array.from({ length: 50 }, () => Number(service.getHeaders(jobInfo)["X-Job-Time"]));
+    assert.ok(times.every((time, i) => i === 0 || time > times[i - 1]));
+    // The next report of the runner is accepted
+    const done = JSON.stringify({ status: "SUCCESS" });
+    await post(service.getHeaders(jobInfo, done), done);
+    assert.strictEqual((await AsyncAction.ref("hooked").get()).status, "SUCCESS");
   }
 
   @test
@@ -304,22 +338,18 @@ class AsyncJobServiceTest extends AsyncTest {
     const context = await this.newContext();
     // @ts-ignore
     const hook = service.statusHook.bind(service);
-    context.setHttpContext(
-      new HttpContext("test.webda.io", "GET", "/", "https", 443, {
-        "X-Job-Time": "12345",
-        "X-Job-Hash": "myhash"
-      })
+    const send = async (headers: Record<string, string>, body?: any) => {
+      context.setHttpContext(new HttpContext("test.webda.io", "GET", "/", "https", 443, headers));
+      context.getHttpContext().setBody(body);
+      await hook(context);
+    };
+    const now = Date.now().toString();
+    await assert.rejects(() => send({ "X-Job-Time": now, "X-Job-Hash": "myhash" }), WebdaError.Forbidden);
+    await assert.rejects(
+      () => send({ "X-Job-Time": now, "X-Job-Hash": "myhash", "X-Job-Id": "plop" }),
+      WebdaError.Forbidden
     );
-    await assert.rejects(() => hook(context), WebdaError.NotFound);
-    context.setHttpContext(
-      new HttpContext("test.webda.io", "GET", "/", "https", 443, {
-        "X-Job-Time": "12345",
-        "X-Job-Hash": "myhash",
-        "X-Job-Id": "plop"
-      })
-    );
-    await assert.rejects(() => hook(context), WebdaError.NotFound);
-    await AsyncAction.create(<any>{
+    const action = await AsyncAction.create(<any>{
       uuid: "plop",
       __secretKey: "mine",
       logs: ["prev1"],
@@ -327,61 +357,42 @@ class AsyncJobServiceTest extends AsyncTest {
         param1: "plop"
       }
     });
-    await assert.rejects(() => hook(context), WebdaError.Forbidden);
-    // Hash present but invalid
-    context.setHttpContext(
-      new HttpContext("test.webda.io", "GET", "/", "https", 443, {
-        "X-Job-Time": "12345",
-        "X-Job-Hash": crypto.createHmac("sha256", "mine2").update("12345").digest("hex"),
-        "X-Job-Id": "plop"
-      })
+    await assert.rejects(
+      () => send({ "X-Job-Time": now, "X-Job-Hash": "myhash", "X-Job-Id": "plop" }),
+      WebdaError.Forbidden
     );
-    await assert.rejects(() => hook(context), WebdaError.Forbidden);
-    context.setHttpContext(
-      new HttpContext("test.webda.io", "GET", "/", "https", 443, {
-        "X-Job-Time": "12345",
-        "X-Job-Hash": crypto.createHmac("sha256", "mine").update("12345").digest("hex"),
-        "X-Job-Id": "plop"
-      })
+    // Hash present but invalid: another secret, or the time alone
+    let report: any = { logs: ["line 1", "line 2"], status: "RUNNING" };
+    await assert.rejects(
+      () => send(jobHeaders({ uuid: "plop", __secretKey: "mine2" }, report), report),
+      WebdaError.Forbidden
     );
-    context.getHttpContext().setBody({
-      logs: ["line 1", "line 2"],
-      status: "RUNNING"
-    });
-    await hook(context);
-    const now = Date.now().toString();
-    context.setHttpContext(
-      new HttpContext("test.webda.io", "GET", "/", "https", 443, {
-        "X-Job-Time": now,
-        "X-Job-Hash": crypto.createHmac("sha256", "mine").update(now).digest("hex"),
-        "X-Job-Id": "plop"
-      })
+    await assert.rejects(
+      () =>
+        send(
+          {
+            "X-Job-Time": now,
+            "X-Job-Hash": crypto.createHmac("sha256", "mine").update(now).digest("hex"),
+            "X-Job-Id": "plop"
+          },
+          report
+        ),
+      WebdaError.Forbidden
     );
-    context.getHttpContext().setBody({
-      statusDetails: {
-        progress: 100
-      }
-    });
-    await hook(context);
+    await send(jobHeaders(action, report), report);
+    report = { statusDetails: { progress: 100 } };
+    await send(jobHeaders(action, report), report);
     const res = JSON.parse(<string>context.getResponseBody());
     assert.strictEqual(res.job.param1, "plop");
+    assert.strictEqual(res.__secretKey, undefined);
     const logs = [];
     for (let i = 1; i < 1100; i++) {
       logs.push(`newline ${i}`);
     }
-    context.setHttpContext(
-      new HttpContext("test.webda.io", "GET", "/", "https", 443, {
-        "X-Job-Time": "bouzouf",
-        "X-Job-Hash": crypto.createHmac("sha256", "mine").update("bouzouf").digest("hex"),
-        "X-Job-Id": "plop"
-      })
-    );
-    context.getHttpContext().setBody({
-      logs
-    });
-
-    await hook(context);
-    assert.strictEqual(JSON.parse(<string>context.getResponseBody())._lastJobUpdate - res._lastJobUpdate > 0, true);
+    // A time that is not a timestamp is refused
+    await assert.rejects(() => send(jobHeaders(action, { logs }, "status", "bouzouf"), { logs }), WebdaError.Forbidden);
+    await send(jobHeaders(action, { logs }), { logs });
+    assert.strictEqual(JSON.parse(<string>context.getResponseBody())._lastJobUpdate >= res._lastJobUpdate, true);
     assert.strictEqual((await AsyncAction.ref("plop").get()).logs.length, 1000);
   }
 
@@ -463,8 +474,13 @@ class AsyncJobServiceTest extends AsyncTest {
     await service.postHook(jobInfo, { status: "RUNNING", logs: ["axios"] });
     assert.strictEqual(stub.callCount, 1);
     assert.deepStrictEqual(stub.getCall(0).args[0], "http://plop");
-    assert.deepStrictEqual(stub.getCall(0).args[1], { status: "RUNNING", logs: ["axios"] });
-    assert.strictEqual(((stub.getCall(0).args[2] || {}).headers || {})["X-Job-Id"], action.uuid);
+    // The report is serialized once: the signature is the one of the bytes sent
+    const sent = <string>stub.getCall(0).args[1];
+    assert.deepStrictEqual(JSON.parse(sent), { status: "RUNNING", logs: ["axios"] });
+    const headers = (stub.getCall(0).args[2] || {}).headers || {};
+    assert.strictEqual(headers["X-Job-Id"], action.uuid);
+    assert.strictEqual(headers["Content-Type"], "application/json");
+    assert.strictEqual(headers["X-Job-Hash"], jobHeaders(action, sent, "status", headers["X-Job-Time"])["X-Job-Hash"]);
     await service.postHook(
       {
         JOB_ORCHESTRATOR: "mine",
@@ -563,12 +579,10 @@ class AsyncJobServiceTest extends AsyncTest {
       const stub = sinon.stub(service, "postHook").callsFake(async (...args) => {
         const ctx = await this.newContext(args[1]);
         const headers = ctx.getHttpContext()?.headers || {};
-        headers["x-job-id"] = action.uuid;
-        headers["x-job-time"] = Date.now().toString();
-        headers["x-job-hash"] = crypto
-          .createHmac("sha256", action.__secretKey)
-          .update(headers["x-job-time"])
-          .digest("hex");
+        const signed = jobHeaders(action, (await ctx.getHttpContext()?.getRawBody()) ?? "");
+        headers["x-job-id"] = signed["X-Job-Id"];
+        headers["x-job-time"] = signed["X-Job-Time"];
+        headers["x-job-hash"] = signed["X-Job-Hash"];
         // @ts-ignore
         await service.statusHook(ctx);
         return JSON.parse(<string>ctx.getResponseBody());

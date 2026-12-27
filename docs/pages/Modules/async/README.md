@@ -71,6 +71,13 @@ refuses a request no filter allows: an application adding `@webda/async` needs a
 other routes (`@webda/hawk`, the client certificate filter of `@webda/core`, or a service implementing
 `RequestFilter`).
 
+The status hook then verifies `X-Job-Hash`: an HMAC, keyed by the secret of the job, of the job id, the purpose, the
+time and the body of the request. A signature is valid for that request only, within two minutes, and is accepted
+once: the reports of a job are sent one after the other. The answer never carries the secret of the job, and only the
+report that starts the job (`"status": "RUNNING"`) receives the stored context of an operation. See
+[Status hook](https://docs.webda.io/Modules/async/AsyncActions#status-hook) to report from a job that is not a Webda
+process.
+
 ### Operations file
 
 `asyncOperationDefinition` can point to the application's own `.webda/operations.json`, or to the file of

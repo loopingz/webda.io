@@ -33,7 +33,6 @@ import * as WebdaQL from "@webda/ql";
 import { CancelableLoopPromise, CancelablePromise, Duration, FileUtils, getUuid, JSONUtils, sleep } from "@webda/utils";
 import { WorkerLogLevel } from "@webda/workout";
 import axios, { AxiosResponse } from "axios";
-import * as crypto from "node:crypto";
 import { JSONSchema7 } from "json-schema";
 import { schedule as crontabSchedule } from "node-cron";
 import {
@@ -41,7 +40,8 @@ import {
   AsyncActionQueueItem,
   AsyncOperationAction,
   AsyncWebdaAction,
-  getActionOperationContext
+  getActionOperationContext,
+  getJobSignature
 } from "../asyncaction.model.js";
 import { Runner } from "./runner.service.js";
 import { ServiceRunner, ServiceRunnerParameters } from "./servicerunner.service.js";
@@ -266,9 +266,9 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    */
   protected runners!: Runner[];
   /**
-   * HMAC Algorithm used for simple auth
+   * `X-Job-Time` of the last request signed by this process
    */
-  static HMAC_ALGO: string = "sha256";
+  protected lastJobTime: number = 0;
   /**
    * Model to use when launching action
    */
@@ -425,12 +425,10 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    * @param context - the web context
    */
   protected async statusHook(context: WebContext) {
-    if (!context.getHttpContext().getUniqueHeader("X-Job-Id")) {
-      throw new WebdaError.NotFound("X-Job-Id header required");
-    }
     const jobId = context.getHttpContext().getUniqueHeader("X-Job-Id");
-    if (!(await this.model.ref(jobId).exists())) {
-      throw new WebdaError.NotFound(`Unknown Job Id '${jobId}'`);
+    // An unknown job answers like a wrong signature: the route does not tell which jobs exist
+    if (!jobId || !(await this.model.ref(jobId).exists())) {
+      throw new WebdaError.Forbidden("Invalid Job HMAC");
     }
     const action = await this.model.ref(jobId).get();
     await action.statusAction(context);
@@ -661,6 +659,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     action.status = "QUEUED";
     action.type = action.constructor.name;
     action.__secretKey = getUuid();
+    action.__lastJobTime = 0;
     await action.save();
     const item = { uuid: action.uuid, __secretKey: action.__secretKey, type: action.type };
     if (this.parameters.localLaunch) {
@@ -692,19 +691,23 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
   /**
    * Return headers to request status hook
    *
+   * The signature covers the job, the purpose, the time and the body: the headers are valid for
+   * this request only, and the reports of a job must be sent one after the other.
+   *
    * @param jobInfo - the job information
+   * @param body - the body of the request, as it is sent
+   * @param purpose - what the request does: `status`, or the name of the model action
    * @returns the headers
    */
-  getHeaders(jobInfo: JobInfo) {
-    const res: { [key: string]: string } = {
+  getHeaders(jobInfo: JobInfo, body: string | Uint8Array = "", purpose: string = "status") {
+    // Strictly increasing: two reports of the same millisecond are two requests
+    this.lastJobTime = Math.max(Date.now(), this.lastJobTime + 1);
+    const time = this.lastJobTime.toString();
+    return {
       "X-Job-Id": jobInfo.JOB_ID,
-      "X-Job-Time": Date.now().toString()
+      "X-Job-Time": time,
+      "X-Job-Hash": getJobSignature(jobInfo.JOB_SECRET_KEY, jobInfo.JOB_ID, purpose, time, body)
     };
-    res["X-Job-Hash"] = crypto
-      .createHmac(AsyncJobService.HMAC_ALGO, jobInfo.JOB_SECRET_KEY)
-      .update(res["X-Job-Time"])
-      .digest("hex");
-    return res;
   }
 
   /**
@@ -716,9 +719,11 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
   async postHook(jobInfo: JobInfo, message: any): Promise<AsyncWebdaAction | AsyncOperationAction> {
     // Http allow to break paradigm between the executor and the orchestrator
     if (jobInfo.JOB_HOOK.startsWith("http")) {
+      // Serialized here: the signature is the one of the bytes that are sent
+      const body = JSON.stringify(message);
       return (
-        await axios.post<any, AxiosResponse<AsyncWebdaAction>>(jobInfo.JOB_HOOK, message, {
-          headers: this.getHeaders(jobInfo)
+        await axios.post<any, AxiosResponse<AsyncWebdaAction>>(jobInfo.JOB_HOOK, body, {
+          headers: { ...this.getHeaders(jobInfo, body), "Content-Type": "application/json" }
         })
       ).data;
     } else if (jobInfo.JOB_HOOK === "store") {

@@ -3,6 +3,7 @@ import * as WebdaError from "../errors/errors.js";
 import type { IOperationContext } from "../contexts/icontext.js";
 import { User } from "./user.model.js";
 import { EncryptedField } from "./encrypted.model.js";
+import { normalizeEmailAddress } from "../utils/email.js";
 
 /** Tokens (credentials) of an identity provider, as the provider returns them */
 export interface IdentTokens {
@@ -161,10 +162,11 @@ export class Ident extends Model {
   /**
    * Normalise an email for use as providerUid
    * @param email - raw email
-   * @returns trimmed lowercase email
+   * @returns the single address it holds, trimmed, lower-cased, its domain in ASCII (IDNA) form
+   * @throws InvalidEmail when the value is not exactly one email address
    */
   static normalizeEmail(email: string): string {
-    return `${email ?? ""}`.trim().toLowerCase();
+    return normalizeEmailAddress(email);
   }
 
   /**

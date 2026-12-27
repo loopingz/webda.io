@@ -177,7 +177,10 @@ class UserTest extends WebdaApplicationTest {
     // 5. Ident accessors and methods
     assert.strictEqual(new InvalidIdent().message, "Invalid ident");
     assert.ok(Ident.getProtectedAttributes().includes("_user"));
-    assert.strictEqual(Ident.normalizeEmail(undefined as any), "");
+    assert.throws(
+      () => Ident.normalizeEmail(undefined as any),
+      (err: any) => err.code === "INVALID_EMAIL"
+    );
     assert.strictEqual(Ident.parseLegacyUID("a:b"), undefined);
     const ident = new Ident({
       providerUid: "id1",

@@ -86,6 +86,59 @@ class EmailPolicyTest extends AuthTest {
   domainHelper() {
     assert.strictEqual(emailDomain("A@Sub.Example.COM"), "sub.example.com");
     assert.strictEqual(emailDomain("nope"), undefined);
+    // The domain is only read from a value that is exactly one address
+    for (const email of ["eve@other.com, bob@company.com", "eve@other.com bob@company.com", "Eve <bob@company.com>"]) {
+      assert.strictEqual(emailDomain(email), undefined);
+    }
+    assert.strictEqual(emailDomain("a@BÜCHER.example"), "xn--bcher-kva.example");
+  }
+
+  @test
+  async singleAddressOnly() {
+    const before = await this.counts();
+    for (const policy of [undefined, { allowedEmailDomains: ["company.com"] }]) {
+      this.setPolicy(policy ?? {});
+      for (const email of [
+        "eve@other.com, bob@company.com",
+        "eve@other.com,bob@company.com",
+        "eve@other.com bob@company.com",
+        "Eve <bob@company.com>",
+        "bob@company.com\r\nBcc: eve@other.com"
+      ]) {
+        assert.throws(
+          () => applyEmailPolicy(google("s1", email), policy),
+          (err: any) => err.code === "INVALID_EMAIL"
+        );
+        await assert.rejects(
+          () => this.login(google("s1", email)),
+          (err: any) => err.code === "INVALID_EMAIL"
+        );
+        const ctx = await this.ctx();
+        ctx.getSession().login("someone", "s0");
+        await assert.rejects(
+          () => this.inContext(ctx, () => this.auth.linkIdentity(google("s1", email))),
+          (err: any) => err.code === "INVALID_EMAIL"
+        );
+      }
+    }
+    assert.deepStrictEqual(await this.counts(), before);
+    // The asserted email is stored in its normalised form
+    const id = google("s2", " Bob@Company.COM ");
+    assert.strictEqual(applyEmailPolicy(id, undefined).email, "bob@company.com");
+    assert.strictEqual(id.email, " Bob@Company.COM ");
+    assert.strictEqual(applyEmailPolicy(undefined as any, undefined), undefined);
+  }
+
+  @test
+  internationalisedDomains() {
+    const policy = { allowedEmailDomains: ["Bücher.example", "*.wild.example"] };
+    assert.strictEqual(
+      applyEmailPolicy(google("i1", "a@xn--bcher-kva.example"), policy).email,
+      "a@xn--bcher-kva.example"
+    );
+    assert.strictEqual(applyEmailPolicy(google("i1", "a@BÜCHER.example"), policy).email, "a@xn--bcher-kva.example");
+    // An entry that is not a domain matches nothing
+    assert.throws(() => applyEmailPolicy(google("i1", "a@sub.wild.example"), policy), EmailDomainNotAllowed);
   }
 
   @test

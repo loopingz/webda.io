@@ -1,5 +1,7 @@
 import {
   AbstractMailer,
+  normalizeMailboxes,
+  sanitizeMailHeader,
   SecretString,
   ServiceParameters,
   useCore,
@@ -252,6 +254,9 @@ function juiceResources(html: string, options: any): Promise<string> {
   });
 }
 
+/** Address fields of a message: each entry is handed to nodemailer as one structured mailbox */
+const ADDRESS_FIELDS = ["from", "sender", "to", "cc", "bcc", "replyTo"];
+
 /**
  * A Mailer based on the nodemailer module, rendering its templates with `@webda/templates`
  *
@@ -399,10 +404,15 @@ export class Mailer<T extends MailerParameters = MailerParameters> extends Abstr
    * (plus a `now` Date) and the `locale` before sending. Falls back to `parameters.sender`
    * if no `from` is provided.
    *
+   * Every address field (`from`, `sender`, `to`, `cc`, `bcc`, `replyTo`) is read as one mailbox, or an array
+   * of mailboxes, and given to nodemailer as `{ name, address }` objects: a string is never parsed as a list.
+   * Control characters and line breaks of the subject are replaced by a space.
+   *
    * @param options - Mail options including optional template and replacements
    * @param callback - Optional callback passed to nodemailer's sendMail
    * @returns Promise resolving with the nodemailer send result
    * @throws Error if no transporter is configured or the template is unknown
+   * @throws InvalidEmail if an address field entry is not exactly one mailbox
    */
   async send(options: MailerSendOptions & nodemailer.SendMailOptions, callback = undefined): Promise<any> {
     if (this._transporter === undefined) {
@@ -414,6 +424,16 @@ export class Mailer<T extends MailerParameters = MailerParameters> extends Abstr
     }
     if (options.template) {
       await this.render(options);
+    }
+    for (const field of ADDRESS_FIELDS) {
+      const value = (<any>options)[field];
+      if (value !== undefined && value !== null) {
+        const mailboxes = normalizeMailboxes(value, field);
+        (<any>options)[field] = Array.isArray(value) ? mailboxes : mailboxes[0];
+      }
+    }
+    if (typeof options.subject === "string") {
+      options.subject = sanitizeMailHeader(options.subject);
     }
     return this._transporter.sendMail(options, callback);
   }

@@ -1,6 +1,7 @@
 # Authentication
 
 <!-- webda-video:webda-auth -->
+
 [![Webda Auth](https://i.ytimg.com/vi/JCDOtp-yYhE/hqdefault.jpg)](https://www.youtube.com/watch?v=JCDOtp-yYhE)
 <!-- /webda-video -->
 
@@ -95,6 +96,13 @@ Any provider (it reads its own service parameters) may set:
   everyone). The email must be **verified and trusted**; otherwise login fails with `EMAIL_DOMAIN_NOT_ALLOWED`. As a
   consequence, under an allow-list email/password registration in `after` or `none` mode is refused (the new email is
   unverified): use `before`.
+
+An email is exactly one address. Registration, login, verification, recovery, the identities asserted by the other
+providers and the linking of an identity all read it with the same function (`parseEmailAddress` of `@webda/core`,
+also behind `Ident.normalizeEmail`), and answer `INVALID_EMAIL` (400) to anything else: a display name, a list
+separated by commas, semicolons or spaces, angle brackets, a quoted local part, an address literal, a control character,
+a local part over 64 characters or an address over 254. The address is stored trimmed and lower-cased, with its domain
+in ASCII (IDNA) form, and the domains of `allowedEmailDomains` and `trustEmailVerification` are compared in that form.
 
 ## Store mapping
 

@@ -6,6 +6,7 @@ import {
   CoreModel,
   Ident,
   Inject,
+  parseEmailAddress,
   Service,
   ServiceParameters,
   useModel,
@@ -648,6 +649,12 @@ export class InvitationService<
       return;
     }
     const body: Invitation = await ctx.getRequestBody();
+    // An invitation by email is mailed: its target must be exactly one address
+    for (const ident of body.idents || []) {
+      if (`${ident}`.endsWith("_email") && !parseEmailAddress(`${ident}`.slice(0, -"_email".length))) {
+        throw new WebdaError.BadRequest("An email invitation must target exactly one email address");
+      }
+    }
     // For each ident
     const identsStore = this.authenticationService.getIdentModel();
     // Load all idents with orignal
@@ -706,7 +713,11 @@ export class InvitationService<
       // Notify ident
       const ident = invitation.invitation.split("_");
       await this.sendNotification(
-        new Ident({ provider: ident.pop(), providerUid: ident.join("_"), email: ident.join("_") } as any),
+        new Ident({
+          provider: ident.pop(),
+          providerUid: ident.join("_"),
+          email: parseEmailAddress(ident.join("_"))?.address
+        } as any),
         {
           model,
           metadata,

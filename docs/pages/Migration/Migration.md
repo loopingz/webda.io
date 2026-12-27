@@ -412,6 +412,20 @@ transport. Review these lists before the upgrade.
 The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
 posts, its subscriptions and the relations to them.
 
+## Email addresses
+
+An email is exactly one address everywhere it is accepted. `Ident.normalizeEmail()` threw nothing and returned the value
+trimmed and lower-cased; it now throws `InvalidEmail` (`INVALID_EMAIL`, 400) unless the value is a single
+`local@domain`, and returns the domain in ASCII (IDNA) form. The authentication operations, `applyEmailPolicy()` and the
+invitations by email answer the same error. What to check:
+
+- A stored email ident whose key is not a single address can no longer log in, and its v3 record is not upgraded.
+- An ident of an internationalised domain stored in its Unicode form is looked up under its ASCII form.
+- `Webda/Mailer` reads each string of `to`, `cc`, `bcc`, `from`, `sender` and `replyTo` as one mailbox: replace
+  `to: "a@example.com, b@example.com"` by `to: ["a@example.com", "b@example.com"]`. See
+  [Addresses](../Modules/core/Mailer.md#addresses).
+- `AbstractMailer.handleNotificationFor()` answers `false` for a user whose email is not a single address.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

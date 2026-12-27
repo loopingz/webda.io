@@ -108,6 +108,35 @@ class EmailLoginTest extends EmailTest {
   }
 
   @test
+  async emailMustBeExactlyOneAddress() {
+    (this.email.getParameters() as any).allowedEmailDomains = ["x.com"];
+    const idents = (await Ident.query("")).results.length;
+    try {
+      const invalid = (fn: () => Promise<unknown>) => assert.rejects(fn, (err: any) => err.code === "INVALID_EMAIL");
+      for (const verification of ["before", "after", "none"] as const) {
+        this.email.getParameters().verification = verification;
+        for (const email of [
+          "eve@y.io, m@x.com",
+          "eve@y.io,m@x.com",
+          "eve@y.io m@x.com",
+          "Eve <m@x.com>",
+          "m@x.com\nBcc: eve@y.io"
+        ]) {
+          await invalid(() => this.op("Auth.Email.Register", { email, password: "longenough" }));
+          await invalid(() => this.op("Auth.Email.Login", { email, password: "longenough" }));
+          await invalid(() => this.op("Auth.Email.StartVerification", { email }));
+          await invalid(() => this.op("Auth.Password.StartRecovery", { email }));
+        }
+      }
+      await this.email.flushMails();
+      assert.strictEqual(this.mailer.sent.length, 0);
+      assert.strictEqual((await Ident.query("")).results.length, idents);
+    } finally {
+      delete (this.email.getParameters() as any).allowedEmailDomains;
+    }
+  }
+
+  @test
   async unverifiedOwnedEmailCannotBeTakenOver() {
     await this.op("Auth.Email.Register", { email: "u@x.com", password: "longenough" });
     // Same email, other password: must not log into the first account

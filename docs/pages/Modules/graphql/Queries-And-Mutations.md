@@ -178,6 +178,20 @@ GraphQL errors (permission denied, not found, etc.) are returned as `errors` in 
 }
 ```
 
+An error that is not an HTTP error of the framework (`WebdaError`) nor a `GraphQLError` never reaches the client: it is
+logged, and answered as `Internal server error` with the id of the log entry:
+
+```json
+{
+  "message": "Internal server error",
+  "path": ["Posts"],
+  "extensions": { "code": "INTERNAL_SERVER_ERROR", "id": "0b0c6d4e-6f3b-4a51-9d57-1f1a0e1c2b3a" }
+}
+```
+
+A request over the [limits of the service](./README.md#limits-of-a-request) is refused with `QUERY_TOO_COMPLEX` before
+it runs.
+
 ## Verify
 
 ```bash

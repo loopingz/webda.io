@@ -45,6 +45,7 @@ import type { ModelGraph } from "@webda/compiler";
 import * as WebdaQL from "@webda/ql";
 import { EventIterator, MergedIterator } from "@webda/runtime";
 import {
+  type ExecutionResult,
   FieldNode,
   GraphQLBoolean,
   GraphQLError,
@@ -79,7 +80,9 @@ import { DateScalar } from "./types/date.js";
 import { GraphQLLong } from "./types/long.js";
 import { graphQLNames, restoreInputKeys, WEBDA_KEY } from "./names.js";
 import { RAW_ARGS, sanitizeFieldArguments } from "./sanitize.js";
+import { DEFAULT_LIMITS, type GraphQLLimits, exceedsSize, limitError, prepareRequest } from "./limits.js";
 import {
+  clientError,
   enforceModelOperationPermission,
   enforceOperation,
   findModelOperation,
@@ -332,6 +335,17 @@ export class GraphQLParameters extends DomainServiceParameters {
    * @default ["*"]
    */
   exposeOperations: string[];
+  /**
+   * Answer introspection queries (`__schema`, `__type`) and name the closest fields in the error of an unknown
+   * one. Without it the schema is only known to who holds it
+   * @default the value of `exposeGraphiQL`: true in debug mode only
+   */
+  introspection?: boolean;
+  /**
+   * What one request may ask for: a request over a limit is refused before it runs
+   * @default {}
+   */
+  limits: GraphQLLimits;
 
   /**
    * Load parameters with defaults
@@ -346,6 +360,7 @@ export class GraphQLParameters extends DomainServiceParameters {
     this.exposeMe ??= true;
     this.globalSubscription ??= true;
     this.exposeOperations ??= ["*"];
+    this.limits = { ...DEFAULT_LIMITS, ...params.limits };
     return this;
   }
 }
@@ -1013,7 +1028,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   resolve() {
     super.resolve();
     // Set-up ws server
-    this.wss = new WebSocketServer({ noServer: true });
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: this.parameters.limits.messageSize });
     // The HTTP server events fire outside the instance storage: re-enter it
     const storage = useInstanceStorage();
     useCoreEvents("Webda.Init.Http" as any, (http: any) => {
@@ -1817,12 +1832,15 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         // The answer of the query operation on the other transports: the query is not echoed
         throw err instanceof SyntaxError
           ? new GraphQLError("Query syntax error", { extensions: { code: "BAD_USER_INPUT" } })
-          : err;
+          : operationError(err);
       }
     );
     // Not enumerable: never serialized, only reached by the field resolver
     Object.defineProperty(res, QUERY_TOTAL, {
-      value: () => countModelWithPermissions(model, query, context, { condition })
+      value: () =>
+        countModelWithPermissions(model, query, context, { condition }).catch(err => {
+          throw operationError(err);
+        })
     });
     return res;
   }
@@ -2283,6 +2301,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     await super.init();
     // If not define then fallback to debug mode
     this.parameters.exposeGraphiQL ??= useCore().isDebug();
+    this.parameters.introspection ??= this.parameters.exposeGraphiQL;
     this.app = useApplication();
     // Generate GraphQL schema and its HTTP and WebSocket handlers
     this.generateSchema();
@@ -2342,11 +2361,19 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    * Create the HTTP and WebSocket handlers serving the current schema
    */
   protected createHandlers(): void {
+    const prepare = (request: { query?: unknown; variables?: unknown; operationName?: unknown }) =>
+      prepareRequest(this.schema, request, {
+        limits: this.parameters.limits,
+        introspection: this.parameters.introspection === true,
+        relationPage: this.parameters.maxOperationsPerRequest
+      });
     this.handler = createHandler({
       schema: this.schema,
       context: (req: any, _) => {
         return <OperationContext>req.context;
-      }
+      },
+      onSubscribe: (_req, params) => prepare(params),
+      onOperation: (_req, _args, result) => this.clientResult(result as ExecutionResult)
     });
 
     // Opening a subscription, then each of its events, is a request of its own: it gets the whole budget
@@ -2362,9 +2389,35 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         const context = (req.extra as { context?: WebContext } | undefined)?.context;
         return context ? this.socketOperationContext(context) : {};
       },
+      onSubscribe: (_ctx, _id, payload) => prepare(payload),
       onOperation: resetCounter,
-      onNext: resetCounter
+      onNext: (req, id, payload, args, result) => {
+        resetCounter(req, id, payload, args);
+        return this.clientResult(result as ExecutionResult);
+      },
+      onError: (_ctx, _id, _payload, errors) => errors.map(clientError)
     });
+  }
+
+  /**
+   * What a client receives for a result: its errors as a client may read them, and nothing but an error when it is
+   * larger than `limits.responseSize`
+   * @param result - the result of an execution, or one event of a subscription
+   * @returns the result to send
+   */
+  protected clientResult(result: ExecutionResult): ExecutionResult {
+    const sent = result.errors ? { ...result, errors: result.errors.map(clientError) } : result;
+    if (exceedsSize(sent, this.parameters.limits.responseSize)) {
+      return {
+        errors: [
+          limitError(
+            `The response is larger than the limit of ${this.parameters.limits.responseSize} bytes`,
+            "RESPONSE_TOO_LARGE"
+          )
+        ]
+      };
+    }
+    return sent;
   }
 
   /**

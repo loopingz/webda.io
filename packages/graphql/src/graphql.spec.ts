@@ -1359,6 +1359,22 @@ class GraphQLServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async introspectionFollowsGraphiQL() {
+    // Outside of the debug mode nobody reads the schema, and the errors do not name its fields
+    assert.strictEqual(this.service.parameters.introspection, false);
+    let result = await this.gql(`{ __schema { types { name } } }`);
+    assert.strictEqual(result.data, undefined);
+    assert.match(result.errors[0].message, /introspection has been disabled/);
+    result = await this.gql(`{ Teachr(uuid: "t1") { name } }`);
+    assert.strictEqual(result.errors[0].message, 'Cannot query field "Teachr" on type "Query".');
+    assert.strictEqual((await this.gql(`{ __typename }`)).data.__typename, "Query");
+    // A WebSocket message is limited like a request body
+    assert.strictEqual(this.service.wss.options.maxPayload, 10 * 1024 * 1024);
+    assert.strictEqual(GraphQLService.createConfiguration({ limits: { depth: 5 } }).limits.depth, 5);
+    assert.strictEqual(GraphQLService.createConfiguration({}).limits.fields, 1000);
+  }
+
+  @test
   async socketWithoutCallerIsClosed() {
     // The messages of a socket nobody authenticated are refused, not run as the application itself
     const socket: any = new EventEmitter();

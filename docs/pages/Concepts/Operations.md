@@ -192,7 +192,11 @@ schema already serves (`X`, `Xs`, `createX`, `updateX`, `deleteX`):
 - leaving a subscription cancels the operation, so the generator's `finally` blocks run;
 - the `exposeOperations` parameter filters them with the transports' patterns (`["*", "!User.Delete"]`); every
   operation is exposed by default, `exposeOperations: []` exposes none (the opt-out), and a list of exclusions only
-  (`["!User.Delete"]`) means "all but these".
+  (`["!User.Delete"]`) means "all but these";
+- an exclusion also removes the fields of the model schema that stand for the operation: `!Users.Query` the list, its
+  subscriptions and the relations read with a query, `!User.Get` the object, its subscriptions and the links to it,
+  `!User.Create`, `!User.Update` and `!User.Delete` their mutation, `!Auth.Me` the current user. The inclusions do not
+  select the fields of the models: `[]` keeps them, `models` chooses the models.
 
 ```graphql
 query {

@@ -114,6 +114,11 @@ type QueryResultWithTotal = {
   [QUERY_TOTAL]?: () => Promise<QueryTotal | undefined>;
 };
 
+/** The actions of a model that the model schema serves */
+const MODEL_CRUD_ACTIONS = ["get", "query", "create", "update", "delete"] as const;
+/** One of the actions of a model that the model schema serves */
+type ModelCrudAction = (typeof MODEL_CRUD_ACTIONS)[number];
+
 /**
  * The fields the schema gives to the CRUD of a model, as `generateSchema()` named them
  */
@@ -320,7 +325,9 @@ export class GraphQLParameters extends DomainServiceParameters {
   globalSubscription?: boolean;
   /**
    * Operations exposed as GraphQL fields next to the model schema, with the operation transports' patterns:
-   * `"*"`, `"Service.*"`, an exact id, `"!Id"` to exclude; `[]` exposes no operation
+   * `"*"`, `"Service.*"`, an exact id, `"!Id"` to exclude; `[]` exposes no operation.
+   * An exclusion also removes the fields of a model: `"!Posts.Query"` its list and the subscriptions on it, `"!Post.Get"`
+   * the reads of an object and the relations to it. The inclusions do not select them
    * @default ["*"]
    */
   exposeOperations: string[];
@@ -857,7 +864,37 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   protected isReachable(id: string, operation: "get" | "query"): boolean {
     // `modelsMap` also holds the types of the query results
     const model = this.app.getModels()[id];
-    return model !== undefined && this.modelsMap[id] !== undefined && !isModelRestricted(model, operation);
+    return model !== undefined && this.modelsMap[id] !== undefined && this.isActionServed(model, operation);
+  }
+
+  /**
+   * Whether GraphQL serves an action of a model: `@Restrict` leaves it, and `exposeOperations` does not exclude its
+   * operation
+   * @param model - the model class
+   * @param action - the action
+   * @returns true when the fields of the action are in the schema
+   */
+  protected isActionServed(model: any, action: ModelCrudAction): boolean {
+    if (isModelRestricted(model, action)) return false;
+    return this.getExclusions().length === 0 || !this.isExcluded(getModelOperationId(model, action));
+  }
+
+  /**
+   * Whether `exposeOperations` excludes an operation. The exclusions apply to every field, those of the models
+   * included, the rest of the list only selects the fields of the other operations
+   * @param operationId - the operation id
+   * @returns true when no field may stand for the operation
+   */
+  protected isExcluded(operationId: string): boolean {
+    return !createOperationFilter(["*", ...this.getExclusions()])(operationId);
+  }
+
+  /**
+   * The exclusions of `exposeOperations`
+   * @returns the patterns, with their `!`
+   */
+  protected getExclusions(): string[] {
+    return (this.parameters?.exposeOperations ?? []).filter(pattern => pattern.startsWith("!"));
   }
 
   /**
@@ -1074,7 +1111,11 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       this.namedTypes.set(name, { type: this.modelsMap[i], shape: `model ${i}` });
       this.namedTypes.set(`${name}Input`, { type: input, shape: `model input ${i}` });
       const actionsName = Object.keys(metadata.Actions);
-      if (!actionsName.includes("create") && this.findModelOperation(model, "modelCreate")) {
+      if (
+        !actionsName.includes("create") &&
+        this.findModelOperation(model, "modelCreate") &&
+        this.isActionServed(model, "create")
+      ) {
         mutations[`create${name}`] = {
           type: this.modelsMap[i],
           args: {
@@ -1089,7 +1130,11 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           }
         };
       }
-      if (!actionsName.includes("update") && this.findModelOperation(model, "modelUpdate")) {
+      if (
+        !actionsName.includes("update") &&
+        this.findModelOperation(model, "modelUpdate") &&
+        this.isActionServed(model, "update")
+      ) {
         mutations[`update${name}`] = {
           type: this.modelsMap[i],
           args: {
@@ -1107,7 +1152,11 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         };
       }
       // check for actions
-      if (!actionsName.includes("delete") && this.findModelOperation(model, "modelDelete")) {
+      if (
+        !actionsName.includes("delete") &&
+        this.findModelOperation(model, "modelDelete") &&
+        this.isActionServed(model, "delete")
+      ) {
         mutations[`delete${name}`] = {
           type: new GraphQLObjectType({ name: `delete${name}`, fields: { success: { type: GraphQLBoolean } } }),
           args: {
@@ -1126,8 +1175,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         };
       }
       // The subscriptions of an object need the operation reading it, those of the collection the query
-      const readable = !isModelRestricted(model, "get");
-      const queryable = !isModelRestricted(model, "query");
+      const readable = this.isActionServed(model, "get");
+      const queryable = this.isActionServed(model, "query");
       // Retrieval
       const plural = this.transformName(lastSegment(metadata.Plural));
       if (queryable) {
@@ -1260,7 +1309,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       }
     }
     // Expose the current user under me
-    if (this.parameters.exposeMe) {
+    if (this.parameters.exposeMe && !this.isExcluded("Auth.Me")) {
       const userGraph = this.app.completeNamespace(this.parameters.userModel);
       const model = this.app.getModel(this.parameters.userModel);
       const userMetadata = useModelMetadata(model);
@@ -1276,30 +1325,11 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
             return user;
           }
         };
-        subscriptions["Me"] = {
-          type: this.modelsMap[userGraph],
-          subscribe: async (_source, _args, context) => {
-            if (!context.getCurrentUserId()) {
-              throw new GraphQLError("Permission denied", {
-                extensions: {
-                  code: "PERMISSION_DENIED"
-                }
-              });
-            }
-            const userModelDef = await this.getCurrentUserModel(context);
-            return this.registerAsyncIterator(userModelDef, context.getCurrentUserId(), context, "Me");
-          }
-        };
-        const userEvents = userMetadata.Events || [];
-        const instanceEvents: string[] = userEvents;
-        if (instanceEvents.length) {
-          const eventTypes: GraphQLFieldConfigMap<unknown, unknown> = {};
-          instanceEvents.forEach(e => {
-            eventTypes[e] = { type: AnyScalarType };
-          });
-          subscriptions["MeEvents"] = {
-            type: new GraphQLObjectType({ fields: eventTypes, name: "MeEvents" }),
-            subscribe: async (_source, args, context, info) => {
+        // The subscriptions follow the operation reading the user
+        if (this.isActionServed(model, "get")) {
+          subscriptions["Me"] = {
+            type: this.modelsMap[userGraph],
+            subscribe: async (_source, _args, context) => {
               if (!context.getCurrentUserId()) {
                 throw new GraphQLError("Permission denied", {
                   extensions: {
@@ -1307,19 +1337,41 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
                   }
                 });
               }
-              const subscribedEvents = (info.fieldNodes[0].selectionSet?.selections || [])
-                .filter(node => node.kind === "Field")
-                .map(n => (<FieldNode>n).name.value);
               const userModelDef = await this.getCurrentUserModel(context);
-              return this.registerAsyncEventIterator(
-                userModelDef,
-                context.getCurrentUserId(),
-                subscribedEvents,
-                context,
-                "MeEvents"
-              );
+              return this.registerAsyncIterator(userModelDef, context.getCurrentUserId(), context, "Me");
             }
           };
+          const userEvents = userMetadata.Events || [];
+          const instanceEvents: string[] = userEvents;
+          if (instanceEvents.length) {
+            const eventTypes: GraphQLFieldConfigMap<unknown, unknown> = {};
+            instanceEvents.forEach(e => {
+              eventTypes[e] = { type: AnyScalarType };
+            });
+            subscriptions["MeEvents"] = {
+              type: new GraphQLObjectType({ fields: eventTypes, name: "MeEvents" }),
+              subscribe: async (_source, args, context, info) => {
+                if (!context.getCurrentUserId()) {
+                  throw new GraphQLError("Permission denied", {
+                    extensions: {
+                      code: "PERMISSION_DENIED"
+                    }
+                  });
+                }
+                const subscribedEvents = info.fieldNodes[0]
+                  .selectionSet!.selections.filter(node => node.kind === "Field")
+                  .map(n => (<FieldNode>n).name.value);
+                const userModelDef = await this.getCurrentUserModel(context);
+                return this.registerAsyncEventIterator(
+                  userModelDef,
+                  context.getCurrentUserId(),
+                  subscribedEvents,
+                  context,
+                  "MeEvents"
+                );
+              }
+            };
+          }
         }
       } else {
         this.log("WARN", "Cannot expose me, user model is not exposed or get is restricted or type is not unavailable");
@@ -1365,9 +1417,9 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       };
     }
 
-    // Copy the rootFields without resolver
+    // Copy the rootFields that can be subscribed, without resolver
     for (const i in rootFields) {
-      subscriptions[i] ??= { ...rootFields[i], resolve: undefined };
+      if (rootFields[i].subscribe) subscriptions[i] ??= { ...rootFields[i], resolve: undefined };
     }
     // Operations (service operations, model and behaviour actions) next to the model schema; added after the copy
     // above on purpose: a query operation is not a subscription
@@ -2163,20 +2215,21 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   }
 
   /**
-   * The operations of the exposed models, even when no DomainService registered them, and `Auth.Me`. They were checked
-   * with the name of the class
+   * The operations of the exposed models, even when no DomainService registered them, and `Auth.Me`. Those GraphQL
+   * serves were checked with the name of the class
    * @override
    */
   getCheckedOperations(): CheckedOperation[] {
     const checked: CheckedOperation[] = this.parameters.exposeMe ? [{ id: "Auth.Me" }] : [];
-    for (const [i, fields] of Object.entries(this.modelFields)) {
+    for (const i of Object.keys(this.modelFields)) {
       const model = this.app.getModel(i);
-      for (const action of ["get", "query", "create", "update", "delete"] as const) {
-        if (!fields[action]) continue;
-        checked.push({
-          id: getModelOperationId(model, action),
-          previousId: `${model.name}.${action.charAt(0).toUpperCase() + action.slice(1)}`
-        });
+      for (const action of MODEL_CRUD_ACTIONS) {
+        const id = getModelOperationId(model, action);
+        if (this.modelFields[i][action]) {
+          checked.push({ id, previousId: `${model.name}.${action.charAt(0).toUpperCase() + action.slice(1)}` });
+        } else if (this.isExcluded(id)) {
+          checked.push({ id });
+        }
       }
     }
     return checked;

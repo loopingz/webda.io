@@ -136,12 +136,16 @@ export function checkOperationMfa(
  *
  * An operation that consumes a stream is checked once, before its first message is read, with `probe: false` and
  * `input` undefined: its messages are not submitted to the authorizers.
+ *
+ * `renewal: true` asks again for a call already authorized and still delivering (a GraphQL subscription), with the
+ * input it was authorized with: refuse a caller who lost the right, but do not count a new call, and do not trust what
+ * was cached on the context when it was authorized.
  */
 export type OperationAuthorizer = ((
   context: OperationContext,
   operationId: string,
   operation: OperationDefinition,
-  options: { input?: any; probe: boolean }
+  options: { input?: any; probe: boolean; renewal?: boolean }
 ) => Promise<true | string | false>) & {
   /**
    * Whether the decision can depend on the input: `false` to be asked once, before the input is read
@@ -197,19 +201,21 @@ export function listOperationAuthorizers(): OperationAuthorizer[] {
  * @param options - the input and probe mode of the call
  * @param options.input - the operation input
  * @param options.probe - true to ask whether some input could be allowed
+ * @param options.renewal - true to ask again for a call still delivering
  * @param step - the authorizers to ask, all of them by default
  * @returns its options, undefined when the authorizer is not asked at this step
  */
 export function getAuthorizerOptions(
   authorizer: OperationAuthorizer,
-  options: { input?: any; probe: boolean },
+  options: { input?: any; probe: boolean; renewal?: boolean },
   step?: AuthorizationStep
-): { input?: any; probe: boolean } | undefined {
+): { input?: any; probe: boolean; renewal?: boolean } | undefined {
   if (authorizer.needsInput !== false) {
     return step === "access" ? { input: undefined, probe: true } : options;
   }
   if (step === "input") return undefined;
   return {
+    ...(options.renewal ? { renewal: true } : {}),
     probe: step === undefined && options.probe,
     /**
      * Refuse to give the input

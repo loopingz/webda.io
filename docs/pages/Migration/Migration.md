@@ -71,6 +71,8 @@ What to check:
   Webda 4 an operation that the class of the object restricts answers `404`, a query leaves the object out, and a query
   on a parent with a subclass restricting `query` has no total. See
   [Objects of a restricted subclass](../Concepts/Models/Models.md#objects-of-a-restricted-subclass).
+- GraphQL checks other operations than the first versions of Webda 4 did, see
+  [GraphQL checks the registered operation](#graphql-checks-the-registered-operation).
 - In GraphQL, Webda 3 did not apply `restrict.get` and `restrict.query` to the query fields. Webda 4 does, on the
   subscriptions and the relations too.
 - Two kinds of models with `@Expose` had **no REST route** in Webda 3 without `root: true`: a child (`ModelParent`) of a
@@ -248,6 +250,35 @@ A refused call with an invalid input used to answer 400, it now answers 401 or 4
 input is also asked before the input is read, with `probe: true` and no `input`: it must answer `true` when its decision
 depends on the input, otherwise every call is refused. See
 [Order of the checks](../Concepts/Operations.md#order-of-the-checks).
+
+## GraphQL checks the registered operation
+
+The first versions of Webda 4 named the operation of a GraphQL field after the class of the model, whatever the
+`DomainService` had registered. GraphQL now checks the registered operation, like REST, gRPC and MCP:
+
+| GraphQL                                                      | Checked before | Checked now, by `operationNaming` of the `DomainService`                        |
+| ------------------------------------------------------------ | -------------- | ------------------------------------------------------------------------------- |
+| `Posts` query and relations to posts                         | `Post.Query`   | `Posts.Query` with `mixed` (default) and `plural`, `Post.Query` with `singular` |
+| `Posts` and `PostsEvents` subscriptions                      | nothing        | the same query operation                                                        |
+| `Post` query and subscription, `PostEvents`, links to a post | `Post.Get`     | `Post.Get` with `mixed` and `singular`, `Posts.Get` with `plural`               |
+| `Me` query                                                   | nothing        | `Auth.Me`, the operation of `GET /auth/me`, even when it is not registered      |
+
+The name before the dot is the one of the model identifier (`MyApp/Post`), not of the class, when they differ.
+
+The previous id is not accepted any more. With the default naming, what named `Post.Query` for GraphQL must name
+`Posts.Query`:
+
+- **Token scopes**: `Post.Query` becomes `Posts.Query`. `Post.*` does not cover the list either: add `Posts.Query`. Add
+  `Auth.Me` to the tokens that read `Me`.
+- **IAM**: the `operations` of the policies, and the `scope` of the service. An `allow` left on `Post.Query` refuses the
+  list. A `deny` left on it, or a `scope` that only covers `Post.*`, **no longer applies to the list**: rename these
+  first. With a `scope` covering `Auth.Me`, a policy must allow it.
+- **Feature flags** mapped to `Post.Query` or `Post.*`: a flag left there no longer hides the list.
+- **Operation authorizers** comparing the `operationId`, and the `operations` patterns of the rules, the CAPTCHA and the
+  exemptions of `@webda/fail2ban`.
+
+What was declared on `Posts.Query` for the other transports (`permission`, `maxMfaAge`, `featureFlag`) now applies to
+GraphQL too.
 
 ## Command line
 

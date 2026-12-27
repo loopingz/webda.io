@@ -33,6 +33,7 @@ import { useInstanceStorage } from "./instancestorage.js";
 import {
   callOperation,
   canCallOperation,
+  getAuthorizerOptions,
   registerOperation,
   registerOperationAuthorizer,
   unregisterOperationAuthorizer,
@@ -367,6 +368,17 @@ class AuthorizationOrderTest extends WebdaApplicationTest {
     await context.init();
     assert.strictEqual(await canCallOperation(context, "Order.Run"), false);
     assert.strictEqual(await canCallOperation(context, "Order.Run", { input: { n: 1 } }), false);
+  }
+
+  @test
+  async aRenewalIsTheSameQuestionAskedAgain() {
+    const authorizer: OperationAuthorizer = async () => true;
+    const again = { input: { n: 1 }, probe: false, renewal: true };
+    assert.strictEqual(getAuthorizerOptions(authorizer, again), again);
+    const early: OperationAuthorizer = Object.assign(async () => true as const, { needsInput: false });
+    const { renewal, probe } = getAuthorizerOptions(early, again)!;
+    assert.deepStrictEqual({ renewal, probe }, { renewal: true, probe: false });
+    assert.ok(!("renewal" in getAuthorizerOptions(early, { probe: false })!));
   }
 
   @test

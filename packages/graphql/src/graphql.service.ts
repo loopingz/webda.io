@@ -77,6 +77,8 @@ import { graphQLNames, restoreInputKeys, WEBDA_KEY } from "./names.js";
 import { RAW_ARGS, sanitizeFieldArguments } from "./sanitize.js";
 import {
   enforceModelOperationPermission,
+  enforceOperation,
+  findModelOperation,
   isInputAttribute,
   loadForAction,
   modelOperationError,
@@ -1264,6 +1266,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           resolve: async (_, _args, context: WebContext) => {
             this.countOperation(context);
             const user = await context.getCurrentUser();
+            // Without user there is nothing to read
+            if (user) await enforceOperation("Auth.Me", context, undefined);
             if (isInstanceRestricted(user, "get", model)) throw notFound();
             return user;
           }
@@ -1340,14 +1344,17 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         }),
         subscribe: async (_source, args, context, info) => {
           const fieldsMap: Record<string, (evt: unknown) => unknown> = {};
+          const authorized = (event: string) => (services[i] as any)?.authorizeClientEvent?.(event, context) !== false;
           (info.fieldNodes[0].selectionSet?.selections || [])
             .filter(node => node.kind === "Field")
             .map(n => (<FieldNode>n).name.value)
-            .filter(e => (services[i] as any)?.authorizeClientEvent?.(e, context) !== false)
+            .filter(authorized)
             .forEach(
               n =>
                 (fieldsMap[n] = evt =>
-                  evt === undefined ? undefined : this.eventPayload(`${id}.${n}`, () => publicCopy(evt, context)))
+                  evt === undefined || !authorized(n)
+                    ? undefined
+                    : this.eventPayload(`${id}.${n}`, () => publicCopy(evt, context)))
             );
           return new EventIterator(services[i], fieldsMap, id, {}).iterate();
         }
@@ -1426,10 +1433,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    * @returns the operation id, or undefined when not registered
    */
   protected findModelOperation(model: any, method: "modelCreate" | "modelUpdate" | "modelDelete"): string | undefined {
-    const operations: Record<string, any> = useInstanceStorage().operations!;
-    return Object.keys(operations).find(
-      name => operations[name].method === method && operations[name].context?.model === model
-    );
+    return findModelOperation(model, method);
   }
 
   /**
@@ -1793,6 +1797,48 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   }
 
   /**
+   * Deliver the values of a model subscription as long as its caller may call the operation it stands for: once
+   * refused, the field becomes null and the subscription ends
+   * @param values - the values, keyed by the subscription field
+   * @param field - the subscription field
+   * @param model - the model class
+   * @param action - the action of the operation ("get" or "query")
+   * @param input - the input the subscription was authorized with
+   * @param context - the subscriber context
+   * @returns the values, then null for a subscriber who lost the right
+   */
+  protected whileAuthorized(
+    values: AsyncGenerator<any>,
+    field: string,
+    model: any,
+    action: "get" | "query",
+    input: any,
+    context: any
+  ): AsyncGenerator<any> {
+    const read = values.next.bind(values);
+    const renew = async (): Promise<IteratorResult<any>> => {
+      const result = await read();
+      if (result.done) return result;
+      try {
+        await runWithContext(context, () =>
+          enforceModelOperationPermission(model, context, action, input, undefined, true)
+        );
+        return result;
+      } catch (err) {
+        this.log("DEBUG", `GraphQL subscription ${field} ended: no longer authorized`, err);
+        await values.return(undefined);
+        return { done: false, value: { [field]: null } };
+      }
+    };
+    // The first value was read when the subscription was authorized
+    let next = () => {
+      next = renew;
+      return read();
+    };
+    return Object.assign(values, { next: () => next() });
+  }
+
+  /**
    * Create an async iterator that streams query results, updating when store events occur
    * @param model - model class to query
    * @param plural - plural name used as the iterator prefix key
@@ -1807,7 +1853,9 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     context: any
   ): Promise<AsyncIterator<any>> {
     // Results are always filtered with the subscriber permissions (permission query and canAct "get")
+    await enforceModelOperationPermission(model, context, "query", undefined, "access");
     this.assertFilterQuery(query);
+    await enforceModelOperationPermission(model, context, "query", { query });
     const runQuery = () => queryModelWithPermissions(model, query, context);
     let result = await runQuery();
     // Evaluated on the created objects as they are stored: its literals are sanitized like the page query ones
@@ -1858,12 +1906,13 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     };
     // Listen on the model's repository typed events (Created/Updated/...) instead
     // of the legacy Store.* events.
-    return new EventIterator(
+    const iterator = new EventIterator(
       useRepository(model as any) as unknown as EventEmitter,
       listenAs(context, events),
       plural,
       result
-    ).iterate();
+    );
+    return this.whileAuthorized(iterator.iterate(), plural, model, "query", { query }, context);
   }
 
   /**
@@ -1908,12 +1957,14 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     // Ensure we have the permission to get the object: a refused read answers like a missing object
     const modelInstance = await loadForAction(model, uuid, context, "get");
     // Listen on the model's repository typed events instead of legacy Store.* events.
-    return new EventIterator(
+    const field = identifier || useModelMetadata(model as any)?.Identifier;
+    const iterator = new EventIterator(
       useRepository(model as any) as any,
       listenAs(context, events),
-      identifier || useModelMetadata(model as any)?.Identifier,
+      field,
       modelInstance
-    ).iterate();
+    );
+    return this.whileAuthorized(iterator.iterate(), field, model, "get", { uuid }, context);
   }
 
   /**
@@ -1932,21 +1983,19 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     context: any,
     identifier: string
   ): Promise<AsyncIterator<any>> {
+    const authorized = (event: string) =>
+      (useCore().getModelStore(model as any) as any)?.authorizeClientEvent?.(event, context) !== false;
+    let readable = Promise.resolve(true);
     const updatedCallback = (eventName: string) => async (evt: RepositoryEvent) => {
+      if (!authorized(eventName)) return;
       // A class-wide subscription (uuid null) receives the events of every object of the model
       if (uuid !== null && evt.object_id !== uuid) return;
-      if (uuid === null) {
-        // Only the events of objects the subscriber can read: an object that is gone or unreadable is skipped
-        let object = evt.object;
-        if (!object) {
-          try {
-            object = await model.ref(evt.object_id).get();
-          } catch {
-            return;
-          }
-        }
-        if (!object || !(await isModelActionAllowed(object, context, "get", model, "query"))) return;
+      // Only the events of objects the subscriber can read: an object that is gone or unreadable is skipped. The deletion
+      // of the object subscribed to is sent to who could still read it
+      if (uuid === null || eventName !== "Deleted") {
+        readable = this.isEventReadable(evt, model, context, uuid === null ? "query" : undefined);
       }
+      if (!(await readable)) return;
       return this.eventPayload(`${identifier}.${eventName}`, () => ({
         latestEventTime: Date.now(),
         [eventName]: publicEvent(evt, model, context)
@@ -1956,10 +2005,11 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     if (uuid !== null) {
       // Listening to an object requires reading it: a refused read answers like a missing object
       await loadForAction(model, uuid, context, "get");
+    } else {
+      // The events hold the objects of the class: listening to them requires querying them
+      await enforceModelOperationPermission(model, context, "query", { query: "" });
     }
-    events
-      .filter(e => (useCore().getModelStore(model as any) as any)?.authorizeClientEvent?.(e, context) !== false)
-      .forEach(e => (eventsMap[e] = updatedCallback(e)));
+    events.filter(authorized).forEach(e => (eventsMap[e] = updatedCallback(e)));
 
     // Ensure we have the permission to listen to the object
     if (Object.keys(eventsMap).length === 0) {
@@ -1971,9 +2021,37 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     }
     // Source events from the model's repository; authorization above still
     // consults the store via authorizeClientEvent.
-    return new EventIterator(useRepository(model as any) as any, listenAs(context, eventsMap), identifier, {
+    const iterator = new EventIterator(useRepository(model as any) as any, listenAs(context, eventsMap), identifier, {
       logout: { evt: "nok?" }
-    }).iterate();
+    });
+    const [action, input] = uuid === null ? (["query", { query: "" }] as const) : (["get", { uuid }] as const);
+    return this.whileAuthorized(iterator.iterate(), identifier, model, action, input, context);
+  }
+
+  /**
+   * Whether the subscriber can read the object of an event
+   * @param evt - the event
+   * @param model - the model class
+   * @param context - the subscriber context
+   * @param operation - "query" for the events of a class
+   * @returns false when the object is gone or unreadable
+   */
+  protected async isEventReadable(
+    evt: RepositoryEvent,
+    model: ModelDefinition<any>,
+    context: any,
+    operation?: "query"
+  ): Promise<boolean> {
+    // The raw data of a write is not enough to decide: the stored object is
+    let object = evt.object instanceof (model as any) ? evt.object : undefined;
+    if (!object) {
+      try {
+        object = await model.ref(evt.object_id).get();
+      } catch {
+        return false;
+      }
+    }
+    return !!object && (await isModelActionAllowed(object, context, "get", model, operation));
   }
 
   /**

@@ -213,8 +213,12 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
     this.configNames = new Set(this.parameters.policies.map(policy => policy.name));
     if (!this.authorizer) {
       this.authorizer = Object.assign(
-        (context: OperationContext, operationId: string, _operation: any, options: { input?: any; probe: boolean }) =>
-          this.authorize(context, operationId, options),
+        (
+          context: OperationContext,
+          operationId: string,
+          _operation: any,
+          options: { input?: any; probe: boolean; renewal?: boolean }
+        ) => this.authorize(context, operationId, options),
         // Liveness for the IAM models' canAct: false until the policies are loaded, and again once stopped
         { [IAM_AUTHORIZER]: () => this.engine !== undefined }
       );
@@ -306,13 +310,14 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
    * @param options - input and probe mode
    * @param options.input - the resolved operation input
    * @param options.probe - true for a listing probe (no input)
+   * @param options.renewal - true to ask again for a call still delivering: the user is loaded again
    * @returns true or the refusal reason
    * @throws WebdaError.BadRequest for an invalid IAMPolicy input
    */
   async authorize(
     context: OperationContext,
     operationId: string,
-    options: { input?: any; probe: boolean }
+    options: { input?: any; probe: boolean; renewal?: boolean }
   ): Promise<true | string> {
     // The IAM models' canAct only allows an operation recorded here: a probe neither records nor clears
     const record = !options.probe && isIAMOperation(operationId);
@@ -333,13 +338,14 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
    * @param options - input and probe mode
    * @param options.input - the resolved operation input
    * @param options.probe - true for a listing probe (no input)
+   * @param options.renewal - true to ask again for a call still delivering: the user is loaded again
    * @returns true or the refusal reason
    * @throws WebdaError.BadRequest for an invalid IAMPolicy input
    */
   protected async decide(
     context: OperationContext,
     operationId: string,
-    options: { input?: any; probe: boolean }
+    options: { input?: any; probe: boolean; renewal?: boolean }
   ): Promise<true | string> {
     // The system (useSystem(), runAsSystem) has no user to load: allowed, as for the operation permission query
     if (!this.isInScope(operationId) || context.isGlobalContext()) {
@@ -400,20 +406,21 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
    * @param options - input and probe mode
    * @param options.input - the resolved operation input
    * @param options.probe - true for a listing probe (no input)
+   * @param options.renewal - true to ask again for a call still delivering: the user is loaded again
    * @returns principals and request context, or the refusal reason when the current user cannot be loaded
    */
   protected async buildRequest(
     context: OperationContext,
     operationId: string,
-    options: { input?: any; probe: boolean }
+    options: { input?: any; probe: boolean; renewal?: boolean }
   ): Promise<{ principals: string[]; ctx: IAMRequestContext } | string> {
     const userId = context.getCurrentUserId?.();
     let user: IAMRequestContext["user"];
     if (userId) {
       // The in-flight load is shared on the context: a listing asks for many operations at once
       let cached = context.getExtension?.<IAMUserCache>("iamUser");
-      if (!cached || cached.uuid !== userId) {
-        cached = { uuid: userId, user: this.loadUser(context, userId) };
+      if (!cached || cached.uuid !== userId || options.renewal) {
+        cached = { uuid: userId, user: this.loadUser(context, userId, options.renewal) };
         context.setExtension?.("iamUser", cached);
       }
       user = await cached.user;
@@ -471,12 +478,17 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
    * Load the current user's groups and roles
    * @param context - the caller context
    * @param userId - the current user id
+   * @param refresh - true to ignore the user cached on the context
    * @returns the user, or undefined when it cannot be loaded
    */
-  protected async loadUser(context: OperationContext, userId: string): Promise<IAMRequestContext["user"] | undefined> {
+  protected async loadUser(
+    context: OperationContext,
+    userId: string,
+    refresh?: boolean
+  ): Promise<IAMRequestContext["user"] | undefined> {
     let model: any;
     try {
-      model = await context.getCurrentUser();
+      model = await context.getCurrentUser(refresh);
     } catch (err) {
       useLog("WARN", "IAM could not load the current user", err);
     }

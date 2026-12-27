@@ -5725,7 +5725,8 @@
               "type": "string"
             },
             "email": {
-              "description": "Contain main user email if exists",
+              "description": "Main email of the user if any: written by the authentication service from an address the user proved, never by\nthe user",
+              "readOnly": true,
               "type": "string"
             },
             "images": {
@@ -6151,10 +6152,6 @@
               "Frontend": true,
               "description": "Display name for this user",
               "optional": true,
-              "type": "string"
-            },
-            "email": {
-              "description": "Contain main user email if exists",
               "type": "string"
             },
             "keys": {
@@ -6726,7 +6723,8 @@
               "type": "string"
             },
             "email": {
-              "description": "Contain main user email if exists",
+              "description": "Main email of the user if any: written by the authentication service from an address the user proved, never by\nthe user",
+              "readOnly": true,
               "type": "string"
             },
             "images": {

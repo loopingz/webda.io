@@ -209,6 +209,19 @@ class UserKeysTest extends WebdaApplicationTest {
   }
 
   @test
+  async resetForgetsEverything() {
+    const alice = await this.newUser("alice");
+    await this.op(alice, alice, "Setup", await this.material(alice));
+    const keys = await this.keysOf(alice);
+    keys.devices = [{ id: "d", name: "n", createdAt: 1 }];
+    keys.reset();
+    assert.strictEqual(keys.isSetup(), false);
+    assert.strictEqual(keys.__keyring, undefined);
+    assert.strictEqual(keys.__escrows, undefined);
+    assert.deepStrictEqual(keys.devices, []);
+  }
+
+  @test
   async replaceEscrowInMemory() {
     // For a host operation storing the escrow itself (the password change of @webda/auth): validated, not saved
     const alice = await this.newUser("alice");

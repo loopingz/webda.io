@@ -363,6 +363,15 @@ export class MFA {
   }
 
   /**
+   * Remove every factor and recovery code (does not save the owner): the credentials of an account whose holder
+   * never proved the identity it was created for
+   */
+  reset(): void {
+    this.factors = {};
+    this.__recoveryCodes = undefined;
+  }
+
+  /**
    * Encrypted TOTP secret field
    * @returns the encrypted TOTP field
    */

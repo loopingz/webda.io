@@ -3028,7 +3028,11 @@
               "description": "Email sending throttle state of an ident (login failures are top-level `Ident` attributes)",
               "properties": {
                 "lastSentAt": {
-                  "description": "Timestamp of the last email sent",
+                  "description": "Timestamp of the last email sent on a request anyone can make (registration, recovery)",
+                  "type": "number"
+                },
+                "lastVerifySentAt": {
+                  "description": "Timestamp of the last verification email sent on the request of a logged user",
                   "type": "number"
                 }
               },
@@ -3109,7 +3113,11 @@
               "description": "Email sending throttle state of an ident (login failures are top-level `Ident` attributes)",
               "properties": {
                 "lastSentAt": {
-                  "description": "Timestamp of the last email sent",
+                  "description": "Timestamp of the last email sent on a request anyone can make (registration, recovery)",
+                  "type": "number"
+                },
+                "lastVerifySentAt": {
+                  "description": "Timestamp of the last verification email sent on the request of a logged user",
                   "type": "number"
                 }
               },
@@ -3176,7 +3184,11 @@
               "description": "Email sending throttle state of an ident (login failures are top-level `Ident` attributes)",
               "properties": {
                 "lastSentAt": {
-                  "description": "Timestamp of the last email sent",
+                  "description": "Timestamp of the last email sent on a request anyone can make (registration, recovery)",
+                  "type": "number"
+                },
+                "lastVerifySentAt": {
+                  "description": "Timestamp of the last verification email sent on the request of a logged user",
                   "type": "number"
                 }
               },
@@ -4878,7 +4890,8 @@
               "type": "string"
             },
             "email": {
-              "description": "Contain main user email if exists",
+              "description": "Main email of the user if any: written by the authentication service from an address the user proved, never by\nthe user",
+              "readOnly": true,
               "type": "string"
             },
             "keys": {
@@ -5270,10 +5283,6 @@
               "Frontend": true,
               "description": "Display name for this user",
               "optional": true,
-              "type": "string"
-            },
-            "email": {
-              "description": "Contain main user email if exists",
               "type": "string"
             },
             "keys": {
@@ -5760,7 +5769,8 @@
               "type": "string"
             },
             "email": {
-              "description": "Contain main user email if exists",
+              "description": "Main email of the user if any: written by the authentication service from an address the user proved, never by\nthe user",
+              "readOnly": true,
               "type": "string"
             },
             "keys": {
@@ -6354,7 +6364,8 @@
               "type": "string"
             },
             "email": {
-              "description": "Contain main user email if exists",
+              "description": "Main email of the user if any: written by the authentication service from an address the user proved, never by\nthe user",
+              "readOnly": true,
               "type": "string"
             },
             "keys": {
@@ -6748,10 +6759,6 @@
               "Frontend": true,
               "description": "Display name for this user",
               "optional": true,
-              "type": "string"
-            },
-            "email": {
-              "description": "Contain main user email if exists",
               "type": "string"
             },
             "keys": {
@@ -7224,7 +7231,8 @@
               "type": "string"
             },
             "email": {
-              "description": "Contain main user email if exists",
+              "description": "Main email of the user if any: written by the authentication service from an address the user proved, never by\nthe user",
+              "readOnly": true,
               "type": "string"
             },
             "keys": {

@@ -113,7 +113,11 @@ class CompleteTest extends AuthTest {
       ["verified", false, true, "conflict"],
       ["verified", true, false, "new"],
       ["never", true, false, "new"],
-      ["always", false, false, "link"]
+      ["always", false, true, "link"],
+      ["always", true, true, "link"],
+      // An unverified email ident owns nothing, whatever the policy
+      ["always", false, false, "new"],
+      ["always", true, false, "new"]
     ];
     let i = 0;
     for (const [policy, providerVerified, identVerified, expected] of table) {
@@ -129,8 +133,10 @@ class CompleteTest extends AuthTest {
       } else if (expected === "new") {
         await run();
         assert.notStrictEqual(ctx.getCurrentUserId(), user.getUUID(), `${policy}/${providerVerified}/${identVerified}`);
-        // the unverified email ident is neither replaced nor claimed
-        assert.strictEqual((await Ident.ref(Ident.key(email, "email")).get()).getUser().toString(), user.getUUID());
+        // the unverified email ident only goes to the user of a provider vouching for the address
+        const emailIdent = await Ident.ref(Ident.key(email, "email")).get();
+        assert.strictEqual(emailIdent.getUser().toString(), providerVerified ? ctx.getCurrentUserId() : user.getUUID());
+        assert.strictEqual(emailIdent.isVerified(), providerVerified);
       } else {
         await run();
         assert.strictEqual(ctx.getCurrentUserId(), user.getUUID(), `${policy}/${providerVerified}/${identVerified}`);

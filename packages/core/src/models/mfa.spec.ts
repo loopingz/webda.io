@@ -135,6 +135,18 @@ class MfaBehaviorTest extends WebdaApplicationTest {
   }
 
   @test
+  resetRemovesEveryFactorAndRecoveryCode() {
+    const mfa = new MFA();
+    mfa.totpEnabledAt = Date.now();
+    mfa.getFactor("sms").enabledAt = Date.now();
+    mfa.__recoveryCodes = ["hash"];
+    mfa.reset();
+    assert.deepStrictEqual(mfa.factors, {});
+    assert.strictEqual(mfa.isEnabled(), false);
+    assert.strictEqual(mfa.hasRecoveryCodes(), false);
+  }
+
+  @test
   async singleUseStepReplayProtection() {
     const mfa = new MFA();
     await mfa.totp.set(TOTP_SECRET);

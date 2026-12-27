@@ -194,6 +194,14 @@ class RecoveryTest extends EmailTest {
     await this.op("Auth.Email.Register", { email: "taken@x.com", password: "longenough" });
     const ctx = await this.ctx();
     await this.op("Auth.Email.Register", { email: "me@x.com", password: "longenough" }, ctx);
+    // Held without proof: the link is sent, nothing changes before it is followed
+    this.mailer.sent = [];
+    await this.op("Auth.Email.StartVerification", { email: "taken@x.com" }, ctx);
+    assert.strictEqual(this.mailer.sent.length, 1);
+    const ident = Ident.ref(Ident.key("taken@x.com", "email"));
+    assert.notStrictEqual((await ident.get()).getUser().toString(), ctx.getCurrentUserId());
+    // Proven by its holder: refused
+    await runAsSystem(() => ident.patch({ verifiedAt: new Date(), _throttle: {} } as any));
     await rejectsWith(
       () => this.op("Auth.Email.StartVerification", { email: "taken@x.com" }, ctx),
       "IDENT_LINKED_ELSEWHERE"
@@ -225,15 +233,26 @@ class RecoveryTest extends EmailTest {
     // Non-existent ident with matching sub throws TokenInvalid (line 607)
     const missingTok = await signEmailToken("verify", { email: "missing-ident@x.com", sub: me });
     await rejectsWith(() => this.op("Auth.Email.Verify", { token: missingTok }, ctx), "TOKEN_INVALID");
-    // Ident owned by someone else even with matching token sub throws IdentLinkedElsewhere (line 611)
+    // Ident proven by someone else: IdentLinkedElsewhere even with a matching token sub
     const ownedByOther = new Model({
       ...Ident.key("other-owned@x.com", "email"),
       email: "other-owned@x.com",
-      _user: "other-u"
+      _user: "other-u",
+      verifiedAt: new Date()
     } as any);
     await runAsSystem(() => ownedByOther.getRepository().create(ownedByOther));
     const mismatchTok = await signEmailToken("verify", { email: "other-owned@x.com", sub: me });
     await rejectsWith(() => this.op("Auth.Email.Verify", { token: mismatchTok }, ctx), "IDENT_LINKED_ELSEWHERE");
+    // Ident held without proof by a user that no longer exists: it goes to the user proving it
+    const dangling = new Model({
+      ...Ident.key("dangling@x.com", "email"),
+      email: "dangling@x.com",
+      _user: "deleted-u"
+    } as any);
+    await runAsSystem(() => dangling.getRepository().create(dangling));
+    const danglingTok = await signEmailToken("verify", { email: "dangling@x.com", sub: me });
+    await this.op("Auth.Email.Verify", { token: danglingTok }, ctx);
+    assert.strictEqual((await Ident.ref(Ident.key("dangling@x.com", "email")).get()).getUser().toString(), me);
   }
 
   @test
@@ -317,11 +336,12 @@ class RecoveryTest extends EmailTest {
       assert.strictEqual(await this.op("Auth.Email.StartVerification", { email }), undefined);
     }
     await this.flush();
-    assert.deepStrictEqual(this.mailer.sent.map((m: any) => m.to).sort(), ["u@x.com", "unknown@x.com"]);
+    // Only the address someone proved gets nothing: an unproven holder does not keep the owner from registering
+    assert.deepStrictEqual(this.mailer.sent.map((m: any) => m.to).sort(), ["o@x.com", "u@x.com", "unknown@x.com"]);
     // Resend is silently throttled
     await this.op("Auth.Email.StartVerification", { email: "unknown@x.com" });
     await this.flush();
-    assert.strictEqual(this.mailer.sent.length, 2);
+    assert.strictEqual(this.mailer.sent.length, 3);
   }
 
   @test
@@ -524,17 +544,17 @@ class RecoveryTest extends EmailTest {
     await this.flush();
     await this.op("Auth.Password.Recover", { token: this.tokenOf(this.lastMailUrl()), password: "brandnewpass" });
     assert.strictEqual(new Date((await key("kv@x.com").get()).verifiedAt).toISOString(), verifiedAt.toISOString());
-    // The email was removed from the account since the mail was sent: the password is still set
+    // The email was removed from the account since the mail was sent: the link recovers nothing
     await this.op("Auth.Email.Register", { email: "gone@x.com", password: "longenough" });
     await this.op("Auth.Password.StartRecovery", { email: "gone@x.com" });
     await this.flush();
     const token = this.tokenOf(this.lastMailUrl());
     const userId = (await key("gone@x.com").get()).getUser().toString();
     await runAsSystem(() => key("gone@x.com").delete());
-    await this.op("Auth.Password.Recover", { token, password: "brandnewpass" });
+    await rejectsWith(() => this.op("Auth.Password.Recover", { token, password: "brandnewpass" }), "TOKEN_INVALID");
     assert.ok(!(await key("gone@x.com").exists()));
     const user: any = await runAsSystem(() => this.auth.getUserModel().ref(userId).get());
-    assert.ok(await user.password.verify("brandnewpass"));
+    assert.ok(await user.password.verify("longenough"));
   }
 
   @test

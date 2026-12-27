@@ -317,6 +317,31 @@ export class Account extends UuidModel {
 
 See [Open objects](../Concepts/Models/Models.md#open-objects).
 
+## Email addresses of the accounts
+
+An email address belongs to an account only once proven (a link received by mail, or a provider vouching for it), see
+[Proven addresses](../Security/Authentication.md#proven-addresses). What changes for an application:
+
+- `User.email` is read-only for clients: a `PATCH` or `PUT` of the user does not change it anymore. A user changes
+  their main email with `Auth.Email.StartVerification`, `Auth.Email.Verify` then `Auth.Email.Primary`.
+- A user registered through an OAuth, OpenID Connect or certificate provider only gets `User.email` when the provider
+  asserts the address as verified (and `trustEmailVerification` allows it).
+- With `verification: "after"` (or `"none"` with a mailer and `redirects.register`), `Auth.Email.Register` for an
+  address an account holds unverified answers `{ status: "verification_sent" }` instead of `ACCOUNT_EXISTS`: show the
+  same page as in `before` mode. The registration that comes back with the emailed token creates a new account, and
+  the previous holder loses the address, the password that only logged in through it and its sessions.
+- `Auth.Email.Register` accepts the `token` of a register link in every mode; an invalid one is refused
+  (`TOKEN_INVALID`) where `after` and `none` used to ignore it.
+- `Auth.Password.Recover` on an account whose address was never verified removes its other idents, second factors,
+  recovery codes and encryption keys: verify the address first to keep them.
+- `Auth.Password.Recover` refuses (`TOKEN_INVALID`) a link whose address the account no longer holds.
+- `linking: "always"` no longer links a login to an account that holds the address unverified.
+- `Auth.Email.StartVerification` by a logged user is accepted for an address another account holds unverified; the
+  logged-out one sends a register link for it.
+- `registration: false` also closes `Auth.Email.Register` (`REGISTRATION_DISABLED`).
+- New event `Authentication.SessionsRevoked`; `Authentication.Unlinked` is also emitted for the idents removed by a
+  recovery or released to the user who proved the address.
+
 ## Bodies that cannot be read
 
 An operation used to run without input when its body could not be read. It now answers 400 (malformed JSON), 408, 413 or

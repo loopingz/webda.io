@@ -16,8 +16,10 @@ export interface IdentTokens {
 
 /** Email sending throttle state of an ident (login failures are top-level `Ident` attributes) */
 export interface IdentThrottle {
-  /** Timestamp of the last email sent */
+  /** Timestamp of the last email sent on a request anyone can make (registration, recovery) */
   lastSentAt?: number;
+  /** Timestamp of the last verification email sent on the request of a logged user */
+  lastVerifySentAt?: number;
 }
 
 /** Raised for malformed ident keys (400 INVALID_IDENT) */

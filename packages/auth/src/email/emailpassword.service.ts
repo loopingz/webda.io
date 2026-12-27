@@ -22,7 +22,14 @@ import {
 import { WEBDA_PRIMARY_KEY } from "@webda/models";
 import type { AuthProvider } from "../provider.js";
 import { useAuthentication } from "../provider.js";
-import { AccountExists, IdentLinkedElsewhere, InvalidCredentials, Throttled, TokenInvalid } from "../errors.js";
+import {
+  AccountExists,
+  IdentLinkedElsewhere,
+  InvalidCredentials,
+  RegistrationDisabled,
+  Throttled,
+  TokenInvalid
+} from "../errors.js";
 import { signEmailToken, verifyEmailToken } from "./tokens.js";
 import { canSend, countAttempt, markSent } from "../throttle.js";
 
@@ -163,9 +170,14 @@ function sanitizeProfile(model: any, profile: any): any {
  * The password policy is process-wide: resolve() registers the one of this provider and stop() restores the
  * default. With several instances the last one resolved wins.
  *
- * Known residual exposure: Auth.Email.Register answers AccountExists for a registered email (enumeration), and
- * login timing differs slightly for known emails. An unverified squatter owning an email blocks its registration
- * until the real owner goes through account recovery.
+ * An address is an identity only once proven (a link received by mail, or a provider vouching for it). An account
+ * registered with `verification` "after" or "none" holds its address without proof: it cannot keep the address from
+ * whoever proves it. A registration carrying the emailed proof takes the address and the holder loses it
+ * ({@link Authentication.releaseEmail}); a recovery of the unproven account keeps nothing the holder added
+ * ({@link Authentication.resetCredentials}).
+ *
+ * Known residual exposure: Auth.Email.Register answers AccountExists for a proven email (enumeration), and
+ * login timing differs slightly for known emails.
  *
  * Under `allowedEmailDomains` an email must be verified: with `verification` "after" or "none" a new registration is
  * unverified and therefore refused (EMAIL_DOMAIN_NOT_ALLOWED); use "before".
@@ -372,31 +384,40 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     const normalized = Ident.normalizeEmail(email);
     const mode = this.parameters.verification;
     const auth = useAuthentication();
+    // Closed registration is closed for every provider, not only for those registering through complete()
+    if (!auth.getParameters().registration) {
+      throw new RegistrationDisabled();
+    }
     const existing = await this.getIdent(normalized);
-    // Any owned email ident refuses: logging in as its owner here would skip the password check
-    if (existing?.getUser()) {
+    const held = existing?.getUser() ? existing : undefined;
+    // A proven address refuses: logging in as its owner here would skip the password check
+    if (held?.isVerified()) {
       throw new AccountExists();
     }
     let verified = false;
-    if (mode === "before") {
-      if (!token) {
-        // Refuse early what the policy would refuse later
-        auth.applyPolicy({
-          provider: "email",
-          providerUid: normalized,
-          email: normalized,
-          emailVerified: true,
-          amr: ["pwd"]
-        });
-        // Same silent throttle as a logged-out StartVerification: the answer never depends on it
-        await this.sendUnownedLink(normalized);
-        return { status: "verification_sent" };
-      }
+    if (token) {
+      // The proof is honoured in every mode
       const claims = await verifyEmailToken(token, "register");
       if (claims.email !== normalized) {
         throw new TokenInvalid();
       }
       verified = true;
+    } else if (mode === "before" || (held && this.canProve())) {
+      // An address held without proof is registered like in "before": the proof first
+      // Refuse early what the policy would refuse later
+      auth.applyPolicy({
+        provider: "email",
+        providerUid: normalized,
+        email: normalized,
+        emailVerified: true,
+        amr: ["pwd"]
+      });
+      // Same silent throttle as a logged-out StartVerification: the answer never depends on it
+      await this.sendUnownedLink(normalized);
+      return { status: "verification_sent" };
+    } else if (held) {
+      // No way to send a proof link: the owner goes through recovery
+      throw new AccountExists();
     }
     const base = {
       provider: "email",
@@ -425,6 +446,9 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       identId: `${normalized}:email`,
       identity
     } as any);
+    if (held) {
+      await runAsSystem(() => auth.releaseEmail(held, ctx));
+    }
     await runAsSystem(() => user.save());
     let result: AuthResult;
     try {
@@ -441,11 +465,20 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   }
 
   /**
+   * Return true when a registration link can be emailed and followed: a mailer and the `redirects.register` page
+   * @returns true when a registration link can be emailed and followed
+   */
+  protected canProve(): boolean {
+    return !!this.parameters.redirects.register && !!useDynamicService(this.parameters.mailer);
+  }
+
+  /**
    * Send (or resend) a verification link
    *
-   * Logged in: the link proves the email for the current account (`sub` is only in the token, the ident stays
-   * unowned until Auth.Email.Verify is called by the same session). Logged out: always answers with no content and
-   * never reveals anything; a link is only sent for an unowned or unknown email.
+   * Logged in: the link proves the email for the current account (`sub` is only in the token, the ident does not
+   * change until Auth.Email.Verify is called by the same session); an address another user proved is refused.
+   * Logged out: always answers with no content and never reveals anything; a link is only sent for an email nobody
+   * proved.
    * @param email - email
    */
   @Operation({
@@ -467,8 +500,8 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   }
 
   /**
-   * Logged-out link: a register link is emailed, without awaiting the mail, only for an unknown or unowned and
-   * unverified email whose send throttle allows it; anything else is silently ignored
+   * Logged-out link: a register link is emailed, without awaiting the mail, only for an email nobody proved and
+   * whose send throttle allows it; anything else is silently ignored
    * @param normalized - normalised email
    */
   protected async sendUnownedLink(normalized: string): Promise<void> {
@@ -490,25 +523,26 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     const auth = useAuthentication();
     let ident = await this.getIdent(normalized);
     const owner = ident?.getUser()?.toString();
-    if (!userId && (owner || ident?.isVerified())) {
+    if (!userId && (ident?.isVerified() || (owner && !this.canProve()))) {
       return undefined;
     }
-    if (userId) {
+    if (userId && ident?.isVerified()) {
+      // Only a proven address belongs to someone
       if (owner && owner !== userId) {
         throw new IdentLinkedElsewhere();
       }
-      if (ident?.isVerified()) {
-        throw new WebdaError.PreconditionFailed("Email already verified");
-      }
+      throw new WebdaError.PreconditionFailed("Email already verified");
     }
-    if (ident && !canSend(ident._throttle, resendDelay)) {
+    // Counted apart: the mails a logged user asks for never delay the registration link of the address owner
+    const slot = userId ? "lastVerifySentAt" : "lastSentAt";
+    if (ident && !canSend(ident._throttle, resendDelay, undefined, slot)) {
       if (userId) throw new Throttled();
       return undefined;
     }
     if (!ident) {
       // Unowned: only tracks the send throttle
       ident = new (auth.getIdentModel())({ ...Ident.key(normalized, "email"), email: normalized } as any);
-      ident._throttle = markSent(undefined);
+      ident._throttle = markSent(undefined, undefined, slot);
       try {
         await ident.getRepository().create(ident);
       } catch (err) {
@@ -517,7 +551,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
         return undefined;
       }
     } else {
-      await ident.ref().patch({ _throttle: markSent(ident._throttle) } as any);
+      await ident.ref().patch({ _throttle: markSent(ident._throttle, undefined, slot) } as any);
     }
     return signEmailToken(userId ? "verify" : "register", { email: normalized, sub: userId });
   }
@@ -606,17 +640,40 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       if (!ident) {
         throw new TokenInvalid();
       }
-      const owner = ident.getUser()?.toString();
-      if (owner && owner !== claims.sub) {
+      // An address another user proved stays his; one he only holds goes to the user proving it
+      if (!(await useAuthentication().claimEmail(claims.email, userId, ctx, ident))) {
         throw new IdentLinkedElsewhere();
       }
-      const patch: any = {};
-      if (!ident.isVerified()) patch.verifiedAt = new Date();
-      if (!owner) {
-        ident.setUser(userId);
-        patch._user = ident._user;
+    });
+  }
+
+  /**
+   * Make one of the verified emails of the current user their main email (`User.email`)
+   * @param email - a verified email of the current user
+   * @throws WebdaError.PreconditionFailed when the email is not a verified email of the current user
+   */
+  @Operation({
+    id: "Auth.Email.Primary",
+    input: "EmailPasswordProvider.setPrimary.input",
+    rest: { method: "post", path: "auth/email/primary" }
+  })
+  async setPrimary(email: string): Promise<void> {
+    const ctx = useContext<any>();
+    if (!ctx.getSession()?.isLogged()) {
+      throw new WebdaError.Unauthorized("Login required");
+    }
+    const userId: string = ctx.getCurrentUserId();
+    const normalized = Ident.normalizeEmail(email);
+    await runAsSystem(async () => {
+      const ident = await this.getIdent(normalized);
+      // The same answer whatever the reason: this never tells whose address it is
+      if (!ident?.isVerified() || ident.getUser()?.toString() !== userId) {
+        throw new WebdaError.PreconditionFailed("Not a verified email of this account");
       }
-      if (Object.keys(patch).length) await ident.ref().patch(patch);
+      await useAuthentication()
+        .getUserModel()
+        .ref(userId)
+        .patch({ email: normalized } as any);
     });
   }
 
@@ -675,20 +732,25 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       if (!user || !(user as any).password || (user as any).password.changedAt !== claims.pwdAt) {
         throw new TokenInvalid();
       }
+      // The link only recovers the account that still holds the address it was sent to
+      const ident = await this.getIdent(claims.email);
+      if (ident?.getUser()?.toString() !== user.getUUID()) {
+        throw new TokenInvalid();
+      }
       // Checked before anything changes: a recovery that cannot revoke the sessions must not set the password
-      const tokens = useDynamicService<any>("TokenService");
-      if (!tokens) {
+      if (!useDynamicService<any>("TokenService")) {
         throw new Error("Password recovery requires the TokenService to revoke sessions");
       }
       await (user as any).password.set(password);
-      await user.save();
-      await tokens.revokeUser(user.getUUID());
-      // Receiving the mail proves possession of the address; the new password also ends any login lock
-      const ident = await this.getIdent(claims.email);
-      if (ident && ident.getUser()?.toString() === user.getUUID()) {
-        await ident.ref().setAttribute("_loginAttempts", 0);
-        if (!ident.isVerified()) await ident.ref().patch({ verifiedAt: new Date() } as any);
+      if (!ident.isVerified()) {
+        // Receiving the mail is the first proof of the address: nothing added before it is kept
+        await auth.resetCredentials(user, ident, useContext());
       }
+      await user.save();
+      await auth.revokeSessions(user, "recovery", useContext());
+      // Receiving the mail proves possession of the address; the new password also ends any login lock
+      await ident.ref().setAttribute("_loginAttempts", 0);
+      if (!ident.isVerified()) await ident.ref().patch({ verifiedAt: new Date() } as any);
       await auth.emit("Authentication.PasswordUpdate", {
         context: useContext(),
         user,

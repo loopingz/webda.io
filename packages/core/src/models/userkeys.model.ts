@@ -332,6 +332,17 @@ export class UserKeys {
   }
 
   /**
+   * Forget the keys, the keyring, its escrows and the devices (does not save the owner): whoever set them up can
+   * still open them
+   */
+  reset(): void {
+    this.publicKeys = [];
+    this.__keyring = undefined;
+    this.__escrows = undefined;
+    this.devices = [];
+  }
+
+  /**
    * Resolve the policy of this attribute; a detached behavior uses defaults
    * @returns the parameters
    */

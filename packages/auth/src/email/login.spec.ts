@@ -110,15 +110,18 @@ class EmailLoginTest extends EmailTest {
   @test
   async unverifiedOwnedEmailCannotBeTakenOver() {
     await this.op("Auth.Email.Register", { email: "u@x.com", password: "longenough" });
-    // Same email, other password: must not log into the first account
-    await rejectsWith(
-      () => this.op("Auth.Email.Register", { email: "u@x.com", password: "otherpassword" }),
-      AccountExists
-    );
+    // Same email, other password: must not log into the first account, and changes nothing without the proof
+    const ctx = await this.ctx();
+    assert.deepStrictEqual(await this.op("Auth.Email.Register", { email: "u@x.com", password: "otherpassword" }, ctx), {
+      status: "verification_sent"
+    });
+    assert.ok(!ctx.getSession().isLogged());
     await rejectsWith(
       () => this.op("Auth.Email.Login", { email: "u@x.com", password: "otherpassword" }),
       InvalidCredentials
     );
+    const login: any = await this.op("Auth.Email.Login", { email: "u@x.com", password: "longenough" });
+    assert.strictEqual(login.status, "ok");
   }
 
   @test

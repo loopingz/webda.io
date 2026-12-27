@@ -350,6 +350,7 @@
         "register": {},
         "startVerification": {},
         "verify": {},
+        "setPrimary": {},
         "startRecovery": {},
         "recover": {},
         "changePassword": {}
@@ -1050,6 +1051,30 @@
         "status"
       ],
       "type": "object"
+    },
+    "EmailPasswordProvider.setPrimary.input": {
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "email"
+      ],
+      "x-webda-rest": {
+        "method": "post",
+        "template": "auth/email/primary",
+        "path": [],
+        "query": [],
+        "body": [
+          "email"
+        ]
+      }
+    },
+    "EmailPasswordProvider.setPrimary.output": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "not": {}
     },
     "EmailPasswordProvider.startRecovery.input": {
       "type": "object",

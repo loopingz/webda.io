@@ -138,7 +138,9 @@ export class User extends UuidModel {
    */
   locale?: string;
   /**
-   * Contain main user email if exists
+   * Main email of the user if any: written by the authentication service from an address the user proved, never by
+   * the user
+   * @readOnly
    */
   email?: string;
 

@@ -224,6 +224,28 @@ export interface EventAuthenticationMfa<T extends User = User> extends EventWith
 }
 
 /**
+ * Emitted when every session and token of a user authenticated before now must end
+ *
+ * The authentication service already revoked the refresh tokens and access tokens of the user; a session store that
+ * keeps its own state ends the sessions of `userId` created before this event.
+ */
+export interface EventAuthenticationSessionsRevoked<T extends User = User> extends EventWithContext {
+  /**
+   * User
+   */
+  user: T;
+  /**
+   * User identifier
+   */
+  userId: string;
+  /**
+   * Why: "recovery" (the password was recovered by mail), "email-claimed" (the address this user held without
+   * proving it now belongs to the user who proved it)
+   */
+  reason: "recovery" | "email-claimed";
+}
+
+/**
  * Authentication events map
  */
 export type AuthenticationEvents = {
@@ -236,6 +258,7 @@ export type AuthenticationEvents = {
   "Authentication.LoginFailed": EventAuthenticationLoginFailed;
   "Authentication.Linked": EventAuthenticationLinked;
   "Authentication.Unlinked": EventAuthenticationUnlinked;
+  "Authentication.SessionsRevoked": EventAuthenticationSessionsRevoked;
   "Authentication.MfaEnabled": EventAuthenticationMfa;
   "Authentication.MfaDisabled": EventAuthenticationMfa;
   "Authentication.MfaVerified": EventAuthenticationMfa;

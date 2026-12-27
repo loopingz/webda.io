@@ -100,6 +100,9 @@ export default defineConfig({
 });
 ```
 
+Vitest keeps the transformed files on disk (`fsModuleCache`). They are not used again after a change of the plugin, of the
+`tsconfig.json` or of any file of its program, as the types of the other files decide what is generated.
+
 ## Entry points
 
 | Export                                | Use                                                        |

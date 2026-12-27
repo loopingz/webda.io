@@ -3,7 +3,7 @@ import { createMethodDecorator } from "@webda/decorators";
 /**
  * Lifecycle phase at which a command runs, see {@link CommandOptions.phase}
  */
-export type CommandPhase = "application" | "packaging" | "resolved" | "initialized";
+export type CommandPhase = "application" | "packaging" | "resolved" | "initialized" | "repair";
 
 /**
  * Options for the @Command decorator
@@ -37,6 +37,8 @@ export interface CommandOptions {
    * - `"packaging"`: like `"resolved"`, without bootstrapping the configuration service. Use for the commands
    *   building an artifact of the application (`package`, `container build`): the configuration sources are runtime
    *   ones (a Kubernetes secret mounted in the pod), the artifact packages the deployment as configured.
+   * - `"repair"`: like `"initialized"`, but the rules that name no operation are logged instead of stopping the start.
+   *   Use for the commands correcting them in a store.
    */
   phase?: CommandPhase;
   /**

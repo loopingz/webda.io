@@ -24,7 +24,7 @@ import * as protoLoader from "@grpc/proto-loader";
 import { existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { GrpcOperationContext, toGrpcMessage } from "./grpc-context.js";
-import { GrpcStream, GrpcStatus } from "./grpc-stream.js";
+import { encodeStatusMessage, GrpcStream, GrpcStatus } from "./grpc-stream.js";
 import { generateProto } from "./proto-generator.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
@@ -374,7 +374,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       res.writeHead(200, {
         "content-type": "application/grpc",
         "grpc-status": String(GrpcStatus.UNIMPLEMENTED),
-        "grpc-message": encodeURIComponent(`Method not found: ${grpcPath}`)
+        "grpc-message": encodeStatusMessage(`Method not found: ${grpcPath}`)
       });
       res.end();
       return;

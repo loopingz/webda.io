@@ -1,4 +1,5 @@
 import { globMatch } from "@webda/utils";
+import type { OperationRule } from "../core/operationrules.js";
 import * as WebdaError from "../errors/errors.js";
 
 /** Normalized scope: de-duplicated tokens, in first-seen order */
@@ -57,6 +58,17 @@ export function formatScope(scope: Scope): string {
  */
 export function operationGlobs(scope: Scope): string[] {
   return scope.filter(t => t !== OFFLINE_ACCESS);
+}
+
+/**
+ * Return a scope of the configuration as an operation rule. It only opens what it names, maybe in another application:
+ * optional
+ * @param name - what to call the rule in the messages
+ * @param scope - the scope
+ * @returns the rule
+ */
+export function getScopeRule(name: string, scope: Scope): OperationRule {
+  return { name, patterns: operationGlobs(scope), matches: globMatch, optional: true };
 }
 
 /**

@@ -197,6 +197,21 @@ export class Other extends Model {
     },
     errors: [1, 2, 3, 4].map(n => ["task.model.ts", `missing${n}`, 2339])
   },
+  "accessors: what follows a decorated attribute on its line": {
+    files: {
+      "task.model.ts": `${HEAD}const deco = (..._: any[]): any => {};
+export class Task extends Model {
+  @deco private created: Date; next: number = "s"; @deco readonly due: Date; last = this.missing1;
+  end = this.missing2;
+}
+`
+    },
+    errors: [
+      ["task.model.ts", "next", 2322],
+      ["task.model.ts", "missing1", 2339],
+      ["task.model.ts", "missing2", 2339]
+    ]
+  },
   "accessors: the generated import": {
     files: { "task.model.ts": `${HEAD}export class Task extends Model {\n  created: Date;\n}\n` },
     missing: "storage",
@@ -208,7 +223,7 @@ export class Other extends Model {
   },
   "accessors: the generated accessors and toJSON": {
     files: {
-      "base.ts": `${HEAD}export class Base extends Model {\n  readonly due: string = "";\n}\nexport class Text extends Model {
+      "base.ts": `${HEAD}export class Base extends Model {\n  due: string = "";\n}\nexport class Text extends Model {
   toJSON(): { text: string } {\n    return { text: "" };\n  }\n}\n`,
       "task.model.ts": `import { Base, Text } from "./base.js";
 export class Task extends Base {

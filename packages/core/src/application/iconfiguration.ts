@@ -160,6 +160,13 @@ export type UnpackedConfiguration = {
      */
     configurationEncryption?: ConfigurationEncryption;
     /**
+     * Levels of arrays and objects a client input can nest, on every transport: beyond it, the request is refused
+     * with a 400
+     *
+     * @default 1000
+     */
+    maxInputDepth?: number;
+    /**
      * Dry run configuration for operations
      */
     dryRun?: {
@@ -172,6 +179,11 @@ export type UnpackedConfiguration = {
       /** Accept the per-request X-Webda-Dry-Run header */
       allowRequest?: boolean;
     };
+    /**
+     * Operation ids or patterns (`"Mailer.*"`) of the modules this application may not have: a rule naming one of them
+     * does not stop the start while none of these operations is registered
+     */
+    optionalOperations?: string[];
     /**
      * Allow any other type of parameters
      */

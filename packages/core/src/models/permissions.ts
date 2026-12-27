@@ -6,6 +6,7 @@ import { runWithContext } from "../contexts/execution.js";
 import type { IOperationContext } from "../contexts/icontext.js";
 import { toOperationOutput } from "../contexts/output.js";
 import * as WebdaError from "../errors/errors.js";
+import { excerpt } from "../errors/excerpt.js";
 import { useApplication, useModel } from "../application/hooks.js";
 import { useDynamicService, useModelMetadata } from "../core/hooks.js";
 import { getModelSanitizeModes, getSanitizeMode, sanitizeString } from "../contexts/sanitize.js";
@@ -523,7 +524,7 @@ export function assertVisibleFields(query: QueryValidator, model: any): void {
  * @returns the error
  */
 function unknownField(field: string): WebdaError.BadRequest {
-  return new WebdaError.BadRequest(`Unknown field "${field}"`);
+  return new WebdaError.BadRequest(`Unknown field "${excerpt(field)}"`);
 }
 
 /**

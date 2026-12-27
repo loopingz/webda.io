@@ -3,6 +3,7 @@ import { OperationDefinition } from "../core/icore.js";
 import { useInstanceStorage } from "../core/instancestorage.js";
 import { useContext } from "../contexts/execution.js";
 import { useLog } from "@webda/workout";
+import type { OperationRule } from "../core/operationrules.js";
 
 /**
  * Whether an operation id matches a transport pattern
@@ -141,6 +142,23 @@ export function unregisterOperationFeatureFlag(pattern: string, flag: string): v
   if (idx !== -1) {
     mappings.splice(idx, 1);
   }
+}
+
+/**
+ * Return the pattern -> flag mappings as operation rules
+ * @returns one rule per flag
+ */
+export function getFeatureFlagRules(): OperationRule[] {
+  const flags = new Map<string, string[]>();
+  for (const { pattern, flag } of useOperationFeatureFlags()) {
+    flags.set(flag, [...(flags.get(flag) ?? []), pattern]);
+  }
+  return [...flags].map(([flag, patterns]) => ({
+    name: `The feature flag ${flag}`,
+    patterns,
+    matches: operationPatternMatches,
+    restricts: "the feature flags"
+  }));
 }
 
 /**

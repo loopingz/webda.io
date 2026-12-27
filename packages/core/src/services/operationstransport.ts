@@ -2,9 +2,36 @@ import { Service } from "./service.js";
 import { ServiceParameters } from "./serviceparameters.js";
 import { OperationDefinition } from "../core/icore.js";
 import { useInstanceStorage } from "../core/instancestorage.js";
+import type { OperationRule } from "../core/operationrules.js";
 import { operationPatternMatches } from "./featureflags.js";
 
 export { operationPatternMatches };
+
+/**
+ * Return a list of exposed operations as operation rules: an exclusion must name an operation, an inclusion only opens
+ * what it names, maybe registered later
+ * @param name - what to call the list in the messages
+ * @param patterns - e.g. `["*", "!User.Delete"]`
+ * @param serves - whether an operation is served with this list
+ * @returns the rules
+ */
+export function getExposureRules(
+  name: string,
+  patterns: string[],
+  serves: (operationId: string) => boolean = createOperationFilter(patterns)
+): OperationRule[] {
+  const matches = operationPatternMatches;
+  return [
+    { name, patterns: patterns.filter(p => !p.startsWith("!")), matches, optional: true },
+    {
+      name: `${name} (exclusion)`,
+      patterns: patterns.filter(p => p.startsWith("!")).map(p => p.substring(1)),
+      matches,
+      // An operation included by its id is served on purpose
+      serves: id => serves(id) && !patterns.includes(id)
+    }
+  ];
+}
 
 /**
  * Build an operation filter from transport patterns: `!` entries exclude, the others include (all when only exclusions, none when empty)
@@ -73,6 +100,13 @@ export abstract class OperationsTransport<
       }
     }
     return filtered;
+  }
+
+  /**
+   * @override
+   */
+  getOperationRules(): OperationRule[] {
+    return getExposureRules(`The operations of ${this.getName()}`, this.parameters.operations);
   }
 
   /**

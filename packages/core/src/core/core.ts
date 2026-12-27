@@ -11,6 +11,9 @@ import { Logger } from "../loggers/ilogger.js";
 import { getUuid, State, StateOptions, CustomConstructor } from "@webda/utils";
 import { ICore, AbstractService, OperationDefinitionInfo } from "./icore.js";
 import { emitCoreEvent } from "../events/events.js";
+import { logOperationRules, verifyOperationRules, type OperationRule } from "./operationrules.js";
+import { matchesAnyPattern } from "./operations.js";
+import { getFeatureFlagRules } from "../services/featureflags.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import { useApplication, useModel, useModelId } from "../application/hooks.js";
 import { checkModelRestrictions, warnUnbuiltReplacements } from "../models/restrict.js";
@@ -75,6 +78,11 @@ export interface CoreOptions {
    * with `debug: true` (`webda debug`) and with `--devMode`; it cannot be changed once the Core is created.
    */
   debug?: boolean;
+  /**
+   * Log the rules that name no operation instead of refusing to start. Set by the CLI for the commands of the `repair`
+   * phase, which correct them
+   */
+  repair?: boolean;
 }
 
 /**
@@ -113,6 +121,10 @@ export class Core implements ICore {
    */
   private instanceId: string;
   /**
+   * True once the application started with valid operation rules
+   */
+  protected operationRulesChecked = false;
+  /**
    * Contains all operations defined by services
    */
   protected operations: { [key: string]: OperationDefinitionInfo } = {};
@@ -144,6 +156,10 @@ export class Core implements ICore {
    * Debug mode, set at creation only: a private field without setter, so nothing can turn it on once the Core runs
    */
   readonly #debug: boolean;
+  /**
+   * Whether the Core runs a command correcting the rules, see {@link CoreOptions.repair}
+   */
+  readonly #repair: boolean;
 
   /**
    * Create a new Core
@@ -152,6 +168,7 @@ export class Core implements ICore {
    */
   constructor(application?: Application, options: CoreOptions = {}) {
     this.#debug = options.debug === true;
+    this.#repair = options.repair === true;
     useInstanceStorage().core = this;
     this.application = application || new UnpackedApplication(".");
     this.logger = new Logger(this.application.getWorkerOutput(), { class: "@webda/core" });
@@ -476,7 +493,42 @@ export class Core implements ICore {
     for (const service of this.initOrders) {
       await this.initService(service);
     }
+    this.checkOperationRules();
     await emitCoreEvent("Webda.Init.Services", this.services);
+  }
+
+  /**
+   * Return the rules of the services, the feature flags and the dry run that name operations
+   * @returns the rules
+   */
+  protected getOperationRules(): OperationRule[] {
+    const { enforce = [], exclude = [] } = this.getParameters().dryRun ?? {};
+    const matches = (operationId: string, pattern: string) => matchesAnyPattern([pattern], operationId);
+    return [
+      { name: "The dryRun.enforce parameter", patterns: enforce, matches },
+      { name: "The dryRun.exclude parameter", patterns: exclude, matches, optional: true },
+      ...getFeatureFlagRules(),
+      ...Object.values(this.services).flatMap(service => service?.getOperationRules() ?? [])
+    ];
+  }
+
+  /**
+   * Refuse to start with a rule that names an operation that does not exist: a policy, a feature flag or an exclusion
+   * left on an old id would protect nothing. The services have registered their operations and nothing is served yet
+   * @throws FatalInitError with every wrong rule, unless a command corrects them
+   */
+  protected checkOperationRules(): void {
+    const { errors, warnings } = verifyOperationRules(this.getOperationRules(), this.services);
+    warnings.forEach(message => this.log("WARN", message));
+    if (this.#repair) {
+      errors.forEach(message => this.log("ERROR", message));
+    } else if (errors.length > 0) {
+      const absent = errors.some(message => message.endsWith("not a registered operation"))
+        ? "\nIf the module of an operation is absent on purpose, name the operation in parameters.optionalOperations"
+        : "";
+      throw new WebdaError.FatalInitError(`Operation rules without effect:\n - ${errors.join("\n - ")}${absent}`);
+    }
+    this.operationRulesChecked = true;
   }
 
   /**
@@ -595,6 +647,9 @@ export class Core implements ICore {
     // Update the configuration
     this.configuration = newConfiguration;
     emitCoreEvent("Webda.Configuration.Applied", { configuration: newConfiguration, delta });
+    if (this.operationRulesChecked) {
+      logOperationRules(this.getOperationRules(), this.services);
+    }
   }
 
   /**

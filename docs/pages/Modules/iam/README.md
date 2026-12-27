@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/iam"
 ---
+
 # iam
 
 <!-- webda-video:webda-iam -->
+
 [![Webda IAM](https://i.ytimg.com/vi/7tmG2XbUAl4/hqdefault.jpg)](https://www.youtube.com/watch?v=7tmG2XbUAl4)
 <!-- /webda-video -->
 
@@ -51,6 +53,9 @@ the context and the operation input. A matching `deny` always wins; with no matc
 
 > With `scope: ["*"]`, **every** operation needs an allow, including login operations for anonymous callers:
 > attach a policy to `anonymous` for them, or narrow `scope`.
+
+A `scope`, a configured statement or a stored `deny` that names no registered operation stops the start, see
+[Rules that name operations](../../Concepts/Operations.md#rules-that-name-operations).
 
 ## Principals
 
@@ -100,6 +105,33 @@ are not literals are rejected. A condition that fails while evaluated refuses th
 policies at runtime; map them to a store. Their operations are always governed by IAM. Changes are applied after
 `reloadDelay` ms, and every `reloadInterval` seconds for multi-instance deployments. A stored policy may not reuse a
 configuration policy name. An invalid stored policy keeps the previous policies in force.
+
+A write is refused (`400`) when it would stop the next start of the application: a `deny` naming no registered operation,
+or a policy leaving a `deny` of another one incomplete, a deletion included.
+
+### Repairing the stored policies
+
+An upgrade can change the id of an operation: a stored `deny` left on the previous id stops the start, instead of silently
+opening the operation. This command runs in that state:
+
+```
+webda iam repair-policies
+webda iam repair-policies --policy Readers --from Post.Query --to Posts.Query
+webda iam repair-policies --policy Readers --from Post.Query --to Posts.Query --apply
+webda iam repair-policies --policy Readers --from Mailer.Send --remove --apply
+```
+
+Without option, it lists the rules to correct. `--policy` prints the change of a stored policy, and `--apply` writes it.
+
+- `--from` is an id or a pattern reported for this policy, as written in it. Only the reported statements change.
+- `--to` is the ids to write instead, separated by commas. They must name operations, and a `deny` must keep all that it
+  covered with the operation the report asks for: for a `deny` on `Post.*` that no longer covers the list, use
+  `--from 'Post.*' --to 'Post.*,Posts.Query'`. An `allow` on `Post.*` in the same policy is not changed.
+- An `allow` is only moved to the new id of the same operation. It is kept as it is when `--to` has anything else.
+- `--remove` only accepts an id that names no operation; a statement left without operation is removed.
+
+The command exits with `1` while there are rules to correct. Those of the configuration are corrected in the
+configuration.
 
 ## Coverage
 

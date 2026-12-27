@@ -555,8 +555,9 @@ export type CommandDefinition = {
    *   Used for build-time hooks (e.g. `@BuildCommand`).
    * - `"application"`: with the loaded application only, no Core. The method is static.
    * - `"packaging"`: after `Core.resolve()` without the configuration service bootstrap (`package`, `container build`).
+   * - `"repair"`: after `Core.init()`, which logs the rules that name no operation instead of stopping.
    */
-  phase?: "application" | "packaging" | "resolved" | "initialized";
+  phase?: "application" | "packaging" | "resolved" | "initialized" | "repair";
   /**
    * Run the Core in debug mode for this command (`webda debug`): `Core.isDebug()` returns true.
    */

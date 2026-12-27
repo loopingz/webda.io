@@ -15,6 +15,8 @@ import { parseSubjectKey, registerOperation, serializeSubjectKey, type Operation
 import { isModelRestricted } from "../models/restrict.js";
 import { isInternalModel } from "./domainservice.service.js";
 import { createOperationFilter } from "./operationstransport.js";
+import { operationPatternMatches } from "./featureflags.js";
+import type { OperationRule } from "../core/operationrules.js";
 
 /**
  * Represents a single audit log entry
@@ -278,6 +280,19 @@ export class AuditService extends Service<AuditServiceParameters> {
     }
     this.entries.push(entry);
     await entry.save();
+  }
+
+  /**
+   * @override
+   */
+  getOperationRules(): OperationRule[] {
+    return [
+      {
+        name: `The operations of ${this.getName()}`,
+        patterns: this.parameters.operations.map(p => p.replace(/^!/, "")),
+        matches: operationPatternMatches
+      }
+    ];
   }
 
   /**

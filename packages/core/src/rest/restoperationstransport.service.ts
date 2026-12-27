@@ -4,6 +4,7 @@ import { OperationsTransport, OperationsTransportParameters } from "../services/
 import { OperationDefinition } from "../core/icore.js";
 import { OpenAPIWebdaDefinition } from "./irest.js";
 import * as WebdaError from "../errors/errors.js";
+import { excerpt } from "../errors/excerpt.js";
 import { useRouter } from "./hooks.js";
 import { useLog } from "@webda/workout";
 import { HttpContext, type HttpMethodType } from "../contexts/httpcontext.js";
@@ -818,7 +819,7 @@ export class RESTOperationsTransport<
               const unknown = Object.keys(input).filter(key => key !== "q" && key !== "count");
               if (unknown.length > 0) {
                 throw new WebdaError.BadRequest(
-                  `Unknown query body field ${unknown.join(", ")}: the WebdaQL query goes in "q"`
+                  `Unknown query body field ${excerpt(unknown.join(", "))}: the WebdaQL query goes in "q"`
                 );
               }
             }

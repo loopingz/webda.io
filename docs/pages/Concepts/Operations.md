@@ -216,7 +216,12 @@ schema already serves (`X`, `Xs`, `createX`, `updateX`, `deleteX`):
 - leaving a subscription cancels the operation, so the generator's `finally` blocks run;
 - the `exposeOperations` parameter filters them with the transports' patterns (`["*", "!User.Delete"]`); every
   operation is exposed by default, `exposeOperations: []` exposes none (the opt-out), and a list of exclusions only
-  (`["!User.Delete"]`) means "all but these".
+  (`["!User.Delete"]`) means "all but these";
+- an exclusion also removes the fields of the model schema that stand for the operation: `!Users.Query` the list, its
+  subscriptions and the relations read with a query, `!User.Get` the object, its subscriptions and the links to it,
+  `!User.Create`, `!User.Update` and `!User.Delete` their mutation, `!Auth.Me` the current user. The inclusions do not
+  select the fields of the models: `[]` keeps them, and `["Posts.Query"]` serves every model too, with a warning at start.
+  To hide models from GraphQL, use its `models` parameter: `["*", "!MyApp/Invoice"]`, or the list of the ones to serve.
 
 ```graphql
 query {
@@ -276,6 +281,29 @@ Dry mode can be activated via:
    webda user delete <uuid> --dry-run
    ```
 3. **Programmatically**: Using the `runDryRun(fn)` helper in tests or scripts.
+
+## Input limits
+
+The input of an operation is parsed and sanitized before anything else runs. It can nest up to 1,000 levels of arrays
+and objects: beyond it, the request is refused with a `400` (`Input nests more than 1000 levels`), on every transport
+(REST, GraphQL arguments, gRPC and MCP). Most of the code that handles an input is recursive, so a deeper one would fail
+later, half-way through. Change the limit with `parameters.maxInputDepth`:
+
+```json
+{
+  "parameters": {
+    "maxInputDepth": 100
+  }
+}
+```
+
+The messages of a streamed input are not sanitized, so the limit does not apply to them, nor to a value read with the
+`raw` option of `getInput()`.
+
+An input that does not match its schema is a `400` whose `details.errors` lists the first 100 validation errors; the
+message ends with the number of the others (`; and 12 more`). The size of the error does not depend on the input: a path
+over 256 characters is cut in the middle (`/labels/aaaa...(1500 characters omitted)...aaaa/names/0`), a message or a
+parameter over 1,024 characters too, and fewer errors are listed when they exceed 128 KB.
 
 ## Operation lifecycle and transactions
 
@@ -365,6 +393,64 @@ between steps 3 and 4. To check a call without running it, use the two steps of 
 
 Over GraphQL the document is parsed before any operation is known; the arguments are sanitized and validated after the
 authorization.
+
+## Rules that name operations
+
+A `deny`, a feature flag or an exclusion that names an operation that does not exist protects nothing. Once every service
+is initialized, and before anything is served, `Core` compares the rules with the registered operations and **does not
+start** (`FatalInitError`) when one names no operation. The message has every wrong rule, with the id to use when only
+the singular or plural name of the model differs:
+
+```
+Operation rules without effect:
+ - The deny statement 0 of the IAM policy Readers names Post.Query, which is not a registered operation: use Posts.Query
+```
+
+| Rule                                                                                     | Names no operation |
+| ---------------------------------------------------------------------------------------- | ------------------ |
+| Feature flags, from the configuration or `registerOperationFeatureFlag()`                | does not start     |
+| `scope` and `policies` of the `IAMService`, and the `deny` statements of stored policies | does not start     |
+| `rules`, `requireCaptchaOperations` and `ignoreOperations` of `Fail2BanService`          | does not start     |
+| `!` exclusions of the transports' `operations` and of `exposeOperations` (GraphQL)       | does not start     |
+| `operations` of the `AuditService`                                                       | does not start     |
+| `dryRun.enforce` parameter                                                               | does not start     |
+| `dryRun.exclude` parameter                                                               | warning            |
+| Inclusions of the same lists of the transports                                           | warning            |
+| `allow` statements of stored IAM policies                                                | warning            |
+| `scopesSupported` of the OAuth and MCP services, scopes of the static OAuth clients      | warning            |
+
+The warnings are for the rules that only open what they name: they may wait for an operation registered after the start,
+or name the ones of another application. A pattern counts as one rule: it is right when it matches at least one
+operation. An operation that a restricting rule names must be registered by the `resolve()` or `init()` of a service.
+
+An exclusion that names the operations of a model but leaves some of them is a warning: `!Post.*` does not exclude
+`Posts.Query`, so the list is still served. Exclude `Posts.Query` too, or name each operation to exclude.
+
+The rules that restrict together are checked together: every `deny` of an `IAMService`, the feature flags, the rules of a
+`Fail2BanService`. When an operation changed id, one of them must name the new one. A warning tells when it is another
+rule than the one that covered the previous id: make sure that both apply to the same callers.
+
+A rule can name the operations of a module that some deployments do not have. Declare them in the parameters of the
+application, and the rule is a warning while none of them is registered:
+
+```jsonc
+{
+  "parameters": {
+    "optionalOperations": ["Mailer.*", "Audit.Query"]
+  }
+}
+```
+
+Each entry is an id or a `Service.*` pattern. As soon as one of its operations is registered, the entry has no effect:
+the rules are checked as the others, and a `deny` on `Mailer.Sned` stops the start.
+
+The `IAMPolicy` operations refuse to store a policy that would stop the next start. A policy written another way while
+the application runs, or a configuration updated at runtime, is reported as an error in the logs: it does not stop the
+application. A stored `deny` that stops the start is corrected with
+[`webda iam repair-policies`](../Modules/iam/README.md#repairing-the-stored-policies). The scopes of a token are not known before the request: a scope that names no
+operation gives access to nothing.
+
+A service adds its own rules with `getOperationRules()`.
 
 ## Feature flags
 

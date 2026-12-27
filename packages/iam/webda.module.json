@@ -132,6 +132,37 @@
         "title": "IAMService"
       },
       "Configuration": "lib/iam.service:IAMServiceParameters",
+      "commands": {
+        "iam repair-policies": {
+          "description": "List the IAM rules that name no operation, or correct a stored policy with --policy",
+          "method": "repairPolicies",
+          "args": {
+            "policy": {
+              "type": "string",
+              "description": "Name of the stored policy to correct"
+            },
+            "from": {
+              "type": "string",
+              "description": "Operation id or pattern to correct, as reported for the policy"
+            },
+            "to": {
+              "type": "string",
+              "description": "Operation ids or patterns to write instead, separated by commas"
+            },
+            "remove": {
+              "type": "boolean",
+              "default": false,
+              "description": "Remove an id that names no operation, instead of replacing it"
+            },
+            "apply": {
+              "type": "boolean",
+              "default": false,
+              "description": "Write the correction: it is only printed without this option"
+            }
+          },
+          "phase": "repair"
+        }
+      },
       "operations": {}
     }
   },

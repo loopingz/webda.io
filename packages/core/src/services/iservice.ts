@@ -3,6 +3,7 @@ import type { JSONed } from "@webda/models";
 import { State, StateOptions } from "@webda/utils";
 import { AsyncEventEmitterImpl, AsyncEventUnknown } from "../events/asynceventemitter.js";
 import { ServiceParameters } from "./serviceparameters.js";
+import type { CheckedOperation, OperationRule } from "../core/operationrules.js";
 
 /**
  * Service states type definition
@@ -116,6 +117,23 @@ export abstract class AbstractService<
    * Get OpenAPI replacements
    */
   abstract getOpenApiReplacements(): { [key: string]: string };
+
+  /**
+   * Return the rules of the service that name operations: the application does not start when one names an operation
+   * that does not exist
+   * @returns the rules, none by default
+   */
+  getOperationRules(): OperationRule[] {
+    return [];
+  }
+
+  /**
+   * Return the operation ids the service submits itself to the feature flags, the scopes and the authorizers
+   * @returns the ids, none by default
+   */
+  getCheckedOperations(): CheckedOperation[] {
+    return [];
+  }
 }
 
 /**

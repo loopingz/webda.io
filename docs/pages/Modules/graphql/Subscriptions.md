@@ -61,6 +61,29 @@ And with `globalSubscription: true`:
 |-------------|-------------|
 | `Aggregate` | Combined stream of the other subscriptions, selected as its fields |
 
+## Authorization
+
+A subscription is authorized like the operation it stands for: its feature flag, its `permission`, the scopes of the token,
+the MFA and the [authorizers](../../Concepts/Operations.md).
+
+| Subscription | Operation |
+|-------------|-------------|
+| `Posts`, `PostsEvents` | the query operation of the model (`Posts.Query`) |
+| `Post`, `PostEvents`, `Me`, `MeEvents` | the read operation of the model (`Post.Get`) |
+
+`canAct` still applies to each object, and an events subscription also needs `authorizeClientEvent(event, context)` of the
+store of the model, which refuses by default. The events of a service only depend on its own `authorizeClientEvent`.
+
+The operation is asked again each time the subscription delivers, with the session of the WebSocket. Once refused, the field is
+`null` and the subscription ends. The authorizers receive `renewal: true` then: a call is counted once, when the
+subscription opens. An event that `authorizeClientEvent` refuses is skipped.
+
+The session is the one of the request that opened the WebSocket: a session changed or revoked elsewhere is only seen by a
+permission or an authorizer that looks it up.
+
+A subscription on a streamed `@Operation()` is one call of the operation, authorized when it starts, as on the other
+transports.
+
 ## Event types
 
 An events subscription has one field per event of the model (its `WEBDA_EVENTS`: `Created`, `Updated`, `Patched`, `Deleted`, …), plus `latestEventTime: Long`. Each event field is the `Object` JSON scalar carrying the event payload (`{ object_id, object }` for `Created`, `{ object_id }` for `Deleted`, …), so it has no sub-selection.

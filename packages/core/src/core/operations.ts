@@ -130,12 +130,16 @@ export function checkOperationMfa(
  *
  * An operation that consumes a stream is checked once, before its first message is read, with `probe: false` and
  * `input` undefined: its messages are not submitted to the authorizers.
+ *
+ * `renewal: true` asks again for a call already authorized and still delivering (a GraphQL subscription), with the
+ * input it was authorized with: refuse a caller who lost the right, but do not count a new call, and do not trust what
+ * was cached on the context when it was authorized.
  */
 export type OperationAuthorizer = (
   context: OperationContext,
   operationId: string,
   operation: OperationDefinition,
-  options: { input?: any; probe: boolean }
+  options: { input?: any; probe: boolean; renewal?: boolean }
 ) => Promise<true | string | false>;
 
 /**

@@ -140,18 +140,34 @@ export function validateModelInput(model: any, action: string, input: any): void
 }
 
 /**
+ * Find the operation a DomainService registered for a model CRUD method, whatever its naming (`Memo.Get`,
+ * `Memos.Query`)
+ * @param model - model class
+ * @param method - the DomainService method of the operation
+ * @returns the operation id, or undefined when not registered
+ */
+export function findModelOperation(model: any, method: string): string | undefined {
+  const operations: Record<string, any> = useInstanceStorage().operations!;
+  return Object.keys(operations).find(
+    name => operations[name].method === method && operations[name].context?.model === model
+  );
+}
+
+/**
  * Enforce MFA pending guard, operation permission/MFA freshness, token scopes, and registered OperationAuthorizers
  * for a model CRUD action
  * @param model - model class
  * @param context - caller context
  * @param action - CRUD action ("get", "query", "create", "update", "delete")
  * @param input - optional input payload passed to authorizers
+ * @param renewal - true to ask again for a subscription still delivering
  */
 export async function enforceModelOperationPermission(
   model: any,
   context: any,
   action: string,
-  input: any
+  input: any,
+  renewal?: boolean
 ): Promise<void> {
   let storage: ReturnType<typeof useInstanceStorage> | undefined;
   try {
@@ -160,7 +176,8 @@ export async function enforceModelOperationPermission(
     return;
   }
   const session = context.getSession?.();
-  const primaryId = `${model.name}.${action.charAt(0).toUpperCase() + action.slice(1)}`;
+  const name = action.charAt(0).toUpperCase() + action.slice(1);
+  const primaryId = findModelOperation(model, `model${name}`) ?? `${model.name}.${name}`;
   const op =
     storage.operations?.[primaryId] ?? ({ id: primaryId, input: "void", output: "void" } as OperationDefinition);
   const opContext: OperationContext = Object.assign(Object.create(context), {
@@ -185,11 +202,9 @@ export async function enforceModelOperationPermission(
   ) {
     throw permissionDenied();
   }
+  const options = { input, probe: false, ...(renewal ? { renewal } : {}) };
   for (const authorizer of listOperationAuthorizers()) {
-    if (
-      authorizer !== scopeAuthorizer &&
-      (await authorizer(opContext, primaryId, op, { input, probe: false })) !== true
-    ) {
+    if (authorizer !== scopeAuthorizer && (await authorizer(opContext, primaryId, op, options)) !== true) {
       throw permissionDenied();
     }
   }

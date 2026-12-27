@@ -71,6 +71,9 @@ What to check:
   Webda 4 an operation that the class of the object restricts answers `404`, a query leaves the object out, and a query
   on a parent with a subclass restricting `query` has no total. See
   [Objects of a restricted subclass](../Concepts/Models/Models.md#objects-of-a-restricted-subclass).
+- In GraphQL, a list and its subscriptions (`Posts`, `PostsEvents`) are authorized as the query operation the model
+  registered, `Posts.Query` with the default `operationNaming`, like over REST: a token scope or a policy naming
+  `Post.Query` must name `Posts.Query`. See [Subscriptions](../Modules/graphql/Subscriptions.md#authorization).
 - In GraphQL, Webda 3 did not apply `restrict.get` and `restrict.query` to the query fields. Webda 4 does, on the
   subscriptions and the relations too.
 - Two kinds of models with `@Expose` had **no REST route** in Webda 3 without `root: true`: a child (`ModelParent`) of a

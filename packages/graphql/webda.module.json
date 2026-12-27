@@ -23,7 +23,7 @@
             "default": [
               "*"
             ],
-            "description": "Operations exposed as GraphQL fields next to the model schema, with the operation transports' patterns:\n`\"*\"`, `\"Service.*\"`, an exact id, `\"!Id\"` to exclude; `[]` exposes no operation",
+            "description": "Operations exposed as GraphQL fields next to the model schema, with the operation transports' patterns:\n`\"*\"`, `\"Service.*\"`, an exact id, `\"!Id\"` to exclude; `[]` exposes no operation.\nAn exclusion also removes the fields of a model: `\"!Posts.Query\"` its list and the subscriptions on it, `\"!Post.Get\"`\nthe reads of an object and the relations to it. The inclusions do not select them",
             "items": {
               "type": "string"
             },
@@ -113,7 +113,8 @@
         "type": "object",
         "title": "GraphQLService"
       },
-      "Configuration": "lib/graphql.service:GraphQLParameters"
+      "Configuration": "lib/graphql.service:GraphQLParameters",
+      "operations": {}
     }
   },
   "models": {},

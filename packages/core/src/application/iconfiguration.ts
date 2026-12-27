@@ -180,6 +180,11 @@ export type UnpackedConfiguration = {
       allowRequest?: boolean;
     };
     /**
+     * Operation ids or patterns (`"Mailer.*"`) of the modules this application may not have: a rule naming one of them
+     * does not stop the start while none of these operations is registered
+     */
+    optionalOperations?: string[];
+    /**
      * Allow any other type of parameters
      */
     [key: string]: any;

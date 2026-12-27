@@ -95,7 +95,7 @@ describe("module metadata on a fixture", () => {
 
   it("extracts @Command and @BuildCommand definitions", () => {
     const commands = buildCommands(session.ctx, classOf(session, "commands.service.ts", "Tooling"));
-    expect(Object.keys(commands)).toEqual(["greet", "build", "nameless-phase", "pack", "dev", "not-dev"]);
+    expect(Object.keys(commands)).toEqual(["greet", "build", "nameless-phase", "pack", "mend", "dev", "not-dev"]);
     expect(commands.greet).toEqual({
       description: "Say hello",
       method: "greet",
@@ -113,6 +113,7 @@ describe("module metadata on a fixture", () => {
     expect(commands.build).toEqual({ description: "Build it", method: "build", args: {}, phase: "resolved" });
     expect(commands["nameless-phase"]).toEqual({ description: "", method: "other", args: {} });
     expect(commands.pack).toEqual({ description: "Package it", method: "pack", args: {}, phase: "packaging" });
+    expect(commands.mend).toEqual({ description: "Repair it", method: "mend", args: {}, phase: "repair" });
     // `debug` is only written when true
     expect(commands.dev).toEqual({ description: "Develop it", method: "dev", args: {}, debug: true });
     expect(commands["not-dev"]).toEqual({ description: "Not in debug", method: "notDev", args: {} });

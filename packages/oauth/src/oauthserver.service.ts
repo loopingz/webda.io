@@ -12,12 +12,14 @@ import {
   type IssuedTokens,
   InvalidScope,
   InvalidTarget,
+  getScopeRule,
   listProtectedResources,
   listOperations,
   OFFLINE_ACCESS,
   Operation,
   OperationIdTransport,
   operationGlobs,
+  type OperationRule,
   parseScope,
   RefreshToken,
   resolveProtectedResources,
@@ -662,6 +664,17 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
    */
   protected delegableOperations(): string[] {
     return Object.keys(listOperations()).filter(id => !id.startsWith("OAuth."));
+  }
+
+  /** @override The scopes of the static clients: the ones of the registered clients are only known at runtime */
+  getOperationRules(): OperationRule[] {
+    const rules = [getScopeRule(`The scopesSupported of ${this.getName()}`, this.parameters.scopesSupported ?? [])];
+    for (const [id, client] of Object.entries(this.parameters.clients)) {
+      for (const name of ["allowedScopes", "defaultScope"] as const) {
+        rules.push(getScopeRule(`The ${name} of the OAuth client ${id}`, parseScope(client?.[name])));
+      }
+    }
+    return rules;
   }
 
   /**

@@ -311,13 +311,20 @@ The previous id is not accepted any more. With the default naming, what named `P
 `Posts.Query`:
 
 - **Token scopes**: `Post.Query` becomes `Posts.Query`. `Post.*` does not cover the list either: add `Posts.Query`. Add
-  `Auth.Me` to the tokens that read `Me`.
-- **IAM**: the `operations` of the policies, and the `scope` of the service. An `allow` left on `Post.Query` refuses the
-  list. A `deny` left on it, or a `scope` that only covers `Post.*`, **no longer applies to the list**: rename these
-  first. With a `scope` covering `Auth.Me`, a policy must allow it.
-- **Feature flags** mapped to `Post.Query` or `Post.*`: a flag left there no longer hides the list.
-- **Operation authorizers** comparing the `operationId`, and the `operations` patterns of the rules, the CAPTCHA and the
-  exemptions of `@webda/fail2ban`.
+  `Auth.Me` to the tokens that read `Me`. The scopes of a token are only known with the request, so the start does not
+  report them: a token left on the old id is refused.
+- **IAM**: the `operations` of the policies, stored ones included, and the `scope` of the service. With a `scope`
+  covering `Auth.Me`, a policy must allow it.
+- **Feature flags** mapped to `Post.Query` or `Post.*`.
+- **`@webda/fail2ban`**: the `operations` of the rules, `requireCaptchaOperations` and `ignoreOperations`.
+- **Operation authorizers** of the application comparing the `operationId`: nothing reports them, search your code.
+
+**The application does not start** while a `deny`, an IAM `scope`, a feature flag or a fail2ban rule is left on
+`Post.Query`, or covers it with `Post.*` while no rule of the same kind covers `Posts.Query`: the list would be open. The
+error names the rule and the id to use. Correct the stored policies before the upgrade, or with
+[`webda iam repair-policies`](../Modules/iam/README.md#repairing-the-stored-policies), which runs in that state. To keep a rule off the list on purpose, name each operation it covers (`Post.Get`, `Post.Create`...)
+instead of `Post.*`. More generally, a rule that names an operation that does not exist now stops the start, see
+[Rules that name operations](../Concepts/Operations.md#rules-that-name-operations).
 
 What was declared on `Posts.Query` for the other transports (`permission`, `maxMfaAge`, `featureFlag`) now applies to
 GraphQL too.
@@ -354,6 +361,9 @@ versions of Webda 4 ignored it.
 The `!` exclusions of the `operations` of a transport or of the `AuditService` were ignored once the application was
 started, and the REST actions of the models ignored the whole list. They now apply: an excluded operation leaves the
 transport. Review these lists before the upgrade.
+
+The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
+posts, its subscriptions and the relations to them.
 
 ## Node.js
 

@@ -29,6 +29,16 @@ export class GraphQLFixtureService extends Service {
   }
 
   /**
+   * Register the operations like a service of an application: the exclusions of GraphQL name them
+   * @returns this
+   */
+  resolve(): this {
+    super.resolve();
+    registerGraphQLFixture();
+    return this;
+  }
+
+  /**
    * Return counts
    * @param project - project id
    * @returns counts

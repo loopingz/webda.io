@@ -12,6 +12,7 @@ import type { CommandPhase } from "../services/command.js";
  * - All declared phases `"resolved"` → run `Core.resolve()` only (no service.init()).
  * - All declared phases `"packaging"` → run `Core.resolve()` only, without the configuration service bootstrap.
  * - All `undefined` or `"initialized"` → run `Core.init()` (full initialization).
+ * - All `"repair"` → run `Core.init()`, the rules that name no operation are logged, see {@link createCoreForCommand}.
  * - Mixed → throw with an error naming the command and conflicting phases.
  * - Empty array → `"initialized"` (no providers = safest fallback).
  *
@@ -39,7 +40,7 @@ export function selectPhase(phases: Array<CommandPhase | undefined>, cmdName: st
  *
  * It runs in debug mode for a command declaring `debug: true` (`webda debug`) or with the `--devMode` option
  * (`webda serve --devMode`). The mode is fixed for the life of the Core: nothing in the configuration or the
- * services can turn it on.
+ * services can turn it on. So is the repair mode, for a command of the `"repair"` phase.
  * @param app - the loaded application
  * @param cmdInfo - merged command info from `collectServiceCommands`
  * @param args - the parsed CLI arguments
@@ -48,10 +49,13 @@ export function selectPhase(phases: Array<CommandPhase | undefined>, cmdName: st
  */
 export function createCoreForCommand(
   app: Application,
-  cmdInfo: Pick<ServiceCommandInfo, "debug">,
+  cmdInfo: Pick<ServiceCommandInfo, "debug"> & Partial<Pick<ServiceCommandInfo, "phases">>,
   args: { devMode?: unknown } = {}
 ): Core {
-  return new Core(app, { debug: cmdInfo.debug === true || args.devMode === true });
+  return new Core(app, {
+    debug: cmdInfo.debug === true || args.devMode === true,
+    repair: cmdInfo.phases?.includes("repair")
+  });
 }
 
 /**

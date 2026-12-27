@@ -110,7 +110,7 @@ export interface CommandDefinition {
   /**
    * Phase
    */
-  phase?: "application" | "packaging" | "resolved" | "initialized";
+  phase?: "application" | "packaging" | "resolved" | "initialized" | "repair";
   /**
    * Run the Core in debug mode for this command
    */
@@ -1706,8 +1706,7 @@ export function buildCommands(ctx: AnalysisContext, cls: ClassDeclaration): Reco
           requires = (initializer as any).elements.filter((e: Node) => is.isStringLiteral(e)).map((e: any) => e.text);
         } else if (!isBuild && key === "phase" && is.isStringLiteral(initializer)) {
           const value = (initializer as any).text;
-          if (value === "application" || value === "packaging" || value === "resolved" || value === "initialized")
-            phase = value;
+          if (["application", "packaging", "resolved", "initialized", "repair"].includes(value)) phase = value;
         } else if (key === "debug" && initializer.kind === SyntaxKind.TrueKeyword) {
           debug = true;
         }

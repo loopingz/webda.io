@@ -1,10 +1,16 @@
 import {
+  Command,
+  getKnownOperations,
+  logOperationRules,
   OperationAuthorizer,
   OperationContext,
+  OperationRule,
   registerOperationAuthorizer,
   Service,
   ServiceParameters,
+  useCore,
   useCoreEvents,
+  verifyOperationRules,
   WebContext,
   WebdaError
 } from "@webda/core";
@@ -18,6 +24,7 @@ import {
   PolicyAttachment,
   PolicyDocument,
   PolicyRow,
+  PolicyStatement,
   validatePolicyDocument,
   validateStatements
 } from "./compiler.js";
@@ -169,6 +176,10 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
    */
   protected configRows: PolicyRow[] = [];
   /**
+   * Policies of the last build that are stored
+   */
+  protected storedPolicies: PolicyDocument[] = [];
+  /**
    * Names of the configuration policies
    */
   protected configNames = new Set<string>();
@@ -277,6 +288,147 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
   }
 
   /**
+   * Return the statements of policies as operation rules
+   * @param policies - the policies
+   * @param stored - true for the policies of the store
+   * @returns the rules: an `allow` that names nothing refuses, which is only a warning when it is stored
+   */
+  protected getPolicyRules(policies: PolicyDocument[], stored: boolean): OperationRule[] {
+    return policies.flatMap(({ name, statements }) =>
+      statements.map(({ sid, effect, operations }, index) => ({
+        name: `The ${effect} statement ${sid ?? index} of the ${stored ? "stored " : ""}IAM policy ${name}`,
+        patterns: operations,
+        matches: iamGlobMatch,
+        restricts: effect === "deny" ? `the deny statements of ${this.getName()}` : undefined,
+        optional: stored && effect === "allow"
+      }))
+    );
+  }
+
+  /**
+   * @override
+   */
+  getOperationRules(): OperationRule[] {
+    return this.getRulesWith(this.storedPolicies);
+  }
+
+  /**
+   * Return the operation rules the service would have with other stored policies
+   * @param stored - the stored policies
+   * @returns the rules of the scope, of the configuration and of these policies
+   */
+  protected getRulesWith(stored: PolicyDocument[]): OperationRule[] {
+    return [
+      {
+        name: `The scope of ${this.getName()}`,
+        patterns: this.parameters.scope,
+        matches: iamGlobMatch,
+        restricts: `the scope of ${this.getName()}`
+      },
+      ...this.getPolicyRules(this.parameters.policies, false),
+      ...this.getPolicyRules(stored, true)
+    ];
+  }
+
+  /**
+   * List the rules of the IAM service that name no operation, or correct one id of a stored policy
+   *
+   * Such a `deny` stops the start of the application, so this command runs without this check. The rules of the
+   * configuration are corrected in the configuration.
+   * @param policy - the stored policy to correct, none to list the rules
+   * @param from - the id to correct
+   * @param to - the ids to write instead, separated by commas
+   * @param remove - true to remove the id
+   * @param apply - true to write the correction, which is only printed otherwise
+   * @returns 0 when every rule names an operation, 1 when some are left to correct
+   */
+  @Command("iam repair-policies", {
+    description: "List the IAM rules that name no operation, or correct a stored policy with --policy",
+    phase: "repair"
+  })
+  async repairPolicies(
+    /** @description Name of the stored policy to correct */
+    policy?: string,
+    /** @description Operation id or pattern to correct, as reported for the policy */
+    from?: string,
+    /** @description Operation ids or patterns to write instead, separated by commas */
+    to?: string,
+    /** @description Remove an id that names no operation, instead of replacing it */
+    remove: boolean = false,
+    /** @description Write the correction: it is only printed without this option */
+    apply: boolean = false
+  ): Promise<number> {
+    if (policy !== undefined || from !== undefined || to !== undefined || remove || apply) {
+      const statements = this.correctStatements(policy, from, remove ? undefined : to, remove);
+      if (apply) {
+        await useRepository(IAMPolicy).patch(policy as any, { statements } as any);
+        this.log("INFO", `Policy ${policy} corrected`);
+        await this.build();
+      } else {
+        this.log("INFO", "Nothing is written without --apply");
+      }
+    }
+    const { errors, warnings } = verifyOperationRules(this.getOperationRules(), useCore().getServices());
+    errors.forEach(message => this.log("ERROR", message));
+    warnings.forEach(message => this.log("WARN", message));
+    this.log("INFO", `${errors.length} IAM rules to correct`);
+    return errors.length > 0 ? 1 : 0;
+  }
+
+  /**
+   * Correct an id in the statements of a stored policy that are reported for it, and print each change. The others are
+   * kept as they are, even when they have the same id
+   * @param name - the policy
+   * @param from - the id or pattern to replace
+   * @param to - the ids or patterns to write instead, separated by commas
+   * @param remove - true to write none
+   * @returns the statements of the corrected policy
+   * @throws an Error when the options are incomplete, when no statement is reported for the id, when an id to write
+   * names no operation, or when a `deny` would leave an operation that it covered or that the report asks for
+   */
+  protected correctStatements(name?: string, from?: string, to?: string, remove?: boolean): PolicyStatement[] {
+    if (!name || !from || (!to && !remove)) {
+      throw new Error("Use --policy <name> --from <id> with --to <ids> or --remove");
+    }
+    const services = useCore().getServices();
+    const stored = this.storedPolicies.filter(policy => policy.name === name);
+    const rules = this.getPolicyRules(stored, true);
+    const others = this.getRulesWith(this.storedPolicies.filter(policy => policy.name !== name));
+    const { findings } = verifyOperationRules([...others, ...rules], services);
+    const reported = rules.map(rule =>
+      findings.filter(finding => finding.rule === rule && finding.patterns.includes(from))
+    );
+    if (!reported.some(({ length }) => length > 0)) {
+      throw new Error(`${from} is not reported as wrong in a stored policy ${name}`);
+    }
+    const ids = remove ? [] : to!.split(",").map(id => id.trim());
+    const known = [...getKnownOperations(services)];
+    const wrong = ids.filter(id => !known.some(operation => iamGlobMatch(operation, id)));
+    if (wrong.length > 0) throw new Error(`${wrong.join(", ")} names no operation`);
+    const named = known.filter(id => iamGlobMatch(id, from));
+    if (remove && named.length > 0) {
+      throw new Error(`${from} names operations, it cannot be removed: ${named.join(", ")}`);
+    }
+    return stored[0].statements.flatMap((statement, index) => {
+      if (reported[index].length === 0) return [statement];
+      const label = rules[index].name;
+      const expected = [...named, ...reported[index].flatMap(finding => finding.operations)];
+      // What an `allow` gives is only moved to the new id of the same operation
+      if (statement.effect === "allow" && ids.some(id => !expected.includes(id))) {
+        this.log("WARN", `${label} is kept: it would allow more`);
+        return [statement];
+      }
+      const operations = [...new Set(statement.operations.flatMap(id => (id === from ? ids : [id])))];
+      const left = expected.filter(id => !operations.some(pattern => iamGlobMatch(id, pattern)));
+      if (statement.effect === "deny" && !remove && left.length > 0) {
+        throw new Error(`${label} would leave ${left.join(", ")}: name it in --to`);
+      }
+      this.log("INFO", `${label}: ${statement.operations.join(", ")} becomes ${operations.join(", ") || "nothing"}`);
+      return operations.length > 0 ? [{ ...statement, operations }] : [];
+    });
+  }
+
+  /**
    * Stop watching and drop the policies
    *
    * The authorizer stays registered: in-scope operations are refused during and after a graceful shutdown
@@ -366,20 +518,25 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
       return decision;
     }
     if (!options.probe) {
-      this.checkPolicyInput(operationId, options.input);
+      await this.checkPolicyInput(operationId, options.input);
     }
     return true;
   }
 
   /**
-   * Validate the input of an IAMPolicy write: models have no validate hook
+   * Validate the input of an IAMPolicy write: models have no validate hook. A policy naming an operation that does not
+   * exist, or leaving another one incomplete, is refused: the application would not start again
    * @param operationId - the operation id
    * @param input - the operation input
+   * @returns once the input is accepted
    * @throws WebdaError.BadRequest when invalid
    */
-  protected checkPolicyInput(operationId: string, input: any): void {
-    if (!/^IAMPolicy\.(Create|Update|Patch)$/.test(operationId) || !input) {
+  protected async checkPolicyInput(operationId: string, input: any): Promise<void> {
+    if (!/^IAMPolicy\.(Create|Update|Patch|Delete)$/.test(operationId) || !input) {
       return;
+    }
+    if (operationId === "IAMPolicy.Delete") {
+      return this.checkStoredRules(input.name);
     }
     try {
       if (operationId === "IAMPolicy.Create") {
@@ -396,6 +553,39 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
         throw new WebdaError.BadRequest(err.message);
       }
       throw err;
+    }
+    if (input.statements !== undefined) {
+      await this.checkStoredRules(input.name, input.statements);
+    }
+  }
+
+  /**
+   * Refuse a write of a policy that adds an error to the rules, which the next start would stop on. The errors that the
+   * write does not cause are left to the ones who correct them
+   * @param name - the policy
+   * @param statements - its new statements, undefined when it is deleted
+   * @throws WebdaError.BadRequest with the errors
+   */
+  protected async checkStoredRules(name: string, statements?: PolicyStatement[]): Promise<void> {
+    // Read again: another instance may have written since the last build
+    const current: PolicyDocument[] = [];
+    for await (const policy of useRepository(IAMPolicy).iterate("")) {
+      try {
+        current.push(validatePolicyDocument({ name: policy.name, statements: policy.statements }));
+      } catch {
+        // Not in force, the build reports it
+      }
+    }
+    const others = current.filter(policy => policy.name !== name);
+    const getErrors = (policies: PolicyDocument[]) =>
+      verifyOperationRules(this.getRulesWith(policies), useCore().getServices()).errors;
+    const before = getErrors(current);
+    const without = getErrors(others);
+    const caused = getErrors(statements ? [...others, { name, statements }] : others).filter(
+      error => !before.includes(error) || !without.includes(error)
+    );
+    if (caused.length > 0) {
+      throw new WebdaError.BadRequest(caused.join("\n"));
     }
   }
 
@@ -517,6 +707,7 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
         );
       }
     }
+    this.storedPolicies = policies;
     const attachmentRepository = tryRepository(IAMPolicyAttachment);
     if (attachmentRepository) {
       for await (const attachment of attachmentRepository.iterate("")) {
@@ -540,6 +731,7 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
       if (generation === this.generation && !this.stopped) {
         this.engine = engine;
       }
+      logOperationRules(this.getPolicyRules(this.storedPolicies, true), useCore().getServices());
     } catch (err) {
       useLog("ERROR", "IAM rebuild failed, keeping the previous policies", err);
     }

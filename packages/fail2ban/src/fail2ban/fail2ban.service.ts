@@ -6,6 +6,7 @@ import {
   OperationAuthorizer,
   OperationContext,
   OperationDefinition,
+  OperationRule,
   Service,
   ServiceParameters,
   WebContext,
@@ -286,6 +287,29 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
       off();
     }
     this.unsubscribers = [];
+  }
+
+  /**
+   * @override
+   */
+  getOperationRules(): OperationRule[] {
+    if (!this.parameters.enabled) return [];
+    const matches = (operationId: string, pattern: string) => new RegExp(pattern).test(operationId);
+    return [
+      ...this.parameters.rules.map(rule => ({
+        name: `The rule ${rule.id} of ${this.getName()}`,
+        patterns: rule.match.operations ?? [],
+        matches,
+        restricts: `the rules of ${this.getName()}`
+      })),
+      {
+        name: `The requireCaptchaOperations of ${this.getName()}`,
+        patterns: this.parameters.requireCaptchaOperations,
+        matches,
+        restricts: `the captcha of ${this.getName()}`
+      },
+      { name: `The ignoreOperations of ${this.getName()}`, patterns: this.parameters.ignoreOperations, matches }
+    ];
   }
 
   /**

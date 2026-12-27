@@ -227,7 +227,8 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
    */
   getSetCookieHeaders(): string[] {
     return Object.values(this._cookie ?? {}).map((c: Cookie) =>
-      stringifySetCookie({ ...c.options, name: c.name, value: c.value })
+      // maxAge is an accessor of CookieOptions: a spread alone would drop it
+      stringifySetCookie({ ...c.options, maxAge: c.options?.maxAge, name: c.name, value: c.value })
     );
   }
 

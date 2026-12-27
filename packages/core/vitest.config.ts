@@ -104,6 +104,7 @@ export default defineConfig({
       "src/services/protectedresources.spec.ts",
       "src/services/serviceparameters.spec.ts",
       "src/session/session.spec.ts",
+      "src/session/lifetime.spec.ts",
       "src/session/scope.spec.ts",
       "src/stores/*.spec.ts",
       "src/templates/*.spec.ts",

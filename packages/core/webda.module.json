@@ -479,11 +479,18 @@
         "properties": {
           "cookie": {
             "$ref": "#/definitions/CookieOptions",
-            "description": "Cookie configuration for session"
+            "description": "Cookie configuration for session\n\n`maxAge` is the idle lifetime of a session: the cookie and the session it carries expire that long after the\nlast response, and each response renews them"
           },
           "jwt": {
             "$ref": "#/definitions/JWTOptions",
             "description": "Options for issue JWT token\n\n`secretOrPublicKey` can be encrypted with `webda config encrypt`"
+          },
+          "maxLifetime": {
+            "description": "Longest life of an authenticated session whatever its activity, counted from the login: seconds, or a duration\nsuch as \"30d\"",
+            "type": [
+              "string",
+              "number"
+            ]
           },
           "type": {
             "description": "Type of the service",
@@ -4105,18 +4112,18 @@
           "$schema": "http://json-schema.org/draft-07/schema#",
           "WebdaModel": true,
           "additionalProperties": false,
-          "description": "Denylist entry for access tokens: `fam:<family>` or `user:<userId>` (with `notBefore`)",
+          "description": "Denylist entry for access tokens and cookie sessions: `fam:<family>`, `sid:<session>` or `user:<userId>` (with\n`notBefore`)",
           "properties": {
             "expiresAt": {
-              "description": "Removal time (ms): revocation time + access token lifetime",
+              "description": "Removal time (ms): revocation time + the longer of the access token and session lifetimes",
               "type": "number"
             },
             "key": {
-              "description": "`fam:<family>` or `user:<userId>`",
+              "description": "`fam:<family>`, `sid:<session>` or `user:<userId>`",
               "type": "string"
             },
             "notBefore": {
-              "description": "For `user:` entries: tokens issued before (ms) are rejected",
+              "description": "For `user:` entries: tokens and sessions issued before (ms) are rejected",
               "type": "number"
             }
           },
@@ -4131,18 +4138,18 @@
           "$schema": "http://json-schema.org/draft-07/schema#",
           "WebdaModel": true,
           "additionalProperties": false,
-          "description": "Denylist entry for access tokens: `fam:<family>` or `user:<userId>` (with `notBefore`)",
+          "description": "Denylist entry for access tokens and cookie sessions: `fam:<family>`, `sid:<session>` or `user:<userId>` (with\n`notBefore`)",
           "properties": {
             "expiresAt": {
-              "description": "Removal time (ms): revocation time + access token lifetime",
+              "description": "Removal time (ms): revocation time + the longer of the access token and session lifetimes",
               "type": "number"
             },
             "key": {
-              "description": "`fam:<family>` or `user:<userId>`",
+              "description": "`fam:<family>`, `sid:<session>` or `user:<userId>`",
               "type": "string"
             },
             "notBefore": {
-              "description": "For `user:` entries: tokens issued before (ms) are rejected",
+              "description": "For `user:` entries: tokens and sessions issued before (ms) are rejected",
               "type": "number"
             }
           },
@@ -4157,18 +4164,18 @@
           "$schema": "http://json-schema.org/draft-07/schema#",
           "WebdaModel": true,
           "additionalProperties": false,
-          "description": "Denylist entry for access tokens: `fam:<family>` or `user:<userId>` (with `notBefore`)",
+          "description": "Denylist entry for access tokens and cookie sessions: `fam:<family>`, `sid:<session>` or `user:<userId>` (with\n`notBefore`)",
           "properties": {
             "expiresAt": {
-              "description": "Removal time (ms): revocation time + access token lifetime",
+              "description": "Removal time (ms): revocation time + the longer of the access token and session lifetimes",
               "type": "number"
             },
             "key": {
-              "description": "`fam:<family>` or `user:<userId>`",
+              "description": "`fam:<family>`, `sid:<session>` or `user:<userId>`",
               "type": "string"
             },
             "notBefore": {
-              "description": "For `user:` entries: tokens issued before (ms) are rejected",
+              "description": "For `user:` entries: tokens and sessions issued before (ms) are rejected",
               "type": "number"
             }
           },

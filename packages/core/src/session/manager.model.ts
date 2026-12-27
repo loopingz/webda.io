@@ -4,7 +4,7 @@ import { Inject, Service } from "../services/service.js";
 
 import { CookieOptions, SecureCookie } from "./cookie.js";
 import { Context, isWebContext } from "../contexts/icontext.js";
-import { getUuid } from "@webda/utils";
+import { Duration, getUuid } from "@webda/utils";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { Session } from "./session.js";
 import { useCertificateResolver, useService, useUserResolver } from "../core/hooks.js";
@@ -77,6 +77,15 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
    * @param session
    */
   abstract save(context: Context, session: Session): Promise<void>;
+
+  /**
+   * Longest time (s) a session this manager wrote stays valid without being written again: revocations are kept at
+   * least that long by the {@link TokenService}
+   * @returns 0 when the manager keeps no session
+   */
+  getSessionTtl(): number {
+    return 0;
+  }
 
   /**
    * Build a stateless session from an access token (any transport)
@@ -254,8 +263,17 @@ export class CookieSessionParameters extends ServiceParameters {
   jwt?: JWTOptions;
   /**
    * Cookie configuration for session
+   *
+   * `maxAge` is the idle lifetime of a session: the cookie and the session it carries expire that long after the
+   * last response, and each response renews them
    */
   cookie?: CookieOptions;
+  /**
+   * Longest life of an authenticated session whatever its activity, counted from the login: seconds, or a duration
+   * such as "30d"
+   * @default 30d
+   */
+  maxLifetime?: number | string;
 
   /**
    * Load parameters and initialize cookie options
@@ -265,6 +283,7 @@ export class CookieSessionParameters extends ServiceParameters {
   load(params: any = {}): this {
     super.load(params);
     this.cookie = new CookieOptions(this.cookie || {});
+    this.maxLifetime = new Duration(this.maxLifetime ?? "30d").toSeconds();
     return this;
   }
 }
@@ -292,6 +311,18 @@ export class CookieSessionManager<
   sessionModel: Repository<ModelClass<SessionModel>>;
 
   /**
+   * What each request loaded: a save compares it with the session to end the one that was replaced
+   */
+  protected loaded = new WeakMap<object, { sid?: string; uuid?: string }>();
+
+  /**
+   * @override
+   */
+  getSessionTtl(): number {
+    return this.parameters.cookie.maxAge;
+  }
+
+  /**
    * @override
    */
   async load(context: Context): Promise<Session> {
@@ -310,29 +341,78 @@ export class CookieSessionManager<
       if (certSession) return certSession;
     }
     const session = new Session();
+    // maxAge also bounds a cookie signed without an expiry by an earlier version
     const cookie = await SecureCookie.load(
       this.parameters.cookie.name,
       session,
       context,
-      SecretString.unwrap(this.parameters.jwt)
+      SecretString.unwrap({ ...this.parameters.jwt, maxAge: this.parameters.cookie.maxAge })
     );
+    const sub = cookie.sub;
+    // Claims of the signer, written again by each save
+    for (const claim of ["exp", "iat", "sub"]) {
+      delete session[claim];
+    }
     if (this.sessionModel) {
-      if (cookie.sub) {
-        Object.assign(session, (await this.sessionModel.get(cookie.sub))?.session);
-        session.uuid = cookie.sub;
+      const stored = sub ? await this.sessionModel.get(sub) : undefined;
+      if (stored?.ttl > Date.now()) {
+        Object.assign(session, stored.session);
+        session.uuid = sub;
       }
       session.uuid ??= getUuid("base64");
-    } else {
-      Object.assign(session, cookie);
     }
     // Only bearer sessions carry a token scope: a browser session is never restricted
     delete session.scopes;
     delete session.clientId;
-    // A password change ends the sessions authenticated before it
-    if (await this.isOutdated(session)) {
+    if (await this.isEnded(session)) {
       session.logout();
     }
+    this.loaded.set(context, { sid: session.sid, uuid: session.uuid });
     return useCertificateResolver()?.mode === "factor" ? this.addCertificateFactor(context, session) : session;
+  }
+
+  /**
+   * Whether an authenticated session reached its longest lifetime, was revoked (logout, login or second factor that
+   * replaced it, revocation of its user) or is older than the last password change of its user
+   *
+   * Costs the cached denylist lookups of {@link TokenService.isSessionRevoked} and the user read of
+   * {@link SessionManager.isOutdated}
+   * @param session - loaded session
+   * @returns true when the session must be treated as anonymous
+   */
+  protected async isEnded(session: Session): Promise<boolean> {
+    if (session.userId === undefined) {
+      return false;
+    }
+    if (typeof session.authAt === "number" && Date.now() - session.authAt >= this.maxLifetimeMs()) {
+      return true;
+    }
+    if (await useService("TokenService").isSessionRevoked(session)) {
+      return true;
+    }
+    return this.isOutdated(session);
+  }
+
+  /**
+   * Longest life of an authenticated session
+   * @returns milliseconds
+   */
+  protected maxLifetimeMs(): number {
+    return <number>this.parameters.maxLifetime * 1000;
+  }
+
+  /**
+   * Seconds the session stays valid when it is written now: the idle lifetime, shortened so that an authenticated
+   * session never outlives its longest lifetime
+   * @param session - session to write
+   * @returns seconds, at least 1
+   */
+  protected remainingTtl(session: Session): number {
+    const idle = this.parameters.cookie.maxAge;
+    if (session.userId === undefined) {
+      return idle;
+    }
+    return Math.max(1, Math.min(idle, Math.floor((session.authAt + this.maxLifetimeMs() - Date.now()) / 1000)));
   }
 
   /**
@@ -345,39 +425,61 @@ export class CookieSessionManager<
     if (session.stateless) {
       return;
     }
+    if (session.userId !== undefined) {
+      // Authenticated without Session.login (or by an earlier version): gets an identity and a lifetime now
+      session.sid ??= getUuid("base64");
+      session.authAt ??= Date.now();
+    }
+    const loaded = this.loaded.get(context) ?? {};
+    const replaced = loaded.sid !== session.sid;
+    if (replaced && loaded.sid) {
+      await useService("TokenService").revokeSession(loaded.sid, this.getSessionTtl());
+    }
+    const ttl = this.remainingTtl(session);
+    const cookieOptions = Object.assign(new CookieOptions(this.parameters.cookie), { maxAge: ttl });
     const storedSession = session.transientAmr?.length
       ? Object.assign(new Session(), session, { amr: session.getPersistentAmr() })
       : session;
     // If store is found session info are stored in db
     if (this.sessionModel) {
+      // A login, a second factor or a logout never keeps the identifier the browser already had
+      if (replaced || !session.uuid) {
+        if (replaced && loaded.uuid && (await this.sessionModel.exists(loaded.uuid))) {
+          await this.sessionModel.delete(loaded.uuid);
+        }
+        session.uuid = replaced || !loaded.uuid ? getUuid("base64") : loaded.uuid;
+        storedSession.uuid = session.uuid;
+      }
+      this.loaded.set(context, { sid: session.sid, uuid: session.uuid });
       if (await this.sessionModel.exists(session.uuid)) {
         await this.sessionModel.update({
           uuid: session.uuid,
           session: storedSession,
-          ttl: Date.now() + this.parameters.cookie.maxAge * 1000
+          ttl: Date.now() + ttl * 1000
         });
       } else {
         await this.sessionModel.create({
           uuid: session.uuid,
           session: storedSession,
-          ttl: Date.now() + this.parameters.cookie.maxAge * 1000
+          ttl: Date.now() + ttl * 1000
         });
       }
       await SecureCookie.save(
         this.parameters.cookie.name,
         context,
         {},
-        SecretString.unwrap({ ...this.parameters.jwt, subject: session.uuid.toString() }),
-        this.parameters.cookie
+        SecretString.unwrap({ ...this.parameters.jwt, subject: session.uuid.toString(), expiresIn: ttl }),
+        cookieOptions
       );
       return;
     }
+    this.loaded.set(context, { sid: session.sid });
     await SecureCookie.save(
       this.parameters.cookie.name,
       context,
       storedSession,
-      SecretString.unwrap(this.parameters.jwt),
-      this.parameters.cookie
+      SecretString.unwrap({ ...this.parameters.jwt, expiresIn: ttl }),
+      cookieOptions
     );
   }
 }

@@ -886,6 +886,19 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
   }
 
   /**
+   * Logout everywhere: revoke every refresh token, access token and cookie session of the user, this one included
+   */
+  @Operation({ id: "Auth.LogoutAll", rest: { method: "post", path: "auth/logout/all" } })
+  async logoutAll(): Promise<void> {
+    const ctx = useContext<any>();
+    const userId = this.requireUser();
+    await runAsSystem(() => useService("TokenService").revokeUser(userId));
+    await this.emit("Authentication.Logout", { context: ctx, everywhere: true } as any);
+    this.metrics?.logout?.inc();
+    ctx.newSession();
+  }
+
+  /**
    * Exchange a refresh token
    * @param refreshToken - refresh token
    * @returns new tokens

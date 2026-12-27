@@ -4,6 +4,7 @@ import * as WebdaError from "../errors/errors.js";
 import { Service } from "./service.js";
 import { ServiceParameters } from "./serviceparameters.js";
 import { useCrypto } from "./cryptoservice.service.js";
+import { useService } from "../core/hooks.js";
 import { RefreshToken } from "../models/refreshtoken.model.js";
 import { RevokedAccess } from "../models/revokedaccess.model.js";
 import { covers, formatScope, InvalidScope, parseScope, type Scope } from "../session/scope.js";
@@ -449,16 +450,46 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
   }
 
   /**
+   * Whether a cookie session was ended: by its identifier (logout, or the login or second factor that replaced it),
+   * by its refresh family, or by a revocation of its user after the session last proved who it is
+   *
+   * Up to three denylist lookups, each cached like the ones of {@link isRevoked}
+   * @param session - session loaded by the session manager
+   * @returns true when the session must not be honored
+   */
+  async isSessionRevoked(session: Session): Promise<boolean> {
+    if (!this.parameters.revocationCheck) return false;
+    if (session.sid && (await this.lookupRevoked(`sid:${session.sid}`))) return true;
+    return this.isRevoked({
+      fam: session.refreshFamily,
+      sub: session.userId,
+      // A second factor verified after the revocation keeps the session that verified it
+      iatMs: Math.max(session.authAt ?? 0, session.mfaAt ?? 0)
+    } as AccessClaims);
+  }
+
+  /**
+   * End one cookie session
+   * @param sid - identifier of the session
+   * @param ttl - longest time (s) the session could still be presented
+   */
+  async revokeSession(sid: string, ttl: number): Promise<void> {
+    await this.denylist(`sid:${sid}`, undefined, ttl);
+  }
+
+  /**
    * Perform denylist
    * @param key - denylist key
    * @param notBefore - for user entries, tokens issued before are rejected (ms)
-   * @param accessTtl - longest lifetime (s) of the access tokens to reject, at least the `accessTtl` parameter
+   * @param accessTtl - longest lifetime (s) of what the entry rejects, at least the `accessTtl` parameter and the
+   * lifetime of a session of the session manager
    */
   protected async denylist(key: string, notBefore?: number, accessTtl: number = 0): Promise<void> {
+    const sessionTtl = useService("SessionManager").getSessionTtl();
     const entry = {
       key,
       notBefore,
-      expiresAt: Date.now() + Math.max(accessTtl, this.parameters.accessTtl) * 1000
+      expiresAt: Date.now() + Math.max(accessTtl, this.parameters.accessTtl, sessionTtl) * 1000
     };
     const ref = RevokedAccess.ref({ key } as any);
     try {

@@ -1,6 +1,7 @@
 import type sanitize from "sanitize-html";
 import { resolveInputSchema } from "../rest/binding.js";
-import { NotImplemented } from "../errors/errors.js";
+import { BadRequest, NotImplemented } from "../errors/errors.js";
+import { useParameters } from "../application/hooks.js";
 import { useModelMetadata } from "../core/hooks.js";
 
 /**
@@ -32,6 +33,41 @@ export class SanitizerUnavailable extends NotImplemented {
     );
     this.cause = cause;
   }
+}
+
+/**
+ * Levels of nesting a client input can have when `parameters.maxInputDepth` does not say otherwise
+ *
+ * Far above any hand-written document, and below what the code that handles the input after its sanitization can
+ * walk: most of it is recursive (copies, serializers, the application itself).
+ */
+export const DEFAULT_MAX_INPUT_DEPTH = 1000;
+
+/**
+ * A client input nests more arrays and objects than `parameters.maxInputDepth`
+ */
+export class InputTooDeep extends BadRequest {
+  /**
+   * Create a new InputTooDeep
+   * @param maxDepth - the levels an input can have
+   */
+  constructor(maxDepth: number) {
+    super(`Input nests more than ${maxDepth} levels`);
+  }
+}
+
+/**
+ * The levels of nesting a client input can have: `parameters.maxInputDepth` of the application
+ * @returns the configured limit, the default one without application or when it is not a positive number
+ */
+function getMaxInputDepth(): number {
+  let configured: unknown;
+  try {
+    configured = useParameters()?.maxInputDepth;
+  } catch {
+    // Outside an application
+  }
+  return typeof configured === "number" && configured > 0 ? configured : DEFAULT_MAX_INPUT_DEPTH;
 }
 
 /**
@@ -205,10 +241,14 @@ function sanitizeMarkdownText(value: string): string {
     if (edits.length === 0) {
       return bom + text;
     }
-    // From the end, so the offsets of the edits still to apply stay valid
-    for (const [start, end, replacement] of edits.sort((a, b) => b[0] - a[0])) {
-      text = text.slice(0, start) + replacement + text.slice(end);
+    // The edits never overlap: the result is joined once, whatever their number
+    const pieces: string[] = [];
+    let position = 0;
+    for (const [start, end, replacement] of edits.sort((a, b) => a[0] - b[0])) {
+      pieces.push(text.slice(position, start), replacement);
+      position = end;
     }
+    text = pieces.join("") + text.slice(position);
   }
   // Still not clean: nothing of it is trusted. As text it holds no `<` anymore, so no raw HTML, autolink nor
   // `<destination>`; the links and the definitions that are left are broken too (`](` and `]:` escaped), since their
@@ -273,43 +313,82 @@ export async function sanitizeMarkdown(value: string): Promise<string> {
 }
 
 /**
- * The mode of a path
+ * Where a value stands among the paths of the options, followed from the root one key at a time
+ *
+ * Only what can still match below the value is kept, so a value costs the same at any depth.
+ */
+type PathState = {
+  /**
+   * Number of keys from the root
+   */
+  length: number;
+  /**
+   * The mode patterns whose first `length` segments are the ones of the path
+   */
+  patterns: ModePattern[];
+  /**
+   * The mode of the longest deep pattern (`a.**`) the path is at or below
+   */
+  deepMode?: string;
+  /**
+   * What is left of the `raw` paths once the keys of the path are removed from their start
+   */
+  raw: string[];
+};
+
+/**
+ * The state of the root of an input
+ * @param patterns - the modes, their path split in segments
+ * @param raw - the `raw` option
+ * @returns the state
+ */
+function rootState(patterns: ModePattern[], raw?: SanitizeInputOptions["raw"]): PathState {
+  return {
+    length: 0,
+    patterns,
+    deepMode: patterns.find(pattern => pattern.deep && pattern.segments.length === 0)?.mode,
+    raw: Array.isArray(raw) ? raw : []
+  };
+}
+
+/**
+ * The state of a child of a value
+ * @param state - the state of the value
+ * @param key - the key of the child, or its index
+ * @returns the state of the child
+ */
+function childState(state: PathState, key: string | number): PathState {
+  if (state.patterns.length === 0 && state.raw.length === 0) {
+    // Nothing named by the options is below: true of most of an input
+    return state;
+  }
+  const name = String(key);
+  const length = state.length + 1;
+  const patterns = state.patterns.filter(function continues({ segments }) {
+    return segments.length >= length && (segments[state.length] === "*" || segments[state.length] === name);
+  });
+  const prefix = `${name}.`;
+  return {
+    length,
+    patterns,
+    // The first of the patterns of the same length wins, a longer one overrides it
+    deepMode: patterns.find(pattern => pattern.deep && pattern.segments.length === length)?.mode ?? state.deepMode,
+    raw: state.raw.filter(path => path.startsWith(prefix)).map(path => path.slice(prefix.length))
+  };
+}
+
+/**
+ * The mode of the value at a state
  *
  * The first pattern with the same segments wins (`*` matching any); else the deep pattern (`a.**`) with the longest
  * prefix of the path, so a mode named for an attribute of a free-form value overrides the mode of the value.
- * @param patterns - the modes, their path split in segments
- * @param segments - the path of a value
+ * @param state - the state
  * @returns the mode, undefined for the default
  */
-function getMode(patterns: ModePattern[], segments: string[]): string | undefined {
-  /**
-   * Check whether the segments of a pattern match the start of the path
-   * @param pattern - the pattern
-   * @returns true when each segment of the pattern is `*` or the segment of the path at its index
-   */
-  const prefixOf = function prefixOf(pattern: ModePattern): boolean {
-    return pattern.segments.every(function sameSegment(part, i) {
-      return part === "*" || part === segments[i];
-    });
-  };
-  const exact = patterns.find(
-    pattern => !pattern.deep && pattern.segments.length === segments.length && prefixOf(pattern)
+function getMode(state: PathState): string | undefined {
+  return (
+    state.patterns.find(pattern => !pattern.deep && pattern.segments.length === state.length)?.mode ?? state.deepMode
   );
-  if (exact) {
-    return exact.mode;
-  }
-  let deepest: ModePattern | undefined;
-  for (const pattern of patterns) {
-    if (
-      pattern.deep &&
-      pattern.segments.length <= segments.length &&
-      (!deepest || pattern.segments.length > deepest.segments.length) &&
-      prefixOf(pattern)
-    ) {
-      deepest = pattern;
-    }
-  }
-  return deepest?.mode;
 }
 
 /**
@@ -369,57 +448,145 @@ function sanitizeText(
 }
 
 /**
- * Sanitize every string of a parsed JSON value
- *
- * Nothing is written to the value: arrays and objects are built again, an object from its own entries
- * (`Object.fromEntries` defines own properties, so no key of the client can reach a setter or a prototype).
- * @param value - the value
- * @param options - the sanitization options
- * @param patterns - the modes, their path split in segments
- * @param segments - the path of the value
- * @param state - what the pass could not do
- * @returns the sanitized value
+ * An array or an object being sanitized
  */
-function sanitizeValue(
-  value: any,
-  options: SanitizeInputOptions,
-  patterns: ModePattern[],
-  segments: string[],
-  state: SanitizeState
-): any {
-  if (typeof value === "string") {
-    // The root of an input has an empty path: it matches no pattern, so it is never a text with a mode
-    return sanitizeText(value, getMode(patterns, segments), options, state);
-  }
+type SanitizeFrame = {
   /**
-   * Sanitize an item of an array or a value of an object
-   * @param child - the item or the value
-   * @param key - its index or its key
-   * @returns the sanitized child, or the child itself when its key is one of the `raw` ones
+   * The copy of an array, its items replaced one after the other
    */
-  const sanitizeChild = function sanitizeChild(child: any, key: string): any {
-    const path = [...segments, key];
-    if (Array.isArray(options.raw) && options.raw.includes(path.join("."))) {
-      return child;
-    }
-    return sanitizeValue(child, options, patterns, path, state);
-  };
+  items?: any[];
+  /**
+   * The entries of an object, their values replaced one after the other
+   */
+  entries?: [string, any][];
+  /**
+   * The object has no prototype
+   */
+  bare?: boolean;
+  /**
+   * Index of the child to sanitize next
+   */
+  next: number;
+  /**
+   * Where the array or the object stands among the paths of the options
+   */
+  path: PathState;
+};
+
+/**
+ * Start the sanitization of an array or an object
+ * @param value - the value
+ * @param path - its state
+ * @returns the frame to walk, undefined when the value has nothing to sanitize inside
+ */
+function openFrame(value: any, path: PathState): SanitizeFrame | undefined {
   if (Array.isArray(value)) {
-    return value.map((item, index) => sanitizeChild(item, String(index)));
+    return { items: value.slice(), next: 0, path };
   }
   if (value !== null && typeof value === "object") {
     const prototype = Object.getPrototypeOf(value);
     // Anything else (a Date...) is not JSON: it holds no client text and is handed over as it is
     if (prototype === Object.prototype || prototype === null) {
-      const copy = Object.fromEntries(
-        Object.entries(value)
-          .filter(([key]) => !isUnsafeKey(key))
-          .map(([key, child]) => [key, sanitizeChild(child, key)])
-      );
-      return prototype === null ? Object.setPrototypeOf(copy, null) : copy;
+      return {
+        entries: Object.entries(value).filter(([key]) => !isUnsafeKey(key)),
+        bare: prototype === null,
+        next: 0,
+        path
+      };
     }
   }
-  return value;
+  return undefined;
+}
+
+/**
+ * The sanitized array or object of a frame whose children are all sanitized
+ * @param frame - the frame
+ * @returns the array or the object
+ */
+function closeFrame(frame: SanitizeFrame): any {
+  if (frame.items) {
+    return frame.items;
+  }
+  const copy = Object.fromEntries(frame.entries);
+  return frame.bare ? Object.setPrototypeOf(copy, null) : copy;
+}
+
+/**
+ * Sanitize every string of a parsed JSON value
+ *
+ * Nothing is written to the value: arrays and objects are built again, an object from its own entries
+ * (`Object.fromEntries` defines own properties, so no key of the client can reach a setter or a prototype).
+ *
+ * The walk is not recursive and does the same work for a value at any depth.
+ * @param value - the value
+ * @param options - the sanitization options
+ * @param patterns - the modes, their path split in segments
+ * @param maxDepth - the levels of nesting the value can have
+ * @param state - what the pass could not do
+ * @returns the sanitized value
+ * @throws InputTooDeep when the value nests more levels
+ */
+function sanitizeValue(
+  value: any,
+  options: SanitizeInputOptions,
+  patterns: ModePattern[],
+  maxDepth: number,
+  state: SanitizeState
+): any {
+  const root = rootState(patterns, options.raw);
+  if (typeof value === "string") {
+    // The root of an input has an empty path: it matches no pattern, so it is never a text with a mode
+    return sanitizeText(value, getMode(root), options, state);
+  }
+  const first = openFrame(value, root);
+  if (!first) {
+    return value;
+  }
+  // The arrays and the objects from the root to the value being sanitized
+  const frames = [first];
+  /**
+   * Replace the child being sanitized of an array or an object, and go to the next one
+   * @param frame - the frame of the array or the object
+   * @param child - the sanitized child
+   */
+  const replace = function replace(frame: SanitizeFrame, child: any) {
+    if (frame.items) {
+      frame.items[frame.next++] = child;
+    } else {
+      frame.entries[frame.next++][1] = child;
+    }
+  };
+  for (;;) {
+    const frame = frames[frames.length - 1];
+    if (frame.next === (frame.items ?? frame.entries).length) {
+      const copy = closeFrame(frame);
+      frames.pop();
+      if (frames.length === 0) {
+        return copy;
+      }
+      replace(frames[frames.length - 1], copy);
+      continue;
+    }
+    const [key, child] = frame.items ? [frame.next, frame.items[frame.next]] : frame.entries[frame.next];
+    if (child === null || (typeof child !== "string" && typeof child !== "object")) {
+      // Not written: a hole of an array stays one
+      frame.next++;
+      continue;
+    }
+    const path = childState(frame.path, key);
+    if (frame.path.raw.includes(String(key))) {
+      frame.next++;
+    } else if (typeof child === "string") {
+      replace(frame, sanitizeText(child, getMode(path), options, state));
+    } else {
+      const opened = openFrame(child, path);
+      if (!opened) {
+        frame.next++;
+      } else if (frames.push(opened) > maxDepth) {
+        throw new InputTooDeep(maxDepth);
+      }
+    }
+  }
 }
 
 /**
@@ -431,18 +598,20 @@ function sanitizeValue(
  * @param options - the sanitize-html options, and the paths sanitized another way
  * @returns the sanitized value
  * @throws SanitizerUnavailable when a text is Markdown and micromark is not installed
+ * @throws InputTooDeep when the value nests more arrays and objects than `parameters.maxInputDepth`
  */
 export async function sanitizeInputWith<T = any>(value: T, options: SanitizeInputOptions): Promise<T> {
   const patterns = compileModes(options.modes);
   sanitizeHtml ??= (await import("sanitize-html")).default;
   const state: SanitizeState = { markdownNeeded: false };
-  const result = sanitizeValue(value, options, patterns, [], state);
+  const maxDepth = getMaxInputDepth();
+  const result = sanitizeValue(value, options, patterns, maxDepth, state);
   if (!state.markdownNeeded) {
     return result as T;
   }
   // The first Markdown text of the process: import micromark, then sanitize the value again, as it was received
   await loadMarkdown();
-  return sanitizeValue(value, options, patterns, [], state) as T;
+  return sanitizeValue(value, options, patterns, maxDepth, state) as T;
 }
 
 /**
@@ -467,7 +636,7 @@ function compileModes(modes: SanitizeModes = {}): ModePattern[] {
  * @returns the mode (`none`, `html` or `markdown`), undefined for the default sanitization
  */
 export function getSanitizeMode(modes: SanitizeModes, path: string[]): string | undefined {
-  return getMode(compileModes(modes), path);
+  return getMode(path.reduce(childState, rootState(compileModes(modes))));
 }
 
 /**
@@ -506,6 +675,7 @@ export function getModelSanitizeModes(model: any): SanitizeModes {
  * @param value - the parsed JSON value
  * @param options - sanitize-html options replacing the defaults, and the paths sanitized another way
  * @returns the sanitized value
+ * @throws InputTooDeep when the value nests more arrays and objects than `parameters.maxInputDepth`
  */
 export async function sanitizeInput<T = any>(value: T, options: SanitizeInputOptions = {}): Promise<T> {
   return sanitizeInputWith(value, { ...DEFAULT_SANITIZE_OPTIONS, ...options });

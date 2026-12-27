@@ -7,6 +7,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -66,17 +67,21 @@ describe("the cache of Vitest", () => {
    */
   function run(): string {
     const { VITEST: _vitest, ...env } = process.env;
-    const { status, stdout, stderr } = spawnSync(process.execPath, [join(vitest, "vitest.mjs"), "run", "--root", dir], {
-      cwd: dir,
-      encoding: "utf8",
-      env: {
-        ...env,
-        NO_COLOR: "1",
-        FORCE_COLOR: "0",
-        VITEST_FS_MODULE_CACHE: "true",
-        VITEST_FS_MODULE_CACHE_PATH: join(dir, "cache")
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      [join(vitest, "vitest.mjs"), "run", "--root", dir, "--reporter=default"],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        env: {
+          ...env,
+          NO_COLOR: "1",
+          FORCE_COLOR: "0",
+          VITEST_FS_MODULE_CACHE: "true",
+          VITEST_FS_MODULE_CACHE_PATH: join(dir, "cache")
+        }
       }
-    });
+    );
     if (status) return stdout + stderr;
     return readFileSync(join(dir, "result.txt"), "utf8");
   }
@@ -102,7 +107,13 @@ it("shows the code", () => {
     mkdirSync(copy, { recursive: true });
     cpSync(join(here, "../lib"), join(copy, "lib"), { recursive: true });
     cpSync(join(here, "../package.json"), join(copy, "package.json"));
-    symlinkSync(join(here, "../node_modules"), join(copy, "node_modules"), "junction");
+    // Not its whole node_modules: on Windows a relative link in there is not followed through a junction
+    mkdirSync(join(copy, "node_modules"));
+    symlinkSync(
+      realpathSync(join(here, "../node_modules/typescript")),
+      join(copy, "node_modules/typescript"),
+      "junction"
+    );
     expect(run()).toBe("false");
 
     // Another version, that generates something else
@@ -197,6 +208,31 @@ export class Task extends Model { at: Stamp; }
       expect(keys()[0]).not.toBe(second[0]);
     } finally {
       plugin.buildEnd();
+    }
+  });
+
+  it("knows the files of a project opened through a link", () => {
+    write(
+      "src/task.model.ts",
+      `import { Model } from "@webda/models";\nexport class Task extends Model { at: Date; }\n`
+    );
+    const link = `${dir}-link`;
+    symlinkSync(dir, link, "junction");
+    const plugin: any = webdaContentMapper();
+    plugin.configResolved({ root: link });
+    let generator: (file: { id: string }) => string;
+    plugin.configureVitest({ defineCacheKeyGenerator: (defined: any) => (generator = defined) });
+    try {
+      for (const folder of [dir, link]) {
+        const id = join(folder, "src/task.model.ts");
+        expect(generator!({ id }), folder).toHaveLength(128);
+        const { code, map } = plugin.transform(readFileSync(id, "utf8"), id);
+        expect(code).toContain("get at(): Date");
+        expect(map.sources).toEqual([id]);
+      }
+    } finally {
+      plugin.buildEnd();
+      unlinkSync(link);
     }
   });
 

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { SourceMap } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -76,6 +76,26 @@ describe("source maps of the Vite plugin", () => {
     return [lines.length - 1, lines.at(-1)!.length];
   }
 
+  it("transforms the files of a project opened through a link", async () => {
+    write("src/task.model.ts", TASK);
+    const link = `${dir}-link`;
+    symlinkSync(dir, link, "junction");
+    const server = await createServer({
+      root: link,
+      configFile: false,
+      logLevel: "silent",
+      server: { middlewareMode: true, ws: false, watch: null },
+      plugins: [webdaContentMapper()]
+    });
+    try {
+      const { code } = (await server.transformRequest(join(link, "src", "task.model.ts"), { ssr: true }))!;
+      expect(code).toContain(`["created"]`);
+    } finally {
+      await server.close();
+      unlinkSync(link);
+    }
+  });
+
   describe.each([
     ["LF", "\n"],
     ["CRLF", "\r\n"]
@@ -91,11 +111,16 @@ describe("source maps of the Vite plugin", () => {
       const vitest = join(here, "..", "node_modules", "vitest");
       symlinkSync(vitest, join(dir, "node_modules", "vitest"), "junction");
       const { VITEST: _vitest, ...env } = process.env;
-      const run = spawnSync(process.execPath, [join(vitest, "vitest.mjs"), "run", "--root", dir], {
-        cwd: dir,
-        encoding: "utf8",
-        env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" }
-      });
+      // On GitHub, Vitest adds a reporter that writes each stack a second time
+      const run = spawnSync(
+        process.execPath,
+        [join(vitest, "vitest.mjs"), "run", "--root", dir, "--reporter=default"],
+        {
+          cwd: dir,
+          encoding: "utf8",
+          env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" }
+        }
+      );
       const output = run.stdout + run.stderr;
       expect(output).toContain("Error: here");
       const frames = [...output.matchAll(/(src\/task\.\w+\.ts):(\d+):(\d+)/g)].map(match => match.slice(1).join(":"));

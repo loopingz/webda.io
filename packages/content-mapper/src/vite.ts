@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
+import { fileFinder } from "./paths.ts";
 import { WarmSession } from "./session.ts";
 import { rewrittenSourceMap } from "./source-maps.ts";
 
@@ -48,19 +49,23 @@ export function webdaContentMapper(
   options: WebdaContentMapperOptions = {}
 ): Plugin & { configureVitest(context: VitestContext): void } {
   const include = options.include ?? /^(?!.*node_modules).*(?<!\.d)\.(ts|wts)$/;
-  let session: WarmSession | undefined;
-  let inputs: ReturnType<WarmSession["inputs"]> | undefined;
+  let program: { session: WarmSession; find: ReturnType<typeof fileFinder>; digest?: string } | undefined;
   let root = process.cwd();
   /**
    * The resident program, opened when it is first needed
    * @returns it
    */
-  const open = () =>
-    (session ??= new WarmSession({ configFile: resolve(root, options.tsconfig ?? "tsconfig.json"), cwd: root }));
+  const open = () => {
+    if (!program) {
+      const session = new WarmSession({ configFile: resolve(root, options.tsconfig ?? "tsconfig.json"), cwd: root });
+      program = { session, find: fileFinder(session.fileNames) };
+    }
+    return program;
+  };
   /** Forget the program and what it read. */
   const close = () => {
-    session?.dispose();
-    session = inputs = undefined;
+    program?.session.dispose();
+    program = undefined;
   };
   return {
     name: "webda-content-mapper",
@@ -80,10 +85,12 @@ export function webdaContentMapper(
     configureVitest(context) {
       const key = fingerprint();
       context.defineCacheKeyGenerator?.(({ id }) => {
-        const file = id.split("?")[0].replace(/\\/g, "/");
+        const file = id.split("?")[0];
         if (!include.test(file)) return key;
-        inputs ??= open().inputs();
-        return inputs.files.has(file) ? key + inputs.digest : key;
+        const opened = open();
+        if (!opened.find(file)) return key;
+        opened.digest ??= opened.session.digest();
+        return key + opened.digest;
       });
     },
     /**
@@ -103,7 +110,8 @@ export function webdaContentMapper(
       if (!include.test(file)) {
         return undefined;
       }
-      const outcome = open().transform(file, code);
+      const { session, find } = open();
+      const outcome = session.transform(find(file) ?? file, code);
       if (!outcome.editCount) {
         return undefined;
       }

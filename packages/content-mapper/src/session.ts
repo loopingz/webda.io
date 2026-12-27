@@ -129,23 +129,30 @@ export class WarmSession {
    * @returns the source file count
    */
   get fileCount(): number {
-    return this.project().program.getSourceFileNames().length;
+    return this.fileNames.length;
+  }
+
+  /**
+   * Names of the files in the resident program.
+   * @returns them, with "/" even on Windows
+   */
+  get fileNames(): readonly string[] {
+    return this.project().program.getSourceFileNames();
   }
 
   /**
    * Identify what the generated code of a file can depend on, as it is on the disk: the options and every file of the
    * program, those of the packages included.
-   * @returns the files of the program, and a digest of them all
+   * @returns a digest of them all
    */
-  inputs(): { files: Set<string>; digest: string } {
+  digest(): string {
     const { program } = this.project();
-    const files = new Set<string>(program.getSourceFileNames());
     const hash = createHash("sha256").update(JSON.stringify(program.getCompilerOptions()));
-    for (const file of files) {
+    for (const file of program.getSourceFileNames()) {
       const content = readFileSync(file);
       hash.update(`\0${file}\0${content.length}\0`).update(content);
     }
-    return { files, digest: hash.digest("hex") };
+    return hash.digest("hex");
   }
 
   /**

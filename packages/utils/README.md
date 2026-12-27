@@ -103,6 +103,41 @@ type SessionAttributes = Attributes<Session>; // every non-method key
 The decorator factories `createClassDecorator`, `createPropertyDecorator` and
 `createMethodDecorator` come from `@webda/decorators`.
 
+### Requests to an address you did not choose
+
+A webhook, a subscription sink, a metadata document: an address typed by a user or sent by a third party is requested
+by your server, from inside your network. `outboundRequest` (Node only) sends it under an `OutboundPolicy`:
+
+```typescript
+import { checkOutboundUrl, outboundRequest, OutboundError } from "@webda/utils";
+
+// When the address is stored: scheme, credentials, host list, and the address when the host is one
+checkOutboundUrl(webhook.url);
+
+// When it is requested
+const { status, headers, body } = await outboundRequest(
+  webhook.url,
+  { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) },
+  { timeout: 5000, maxResponseSize: 65536 }
+);
+```
+
+| Policy            | Default      | Description                                                                                      |
+| ----------------- | ------------ | ------------------------------------------------------------------------------------------------ |
+| `protocols`       | `["https:"]` | Schemes accepted, `http:` and `https:` are the only ones supported                               |
+| `allowedHosts`    | every host   | Exact names or addresses, `*.example.com` for the sub-domains of a name                          |
+| `allowedNetworks` | none         | CIDR networks accepted on top of the public addresses: `10.0.0.0/8`                              |
+| `timeout`         | `10000`      | Milliseconds for the whole exchange                                                              |
+| `maxResponseSize` | `1048576`    | Bytes of response body read at most (`discardBody: true` on the request answers without reading) |
+
+Every address the host resolves to must be public, or inside `allowedNetworks`: loopback, link-local (the cloud
+metadata services), private, carrier-grade NAT, multicast and reserved addresses are refused, and so is a URL with
+credentials. The connection is made to the addresses that were checked, so a name cannot resolve to another address
+between the check and the connection. A redirection is returned with its status, never followed. The request carries
+only the headers and body you pass. A refusal or an exceeded limit throws an `OutboundError` with a `code`
+(`PROTOCOL_REFUSED`, `HOST_REFUSED`, `ADDRESS_REFUSED`, `CREDENTIALS_REFUSED`, `INVALID_URL`, `TIMEOUT`,
+`RESPONSE_TOO_LARGE`).
+
 ## Reference
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/utils/`.

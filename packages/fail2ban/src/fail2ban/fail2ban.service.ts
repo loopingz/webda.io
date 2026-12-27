@@ -12,7 +12,8 @@ import {
   WebdaError,
   registerOperationAuthorizer,
   unregisterOperationAuthorizer,
-  useCoreEvents
+  useCoreEvents,
+  useInstanceStorage
 } from "@webda/core";
 import { useLog, useOutput } from "@webda/workout";
 import { CaptchaService } from "../captcha/captcha.service.js";
@@ -217,6 +218,10 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   protected unsubscribers: Array<() => void> = [];
   /** Registered OperationAuthorizer callback */
   protected operationAuthorizer?: OperationAuthorizer;
+  /** Operations already evaluated or stopped by a ban, per context: a call counts once, whatever refuses it */
+  private counted = new WeakMap<object, Set<string>>();
+  /** Registered OperationAuthorizer callback for the bans that no input can lift */
+  protected banAuthorizer?: OperationAuthorizer;
 
   /** @override */
   static createConfiguration(params: any): Fail2BanServiceParameters {
@@ -241,11 +246,20 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   async init(): Promise<this> {
     await super.init();
     this.destroy();
+    this.banAuthorizer = Object.assign(
+      (context: OperationContext, operationId: string, _operation: OperationDefinition, options: { probe: boolean }) =>
+        this.guardBans(context, operationId, options),
+      { needsInput: false }
+    );
+    registerOperationAuthorizer(this.banAuthorizer);
     this.operationAuthorizer = (context, operationId, operation, options) =>
       this.guardOperation(context, operationId, operation, options);
     registerOperationAuthorizer(this.operationAuthorizer);
     this.unsubscribers.push(
       useCoreEvents("Webda.Result", ({ context }) => this.onResult(context)),
+      useCoreEvents("Webda.OperationRefused", ({ context, operationId }) =>
+        this.onOperationRefused(context, operationId)
+      ),
       useCoreEvents("Webda.OperationSuccess", ({ context, operationId }) =>
         this.onOperationSuccess(context, operationId)
       ),
@@ -260,6 +274,10 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    * Unregister the OperationAuthorizer and unsubscribe from core events on service teardown
    */
   destroy(): void {
+    if (this.banAuthorizer) {
+      unregisterOperationAuthorizer(this.banAuthorizer);
+      this.banAuthorizer = undefined;
+    }
     if (this.operationAuthorizer) {
       unregisterOperationAuthorizer(this.operationAuthorizer);
       this.operationAuthorizer = undefined;
@@ -479,6 +497,28 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   }
 
   /**
+   * Refuse a banned caller before the input of the operation is read, unless a CAPTCHA token in it can lift the ban
+   * @param context - operation context
+   * @param operationId - operation identifier
+   * @param options - authorizer options
+   * @param options.probe - true when probing/listing operations
+   * @returns `true` when allowed
+   */
+  async guardBans(context: OperationContext, operationId: string, options: { probe: boolean }): Promise<true> {
+    if (options.probe || !this.parameters.enabled || this.isExempt(context, operationId)) {
+      return true;
+    }
+    for (const key of this.collectCandidateKeys(context)) {
+      const ban = await this.storage.getBan(key);
+      if (ban && !(ban.action === "captcha" && this.captcha?.hasProvider())) {
+        this.markCounted(context, operationId);
+        this.rejectWithBan(context, ban, false);
+      }
+    }
+    return true;
+  }
+
+  /**
    * Guard an operation call regardless of entry media (REST, GraphQL, gRPC, MCP, CLI, WebSocket).
    * Registered as an {@link OperationAuthorizer} during `init()`.
    * @param context - operation context
@@ -504,7 +544,10 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
       options.input && typeof options.input === "object" ? (options.input as Record<string, unknown>) : undefined;
 
     // 1. Check active bans across all candidate keys (IP, user, ip+user, custom)
+    // A call stopped by a ban does not count
+    this.markCounted(context, operationId);
     await this.checkActiveBans(context, input);
+    this.takeCounted(context, operationId);
 
     // 2. Enforce mandatory CAPTCHA on configured operations or paths
     if (
@@ -521,6 +564,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
     }
 
     // 3. Evaluate operation-phase rules (countAllRequests) and custom analyzers
+    this.markCounted(context, operationId);
     await this.evaluatePhase(context, "operation", { operationId, operation, input });
     return true;
   }
@@ -560,11 +604,46 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   }
 
   /**
+   * Remember that a call is not to be counted when it is refused
+   * @param context - operation context
+   * @param operationId - operation identifier
+   */
+  private markCounted(context: OperationContext, operationId: string): void {
+    const operations = this.counted.get(context) ?? new Set();
+    this.counted.set(context, operations.add(operationId));
+  }
+
+  /**
+   * Forget what {@link markCounted} remembers of a call
+   * @param context - operation context
+   * @param operationId - operation identifier
+   * @returns true if the call was marked
+   */
+  private takeCounted(context: OperationContext, operationId: string): boolean {
+    return this.counted.get(context)?.delete(operationId) ?? false;
+  }
+
+  /**
+   * Handle calls refused before they reached the rules (`Webda.OperationRefused`): a permission, the MFA, another
+   * authorizer or a static `canAct`. They count like the others, without their input
+   * @param context - operation context
+   * @param operationId - operation identifier
+   */
+  protected async onOperationRefused(context: OperationContext, operationId: string): Promise<void> {
+    if (this.takeCounted(context, operationId) || !this.parameters.enabled || this.isExempt(context, operationId)) {
+      return;
+    }
+    const operation = useInstanceStorage().operations?.[operationId] as OperationDefinition | undefined;
+    await this.evaluatePhase(context, "operation", { operationId, operation });
+  }
+
+  /**
    * Handle successful operation executions (`Webda.OperationSuccess`) regardless of entry media
    * @param context - operation context
    * @param operationId - operation identifier
    */
   protected async onOperationSuccess(context: OperationContext, operationId: string): Promise<void> {
+    this.takeCounted(context, operationId);
     if (!this.parameters.enabled || this.isExempt(context, operationId)) {
       return;
     }
@@ -578,6 +657,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    * @param error - thrown error
    */
   protected async onOperationFailure(context: OperationContext, operationId: string, error: Error): Promise<void> {
+    this.takeCounted(context, operationId);
     if (!this.parameters.enabled || this.isExempt(context, operationId)) {
       return;
     }

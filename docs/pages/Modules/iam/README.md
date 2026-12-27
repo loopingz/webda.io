@@ -152,6 +152,8 @@ Without an `IAMService` (or while it is stopped / not loaded), every operation o
 `canCallOperation(context, operationId)` (MCP tool lists, async operation lists) asks in probe mode: an allow that
 depends on the input lists the operation; the actual call is always checked with its input.
 
+A call is asked the same way before its input is read: a caller that no input could allow gets a 403 whatever it sent.
+
 ## Breaking change: `canCallOperation` is async
 
 To run awaited authorizers (`registerOperationAuthorizer`), `canCallOperation(context, operationId, options?)` from

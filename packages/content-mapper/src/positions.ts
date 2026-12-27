@@ -129,6 +129,27 @@ export interface RewrittenFile {
 }
 
 /**
+ * Create the function that moves a position of a rewritten file to the authored one
+ * @param file - the rewritten file
+ * @returns the function
+ */
+export function authoredPositions(file: RewrittenFile): (position: Position) => Position {
+  const original = new Lines(file.original);
+  const rewritten = new Lines(applyEdits(file.original, file.edits));
+  const offset = originalOffsets(file.edits);
+  return position => original.positionOf(offset(rewritten.offsetOf(position)));
+}
+
+/**
+ * Split a text in lines, as TypeScript does
+ * @param text - the text
+ * @returns the lines, without their terminator
+ */
+export function linesOf(text: string): string[] {
+  return text.split(/\r\n|[\n\r\u2028\u2029]/);
+}
+
+/**
  * Create the function that moves a diagnostic of the rewritten sources to the authored ones: its position, its code
  * frame, its chained messages and its related information, each in its own file
  * @param files - the rewritten files, by name; a diagnostic of any other file is right already

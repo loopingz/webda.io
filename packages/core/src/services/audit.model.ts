@@ -14,6 +14,7 @@ import { hasSchema, registerSchema } from "../schemas/hooks.js";
 import { parseSubjectKey, registerOperation, serializeSubjectKey, type OperationSubject } from "../core/operations.js";
 import { isModelRestricted } from "../models/restrict.js";
 import { isInternalModel } from "./domainservice.service.js";
+import { createOperationFilter } from "./operationstransport.js";
 
 /**
  * Represents a single audit log entry
@@ -86,13 +87,7 @@ export class AuditServiceParameters extends ServiceParameters {
   exposeReadOperations?: boolean;
 
   /**
-   * Parsed exclude list
-   * @SchemaIgnore
-   */
-  private excludedOperations: string[];
-
-  /**
-   * Load parameters and parse include/exclude lists
+   * Load parameters and defaults
    * @param params - the service parameters
    * @returns this for chaining
    */
@@ -100,29 +95,7 @@ export class AuditServiceParameters extends ServiceParameters {
     super.load(params);
     this.level ??= "all";
     this.operations ??= ["*"];
-    if (this.operations.some(i => i.startsWith("!"))) {
-      this.excludedOperations = this.operations.filter(i => i.startsWith("!")).map(i => i.substring(1));
-      this.operations = this.operations.filter(i => !i.startsWith("!"));
-      if (this.operations.length === 0) {
-        this.operations = ["*"];
-      }
-    }
-    this.excludedOperations ??= [];
     return this;
-  }
-
-  /**
-   * Check if an operation matches a pattern (supports trailing wildcard)
-   * @param operationId - the operation identifier
-   * @param pattern - the pattern to match against
-   * @returns true if the operation matches the pattern
-   */
-  private matchesPattern(operationId: string, pattern: string): boolean {
-    if (pattern === "*") return true;
-    if (pattern.endsWith(".*")) {
-      return operationId.startsWith(pattern.slice(0, -1));
-    }
-    return operationId === pattern;
   }
 
   /**
@@ -131,10 +104,7 @@ export class AuditServiceParameters extends ServiceParameters {
    * @returns true if the operation is included
    */
   isIncluded(operationId: string): boolean {
-    if (this.excludedOperations.some(p => this.matchesPattern(operationId, p))) {
-      return false;
-    }
-    return this.operations.some(p => this.matchesPattern(operationId, p));
+    return createOperationFilter(this.operations)(operationId);
   }
 }
 

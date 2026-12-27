@@ -242,6 +242,13 @@ export class Account extends UuidModel {
 
 See [Open objects](../Concepts/Models/Models.md#open-objects).
 
+## Authorization runs before the input validation
+
+A refused call with an invalid input used to answer 400, it now answers 401 or 403. An operation authorizer that needs the
+input is also asked before the input is read, with `probe: true` and no `input`: it must answer `true` when its decision
+depends on the input, otherwise every call is refused. See
+[Order of the checks](../Concepts/Operations.md#order-of-the-checks).
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below
@@ -268,6 +275,12 @@ the command. Run your scripts once, and check the ones that pass a file as posit
 
 `-d <name>` selects the deployment before and after the command: `webda serve -d production` applies it, where the first
 versions of Webda 4 ignored it.
+
+## Exclusions of the operations lists
+
+The `!` exclusions of the `operations` of a transport or of the `AuditService` were ignored once the application was
+started, and the REST actions of the models ignored the whole list. They now apply: an excluded operation leaves the
+transport. Review these lists before the upgrade.
 
 ## Node.js
 

@@ -395,13 +395,16 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       return;
     }
     const stream = new GrpcStream(req, res, methodDef);
+    // The messages are neither received nor decoded before the caller is authorized
+    req.pause?.();
     stream.onStatus(setStatus);
     const streaming = getOperationStreaming(this.getOperations()[opId]);
+    const streamed = streaming === "client" || streaming === "bidi";
     const ctx = new GrpcOperationContext(httpContext, stream, res);
     const input = new AsyncQueue<unknown>();
-    // Handlers first: data may arrive while the session loads
-    stream.onMessage((message, size) => {
-      input.push(this.cleanMessage(message), size);
+    // What a client sent before a streamed operation starts is not held against it
+    let consumed = !streamed;
+    const checkQueue = () => {
       const bytes = input.pendingBytes > this.parameters.maxQueuedBytes;
       if ((bytes || input.pending > this.parameters.maxQueuedMessages) && !finished()) {
         // The operation does not keep up: stop it rather than buffering without limit
@@ -409,6 +412,11 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
         ctx.cancel();
         input.end(true);
       }
+    };
+    // Handlers first: data may arrive while the session loads
+    stream.onMessage((message, size) => {
+      input.push(this.cleanMessage(message), size);
+      if (consumed) checkQueue();
     });
     stream.onEnd(() => input.end());
     stream.onCancel(() => {
@@ -437,15 +445,34 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
         if (!finished()) stream.sendError(GrpcStatus.PERMISSION_DENIED, "Forbidden");
         return;
       }
-      if (streaming === "client" || streaming === "bidi") {
+      if (streamed) {
         ctx.setExtension("operationInputStream", input);
       } else {
-        const first = await input.next();
-        if (finished()) return;
-        ctx.setMessage(first.done ? {} : first.value);
+        // Whoever reads the input first receives the message: an authorizer may, before the operation
+        ctx.setMessageSource(async () => {
+          req.resume?.();
+          const first = await input.next();
+          return first.done ? {} : first.value;
+        });
       }
       if (finished()) return;
-      await callOperation(ctx, opId);
+      await callOperation(ctx, opId, {
+        prepareInput: async () => {
+          req.resume?.();
+          if (streamed) {
+            // Only wait for what the client already sent
+            await new Promise(resolve => setImmediate(resolve));
+            setImmediate(() => {
+              consumed = true;
+              checkQueue();
+            });
+          } else {
+            await ctx.getRawInput();
+          }
+          // The message is refused or the client gone: never run the operation without the input it was sent
+          if (finished()) throw new WebdaError.OperationCancelledError();
+        }
+      });
       if (finished()) return;
       if (ctx.getExtension("operationStreaming")) {
         stream.end(GrpcStatus.OK);
@@ -464,6 +491,9 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       const code = err?.getResponseCode?.();
       const visible = typeof code === "number" && code >= 400 && code < 500;
       stream.sendError(this.errorToGrpcStatus(err), visible ? err.message || "Bad request" : "Internal server error");
+    } finally {
+      // Drain what a refused caller sent, so the call can end
+      req.resume?.();
     }
   }
 

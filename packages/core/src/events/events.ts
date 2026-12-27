@@ -68,6 +68,17 @@ export type CoreEvents = {
     /** Whether the call ran in dry mode */
     dryRun?: boolean;
   };
+  /**
+   * A call was refused before the operation ran: `permission`, MFA, an authorizer, or the static `canAct` asked before
+   * the input. Not sent for a listing, nor for an input that is not valid. `callOperation` sends
+   * `Webda.OperationFailure` after it. The refusal is answered once the listeners are done, or after one second
+   */
+  "Webda.OperationRefused": {
+    context: OperationContext;
+    operationId: string;
+    /** Why, when the refusal is an error */
+    error?: Error;
+  };
   "Webda.OperationDisabled": {
     context: OperationContext;
     operationId: string;
@@ -111,18 +122,56 @@ const emitter = new EventEmitter();
  * @param data - the data to process
  */
 export function emitCoreEvent<K extends keyof CoreEvents>(event: K, data: CoreEvents[K]) {
+  runListeners(event, data);
+}
+
+/**
+ * Emit a core event and wait for its async listeners, never longer than the timeout: one that is late goes on alone
+ * @param event - the event name
+ * @param data - the data to process
+ * @param timeout - the longest wait, in milliseconds
+ */
+export async function waitCoreEvent<K extends keyof CoreEvents>(
+  event: K,
+  data: CoreEvents[K],
+  timeout: number = 1000
+): Promise<void> {
+  const pending = runListeners(event, data);
+  if (pending.length === 0) return;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<void>(resolve => {
+    timer = setTimeout(() => {
+      useLog("WARN", `Listeners of "${String(event)}" still running after ${timeout}ms: not waited for`);
+      resolve();
+    }, timeout);
+  });
+  await Promise.race([Promise.all(pending), late]);
+  clearTimeout(timer);
+}
+
+/**
+ * Run the listeners of a core event, logging their errors
+ * @param event - the event name
+ * @param data - the data to process
+ * @returns the async listeners still running: they never reject
+ */
+function runListeners<K extends keyof CoreEvents>(event: K, data: CoreEvents[K]): Promise<unknown>[] {
+  const pending: Promise<unknown>[] = [];
   for (const listener of emitter.listeners(event)) {
     try {
       const result = (listener as (d: CoreEvents[K]) => unknown)(data);
       if (result && typeof (result as Promise<unknown>).then === "function") {
-        (result as Promise<unknown>).catch(err => {
-          useLog("ERROR", `Async listener error on "${String(event)}":`, err);
-        });
+        pending.push(
+          (result as Promise<unknown>).catch(err => {
+            useLog("ERROR", `Async listener error on "${String(event)}":`, err);
+          })
+        );
       }
     } catch (err) {
       useLog("ERROR", `Listener error on "${String(event)}":`, err);
     }
   }
+  return pending;
 }
 
 /**

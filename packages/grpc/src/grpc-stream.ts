@@ -1,10 +1,37 @@
 import type { Writable } from "node:stream";
 import type { Http2ServerRequest, Http2ServerResponse } from "node:http2";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { excerpt } from "@webda/core";
 import { useLog } from "@webda/workout";
 
 /** Largest accepted gRPC message (declared frame length), same as the gRPC default of 4 MiB */
 export const GRPC_MAX_MESSAGE_SIZE = 4 * 1024 * 1024;
+
+/**
+ * Largest status message, once encoded: it is an HTTP/2 header, and the clients refuse more than 8 KiB of them
+ */
+export const GRPC_MAX_STATUS_MESSAGE = 4096;
+
+/**
+ * Encode a status message for the `grpc-message` header
+ *
+ * It never throws, as the call would stay without an answer: half of a surrogate pair, that has no encoding, is replaced.
+ * A long message keeps its start and its end.
+ * @param message - the message
+ * @returns its percent-encoding, of {@link GRPC_MAX_STATUS_MESSAGE} characters at most
+ */
+export function encodeStatusMessage(message: string): string {
+  let text = message;
+  for (let max = GRPC_MAX_STATUS_MESSAGE / 2; ; max = Math.floor(max / 2)) {
+    if (text.length <= GRPC_MAX_STATUS_MESSAGE) {
+      const encoded = encodeURIComponent(text.replace(/\p{Surrogate}/gu, "\ufffd"));
+      if (encoded.length <= GRPC_MAX_STATUS_MESSAGE) {
+        return encoded;
+      }
+    }
+    text = excerpt(message, max);
+  }
+}
 
 /**
  * Parsed gRPC method definition with serializer/deserializer functions.
@@ -230,7 +257,7 @@ export class GrpcStream<RequestType = any, ResponseType = any> {
     }
     const trailers: Record<string, string> = { "grpc-status": String(status) };
     if (message) {
-      trailers["grpc-message"] = encodeURIComponent(message);
+      trailers["grpc-message"] = encodeStatusMessage(message);
     }
     if (this.response.headersSent === false) {
       // Trailers-Only response: nothing was sent, the status goes in the headers

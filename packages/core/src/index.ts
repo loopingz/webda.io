@@ -77,6 +77,7 @@ export * from "./models/mfa.model.js";
 export * from "./models/userkeys.model.js";
 export * from "./utils/totp.js";
 export * from "./utils/throttle.js";
+export * from "./errors/excerpt.js";
 export * from "./errors/mfa.js";
 export * from "./errors/sealed.js";
 export * from "./models/coremodel.model.js";

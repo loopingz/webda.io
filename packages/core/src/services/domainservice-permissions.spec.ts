@@ -10,7 +10,7 @@ import { WebContext } from "../contexts/webcontext.js";
 import { HttpContext, HttpMethodType } from "../contexts/httpcontext.js";
 import { runWithContext, useContext } from "../contexts/execution.js";
 import { SimpleOperationContext } from "../contexts/simplecontext.js";
-import { callOperation } from "../core/operations.js";
+import { callOperation, registerOperationAuthorizer, unregisterOperationAuthorizer } from "../core/operations.js";
 import { Session } from "../session/session.js";
 import { useApplication } from "../application/hooks.js";
 import { useDynamicService } from "../core/hooks.js";
@@ -1464,6 +1464,52 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     all.setInput(Buffer.from("{}"));
     const answer: any = await callOperation(all, "Quotes.Query");
     assert.deepStrictEqual((answer ?? JSON.parse(all.getOutput() as string)).results.length, 2);
+  }
+
+  @test
+  async theQueryOfANestedRouteIsReadOnceAuthorized() {
+    const transport = new RESTOperationsTransport(
+      "NestedGetTransport",
+      new RESTOperationsTransportParameters().load({ url: "/nestedget/", exposeOpenAPI: false, queryMethod: "GET" })
+    );
+    this.registerService(transport);
+    transport.resolve();
+    await transport.init();
+    await Quote.create({ uuid: "q1", title: "one", client: "task-a" } as any);
+    await Quote.create({ uuid: "q2", title: "one", client: "task-b" } as any);
+    const get = (q: string) =>
+      this.request(USER_A, "GET", `/nestedget/permTasks/task-a/quotes?q=${encodeURIComponent(q)}`);
+    const put = (q: string) => this.request(USER_A, "PUT", "/perm/permTasks/task-a/quotes", { q });
+    for (const list of [get, put]) {
+      for (const q of ["", "title = 'one' OR uuid = 'q2'"]) {
+        const { status, body } = await list(q);
+        assert.strictEqual(status, 200, q);
+        assert.deepStrictEqual(
+          body.results.map((row: any) => row.uuid),
+          ["q1"],
+          q
+        );
+      }
+    }
+    const queries = ["client = 'task-a'", "title = ", "title = 'one'"];
+    const statuses = async () => {
+      const answers: number[] = [];
+      for (const list of [get, put]) {
+        for (const q of queries) {
+          answers.push((await list(q)).status);
+        }
+      }
+      return answers;
+    };
+    assert.deepStrictEqual(await statuses(), [400, 400, 200, 400, 400, 200]);
+    // A caller who may not call the operation learns nothing about the query
+    const authorizer = Object.assign(async () => "no" as const, { needsInput: false });
+    registerOperationAuthorizer(authorizer);
+    try {
+      assert.deepStrictEqual(await statuses(), Array(6).fill(403));
+    } finally {
+      unregisterOperationAuthorizer(authorizer);
+    }
   }
 
   @test

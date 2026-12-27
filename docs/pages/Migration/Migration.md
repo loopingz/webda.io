@@ -403,6 +403,18 @@ the command. Run your scripts once, and check the ones that pass a file as posit
 `-d <name>` selects the deployment before and after the command: `webda serve -d production` applies it, where the first
 versions of Webda 4 ignored it.
 
+## Binaries are served as downloads
+
+A binary that the framework sends itself (a binary service without download link, like a `FileBinary` without `url`:
+`GET /<models>/{uuid}/<attribute>` and `GET /<models>/{uuid}/<attribute>/{index}`) is now answered like the signed
+download links: `Content-Disposition: attachment` with the stored file name, `X-Content-Type-Options: nosniff` and
+`Content-Security-Policy: default-src 'none'; sandbox`, whatever its type. These headers were missing, and the stored
+content type was not sent either.
+
+A page that opened such a URL in a tab or in a frame to display an image or a PDF now gets a download. Embedding the
+URL as a resource (`<img>`, `<video>`, `<audio>`, `fetch`) still works. A stored content type that is not a media type
+is sent as `application/octet-stream`. See [Binary](../Concepts/Services/Binary.md#downloads).
+
 ## Exclusions of the operations lists
 
 The `!` exclusions of the `operations` of a transport or of the `AuditService` were ignored once the application was

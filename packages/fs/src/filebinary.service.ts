@@ -2,6 +2,7 @@ import * as fs from "fs";
 import { join, resolve, sep } from "path";
 import { Readable } from "stream";
 import {
+  binaryDownloadHeaders,
   BinaryFile,
   BinaryFileInfo,
   BinaryMap,
@@ -284,12 +285,7 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     } catch (err) {
       throw new WebdaError.Forbidden("Incorrect JWT");
     }
-    ctx.writeHead(200, {
-      "content-disposition": "attachment",
-      "content-type": ctx.parameter("content-type"),
-      "x-content-type-options": "nosniff",
-      "content-security-policy": "default-src 'none'; sandbox"
-    });
+    ctx.writeHead(200, binaryDownloadHeaders({ mimetype: ctx.parameter("content-type") }));
     const map = await this.get({ hash } as BinaryMap);
     // Fake a binary map for this case
     return new Promise<void>(async (resolve, reject) => {
@@ -343,7 +339,7 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
       map.hash,
       "GET",
       expires
-    )}&content-type=${map.mimetype}&content-disposition=attachment`;
+    )}&content-type=${encodeURIComponent(`${map.mimetype}`)}&content-disposition=attachment`;
   }
 
   /**

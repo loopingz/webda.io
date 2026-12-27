@@ -650,16 +650,7 @@ export class Binary<T extends object = {}> extends BinaryMap<T> {
     );
     if (url === null) {
       // No redirect — stream directly through the response.
-      context.writeHead(200, {
-        "Content-Type": this.mimetype === undefined ? "application/octet-stream" : this.mimetype,
-        "Content-Length": this.size
-      });
-      const readStream: any = await service.get(this as unknown as BinaryMap);
-      await new Promise<void>((resolve, reject) => {
-        (context as any)._stream.on("finish", resolve);
-        (context as any)._stream.on("error", reject);
-        readStream.pipe((context as any)._stream);
-      });
+      await streamBinary(context, this, await service.get(this as unknown as BinaryMap));
     } else {
       context.writeHead(302, { Location: url });
     }
@@ -1038,16 +1029,7 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
     const file = this[idx];
     const url = await service.getRedirectUrlFromObject(file, context, service.parameters?.urlExpiry);
     if (url === null) {
-      context.writeHead(200, {
-        "Content-Type": file.mimetype === undefined ? "application/octet-stream" : file.mimetype,
-        "Content-Length": file.size
-      });
-      const readStream: any = await service.get(file);
-      await new Promise<void>((resolve, reject) => {
-        (context as any)._stream.on("finish", resolve);
-        (context as any)._stream.on("error", reject);
-        readStream.pipe((context as any)._stream);
-      });
+      await streamBinary(context, file, await service.get(file));
     } else {
       context.writeHead(302, { Location: url });
     }
@@ -1226,6 +1208,107 @@ function checkUploadSize(service: { parameters?: { maxUploadSize?: number } }, b
   if (body.size > max) {
     throw new WebdaError.BadRequest("File too big");
   }
+}
+
+/**
+ * A media type with its parameters, as it can be sent in a `Content-Type` header
+ */
+const MEDIA_TYPE =
+  /^[A-Za-z0-9!#$&^_.+-]{1,127}\/[A-Za-z0-9!#$&^_.+-]{1,127}(?:\s*;\s*[A-Za-z0-9!#$&^_.+-]+=(?:[A-Za-z0-9!#$&^_.+-]+|"[\x20\x21\x23-\x5b\x5d-\x7e]*"))*$/;
+
+/**
+ * Longest file name sent in a `Content-Disposition` header, in characters
+ */
+const MAX_DISPOSITION_NAME = 255;
+
+/**
+ * Build the `Content-Disposition` header of a download (RFC 6266) for a file name chosen by an uploader
+ *
+ * The name is sent twice: a quoted ASCII fallback for old clients and an RFC 5987 UTF-8 `filename*`. Control
+ * characters are dropped, and quotes, backslashes, separators and non-ASCII characters never reach the quoted
+ * form, so a name can neither end the header nor add a parameter to it
+ * @param name - the file name, as stored with the binary
+ * @returns the header value
+ */
+export function attachmentDisposition(name?: unknown): string {
+  if (typeof name !== "string") {
+    return "attachment";
+  }
+  const clean = Array.from(
+    name
+      .replace(/[\x00-\x1f\x7f]/g, "")
+      // A lone surrogate has no UTF-8 form
+      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD")
+  )
+    .slice(0, MAX_DISPOSITION_NAME)
+    .join("");
+  if (!clean) {
+    return "attachment";
+  }
+  const fallback = clean.replace(/[^\x20-\x7e]|["\\/%]/g, "_");
+  // encodeURIComponent keeps ' ( ) * which are not valid in an RFC 5987 value
+  const encoded = encodeURIComponent(clean).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
+
+/**
+ * Response headers of a stored binary sent by the framework itself
+ *
+ * The content type and the name were chosen by the uploader, and the response is served from the origin of the
+ * application: the binary is always a download (`attachment`), its type is never guessed by the browser and, would
+ * it still be opened as a document, it runs in a sandbox without any resource. A content type that is not a media
+ * type is replaced by `application/octet-stream`.
+ * @param info - the stored binary information
+ * @param info.mimetype - its content type
+ * @param info.name - its file name
+ * @param info.size - its size in bytes
+ * @returns the headers
+ */
+export function binaryDownloadHeaders(info: {
+  mimetype?: unknown;
+  name?: unknown;
+  size?: unknown;
+}): Record<string, string | number> {
+  const { mimetype, name, size } = info;
+  const headers: Record<string, string | number> = {
+    "Content-Type":
+      typeof mimetype === "string" && mimetype.length <= 255 && MEDIA_TYPE.test(mimetype)
+        ? mimetype
+        : "application/octet-stream",
+    "Content-Disposition": attachmentDisposition(name),
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; sandbox"
+  };
+  if (typeof size === "number" && Number.isSafeInteger(size) && size >= 0) {
+    headers["Content-Length"] = size;
+  }
+  return headers;
+}
+
+/**
+ * Send a stored binary as the response of an operation: the download headers first, then the content
+ *
+ * The headers are flushed before the first byte: written to the response stream directly, the content would leave
+ * with the default headers of the transport, without content type
+ * @param context - the operation context
+ * @param info - the stored binary information
+ * @param info.mimetype - its content type
+ * @param info.name - its file name
+ * @param info.size - its size in bytes
+ * @param content - its content
+ */
+async function streamBinary(
+  context: OperationContext,
+  info: { mimetype?: unknown; name?: unknown; size?: unknown },
+  content: Readable
+): Promise<void> {
+  context.writeHead(200, binaryDownloadHeaders(info));
+  const output = await context.getOutputStream();
+  await new Promise<void>((resolve, reject) => {
+    output.on("finish", resolve);
+    output.on("error", reject);
+    content.pipe(output);
+  });
 }
 
 /** Parameters for BinaryService, defining model mappings and max upload size */

@@ -40,6 +40,20 @@ A pending S3 upload that is never completed is swept after `pendingTimeout` seco
 
 `Binary.UploadSuccess` is emitted once for each newly linked item, whatever the path (server upload, challenge dedup or `complete`), with `{ object, service, target }`. Linking a hash that is already attached to the attribute does not emit it again. For an attribute declared as a `Binaries` collection (or any `BinariesImpl` subclass) the event fires per item.
 
+## Downloads
+
+The content type and the file name of a binary are chosen by its uploader. A binary is therefore always served as a
+download, never as a document of the application:
+
+- a service with download links (S3Binary, GCS Storage, Azure, `FileBinary` with `url`) redirects to a signed link;
+- otherwise the framework streams the content itself, with `Content-Disposition: attachment` and the stored file name
+  (RFC 6266, with an ASCII fallback), `X-Content-Type-Options: nosniff` and
+  `Content-Security-Policy: default-src 'none'; sandbox`. A stored content type that is not a media type is sent as
+  `application/octet-stream`.
+
+`binaryDownloadHeaders({ mimetype, name, size })` from `@webda/core` builds these headers for an operation of yours
+that sends a stored binary.
+
 ## Deleting a model
 
 Deleting a model deletes its binaries (the repository `Delete`/`Deleted` hooks run the cascade). A stored hash shared by several models is kept until its last usage is removed.

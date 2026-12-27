@@ -4,8 +4,11 @@ import * as sinon from "sinon";
 import { EventEmitter } from "events";
 import { PassThrough, Readable } from "stream";
 import * as crypto from "crypto";
+import * as http from "http";
 import { WebdaApplicationTest } from "../test/index.js";
 import {
+  attachmentDisposition,
+  binaryDownloadHeaders,
   Binary,
   BinariesImpl,
   BinariesItem,
@@ -1288,18 +1291,191 @@ class BinaryBehaviorTest extends WebdaApplicationTest {
         await download();
         return writeHead.firstCall.args;
       });
-    const single = makeBinary(parent, service, { hash: "h1", size: 3, mimetype: undefined });
-    assert.deepStrictEqual(await stream(() => single.download()), [
+    const expected = [
       200,
-      { "Content-Type": "application/octet-stream", "Content-Length": 3 }
-    ]);
+      {
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": "attachment",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+        "Content-Length": 3
+      }
+    ];
+    const single = makeBinary(parent, service, { hash: "h1", size: 3, mimetype: undefined });
+    assert.deepStrictEqual(await stream(() => single.download()), expected);
     const many = makeBinaries(parent, service);
     many.push(new BinariesItem(many, { hash: "h1", size: 3 } as any));
     many[0].mimetype = undefined;
-    assert.deepStrictEqual(await stream(() => many.get(0)), [
-      200,
-      { "Content-Type": "application/octet-stream", "Content-Length": 3 }
-    ]);
+    assert.deepStrictEqual(await stream(() => many.get(0)), expected);
+  }
+
+  /**
+   * The content type and the name of a binary are chosen by its uploader: streamed by the framework, a binary is
+   * a download (never a document of the application origin), its type is not sniffed and its name cannot add a
+   * header. Same protection as the signed download links
+   */
+  @test
+  async streamedBinariesAreDownloads() {
+    const parent = { instance: makeFakeParent(), attribute: "image" };
+    const service = makeServiceStub({
+      get: sinon.stub().callsFake(async () => Readable.from(Buffer.from("<script>1</script>")))
+    });
+    const stream = async (download: () => Promise<void>) =>
+      runWithCtx({ web: { uri: "/posts/1/image" } }, async ctx => {
+        let headers: any;
+        const out = Object.assign(new PassThrough(), { writeHead: (_code: number, sent: any) => (headers = sent) });
+        const chunks: Buffer[] = [];
+        out.on("data", c => chunks.push(c));
+        (ctx as any)._stream = out;
+        await download();
+        return { headers, body: Buffer.concat(chunks).toString() };
+      });
+    const info = { hash: "0a", size: 18, mimetype: "text/html", name: 'a"b\r\nSet-Cookie: x=1\r\n\r\n<html>é.html' };
+    const many = makeBinaries(parent, service);
+    many.push(new BinariesItem(many, info as any));
+    for (const download of [() => makeBinary(parent, service, info).download(), () => many.get(0)]) {
+      const { headers, body } = await stream(download);
+      assert.strictEqual(body, "<script>1</script>");
+      assert.strictEqual(headers["Content-Type"], "text/html");
+      assert.strictEqual(headers["X-Content-Type-Options"], "nosniff");
+      assert.strictEqual(headers["Content-Security-Policy"], "default-src 'none'; sandbox");
+      assert.strictEqual(headers["Content-Length"], 18);
+      assert.strictEqual(
+        headers["Content-Disposition"],
+        `attachment; filename="a_bSet-Cookie: x=1<html>_.html"; ` +
+          `filename*=UTF-8''a%22bSet-Cookie%3A%20x%3D1%3Chtml%3E%C3%A9.html`
+      );
+      for (const value of Object.values(headers)) {
+        assert.ok(!/[\r\n]/.test(`${value}`), `no line break in ${value}`);
+      }
+    }
+    // Displayable types are downloads too, like the signed links
+    for (const mimetype of ["image/svg+xml", "image/png", "application/pdf", "video/mp4", "audio/mpeg"]) {
+      const { headers } = await stream(() => makeBinary(parent, service, { ...info, mimetype }).download());
+      assert.strictEqual(headers["Content-Type"], mimetype);
+      assert.ok(`${headers["Content-Disposition"]}`.startsWith("attachment; "));
+    }
+  }
+
+  /**
+   * The headers reach the client: a binary streamed over a real HTTP response
+   */
+  @test
+  async streamedBinaryHeadersOnTheWire() {
+    const parent = { instance: makeFakeParent(), attribute: "image" };
+    const service = makeServiceStub({
+      get: sinon.stub().callsFake(async () => Readable.from(Buffer.from("<script>1</script>")))
+    });
+    const info = { hash: "0a", size: 18, mimetype: "text/html", name: "p.html" };
+    const many = makeBinaries(parent, service);
+    many.push(new BinariesItem(many, info as any));
+    const downloads = [() => makeBinary(parent, service, info).download(), () => many.get(0)];
+    const server = http.createServer(async (req, res) => {
+      const ctx = new WebContext(new HttpContext("localhost", "GET", req.url), res);
+      await ctx.init();
+      await runWithContext(ctx, downloads[parseInt(req.url.substring(1))]);
+      // Like the HTTP server: a response ended by its operation is left as it is
+      if (!res.writableEnded) {
+        res.end();
+      }
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      for (const index of [0, 1]) {
+        const res = await fetch(`http://127.0.0.1:${(server.address() as any).port}/${index}`);
+        assert.strictEqual(res.status, 200);
+        assert.strictEqual(await res.text(), "<script>1</script>");
+        assert.strictEqual(res.headers.get("content-type"), "text/html");
+        assert.strictEqual(res.headers.get("x-content-type-options"), "nosniff");
+        assert.strictEqual(res.headers.get("content-security-policy"), "default-src 'none'; sandbox");
+        assert.strictEqual(
+          res.headers.get("content-disposition"),
+          `attachment; filename="p.html"; filename*=UTF-8''p.html`
+        );
+        assert.strictEqual(res.headers.get("content-length"), "18");
+      }
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+    }
+  }
+
+  /**
+   * Header values built from what the uploader announced
+   */
+  @test
+  async downloadHeadersFromUploaderValues() {
+    // File name: quoted ASCII fallback and RFC 5987 form, nothing that ends the quoted string or the header
+    assert.strictEqual(attachmentDisposition(undefined), "attachment");
+    assert.strictEqual(attachmentDisposition(""), "attachment");
+    assert.strictEqual(attachmentDisposition("\r\n\0"), "attachment");
+    for (const name of [42, ["a.txt"], { name: "a" }, null]) {
+      assert.strictEqual(attachmentDisposition(name), "attachment");
+    }
+    assert.strictEqual(
+      attachmentDisposition("plain.txt"),
+      `attachment; filename="plain.txt"; filename*=UTF-8''plain.txt`
+    );
+    assert.strictEqual(
+      attachmentDisposition(`l'été "1"; x=\\(*).png`),
+      `attachment; filename="l'_t_ _1_; x=_(*).png"; ` +
+        `filename*=UTF-8''l%27%C3%A9t%C3%A9%20%221%22%3B%20x%3D%5C%28%2A%29.png`
+    );
+    assert.strictEqual(
+      attachmentDisposition("../../etc/pass%wd"),
+      `attachment; filename=".._.._etc_pass_wd"; filename*=UTF-8''..%2F..%2Fetc%2Fpass%25wd`
+    );
+    // A lone surrogate cannot be percent-encoded: replaced
+    assert.strictEqual(
+      attachmentDisposition("a\ud800b\udc00c😀"),
+      `attachment; filename="a_b_c__"; filename*=UTF-8''a%EF%BF%BDb%EF%BF%BDc%F0%9F%98%80`
+    );
+    // Bounded
+    const long = attachmentDisposition("é".repeat(5000));
+    assert.ok(long.length < 3000, `${long.length}`);
+    assert.ok(attachmentDisposition("😀".repeat(200)).endsWith("%F0%9F%98%80"));
+
+    // Content type: a media type, anything else is served as bytes
+    const type = (mimetype: any) => binaryDownloadHeaders({ mimetype })["Content-Type"];
+    for (const valid of [
+      "text/html",
+      "text/plain; charset=utf-8",
+      "image/svg+xml",
+      "application/vnd.api+json;charset=UTF-8",
+      'multipart/x; boundary="a b"; x=y'
+    ]) {
+      assert.strictEqual(type(valid), valid);
+    }
+    for (const invalid of [
+      undefined,
+      null,
+      "",
+      "text",
+      "text/",
+      "/html",
+      "text/html\r\nSet-Cookie: x=1",
+      "text/html\n",
+      "text/html; x",
+      "text/html, text/plain",
+      'text/html; a="b\r\n"',
+      "é/è",
+      `a/${"b".repeat(300)}`,
+      42,
+      ["text/html"],
+      { a: 1 }
+    ]) {
+      assert.strictEqual(type(invalid), "application/octet-stream", JSON.stringify(invalid));
+    }
+    // Content length: only a size that is one
+    assert.strictEqual(binaryDownloadHeaders({ size: 0 })["Content-Length"], 0);
+    for (const size of [undefined, null, -1, 1.5, NaN, Infinity, "12", [12]]) {
+      assert.ok(!("Content-Length" in binaryDownloadHeaders({ size: size as any })), `${size}`);
+    }
+    assert.deepStrictEqual(binaryDownloadHeaders({}), {
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": "attachment",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox"
+    });
   }
 
   /**

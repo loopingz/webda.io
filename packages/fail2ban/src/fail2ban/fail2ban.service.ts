@@ -300,13 +300,13 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
         name: `The rule ${rule.id} of ${this.getName()}`,
         patterns: rule.match.operations ?? [],
         matches,
-        restricts: true
+        restricts: `the rules of ${this.getName()}`
       })),
       {
         name: `The requireCaptchaOperations of ${this.getName()}`,
         patterns: this.parameters.requireCaptchaOperations,
         matches,
-        restricts: true
+        restricts: `the captcha of ${this.getName()}`
       },
       { name: `The ignoreOperations of ${this.getName()}`, patterns: this.parameters.ignoreOperations, matches }
     ];

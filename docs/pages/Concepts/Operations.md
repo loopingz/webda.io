@@ -365,6 +365,8 @@ Operation rules without effect:
 | `rules`, `requireCaptchaOperations` and `ignoreOperations` of `Fail2BanService`          | does not start     |
 | `!` exclusions of the transports' `operations` and of `exposeOperations` (GraphQL)       | does not start     |
 | `operations` of the `AuditService`                                                       | does not start     |
+| `dryRun.enforce` parameter                                                               | does not start     |
+| `dryRun.exclude` parameter                                                               | warning            |
 | Inclusions of the same lists of the transports                                           | warning            |
 | `allow` statements of stored IAM policies                                                | warning            |
 | `scopesSupported` of the OAuth and MCP services, scopes of the static OAuth clients      | warning            |
@@ -373,8 +375,28 @@ The warnings are for the rules that only open what they name: they may wait for 
 or name the ones of another application. A pattern counts as one rule: it is right when it matches at least one
 operation. An operation that a restricting rule names must be registered by the `resolve()` or `init()` of a service.
 
-A policy stored while the application runs, or a configuration updated at runtime, is reported as an error in the logs:
-it does not stop the application. The scopes of a token are not known before the request: a scope that names no
+The rules that restrict together are checked together: every `deny` of an `IAMService`, the feature flags, the rules of a
+`Fail2BanService`. When an operation changed id, one of them must name the new one. A warning tells when it is another
+rule than the one that covered the previous id: make sure that both apply to the same callers.
+
+A rule can name the operations of a module that some deployments do not have. Declare them in the parameters of the
+application, and the rule is a warning while none of them is registered:
+
+```jsonc
+{
+  "parameters": {
+    "optionalOperations": ["Mailer.*", "Audit.Query"]
+  }
+}
+```
+
+Each entry is an id or a `Service.*` pattern. As soon as one of its operations is registered, the entry has no effect:
+the rules are checked as the others, and a `deny` on `Mailer.Sned` stops the start.
+
+The `IAMPolicy` operations refuse to store a policy that would stop the next start. A policy written another way while
+the application runs, or a configuration updated at runtime, is reported as an error in the logs: it does not stop the
+application. A stored `deny` that stops the start is corrected with
+[`webda iam repair-policies`](../Modules/iam/README.md#repairing-the-stored-policies). The scopes of a token are not known before the request: a scope that names no
 operation gives access to nothing.
 
 A service adds its own rules with `getOperationRules()`.

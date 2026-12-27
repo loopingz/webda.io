@@ -9,6 +9,7 @@ import { Service } from "../services/service.js";
 import { registerOperationFeatureFlag } from "../services/featureflags.js";
 import { getScopeRule } from "../session/scope.js";
 import { CoreModel } from "../models/coremodel.model.js";
+import { createCoreForCommand, selectPhase } from "../bin/cli-phase.js";
 import type { Core } from "./core.js";
 import type { CheckedOperation, OperationRule } from "./operationrules.js";
 import { registerOperation } from "./operations.js";
@@ -46,11 +47,20 @@ RuleTask.registerSerializer(true, "OperationRulesTask");
 @suite
 class OperationRulesTest extends WebdaApplicationTest {
   services: any = {};
+  parameters: any = {};
+  create?: (app: any) => Core;
+
+  /** @override */
+  async beforeEach(): Promise<void> {
+    await super.beforeEach();
+    this.parameters = {};
+    this.create = undefined;
+  }
 
   /** @override */
   getTestConfiguration(): any {
     return {
-      parameters: { ignoreBeans: true },
+      parameters: { ignoreBeans: true, ...this.parameters },
       services: {
         Store: { type: "Webda/MemoryStore", models: ["WebdaDemo/Task"] },
         DomainService: { type: "Webda/DomainService" },
@@ -100,7 +110,8 @@ class OperationRulesTest extends WebdaApplicationTest {
     let error: Error | undefined;
     try {
       await runWithInstanceStorage({}, async () => {
-        const core = await this.buildWebda();
+        const built = await this.buildWebda();
+        const core = this.create?.(useInstanceStorage().application) ?? built;
         try {
           await core.init();
           await run?.(core);
@@ -130,7 +141,8 @@ class OperationRulesTest extends WebdaApplicationTest {
       "Operation rules without effect:\n" +
         " - The feature flag beta names Task.Query, which is not a registered operation: use Tasks.Query\n" +
         " - The feature flag beta names Tasks.Get, which is not a registered operation: use Task.Get\n" +
-        " - The feature flag other names Nope.Run, which is not a registered operation"
+        " - The feature flag other names Nope.Run, which is not a registered operation" +
+        "\nIf the module of an operation is absent on purpose, name the operation in parameters.optionalOperations"
     );
     const right = await this.start(flags({ "Tasks.Query": "beta", "Task.*": "beta", "*": "all", "Virtual.Read": "v" }));
     assert.deepStrictEqual(right, { error: undefined, logs: [] });
@@ -138,7 +150,7 @@ class OperationRulesTest extends WebdaApplicationTest {
 
   @test
   async aRuleMustFollowAnOperationThatChangedId() {
-    const rule = { name: "The rule", matches: globMatch, restricts: true };
+    const rule = { name: "The rule", matches: globMatch, restricts: "the rules" };
     const { error } = await this.start({}, [{ ...rule, patterns: ["*e.Read", "Task.*"] }]);
     assert.strictEqual(
       error?.message,
@@ -154,6 +166,70 @@ class OperationRulesTest extends WebdaApplicationTest {
     for (const patterns of [["Notes.Read"], ["*e.*", "Notes.*"], ["Task.Get", "Same.Op"], ["*"], []]) {
       assert.deepStrictEqual(await this.start({}, [{ ...rule, patterns }]), { error: undefined, logs: [] });
     }
+  }
+
+  @test
+  async theRulesThatRestrictTogetherAreCheckedTogether() {
+    const rule = { name: "The rule", matches: globMatch, restricts: "the rules", patterns: ["*e.*"] };
+    const other = { ...rule, name: "The other", patterns: ["Notes.*"] };
+    const together = await this.start({}, [rule, other]);
+    assert.strictEqual(together.error, undefined);
+    assert.deepStrictEqual(together.logs, [
+      "WARN The rule covers Note.Read, which is now Notes.Read and only named by another rule: The other"
+    ]);
+    const apart = await this.start({}, [rule, { ...other, restricts: "others" }]);
+    assert.match(apart.error!.message, /The rule covers Note\.Read, which is now Notes\.Read: add Notes\.Read/);
+    // Each flag is a rule
+    const flags = { Flags: { type: "Webda/FeatureFlags", operations: { "Task.*": "beta", "Tasks.Query": "other" } } };
+    assert.strictEqual((await this.start(flags)).error, undefined);
+  }
+
+  @test
+  async theOperationsOfAnAbsentModule() {
+    const rule = { name: "The rule", matches: globMatch, restricts: "the rules" };
+    const regexp = { name: "The regexp", matches: (id: string, p: string) => new RegExp(p).test(id) };
+    this.parameters = { optionalOperations: ["Mailer.*", "Task.*", "Same.Op"] };
+    const absent = await this.start({}, [
+      { ...rule, patterns: ["Mailer.Send"] },
+      { ...regexp, patterns: ["^Mailer\\.Send$"] }
+    ]);
+    assert.strictEqual(absent.error, undefined);
+    assert.deepStrictEqual(absent.logs, [
+      "WARN The rule names Mailer.Send, which is not a registered operation",
+      "WARN The regexp names ^Mailer\\.Send$, which is not a registered operation"
+    ]);
+    // The module is there, the rule has another name, or the id changed
+    for (const pattern of ["Task.Typo", "Mailr.Send", "Mailer", "Task.Query"]) {
+      const { error } = await this.start({}, [{ ...rule, patterns: [pattern] }]);
+      assert.ok(error instanceof FatalInitError, pattern);
+    }
+  }
+
+  @test
+  async theDryRunNamesOperations() {
+    this.parameters = { dryRun: { enforce: ["Task.Remove"], exclude: ["Task.Remove"] } };
+    const wrong = await this.start({});
+    assert.match(wrong.error!.message, /The dryRun\.enforce parameter names Task\.Remove, which is not a registered/);
+    assert.deepStrictEqual(wrong.logs, [
+      "WARN The dryRun.exclude parameter names Task.Remove, which is not a registered operation"
+    ]);
+    this.parameters = { dryRun: { enforce: ["Task.Del*"] } };
+    assert.deepStrictEqual(await this.start({}), { error: undefined, logs: [] });
+  }
+
+  @test
+  async aRepairCommandStarts() {
+    const phases = (...values: any[]) => ({ phases: values });
+    const names = "The rule names Nope.Run, which is not a registered operation";
+    const rule = { name: "The rule", matches: globMatch, patterns: ["Nope.Run"] };
+    this.create = app => createCoreForCommand(app, phases("repair"));
+    const repair = await this.start({}, [rule]);
+    assert.strictEqual(repair.error, undefined);
+    assert.ok(repair.logs.length === 1 && repair.logs[0].startsWith(`ERROR ${names}`));
+    this.create = app => createCoreForCommand(app, phases("initialized"));
+    assert.ok((await this.start({}, [rule])).error instanceof FatalInitError);
+    assert.strictEqual(selectPhase(["repair", "repair"]), "repair");
+    assert.throws(() => selectPhase(["repair", undefined]), /inconsistent phases/);
   }
 
   @test

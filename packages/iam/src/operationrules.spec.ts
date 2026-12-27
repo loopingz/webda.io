@@ -1,5 +1,17 @@
 import { suite, test } from "@webda/test";
-import { runWithInstanceStorage, Service, WebdaError } from "@webda/core";
+import {
+  callOperation,
+  collectServiceCommands,
+  Core,
+  executeServiceCommand,
+  runWithInstanceStorage,
+  Service,
+  SimpleOperationContext,
+  useApplication,
+  useCore,
+  useInstanceStorage,
+  WebdaError
+} from "@webda/core";
 import type { TestApplication } from "@webda/core/lib/test/objects.js";
 import { useWorkerOutput } from "@webda/workout";
 import * as assert from "assert";
@@ -57,6 +69,16 @@ class IAMOperationRulesTest extends IAMTest {
   async start(iam: any, stored: any[] = [], run?: (service: any) => Promise<void>) {
     this.iam = iam;
     Seeder.policies = stored;
+    return this.launch(run);
+  }
+
+  /**
+   * Start an application on the store of the test
+   * @param run - called with the started application
+   * @param options - the options of the Core
+   * @returns the error that stopped the start, if any, and the warnings and errors on the policies
+   */
+  async launch(run?: (service: any) => Promise<void>, options?: any) {
     const logs: string[] = [];
     const listener = (message: any) => {
       if (["WARN", "ERROR"].includes(message.log?.level)) {
@@ -67,7 +89,8 @@ class IAMOperationRulesTest extends IAMTest {
     let error: Error | undefined;
     try {
       await runWithInstanceStorage({}, async () => {
-        const core: any = await this.buildWebda();
+        const built = await this.buildWebda();
+        const core: any = options ? new Core(useInstanceStorage().application as any, options) : built;
         try {
           await core.init();
           await run?.(core.getServices().IAM);
@@ -79,7 +102,6 @@ class IAMOperationRulesTest extends IAMTest {
       });
     } finally {
       useWorkerOutput().removeListener("message", listener);
-      this.iam = {};
     }
     return { error, logs: logs.filter(l => l.includes(" names ")) };
   }
@@ -105,7 +127,8 @@ class IAMOperationRulesTest extends IAMTest {
         " - The scope of IAM names IAMPolicy.Query, which is not a registered operation: use IAMPolicies.Query\n" +
         " - The deny statement nolist of the IAM policy Readers names IAMPolicy.Query, which is not a registered " +
         "operation: use IAMPolicies.Query\n" +
-        " - The allow statement 1 of the IAM policy Readers names Nope.*, which is not a registered operation"
+        " - The allow statement 1 of the IAM policy Readers names Nope.*, which is not a registered operation" +
+        "\nIf the module of an operation is absent on purpose, name the operation in parameters.optionalOperations"
     );
   }
 
@@ -147,5 +170,152 @@ class IAMOperationRulesTest extends IAMTest {
     assert.strictEqual(error, undefined);
     assert.ok(logs.length > 0);
     assert.match(logs[0], /^ERROR The deny statement 0 of the stored IAM policy NoList names IAMPolicy\.Query/);
+  }
+  /** Allow the administrator of the tests to manage the policies */
+  admin = {
+    policies: [{ name: "Admin", statements: [{ effect: "allow", operations: ["*"] }] }],
+    attachments: { anonymous: ["Admin"] }
+  };
+
+  /**
+   * Call an operation as the administrator, through the authorizer
+   * @param id - the operation
+   * @param input - its input
+   */
+  async call(id: string, input: any): Promise<void> {
+    const context = new SimpleOperationContext();
+    context.setInput(Buffer.from(JSON.stringify(input)));
+    if (id !== "IAMPolicy.Create") context.setParameters({ name: input.name });
+    await context.init();
+    await callOperation(context, id);
+  }
+
+  @test
+  async theStatementsOfAServiceAreCheckedTogether() {
+    // As an application whose GraphQL asked for IAMPolicy.Query
+    const run = async (service: any) => {
+      service.getCheckedOperations = () => [{ id: "IAMPolicies.Query", previousId: "IAMPolicy.Query" }];
+    };
+    const deny = (name: string, ...operations: string[]) => ({ name, statements: [{ effect: "deny", operations }] });
+    const check = (error?: Error) =>
+      error && /covers IAMPolicy\.Query, which is now IAMPolicies\.Query/.test(error.message);
+    const start = async (stored: any[], policies: any[] = []) => {
+      const { error } = await this.start({ policies }, stored, async service => {
+        await run(service);
+        (useCore() as any).checkOperationRules();
+      });
+      return check(error) === undefined ? error : "stopped";
+    };
+    assert.strictEqual(await start([deny("One", "IAMPolicy.*")]), "stopped");
+    assert.strictEqual(await start([deny("One", "IAMPolicy.*"), deny("Two", "IAMPolicies.Query")]), undefined);
+    assert.strictEqual(await start([deny("One", "IAMPolicies.Query")], [deny("Two", "IAMPolicy.*")]), undefined);
+    // An allow restricts nothing
+    const allow = { name: "Two", statements: [{ effect: "allow", operations: ["IAMPolicies.Query"] }] };
+    assert.strictEqual(await start([deny("One", "IAMPolicy.*"), allow]), "stopped");
+  }
+
+  @test
+  async aWriteThatWouldStopTheStartIsRefused() {
+    const statements = (...operations: string[]) => [{ effect: "deny", operations }];
+    const refused = async (promise: Promise<void>, message: RegExp) =>
+      assert.rejects(promise, (err: any) => err instanceof WebdaError.BadRequest && message.test(err.message));
+    const { error } = await this.start(this.admin, [], async service => {
+      const unknown = /names IAMPolicy\.Query, which is not a registered operation: use IAMPolicies\.Query/;
+      await refused(this.call("IAMPolicy.Create", { name: "P", statements: statements("IAMPolicy.Query") }), unknown);
+      await this.call("IAMPolicy.Create", { name: "P", statements: statements("IAMPolicies.Query") });
+      await refused(this.call("IAMPolicy.Update", { name: "P", statements: statements("IAMPolicy.Query") }), unknown);
+      await refused(this.call("IAMPolicy.Patch", { name: "P", statements: statements("IAMPolicy.Query") }), unknown);
+      assert.deepStrictEqual((await IAMPolicy.ref("P").get()).statements, statements("IAMPolicies.Query"));
+
+      service.getCheckedOperations = () => [{ id: "IAMPolicies.Query", previousId: "IAMPolicy.Query" }];
+      // Q leaves the list to P, which cannot leave any more
+      await this.call("IAMPolicy.Create", { name: "Q", statements: statements("IAMPolicy.Get*", "IAMPolicy.*") });
+      const covers = /statement 0 of the stored IAM policy Q covers IAMPolicy\.Query/;
+      await refused(this.call("IAMPolicy.Delete", { name: "P" }), covers);
+      await refused(this.call("IAMPolicy.Patch", { name: "P", statements: statements("IAMPolicy.Get") }), covers);
+      await this.call("IAMPolicy.Patch", { name: "P", description: "kept" });
+      await this.call("IAMPolicy.Delete", { name: "Q" });
+      await this.call("IAMPolicy.Delete", { name: "P" });
+
+      // What the write does not cause does not block it, even an invalid policy
+      await IAMPolicy.create({ name: "Old", statements: statements("IAMPolicy.Query") } as any);
+      await IAMPolicy.create({ name: "Invalid", statements: [{ effect: "deny" }] } as any);
+      await this.call("IAMPolicy.Create", { name: "New", statements: statements("IAMPolicies.Query") });
+      await refused(this.call("IAMPolicy.Update", { name: "Old", statements: statements("IAMPolicy.Query") }), unknown);
+      await this.call("IAMPolicy.Delete", { name: "Old" });
+    });
+    assert.strictEqual(error, undefined);
+  }
+
+  /**
+   * Run `webda iam repair-policies` on the stored policies
+   * @param stored - the policies found in the store
+   * @param calls - the arguments of each run
+   * @returns the results of the runs, exit code or message, and the policies stored in the end
+   */
+  async repair(stored: any[], ...calls: any[]) {
+    Seeder.policies = stored;
+    const results: any[] = [];
+    let policies: any[] = [];
+    const { error } = await this.launch(
+      async () => {
+        const name = "iam repair-policies";
+        const info = collectServiceCommands(useApplication() as any)[name];
+        assert.deepStrictEqual(info.phases, ["repair"]);
+        for (const args of calls) {
+          results.push(
+            await executeServiceCommand(name, info, args, useCore().getServices() as any).catch(err => err.message)
+          );
+        }
+        policies = [];
+        for (const { name } of stored) policies.push((await IAMPolicy.ref(name).get()).statements);
+      },
+      { repair: true }
+    );
+    assert.strictEqual(error, undefined);
+    return { results, policies };
+  }
+
+  @test
+  async theCommandRepairsAStoreThatStopsTheStart() {
+    const deny = (...operations: string[]) => ({ effect: "deny", operations });
+    const stored = () => [
+      { name: "List", statements: [deny("IAMPolicy.Query", "IAMPolicies.Query"), deny("Gone.Run")] },
+      { name: "Other", statements: [deny("IAMPolicy.Get")] }
+    ];
+    assert.ok((await this.start({}, stored())).error instanceof WebdaError.FatalInitError);
+    const policy = "List";
+    const usage = "Use --policy <name> --from <id> with --to <ids> or --remove";
+    const { results, policies } = await this.repair(
+      stored(),
+      {},
+      { policy },
+      { from: "Gone.Run", remove: true },
+      { policy, from: "IAMPolicy.Query" },
+      { to: "IAMPolicies.Query" },
+      { policy: "Unknown", from: "Gone.Run", remove: true },
+      { policy: "Other", from: "Gone.Run", remove: true },
+      { policy, from: "IAMPolicies.Query", remove: true },
+      { policy, from: "IAMPolicy.Query", to: "Gone.Run" },
+      { policy, from: "IAMPolicy.Query", to: "IAMPolicies.Query, IAMPolicy.Get" },
+      { policy, from: "Gone.Run", remove: true },
+      {}
+    );
+    assert.deepStrictEqual(results.slice(0, 8), [
+      1,
+      usage,
+      usage,
+      usage,
+      usage,
+      "No stored policy Unknown names Gone.Run",
+      "No stored policy Other names Gone.Run",
+      "IAMPolicies.Query is not reported as wrong: change the policy List with the application"
+    ]);
+    assert.match(results[8], /names Gone\.Run, which is not a registered operation/);
+    // The other id is left, then nothing
+    assert.deepStrictEqual(results.slice(9), [1, 0, 0]);
+    assert.deepStrictEqual(policies, [[deny("IAMPolicies.Query", "IAMPolicy.Get")], [deny("IAMPolicy.Get")]]);
+    const repaired = [{ name: "List", statements: policies[0] }];
+    assert.strictEqual((await this.start({}, repaired)).error, undefined);
   }
 }

@@ -117,7 +117,7 @@ class GraphQLOperationRulesTest extends WebdaApplicationTest {
     const GraphQL = { type: "Webda/GraphQLService", models: ["WebdaDemo/Memo"], exposeMe: false };
     assert.match(
       (await this.start(["Auth.Me"], { GraphQL: { ...GraphQL, exposeOperations: ["*", "!Memo.Query"] } }))!,
-      /The feature flag beta names Auth\.Me.*\n - The exposeOperations of GraphQL \(exclusion\) names Memo\.Query, .*: use Memos\.Query$/
+      /The feature flag beta names Auth\.Me.*\n - The exposeOperations of GraphQL \(exclusion\) names Memo\.Query, .*: use Memos\.Query\nIf the module/
     );
   }
 }

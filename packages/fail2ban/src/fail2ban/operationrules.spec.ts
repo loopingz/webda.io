@@ -39,7 +39,8 @@ class Fail2BanOperationRulesTest extends WebdaApplicationTest {
         "Operation rules without effect:\n" +
         " - The rule orders of Fail2Ban names ^Order\\.Query$, which is not a registered operation\n" +
         " - The requireCaptchaOperations of Fail2Ban names ^Order\\., which is not a registered operation\n" +
-        " - The ignoreOperations of Fail2Ban names Health, which is not a registered operation"
+        " - The ignoreOperations of Fail2Ban names Health, which is not a registered operation" +
+        "\nIf the module of an operation is absent on purpose, name the operation in parameters.optionalOperations"
     });
     this.check({ ...params, enabled: false })();
     this.check({

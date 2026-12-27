@@ -1,5 +1,7 @@
 import { useLog } from "@webda/workout";
 import type { AbstractService } from "./icore.js";
+import { useParameters } from "../application/hooks.js";
+import { operationPatternMatches } from "../services/featureflags.js";
 import { useInstanceStorage } from "./instancestorage.js";
 
 /**
@@ -14,8 +16,11 @@ export interface OperationRule {
    * Whether an operation is named by a pattern, with the function that applies the rule
    */
   matches: (operationId: string, pattern: string) => boolean;
-  /** The operations it does not name are open: it must still name an operation that changed id */
-  restricts?: boolean;
+  /**
+   * The operations it does not name are open: it must still name an operation that changed id. The value names what the
+   * rule belongs to, e.g. `the deny statements of IAM`: the rules with the same one are checked together
+   */
+  restricts?: string;
   /** It can name the operations of another application, or it only opens what it names: warn instead of failing */
   optional?: boolean;
 }
@@ -63,6 +68,19 @@ function getMistakenIds(checked: CheckedOperation[], known: Set<string>): [mista
 }
 
 /**
+ * Return the check of the ids that `parameters.optionalOperations` declares absent. An entry only applies while none of
+ * its operations is registered: with its module, the rules are checked as the others
+ * @param known - the ids that exist
+ * @returns a function telling whether the pattern of a rule may name nothing
+ */
+function getAbsentFilter(known: Set<string>): (pattern: string) => boolean {
+  const optional: string[] = useParameters()?.optionalOperations ?? [];
+  const absent = optional.filter(entry => ![...known].some(id => operationPatternMatches(id, entry)));
+  // Some rules are regular expressions
+  return pattern => absent.some(entry => operationPatternMatches(pattern.replace(/^\^|\\|\$$/g, ""), entry));
+}
+
+/**
  * Find the rules that name an operation that does not exist, or that miss an operation because its id changed
  * @param rules - the rules
  * @param services - the services of the application, for the ids they submit
@@ -77,23 +95,34 @@ export function verifyOperationRules(
   const known = new Set([...Object.keys(useInstanceStorage().operations), ...checked.map(({ id }) => id)]);
   const mistaken = getMistakenIds(checked, known);
   const renamed = checked.filter(({ previousId }) => previousId && !known.has(previousId));
+  const mayBeAbsent = getAbsentFilter(known);
   for (const { name, patterns, matches, restricts, optional } of rules) {
-    const messages = optional ? report.warnings : report.errors;
     const unknown = patterns.filter(
       // A pattern that matches an empty id is a catch-all, it names nothing
       pattern => !matches("", pattern) && ![...known].some(id => matches(id, pattern))
     );
     for (const pattern of unknown) {
       const ids = new Set(mistaken.filter(([id]) => matches(id, pattern)).map(([, id]) => id));
-      messages.push(
-        `${name} names ${pattern}, which is not a registered operation${ids.size ? `: use ${[...ids].join(", ")}` : ""}`
-      );
+      const message = `${name} names ${pattern}, which is not a registered operation`;
+      if (ids.size) {
+        (optional ? report.warnings : report.errors).push(`${message}: use ${[...ids].join(", ")}`);
+      } else if (optional || mayBeAbsent(pattern)) {
+        report.warnings.push(message);
+      } else {
+        report.errors.push(message);
+      }
     }
     if (!restricts) continue;
-    const names = (id: string) => patterns.some(pattern => !unknown.includes(pattern) && matches(id, pattern));
+    const group = rules.filter(rule => rule.restricts === restricts);
     for (const { id, previousId } of renamed) {
-      if (names(previousId!) && !names(id)) {
-        messages.push(`${name} covers ${previousId}, which is now ${id}: add ${id}, or name each operation it covers`);
+      const covers = patterns.some(pattern => !unknown.includes(pattern) && matches(previousId!, pattern));
+      if (!covers || patterns.some(pattern => matches(id, pattern))) continue;
+      const message = `${name} covers ${previousId}, which is now ${id}`;
+      const other = group.find(rule => rule.patterns.some(pattern => rule.matches(id, pattern)));
+      if (other) {
+        report.warnings.push(`${message} and only named by another rule: ${other.name}`);
+      } else {
+        report.errors.push(`${message}: add ${id}, or name each operation it covers`);
       }
     }
   }

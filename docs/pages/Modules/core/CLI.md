@@ -112,6 +112,7 @@ These commands invoke the corresponding `@Operation()` static or instance method
   - `"initialized"` (default): runs after `Core.init()` — full runtime including `service.init()` (DB, network).
   - `"resolved"`: runs after `Core.resolve()` — services are constructed and `resolve()`d, skipping `init()`. Used for build-time hooks such as `@BuildCommand`.
   - `"packaging"`: like `"resolved"`, without bootstrapping configuration sources (such as mounted secrets or remote parameter stores). Used by artifact-building commands (`package`, `container build`) that package the deployment as configured.
+  - `"repair"`: like `"initialized"`, but the [rules that name no operation](../../Concepts/Operations.md#rules-that-name-operations) are logged instead of stopping the start. Used by the commands correcting them (`webda iam repair-policies`).
   - `"application"`: runs with the loaded application only — no `Core` or service instances, and configuration is not decrypted. The method must be `static` (used by config tooling such as `webda config encrypt`).
 - **Debug mode (`debug`)**: `@Command(name, { debug: true })` creates the `Core` in debug mode for the command (`new Core(app, { debug: true })`), as `webda debug` does. `Core.isDebug()` then returns `true` for the life of the process: the flag is a private field set by the constructor, without setter.
 

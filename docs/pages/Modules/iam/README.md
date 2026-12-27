@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/iam"
 ---
+
 # iam
 
 <!-- webda-video:webda-iam -->
+
 [![Webda IAM](https://i.ytimg.com/vi/7tmG2XbUAl4/hqdefault.jpg)](https://www.youtube.com/watch?v=7tmG2XbUAl4)
 <!-- /webda-video -->
 
@@ -103,6 +105,26 @@ are not literals are rejected. A condition that fails while evaluated refuses th
 policies at runtime; map them to a store. Their operations are always governed by IAM. Changes are applied after
 `reloadDelay` ms, and every `reloadInterval` seconds for multi-instance deployments. A stored policy may not reuse a
 configuration policy name. An invalid stored policy keeps the previous policies in force.
+
+A write is refused (`400`) when it would stop the next start of the application: a `deny` naming no registered operation,
+or a policy leaving a `deny` of another one incomplete, a deletion included.
+
+### Repairing the stored policies
+
+An upgrade can change the id of an operation: a stored `deny` left on the previous id stops the start, instead of silently
+opening the operation. This command runs in that state:
+
+```
+webda iam repair-policies
+webda iam repair-policies --policy Readers --from Post.Query --to Posts.Query
+webda iam repair-policies --policy Readers --from 'Post.*' --to 'Post.*,Posts.Query'
+webda iam repair-policies --policy Readers --from Mailer.Send --remove
+```
+
+Without option, it lists the rules to correct. `--from` is an id as written in the policy, `--to` the ids to write
+instead, which must name operations. `--remove` only accepts an id that names no operation; a statement left without
+operation is removed. The command exits with `1` while there are rules to correct. Those of the configuration are
+corrected in the configuration.
 
 ## Coverage
 

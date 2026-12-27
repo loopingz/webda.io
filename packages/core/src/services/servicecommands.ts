@@ -35,6 +35,7 @@ export interface ServiceCommandInfo {
    * - `"resolved"`: service declared phase "resolved" (e.g. via `@BuildCommand`).
    * - `"packaging"`: service declared phase "packaging": resolve-only, without the configuration service bootstrap.
    * - `"initialized"`: service declared phase "initialized".
+   * - `"repair"`: service declared phase "repair": full init, the wrong operation rules are only logged.
    * - `undefined`: service did not declare a phase (treat as "initialized").
    *
    * The CLI dispatcher uses this to decide whether to skip `Core.init()`:

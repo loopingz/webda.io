@@ -278,8 +278,9 @@ The previous id is not accepted any more. With the default naming, what named `P
 - **Operation authorizers** of the application comparing the `operationId`: nothing reports them, search your code.
 
 **The application does not start** while a `deny`, an IAM `scope`, a feature flag or a fail2ban rule is left on
-`Post.Query`, or covers it with `Post.*` without covering `Posts.Query`: the list would be open. The error names the rule
-and the id to use. To keep a rule off the list on purpose, name each operation it covers (`Post.Get`, `Post.Create`...)
+`Post.Query`, or covers it with `Post.*` while no rule of the same kind covers `Posts.Query`: the list would be open. The
+error names the rule and the id to use. Correct the stored policies before the upgrade, or with
+[`webda iam repair-policies`](../Modules/iam/README.md#repairing-the-stored-policies), which runs in that state. To keep a rule off the list on purpose, name each operation it covers (`Post.Get`, `Post.Create`...)
 instead of `Post.*`. More generally, a rule that names an operation that does not exist now stops the start, see
 [Rules that name operations](../Concepts/Operations.md#rules-that-name-operations).
 

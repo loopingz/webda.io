@@ -48,6 +48,9 @@ export class Tooling extends Base implements RequestFilter, Plain, Cache {
   @Command("pack", { description: "Package it", phase: "packaging" })
   pack() {}
 
+  @Command("mend", { description: "Repair it", phase: "repair" })
+  mend() {}
+
   @Command("dev", { description: "Develop it", debug: true })
   dev() {}
 

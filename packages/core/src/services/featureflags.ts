@@ -157,7 +157,7 @@ export function getFeatureFlagRules(): OperationRule[] {
     name: `The feature flag ${flag}`,
     patterns,
     matches: operationPatternMatches,
-    restricts: true
+    restricts: "the feature flags"
   }));
 }
 

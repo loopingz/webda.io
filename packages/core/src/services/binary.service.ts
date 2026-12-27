@@ -1881,7 +1881,8 @@ export abstract class BinaryService<
   async getFile(req: IOperationContext): Promise<BinaryFile> {
     const { size } = req.getParameters();
     let { mimetype, name } = req.getParameters();
-    if (size > this.parameters.maxFileSize) {
+    // A size that is not a number is refused too
+    if (size !== undefined && !(size <= this.parameters.maxFileSize)) {
       throw new WebdaError.BadRequest("File too big");
     }
     const file = await req.getRawInput(size ?? this.parameters.maxFileSize);

@@ -136,6 +136,10 @@ describe("GraphQLOperationContext", () => {
     assert.ok(ctx.write({ a: 1 }));
     assert.deepStrictEqual(ctx.result, { a: 1 });
     assert.strictEqual((await ctx.getRawInput()).toString(), '{"a":1}');
+    assert.strictEqual(await ctx.getRawInputAsString(), '{"a":1}');
+    // Cut, it would be another message
+    await assert.rejects(() => ctx.getRawInput(4), /Request oversized/);
+    await assert.rejects(() => ctx.getRawInputAsString(4), /Request oversized/);
   });
 
   it("queues chunks in their public form and ends on finish", async () => {

@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import type { ServerResponse } from "node:http";
-import { HttpContext, StreamingOperationContext, toPublicChunk } from "@webda/core";
+import { HttpContext, limitMessage, StreamingOperationContext, toPublicChunk } from "@webda/core";
 import type { GrpcStream } from "./grpc-stream.js";
 
 /**
@@ -75,7 +75,7 @@ export class GrpcOperationContext extends StreamingOperationContext {
       this.received ??= this.messageSource().then(message => this.setMessage(message));
       await this.received;
     }
-    return (this.message ?? Buffer.from("{}")).subarray(0, limit);
+    return limitMessage(this.message ?? Buffer.from("{}"), limit);
   }
 
   /**

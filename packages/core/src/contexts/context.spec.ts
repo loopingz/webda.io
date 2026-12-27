@@ -173,6 +173,8 @@ class ContextAppTest extends WebdaAsyncStorageTest {
       }
       return "";
     };
+    // A body that cannot be read is not an absent one
+    await assert.rejects(() => this.ctx.getInput(), /^Error: Error$/);
     assert.strictEqual(await this.ctx.getInput(), undefined);
   }
 
@@ -228,6 +230,30 @@ class ContextAppTest extends WebdaAsyncStorageTest {
       assert.deepStrictEqual(await ctx.getInput({ defaultValue: {} }), {}, type);
       assert.strictEqual(parsed, false, type);
     }
+  }
+
+  @test
+  async invalidInputIsKnown() {
+    const ctx = new SimpleOperationContext();
+    await ctx.init();
+    // No input at all
+    assert.strictEqual(await ctx.getInput(), undefined);
+    assert.strictEqual(ctx.hasInvalidInput(), false);
+    ctx.setInput(Buffer.from("{"));
+    assert.strictEqual(await ctx.getInput(), undefined);
+    assert.strictEqual(ctx.hasInvalidInput(), true);
+    ctx.clearInput();
+    assert.strictEqual(ctx.hasInvalidInput(), false);
+  }
+
+  @test
+  async oversizedInputIsNotCut() {
+    const ctx = new SimpleOperationContext().setInput(Buffer.from("12345"));
+    assert.strictEqual((await ctx.getRawInput(5)).toString(), "12345");
+    await assert.rejects(
+      () => ctx.getRawInput(4),
+      (err: any) => err.getResponseCode() === 413
+    );
   }
 
   @test

@@ -1,5 +1,6 @@
 import { streamToBuffer } from "@webda/utils";
 import { Session } from "../session/session.js";
+import { limitMessage } from "./httpcontext.js";
 import { OperationContext } from "./operationcontext.js";
 
 /**
@@ -47,7 +48,7 @@ export class SimpleOperationContext extends OperationContext {
   /**
    * @override
    */
-  async getRawInput(limit: number = 1024 * 1024 * 10, _timeout: number = 60000): Promise<Buffer> {
-    return this.input.subarray(0, limit);
+  async getRawInput(limit?: number, _timeout?: number): Promise<Buffer> {
+    return limitMessage(this.input ?? Buffer.alloc(0), limit);
   }
 }

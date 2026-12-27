@@ -605,8 +605,8 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     if (!(await isOperationEnabled(context, operationId, operation))) {
       throw new WebdaError.NotFound(`${operationId} Unknown`);
     }
-    // Probe first so a forbidden operation answers Forbidden before any input validation
-    if (!(await canCallOperation(context, operationId))) {
+    // Authorize first so a forbidden operation answers Forbidden before its input is read
+    if (!(await canCallOperation(context, operationId, { step: "access" }))) {
       throw new WebdaError.Forbidden(`${operationId} PermissionDenied`);
     }
     let input: any;
@@ -624,7 +624,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       }
     }
     // Exact check on the validated input
-    if (!(await canCallOperation(context, operationId, { input }))) {
+    if (!(await canCallOperation(context, operationId, { input, step: "input" }))) {
       throw new WebdaError.Forbidden(`${operationId} PermissionDenied`);
     }
   }

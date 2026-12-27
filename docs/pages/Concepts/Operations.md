@@ -281,7 +281,7 @@ Dry mode can be activated via:
 
 `callOperation` runs every operation through the same steps, whatever the transport:
 
-1. Permission (`permission` query), input validation and operation authorizers (`registerOperationAuthorizer`)
+1. Authorization, then input validation, see [Order of the checks](#order-of-the-checks)
    (`permissionQuery` is not supported: `webdac build` fails on an operation that has it, and so does the start of the
    application for one that an older build let through. Use `permission`)
 2. **Transaction begin**: every registered transaction participant is begun
@@ -311,6 +311,60 @@ stores (`PostgresStore`, `SQLiteStore`) are participants when configured with `t
   committed, the first one stays committed (no two-phase commit).
 - Repository events (`Created`, `Updated`...) are emitted when the statement runs, before the commit: a listener may
   see data that is later rolled back.
+
+### Order of the checks
+
+A caller is authorized before the input is read: a refused one gets the same answer whatever the body is, and the body is
+neither received, parsed, sanitized nor validated.
+
+1. Feature flags, `permission` query, MFA freshness
+2. Operation authorizers, before the input: exactly for the ones that never look at it, otherwise in probe mode ("could
+   the caller call it with some input?")
+3. The static `canAct` of the model, for a static method or a static action: an early check, which only spares the input
+   of a refused caller
+4. The input is read, sanitized and validated (400, 413...)
+5. Operation authorizers that need the input, with the validated input
+6. `Webda.BeforeOperation`
+7. `canAct`, which has the last word: the static one again, with all that the previous steps put on the context, or the one
+   of the object once it is loaded
+8. The method
+
+The early check has less context: a static `canAct` that only allows what a later step puts on the context refuses the call.
+Every refusal of steps 1 to 3 and 5, except a feature flag, emits `Webda.OperationRefused`, once per call, then
+`Webda.OperationFailure`. The refusal is answered once the listeners of `Webda.OperationRefused` are done, or after one
+second.
+
+An operation without input (`void`) or with a streamed input asks its authorizers once, in step 2.
+
+What needs the input is decided after its validation: an authorizer refusing a value of the input, and the `canAct` of an
+object. Such a caller gets a 400 for an invalid input.
+
+An authorizer declares that it never looks at the input with `needsInput: false`. It is then asked once per call, with
+`probe: false`, and reading `options.input` throws: a wrong declaration refuses the call.
+
+```ts
+registerOperationAuthorizer(
+  Object.assign(async context => context.getSession().isLogged() || "login required", { needsInput: false })
+);
+```
+
+Any other authorizer is asked twice for an operation with an input. In probe mode it must answer `true` when its decision
+depends on the input, and it must not count the call:
+
+```ts
+registerOperationAuthorizer(async (context, operationId, operation, { probe, input }) => {
+  if (operationId !== "Billing.Refund") return true;
+  if (!context.getSession().isLogged()) return "login required";
+  return probe || input.amount < 100 || "amount too high";
+});
+```
+
+A transport that reads or completes the input itself does it in the `prepareInput` option of `callOperation`, called
+between steps 3 and 4. To check a call without running it, use the two steps of `canCallOperation`:
+`{ step: "access" }` before the input is read, then `{ step: "input", input }`.
+
+Over GraphQL the document is parsed before any operation is known; the arguments are sanitized and validated after the
+authorization.
 
 ## Feature flags
 

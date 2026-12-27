@@ -124,7 +124,8 @@ signatures, and for the same `async *connect(frames)` served as a WebSocket by t
 
 Messages are the JSON-equivalent objects of the operation: a chunk that is not an object is sent as `{ value }` and
 a model is sent as its `toDTO()`, without its `@serverOnly` attributes. A compressed message ends the call with `UNIMPLEMENTED`, a message over
-4 MiB (`GRPC_MAX_MESSAGE_SIZE`) with `RESOURCE_EXHAUSTED`, and one that cannot be decoded with `INVALID_ARGUMENT`. When
+4 MiB (`GRPC_MAX_MESSAGE_SIZE`) with `RESOURCE_EXHAUSTED`, one that cannot be decoded with `INVALID_ARGUMENT`, and a request that ends in the middle of a message with
+`INTERNAL`: an incomplete message is never handed to the operation. When
 the client cancels, the generator's `return()` is called so its `finally` runs; an operation that throws
 `OperationCancelledError` while the client is still connected ends with `CANCELLED`.
 

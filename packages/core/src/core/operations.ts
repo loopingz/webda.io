@@ -15,7 +15,7 @@ import { validateSchema, ValidationError } from "../schemas/hooks.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import { useApplication, useModel, useParameters } from "../application/hooks.js";
 import { useDynamicService, useModelMetadata, useService } from "./hooks.js";
-import { emitCoreEvent } from "../events/events.js";
+import { emitCoreEvent, waitCoreEvent } from "../events/events.js";
 import { isGeneratorFunction } from "node:util/types";
 import { AnyMethod } from "@webda/decorators";
 import type { Service } from "../services/service.js";
@@ -115,23 +115,42 @@ export function checkOperationMfa(
 }
 
 /**
- * An awaited check run on every operation call, after input validation and before `Webda.BeforeOperation`
+ * An awaited check run on every operation call, before `Webda.BeforeOperation`
+ *
+ * It is asked twice when the operation has an input, so nothing is read from a caller who can be refused without it:
+ * first in probe mode, before the input is read, then with the validated input. An authorizer that never looks at the
+ * input sets `needsInput` to `false`: it is asked once, before the input is read, with `probe: false`. Reading
+ * `options.input` then throws, which refuses the call: a wrong declaration never allows one.
  *
  * Return `true` to allow; anything else refuses (the reason is logged, never sent to the client). Throwing a
  * `WebdaError.HttpError` propagates it; any other error is a refusal.
  *
  * In probe mode (`probe: true`, `input` undefined) the question is "could the caller call the operation with some
- * input?", used to list operations.
+ * input?", used to list operations and to refuse a call early: answer `true` when it depends on the input, and do not
+ * count the call.
  *
  * An operation that consumes a stream is checked once, before its first message is read, with `probe: false` and
  * `input` undefined: its messages are not submitted to the authorizers.
  */
-export type OperationAuthorizer = (
+export type OperationAuthorizer = ((
   context: OperationContext,
   operationId: string,
   operation: OperationDefinition,
   options: { input?: any; probe: boolean }
-) => Promise<true | string | false>;
+) => Promise<true | string | false>) & {
+  /**
+   * Whether the decision can depend on the input: `false` to be asked once, before the input is read
+   *
+   * @default true
+   */
+  needsInput?: boolean;
+};
+
+/**
+ * The part of the authorizers to ask: `access` for all that can be decided before the input is read, `input` for what is
+ * left once it is validated, both when undefined
+ */
+export type AuthorizationStep = "access" | "input";
 
 /**
  * Return the authorizers of the current instance
@@ -168,6 +187,35 @@ export function listOperationAuthorizers(): OperationAuthorizer[] {
 }
 
 /**
+ * What to hand to an authorizer
+ * @param authorizer - the authorizer
+ * @param options - the input and probe mode of the call
+ * @param options.input - the operation input
+ * @param options.probe - true to ask whether some input could be allowed
+ * @param step - the authorizers to ask, all of them by default
+ * @returns its options, undefined when the authorizer is not asked at this step
+ */
+export function getAuthorizerOptions(
+  authorizer: OperationAuthorizer,
+  options: { input?: any; probe: boolean },
+  step?: AuthorizationStep
+): { input?: any; probe: boolean } | undefined {
+  if (authorizer.needsInput !== false) {
+    return step === "access" ? { input: undefined, probe: true } : options;
+  }
+  if (step === "input") return undefined;
+  return {
+    probe: step === undefined && options.probe,
+    /**
+     * Refuse to give the input
+     */
+    get input(): any {
+      throw new Error("An authorizer with `needsInput: false` cannot read the input");
+    }
+  };
+}
+
+/**
  * Run every authorizer; the first refusal wins
  * @param context - the execution context
  * @param operationId - the operation identifier
@@ -175,6 +223,7 @@ export function listOperationAuthorizers(): OperationAuthorizer[] {
  * @param options - input and probe mode
  * @param options.input - the operation input
  * @param options.probe - true to ask whether some input could be allowed
+ * @param step - the authorizers to ask, all of them by default
  * @returns true when every authorizer allows, otherwise the refusal reason
  * @throws WebdaError.HttpError thrown by an authorizer
  */
@@ -182,12 +231,15 @@ async function runAuthorizers(
   context: OperationContext,
   operationId: string,
   operation: OperationDefinition,
-  options: { input?: any; probe: boolean }
+  options: { input?: any; probe: boolean },
+  step?: AuthorizationStep
 ): Promise<true | string> {
   for (const authorizer of useAuthorizers()) {
+    const authorizerOptions = getAuthorizerOptions(authorizer, options, step);
+    if (!authorizerOptions) continue;
     let allowed: true | string | false;
     try {
-      allowed = await authorizer(context, operationId, operation, options);
+      allowed = await authorizer(context, operationId, operation, authorizerOptions);
     } catch (err) {
       if (WebdaError.isHttpError(err)) {
         throw err;
@@ -206,39 +258,54 @@ async function runAuthorizers(
  * Probe whether the context may call an operation, telling an authorizer refusal from a denial
  *
  * Never throws. Without `options` the authorizers are asked in probe mode ("could the caller call it with some
- * input?"), for listings. With `options`, they decide on `options.input` exactly.
+ * input?"), for listings. With `options`, they decide on `options.input` exactly. To check a call whose input is read
+ * and validated here, ask the `access` step before reading it, then the `input` step with it.
  *
  * @param context - the execution context holding the session
  * @param operationId - the operation identifier
  * @param options - the operation input for an exact check
  * @param options.input - the operation input
+ * @param options.step - the part of the authorizers to ask, all of them by default
  * @returns false when the operation is unknown, the permission check fails or an error occurs; otherwise the
  * authorizers result: true if allowed, or the refusal reason (`"insufficient_scope"` for a token scope refusal)
  */
 export async function probeOperation(
   context: OperationContext,
   operationId: string,
-  options?: { input?: any }
+  options?: { input?: any; step?: AuthorizationStep }
 ): Promise<true | string | false> {
   const operation = useInstanceStorage().operations[operationId];
   if (!operation) {
     return false;
   }
+  let answer: true | string | false = false;
   try {
     if (!(await isOperationEnabled(context, operationId, operation))) {
       return false;
     }
-    if (!checkOperationPermission(context, operationId, operation)) {
-      return false;
-    }
-    checkOperationMfa(context, operationId, operation);
-    return await runAuthorizers(context, operationId, operation, {
-      input: options?.input,
-      probe: options === undefined
-    });
   } catch {
     return false;
   }
+  let error: Error | undefined;
+  try {
+    if (checkOperationPermission(context, operationId, operation)) {
+      checkOperationMfa(context, operationId, operation);
+      answer = await runAuthorizers(
+        context,
+        operationId,
+        operation,
+        { input: options?.input, probe: options === undefined },
+        options?.step
+      );
+    }
+  } catch (err) {
+    error = err;
+  }
+  // A listing refuses nobody
+  if (options && answer !== true) {
+    await waitCoreEvent("Webda.OperationRefused", { context, operationId, error });
+  }
+  return answer;
 }
 
 /**
@@ -251,12 +318,13 @@ export async function probeOperation(
  * @param operationId - the operation identifier
  * @param options - the operation input for an exact check
  * @param options.input - the operation input
+ * @param options.step - the part of the authorizers to ask, all of them by default
  * @returns true if the operation exists and is allowed
  */
 export async function canCallOperation(
   context: OperationContext,
   operationId: string,
-  options?: { input?: any }
+  options?: { input?: any; step?: AuthorizationStep }
 ): Promise<boolean> {
   return (await probeOperation(context, operationId, options)) === true;
 }
@@ -818,11 +886,66 @@ async function getOperationInput(
 }
 
 /**
- * Check if an operation can be executed with the current context.
+ * Refuse the call when an authorizer did
+ * @param operationId - the operation identifier
+ * @param authorized - the answer of the authorizers
+ * @throws Forbidden when they refused
+ */
+function assertAuthorized(operationId: string, authorized: true | string): void {
+  if (authorized !== true) {
+    useLog("DEBUG", `Operation ${operationId} refused by an authorizer`, authorized);
+    throw new WebdaError.Forbidden(`${operationId} PermissionDenied`);
+  }
+}
+
+/**
+ * Ask the static `canAct` of the model of a class-level operation before the input is read: it only needs the caller
+ * and the action
+ *
+ * It spares the input of a refused caller. The decision is taken when the method is called, where `canAct` also sees
+ * what the authorizers and the `Webda.BeforeOperation` listeners put on the context.
+ * @param context - the execution context
+ * @param operation - the operation definition
+ * @throws Forbidden when refused
+ */
+async function checkStaticAction(context: OperationContext, operation: OperationDefinition): Promise<void> {
+  const { model, action } = operation.context ?? {};
+  if (operation.model && !operation.service && operation.static !== false) {
+    await checkStaticModelPermission(useModel(operation.model), context, operation.method);
+  } else if (operation.method === "modelAction" && action?.global) {
+    await checkStaticModelPermission(model, context, action.name);
+  }
+}
+
+/**
+ * Run authorization checks, reporting a refusal as `Webda.OperationRefused`
  * @param context - the execution context
  * @param operationId - the operation identifier
+ * @param checks - the checks, throwing to refuse
+ * @throws the error of the checks
  */
-async function checkOperation(context: OperationContext, operationId: string) {
+async function authorizeCall(
+  context: OperationContext,
+  operationId: string,
+  checks: () => Promise<void>
+): Promise<void> {
+  try {
+    await checks();
+  } catch (err) {
+    await waitCoreEvent("Webda.OperationRefused", { context, operationId, error: err });
+    throw err;
+  }
+}
+
+/**
+ * Check if an operation can be executed with the current context.
+ *
+ * The caller is authorized first: whatever refuses it without the input answers before the input is read.
+ * @param context - the execution context
+ * @param operationId - the operation identifier
+ * @param prepareInput - called once the caller is authorized, before the input is read
+ */
+async function checkOperation(context: OperationContext, operationId: string, prepareInput?: () => Promise<void>) {
   context.setExtension("operationResolvedInput", undefined);
   const operations = useInstanceStorage().operations;
   const operation = operations[operationId];
@@ -849,16 +972,26 @@ async function checkOperation(context: OperationContext, operationId: string) {
       }
     }
   }
-  if (!checkOperationPermission(context, operationId, operation)) {
-    throw new WebdaError.Forbidden(`${operationId} PermissionDenied`);
-  }
-  checkOperationMfa(context, operationId, operations[operationId]);
-  if (hasStreamedInput(operations[operationId])) {
+  const streamed = hasStreamedInput(operation);
+  const hasInput = !streamed && operation.input && operation.input !== "void";
+  // Without an input to validate, everything is decided here
+  const step = hasInput ? "access" : undefined;
+  const exact = { input: undefined, probe: false };
+  await authorizeCall(context, operationId, async () => {
+    if (!checkOperationPermission(context, operationId, operation)) {
+      throw new WebdaError.Forbidden(`${operationId} PermissionDenied`);
+    }
+    checkOperationMfa(context, operationId, operation);
+    assertAuthorized(operationId, await runAuthorizers(context, operationId, operation, exact, step));
+    await checkStaticAction(context, operation);
+  });
+  await prepareInput?.();
+  if (streamed) {
     if (!context.getExtension("operationInputStream")) {
       throw new WebdaError.BadRequest(`${operationId} expects a stream of messages (gRPC stream or WebSocket)`);
     }
-    // Each message is validated as the operation reads it (resolveArguments): the authorizers below decide without input
-  } else if (operations[operationId].input && operations[operationId].input !== "void") {
+    // Each message is validated as the operation reads it (resolveArguments): the authorizers decided without input
+  } else if (hasInput) {
     // Validate the merged (path params + request body) against the input schema.
     // Path params (e.g., {uuid}, {hash}) are provided via context.getParameters()
     // and must be merged with the body before validation because schemas like
@@ -873,14 +1006,10 @@ async function checkOperation(context: OperationContext, operationId: string) {
     coerceParametersToSchema(inputSchema, merged, params, body, operations[operationId]);
     validateOperationInput(operationId, operations[operationId].input, merged);
     context.setExtension("operationResolvedInput", merged);
-  }
-  const authorized = await runAuthorizers(context, operationId, operations[operationId], {
-    input: context.getExtension("operationResolvedInput"),
-    probe: false
-  });
-  if (authorized !== true) {
-    useLog("DEBUG", `Operation ${operationId} refused by an authorizer`, authorized);
-    throw new WebdaError.Forbidden(`${operationId} PermissionDenied`);
+    const options = { input: merged, probe: false };
+    await authorizeCall(context, operationId, async () =>
+      assertAuthorized(operationId, await runAuthorizers(context, operationId, operation, options, "input"))
+    );
   }
 }
 
@@ -1120,6 +1249,17 @@ export function maskArguments(args: unknown[]): unknown[] {
 }
 
 /**
+ * Options of {@link callOperation}
+ */
+export type CallOperationOptions = {
+  /**
+   * Called once the caller is authorized and before the input is read, for a transport that has to read or complete the
+   * input: nothing of the request is parsed for a caller that is refused
+   */
+  prepareInput?: () => Promise<void>;
+};
+
+/**
  * Call an operation within the framework
  *
  * All of it runs in the context of the operation: `useContext()` is the caller in the checks, the listeners and the
@@ -1130,17 +1270,22 @@ export function maskArguments(args: unknown[]): unknown[] {
  * `Webda.OperationFailure`. Nested operations join it.
  * @param context - the execution context
  * @param operationId - the operation identifier
+ * @param options - what the transport does along the call
  * @returns once the operation finished
  */
-export async function callOperation(context: OperationContext, operationId: string): Promise<void> {
+export async function callOperation(
+  context: OperationContext,
+  operationId: string,
+  options: CallOperationOptions = {}
+): Promise<void> {
   const participants = listOperationTransactionParticipants();
   // A nested operation joins the transaction of the outermost one
   const transaction =
     participants.length > 0 && !useOperationTransaction() ? new OperationTransaction(context) : undefined;
   return runWithContext(context, () =>
     transaction
-      ? transaction.run(() => executeOperation(context, operationId, transaction, participants))
-      : executeOperation(context, operationId)
+      ? transaction.run(() => executeOperation(context, operationId, options, transaction, participants))
+      : executeOperation(context, operationId, options)
   );
 }
 
@@ -1148,12 +1293,14 @@ export async function callOperation(context: OperationContext, operationId: stri
  * Run an operation, within its context: checks, events, method call and result writing
  * @param context - the execution context
  * @param operationId - the operation identifier
+ * @param options - what the transport does along the call
  * @param transaction - the transaction to drive, undefined when the operation does not own one
  * @param participants - the participants to enlist in the transaction
  */
 async function executeOperation(
   context: OperationContext,
   operationId: string,
+  options: CallOperationOptions,
   transaction?: OperationTransaction,
   participants: OperationTransactionParticipant[] = []
 ): Promise<void> {
@@ -1180,7 +1327,7 @@ async function executeOperation(
 
   try {
     context.setExtension("operation", operationId);
-    await checkOperation(context, operationId);
+    await checkOperation(context, operationId, options.prepareInput);
     context.setExtension("operationContext", operations[operationId].context || {});
     if (transaction) {
       transaction.operation = operations[operationId];

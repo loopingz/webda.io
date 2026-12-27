@@ -19,6 +19,7 @@ import {
   getServerOnlyAttributes,
   assertNoPrivateFields,
   assertFilterOnly,
+  sanitizeInput,
   sanitizeQueryLiterals,
   callOperation,
   canCallOperation,
@@ -906,6 +907,20 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   }
 
   /**
+   * Sanitize the key of an object to read, once the caller is allowed to read objects of the model
+   * @param model - the model class
+   * @param key - the key, as received
+   * @param context - the caller context
+   * @returns the sanitized key
+   * @throws GraphQLError PERMISSION_DENIED or NOT_FOUND when the caller is refused whatever the key
+   */
+  protected async sanitizeKey(model: ModelDefinition<any>, key: unknown, context: WebContext): Promise<any> {
+    if (!key) return key;
+    await enforceModelOperationPermission(model, context, "get", undefined, "access");
+    return sanitizeInput(key);
+  }
+
+  /**
    * Load the target of a relation as the caller
    *
    * The object holding the relation may store a copy of attributes of the target (links with data, maps). Only the key
@@ -1078,7 +1093,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
             }
           },
           // Sanitized with the modes of the model by the model operation
-          extensions: { [RAW_ARGS]: [name] },
+          extensions: { [RAW_ARGS]: [name, "uuid"] },
           resolve: async (_, args, context) => {
             const data = restoreInputKeys(input, args[name]);
             return (await this.callModelOperation(model, "modelUpdate", context, data, args.uuid))!.result;
@@ -1094,6 +1109,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
               type: GraphQLString
             }
           },
+          // Sanitized by the model operation, once the caller may call it
+          extensions: { [RAW_ARGS]: ["uuid"] },
           resolve: async (_, args, context) => {
             await this.callModelOperation(model, "modelDelete", context, undefined, args.uuid);
             return {
@@ -1150,10 +1167,13 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
               type: GraphQLString
             }
           },
+          // Sanitized by sanitizeKey
+          extensions: { [RAW_ARGS]: [uuidField] },
           subscribe: async (_source, args, context) => {
-            this.log("DEBUG", "Subscription called on", args);
+            const key = await this.sanitizeKey(model, args[uuidField], context);
+            this.log("DEBUG", "Subscription called on", key);
             // The payload is keyed by the field name: the default resolver reads it from there
-            return this.registerAsyncIterator(model, args[uuidField], context, this.transformName(lastSegment(i)));
+            return this.registerAsyncIterator(model, key, context, this.transformName(lastSegment(i)));
           }
         };
       }
@@ -1196,12 +1216,15 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
               type: GraphQLString
             }
           },
+          // Sanitized by sanitizeKey
+          extensions: { [RAW_ARGS]: [uuidField] },
           subscribe: async (_source, args, context, info) => {
             const subscribedEvents = this.getSubscribedEvents(info);
-            this.log("DEBUG", "Subscription called on", model, args[uuidField], subscribedEvents);
+            const key = await this.sanitizeKey(model, args[uuidField], context);
+            this.log("DEBUG", "Subscription called on", model, key, subscribedEvents);
             return this.registerAsyncEventIterator(
               model,
-              args[uuidField],
+              key,
               subscribedEvents,
               context,
               this.transformName(lastSegment(i)) + "Events"
@@ -1220,9 +1243,12 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
               type: GraphQLString
             }
           },
+          // Sanitized by sanitizeKey
+          extensions: { [RAW_ARGS]: [uuidField] },
           resolve: async (_source, args, context, _info) => {
+            const key = await this.sanitizeKey(model, args[uuidField] || "", context);
             this.countOperation(context);
-            return this.loadModelInstance(args[uuidField] || "", model, context);
+            return this.loadModelInstance(key, model, context);
           }
         };
       }
@@ -1434,15 +1460,18 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     }
     this.countOperation(context);
     const ctx = new GraphQLOperationContext(context, input);
-    if (method !== "modelCreate") {
-      // The key is a parameter of the operation, like the URL of the REST route
+    /**
+     * Set the key as a parameter of the operation, like the URL of the REST route
+     */
+    const prepareInput = async () => {
+      if (method === "modelCreate") return;
       const fields: string[] = operations[id].context.pkFields ?? ["uuid"];
-      const parsed = parseSubjectKey(fields, key);
+      const parsed = parseSubjectKey(fields, await sanitizeInput(key));
       ctx.setParameters(typeof parsed === "object" ? parsed : { [fields[0]]: parsed });
-    }
+    };
     await ctx.init();
     try {
-      await callOperation(ctx, id);
+      await callOperation(ctx, id, { prepareInput });
     } catch (err) {
       throw modelOperationError(err);
     }
@@ -1626,8 +1655,11 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     if (!(await isOperationEnabled(ctx, id, op))) {
       throw operationError(new WebdaError.NotFound(`${id} Unknown`));
     }
-    // The authorizers are asked on the input the operation will receive: the sanitized one
-    if (!(await canCallOperation(ctx, id, { input: await readOperationBody(ctx, id) }))) {
+    // Authorized before the input is read, then on the input the operation will receive: the sanitized one
+    if (
+      !(await canCallOperation(ctx, id, { step: "access" })) ||
+      !(await canCallOperation(ctx, id, { input: await readOperationBody(ctx, id), step: "input" }))
+    ) {
       throw operationError(new WebdaError.Forbidden(`${id} PermissionDenied`));
     }
     callOperation(ctx, id).then(
@@ -1684,6 +1716,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     query: string,
     context: any
   ): Promise<QueryResultWithTotal> {
+    await enforceModelOperationPermission(model, context, "query", undefined, "access");
     this.assertFilterQuery(query);
     return this.withTotal(model, related.getQuery(query), context);
   }
@@ -1697,6 +1730,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    * @throws GraphQLError BAD_USER_INPUT for a statement (DELETE, UPDATE, SELECT field list)
    */
   async queryModel(model: any, query: string, context: any): Promise<QueryResultWithTotal> {
+    await enforceModelOperationPermission(model, context, "query", undefined, "access");
     this.assertFilterQuery(query);
     return this.withTotal(model, query, context);
   }

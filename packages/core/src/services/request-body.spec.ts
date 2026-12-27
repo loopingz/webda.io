@@ -127,6 +127,41 @@ class UploadService extends BinaryService {
   async cascadeDelete(): Promise<void> {}
 }
 
+/** Types of the HTTP/2 frames sent by the tests */
+const FRAMES = { DATA: 0, HEADERS: 1, RST_STREAM: 3, SETTINGS: 4 };
+
+/**
+ * Build an HTTP/2 frame
+ * @param type - its type
+ * @param flags - its flags
+ * @param payload - its content
+ * @param stream - its stream, 0 for the connection
+ * @returns the bytes to send
+ */
+function frame(type: keyof typeof FRAMES, flags: number, payload: Buffer | string, stream: number = 1): Buffer {
+  const content = Buffer.from(payload as string);
+  const header = Buffer.alloc(9);
+  header.writeUIntBE(content.length, 0, 3);
+  header.writeUInt8(FRAMES[type], 3);
+  header.writeUInt8(flags, 4);
+  header.writeUInt32BE(stream, 5);
+  return Buffer.concat([header, content]);
+}
+
+/**
+ * Encode the headers of an HTTP/2 POST, without compression
+ * @param path - the path
+ * @returns the content of the HEADERS frame
+ */
+function headersBlock(path: string): Buffer {
+  const headers = { ":method": "POST", ":scheme": "http", ":authority": "localhost", ":path": path };
+  return Buffer.concat(
+    Object.entries(headers).map(([name, value]) =>
+      Buffer.from(`\0${String.fromCharCode(name.length)}${name}${String.fromCharCode(value.length)}${value}`)
+    )
+  );
+}
+
 /** What a request got */
 type Answer = { status: number; headers: http.IncomingHttpHeaders; body: string; elapsed: number; port: number };
 
@@ -735,6 +770,69 @@ class RequestBodyTest extends WebdaApplicationTest {
   }
 
   @test
+  async anHttp2ResetIsNotTheEndOfTheBody() {
+    const server: any = useService<any>("Http2");
+    const contexts: any[] = [];
+    const errors: string[] = [];
+    const getContext = server.getContextFromRequest;
+    server.getContextFromRequest = async function track(...args: any[]) {
+      const context = await getContext.apply(this, args);
+      const setExtension = context.setExtension.bind(context);
+      context.setExtension = (name: string, value: any) => {
+        if (name === "error") errors.push(value.message);
+        return setExtension(name, value);
+      };
+      contexts.push(context);
+      return context;
+    };
+    const received = () => Buffer.concat(contexts[0]?.getHttpContext().chunks ?? []).toString();
+    await server.start("127.0.0.1", 0);
+    const body = `{"name":"cut"}`;
+    // The frames are written here: the HTTP/2 client of Node.js, up to 26.15.0, ends the body before it resets the stream
+    const head = [frame("HEADERS", 0x4, headersBlock("/optional"))];
+    const reset = frame("RST_STREAM", 0, Buffer.from([0, 0, 0, http2.constants.NGHTTP2_CANCEL]));
+    try {
+      for (const [label, pieces] of Object.entries({
+        "once the server has read a body that is valid JSON": [[...head, frame("DATA", 0, body)], [reset]],
+        "with the last bytes": [[...head, frame("DATA", 0, body), reset]],
+        "between two pieces": [
+          [...head, frame("DATA", 0, body.slice(0, 5))],
+          [frame("DATA", 0, body.slice(5)), reset]
+        ]
+      })) {
+        contexts.length = 0;
+        const socket = connect((server.address() as AddressInfo).port, "127.0.0.1");
+        socket.on("error", () => {});
+        socket.write(Buffer.concat([Buffer.from("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"), frame("SETTINGS", 0, "", 0)]));
+        const sent = label.startsWith("between") ? body.slice(0, 5) : body;
+        for (const [index, piece] of pieces.entries()) {
+          // The server has read what comes before
+          if (index > 0) await this.until(() => received() === sent);
+          socket.write(Buffer.concat(piece));
+        }
+        await this.until(() => errors.length > 0 || calls.length > 0);
+        assert.deepStrictEqual(calls, [], label);
+        assert.deepStrictEqual(errors.splice(0), ["Request aborted"], label);
+        socket.destroy();
+      }
+      // A client that ends the body then resets the stream sent all of it
+      const socket = connect((server.address() as AddressInfo).port, "127.0.0.1");
+      socket.on("error", () => {});
+      socket.write(
+        Buffer.concat([Buffer.from("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"), frame("SETTINGS", 0, "", 0), ...head])
+      );
+      socket.write(frame("DATA", 0x1, `{"name":"whole"}`));
+      await this.until(() => calls.length > 0);
+      socket.write(reset);
+      assert.deepStrictEqual(calls, [["whole"]]);
+      socket.destroy();
+    } finally {
+      server.getContextFromRequest = getContext;
+      await server.stop();
+    }
+  }
+
+  @test
   async http2StreamsAreClosedAlone() {
     const server = useService<any>("Http2") as HttpServer;
     await server.start("127.0.0.1", 0);
@@ -777,14 +875,6 @@ class RequestBodyTest extends WebdaApplicationTest {
       assert.ok(sent > LIMIT, `sent ${sent} bytes`);
       assert.ok(sent < 2 * 1024 * 1024, `sent ${sent} bytes`);
       assert.deepStrictEqual(calls.splice(0), ["later"]);
-      // A stream its client resets
-      const { stream, closed } = post();
-      stream.write(`{"name":"cut"}`);
-      await new Promise(resolve => setTimeout(resolve, 50));
-      stream.close(http2.constants.NGHTTP2_CANCEL);
-      await closed;
-      await new Promise(resolve => setTimeout(resolve, 50));
-      assert.deepStrictEqual(calls, []);
       // Nothing stays open on the server
       const [connection] = (server as any).sessions;
       const open: any[] = [

@@ -1,6 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { connect } from "node:http2";
+import { connect as connectSocket } from "node:net";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -128,6 +129,46 @@ class GrpcAuthorizationOrderTest extends WebdaApplicationTest {
     }
   }
 
+  /**
+   * Send the start of a call then RST_STREAM, frame by frame: Node's client may end the request before it resets it
+   * @param method - the RPC
+   * @param data - what is sent before the cancellation
+   */
+  async cancel(method: string, data: Buffer): Promise<void> {
+    const http2Frame = (type: number, flags: number, stream: number, payload: Buffer) => {
+      const header = Buffer.alloc(9);
+      header.writeUIntBE(payload.length, 0, 3);
+      header.writeUInt8(type, 3);
+      header.writeUInt8(flags, 4);
+      header.writeUInt32BE(stream, 5);
+      return Buffer.concat([header, payload]);
+    };
+    // HPACK literals, neither indexed nor compressed
+    const text = (value: string) => Buffer.concat([Buffer.from([value.length]), Buffer.from(value)]);
+    const headers = Object.entries({
+      ":method": "POST",
+      ":scheme": "http",
+      ":path": `/webda.FixtureService/${method}`,
+      ":authority": "localhost",
+      "content-type": "application/grpc"
+    }).map(([name, value]) => Buffer.concat([Buffer.from([0]), text(name), text(value)]));
+    const socket = connectSocket(this.port, "127.0.0.1");
+    socket.on("error", () => {});
+    socket.resume();
+    socket.write(
+      Buffer.concat([
+        Buffer.from("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"),
+        http2Frame(4, 0, 0, Buffer.alloc(0)), // SETTINGS
+        http2Frame(1, 4, 1, Buffer.concat(headers)), // HEADERS, END_HEADERS
+        http2Frame(0, 0, 1, data) // DATA
+      ])
+    );
+    await new Promise(resolve => setTimeout(resolve, 50));
+    socket.write(http2Frame(3, 0, 1, Buffer.from([0, 0, 0, 8]))); // RST_STREAM, CANCEL
+    await new Promise(resolve => setTimeout(resolve, 20));
+    socket.destroy();
+  }
+
   @test
   async refusesBeforeTheMessages() {
     const authorizer: OperationAuthorizer = async () => "no";
@@ -161,7 +202,10 @@ class GrpcAuthorizationOrderTest extends WebdaApplicationTest {
     const failures: [Buffer, number][] = [
       [frame(Buffer.from([0x0f])), GrpcStatus.INVALID_ARGUMENT],
       [frame(Buffer.from("{}"), 1), GrpcStatus.UNIMPLEMENTED],
-      [Buffer.from([0, 0x7f, 0, 0, 0]), GrpcStatus.RESOURCE_EXHAUSTED]
+      [Buffer.from([0, 0x7f, 0, 0, 0]), GrpcStatus.RESOURCE_EXHAUSTED],
+      // The request ends in the middle of a message: in its header, then in its content
+      [Buffer.from([0]), GrpcStatus.INTERNAL],
+      [message("hi").subarray(0, 7), GrpcStatus.INTERNAL]
     ];
     // An authorizer that reads the input itself does not change it
     const reader: OperationAuthorizer = async context => {
@@ -176,24 +220,14 @@ class GrpcAuthorizationOrderTest extends WebdaApplicationTest {
             assert.strictEqual(await this.call(method, data), status, method);
           }
           // The client leaves before its message
-          const session = connect(`http://127.0.0.1:${this.port}`);
           const ended = new Promise<void>(resolve => {
             const off = useCoreEvents("Webda.OperationFailure", () => {
               off();
               resolve();
             });
           });
-          const request = session.request({
-            ":method": "POST",
-            ":path": `/webda.FixtureService/${method}`,
-            "content-type": "application/grpc"
-          });
-          request.on("error", () => {});
-          request.write(Buffer.from([0]));
-          await new Promise(resolve => setTimeout(resolve, 50));
-          request.close(8);
+          await this.cancel(method, Buffer.from([0]));
           await ended;
-          session.destroy();
         }
         assert.strictEqual(fixtureState.echoCalls, 0);
       } finally {

@@ -140,6 +140,10 @@ export class GrpcStream<RequestType = any, ResponseType = any> {
     });
 
     req.on("end", () => {
+      // Never take a truncated message for the end of the messages
+      if (this.chunk && !(this.response as any).writableEnded) {
+        return this.fail(GrpcStatus.INTERNAL, "the request ended in the middle of a message");
+      }
       this.onEndHandler?.();
     });
 

@@ -8,11 +8,12 @@
  * nowhere else.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { findTscBinary, patchTsc } from "./patch-tsc.ts";
+import { emitProject } from "./schema/worker.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pkgRoot = join(here, "..");
@@ -87,5 +88,29 @@ describe("content mapper under tsgo", () => {
     // Match the message: the diagnostic code moves between dev builds
     // (TS100024 in 20260918, TS18068 in 20260929)
     expect(output).toContain("Content mappers require the '--runExternalCode' command line flag");
+  }, 60_000);
+
+  it("reports a syntax error once, where the build does", () => {
+    const root = mkdtempSync(join(fixture, "syntax-"));
+    try {
+      const config = JSON.parse(readFileSync(join(fixture, "tsconfig.mapper.json"), "utf8"));
+      writeFileSync(join(root, "tsconfig.json"), JSON.stringify(config));
+      mkdirSync(join(root, "src"));
+      writeFileSync(join(root, "src", "runtime.ts"), readFileSync(join(fixture, "src", "runtime.ts")));
+      writeFileSync(
+        join(root, "src", "task.model.ts"),
+        `import { Model } from "./runtime.js";\nexport class Task extends Model {\n  at: Date;\n  first = ;\n}\nconst a: number = "";\n`
+      );
+      const expected = "src/task.model.ts(4,11): error TS1109: Expression expected.";
+      const run = spawnSync(tsgo(), ["-p", "tsconfig.json", "--runExternalCode", "--pretty", "false"], {
+        cwd: root,
+        encoding: "utf8"
+      });
+      expect(run.stdout.trim()).toBe(expected);
+      const result = emitProject(join(root, "tsconfig.json"), join(root, "src"));
+      expect(result).toMatchObject({ diagnostics: `${expected}\n`, diagnosticCount: 1, written: 0, warnings: [] });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }, 60_000);
 });

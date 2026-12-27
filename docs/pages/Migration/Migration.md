@@ -244,6 +244,22 @@ export class Account extends UuidModel {
 
 See [Open objects](../Concepts/Models/Models.md#open-objects).
 
+## Bodies that cannot be read
+
+An operation used to run without input when its body could not be read. It now answers 400 (malformed JSON), 408, 413 or
+415, see [Operations](../Concepts/Operations.md#bodies-that-cannot-be-read). The `requestLimit` and `requestTimeout` of
+the `HttpServer` are now applied: check their values if your configuration sets them.
+
+`context.getInput()` throws when the body cannot be read. It still ignores a body that is not JSON:
+`context.hasInvalidInput()` tells it.
+
+## Input declared in the URL
+
+A `POST`, `PUT` or `PATCH` operation whose whole input is declared in its URL (path and query) does not read values from
+the body anymore. With `POST /tasks/{uuid}/close{?note?}`, a client that sends `{ "note": "text" }` must send
+`?note=text`, or the operation must declare `note` as a body value: remove it from the `{?...}` of its route. Calls by
+operation id (`POST /operations/{id}`) still send every value in the body.
+
 ## Authorization runs before the input validation
 
 A refused call with an invalid input used to answer 400, it now answers 401 or 403. An operation authorizer that needs the

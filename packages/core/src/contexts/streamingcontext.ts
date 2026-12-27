@@ -43,6 +43,14 @@ export abstract class StreamingOperationContext extends WebContext {
     return this.cancelled;
   }
 
+  /**
+   * The transports of a stream have their own messages
+   * @override
+   */
+  hasRequestBody(): boolean {
+    return false;
+  }
+
   /** The client went away: the next write or drain throws. */
   cancel(): void {
     this.cancelled = true;

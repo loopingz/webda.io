@@ -476,7 +476,8 @@ class GrpcLiveTest extends WebdaApplicationTest {
     assert.strictEqual((await ctx.getRawInput()).toString(), "{}");
     ctx.setMessage({ a: 1 });
     assert.strictEqual((await ctx.getRawInput()).toString(), '{"a":1}');
-    assert.strictEqual((await ctx.getRawInput(4)).toString(), '{"a"');
+    // Cut, it would be another message
+    await assert.rejects(() => ctx.getRawInput(4), /Request oversized/);
     // A missing message is an empty one
     assert.strictEqual(ctx.setMessage(undefined), ctx);
     assert.strictEqual((await ctx.getRawInput()).toString(), "{}");

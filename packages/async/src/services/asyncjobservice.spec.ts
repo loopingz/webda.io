@@ -967,6 +967,13 @@ class AsyncJobServiceTest extends AsyncTest {
     context.getSession<any>().role = "hr";
     context.getParameters().operationId = "User.Revoke";
     await assert.rejects(() => service.launchOperation(context), WebdaError.BadRequest);
+    // A body that is not JSON is not an absent one
+    const invalid = await this.newContext();
+    invalid.getHttpContext().setBody(Buffer.from("{"));
+    await invalid.newSession();
+    invalid.getSession<any>().role = "hr";
+    invalid.getParameters().operationId = "User.Revoke";
+    await assert.rejects(() => service.launchOperation(invalid), /Request body is not valid JSON/);
     context = await this.newContext({ id: "my-id" });
     await context.newSession();
     context.getSession<any>().role = "hr";

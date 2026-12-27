@@ -11,7 +11,7 @@ import { createServer, IncomingMessage, Server, ServerResponse } from "node:http
 import { createServer as createHttpsServer } from "node:https";
 import { constants, createSecureServer, createServer as createHttp2Server, Http2SecureServer } from "node:http2";
 import type { Http2Server, Http2ServerResponse } from "node:http2";
-import { HttpContext, HttpMethodType } from "../contexts/httpcontext.js";
+import { getBodyTimeout, HttpContext, HttpMethodType } from "../contexts/httpcontext.js";
 import { AddressInfo, Socket } from "node:net";
 import { createSubnetChecker, normalizeIp } from "./subnetchecker.js";
 import { traceRequest, useRequestTracer } from "./requesttracer.js";
@@ -75,6 +75,9 @@ export class HttpServerParameters extends ServiceParameters {
    *
    * This parameter can be overriden by a direct call to
    * getHttpContext().getRawBody(undefined, xxx)
+   *
+   * 0 removes the limit. A value over the longest timer (about 24 days) is reduced to it, and a negative value or one
+   * that is not a number is replaced by the default.
    *
    * @default 60000
    */
@@ -271,6 +274,10 @@ export class HttpServer<
    * owned by the interceptors (gRPC) or kept open after their handler returned (SSE)
    */
   protected inflight = 0;
+  /**
+   * Last response of each HTTP/1 connection
+   */
+  private lastResponses = new WeakMap<Socket, ServerResponse>();
   /** In TLS mode, the server answering plain HTTP with a redirect */
   protected redirectServer?: Server;
   /**
@@ -343,12 +350,55 @@ export class HttpServer<
   }
 
   /**
+   * Remember the last response of an HTTP/1 connection
+   * @param req - the incoming message
+   * @param res - the server response
+   * @returns the previous response of the connection, undefined when there is none
+   */
+  private trackResponse(req: IncomingMessage, res: ServerResponse): ServerResponse | undefined {
+    if (!req.socket || req.httpVersionMajor === 2) return undefined;
+    const previous = this.lastResponses.get(req.socket);
+    this.lastResponses.set(req.socket, res);
+    return previous;
+  }
+
+  /**
+   * Wait for the previous response of a connection
+   *
+   * Node.js emits the requests that a client pipelines at once, before the answer of the first one. When that answer
+   * closes the connection the next requests must not run: their own answers could not be sent.
+   * @param socket - the connection
+   * @param previous - the response to wait for
+   */
+  private async waitResponse(socket: Socket, previous: ServerResponse): Promise<void> {
+    this.inflight++;
+    await new Promise<void>(resolve => {
+      const done = () => {
+        previous.off("finish", done);
+        socket.off("close", done);
+        resolve();
+      };
+      previous.once("finish", done);
+      // The response is never sent when the connection closes before its turn
+      socket.once("close", done);
+    });
+    this.inflight--;
+  }
+
+  /**
    * Handle an incoming HTTP request: create context, route, flush response.
    *
    * @param req - the incoming message
    * @param res - the server response
    */
   async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const previous = this.trackResponse(req, res);
+    if (previous && !previous.writableFinished && !req.socket.destroyed) {
+      await this.waitResponse(req.socket, previous);
+    }
+    if (previous && !req.socket.writable) {
+      return;
+    }
     // Probes come first: they must not depend on the routing, the context or the authentication
     if (this.parameters.healthPath && req.url?.split("?")[0] === this.parameters.healthPath) {
       this.answerHealth(res);
@@ -620,6 +670,13 @@ export class HttpServer<
       } else {
         // Plain HTTP/1.1
         this.server = createServer((req, res) => this.handleRequest(req, res));
+      }
+
+      // Node.js has its own limit for HTTP/1 requests, 5 minutes: it must not be shorter than the configured one
+      const bodyTimeout = getBodyTimeout(params.requestTimeout);
+      const http1 = this.server as Server;
+      if (bodyTimeout === 0 || bodyTimeout > http1.requestTimeout) {
+        http1.requestTimeout = bodyTimeout;
       }
 
       if (this.isHttp2) {

@@ -18,6 +18,18 @@ export const HttpMethodTypeAny: HttpMethodType[] = ["GET", "OPTIONS", "POST", "P
 const DEFAULT_BODY_LIMIT = 10 * 1024 * 1024;
 /** Time to read a body when nothing sets it, in milliseconds */
 const DEFAULT_BODY_TIMEOUT = 60000;
+/** Longest delay of a Node.js timer, in milliseconds: a longer one fires at once */
+const MAX_TIMER = 2 ** 31 - 1;
+
+/**
+ * Time to read a body, as a timer accepts it
+ * @param timeout - the time as configured, in milliseconds
+ * @returns the time, 0 for no limit, the default one if it is negative or not a number
+ */
+export function getBodyTimeout(timeout: unknown): number {
+  const value = String(timeout ?? "").trim() === "" ? NaN : Number(timeout);
+  return value >= 0 ? Math.min(value, MAX_TIMER) : DEFAULT_BODY_TIMEOUT;
+}
 
 /** How to read a body from its stream */
 type BodyOptions = {
@@ -26,11 +38,11 @@ type BodyOptions = {
    */
   limit?: number;
   /**
-   * Default time to read it, in milliseconds
+   * Default time to read it, in milliseconds (0 for no limit)
    */
   timeout?: number;
   /**
-   * Called when the rest of the body will not be read, too big or too slow: the stream is destroyed by default
+   * Called when the reading of the body stops before its end, too big or too slow
    */
   onAbandoned?: () => void;
 };
@@ -142,9 +154,13 @@ export class HttpContext {
    */
   private bodyOptions: BodyOptions = {};
   /**
-   * The body being read from its stream, rejected for good when it could not be read
+   * The body being read from its stream, rejected when it could not be read
    */
-  private reading?: Promise<Buffer>;
+  private reading?: { limit: number; result: Promise<Buffer> };
+  /**
+   * What was read of the body so far
+   */
+  private chunks: Buffer[] = [];
   /**
    * Cookies
    */
@@ -400,9 +416,10 @@ export class HttpContext {
   /**
    * Get request body
    *
-   * The body is read once: the next calls get the same body, or the same error.
+   * The body is read once: the next calls get the same body, or the same error. A body too big for a call can still be
+   * read by a call with a bigger limit.
    * @param limit the size of readable request, the `requestLimit` of the server by default
-   * @param timeout the time to read the request, the `requestTimeout` of the server by default
+   * @param timeout the time to read the request, 0 for no limit, the `requestTimeout` of the server by default
    * @returns the result
    * @throws HttpError 413 if the body is bigger than limit, 408 if it is not read within timeout, 400 if the client
    * leaves before its end
@@ -411,9 +428,21 @@ export class HttpContext {
     limit: number = this.bodyOptions.limit ?? DEFAULT_BODY_LIMIT,
     timeout: number = this.bodyOptions.timeout ?? DEFAULT_BODY_TIMEOUT
   ): Promise<Buffer | undefined> {
-    if (this.body instanceof Readable) {
-      this.reading ??= this.readBody(this.body, limit, timeout);
-      return this.reading;
+    // It can come from the request: what is not a size does not remove the limit
+    limit = Number(limit) >= 0 ? Number(limit) : DEFAULT_BODY_LIMIT;
+    while (this.body instanceof Readable) {
+      const reading = (this.reading ??= { limit, result: this.readBody(this.body, limit, getBodyTimeout(timeout)) });
+      try {
+        return await reading.result;
+      } catch (err) {
+        if (!(err instanceof HttpError && err.getResponseCode() === 413) || limit <= reading.limit) {
+          throw err;
+        }
+        // Another reader can already have started again
+        if (this.reading === reading) {
+          this.reading = undefined;
+        }
+      }
     }
     return this.body;
   }
@@ -422,22 +451,21 @@ export class HttpContext {
    * Read the body from its stream
    * @param req - the stream
    * @param limit - the size of readable request
-   * @param timeout - the time to read the request
+   * @param timeout - the time to read the request, 0 for no limit
    * @returns the body
    */
   private readBody(req: Readable, limit: number, timeout: number): Promise<Buffer> {
     return new Promise((resolve, reject) => {
-      const body: Buffer[] = [];
-      let total = 0;
+      let total = this.chunks.reduce((size, chunk) => size + chunk.length, 0);
       const onReadable = () => {
         let chunk: Buffer | null;
         while ((chunk = req.read()) !== null) {
           total += chunk.length;
+          this.chunks.push(chunk);
           if (total > limit) {
             abandon(new HttpError("Request oversized", 413));
             return;
           }
-          body.push(chunk);
         }
       };
       const onEnd = () => {
@@ -448,7 +476,8 @@ export class HttpContext {
         }
         release();
         // Cache body as stream won't be able to be read twice
-        this.body = Buffer.concat(body);
+        this.body = Buffer.concat(this.chunks);
+        this.chunks = [];
         resolve(this.body);
       };
       const onAborted = () => {
@@ -472,15 +501,11 @@ export class HttpContext {
       const abandon = (err: Error) => {
         release();
         req.pause();
-        if (this.bodyOptions.onAbandoned) {
-          this.bodyOptions.onAbandoned();
-        } else {
-          req.destroy();
-        }
+        this.bodyOptions.onAbandoned?.();
         reject(err);
       };
-      const timeoutId = setTimeout(() => abandon(new HttpError("Request timeout", 408)), timeout);
-      if (Number(this.getUniqueHeader("content-length")) > limit) {
+      const timeoutId = timeout ? setTimeout(() => abandon(new HttpError("Request timeout", 408)), timeout) : undefined;
+      if (total > limit || Number(this.getUniqueHeader("content-length")) > limit) {
         abandon(new HttpError("Request oversized", 413));
       } else if (req.destroyed) {
         // Nothing will come from it anymore
@@ -542,6 +567,7 @@ export class HttpContext {
    */
   setBody(body: Buffer | string | Readable | any, options: BodyOptions = {}): this {
     this.bodyOptions = options;
+    this.chunks = [];
     this.reading = undefined;
     if (body instanceof Readable || body instanceof Buffer) {
       this.body = body;

@@ -34,6 +34,13 @@ class Cookie {
  */
 export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P, U> {
   /**
+   * @override
+   */
+  hasRequestBody(): boolean {
+    return true;
+  }
+
+  /**
    * Contains the response headers
    */
   protected _outputHeaders: http.OutgoingHttpHeaders;

@@ -1,7 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { Readable } from "stream";
-import { HttpContext, getCharset } from "./httpcontext.js";
+import { getBodyTimeout, getCharset, HttpContext } from "./httpcontext.js";
 import { UnsupportedMediaType } from "../errors/errors.js";
 
 export class FakeReadable extends Readable {
@@ -253,11 +253,68 @@ class HttpContextTest {
       await new Promise(resolve => setImmediate(resolve));
     }
     await promise;
-    assert.ok(stream.destroyed);
+    // Not read anymore
+    assert.ok(stream.isPaused());
     // Under the limit is fine
     const ok = new HttpContext("test.webda.io", "POST", "/test", "http", 80);
     ok.setBody(Readable.from(Array.from({ length: 32 }, () => Buffer.from("Test"))));
     assert.strictEqual((await ok.getRawBody(128)).length, 128);
+  }
+
+  @test
+  async aBiggerLimitReadsTheRest() {
+    const text = "0123456789".repeat(20000);
+    const oversized = (err: any) => err.getResponseCode() === 413;
+    for (const headers of [{}, { "content-length": String(text.length) }]) {
+      const ctx = new HttpContext("test.webda.io", "POST", "/test", "http", 80, headers);
+      ctx.setBody(
+        Readable.from([Buffer.from(text.slice(0, 1000)), Buffer.from(text.slice(1000))], { objectMode: false })
+      );
+      await assert.rejects(() => ctx.getRawBody(100), oversized);
+      // Not with the same limit, a smaller one, or one that is still too small
+      for (const limit of [100, 50, 500]) await assert.rejects(() => ctx.getRawBody(limit), oversized);
+      // Two readers at once, and one with a limit that is too small
+      const reads = await Promise.allSettled([500, text.length, text.length].map(limit => ctx.getRawBody(limit)));
+      assert.strictEqual(reads[0].status, "rejected");
+      for (const read of reads.slice(1)) {
+        assert.strictEqual((read as PromiseFulfilledResult<Buffer>).value.toString(), text);
+      }
+    }
+    // What is not a size does not remove the limit
+    for (const limit of ["abc", -1, NaN] as any[]) {
+      const ctx = new HttpContext("test.webda.io", "POST", "/test", "http", 80);
+      ctx.setBody(Readable.from([Buffer.alloc(10 * 1024 * 1024 + 1)]));
+      await assert.rejects(() => ctx.getRawBody(limit), oversized, String(limit));
+    }
+  }
+
+  @test
+  async bodyTimeouts() {
+    const expected: [unknown, number][] = [
+      [0, 0],
+      ["0", 0],
+      [5000, 5000],
+      ["5000", 5000],
+      [3e9, 2 ** 31 - 1],
+      [Infinity, 2 ** 31 - 1],
+      [-1, 60000],
+      [NaN, 60000],
+      ["", 60000],
+      ["soon", 60000],
+      [null, 60000],
+      [undefined, 60000]
+    ];
+    for (const [value, timeout] of expected) assert.strictEqual(getBodyTimeout(value), timeout, String(value));
+    // A body that is not there yet
+    for (const timeout of [0, 3e9, -1]) {
+      const stream = new FakeReadable();
+      const ctx = new HttpContext("test.webda.io", "POST", "/test", "http", 80).setBody(stream, { timeout });
+      const read = ctx.getRawBody();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      stream.push(Buffer.from("late"));
+      stream.push(null);
+      assert.strictEqual((await read)!.toString(), "late");
+    }
   }
 
   @test

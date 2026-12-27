@@ -88,10 +88,12 @@ An operation never runs as if there was no body when the request has one that ca
 | Malformed JSON, for an operation that takes input from the body                                | 400    |
 | Another text format (`text/plain`, a form...), for an operation that takes input from the body | 415    |
 
-After a 413 or a 408 the server closes the connection: it does not read the rest of the body.
+After a 413 or a 408 the server closes the connection: it does not read the rest of the body, nor runs the requests
+pipelined behind it. A `requestTimeout` of `0` removes the time limit.
 
-An operation whose input only comes from the path and the query can read a body of any text format on its own, with
-`getRawInput()`. Without an input schema, malformed JSON is refused only if the `Content-Type` is JSON. `multipart/*`,
+The body of a `POST`, `PUT` or `PATCH` operation whose input only comes from the path and the query is left alone: the
+operation can read it with `getRawInput(limit)`, and that limit is then the only one. This is how a file upload accepts
+files up to the `maxFileSize` of its binary service, whatever the `requestLimit`. Without an input schema, malformed JSON is refused only if the `Content-Type` is JSON. `multipart/*`,
 `application/octet-stream`, image, audio, video and font bodies are never parsed: the operation reads them itself.
 
 ## Streaming operations

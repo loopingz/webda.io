@@ -25,7 +25,7 @@ import { toOperationOutput } from "../contexts/output.js";
 import { checkStaticModelPermission, loadModelForAction } from "../models/permissions.js";
 import { MfaRequired, MfaStepUpRequired } from "../errors/mfa.js";
 import { Duration } from "@webda/utils";
-import { bindRestInput, resolveInputSchema } from "../rest/binding.js";
+import { bindRestInput, resolveInputSchema, type RestBinding } from "../rest/binding.js";
 import { listOperationTransactionParticipants, OperationTransaction, useOperationTransaction } from "./transactions.js";
 import type { OperationTransactionParticipant } from "./transactions.js";
 
@@ -720,25 +720,44 @@ export async function readOperationBody(context: OperationContext, operationId: 
 }
 
 /**
- * Whether an operation takes input values from the request body, and not only from the URL
+ * Where an operation takes its input values from, over REST
  * @param operation - the operation definition
- * @returns true when it does, undefined when it does not describe its input
+ * @returns the binding, undefined when the operation does not describe its input
  */
-function hasBodyInput(operation?: OperationDefinition): boolean | undefined {
+function getInputBinding(operation?: OperationDefinition): RestBinding | undefined {
   // Without schema ("void" by default), the method gets the body as its only argument
   const schema: any = operation?.input && operation.input !== "void" && useApplication().getSchema(operation.input);
   if (!schema) return undefined;
-  if (!schema.properties) return true;
+  // Any property is accepted
+  if (!schema.properties) return { path: [], query: [], body: ["*"] };
   const { path = "", method = "post", body } = operation!.rest || {};
-  const { binding } = bindRestInput(path, method, schema, body);
-  return binding.body.length > 0;
+  return bindRestInput(path, method, schema, body).binding;
+}
+
+/**
+ * Whether an operation called over HTTP leaves the request body alone: the URL gives all its input, and it can read the
+ * body on its own with its own limits, a file upload for example
+ * @param context - the execution context
+ * @param operation - the operation definition
+ * @returns true when the body is not part of the input
+ */
+function ownsRequestBody(context: OperationContext, operation?: OperationDefinition): boolean {
+  if (!context.hasRequestBody?.() || context.getExtension("operationInputInBody")) return false;
+  // The values of the query of a GET or DELETE operation can come from the body, and must not conflict with the URL
+  if (["get", "delete"].includes((operation?.rest && operation.rest.method)?.toLowerCase() ?? "")) return false;
+  const binding = getInputBinding(operation);
+  if (!binding || binding.body.length > 0) return false;
+  const params = context.getParameters();
+  // Called another way than by its URL, the values are in the body
+  return [...binding.path, ...binding.query.filter(q => q.required).map(q => q.name)].every(
+    name => params[name] !== undefined
+  );
 }
 
 /**
  * Refuse a request whose body `context.getInput()` ignored because it is not JSON, when the operation needs it: it would
  * run as if nothing was sent
  *
- * An operation without input in its body can read it on its own, a file upload for example.
  * @param context - the execution context, once its input is read
  * @param operation - the operation definition
  * @throws BadRequest if the body is said to be JSON, or nothing says what it is
@@ -749,7 +768,12 @@ export function checkInputRead(context: OperationContext, operation?: OperationD
   const type = context instanceof WebContext ? context.getHttpContext().getUniqueHeader("content-type") : undefined;
   const isJson = /^[^;]*json/i.test(type ?? "");
   // Without description, only a body that claims to be JSON is meant for it
-  if (!(hasBodyInput(operation) ?? isJson)) return;
+  const binding = getInputBinding(operation);
+  const names = binding && [
+    ...binding.body,
+    ...(context.getExtension("operationInputInBody") ? [...binding.path, ...binding.query] : [])
+  ];
+  if (names ? names.length === 0 : !isJson) return;
   if (type && !isJson) {
     throw new WebdaError.UnsupportedMediaType("Request body must be JSON");
   }
@@ -773,9 +797,9 @@ async function getOperationInput(
   operationId: string
 ): Promise<{ input: any; params: Record<string, any>; body: Record<string, any>; merged: any }> {
   const params = context.getParameters() || {};
-  // An error stops the operation: it must not run as if there was no body
-  const input: any = await readOperationBody(context, operationId);
   const operation = useInstanceStorage().operations[operationId];
+  // An error stops the operation: it must not run as if there was no body
+  const input: any = ownsRequestBody(context, operation) ? undefined : await readOperationBody(context, operationId);
   const bodyParameter = getBodyParameter(context, operation);
   const body = bodyParameter
     ? input === undefined

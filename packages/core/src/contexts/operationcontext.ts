@@ -162,6 +162,16 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
   }
 
   /**
+   * Whether the input is the body of an HTTP request, which only completes the values of its URL
+   *
+   * Otherwise the input is a message with all the values of the operation (gRPC, GraphQL, job...).
+   * @returns true for an HTTP request
+   */
+  hasRequestBody(): boolean {
+    return false;
+  }
+
+  /**
    * Whether the last `getInput()` ignored a body that is not JSON: it gave its default value, as without a body
    * @returns true when there is such a body
    */

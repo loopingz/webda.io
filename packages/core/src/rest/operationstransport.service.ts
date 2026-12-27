@@ -123,6 +123,8 @@ export class OperationIdTransport<
     // The route parameter is the operation id, not an input of the operation
     const { id: _id, ...parameters } = ctx.getParameters();
     ctx.setParameters(parameters);
+    // There is no URL of the operation here: the values that it would hold are in the body
+    ctx.setExtension("operationInputInBody", true);
     await runOperation(ctx, id, this.parameters.streamKeepAliveInterval);
   }
 }

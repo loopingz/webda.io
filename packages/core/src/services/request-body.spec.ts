@@ -1,5 +1,8 @@
 import { suite, test } from "@webda/test";
+import { streamToBuffer } from "@webda/utils";
 import * as assert from "assert";
+import * as sinon from "sinon";
+import { Readable } from "node:stream";
 import * as http from "node:http";
 import * as http2 from "node:http2";
 import { connect, type AddressInfo, type Socket } from "node:net";
@@ -13,7 +16,8 @@ import { callOperation, registerOperation } from "../core/operations.js";
 import { registerSchema } from "../schemas/hooks.js";
 import type { TestApplication } from "../test/index.js";
 import { WebdaApplicationTest } from "../test/index.js";
-import { HttpServer } from "./httpserver.service.js";
+import { HttpServer, HttpServerParameters } from "./httpserver.service.js";
+import { BinaryService } from "./binary.service.js";
 import { Service } from "./service.js";
 import { ServiceParameters } from "./serviceparameters.js";
 
@@ -70,6 +74,51 @@ class BodyService extends Service {
   }
 }
 
+/** Size limit of the uploads, over the one of the server */
+const MAX_FILE = 4 * LIMIT;
+
+/**
+ * Binary service that only receives files
+ */
+class UploadService extends BinaryService {
+  /**
+   * Record the received file
+   */
+  async attach() {
+    const file = await this.getFile(useContext<WebContext>());
+    calls.push((await streamToBuffer(await file.get())).length);
+  }
+
+  /**
+   * @override
+   */
+  async store(): Promise<void> {}
+
+  /**
+   * @override
+   */
+  async getUsageCount(): Promise<number> {
+    return 0;
+  }
+
+  /**
+   * @override
+   */
+  async delete(): Promise<void> {}
+
+  /**
+   * @override
+   */
+  async _get(): Promise<Readable> {
+    return Readable.from([]);
+  }
+
+  /**
+   * @override
+   */
+  async cascadeDelete(): Promise<void> {}
+}
+
 /** What a request got */
 type Answer = { status: number; headers: http.IncomingHttpHeaders; body: string; elapsed: number; port: number };
 
@@ -93,9 +142,11 @@ class RequestBodyTest extends WebdaApplicationTest {
     return {
       services: {
         Body: { type: "Webda/BodyService" },
+        Upload: { type: "Webda/UploadService", maxFileSize: MAX_FILE },
         HttpServer: { type: "Webda/HttpServer", ...limits },
         Http2: { type: "Webda/HttpServer", ...limits, h2c: true },
-        RESTService: { type: "Webda/RESTOperationsTransport" }
+        RESTService: { type: "Webda/RESTOperationsTransport" },
+        ById: { type: "Webda/OperationsTransport" }
       }
     };
   }
@@ -103,6 +154,7 @@ class RequestBodyTest extends WebdaApplicationTest {
   async tweakApp(app: TestApplication): Promise<void> {
     await super.tweakApp(app);
     app.addModda("Webda/BodyService", BodyService);
+    app.addModda("Webda/UploadService", UploadService);
     app.addModda("Webda/HttpServer", HttpServer);
   }
 
@@ -113,7 +165,9 @@ class RequestBodyTest extends WebdaApplicationTest {
       "Body.required": { type: "object", properties: name, required: ["name"] },
       "Body.optional": { type: "object", properties: name },
       "Body.url": { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
-      "Body.any": { type: "object" }
+      "Body.any": { type: "object" },
+      "Body.empty": { type: "object", properties: {} },
+      "Body.filter": { type: "object", properties: { id: { type: "string" }, note: { type: "string" } } }
     };
     for (const [id, schema] of Object.entries(schemas)) {
       useApplication().getSchemas()[id] = schema;
@@ -142,6 +196,24 @@ class RequestBodyTest extends WebdaApplicationTest {
       rest: { method, path: "upload/{id}" }
     });
     registerOperation("Body.Void", { service, method: "raw", input: "void", rest: { method, path: "void" } });
+    registerOperation("Body.File", {
+      service: "Upload",
+      method: "attach",
+      input: "Body.url",
+      rest: { method, path: "files/{id}{?size?}" }
+    });
+    registerOperation("Body.Archive", {
+      service: "Upload",
+      method: "attach",
+      input: "Body.empty",
+      rest: { method, path: "archive" }
+    });
+    registerOperation("Body.Filter", {
+      service,
+      method: "run",
+      input: "Body.filter",
+      rest: { method, path: "filter{?id?,note?}" }
+    });
     const operations = useInstanceStorage().operations;
     const rest: any = useService("RESTService" as any);
     rest.exposeServiceOperations(
@@ -228,6 +300,115 @@ class RequestBodyTest extends WebdaApplicationTest {
   async until(check: () => boolean): Promise<void> {
     for (let i = 0; i < 300 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 10));
     assert.ok(check(), "timed out");
+  }
+
+  @test
+  async anUploadHasItsOwnLimit() {
+    const types = [
+      "application/pdf",
+      "text/csv",
+      "application/json",
+      "text/plain",
+      "image/png",
+      "application/octet-stream"
+    ];
+    for (const type of types) {
+      for (const path of ["/files/one", "/archive"]) {
+        const headers = { "content-type": type };
+        calls = [];
+        // Over the limit of the server
+        const accepted = await this.send({ path, body: "a".repeat(MAX_FILE), headers });
+        assert.strictEqual(accepted.status, 204, `${path} ${type}: ${accepted.body}`);
+        assert.deepStrictEqual(calls, [MAX_FILE], `${path} ${type}`);
+        const refused = await this.send({ path, body: "a".repeat(MAX_FILE + 1), headers });
+        assert.strictEqual(refused.status, 413, `${path} ${type}: ${refused.body}`);
+        assert.ok(refused.elapsed < 1000);
+        assert.deepStrictEqual(calls, [MAX_FILE], `${path} ${type}`);
+      }
+    }
+    // What the client says of the size only reduces it
+    calls = [];
+    for (const [size, status] of [
+      ["10", 413],
+      ["abc", 400],
+      [String(MAX_FILE + 1), 400],
+      ["100", 204]
+    ] as const) {
+      const answer = await this.send({ path: `/files/one?size=${size}`, body: "a".repeat(100) });
+      assert.strictEqual(answer.status, status, `${size}: ${answer.body}`);
+    }
+    assert.deepStrictEqual(calls, [100]);
+  }
+
+  @test
+  async anOperationCalledByIdHasItsInputInItsBody() {
+    const post = (id: string, body: string) => this.send({ path: `/operations/${id}`, body });
+    assert.strictEqual((await post("Body.Filter", `{"id":"one"}`)).status, 204);
+    assert.deepStrictEqual(calls, [["one", undefined]]);
+    assert.strictEqual((await post("Body.Filter", "{")).status, 400);
+    assert.strictEqual((await post("Body.Filter", JSON.stringify({ id: "a".repeat(LIMIT) }))).status, 413);
+    assert.deepStrictEqual(calls, [["one", undefined]]);
+    // By its URL, its body is not its input
+    calls = [];
+    assert.strictEqual((await this.send({ path: "/filter?id=url", body: `{"note":"body"}` })).status, 204);
+    assert.deepStrictEqual(calls, [["url", undefined]]);
+  }
+
+  @test
+  async aRequestPipelinedBehindARefusedBodyDoesNotRun() {
+    const name = "a".repeat(LIMIT);
+    const request = (body: string) =>
+      `POST /optional HTTP/1.1\r\nHost: localhost\r\nContent-Length: ${body.length}\r\n\r\n${body}`;
+    const pipeline = async (...bodies: string[]) => {
+      const socket = connect(this.port, "127.0.0.1");
+      let received = "";
+      socket.on("data", data => (received += data));
+      socket.on("error", () => {});
+      socket.write(bodies.map(request).join(""));
+      return { socket, statuses: () => [...received.matchAll(/HTTP\/1\.1 (\d+)/g)].map(match => Number(match[1])) };
+    };
+    const refused = await pipeline(JSON.stringify({ name }), `{"name":"second"}`, `{"name":"third"}`);
+    await this.until(() => refused.socket.destroyed);
+    assert.deepStrictEqual(refused.statuses(), [413]);
+    assert.deepStrictEqual(calls, []);
+    // They run one after the other when the connection is kept
+    const accepted = await pipeline(`{"name":"first"}`, "{", `{"name":"third"}`);
+    await this.until(() => accepted.statuses().length === 3);
+    accepted.socket.destroy();
+    assert.deepStrictEqual(accepted.statuses(), [204, 400, 204]);
+    assert.deepStrictEqual(calls, [["first"], ["third"]]);
+  }
+
+  @test
+  async aRequestPipelinedBehindAGoneClientDoesNotRun() {
+    const server: any = useService<any>("HttpServer");
+    const answered = new http.ServerResponse({ method: "POST" } as http.IncomingMessage);
+    const socket: any = { destroyed: true, writable: false };
+    const handle = sinon.stub(server, "handleWebRequest").resolves();
+    try {
+      server.lastResponses.set(socket, answered);
+      await server.handleRequest({ httpVersionMajor: 1, socket, url: "/optional", headers: {} }, answered);
+      assert.strictEqual(handle.callCount, 0);
+    } finally {
+      handle.restore();
+    }
+  }
+
+  @test
+  async theTimeLimitCanBeRemoved() {
+    const server = useService<any>("HttpServer") as HttpServer;
+    for (const requestTimeout of [0, 3e9, 600000]) {
+      const other = new HttpServer("Other", new HttpServerParameters().load({ port: 0, requestTimeout }));
+      this.registerService(other);
+      await other.start("127.0.0.1", 0);
+      try {
+        // The one of Node.js follows
+        assert.strictEqual((other.server as http.Server).requestTimeout, Math.min(requestTimeout, 2 ** 31 - 1));
+      } finally {
+        await other.stop();
+      }
+    }
+    assert.strictEqual((server.server as http.Server).requestTimeout, 300000);
   }
 
   @test

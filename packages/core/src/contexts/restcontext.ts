@@ -65,6 +65,14 @@ export class RestStreamingOperationContext extends StreamingOperationContext {
   private aborted = false;
 
   /**
+   * The stream answers a plain HTTP request
+   * @override
+   */
+  hasRequestBody(): boolean {
+    return true;
+  }
+
+  /**
    * Create a new RestStreamingOperationContext instance
    * @param httpContext - the request
    * @param response - the HTTP response to stream to

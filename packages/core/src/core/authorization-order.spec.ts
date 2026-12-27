@@ -38,7 +38,7 @@ import {
   unregisterOperationAuthorizer,
   type OperationAuthorizer
 } from "./operations.js";
-import { useCoreEvents } from "../events/events.js";
+import { useCoreEvents, waitCoreEvent } from "../events/events.js";
 import { SimpleOperationContext } from "../contexts/simplecontext.js";
 import { WebdaApplicationTest } from "../test/index.js";
 import { TestApplication } from "../test/objects.js";
@@ -423,6 +423,43 @@ class AuthorizationOrderTest extends WebdaApplicationTest {
       assert.deepStrictEqual(refused, ["Order.Declared", "Order.Mfa", "Order.Run"]);
     } finally {
       off();
+    }
+  }
+
+  @test
+  async aRefusalWaitsForItsListeners() {
+    const context = new SimpleOperationContext();
+    await context.init();
+    const event = { context, operationId: "Order.Run" };
+    // Nobody listens
+    await waitCoreEvent("Webda.OperationRefused", event);
+    const done: string[] = [];
+    const listen = (listener: () => any) => useCoreEvents("Webda.OperationRefused", listener);
+    const listeners = [
+      listen(() => {
+        done.push("sync");
+      }),
+      listen(() => {
+        throw new Error("sync failure");
+      }),
+      listen(async () => {
+        throw new Error("async failure");
+      }),
+      listen(async () => {
+        await new Promise(resolve => setTimeout(resolve, 20));
+        done.push("slow");
+      })
+    ];
+    try {
+      await waitCoreEvent("Webda.OperationRefused", event);
+      assert.deepStrictEqual(done, ["sync", "slow"]);
+      listeners.push(listen(() => new Promise(() => {})));
+      const start = Date.now();
+      await waitCoreEvent("Webda.OperationRefused", event, 50);
+      assert.ok(Date.now() - start >= 45);
+      assert.deepStrictEqual(done, ["sync", "slow", "sync", "slow"]);
+    } finally {
+      listeners.forEach(off => off());
     }
   }
 

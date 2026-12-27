@@ -5,7 +5,6 @@ import {
   checkOperationMfa,
   checkOperationPermission,
   createModel,
-  emitCoreEvent,
   getAuthorizerOptions,
   getParentRelation,
   hasSchema,
@@ -20,7 +19,8 @@ import {
   useInstanceStorage,
   useModelMetadata,
   validateOperationInput,
-  WebdaError
+  WebdaError,
+  waitCoreEvent
 } from "@webda/core";
 import type { AuthorizationStep, OperationContext, OperationDefinition } from "@webda/core";
 import type { ModelGraph } from "@webda/compiler";
@@ -178,7 +178,7 @@ export async function enforceModelOperationPermission(
   try {
     await checkModelOperation(opContext, primaryId, op, input, step);
   } catch (err) {
-    emitCoreEvent("Webda.OperationRefused", { context: opContext, operationId: primaryId, error: err as Error });
+    await waitCoreEvent("Webda.OperationRefused", { context: opContext, operationId: primaryId, error: err as Error });
     throw err;
   }
 }

@@ -1,12 +1,12 @@
 import {
   canCallOperation,
-  emitCoreEvent,
   formatScope,
   probeOperation,
   Session,
   SimpleOperationContext,
   union,
-  WebdaError
+  WebdaError,
+  waitCoreEvent
 } from "@webda/core";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
@@ -247,7 +247,7 @@ export function createMcpServer(options: McpServerOptions): Server {
     const context = sessionContext(session);
     const access = entry ? await toolAccess(context, entry.operationId) : "denied";
     if (entry && access !== "allowed") {
-      emitCoreEvent("Webda.OperationRefused", { context, operationId: entry.operationId });
+      await waitCoreEvent("Webda.OperationRefused", { context, operationId: entry.operationId });
     }
     if (access === "out_of_scope") {
       throw insufficientScopeError(session, entry!.operationId);

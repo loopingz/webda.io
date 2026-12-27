@@ -20,7 +20,7 @@ import { validateSchema, ValidationError } from "../schemas/hooks.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import { useApplication, useModel, useParameters } from "../application/hooks.js";
 import { useDynamicService, useModelMetadata, useService } from "./hooks.js";
-import { emitCoreEvent } from "../events/events.js";
+import { emitCoreEvent, waitCoreEvent } from "../events/events.js";
 import { isGeneratorFunction } from "node:util/types";
 import { AnyMethod } from "@webda/decorators";
 import type { Service } from "../services/service.js";
@@ -308,7 +308,7 @@ export async function probeOperation(
   }
   // A listing refuses nobody
   if (options && answer !== true) {
-    emitCoreEvent("Webda.OperationRefused", { context, operationId, error });
+    await waitCoreEvent("Webda.OperationRefused", { context, operationId, error });
   }
   return answer;
 }
@@ -878,7 +878,7 @@ async function authorizeCall(
   try {
     await checks();
   } catch (err) {
-    emitCoreEvent("Webda.OperationRefused", { context, operationId, error: err });
+    await waitCoreEvent("Webda.OperationRefused", { context, operationId, error: err });
     throw err;
   }
 }

@@ -307,7 +307,8 @@ neither received, parsed, sanitized nor validated.
 
 The early check has less context: a static `canAct` that only allows what a later step puts on the context refuses the call.
 Every refusal of steps 1 to 3 and 5, except a feature flag, emits `Webda.OperationRefused`, once per call, then
-`Webda.OperationFailure`.
+`Webda.OperationFailure`. The refusal is answered once the listeners of `Webda.OperationRefused` are done, or after one
+second.
 
 An operation without input (`void`) or with a streamed input asks its authorizers once, in step 2.
 

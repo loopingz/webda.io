@@ -190,6 +190,37 @@ class Fail2BanAuthorizationOrderTest extends WebdaApplicationTest {
   }
 
   @test
+  async aStrikeIsRecordedBeforeTheRefusalIsAnswered() {
+    const storage: any = (this.service as any).storage;
+    const increment = storage.increment.bind(storage);
+    const call = async () => this.status(async () => callOperation(await this.request({ n: 1 }), "OrderOps.Run"));
+    const refuse: OperationAuthorizer = async () => "no";
+    registerOperationAuthorizer(refuse);
+    try {
+      storage.increment = async (...args: any[]) => {
+        await new Promise(resolve => setTimeout(resolve, 30));
+        return increment(...args);
+      };
+      const statuses: number[] = [];
+      for (let i = 0; i < 6; i++) statuses.push(await call());
+      assert.deepStrictEqual(statuses, [403, 403, 403, 429, 429, 429]);
+      // Neither a failing storage nor one that never answers changes the refusal
+      await this.service.unban("ip:203.0.113.5");
+      storage.increment = async () => {
+        throw new Error("storage down");
+      };
+      assert.strictEqual(await call(), 403);
+      storage.increment = () => new Promise(() => {});
+      const start = Date.now();
+      assert.strictEqual(await call(), 403);
+      assert.ok(Date.now() - start >= 900, "a bounded wait");
+    } finally {
+      unregisterOperationAuthorizer(refuse);
+      storage.increment = increment;
+    }
+  }
+
+  @test
   async whatDoesNotCount() {
     const settle = () => new Promise(resolve => setImmediate(resolve));
     // An invalid input, as before

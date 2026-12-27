@@ -56,7 +56,8 @@ class ProxyServiceTest extends WebdaApplicationTest {
       services: {
         HttpServer: { type: "Webda/HttpServer", port: 0 },
         Proxy: { type: "Webda/ProxyService", url: "/proxy", backend: `${BACKEND}/public/` },
-        Root: { type: "Webda/ProxyService", url: "/root", backend: BACKEND }
+        Root: { type: "Webda/ProxyService", url: "/root", backend: BACKEND },
+        Cred: { type: "Webda/ProxyService", url: "/cred", backend: `http://user:secret@127.0.0.1:${BACKEND_PORT}/public` }
       }
     };
   }
@@ -199,5 +200,45 @@ class ProxyServiceTest extends WebdaApplicationTest {
     assert.throws(() => resolveBackendUrl("http://backend", "/%" + "25".repeat(8) + "2e"), WebdaError.BadRequest);
     assert.strictEqual(resolveBackendUrl("http://backend", "/100%2525").pathname, "/100%2525");
     assert.throws(() => resolveBackendUrl("not a url", "/x"), /Invalid/);
+  }
+
+  @test
+  async metricsAndLogsAreBoundedAndHoldNoQuery() {
+    const service = useService("Cred" as any) as any;
+    const logs: string[] = [];
+    const log = service.log;
+    service.log = (...args: any[]) => logs.push(args.join(" "));
+    try {
+      for (let i = 0; i < 20; i++) {
+        assert.strictEqual((await request(`/cred/item/${i}?token=secret-${i}`)).status, 200);
+      }
+      assert.strictEqual((await request("/cred/item/../up?token=secret-x")).status, 400);
+    } finally {
+      service.log = log;
+    }
+    assert.strictEqual(this.seen[this.seen.length - 1].headers.authorization, "Basic dXNlcjpzZWNyZXQ=");
+    for (const name of ["http_request_total", "http_request_in_flight", "http_request_duration_milliseconds", "http_errors"]) {
+      const values = (await service.metrics[name].get()).values;
+      assert.deepStrictEqual(
+        [...new Set(values.map((v: any) => JSON.stringify(v.labels)))].filter(l => l.includes("handler")),
+        name === "http_request_total"
+          ? [JSON.stringify({ method: "GET", handler: "/cred", host: `http://127.0.0.1:${BACKEND_PORT}`, statuscode: 200 })]
+          : [],
+        name
+      );
+    }
+    assert.strictEqual(logs.length, 20);
+    assert.ok(logs.every(l => !l.includes("secret") && !l.includes("?")), logs[0]);
+    assert.ok(logs[0].includes(`GET http://127.0.0.1:${BACKEND_PORT}/public/item/0`), logs[0]);
+    // A service used without a route is labelled by its name
+    const unrouted: any = Object.create(ProxyService.prototype);
+    unrouted.parameters = {};
+    unrouted.name = "legacy";
+    const context: any = { getHttpContext: () => ({ getMethod: () => "PUT" }) };
+    assert.deepStrictEqual(unrouted.getMetricLabels(context, new URL("https://u:p@backend:8443/a?b=c")), {
+      method: "PUT",
+      handler: "legacy",
+      host: "https://backend:8443"
+    });
   }
 }

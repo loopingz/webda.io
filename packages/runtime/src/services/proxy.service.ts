@@ -433,7 +433,7 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
    * @param socket - client-side duplex socket from the HTTP upgrade
    */
   async rawProxyWS(context: WebContext, url: string, socket: any) {
-    this.log("DEBUG", "Proxying upgrade request", `${url}`);
+    this.log("DEBUG", "Proxying upgrade request", url.split("?")[0].replace(/\/\/[^/@]*@/, "//"));
     const proxyReq = this.createWSRequest(url, context);
     proxyReq.on("response", res => {
       // @ts-ignore
@@ -485,6 +485,23 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
   }
 
   /**
+   * Labels of the metrics of a request
+   *
+   * Every value is bounded: the proxied path, its query string and the credentials of the backend URL never
+   * become a label
+   * @param ctx - incoming web context
+   * @param target - backend URL of the request
+   * @returns the method, the URL prefix of this proxy (its name without one) and the backend origin
+   */
+  getMetricLabels(ctx: WebContext, target: URL): { method: string; handler: string; host: string } {
+    return {
+      method: ctx.getHttpContext().getMethod(),
+      handler: this.parameters.url ?? this.getName(),
+      host: target.origin
+    };
+  }
+
+  /**
    * Low-level HTTP proxy: pipes request body to backend and streams the response back
    * @param ctx - incoming web context
    * @param host - backend base URL
@@ -493,14 +510,10 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
    */
   async rawProxy(ctx: WebContext, host: string, url: string = "/", headers: any = {}) {
     const target = resolveBackendUrl(host, url);
-    this.log("DEBUG", "Proxying to", `${ctx.getHttpContext().getMethod()} ${host} ${url}`);
+    const labels = this.getMetricLabels(ctx, target);
+    this.log("DEBUG", "Proxying to", `${labels.method} ${target.origin}${target.pathname}`);
     this.metrics.http_request_in_flight.inc();
     await new Promise<void>((resolve, reject) => {
-      const labels = {
-        method: ctx.getHttpContext().getMethod(),
-        host,
-        handler: url
-      };
       const onError = (e: unknown) => {
         this.metrics.http_request_in_flight.dec();
         this.metrics.http_errors.inc({ ...labels, statuscode: -1 });

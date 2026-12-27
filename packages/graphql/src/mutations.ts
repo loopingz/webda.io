@@ -5,6 +5,8 @@ import {
   checkOperationMfa,
   checkOperationPermission,
   createModel,
+  emitCoreEvent,
+  getAuthorizerOptions,
   getParentRelation,
   hasSchema,
   isOperationEnabled,
@@ -173,6 +175,31 @@ export async function enforceModelOperationPermission(
   if (!(await isOperationEnabled(opContext, primaryId, op))) {
     throw notFound();
   }
+  try {
+    await checkModelOperation(opContext, primaryId, op, input, step);
+  } catch (err) {
+    emitCoreEvent("Webda.OperationRefused", { context: opContext, operationId: primaryId, error: err as Error });
+    throw err;
+  }
+}
+
+/**
+ * Check an enabled model operation: pending MFA, MFA freshness, permission, token scopes and authorizers
+ * @param opContext - caller context
+ * @param primaryId - the operation id
+ * @param op - the operation
+ * @param input - the input handed to the authorizers
+ * @param step - the part of the authorizers to ask, all of them by default
+ * @throws GraphQLError PERMISSION_DENIED, or the error of an authorizer
+ */
+async function checkModelOperation(
+  opContext: OperationContext,
+  primaryId: string,
+  op: OperationDefinition,
+  input: any,
+  step?: AuthorizationStep
+): Promise<void> {
+  const session: any = opContext.getSession();
   if (session?.mfa === "pending") {
     throw permissionDenied();
   }
@@ -188,9 +215,8 @@ export async function enforceModelOperationPermission(
     throw permissionDenied();
   }
   for (const authorizer of listOperationAuthorizers()) {
-    const needsInput = authorizer.needsInput !== false;
-    if (authorizer === scopeAuthorizer || (step === "input" && !needsInput)) continue;
-    const options = step === "access" ? { input: undefined, probe: needsInput } : { input, probe: false };
+    const options = getAuthorizerOptions(authorizer, { input, probe: false }, step);
+    if (authorizer === scopeAuthorizer || !options) continue;
     if ((await authorizer(opContext, primaryId, op, options)) !== true) {
       throw permissionDenied();
     }

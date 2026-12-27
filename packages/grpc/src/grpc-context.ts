@@ -28,6 +28,10 @@ export class GrpcOperationContext extends StreamingOperationContext {
    * Gives the message the first time it is read
    */
   private messageSource?: () => Promise<unknown>;
+  /**
+   * Settled once the message is there
+   */
+  private received?: Promise<unknown>;
 
   /**
    * Create a new GrpcOperationContext instance
@@ -67,10 +71,9 @@ export class GrpcOperationContext extends StreamingOperationContext {
    * @override
    */
   async getRawInput(limit: number = 10 * 1024 * 1024): Promise<Buffer> {
-    const source = this.messageSource;
-    if (source) {
-      this.messageSource = undefined;
-      this.setMessage(await source());
+    if (this.messageSource) {
+      this.received ??= this.messageSource().then(message => this.setMessage(message));
+      await this.received;
     }
     return (this.message ?? Buffer.from("{}")).subarray(0, limit);
   }

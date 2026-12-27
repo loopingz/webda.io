@@ -7,15 +7,19 @@ import { join } from "node:path";
 import { vi } from "vitest";
 import {
   OperationContext,
+  registerOperation,
   registerOperationAuthorizer,
+  registerSchema,
   unregisterOperationAuthorizer,
+  useApplication,
+  useCoreEvents,
   useService,
   type OperationAuthorizer
 } from "@webda/core";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
-import { GRPC_FIXTURE_SERVICES, GrpcFixtureService, registerGrpcFixture } from "../test/fixture.js";
+import { GRPC_FIXTURE_SERVICES, GrpcFixtureService, fixtureState, registerGrpcFixture } from "../test/fixture.js";
 import { GrpcStatus } from "./grpc-stream.js";
 import { GrpcService } from "./grpcservice.service.js";
 
@@ -68,6 +72,16 @@ class GrpcAuthorizationOrderTest extends WebdaApplicationTest {
     await super.beforeEach();
     if (!this.port) {
       registerGrpcFixture();
+      // Every field is optional: an empty message is valid
+      const optional: any = { type: "object", properties: { text: { type: "string" } } };
+      useApplication().getSchemas()["Fixture.Optional.input"] = optional;
+      registerSchema("Fixture.Optional.input", optional);
+      for (const [id, input] of [
+        ["Fixture.Optional", "Fixture.Optional.input"],
+        ["Fixture.Nothing", "void"]
+      ]) {
+        registerOperation(id, { service: "Fixture", method: "echo", input, output: "Fixture.Echo.output" });
+      }
       const service = useService("Grpc" as any) as unknown as GrpcService;
       await service.build();
       service.loadDefinitions();
@@ -138,6 +152,147 @@ class GrpcAuthorizationOrderTest extends WebdaApplicationTest {
     } finally {
       read.mockRestore();
       unregisterOperationAuthorizer(authorizer);
+    }
+  }
+
+  @test
+  async aMessageThatFailedNeverRunsTheOperation() {
+    fixtureState.echoCalls = 0;
+    const failures: [Buffer, number][] = [
+      [frame(Buffer.from([0x0f])), GrpcStatus.INVALID_ARGUMENT],
+      [frame(Buffer.from("{}"), 1), GrpcStatus.UNIMPLEMENTED],
+      [Buffer.from([0, 0x7f, 0, 0, 0]), GrpcStatus.RESOURCE_EXHAUSTED]
+    ];
+    // An authorizer that reads the input itself does not change it
+    const reader: OperationAuthorizer = async context => {
+      await context.getInput();
+      return true;
+    };
+    for (const authorizer of [undefined, reader]) {
+      if (authorizer) registerOperationAuthorizer(authorizer);
+      try {
+        for (const method of ["Optional", "Nothing"]) {
+          for (const [data, status] of failures) {
+            assert.strictEqual(await this.call(method, data), status, method);
+          }
+          // The client leaves before its message
+          const session = connect(`http://127.0.0.1:${this.port}`);
+          const ended = new Promise<void>(resolve => {
+            const off = useCoreEvents("Webda.OperationFailure", () => {
+              off();
+              resolve();
+            });
+          });
+          const request = session.request({
+            ":method": "POST",
+            ":path": `/webda.FixtureService/${method}`,
+            "content-type": "application/grpc"
+          });
+          request.on("error", () => {});
+          request.write(Buffer.from([0]));
+          await new Promise(resolve => setTimeout(resolve, 50));
+          request.close(8);
+          await ended;
+          session.destroy();
+        }
+        assert.strictEqual(fixtureState.echoCalls, 0);
+      } finally {
+        if (authorizer) unregisterOperationAuthorizer(authorizer);
+      }
+    }
+    // A stream whose first message already failed
+    const summed = vi.spyOn(useService("Fixture" as any) as any, "sum");
+    const slow: OperationAuthorizer = async () => {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      return true;
+    };
+    registerOperationAuthorizer(slow);
+    try {
+      for (const [data, status] of failures) {
+        assert.strictEqual(await this.call("Sum", data), status);
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
+      assert.strictEqual(summed.mock.calls.length, 0);
+    } finally {
+      unregisterOperationAuthorizer(slow);
+      summed.mockRestore();
+    }
+    // An empty message, or none, is an empty input
+    assert.strictEqual(await this.call("Optional", message("hi")), GrpcStatus.OK);
+    assert.strictEqual(await this.call("Optional", frame(Buffer.alloc(0))), GrpcStatus.OK);
+    assert.strictEqual(await this.call("Optional", Buffer.alloc(0)), GrpcStatus.OK);
+    assert.strictEqual(fixtureState.echoCalls, 3);
+  }
+
+  @test
+  async anAuthorizerCanReadTheInputItself() {
+    const texts: any[] = [];
+    // Does not check `probe`
+    const reader: OperationAuthorizer = async context => {
+      const [first, second] = await Promise.all([context.getInput(), context.getInput()]);
+      texts.push(first.text, second.text);
+      return first.text !== "no";
+    };
+    registerOperationAuthorizer(reader);
+    try {
+      assert.strictEqual(await this.call("Echo", message("hi")), GrpcStatus.OK);
+      assert.deepStrictEqual(texts, ["hi", "hi", "hi", "hi"]);
+      assert.strictEqual(await this.call("Echo", message("no")), GrpcStatus.PERMISSION_DENIED);
+    } finally {
+      unregisterOperationAuthorizer(reader);
+    }
+  }
+
+  @test
+  async randomAuthorizersRefuseWhatTheyRefusedOnTheWholeInput() {
+    // Each authorizer, and whether it allows an input when it is asked once the input is there
+    const authorizers: [OperationAuthorizer, (text?: string) => boolean][] = [
+      [async () => true, () => true],
+      [async () => "no", () => false],
+      [async (_context, _id, _operation, { probe }) => probe || "late", () => false],
+      [async (_c, _i, _o, { probe, input }) => probe || input.text !== "no" || "no", text => text !== "no"],
+      [async context => (await context.getInput()).text !== "no" || "no", text => text !== "no"],
+      [
+        async () => {
+          await new Promise(resolve => setTimeout(resolve, 2));
+          return true;
+        },
+        () => true
+      ],
+      [Object.assign(async () => true as const, { needsInput: false }), () => true],
+      [Object.assign(async () => "no" as const, { needsInput: false }), () => false]
+    ];
+    const messages: { data: Buffer; text?: string; failure?: number }[] = [
+      { data: message("hi"), text: "hi" },
+      { data: message("no"), text: "no" },
+      { data: Buffer.alloc(0) },
+      { data: frame(Buffer.from([0x0f])), failure: GrpcStatus.INVALID_ARGUMENT },
+      { data: frame(Buffer.from("{}"), 1), failure: GrpcStatus.UNIMPLEMENTED },
+      { data: Buffer.from([0, 0x7f, 0, 0, 0]), failure: GrpcStatus.RESOURCE_EXHAUSTED }
+    ];
+    let seed = 7;
+    const pick = (max: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return Math.floor((seed / 2147483648) * max);
+    };
+    for (let i = 0; i < 300; i++) {
+      const chosen = Array.from({ length: pick(4) }, () => authorizers[pick(authorizers.length)]);
+      const { data, text, failure } = messages[pick(messages.length)];
+      const allowed = chosen.every(([, allows]) => allows(text));
+      chosen.forEach(([authorizer]) => registerOperationAuthorizer(authorizer));
+      fixtureState.echoCalls = 0;
+      try {
+        const status = await this.call("Optional", data);
+        const label = `case ${i}`;
+        assert.strictEqual(fixtureState.echoCalls, allowed && failure === undefined ? 1 : 0, label);
+        if (failure === undefined) {
+          assert.strictEqual(status, allowed ? GrpcStatus.OK : GrpcStatus.PERMISSION_DENIED, label);
+        } else {
+          assert.ok([failure, GrpcStatus.PERMISSION_DENIED].includes(status), label);
+        }
+      } finally {
+        chosen.forEach(([authorizer]) => unregisterOperationAuthorizer(authorizer));
+      }
     }
   }
 

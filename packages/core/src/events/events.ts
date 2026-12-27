@@ -68,6 +68,17 @@ export type CoreEvents = {
     /** Whether the call ran in dry mode */
     dryRun?: boolean;
   };
+  /**
+   * A call was refused before the operation ran: `permission`, MFA, an authorizer, or the static `canAct` asked before
+   * the input. Not sent for a listing, nor for an input that is not valid. `callOperation` sends
+   * `Webda.OperationFailure` after it
+   */
+  "Webda.OperationRefused": {
+    context: OperationContext;
+    operationId: string;
+    /** Why, when the refusal is an error */
+    error?: Error;
+  };
   "Webda.OperationDisabled": {
     context: OperationContext;
     operationId: string;

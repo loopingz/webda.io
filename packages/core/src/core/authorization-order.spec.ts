@@ -38,6 +38,7 @@ import {
   unregisterOperationAuthorizer,
   type OperationAuthorizer
 } from "./operations.js";
+import { useCoreEvents } from "../events/events.js";
 import { SimpleOperationContext } from "../contexts/simplecontext.js";
 import { WebdaApplicationTest } from "../test/index.js";
 import { TestApplication } from "../test/objects.js";
@@ -48,7 +49,11 @@ import { ServiceParameters } from "../services/serviceparameters.js";
 import { Session } from "../session/session.js";
 import * as WebdaError from "../errors/errors.js";
 
-const state = { calls: [] as any[], canAct: true };
+const state = {
+  calls: [] as any[],
+  canAct: true,
+  check: undefined as undefined | ((context: any) => boolean)
+};
 
 /** Operations that record how they are called */
 class OrderFixtureService extends Service {
@@ -96,9 +101,12 @@ class OrderFixtureService extends Service {
 
 /** A model whose static action is guarded by its static `canAct` */
 class Guarded {
-  /** @returns whether the action is allowed */
-  static canAct() {
-    return state.canAct;
+  /**
+   * @param context - the caller context
+   * @returns whether the action is allowed
+   */
+  static canAct(context: any) {
+    return state.check ? state.check(context) : state.canAct;
   }
 
   /**
@@ -286,7 +294,7 @@ class AuthorizationOrderTest extends WebdaApplicationTest {
     await this.refusesEveryBody("PUT", "/order/repeat", 403);
     await this.refusesEveryBody("POST", "/parents/p1/children", 403);
     await this.refusesEveryBody("PUT", "/parents/p1/children", 403);
-    assert.ok(options.length === 20 && options.every(o => o.probe === false && o.input === undefined));
+    assert.ok(options.length === 20 && options.every(o => o.probe === false));
   }
 
   @test
@@ -344,6 +352,78 @@ class AuthorizationOrderTest extends WebdaApplicationTest {
       (err: any) => err instanceof WebdaError.Forbidden && err.code === "insufficient_scope"
     );
     assert.deepStrictEqual(seen, { validated: [], sanitized: 0 });
+  }
+
+  @test
+  async anAuthorizerThatDeclaresNoInputCannotReadIt() {
+    // A wrong declaration: it would see no amount, and allow
+    this.authorize(
+      Object.assign(async (_c: any, _i: string, _o: any, options: any) => !(options.input?.n > 10) || "too much", {
+        needsInput: false
+      })
+    );
+    assert.strictEqual((await this.request("PUT", "/order/run", BODIES.valid)).status, 403);
+    const context = new SimpleOperationContext();
+    await context.init();
+    assert.strictEqual(await canCallOperation(context, "Order.Run"), false);
+    assert.strictEqual(await canCallOperation(context, "Order.Run", { input: { n: 1 } }), false);
+  }
+
+  @test
+  async staticCanActSeesTheContextOfTheCall() {
+    // What an authorizer learns from the input, or a listener, is on the context when the method is called
+    const seenBy: any[] = [];
+    state.check = context => {
+      seenBy.push(context.getExtension("tainted"));
+      return !context.getExtension("tainted");
+    };
+    let listen = false;
+    const off = useCoreEvents("Webda.BeforeOperation", ({ context }) => {
+      if (listen) context.setExtension("tainted", true);
+    });
+    try {
+      assert.strictEqual((await this.request("PUT", "/guarded/rebuild", '{"n":2}')).status, 200);
+      assert.strictEqual(seenBy.splice(0).length, 2, "before the input, then when the method is called");
+      listen = true;
+      assert.strictEqual((await this.request("PUT", "/guarded/rebuild", '{"n":2}')).status, 403);
+      listen = false;
+      this.authorize(async (context, _id, _operation, { probe, input }) => {
+        if (!probe && input.n === 13) context.setExtension("tainted", true);
+        return true;
+      });
+      assert.strictEqual((await this.request("PUT", "/guarded/rebuild", '{"n":13}')).status, 403);
+      assert.strictEqual((await this.request("PUT", "/guarded/rebuild", '{"n":2}')).status, 200);
+    } finally {
+      off();
+      state.check = undefined;
+    }
+  }
+
+  @test
+  async aRefusedCallIsReportedOnce() {
+    const refused: string[] = [];
+    const off = useCoreEvents("Webda.OperationRefused", ({ operationId }) => {
+      refused.push(operationId);
+    });
+    try {
+      await this.request("PUT", "/order/declared", BODIES.valid);
+      await this.request("PUT", "/order/mfa", BODIES.valid);
+      state.canAct = false;
+      await this.request("PUT", "/guarded/rebuild", BODIES.valid);
+      assert.deepStrictEqual(refused.splice(0), ["Order.Declared", "Order.Mfa", "Guarded.Rebuild"]);
+      await this.request("PUT", "/order/run", BODIES.invalid);
+      const context = new SimpleOperationContext();
+      await context.init();
+      assert.strictEqual(await canCallOperation(context, "Order.Declared"), false);
+      assert.deepStrictEqual(refused, [], "neither an invalid input nor a listing");
+      assert.strictEqual(await canCallOperation(context, "Order.Declared", { step: "access" }), false);
+      assert.strictEqual(await canCallOperation(context, "Order.Mfa", { step: "access" }), false);
+      this.authorize(async (_context, _id, _operation, { probe }) => probe || "no");
+      await this.request("PUT", "/order/run", BODIES.valid);
+      assert.deepStrictEqual(refused, ["Order.Declared", "Order.Mfa", "Order.Run"]);
+    } finally {
+      off();
+    }
   }
 
   @test

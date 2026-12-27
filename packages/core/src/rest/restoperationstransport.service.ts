@@ -315,7 +315,7 @@ export class RESTOperationsTransport<
       if (!(await isOperationEnabled(base, opId))) {
         return 404;
       }
-      if (!(await useRouter().checkRequest(base)) || !(await canCallOperation(base, opId))) {
+      if (!(await useRouter().checkRequest(base)) || !(await canCallOperation(base, opId, { step: "access" }))) {
         return 403;
       }
       return 200;

@@ -32,6 +32,7 @@ import {
   registerSchema,
   unregisterOperationAuthorizer,
   useApplication,
+  useCoreEvents,
   useService,
   type OperationAuthorizer
 } from "@webda/core";
@@ -269,7 +270,7 @@ class GraphQLAuthorizationOrderTest extends WebdaApplicationTest {
     const asked: any[] = [];
     const early: OperationAuthorizer = Object.assign(
       async (_context: any, _id: string, _operation: any, options: any) => {
-        asked.push(["early", options]);
+        asked.push(["early", options.probe]);
         return true as const;
       },
       { needsInput: false }
@@ -277,11 +278,26 @@ class GraphQLAuthorizationOrderTest extends WebdaApplicationTest {
     registerOperationAuthorizer(early);
     try {
       await createFromInput(Memo, { name: "helper" }, context);
-      assert.deepStrictEqual(asked, [["early", { input: undefined, probe: false }]], "asked once");
+      assert.deepStrictEqual(asked, [["early", false]], "asked once");
     } finally {
       unregisterOperationAuthorizer(early);
     }
+    // A wrong declaration: reading the input refuses
+    const wrong: OperationAuthorizer = Object.assign(
+      async (_context: any, _id: string, _operation: any, options: any) => options.input?.name !== "bad",
+      { needsInput: false }
+    );
+    registerOperationAuthorizer(wrong);
+    try {
+      await assert.rejects(() => createFromInput(Memo, { name: "bad" }, context), /cannot read the input/);
+    } finally {
+      unregisterOperationAuthorizer(wrong);
+    }
     this.refuse();
+    const refused: string[] = [];
+    const off = useCoreEvents("Webda.OperationRefused", ({ operationId }) => {
+      refused.push(operationId);
+    });
     seen.sanitized = [];
     for (const call of [
       () => createFromInput(Memo, { name: HUGE }, context),
@@ -289,6 +305,8 @@ class GraphQLAuthorizationOrderTest extends WebdaApplicationTest {
     ]) {
       await assert.rejects(call, (err: any) => err.extensions.code === "PERMISSION_DENIED");
     }
+    off();
     assert.deepStrictEqual(seen.sanitized, []);
+    assert.deepStrictEqual(refused, ["Memo.Create", "Memo.Update"]);
   }
 }

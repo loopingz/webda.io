@@ -6,12 +6,16 @@ import {
   HttpContext,
   listOperationAuthorizers,
   registerOperation,
+  registerOperationAuthorizer,
   registerSchema,
   Service,
   useApplication,
+  unregisterOperationAuthorizer,
   useCore,
+  useInstanceStorage,
   WebContext,
-  WebdaError
+  WebdaError,
+  type OperationAuthorizer
 } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import * as assert from "node:assert";
@@ -24,6 +28,11 @@ class OrderOps extends Service {
   /** @returns a result */
   async run(): Promise<string> {
     return "ok";
+  }
+
+  /** Refuse, once the call was authorized */
+  async forbid(): Promise<void> {
+    throw new WebdaError.Forbidden("no");
   }
 }
 
@@ -114,6 +123,126 @@ class Fail2BanAuthorizationOrderTest extends WebdaApplicationTest {
     );
     await callOperation(await this.request({ n: 1, captchaToken: "good" }), "OrderOps.Run");
     assert.strictEqual(await this.service.isBanned("ip:203.0.113.5"), false);
+  }
+
+  /**
+   * @param call - runs a call
+   * @returns the status it answers
+   */
+  async status(call: () => Promise<any>): Promise<number> {
+    return call().then(
+      () => 200,
+      err => err.getResponseCode()
+    );
+  }
+
+  @test
+  async aRefusedCallCountsOnceWhateverRefusesIt() {
+    const operations = useInstanceStorage().operations;
+    const base = operations["OrderOps.Run"];
+    const banned = () => this.service.isBanned("ip:203.0.113.5");
+    const refuse: OperationAuthorizer = async () => "no";
+    const early: OperationAuthorizer = Object.assign(async () => "no" as const, { needsInput: false });
+    const late: OperationAuthorizer = async (_context, _id, _operation, { probe }) => probe || "no";
+    const teapot: OperationAuthorizer = async () => {
+      throw new WebdaError.HttpError("later", 503);
+    };
+    class Closed {
+      /** @returns a refusal */
+      static canAct() {
+        return "no";
+      }
+    }
+    const cases: { name: string; definition?: any; authorizer?: OperationAuthorizer; status: number }[] = [
+      { name: "permission", definition: { permission: "userId = 'nobody'" }, status: 403 },
+      { name: "MFA", definition: { maxMfaAge: 60 }, status: 401 },
+      { name: "authorizer", authorizer: refuse, status: 403 },
+      { name: "early authorizer", authorizer: early, status: 403 },
+      { name: "authorizer with the input", authorizer: late, status: 403 },
+      { name: "error of an authorizer", authorizer: teapot, status: 503 },
+      {
+        name: "static canAct",
+        definition: { method: "modelAction", context: { model: Closed, action: { name: "run", global: true } } },
+        status: 403
+      },
+      { name: "the operation itself", definition: { method: "forbid" }, status: 403 }
+    ];
+    for (const { name, definition, authorizer, status } of cases) {
+      await this.service.unban("ip:203.0.113.5");
+      operations["OrderOps.Run"] = { ...base, ...definition };
+      if (authorizer) registerOperationAuthorizer(authorizer);
+      try {
+        for (let i = 0; i < 3; i++) {
+          assert.strictEqual(await banned(), false, `${name} ${i}`);
+          assert.strictEqual(
+            await this.status(async () => callOperation(await this.request({ n: 1 }), "OrderOps.Run")),
+            status,
+            name
+          );
+          await new Promise(resolve => setImmediate(resolve));
+        }
+        assert.strictEqual(await banned(), true, name);
+      } finally {
+        if (authorizer) unregisterOperationAuthorizer(authorizer);
+        operations["OrderOps.Run"] = base;
+      }
+    }
+  }
+
+  @test
+  async whatDoesNotCount() {
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    // An invalid input, as before
+    for (let i = 0; i < 4; i++) {
+      assert.strictEqual(
+        await this.status(async () => callOperation(await this.request({ n: "invalid" }), "OrderOps.Run")),
+        400
+      );
+    }
+    // A listing
+    const refuse: OperationAuthorizer = async () => "no";
+    registerOperationAuthorizer(refuse);
+    try {
+      for (let i = 0; i < 4; i++) {
+        assert.strictEqual(await canCallOperation(await this.request({ n: 1 }), "OrderOps.Run"), false);
+      }
+      await settle();
+      assert.strictEqual(await this.service.isBanned("ip:203.0.113.5"), false);
+      // A disabled service, an exempted caller
+      this.service.getParameters().enabled = false;
+      for (let i = 0; i < 4; i++) {
+        assert.strictEqual(
+          await this.status(async () => callOperation(await this.request({ n: 1 }), "OrderOps.Run")),
+          403
+        );
+      }
+      await settle();
+      this.service.getParameters().enabled = true;
+      assert.strictEqual(await this.service.isBanned("ip:203.0.113.5"), false);
+      // A refused step of a call checked without callOperation counts
+      for (let i = 0; i < 3; i++) {
+        assert.strictEqual(
+          await canCallOperation(await this.request({ n: 1 }), "OrderOps.Run", { step: "access" }),
+          false
+        );
+      }
+      await settle();
+      assert.strictEqual(await this.service.isBanned("ip:203.0.113.5"), true);
+    } finally {
+      unregisterOperationAuthorizer(refuse);
+    }
+    // A call stopped by a ban does not add up to the next one
+    const strikes = vi.spyOn(this.service, "recordStrike");
+    for (let i = 0; i < 4; i++) {
+      assert.strictEqual(
+        await this.status(async () => callOperation(await this.request({ n: 1 }), "OrderOps.Run")),
+        429
+      );
+    }
+    await this.service.ban("ip:203.0.113.5", 60_000, "manual", "captcha");
+    assert.strictEqual(await this.status(async () => callOperation(await this.request({ n: 1 }), "OrderOps.Run")), 429);
+    await settle();
+    assert.strictEqual(strikes.mock.calls.length, 0);
   }
 
   @test

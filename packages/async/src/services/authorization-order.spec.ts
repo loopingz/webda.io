@@ -30,7 +30,7 @@ class AsyncAuthorizationOrderTest extends AsyncTest {
     // Never looks at the input: a launch asks it once, exactly
     const authorizer: OperationAuthorizer = Object.assign(
       async (_context: any, _id: string, _operation: any, options: any) => {
-        asked.push(options);
+        asked.push(options.probe);
         return allow;
       },
       { needsInput: false }
@@ -59,7 +59,7 @@ class AsyncAuthorizationOrderTest extends AsyncTest {
       allow = true;
       asked.length = 0;
       assert.deepStrictEqual(await launch({ id: "one" }), { error: undefined, read: true });
-      assert.deepStrictEqual(asked, [{ input: undefined, probe: false }]);
+      assert.deepStrictEqual(asked, [false]);
       assert.ok((await launch({ id: { not: "a string" } })).error instanceof WebdaError.BadRequest);
     } finally {
       unregisterOperationAuthorizer(authorizer);

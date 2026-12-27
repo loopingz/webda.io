@@ -124,7 +124,8 @@ export function checkOperationMfa(
  *
  * It is asked twice when the operation has an input, so nothing is read from a caller who can be refused without it:
  * first in probe mode, before the input is read, then with the validated input. An authorizer that never looks at the
- * input sets `needsInput` to `false`: it is asked once, before the input is read, with `probe: false`.
+ * input sets `needsInput` to `false`: it is asked once, before the input is read, with `probe: false`. Reading
+ * `options.input` then throws, which refuses the call: a wrong declaration never allows one.
  *
  * Return `true` to allow; anything else refuses (the reason is logged, never sent to the client). Throwing a
  * `WebdaError.HttpError` propagates it; any other error is a refusal.
@@ -191,6 +192,35 @@ export function listOperationAuthorizers(): OperationAuthorizer[] {
 }
 
 /**
+ * What to hand to an authorizer
+ * @param authorizer - the authorizer
+ * @param options - the input and probe mode of the call
+ * @param options.input - the operation input
+ * @param options.probe - true to ask whether some input could be allowed
+ * @param step - the authorizers to ask, all of them by default
+ * @returns its options, undefined when the authorizer is not asked at this step
+ */
+export function getAuthorizerOptions(
+  authorizer: OperationAuthorizer,
+  options: { input?: any; probe: boolean },
+  step?: AuthorizationStep
+): { input?: any; probe: boolean } | undefined {
+  if (authorizer.needsInput !== false) {
+    return step === "access" ? { input: undefined, probe: true } : options;
+  }
+  if (step === "input") return undefined;
+  return {
+    probe: step === undefined && options.probe,
+    /**
+     * Refuse to give the input
+     */
+    get input(): any {
+      throw new Error("An authorizer with `needsInput: false` cannot read the input");
+    }
+  };
+}
+
+/**
  * Run every authorizer; the first refusal wins
  * @param context - the execution context
  * @param operationId - the operation identifier
@@ -210,16 +240,11 @@ async function runAuthorizers(
   step?: AuthorizationStep
 ): Promise<true | string> {
   for (const authorizer of useAuthorizers()) {
-    const needsInput = authorizer.needsInput !== false;
-    if (step === "input" && !needsInput) continue;
+    const authorizerOptions = getAuthorizerOptions(authorizer, options, step);
+    if (!authorizerOptions) continue;
     let allowed: true | string | false;
     try {
-      allowed = await authorizer(
-        context,
-        operationId,
-        operation,
-        step === "access" ? { input: undefined, probe: needsInput } : options
-      );
+      allowed = await authorizer(context, operationId, operation, authorizerOptions);
     } catch (err) {
       if (WebdaError.isHttpError(err)) {
         throw err;
@@ -258,24 +283,34 @@ export async function probeOperation(
   if (!operation) {
     return false;
   }
+  let answer: true | string | false = false;
   try {
     if (!(await isOperationEnabled(context, operationId, operation))) {
       return false;
     }
-    if (!checkOperationPermission(context, operationId, operation)) {
-      return false;
-    }
-    checkOperationMfa(context, operationId, operation);
-    return await runAuthorizers(
-      context,
-      operationId,
-      operation,
-      { input: options?.input, probe: options === undefined },
-      options?.step
-    );
   } catch {
     return false;
   }
+  let error: Error | undefined;
+  try {
+    if (checkOperationPermission(context, operationId, operation)) {
+      checkOperationMfa(context, operationId, operation);
+      answer = await runAuthorizers(
+        context,
+        operationId,
+        operation,
+        { input: options?.input, probe: options === undefined },
+        options?.step
+      );
+    }
+  } catch (err) {
+    error = err;
+  }
+  // A listing refuses nobody
+  if (options && answer !== true) {
+    emitCoreEvent("Webda.OperationRefused", { context, operationId, error });
+  }
+  return answer;
 }
 
 /**
@@ -810,7 +845,11 @@ function assertAuthorized(operationId: string, authorized: true | string): void 
 }
 
 /**
- * Ask the static `canAct` of the model of a class-level operation: it only needs the caller and the action
+ * Ask the static `canAct` of the model of a class-level operation before the input is read: it only needs the caller
+ * and the action
+ *
+ * It spares the input of a refused caller. The decision is taken when the method is called, where `canAct` also sees
+ * what the authorizers and the `Webda.BeforeOperation` listeners put on the context.
  * @param context - the execution context
  * @param operation - the operation definition
  * @throws Forbidden when refused
@@ -821,6 +860,26 @@ async function checkStaticAction(context: OperationContext, operation: Operation
     await checkStaticModelPermission(useModel(operation.model), context, operation.method);
   } else if (operation.method === "modelAction" && action?.global) {
     await checkStaticModelPermission(model, context, action.name);
+  }
+}
+
+/**
+ * Run authorization checks, reporting a refusal as `Webda.OperationRefused`
+ * @param context - the execution context
+ * @param operationId - the operation identifier
+ * @param checks - the checks, throwing to refuse
+ * @throws the error of the checks
+ */
+async function authorizeCall(
+  context: OperationContext,
+  operationId: string,
+  checks: () => Promise<void>
+): Promise<void> {
+  try {
+    await checks();
+  } catch (err) {
+    emitCoreEvent("Webda.OperationRefused", { context, operationId, error: err });
+    throw err;
   }
 }
 
@@ -859,17 +918,19 @@ async function checkOperation(context: OperationContext, operationId: string, pr
       }
     }
   }
-  if (!checkOperationPermission(context, operationId, operation)) {
-    throw new WebdaError.Forbidden(`${operationId} PermissionDenied`);
-  }
-  checkOperationMfa(context, operationId, operations[operationId]);
   const streamed = hasStreamedInput(operation);
   const hasInput = !streamed && operation.input && operation.input !== "void";
   // Without an input to validate, everything is decided here
   const step = hasInput ? "access" : undefined;
   const exact = { input: undefined, probe: false };
-  assertAuthorized(operationId, await runAuthorizers(context, operationId, operation, exact, step));
-  await checkStaticAction(context, operation);
+  await authorizeCall(context, operationId, async () => {
+    if (!checkOperationPermission(context, operationId, operation)) {
+      throw new WebdaError.Forbidden(`${operationId} PermissionDenied`);
+    }
+    checkOperationMfa(context, operationId, operation);
+    assertAuthorized(operationId, await runAuthorizers(context, operationId, operation, exact, step));
+    await checkStaticAction(context, operation);
+  });
   await prepareInput?.();
   if (streamed) {
     if (!context.getExtension("operationInputStream")) {
@@ -892,7 +953,9 @@ async function checkOperation(context: OperationContext, operationId: string, pr
     validateOperationInput(operationId, operations[operationId].input, merged);
     context.setExtension("operationResolvedInput", merged);
     const options = { input: merged, probe: false };
-    assertAuthorized(operationId, await runAuthorizers(context, operationId, operation, options, "input"));
+    await authorizeCall(context, operationId, async () =>
+      assertAuthorized(operationId, await runAuthorizers(context, operationId, operation, options, "input"))
+    );
   }
 }
 
@@ -1282,7 +1345,8 @@ async function executeOperation(
         const instance = await loadModelForAction(modelClass, uuid, context, method);
         result = await instance[method](...callArgs.slice(1));
       } else {
-        // Static/class method — the model's static canAct was asked with the other checks
+        // Static/class method — the model's static canAct is asked without object
+        await checkStaticModelPermission(modelClass, context, method);
         result = await modelClass[method](...callArgs);
       }
     } else {

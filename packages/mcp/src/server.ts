@@ -1,5 +1,6 @@
 import {
   canCallOperation,
+  emitCoreEvent,
   formatScope,
   probeOperation,
   Session,
@@ -243,7 +244,11 @@ export function createMcpServer(options: McpServerOptions): Server {
     options.beforeRequest?.();
     const session = options.getSession(extra);
     const entry = tools.get(request.params.name);
-    const access = entry ? await toolAccess(sessionContext(session), entry.operationId) : "denied";
+    const context = sessionContext(session);
+    const access = entry ? await toolAccess(context, entry.operationId) : "denied";
+    if (entry && access !== "allowed") {
+      emitCoreEvent("Webda.OperationRefused", { context, operationId: entry.operationId });
+    }
     if (access === "out_of_scope") {
       throw insufficientScopeError(session, entry!.operationId);
     }

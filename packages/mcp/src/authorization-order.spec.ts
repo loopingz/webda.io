@@ -5,6 +5,7 @@ import {
   OperationContext,
   registerOperationAuthorizer,
   unregisterOperationAuthorizer,
+  useCoreEvents,
   useService,
   type OperationAuthorizer
 } from "@webda/core";
@@ -53,11 +54,16 @@ class McpAuthorizationOrderTest extends McpFixtureTest {
     const { resources } = await client.listResources();
     const read = vi.spyOn(OperationContext.prototype, "getInput");
     const authorizer: OperationAuthorizer = async () => "no";
+    const refused: string[] = [];
+    let off = () => {};
     try {
       assert.match(await echo({ text: "hi" }), /hi/);
       assert.match(await echo({}), /InvalidInput/);
       assert.ok(read.mock.calls.length > 0);
       registerOperationAuthorizer(authorizer);
+      off = useCoreEvents("Webda.OperationRefused", ({ operationId }) => {
+        refused.push(operationId);
+      });
       read.mockClear();
       const refusals = new Set([
         await echo({ text: "hi" }),
@@ -66,9 +72,11 @@ class McpAuthorizationOrderTest extends McpFixtureTest {
       ]);
       assert.strictEqual(refusals.size, 1, [...refusals].join("\n"));
       assert.doesNotMatch([...refusals][0], /InvalidInput/);
+      assert.deepStrictEqual(refused, ["Fixture.Echo", "Fixture.Echo", "Fixture.Echo"], "each one is reported once");
       assert.doesNotMatch(await answer(client.readResource({ uri: resources[0].uri })), /First/);
       assert.strictEqual(read.mock.calls.length, 0, "no input was read");
     } finally {
+      off();
       unregisterOperationAuthorizer(authorizer);
       read.mockRestore();
       await client.close();

@@ -296,10 +296,18 @@ neither received, parsed, sanitized nor validated.
 1. Feature flags, `permission` query, MFA freshness
 2. Operation authorizers, before the input: exactly for the ones that never look at it, otherwise in probe mode ("could
    the caller call it with some input?")
-3. The static `canAct` of the model, for a static method or a static action
+3. The static `canAct` of the model, for a static method or a static action: an early check, which only spares the input
+   of a refused caller
 4. The input is read, sanitized and validated (400, 413...)
 5. Operation authorizers that need the input, with the validated input
-6. The method. The `canAct` of an object is asked there, once the object is loaded
+6. `Webda.BeforeOperation`
+7. `canAct`, which has the last word: the static one again, with all that the previous steps put on the context, or the one
+   of the object once it is loaded
+8. The method
+
+The early check has less context: a static `canAct` that only allows what a later step puts on the context refuses the call.
+Every refusal of steps 1 to 3 and 5, except a feature flag, emits `Webda.OperationRefused`, once per call, then
+`Webda.OperationFailure`.
 
 An operation without input (`void`) or with a streamed input asks its authorizers once, in step 2.
 
@@ -307,7 +315,7 @@ What needs the input is decided after its validation: an authorizer refusing a v
 object. Such a caller gets a 400 for an invalid input.
 
 An authorizer declares that it never looks at the input with `needsInput: false`. It is then asked once per call, with
-`probe: false`:
+`probe: false`, and reading `options.input` throws: a wrong declaration refuses the call.
 
 ```ts
 registerOperationAuthorizer(

@@ -1,6 +1,8 @@
 import {
+  getScopeRule,
   listOperations,
   OFFLINE_ACCESS,
+  type OperationRule,
   registerProtectedResource,
   Service,
   ServiceParameters,
@@ -201,6 +203,11 @@ export class McpOAuthAuthenticator<T extends McpOAuthAuthenticatorParameters = M
         bearer_methods_supported: ["header"]
       })
     );
+  }
+
+  /** @override */
+  getOperationRules(): OperationRule[] {
+    return [getScopeRule(`The scopesSupported of ${this.getName()}`, this.parameters.scopesSupported ?? [])];
   }
 
   /**

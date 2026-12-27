@@ -1,9 +1,12 @@
 import {
+  logOperationRules,
   OperationAuthorizer,
   OperationContext,
+  OperationRule,
   registerOperationAuthorizer,
   Service,
   ServiceParameters,
+  useCore,
   useCoreEvents,
   WebContext,
   WebdaError
@@ -169,6 +172,10 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
    */
   protected configRows: PolicyRow[] = [];
   /**
+   * Policies of the last build that are stored
+   */
+  protected storedPolicies: PolicyDocument[] = [];
+  /**
    * Names of the configuration policies
    */
   protected configNames = new Set<string>();
@@ -274,6 +281,40 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
       this.engine = engine;
     }
     return this;
+  }
+
+  /**
+   * Return the statements of policies as operation rules
+   * @param policies - the policies
+   * @param stored - true for the policies of the store
+   * @returns the rules: an `allow` that names nothing refuses, which is only a warning when it is stored
+   */
+  protected getPolicyRules(policies: PolicyDocument[], stored: boolean): OperationRule[] {
+    return policies.flatMap(({ name, statements }) =>
+      statements.map(({ sid, effect, operations }, index) => ({
+        name: `The ${effect} statement ${sid ?? index} of the ${stored ? "stored " : ""}IAM policy ${name}`,
+        patterns: operations,
+        matches: iamGlobMatch,
+        restricts: effect === "deny",
+        optional: stored && effect === "allow"
+      }))
+    );
+  }
+
+  /**
+   * @override
+   */
+  getOperationRules(): OperationRule[] {
+    return [
+      {
+        name: `The scope of ${this.getName()}`,
+        patterns: this.parameters.scope,
+        matches: iamGlobMatch,
+        restricts: true
+      },
+      ...this.getPolicyRules(this.parameters.policies, false),
+      ...this.getPolicyRules(this.storedPolicies, true)
+    ];
   }
 
   /**
@@ -517,6 +558,7 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
         );
       }
     }
+    this.storedPolicies = policies;
     const attachmentRepository = tryRepository(IAMPolicyAttachment);
     if (attachmentRepository) {
       for await (const attachment of attachmentRepository.iterate("")) {
@@ -540,6 +582,7 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
       if (generation === this.generation && !this.stopped) {
         this.engine = engine;
       }
+      logOperationRules(this.getPolicyRules(this.storedPolicies, true), useCore().getServices());
     } catch (err) {
       useLog("ERROR", "IAM rebuild failed, keeping the previous policies", err);
     }

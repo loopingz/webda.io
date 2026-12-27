@@ -27,6 +27,7 @@ import {
   readOperationBody,
   isOperationEnabled,
   createOperationFilter,
+  getExposureRules,
   checkModelRestrictions,
   isInstanceRestricted,
   isModelRestricted,
@@ -35,7 +36,9 @@ import {
   emitCoreEvent,
   runWithContext,
   useRouter,
-  type OperationDefinition
+  type CheckedOperation,
+  type OperationDefinition,
+  type OperationRule
 } from "@webda/core";
 import type { ModelGraph } from "@webda/compiler";
 import * as WebdaQL from "@webda/ql";
@@ -79,6 +82,7 @@ import {
   enforceModelOperationPermission,
   enforceOperation,
   findModelOperation,
+  getModelOperationId,
   isInputAttribute,
   loadForAction,
   modelOperationError,
@@ -2149,6 +2153,33 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         })
       )
     );
+  }
+
+  /**
+   * @override
+   */
+  getOperationRules(): OperationRule[] {
+    return getExposureRules(`The exposeOperations of ${this.getName()}`, this.parameters.exposeOperations);
+  }
+
+  /**
+   * The operations of the exposed models, even when no DomainService registered them, and `Auth.Me`. They were checked
+   * with the name of the class
+   * @override
+   */
+  getCheckedOperations(): CheckedOperation[] {
+    const checked: CheckedOperation[] = this.parameters.exposeMe ? [{ id: "Auth.Me" }] : [];
+    for (const [i, fields] of Object.entries(this.modelFields)) {
+      const model = this.app.getModel(i);
+      for (const action of ["get", "query", "create", "update", "delete"] as const) {
+        if (!fields[action]) continue;
+        checked.push({
+          id: getModelOperationId(model, action),
+          previousId: `${model.name}.${action.charAt(0).toUpperCase() + action.slice(1)}`
+        });
+      }
+    }
+    return checked;
   }
 
   /**

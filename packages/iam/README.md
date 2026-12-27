@@ -59,6 +59,9 @@ the context and the operation input. A matching `deny` always wins; with no matc
 > With `scope: ["*"]`, **every** operation needs an allow, including login operations for anonymous callers:
 > attach a policy to `anonymous` for them, or narrow `scope`.
 
+A `scope`, a configured statement or a stored `deny` that names no registered operation stops the start, see
+[Rules that name operations](../../docs/pages/Concepts/Operations.md#rules-that-name-operations).
+
 ## Principals
 
 `user:<uuid>`, `group:<name>` (from `User.getGroups()`), `authenticated`, `anonymous`.

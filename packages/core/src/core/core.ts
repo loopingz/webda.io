@@ -11,6 +11,8 @@ import { Logger } from "../loggers/ilogger.js";
 import { getUuid, State, StateOptions, CustomConstructor } from "@webda/utils";
 import { ICore, AbstractService, OperationDefinitionInfo } from "./icore.js";
 import { emitCoreEvent } from "../events/events.js";
+import { logOperationRules, verifyOperationRules, type OperationRule } from "./operationrules.js";
+import { getFeatureFlagRules } from "../services/featureflags.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import { useApplication, useModel, useModelId } from "../application/hooks.js";
 import { checkModelRestrictions, warnUnbuiltReplacements } from "../models/restrict.js";
@@ -112,6 +114,10 @@ export class Core implements ICore {
    * Store the instance id
    */
   private instanceId: string;
+  /**
+   * True once the application started with valid operation rules
+   */
+  protected operationRulesChecked = false;
   /**
    * Contains all operations defined by services
    */
@@ -476,7 +482,33 @@ export class Core implements ICore {
     for (const service of this.initOrders) {
       await this.initService(service);
     }
+    this.checkOperationRules();
     await emitCoreEvent("Webda.Init.Services", this.services);
+  }
+
+  /**
+   * Return the rules of the services and the feature flags that name operations
+   * @returns the rules
+   */
+  protected getOperationRules(): OperationRule[] {
+    return [
+      ...getFeatureFlagRules(),
+      ...Object.values(this.services).flatMap(service => service?.getOperationRules() ?? [])
+    ];
+  }
+
+  /**
+   * Refuse to start with a rule that names an operation that does not exist: a policy, a feature flag or an exclusion
+   * left on an old id would protect nothing. The services have registered their operations and nothing is served yet
+   * @throws FatalInitError with every wrong rule
+   */
+  protected checkOperationRules(): void {
+    const { errors, warnings } = verifyOperationRules(this.getOperationRules(), this.services);
+    warnings.forEach(message => this.log("WARN", message));
+    if (errors.length > 0) {
+      throw new WebdaError.FatalInitError(`Operation rules without effect:\n - ${errors.join("\n - ")}`);
+    }
+    this.operationRulesChecked = true;
   }
 
   /**
@@ -595,6 +627,9 @@ export class Core implements ICore {
     // Update the configuration
     this.configuration = newConfiguration;
     emitCoreEvent("Webda.Configuration.Applied", { configuration: newConfiguration, delta });
+    if (this.operationRulesChecked) {
+      logOperationRules(this.getOperationRules(), this.services);
+    }
   }
 
   /**

@@ -156,6 +156,17 @@ export function findModelOperation(model: any, method: string): string | undefin
 }
 
 /**
+ * Return the operation id GraphQL checks for a model CRUD action
+ * @param model - model class
+ * @param action - CRUD action ("get", "query", "create", "update", "delete")
+ * @returns the registered id, or one made of the name of the class when there is none
+ */
+export function getModelOperationId(model: any, action: string): string {
+  const name = action.charAt(0).toUpperCase() + action.slice(1);
+  return findModelOperation(model, `model${name}`) ?? `${model.name}.${name}`;
+}
+
+/**
  * Enforce MFA pending guard, operation permission/MFA freshness, token scopes, and registered OperationAuthorizers
  * for a model CRUD action
  * @param model - model class
@@ -178,9 +189,7 @@ export async function enforceModelOperationPermission(
   } catch {
     return;
   }
-  const name = action.charAt(0).toUpperCase() + action.slice(1);
-  const id = findModelOperation(model, `model${name}`) ?? `${model.name}.${name}`;
-  await enforceOperation(id, context, input, step, renewal);
+  await enforceOperation(getModelOperationId(model, action), context, input, step, renewal);
 }
 
 /**

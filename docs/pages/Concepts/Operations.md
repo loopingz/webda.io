@@ -342,6 +342,39 @@ between steps 3 and 4. To check a call without running it, use the two steps of 
 Over GraphQL the document is parsed before any operation is known; the arguments are sanitized and validated after the
 authorization.
 
+## Rules that name operations
+
+A `deny`, a feature flag or an exclusion that names an operation that does not exist protects nothing. Once every service
+is initialized, and before anything is served, `Core` compares the rules with the registered operations and **does not
+start** (`FatalInitError`) when one names no operation. The message has every wrong rule, with the id to use when only
+the singular or plural name of the model differs:
+
+```
+Operation rules without effect:
+ - The deny statement 0 of the IAM policy Readers names Post.Query, which is not a registered operation: use Posts.Query
+```
+
+| Rule                                                                                     | Names no operation |
+| ---------------------------------------------------------------------------------------- | ------------------ |
+| Feature flags, from the configuration or `registerOperationFeatureFlag()`                | does not start     |
+| `scope` and `policies` of the `IAMService`, and the `deny` statements of stored policies | does not start     |
+| `rules`, `requireCaptchaOperations` and `ignoreOperations` of `Fail2BanService`          | does not start     |
+| `!` exclusions of the transports' `operations` and of `exposeOperations` (GraphQL)       | does not start     |
+| `operations` of the `AuditService`                                                       | does not start     |
+| Inclusions of the same lists of the transports                                           | warning            |
+| `allow` statements of stored IAM policies                                                | warning            |
+| `scopesSupported` of the OAuth and MCP services, scopes of the static OAuth clients      | warning            |
+
+The warnings are for the rules that only open what they name: they may wait for an operation registered after the start,
+or name the ones of another application. A pattern counts as one rule: it is right when it matches at least one
+operation. An operation that a restricting rule names must be registered by the `resolve()` or `init()` of a service.
+
+A policy stored while the application runs, or a configuration updated at runtime, is reported as an error in the logs:
+it does not stop the application. The scopes of a token are not known before the request: a scope that names no
+operation gives access to nothing.
+
+A service adds its own rules with `getOperationRules()`.
+
 ## Feature flags
 
 Operations can be gated by a named feature flag. When a flag evaluates to off for the caller, the operation behaves as if it did not exist: transports omit it from listings (`canCallOperation()` returns `false`) and direct invocations fail with `404 NotFound` (`"<id> Unknown"`), hiding validation schemas and permissions.

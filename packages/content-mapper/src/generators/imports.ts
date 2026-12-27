@@ -86,15 +86,17 @@ export class ValueImports {
    * @param name - identifier the generated code will use as a type
    * @param location - node the reference will appear at, for scope lookup
    * @param via - names the file already imports whose module may export `name`
+   * @param isNamespace - whether it is the namespace a type is read from, as in `Intl.NumberFormat`
    * @returns true when the name is, or will be, available as a type
    */
-  ensureType(name: string, location: unknown, via: string[] = []): boolean {
+  ensureType(name: string, location: unknown, via: string[] = [], isNamespace = false): boolean {
+    const meaning = isNamespace ? SymbolFlags.Namespace : SymbolFlags.Type;
     if (!/^[A-Za-z_$][\w$]*$/.test(name)) return false;
     if (this.importOf(name)) return true;
-    if (this.ctx.checker.resolveName(name, SymbolFlags.Type, location as never)) return true;
+    if (this.ctx.checker.resolveName(name, meaning, location as never)) return true;
     for (const hint of via) {
       const hinted = this.importOf(hint);
-      if (!hinted || !this.moduleExports(hinted.declaration, name, SymbolFlags.Type)) continue;
+      if (!hinted || !this.moduleExports(hinted.declaration, name, meaning)) continue;
       const text = `import type { ${name} } from ${this.ctx.textOf(this.sf, hinted.declaration.moduleSpecifier)};\n`;
       this.edits.set(`type:${name}`, this.insertion(text, location));
       return true;
@@ -201,7 +203,7 @@ export class ValueImports {
    * Whether the module an import declaration names exports `name` with a meaning.
    * @param declaration - an import declaration in this file
    * @param name - the export to look for
-   * @param meaning - `Value` or `Type`
+   * @param meaning - `Value`, `Type` or `Namespace`
    * @returns true when the module exports `name` with that meaning
    */
   private moduleExports(declaration: any, name: string, meaning: SymbolFlags): boolean {

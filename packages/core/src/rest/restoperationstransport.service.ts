@@ -623,7 +623,8 @@ export class RESTOperationsTransport<
     useRouter()?.registerModelUrl(app.getModelId(model), prefix);
 
     // Determine whether item operations were registered under singular or plural model name
-    const itemOpPrefix = ["Create", "Get", "Update", "Delete", "Patch"].some(k => operations[`${plural}.${k}`])
+    const registered = useInstanceStorage().operations;
+    const itemOpPrefix = ["Create", "Get", "Update", "Delete", "Patch"].some(k => registered[`${plural}.${k}`])
       ? plural
       : shortId;
 
@@ -646,13 +647,14 @@ export class RESTOperationsTransport<
           actionName,
           actions[actionName],
           depth,
-          injectAttribute
+          injectAttribute,
+          operations
         );
       });
 
     // Register behavior routes
     (relations.behaviors || []).forEach(behavior => {
-      this.exposeBehaviorRoutes(prefix, itemOpPrefix, Identifier, name, behavior);
+      this.exposeBehaviorRoutes(prefix, itemOpPrefix, Identifier, name, behavior, operations);
     });
 
     // Find children (models whose parent points to this model)
@@ -1014,10 +1016,12 @@ export class RESTOperationsTransport<
 
     const hasUpdate = operations[updateOpId] !== undefined;
     const hasPatch = operations[patchOpId] !== undefined;
-    // The other verb must not serve what `@Restrict` keeps out of the domain
+    // The other verb must not serve what `@Restrict` keeps out of the domain, nor what this transport excludes
     const model = useApplication().getModels()[identifier];
-    const servesPut = hasUpdate || !model || !isModelRestricted(model, "update");
-    const servesPatch = hasPatch || !model || !isModelRestricted(model, "patch");
+    const mayServe = (operationId: string, verb: "update" | "patch") =>
+      this.parameters.isIncluded(operationId) && (!model || !isModelRestricted(model, verb));
+    const servesPut = hasUpdate || mayServe(updateOpId, "update");
+    const servesPatch = hasPatch || mayServe(patchOpId, "patch");
     const describe = (operationId: string, verb: "Update" | "Patch") => ({
       tags: [shortId],
       operationId,
@@ -1164,6 +1168,7 @@ export class RESTOperationsTransport<
    * @param action - the action definition
    * @param depth - nesting depth for parent id parameters
    * @param injectAttribute - parent attribute to inject
+   * @param operations - the filtered operations map
    */
   protected exposeActionRoute(
     prefix: string,
@@ -1172,11 +1177,12 @@ export class RESTOperationsTransport<
     actionName: string,
     action: ModelAction,
     depth: number,
-    injectAttribute: string | undefined
+    injectAttribute: string | undefined,
+    operations: Record<string, OperationDefinition> = this.getOperations()
   ): void {
     const actionOperationName = actionName.substring(0, 1).toUpperCase() + actionName.substring(1);
     const operationId = `${shortId}.${actionOperationName}`;
-    const op = useInstanceStorage().operations?.[operationId];
+    const op = operations[operationId];
     if (!op || op.hidden || op.rest === false) return;
     const hint = op.rest;
     const methods = (
@@ -1237,13 +1243,15 @@ export class RESTOperationsTransport<
    *   for symmetry with `walkModel`'s caller signature even though we don't currently use it
    * @param name - the model display name used in OpenAPI tags
    * @param behavior - the Behavior attribute relation to expose
+   * @param operations - the filtered operations map
    */
   protected exposeBehaviorRoutes(
     prefix: string,
     shortId: string,
     identifier: string,
     name: string,
-    behavior: ModelGraphBehaviorDefinition
+    behavior: ModelGraphBehaviorDefinition,
+    operations: Record<string, OperationDefinition> = this.getOperations()
   ): void {
     void identifier;
     void name;
@@ -1254,7 +1262,6 @@ export class RESTOperationsTransport<
     }
     const attributeCap = operationIdSegment(behavior.attribute);
 
-    const ops = useInstanceStorage().operations;
     Object.keys(behaviorMeta.Actions || {}).forEach(actionName => {
       const actionCap = actionName.substring(0, 1).toUpperCase() + actionName.substring(1);
       const operationId = `${shortId}.${attributeCap}.${actionCap}`;
@@ -1262,7 +1269,7 @@ export class RESTOperationsTransport<
       // Read REST hints from the registered operation. addBehaviorOperations
       // resolves the action's `rest: { route, method }` decorator option (if
       // any) and writes the final method+path here, so we just mirror it.
-      const op = ops?.[operationId];
+      const op = operations[operationId];
       const restHint = op?.rest && typeof op.rest === "object" ? op.rest : undefined;
       if (!op || op.hidden || op.rest === false) return;
       const metadata = behaviorMeta.Actions[actionName];

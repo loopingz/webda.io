@@ -222,35 +222,35 @@ class S3BinaryTest extends WebdaAwsTest {
 
   @test
   async exists() {
-    assert.ok(!(await this.binary._exists("bouzouf")));
-    await this.binary.putObject(this.binary._getKey("bouzouf"), "plop");
-    assert.ok(await this.binary._exists("bouzouf"));
+    assert.ok(!(await this.binary._exists("b0020f")));
+    await this.binary.putObject(this.binary._getKey("b0020f"), "plop");
+    assert.ok(await this.binary._exists("b0020f"));
     assert.strictEqual(
-      (await BinaryService.streamToBuffer(await this.binary.getObject(this.binary._getKey("bouzouf")))).toString(
+      (await BinaryService.streamToBuffer(await this.binary.getObject(this.binary._getKey("b0020f")))).toString(
         "utf8"
       ),
       "plop"
     );
-    assert.notStrictEqual(await this.binary.exists(this.binary._getKey("bouzouf")), null);
-    assert.strictEqual(await this.binary.exists(this.binary._getKey("bouzouf2")), null);
+    assert.notStrictEqual(await this.binary.exists(this.binary._getKey("b0020f")), null);
+    assert.strictEqual(await this.binary.exists(this.binary._getKey("b0020f2")), null);
   }
 
   @test
   async cleanHash() {
     for (let i = 0; i < 7; i++) {
-      await this.binary.putObject(this.binary._getKey("bouzouf", `marker${i}`), "plop");
+      await this.binary.putObject(this.binary._getKey("b0020f", `marker${i}`), "plop");
     }
-    await this.binary._cleanHash("bouzouf");
+    await this.binary._cleanHash("b0020f");
     const data = await this.getS3().listObjectsV2({ Bucket, Prefix: "bouzouf/" });
     assert.strictEqual(data.Contents?.length ?? 0, 0);
   }
 
   @test
   getKey() {
-    let key = this.binary._getKey("bouzouf", "two");
+    let key = this.binary._getKey("b0020f", "two");
     assert.strictEqual(key, "bouzouf/two");
     this.binary.getParameters().prefix = "plop";
-    key = this.binary._getKey("bouzouf", "two");
+    key = this.binary._getKey("b0020f", "two");
     assert.strictEqual(key, "plop/bouzouf/two");
   }
 
@@ -262,7 +262,7 @@ class S3BinaryTest extends WebdaAwsTest {
     };
     try {
       // Errors are logged, not thrown
-      await this.binary.cascadeDelete({ hash: "pp" } as any, "pp", "images", "Webda/User");
+      await this.binary.cascadeDelete({ hash: "bb" } as any, "pp", "images", "Webda/User");
     } finally {
       this.binary._s3.deleteObject = original;
     }
@@ -273,7 +273,7 @@ class S3BinaryTest extends WebdaAwsTest {
     const mock = mockClient(S3);
     mock.on(HeadObjectCommand).rejects(new Error("Fake"));
     try {
-      await assert.rejects(() => this.binary._getS3("plop"));
+      await assert.rejects(() => this.binary._getS3("b10b"));
       await assert.rejects(() => this.binary._exists("plop"));
       await assert.rejects(() => this.binary.exists("plop"));
     } finally {

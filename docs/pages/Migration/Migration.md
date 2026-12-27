@@ -412,6 +412,20 @@ transport. Review these lists before the upgrade.
 The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
 posts, its subscriptions and the relations to them.
 
+## CloudEvents receiver and subscriptions
+
+`Webda/CloudEventsReceiver` refuses to start until its configuration says who may post events: `bearerToken`,
+`requireAuthentication`, `allowedUsers`, or `allowAnonymous: true` to keep the route open to whoever reaches it (the
+former default). See [Who may send events](../Modules/cloudevents/README.md#who-may-send-events).
+
+A subscription built with `SubscriptionMixIn` delivers to an `https` sink of a public address only, without following a
+redirection. Override `getSinkPolicy()` for `http` sinks or sinks inside a private network. `protocolsettings.method` is
+now applied. See [Subscriptions](../Modules/cloudevents/README.md#subscriptions).
+
+The `sql` filters are bounded in size and nesting, `LIKE` matches `_` with exactly one character and only matches a
+string, a function the dialect does not define is refused, and an expression that fails on an event does not match it
+instead of throwing. See [Filters](../Modules/cloudevents/README.md#filters).
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

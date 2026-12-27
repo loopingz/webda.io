@@ -8,7 +8,34 @@ import { ExactFilterImplementation, PrefixFilterImplementation, SuffixFilterImpl
  * Filter implementation constructor interface
  */
 interface FilterImplementationConstructor {
-  new (definition: any): FilterImplementation<Filter>;
+  new (definition: any, depth?: number): FilterImplementation<Filter>;
+}
+
+/**
+ * Levels of `all` and `any` a filter nests at most
+ */
+const MAX_FILTER_DEPTH = 8;
+/**
+ * Filters an `all` or `any` holds at most
+ */
+const MAX_FILTER_COUNT = 100;
+
+/**
+ * Build the filters nested in an `all` or `any`
+ *
+ * @param filters - the nested definitions
+ * @param depth - nesting level of the filter holding them
+ * @returns their implementations
+ * @throws Error when it is not a list, holds too many filters or nests too deep
+ */
+function nested(filters: Filter[], depth: number): FilterImplementation<Filter>[] {
+  if (!Array.isArray(filters) || filters.length > MAX_FILTER_COUNT) {
+    throw new Error(`A filter holds a list of at most ${MAX_FILTER_COUNT} filters`);
+  }
+  if (depth >= MAX_FILTER_DEPTH) {
+    throw new Error(`Filters nest at most ${MAX_FILTER_DEPTH} levels`);
+  }
+  return filters.map(f => FiltersHelper.get(f, depth + 1));
 }
 
 /**
@@ -24,10 +51,11 @@ export class AllFilterImplementation extends FilterImplementation<AllFilter> {
   filters: FilterImplementation<Filter>[];
   /** Create a new AllFilterImplementation.
    * @param definition - the all-filter definition
+   * @param depth - nesting level of the filter
    */
-  constructor(definition: AllFilter) {
+  constructor(definition: AllFilter, depth: number = 0) {
     super(definition);
-    this.filters = this.definition.all.map(f => FiltersHelper.get(f));
+    this.filters = nested(definition.all, depth);
   }
   /**
    * @override
@@ -55,10 +83,11 @@ export class AnyFilterImplementation extends FilterImplementation<AnyFilter> {
   filters: FilterImplementation<Filter>[];
   /** Create a new AnyFilterImplementation.
    * @param definition - the any-filter definition
+   * @param depth - nesting level of the filter
    */
-  constructor(definition: AnyFilter) {
+  constructor(definition: AnyFilter, depth: number = 0) {
     super(definition);
-    this.filters = definition.any.map(f => FiltersHelper.get(f));
+    this.filters = nested(definition.any, depth);
   }
   /**
    * @override
@@ -93,14 +122,15 @@ export class FiltersHelper {
   /**
    * Get the filter implementation
    * @param filter - the filter definition
+   * @param depth - nesting level of the filter, for the ones inside `all` and `any`
    * @returns the resolved filter implementation
    */
-  static get<T extends Filter>(filter: T): FilterImplementation<Filter> {
-    const type = Object.keys(filter).pop();
-    if (type === undefined || !FilterImplementations[type]) {
+  static get<T extends Filter>(filter: T, depth: number = 0): FilterImplementation<Filter> {
+    const type = filter && typeof filter === "object" ? Object.keys(filter).pop() : undefined;
+    if (type === undefined || !Object.prototype.hasOwnProperty.call(FilterImplementations, type)) {
       throw new Error(`Unsupported filter type '${type}'`);
     }
-    return <FilterImplementation<T>>new FilterImplementations[type](filter).optimize();
+    return <FilterImplementation<T>>new FilterImplementations[type](filter, depth).optimize();
   }
 
   /**

@@ -231,3 +231,30 @@ test("FiltersHelper.register", () => {
     }).match(event)
   ).toBe(true);
 });
+
+test("Filters refuse what is not a filter of a dialect", () => {
+  for (const definition of [null, undefined, "exact", 12, {}, { constructor: {} }, { toString: {} }]) {
+    expect(() => FiltersHelper.get(definition as any)).toThrow(/Unsupported filter type/);
+  }
+  expect(() => FiltersHelper.get(JSON.parse('{"__proto__": {"type": "x"}}'))).toThrow(/Unsupported filter type/);
+  for (const definition of [{ exact: null }, { prefix: "type" }, { suffix: {} }, { exact: { a: "1", b: "2" } }]) {
+    expect(() => FiltersHelper.get(definition as any)).toThrow(/one property/);
+  }
+  for (const definition of [{ all: "x" }, { any: {} }, { all: null }, { any: new Array(101).fill({ sql: "TRUE" }) }]) {
+    expect(() => FiltersHelper.get(definition as any)).toThrow(/a list of at most 100 filters/);
+  }
+  // Attributes are read from the event itself, never from its prototype
+  const event = new CloudEvent({ type: "com.test", source: "unit-test" });
+  for (const attribute of ["constructor", "toString", "__proto__", "toJSON"]) {
+    expect(FiltersHelper.get({ prefix: { [attribute]: "" } }).match(event)).toBe(false);
+    expect(FiltersHelper.get({ suffix: { [attribute]: "" } }).match(event)).toBe(false);
+  }
+});
+
+test("Filters bound their nesting", () => {
+  const nest = (levels: number): any => (levels ? { all: [{ any: [nest(levels - 1)] }] } : { sql: "TRUE" });
+  const event = new CloudEvent({ type: "com.test", source: "unit-test" });
+  expect(FiltersHelper.get(nest(4)).match(event)).toBe(true);
+  expect(() => FiltersHelper.get(nest(5))).toThrow(/nest at most 8 levels/);
+  expect(() => FiltersHelper.get(nest(500))).toThrow(/nest at most 8 levels/);
+});

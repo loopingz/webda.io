@@ -9,9 +9,9 @@ import { emitCoreEvent } from "../events/events.js";
 import * as WebdaError from "../errors/errors.js";
 import { createServer, IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
-import { createSecureServer, createServer as createHttp2Server, Http2SecureServer } from "node:http2";
-import type { Http2Server } from "node:http2";
-import { HttpContext, HttpMethodType } from "../contexts/httpcontext.js";
+import { constants, createSecureServer, createServer as createHttp2Server, Http2SecureServer } from "node:http2";
+import type { Http2Server, Http2ServerResponse, ServerHttp2Stream } from "node:http2";
+import { getBodyTimeout, HttpContext, HttpMethodType } from "../contexts/httpcontext.js";
 import { AddressInfo, Socket } from "node:net";
 import { createSubnetChecker, normalizeIp } from "./subnetchecker.js";
 import { traceRequest, useRequestTracer } from "./requesttracer.js";
@@ -40,6 +40,11 @@ import {
  * while it is not yet known whether it speaks TLS or plain HTTP
  */
 const TLS_GATE_TIMEOUT = 30000;
+
+/**
+ * How long a connection stays open after the response to a request whose body is not read to its end, in milliseconds
+ */
+const CLOSE_DELAY = 1000;
 
 /** Parameters for the HTTP server including request limits, timeouts, TLS, and proxy settings */
 export class HttpServerParameters extends ServiceParameters {
@@ -70,6 +75,9 @@ export class HttpServerParameters extends ServiceParameters {
    *
    * This parameter can be overriden by a direct call to
    * getHttpContext().getRawBody(undefined, xxx)
+   *
+   * 0 removes the limit. A value over the longest timer (about 24 days) is reduced to it, and a negative value or one
+   * that is not a number is replaced by the default.
    *
    * @default 60000
    */
@@ -266,6 +274,14 @@ export class HttpServer<
    * owned by the interceptors (gRPC) or kept open after their handler returned (SSE)
    */
   protected inflight = 0;
+  /**
+   * Last response of each HTTP/1 connection
+   */
+  private lastResponses = new WeakMap<Socket, ServerResponse>();
+  /**
+   * Requests whose connection closes once they are answered
+   */
+  private abandoned = new WeakSet<IncomingMessage>();
   /** In TLS mode, the server answering plain HTTP with a redirect */
   protected redirectServer?: Server;
   /**
@@ -334,7 +350,44 @@ export class HttpServer<
     const res = ctx._stream as ServerResponse;
     if (res.writableEnded) return;
     this.flushHeaders(ctx);
-    res.end(ctx.getOutput() || "");
+    // The headers of an HTTP/2 answer without content end its stream: writing even an empty text is an error
+    res.end(ctx.getOutput() || undefined);
+  }
+
+  /**
+   * Remember the last response of an HTTP/1 connection
+   * @param req - the incoming message
+   * @param res - the server response
+   * @returns the previous response of the connection, undefined when there is none
+   */
+  private trackResponse(req: IncomingMessage, res: ServerResponse): ServerResponse | undefined {
+    if (!req.socket || req.httpVersionMajor === 2) return undefined;
+    const previous = this.lastResponses.get(req.socket);
+    this.lastResponses.set(req.socket, res);
+    return previous;
+  }
+
+  /**
+   * Wait for the previous response of a connection
+   *
+   * Node.js emits the requests that a client pipelines at once, before the answer of the first one. When that answer
+   * closes the connection the next requests must not run: their own answers could not be sent.
+   * @param socket - the connection
+   * @param previous - the response to wait for
+   */
+  private async waitResponse(socket: Socket, previous: ServerResponse): Promise<void> {
+    this.inflight++;
+    await new Promise<void>(resolve => {
+      const done = () => {
+        previous.off("finish", done);
+        socket.off("close", done);
+        resolve();
+      };
+      previous.once("finish", done);
+      // The response is never sent when the connection closes before its turn
+      socket.once("close", done);
+    });
+    this.inflight--;
   }
 
   /**
@@ -344,6 +397,14 @@ export class HttpServer<
    * @param res - the server response
    */
   async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    this.limitUnreadBody(req, res);
+    const previous = this.trackResponse(req, res);
+    if (previous && !previous.writableFinished && !req.socket.destroyed) {
+      await this.waitResponse(req.socket, previous);
+    }
+    if (previous && !req.socket.writable) {
+      return;
+    }
     // Probes come first: they must not depend on the routing, the context or the authentication
     if (this.parameters.healthPath && req.url?.split("?")[0] === this.parameters.healthPath) {
       this.answerHealth(res);
@@ -494,7 +555,7 @@ export class HttpServer<
         this.flush(webCtx);
       } else {
         // Headers sent (by flushHeaders in pipeline path) but body not ended
-        res.end(webCtx.getOutput() || "");
+        res.end(webCtx.getOutput() || undefined);
       }
     } catch (err) {
       useLog("ERROR", "Unhandled error in HTTP request handler", err);
@@ -579,6 +640,19 @@ export class HttpServer<
         params.cert = cert;
       }
 
+      const { lastResponses } = this;
+      /**
+       * Whether a request can take its connection over: not before the answers that the connection has to send first, nor
+       * once it is closing. It is then handled as any other request.
+       * @param req - the incoming message
+       * @returns true to emit the upgrade
+       */
+      const shouldUpgradeCallback = function shouldUpgrade(this: Server, req: IncomingMessage): boolean {
+        const previous = lastResponses.get(req.socket);
+        const isFree = !previous || (previous.writableFinished && req.socket.writable);
+        return isFree && this.listenerCount("upgrade") > 0;
+      };
+
       // Create server based on configuration. The same HttpServer class runs
       // in three modes — one instance per mode, one port per instance. Mix
       // modes by configuring multiple HttpServer services (e.g. a TLS one
@@ -589,6 +663,7 @@ export class HttpServer<
           key: readFileSync(params.key),
           cert: readFileSync(params.cert),
           allowHTTP1: true,
+          shouldUpgradeCallback,
           ...this.getClientAuthOptions(params)
         };
         let tlsServer: Server | Http2SecureServer;
@@ -614,7 +689,14 @@ export class HttpServer<
         this.server = createHttp2Server((req, res) => this.handleRequest(req as any, res as any));
       } else {
         // Plain HTTP/1.1
-        this.server = createServer((req, res) => this.handleRequest(req, res));
+        this.server = createServer({ shouldUpgradeCallback }, (req, res) => this.handleRequest(req, res));
+      }
+
+      // Node.js has its own limit for HTTP/1 requests, 5 minutes: it must not be shorter than the configured one
+      const bodyTimeout = getBodyTimeout(params.requestTimeout);
+      const http1 = this.server as Server;
+      if (bodyTimeout === 0 || bodyTimeout > http1.requestTimeout) {
+        http1.requestTimeout = bodyTimeout;
       }
 
       if (this.isHttp2) {
@@ -832,6 +914,7 @@ export class HttpServer<
     }
     const handshake = listeners[0] as (socket: Socket) => void;
     const redirect = (this.redirectServer = createServer((req, res) => {
+      this.limitUnreadBody(req, res);
       const safeHost = /^[a-zA-Z0-9.:-]+$/.test(req.headers.host!) ? req.headers.host : "localhost";
       const safePath = (req.url ?? "/").replace(/^\/+/, "/");
       res.writeHead(308, { Location: `https://${safeHost}${safePath}` });
@@ -984,9 +1067,101 @@ export class HttpServer<
     httpContext.setClientCertificate(clientCertificate);
 
     if (["PUT", "PATCH", "POST", "DELETE"].includes(req.method)) {
-      httpContext.setBody(req);
+      httpContext.setBody(req, {
+        limit: this.parameters.requestLimit,
+        timeout: this.parameters.requestTimeout,
+        onAbandoned: res && (() => this.closeAfterResponse(req, res))
+      });
     }
     return this.newContext({ http: httpContext, stream: <Writable>res });
+  }
+
+  /**
+   * Close a connection whose client can still be sending
+   *
+   * Closing at once would reset it, and the client could lose the response.
+   * @param socket - the connection
+   */
+  private closeConnection(socket: Socket): void {
+    socket.end();
+    setTimeout(() => socket.destroy(), CLOSE_DELAY).unref();
+  }
+
+  /**
+   * Close an answered HTTP/2 stream whose client can still be sending
+   * @param stream - the stream
+   */
+  private closeStream(stream: ServerHttp2Stream): void {
+    // Later: at once, an answer that is not sent yet would be lost
+    setImmediate(() => {
+      stream.close(constants.NGHTTP2_NO_ERROR);
+      // What it received and nobody reads would keep it open
+      stream.destroy();
+    });
+  }
+
+  /**
+   * Stop reading, past `requestLimit`, the body of an answered request that nobody read
+   *
+   * With HTTP/1 Node.js reads it to its end, to reach the next request of the connection: the connection is closed. With
+   * HTTP/2 only the stream is.
+   * @param req - the incoming message
+   * @param res - the server response
+   */
+  private limitUnreadBody(req: IncomingMessage, res: ServerResponse): void {
+    const stream = req.httpVersionMajor === 2 ? (res as unknown as Http2ServerResponse).stream : undefined;
+    // Before the listener of Node.js. An HTTP/2 response only finishes once its stream is closed
+    (stream ?? res).prependOnceListener?.("finish", () => {
+      if (req.complete || req.readableFlowing !== null || this.abandoned.has(req)) return;
+      const limit = this.parameters.requestLimit!;
+      // Keeps Node.js from reading it
+      req.read(0);
+      let total = 0;
+      const close = () => {
+        req.off("data", count).pause();
+        if (stream) {
+          this.closeStream(stream);
+        } else {
+          this.closeConnection(req.socket);
+        }
+      };
+      const count = (chunk: Buffer) => {
+        total += chunk.length;
+        if (total > limit) close();
+      };
+      if (Number(req.headers["content-length"]) > limit) {
+        close();
+      } else {
+        req.on("data", count);
+      }
+    });
+  }
+
+  /**
+   * End the connection of a request once it is answered, or its stream with HTTP/2: the rest of its body is not read,
+   * so nothing can follow it
+   * @param req - the incoming message
+   * @param res - the server response
+   */
+  protected closeAfterResponse(req: IncomingMessage, res: ServerResponse): void {
+    this.abandoned.add(req);
+    if (req.httpVersionMajor === 2) {
+      const { stream } = res as unknown as Http2ServerResponse;
+      // The response itself only finishes once its stream is closed
+      stream.once("finish", () => this.closeStream(stream));
+      return;
+    }
+    // Node reads to the end a body that nobody started to read
+    req.read(0);
+    const socket = req.socket;
+    socket.destroySoon = () => this.closeConnection(socket);
+    if (res.writableFinished) {
+      socket.destroySoon();
+    } else if (res.headersSent) {
+      res.once("finish", () => socket.destroySoon());
+    } else {
+      res.setHeader("Connection", "close");
+    }
   }
 
   /**

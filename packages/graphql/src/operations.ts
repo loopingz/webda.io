@@ -7,6 +7,7 @@ import {
   WebContext,
   WebdaError,
   getOperationStreaming,
+  limitMessage,
   runWithContext,
   toPublicChunk
 } from "@webda/core";
@@ -172,7 +173,7 @@ export class GraphQLOperationContext extends StreamingOperationContext {
    * @override
    */
   async getRawInput(limit: number = 10 * 1024 * 1024, _timeout: number = 60000): Promise<Buffer> {
-    return this.message.subarray(0, limit);
+    return limitMessage(this.message, limit);
   }
 
   /**
@@ -183,7 +184,7 @@ export class GraphQLOperationContext extends StreamingOperationContext {
     _timeout: number = 60000,
     encoding?: string
   ): Promise<string> {
-    return this.message.subarray(0, limit).toString((encoding as BufferEncoding) || "utf8");
+    return limitMessage(this.message, limit).toString((encoding as BufferEncoding) || "utf8");
   }
 
   /**

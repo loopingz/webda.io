@@ -76,6 +76,30 @@ The input schema records the binding as `x-webda-rest` in `webda.module.json`. O
 `parameters` and `requestBody`; GET/DELETE have no request body. Other transports continue passing named input fields.
 When migrating a hand-written REST client, move GET/DELETE arguments from JSON bodies into the query string.
 
+### Bodies that cannot be read
+
+An operation never runs as if there was no body when the request has one that cannot be read:
+
+| Request                                                                                        | Answer |
+| ---------------------------------------------------------------------------------------------- | ------ |
+| Body over the `requestLimit` of the `HttpServer` (`10M` by default)                            | 413    |
+| Body not received within its `requestTimeout` (60 seconds by default)                          | 408    |
+| Charset that is not supported                                                                  | 415    |
+| Malformed JSON, for an operation that takes input from the body                                | 400    |
+| Another text format (`text/plain`, a form...), for an operation that takes input from the body | 415    |
+
+After a 413 or a 408 the server closes the connection: it does not read the rest of the body, nor runs the requests
+pipelined behind it. A `requestTimeout` of `0` removes the time limit.
+
+The body of a `POST`, `PUT` or `PATCH` operation whose input only comes from the path and the query is left alone: the
+operation can read it with `getRawInput(limit)`, and that limit is then the only one. This is how a file upload accepts
+files up to the `maxFileSize` of its binary service, whatever the `requestLimit`. The values of the query are only read
+from the URL: `{ "note": "text" }` in the body of a `POST /tasks/{uuid}/close{?note?}` is ignored. If nobody reads the
+body, the server closes the connection after the answer once `requestLimit` more bytes came.
+
+Without an input schema, malformed JSON is refused only if the `Content-Type` is JSON. `multipart/*`,
+`application/octet-stream`, image, audio, video and font bodies are never parsed: the operation reads them itself.
+
 ## Streaming operations
 
 An operation streams when its signature says so: an `async *` method (or one returning `AsyncGenerator<T>` /

@@ -2289,7 +2289,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   protected async readRequest(ctx: WebContext<any>): Promise<any> {
     try {
       return JSON.parse(await ctx.getRawInputAsString());
-    } catch {
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
       return undefined;
     }
   }

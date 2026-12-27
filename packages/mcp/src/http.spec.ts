@@ -36,7 +36,7 @@ class McpHttpTest extends McpFixtureTest {
     return {
       services: {
         ...FIXTURE_SERVICES,
-        HttpServer: { type: "Webda/HttpServer", port: 0 },
+        HttpServer: { type: "Webda/HttpServer", port: 0, requestLimit: 3000 },
         TestAuth: { type: "Webda/HeaderAuthenticator" },
         Mcp: { type: "Webda/McpService", authenticator: "TestAuth", maxOutputBytes: 1024 }
       }
@@ -161,6 +161,18 @@ class McpHttpTest extends McpFixtureTest {
     assert.strictEqual(res.status, 400);
     const body = await res.json();
     assert.strictEqual(body.error.code, -32700);
+  }
+
+  @test
+  async oversizedMessageIsRefused() {
+    const started = Date.now();
+    const res = await fetch(await this.url(), {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({ ...INIT, padding: "a".repeat(3000) })
+    });
+    assert.strictEqual(res.status, 413);
+    assert.ok(Date.now() - started < 1000);
   }
 
   @test

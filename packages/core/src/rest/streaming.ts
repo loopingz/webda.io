@@ -60,6 +60,7 @@ async function streamOperation(
   );
   await stream.init();
   stream.setParameters(context.getParameters());
+  stream.setExtension("operationInputInBody", context.getExtension("operationInputInBody"));
   stream.startKeepAlive();
   try {
     await callOperation(stream, operationId);

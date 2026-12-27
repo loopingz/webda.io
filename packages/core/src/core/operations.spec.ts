@@ -1389,6 +1389,8 @@ class CallOperationReturnValueTest extends WebdaApplicationTest {
     });
     const authorizer = async (_ctx, operationId, _operation, options) => {
       calls.push({ operationId, ...options });
+      // Asked before the input is read: some input is allowed
+      if (options.probe) return true;
       return options.input?.amount < 10 ? true : "too much";
     };
     registerOperationAuthorizer(authorizer);
@@ -1398,7 +1400,10 @@ class CallOperationReturnValueTest extends WebdaApplicationTest {
       refused.setInput(JSON.stringify({ amount: 50 }));
       await refused.init();
       await assert.rejects(() => callOperation(refused, "ReturnSvc.Authorized"), WebdaError.Forbidden);
-      assert.deepStrictEqual(calls[0], { operationId: "ReturnSvc.Authorized", input: { amount: 50 }, probe: false });
+      assert.deepStrictEqual(calls, [
+        { operationId: "ReturnSvc.Authorized", input: undefined, probe: true },
+        { operationId: "ReturnSvc.Authorized", input: { amount: 50 }, probe: false }
+      ]);
       assert.deepStrictEqual(before, [], "BeforeOperation must not fire for a refused operation");
       const allowed = new FakeOpContext();
       allowed.setInput(JSON.stringify({ amount: 5 }));

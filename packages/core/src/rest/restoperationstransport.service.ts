@@ -21,7 +21,7 @@ import { WebContext } from "../contexts/webcontext.js";
 import { WebSocketOperationContext } from "../contexts/websocketcontext.js";
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
-import { WebSocketServer, type WebSocket } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import { hasSchema } from "../schemas/hooks.js";
 import { QUERY_DESCRIPTION, QUERY_RESULTS_DESCRIPTION, QUERY_TOTAL_SCHEMA } from "../models/permissions.js";
 import type { ModelClass } from "@webda/models";
@@ -315,7 +315,7 @@ export class RESTOperationsTransport<
       if (!(await isOperationEnabled(base, opId))) {
         return 404;
       }
-      if (!(await useRouter().checkRequest(base)) || !(await canCallOperation(base, opId))) {
+      if (!(await useRouter().checkRequest(base)) || !(await canCallOperation(base, opId, { step: "access" }))) {
         return 403;
       }
       return 200;
@@ -350,7 +350,11 @@ export class RESTOperationsTransport<
     ctx.setExtension("operationInputStream", input);
     const maxQueued = this.parameters.webSocketMaxQueuedMessages;
     const maxQueuedBytes = this.parameters.webSocketMaxQueuedBytes;
+    // Nothing is read before the caller is authorized. The socket stays open on a refusal until its close is answered:
+    // what still comes is dropped
+    ws.pause?.();
     ws.on("message", data => {
+      if (ws.readyState !== WebSocket.OPEN) return;
       let message: unknown;
       try {
         message = JSON.parse(String(data));
@@ -374,7 +378,7 @@ export class RESTOperationsTransport<
       input.end();
     });
     try {
-      await callOperation(ctx, opId);
+      await callOperation(ctx, opId, { prepareInput: async () => ws.resume?.() });
       if (ctx.isCancelled) return;
       const output = ctx.getExtension("operationStreaming") ? undefined : ctx.getOutput();
       if (output) ws.send(output);
@@ -389,6 +393,8 @@ export class RESTOperationsTransport<
       }
       useLog("ERROR", `[WebSocket ${opId}] operation threw:`, err);
       ws.close(status ? 4000 + status : 1011, "Internal server error");
+    } finally {
+      ws.resume?.();
     }
   }
 
@@ -781,62 +787,67 @@ export class RESTOperationsTransport<
       `${prefix}${this.parameters.queryMethod === "GET" ? "{?q?,count?}" : ""}`,
       [this.parameters.queryMethod],
       async (context: WebContext) => {
-        let queryString = "";
-        let count: unknown;
-        const parentId = `pid.${depth - 1}`;
-        if (context.getHttpContext().getMethod() === "PUT") {
-          // The query is not HTML-sanitized, like the `q` of the URL with GET: it is parsed, and its literals are
-          // sanitized per attribute by the query operation
-          const input = await context.getInput({ ...DEFAULT_SANITIZE_OPTIONS, modes: { q: "none" } });
-          if (input === undefined || input === null) {
-            // getInput() yields undefined for an empty body (query everything) but also for a body that is not
-            // JSON: report the latter as a client error instead of failing on `.q`
-            if ((await context.getRawInputAsString()).trim() !== "") {
+        /**
+         * Read the query, from the body or the URL, once the caller may call the operation
+         */
+        const prepareInput = async () => {
+          let queryString = "";
+          let count: unknown;
+          const parentId = `pid.${depth - 1}`;
+          if (context.getHttpContext().getMethod() === "PUT") {
+            // The query is not HTML-sanitized, like the `q` of the URL with GET: it is parsed, and its literals are
+            // sanitized per attribute by the query operation
+            const input = await context.getInput({ ...DEFAULT_SANITIZE_OPTIONS, modes: { q: "none" } });
+            if (input === undefined || input === null) {
+              // getInput() yields undefined for an empty body (query everything) but also for a body that is not
+              // JSON: report the latter as a client error instead of failing on `.q`
+              if ((await context.getRawInputAsString()).trim() !== "") {
+                throw new WebdaError.BadRequest("Query body must be a JSON object");
+              }
+            } else if (typeof input !== "object") {
               throw new WebdaError.BadRequest("Query body must be a JSON object");
+            } else {
+              // A misnamed field (e.g. `query`, the GraphQL and MCP name) would otherwise query everything
+              const unknown = Object.keys(input).filter(key => key !== "q" && key !== "count");
+              if (unknown.length > 0) {
+                throw new WebdaError.BadRequest(
+                  `Unknown query body field ${unknown.join(", ")}: the WebdaQL query goes in "q"`
+                );
+              }
             }
-          } else if (typeof input !== "object") {
-            throw new WebdaError.BadRequest("Query body must be a JSON object");
+            queryString = input?.q ?? "";
+            count = input?.count;
+            context.clearInput();
+            if (count !== undefined && typeof count !== "boolean") {
+              throw new WebdaError.BadRequest("count must be a boolean");
+            }
           } else {
-            // A misnamed field (e.g. `query`, the GraphQL and MCP name) would otherwise query everything
-            const unknown = Object.keys(input).filter(key => key !== "q" && key !== "count");
-            if (unknown.length > 0) {
-              throw new WebdaError.BadRequest(
-                `Unknown query body field ${unknown.join(", ")}: the WebdaQL query goes in "q"`
-              );
-            }
+            queryString = context.parameter("q", "");
+            // "true" / "1" are coerced by the operation input schema, other values are refused
+            count = context.parameter("count");
           }
-          queryString = input?.q ?? "";
-          count = input?.count;
-          context.clearInput();
-          if (count !== undefined && typeof count !== "boolean") {
-            throw new WebdaError.BadRequest("count must be a boolean");
+          if (typeof queryString !== "string") {
+            throw new WebdaError.BadRequest("Query must be a string");
           }
-        } else {
-          queryString = context.parameter("q", "");
-          // "true" / "1" are coerced by the operation input schema, other values are refused
-          count = context.parameter("count");
-        }
-        if (typeof queryString !== "string") {
-          throw new WebdaError.BadRequest("Query must be a string");
-        }
-        let query: QueryValidator;
-        try {
-          query = new QueryValidator(queryString);
-        } catch (err) {
-          // The message of the query operation on every transport: the query is not echoed
-          throw new WebdaError.BadRequest("Query syntax error");
-        }
+          let query: QueryValidator;
+          try {
+            query = new QueryValidator(queryString);
+          } catch (err) {
+            // The message of the query operation on every transport: the query is not echoed
+            throw new WebdaError.BadRequest("Query syntax error");
+          }
 
-        // Inject parent attribute
-        if (injectAttribute) {
-          // The parent id comes from the URL: bind it as an escaped value
-          query.merge(bind(`${injectAttribute} = ?`, [context.parameter(parentId)]));
-        }
-        context.getParameters().query = query.toString();
-        if (count !== undefined) {
-          context.getParameters().count = count;
-        }
-        return callOperation(context, operationId);
+          // Inject parent attribute
+          if (injectAttribute) {
+            // The parent id comes from the URL: bind it as an escaped value
+            query.merge(bind(`${injectAttribute} = ?`, [context.parameter(parentId)]));
+          }
+          context.getParameters().query = query.toString();
+          if (count !== undefined) {
+            context.getParameters().count = count;
+          }
+        };
+        return callOperation(context, operationId, { prepareInput });
       },
       openapi
     );
@@ -908,13 +919,17 @@ export class RESTOperationsTransport<
       `${prefix}`,
       ["POST"],
       async (context: WebContext) => {
-        // Inject the parent attribute
-        if (injectAttribute) {
-          // Read as the operation will, so the injected value is on the body it validates and stores
-          (await readOperationBody(context, operationId))[injectAttribute] = context.parameter(`pid.${depth - 1}`);
-        }
+        const parentId = context.parameter(`pid.${depth - 1}`);
         this.clearParentParameters(context);
-        await callOperation(context, operationId);
+        await callOperation(context, operationId, {
+          prepareInput: async () => {
+            // Inject the parent attribute
+            if (injectAttribute) {
+              // Read as the operation will, so the injected value is on the body it validates and stores
+              (await readOperationBody(context, operationId))[injectAttribute] = parentId;
+            }
+          }
+        });
         // Add Location for successful creates without changing the status code —
         // the rest of the framework (and the shipped tests) assume 2xx without
         // the 200→201 upgrade, so surface the URL via header only.

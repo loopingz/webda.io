@@ -113,7 +113,7 @@ class SubscriptionAuthorizationTest extends WebdaApplicationTest {
       Subclasses: [],
       Relations: {},
       PrimaryKey: ["uuid"],
-      Events: ["Updated"],
+      Events: ["Updated", "Deleted"],
       Schemas: { Input: schema },
       Actions: {},
       Import: "",
@@ -352,6 +352,63 @@ class SubscriptionAuthorizationTest extends WebdaApplicationTest {
       await iterator.return();
     } finally {
       operations[QUERY] = query;
+    }
+  }
+
+  @test
+  async anObjectThatBecomesUnreadableSendsNoEvent() {
+    await this.prepare();
+    const context = await this.caller();
+    for (const { source } of [SOURCES.objectEvents, SOURCES.classEvents]) {
+      const { next, iterator } = await this.open(source, context);
+      await next();
+      assert.match(JSON.stringify(await this.update(next, "shown")), /shown/);
+      assert.strictEqual(await this.update(next, "hidden", 150), "nothing", source);
+      // The event may hold the object itself, or nothing of it
+      const hidden = await Memo.ref("one").get();
+      for (const event of [{ object: hidden }, {}]) {
+        await this.repository.emit("Updated" as any, { object_id: "one", ...event } as any);
+        assert.strictEqual(await next(150), "nothing", source);
+      }
+      assert.match(JSON.stringify(await this.update(next, "again")), /again/, "readable again");
+      iterator.return();
+      await this.repository.update({ uuid: "one", name: "first" } as any);
+    }
+  }
+
+  @test
+  async theDeletionIsSentToWhoCouldReadTheObject() {
+    const source = '{ MemoEvents(uuid: "one") { Updated Deleted } }';
+    for (const name of ["shown", "hidden"]) {
+      await this.prepare();
+      const context = await this.caller();
+      const { next, iterator } = await this.open(source, context);
+      await next();
+      await this.update(next, name, 150);
+      const deleted = next(300);
+      await settle();
+      await this.repository.delete("one" as any);
+      const value = await deleted;
+      if (name === "shown") {
+        assert.deepStrictEqual(value, { MemoEvents: { Updated: null, Deleted: { object_id: "one" } } });
+      } else {
+        assert.strictEqual(value, "nothing");
+      }
+      iterator.return();
+    }
+  }
+
+  @test
+  async aRefusedCallerLearnsNothingOfItsQuery() {
+    await this.prepare();
+    const context = await this.caller();
+    const source = '{ Memos(query: "DELETE WHERE name = 1") { results { uuid } } }';
+    assert.strictEqual((await this.open(source, context)).code, "BAD_USER_INPUT");
+    const restore = this.refusals(QUERY, context).permission();
+    try {
+      assert.strictEqual((await this.open(source, context)).code, "PERMISSION_DENIED");
+    } finally {
+      restore();
     }
   }
 

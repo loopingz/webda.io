@@ -71,7 +71,8 @@ the MFA and the [authorizers](../../Concepts/Operations.md).
 | `Posts`, `PostsEvents` | the query operation of the model (`Posts.Query`) |
 | `Post`, `PostEvents`, `Me`, `MeEvents` | the read operation of the model (`Post.Get`) |
 
-`canAct` still applies to each object, and an events subscription also needs `authorizeClientEvent(event, context)` of the
+`canAct` also applies to the object of each value and of each event: the events of an object that became unreadable are not
+sent, and its deletion is only sent to a subscriber who could still read it. An events subscription also needs `authorizeClientEvent(event, context)` of the
 store of the model, which refuses by default. The events of a service only depend on its own `authorizeClientEvent`.
 
 The operation is asked again each time the subscription delivers, with the session of the WebSocket. Once refused, the field is

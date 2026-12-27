@@ -173,17 +173,37 @@ export async function enforceModelOperationPermission(
   step?: AuthorizationStep,
   renewal?: boolean
 ): Promise<void> {
-  let storage: ReturnType<typeof useInstanceStorage> | undefined;
   try {
-    storage = useInstanceStorage();
+    useInstanceStorage();
   } catch {
     return;
   }
-  const session = context.getSession?.();
   const name = action.charAt(0).toUpperCase() + action.slice(1);
-  const primaryId = findModelOperation(model, `model${name}`) ?? `${model.name}.${name}`;
+  const id = findModelOperation(model, `model${name}`) ?? `${model.name}.${name}`;
+  await enforceOperation(id, context, input, step, renewal);
+}
+
+/**
+ * Check an operation GraphQL serves itself, as {@link enforceModelOperationPermission} does for a model: its feature
+ * flag, then the caller. An operation that is not registered is still submitted to the scopes and the authorizers
+ * @param primaryId - the operation id
+ * @param context - caller context
+ * @param input - the input handed to the authorizers
+ * @param step - the part of the authorizers to ask, all of them by default
+ * @param renewal - true to ask again for a subscription still delivering
+ * @throws GraphQLError NOT_FOUND when disabled, PERMISSION_DENIED when refused, or the error of an authorizer
+ */
+export async function enforceOperation(
+  primaryId: string,
+  context: any,
+  input: any,
+  step?: AuthorizationStep,
+  renewal?: boolean
+): Promise<void> {
+  const session = context.getSession?.();
   const op =
-    storage.operations?.[primaryId] ?? ({ id: primaryId, input: "void", output: "void" } as OperationDefinition);
+    useInstanceStorage().operations?.[primaryId] ??
+    ({ id: primaryId, input: "void", output: "void" } as OperationDefinition);
   const opContext: OperationContext = Object.assign(Object.create(context), {
     isGlobalContext: () => false,
     getSession: () => session

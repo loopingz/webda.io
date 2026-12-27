@@ -77,6 +77,7 @@ import { graphQLNames, restoreInputKeys, WEBDA_KEY } from "./names.js";
 import { RAW_ARGS, sanitizeFieldArguments } from "./sanitize.js";
 import {
   enforceModelOperationPermission,
+  enforceOperation,
   findModelOperation,
   isInputAttribute,
   loadForAction,
@@ -1265,6 +1266,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           resolve: async (_, _args, context: WebContext) => {
             this.countOperation(context);
             const user = await context.getCurrentUser();
+            // Without user there is nothing to read
+            if (user) await enforceOperation("Auth.Me", context, undefined);
             if (isInstanceRestricted(user, "get", model)) throw notFound();
             return user;
           }
@@ -1850,6 +1853,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     context: any
   ): Promise<AsyncIterator<any>> {
     // Results are always filtered with the subscriber permissions (permission query and canAct "get")
+    await enforceModelOperationPermission(model, context, "query", undefined, "access");
     this.assertFilterQuery(query);
     await enforceModelOperationPermission(model, context, "query", { query });
     const runQuery = () => queryModelWithPermissions(model, query, context);
@@ -1981,22 +1985,17 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   ): Promise<AsyncIterator<any>> {
     const authorized = (event: string) =>
       (useCore().getModelStore(model as any) as any)?.authorizeClientEvent?.(event, context) !== false;
+    let readable = Promise.resolve(true);
     const updatedCallback = (eventName: string) => async (evt: RepositoryEvent) => {
       if (!authorized(eventName)) return;
       // A class-wide subscription (uuid null) receives the events of every object of the model
       if (uuid !== null && evt.object_id !== uuid) return;
-      if (uuid === null) {
-        // Only the events of objects the subscriber can read: an object that is gone or unreadable is skipped
-        let object = evt.object;
-        if (!object) {
-          try {
-            object = await model.ref(evt.object_id).get();
-          } catch {
-            return;
-          }
-        }
-        if (!object || !(await isModelActionAllowed(object, context, "get", model, "query"))) return;
+      // Only the events of objects the subscriber can read: an object that is gone or unreadable is skipped. The deletion
+      // of the object subscribed to is sent to who could still read it
+      if (uuid === null || eventName !== "Deleted") {
+        readable = this.isEventReadable(evt, model, context, uuid === null ? "query" : undefined);
       }
+      if (!(await readable)) return;
       return this.eventPayload(`${identifier}.${eventName}`, () => ({
         latestEventTime: Date.now(),
         [eventName]: publicEvent(evt, model, context)
@@ -2027,6 +2026,32 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     });
     const [action, input] = uuid === null ? (["query", { query: "" }] as const) : (["get", { uuid }] as const);
     return this.whileAuthorized(iterator.iterate(), identifier, model, action, input, context);
+  }
+
+  /**
+   * Whether the subscriber can read the object of an event
+   * @param evt - the event
+   * @param model - the model class
+   * @param context - the subscriber context
+   * @param operation - "query" for the events of a class
+   * @returns false when the object is gone or unreadable
+   */
+  protected async isEventReadable(
+    evt: RepositoryEvent,
+    model: ModelDefinition<any>,
+    context: any,
+    operation?: "query"
+  ): Promise<boolean> {
+    // The raw data of a write is not enough to decide: the stored object is
+    let object = evt.object instanceof (model as any) ? evt.object : undefined;
+    if (!object) {
+      try {
+        object = await model.ref(evt.object_id).get();
+      } catch {
+        return false;
+      }
+    }
+    return !!object && (await isModelActionAllowed(object, context, "get", model, operation));
   }
 
   /**

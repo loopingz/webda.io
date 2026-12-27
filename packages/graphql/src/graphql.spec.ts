@@ -11,13 +11,16 @@ import {
   ServiceParameters,
   WebContext,
   WebdaError,
+  registerOperationAuthorizer,
   registerRepository,
   registerUserResolver,
   runWithContext,
+  unregisterOperationAuthorizer,
   useApplication,
   useContext,
   useRepository,
-  useService
+  useService,
+  type OperationAuthorizer
 } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
@@ -413,6 +416,23 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     assert.deepStrictEqual(result.data.Me, { name: "User 2", computers: { results: [{ name: "laptop" }] } });
     result = await this.gql(`{ Me { name } }`);
     assert.strictEqual(result.data.Me, null);
+    // Asked as the operation of the current user on the other transports
+    const asked: any[] = [];
+    const authorizer: OperationAuthorizer = async (_context, id, _operation, options) => {
+      asked.push([id, options]);
+      return id !== "Auth.Me";
+    };
+    registerOperationAuthorizer(authorizer);
+    try {
+      result = await this.gql(`{ Me { name } }`, users[1].uuid);
+      assert.strictEqual(result.errors[0].extensions.code, "PERMISSION_DENIED");
+      assert.deepStrictEqual(asked.splice(0), [["Auth.Me", { input: undefined, probe: false }]]);
+      result = await this.gql(`{ Me { name } }`);
+      assert.strictEqual(result.data.Me, null);
+      assert.deepStrictEqual(asked, [], "without user there is nothing to read");
+    } finally {
+      unregisterOperationAuthorizer(authorizer);
+    }
   }
 
   @test

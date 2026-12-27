@@ -185,11 +185,14 @@ export class Task extends Model { at: Stamp; }
       ["src/task.model.ts", "src/task.spec.ts", "src/style.css"].map(file => generator({ id: join(dir, file) }));
     try {
       const first = keys();
+      // The files of the program depend on each other
+      expect(generator!({ id: join(dir, "src/stamp.ts") })).toBe(first[0]);
       expect(first[1]).toMatch(/^[0-9a-f]{64}$/);
       expect(first[2]).toBe(first[1]);
       expect(first[0]).toMatch(new RegExp(`^${first[1]}[0-9a-f]{64}$`));
       const id = join(dir, "src/task.model.ts");
       expect(plugin.transform(task, id)).toBeUndefined();
+      expect(plugin.transform(task, join(dir, "src/task.spec.ts"))).toBeUndefined();
       // Another process has the same keys
       plugin.buildEnd();
       expect(keys()).toEqual(first);

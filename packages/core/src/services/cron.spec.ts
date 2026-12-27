@@ -698,7 +698,11 @@ class CronCommandTest extends WebdaApplicationTest {
       const service = new CronService("cron", {});
       const crons = CronService.resolveCrons({ tick });
       await service.runCron(CronService.getExportId(crons.find(c => c.method === "reconcile")));
-      assert.deepStrictEqual(authorized, [{ operationId: "Tick.Reconcile", user: "system", input: { full: true } }]);
+      // Asked before the input is read, then with it
+      assert.deepStrictEqual(authorized, [
+        { operationId: "Tick.Reconcile", user: "system", input: undefined },
+        { operationId: "Tick.Reconcile", user: "system", input: { full: true } }
+      ]);
       assert.deepStrictEqual(tick.calls, [{ full: true, user: "system" }]);
       // A failed run fails the command, so the job exits non-zero
       await assert.rejects(

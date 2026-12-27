@@ -5,6 +5,7 @@ import {
   checkOperationMfa,
   checkOperationPermission,
   createModel,
+  getAuthorizerOptions,
   getParentRelation,
   hasSchema,
   isOperationEnabled,
@@ -18,9 +19,10 @@ import {
   useInstanceStorage,
   useModelMetadata,
   validateOperationInput,
-  WebdaError
+  WebdaError,
+  waitCoreEvent
 } from "@webda/core";
-import type { OperationContext, OperationDefinition } from "@webda/core";
+import type { AuthorizationStep, OperationContext, OperationDefinition } from "@webda/core";
 import type { ModelGraph } from "@webda/compiler";
 import { useLog } from "@webda/workout";
 import { GraphQLError } from "graphql";
@@ -160,6 +162,7 @@ export function findModelOperation(model: any, method: string): string | undefin
  * @param context - caller context
  * @param action - CRUD action ("get", "query", "create", "update", "delete")
  * @param input - optional input payload passed to authorizers
+ * @param step - the part of the authorizers to ask, all of them by default: `access` before the input is sanitized
  * @param renewal - true to ask again for a subscription still delivering
  */
 export async function enforceModelOperationPermission(
@@ -167,6 +170,7 @@ export async function enforceModelOperationPermission(
   context: any,
   action: string,
   input: any,
+  step?: AuthorizationStep,
   renewal?: boolean
 ): Promise<void> {
   let storage: ReturnType<typeof useInstanceStorage> | undefined;
@@ -188,6 +192,40 @@ export async function enforceModelOperationPermission(
   if (!(await isOperationEnabled(opContext, primaryId, op))) {
     throw notFound();
   }
+  try {
+    await checkModelOperation(opContext, primaryId, op, input, step, renewal);
+  } catch (err) {
+    // A renewal is not a new call
+    if (!renewal) {
+      await waitCoreEvent("Webda.OperationRefused", {
+        context: opContext,
+        operationId: primaryId,
+        error: err as Error
+      });
+    }
+    throw err;
+  }
+}
+
+/**
+ * Check an enabled model operation: pending MFA, MFA freshness, permission, token scopes and authorizers
+ * @param opContext - caller context
+ * @param primaryId - the operation id
+ * @param op - the operation
+ * @param input - the input handed to the authorizers
+ * @param step - the part of the authorizers to ask, all of them by default
+ * @param renewal - true to ask again for a subscription still delivering
+ * @throws GraphQLError PERMISSION_DENIED, or the error of an authorizer
+ */
+async function checkModelOperation(
+  opContext: OperationContext,
+  primaryId: string,
+  op: OperationDefinition,
+  input: any,
+  step?: AuthorizationStep,
+  renewal?: boolean
+): Promise<void> {
+  const session: any = opContext.getSession();
   if (session?.mfa === "pending") {
     throw permissionDenied();
   }
@@ -202,9 +240,11 @@ export async function enforceModelOperationPermission(
   ) {
     throw permissionDenied();
   }
-  const options = { input, probe: false, ...(renewal ? { renewal } : {}) };
+  const call = { input, probe: false, ...(renewal ? { renewal } : {}) };
   for (const authorizer of listOperationAuthorizers()) {
-    if (authorizer !== scopeAuthorizer && (await authorizer(opContext, primaryId, op, options)) !== true) {
+    const options = getAuthorizerOptions(authorizer, call, step);
+    if (authorizer === scopeAuthorizer || !options) continue;
+    if ((await authorizer(opContext, primaryId, op, options)) !== true) {
       throw permissionDenied();
     }
   }
@@ -246,11 +286,12 @@ export function isInputAttribute(attribute: string, graph?: ModelGraph): boolean
  * @throws GraphQLError PERMISSION_DENIED when the object refuses the create
  */
 export async function createFromInput(model: any, input: any, context: any): Promise<any> {
+  await enforceModelOperationPermission(model, context, "create", undefined, "access");
   // Same input rules as the REST create: sanitized, parent link kept, client uuid ignored for UuidModels
   // The texts first, with the rules of the model operations: the same stored value on every transport
   const text = await sanitizeModelText(model, input ?? {});
   const data: any = prepareCreateInput(model, text, context);
-  await enforceModelOperationPermission(model, context, "create", data);
+  await enforceModelOperationPermission(model, context, "create", data, "input");
   // Once the caller may create: what is validated is the sanitized input, before the attributes a client cannot
   // write are removed, like the operation input over REST
   validateModelInput(model, "Create", text);
@@ -320,6 +361,7 @@ export function referenceKey(reference: any, model: any): any {
  * @throws GraphQLError PERMISSION_DENIED when the object refuses the update
  */
 export async function updateFromInput(model: any, uuid: string, input: any, context: any): Promise<any> {
+  await enforceModelOperationPermission(model, context, "update", undefined, "access");
   const text = await sanitizeModelText(model, input ?? {});
   input = sanitizeModelInput(model, text, context);
   // The key comes from the arguments: a body carrying another key would write over that other object

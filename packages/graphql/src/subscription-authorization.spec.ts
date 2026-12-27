@@ -302,7 +302,11 @@ class SubscriptionAuthorizationTest extends WebdaApplicationTest {
       };
       for (const [name, { source, operation }] of Object.entries(SOURCES)) {
         const { next } = await this.open(source, context);
-        assert.deepStrictEqual(asked.shift(), [operation, { input: inputs[name], probe: false }], name);
+        // Once with the input, after a probe when there is something to check before the input
+        assert.deepStrictEqual(asked.pop(), [operation, { input: inputs[name], probe: false }], name);
+        for (const call of asked.splice(0)) {
+          assert.deepStrictEqual(call, [operation, { input: undefined, probe: true }], name);
+        }
         await next();
         await this.update(next, name);
         assert.ok(asked.length > 0, name);
@@ -316,7 +320,10 @@ class SubscriptionAuthorizationTest extends WebdaApplicationTest {
         source: '{ Memos(query: "") { results { uuid } } }',
         contextValue: context
       });
-      assert.deepStrictEqual(asked, [[QUERY, { input: { query: "" }, probe: false }]]);
+      assert.deepStrictEqual(asked, [
+        [QUERY, { input: undefined, probe: true }],
+        [QUERY, { input: { query: "" }, probe: false }]
+      ]);
     } finally {
       unregisterOperationAuthorizer(authorizer);
     }

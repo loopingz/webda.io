@@ -1,5 +1,6 @@
 import {
   Command,
+  getKnownOperations,
   logOperationRules,
   OperationAuthorizer,
   OperationContext,
@@ -338,6 +339,7 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
    * @param from - the id to correct
    * @param to - the ids to write instead, separated by commas
    * @param remove - true to remove the id
+   * @param apply - true to write the correction, which is only printed otherwise
    * @returns 0 when every rule names an operation, 1 when some are left to correct
    */
   @Command("iam repair-policies", {
@@ -347,16 +349,24 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
   async repairPolicies(
     /** @description Name of the stored policy to correct */
     policy?: string,
-    /** @description Operation id or pattern to correct, as written in the policy */
+    /** @description Operation id or pattern to correct, as reported for the policy */
     from?: string,
     /** @description Operation ids or patterns to write instead, separated by commas */
     to?: string,
     /** @description Remove an id that names no operation, instead of replacing it */
-    remove: boolean = false
+    remove: boolean = false,
+    /** @description Write the correction: it is only printed without this option */
+    apply: boolean = false
   ): Promise<number> {
-    if (policy !== undefined || from !== undefined || to !== undefined || remove) {
-      await this.replaceStoredOperation(policy, from, remove ? undefined : to, remove);
-      await this.build();
+    if (policy !== undefined || from !== undefined || to !== undefined || remove || apply) {
+      const statements = this.correctStatements(policy, from, remove ? undefined : to, remove);
+      if (apply) {
+        await useRepository(IAMPolicy).patch(policy as any, { statements } as any);
+        this.log("INFO", `Policy ${policy} corrected`);
+        await this.build();
+      } else {
+        this.log("INFO", "Nothing is written without --apply");
+      }
     }
     const { errors, warnings } = verifyOperationRules(this.getOperationRules(), useCore().getServices());
     errors.forEach(message => this.log("ERROR", message));
@@ -366,42 +376,56 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
   }
 
   /**
-   * Replace an id in the statements of a stored policy
+   * Correct an id in the statements of a stored policy that are reported for it, and print each change. The others are
+   * kept as they are, even when they have the same id
    * @param name - the policy
    * @param from - the id or pattern to replace
    * @param to - the ids or patterns to write instead, separated by commas
    * @param remove - true to write none
-   * @throws an Error, without any change, when the options are incomplete, when an id written names no operation or
-   * when the id removed names one
+   * @returns the statements of the corrected policy
+   * @throws an Error when the options are incomplete, when no statement is reported for the id, when an id to write
+   * names no operation, or when a `deny` would leave an operation that it covered or that the report asks for
    */
-  protected async replaceStoredOperation(name?: string, from?: string, to?: string, remove?: boolean): Promise<void> {
+  protected correctStatements(name?: string, from?: string, to?: string, remove?: boolean): PolicyStatement[] {
     if (!name || !from || (!to && !remove)) {
       throw new Error("Use --policy <name> --from <id> with --to <ids> or --remove");
     }
-    const stored = this.storedPolicies.find(policy => policy.name === name);
-    if (!stored?.statements.some(({ operations }) => operations.includes(from))) {
-      throw new Error(`No stored policy ${name} names ${from}`);
+    const services = useCore().getServices();
+    const stored = this.storedPolicies.filter(policy => policy.name === name);
+    const rules = this.getPolicyRules(stored, true);
+    const others = this.getRulesWith(this.storedPolicies.filter(policy => policy.name !== name));
+    const { findings } = verifyOperationRules([...others, ...rules], services);
+    const reported = rules.map(rule =>
+      findings.filter(finding => finding.rule === rule && finding.patterns.includes(from))
+    );
+    if (!reported.some(({ length }) => length > 0)) {
+      throw new Error(`${from} is not reported as wrong in a stored policy ${name}`);
     }
     const ids = remove ? [] : to!.split(",").map(id => id.trim());
-    const verify = (operations: string[]) =>
-      verifyOperationRules(
-        this.getPolicyRules([{ name, statements: [{ effect: "allow", operations }] }], false),
-        useCore().getServices()
-      ).errors;
-    const errors = verify(ids);
-    if (errors.length > 0) throw new Error(errors.join("\n"));
-    if (remove && verify([from]).length === 0) {
-      throw new Error(`${from} is not reported as wrong: change the policy ${name} with the application`);
+    const known = [...getKnownOperations(services)];
+    const wrong = ids.filter(id => !known.some(operation => iamGlobMatch(operation, id)));
+    if (wrong.length > 0) throw new Error(`${wrong.join(", ")} names no operation`);
+    const named = known.filter(id => iamGlobMatch(id, from));
+    if (remove && named.length > 0) {
+      throw new Error(`${from} names operations, it cannot be removed: ${named.join(", ")}`);
     }
-    const statements = stored.statements
-      .map(statement => ({
-        ...statement,
-        operations: [...new Set(statement.operations.flatMap(id => (id === from ? ids : [id])))]
-      }))
-      .filter(({ operations }) => operations.length > 0);
-    validateStatements(statements);
-    await useRepository(IAMPolicy).patch(name as any, { statements } as any);
-    this.log("INFO", `Policy ${name}: ${from} ${remove ? "removed" : `replaced by ${ids.join(", ")}`}`);
+    return stored[0].statements.flatMap((statement, index) => {
+      if (reported[index].length === 0) return [statement];
+      const label = rules[index].name;
+      const expected = [...named, ...reported[index].flatMap(finding => finding.operations)];
+      // What an `allow` gives is only moved to the new id of the same operation
+      if (statement.effect === "allow" && ids.some(id => !expected.includes(id))) {
+        this.log("WARN", `${label} is kept: it would allow more`);
+        return [statement];
+      }
+      const operations = [...new Set(statement.operations.flatMap(id => (id === from ? ids : [id])))];
+      const left = expected.filter(id => !operations.some(pattern => iamGlobMatch(id, pattern)));
+      if (statement.effect === "deny" && !remove && left.length > 0) {
+        throw new Error(`${label} would leave ${left.join(", ")}: name it in --to`);
+      }
+      this.log("INFO", `${label}: ${statement.operations.join(", ")} becomes ${operations.join(", ") || "nothing"}`);
+      return operations.length > 0 ? [{ ...statement, operations }] : [];
+    });
   }
 
   /**

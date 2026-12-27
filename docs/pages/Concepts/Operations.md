@@ -196,7 +196,8 @@ schema already serves (`X`, `Xs`, `createX`, `updateX`, `deleteX`):
 - an exclusion also removes the fields of the model schema that stand for the operation: `!Users.Query` the list, its
   subscriptions and the relations read with a query, `!User.Get` the object, its subscriptions and the links to it,
   `!User.Create`, `!User.Update` and `!User.Delete` their mutation, `!Auth.Me` the current user. The inclusions do not
-  select the fields of the models: `[]` keeps them, `models` chooses the models.
+  select the fields of the models: `[]` keeps them, and `["Posts.Query"]` serves every model too, with a warning at start.
+  To hide models from GraphQL, use its `models` parameter: `["*", "!MyApp/Invoice"]`, or the list of the ones to serve.
 
 ```graphql
 query {
@@ -374,6 +375,9 @@ Operation rules without effect:
 The warnings are for the rules that only open what they name: they may wait for an operation registered after the start,
 or name the ones of another application. A pattern counts as one rule: it is right when it matches at least one
 operation. An operation that a restricting rule names must be registered by the `resolve()` or `init()` of a service.
+
+An exclusion that names the operations of a model but leaves some of them is a warning: `!Post.*` does not exclude
+`Posts.Query`, so the list is still served. Exclude `Posts.Query` too, or name each operation to exclude.
 
 The rules that restrict together are checked together: every `deny` of an `IAMService`, the feature flags, the rules of a
 `Fail2BanService`. When an operation changed id, one of them must name the new one. A warning tells when it is another

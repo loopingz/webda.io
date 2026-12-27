@@ -247,6 +247,9 @@ class IAMOperationRulesTest extends IAMTest {
     assert.strictEqual(error, undefined);
   }
 
+  /** The ids that the service asks for, as GraphQL does */
+  checked: any[] = [];
+
   /**
    * Run `webda iam repair-policies` on the stored policies
    * @param stored - the policies found in the store
@@ -257,8 +260,11 @@ class IAMOperationRulesTest extends IAMTest {
     Seeder.policies = stored;
     const results: any[] = [];
     let policies: any[] = [];
+    const { checked } = this;
+    this.checked = [];
     const { error } = await this.launch(
-      async () => {
+      async service => {
+        service.getCheckedOperations = () => checked;
         const name = "iam repair-policies";
         const info = collectServiceCommands(useApplication() as any)[name];
         assert.deepStrictEqual(info.phases, ["repair"]);
@@ -285,37 +291,104 @@ class IAMOperationRulesTest extends IAMTest {
     ];
     assert.ok((await this.start({}, stored())).error instanceof WebdaError.FatalInitError);
     const policy = "List";
+    const apply = true;
     const usage = "Use --policy <name> --from <id> with --to <ids> or --remove";
     const { results, policies } = await this.repair(
       stored(),
       {},
-      { policy },
-      { from: "Gone.Run", remove: true },
-      { policy, from: "IAMPolicy.Query" },
-      { to: "IAMPolicies.Query" },
-      { policy: "Unknown", from: "Gone.Run", remove: true },
-      { policy: "Other", from: "Gone.Run", remove: true },
-      { policy, from: "IAMPolicies.Query", remove: true },
-      { policy, from: "IAMPolicy.Query", to: "Gone.Run" },
-      { policy, from: "IAMPolicy.Query", to: "IAMPolicies.Query, IAMPolicy.Get" },
-      { policy, from: "Gone.Run", remove: true },
+      { policy, apply },
+      { from: "Gone.Run", remove: true, apply },
+      { policy, from: "IAMPolicy.Query", apply },
+      { to: "IAMPolicies.Query", apply },
+      { apply },
+      { policy: "Unknown", from: "Gone.Run", remove: true, apply },
+      { policy: "Other", from: "Gone.Run", remove: true, apply },
+      { policy, from: "IAMPolicies.Query", remove: true, apply },
+      { policy, from: "IAMPolicy.Query", to: "IAMPolicies.Query, Gone.Run", apply },
+      { policy, from: "IAMPolicy.Query", to: "IAMPolicies.Query, IAMPolicy.Get", apply },
+      { policy, from: "Gone.Run", remove: true, apply },
       {}
     );
-    assert.deepStrictEqual(results.slice(0, 8), [
+    assert.deepStrictEqual(results, [
       1,
       usage,
       usage,
       usage,
       usage,
-      "No stored policy Unknown names Gone.Run",
-      "No stored policy Other names Gone.Run",
-      "IAMPolicies.Query is not reported as wrong: change the policy List with the application"
+      usage,
+      "Gone.Run is not reported as wrong in a stored policy Unknown",
+      "Gone.Run is not reported as wrong in a stored policy Other",
+      "IAMPolicies.Query is not reported as wrong in a stored policy List",
+      "Gone.Run names no operation",
+      // The other id is left, then nothing
+      1,
+      0,
+      0
     ]);
-    assert.match(results[8], /names Gone\.Run, which is not a registered operation/);
-    // The other id is left, then nothing
-    assert.deepStrictEqual(results.slice(9), [1, 0, 0]);
     assert.deepStrictEqual(policies, [[deny("IAMPolicies.Query", "IAMPolicy.Get")], [deny("IAMPolicy.Get")]]);
     const repaired = [{ name: "List", statements: policies[0] }];
     assert.strictEqual((await this.start({}, repaired)).error, undefined);
+  }
+
+  @test
+  async theCommandOnlyChangesWhatIsReported() {
+    const deny = (...operations: string[]) => ({ effect: "deny", operations });
+    const allow = (...operations: string[]) => ({ effect: "allow", operations });
+    const policy = "P";
+    const apply = true;
+    // Nothing is written without --apply
+    const query = [deny("IAMPolicy.Query"), allow("IAMPolicy.Query", "IAMPolicy.Get")];
+    const printed = await this.repair([{ name: policy, statements: query }], {
+      policy,
+      from: "IAMPolicy.Query",
+      to: "IAMPolicies.Query"
+    });
+    assert.deepStrictEqual(printed, { results: [1], policies: [query] });
+    // An id that is right cannot be changed, in any statement
+    const right = await this.repair([{ name: policy, statements: [deny("IAMPolicies.*"), allow("IAMPolicies.*")] }], {
+      policy,
+      from: "IAMPolicies.*",
+      to: "*",
+      apply
+    });
+    assert.deepStrictEqual(right, {
+      results: ["IAMPolicies.* is not reported as wrong in a stored policy P"],
+      policies: [[deny("IAMPolicies.*"), allow("IAMPolicies.*")]]
+    });
+    // An allow only follows the operation: the deny takes more, and leaves nothing
+    const wider = await this.repair(
+      [{ name: policy, statements: query }],
+      { policy, from: "IAMPolicy.Query", to: "IAMPolicy.Get", apply },
+      { policy, from: "IAMPolicy.Query", to: "IAMPolicies.*", apply },
+      { policy, from: "IAMPolicy.Query", to: "IAMPolicies.Query", apply }
+    );
+    assert.deepStrictEqual(wider.results, [
+      "The deny statement 0 of the stored IAM policy P would leave IAMPolicies.Query: name it in --to",
+      0,
+      0
+    ]);
+    assert.deepStrictEqual(wider.policies, [[deny("IAMPolicies.*"), allow("IAMPolicies.Query", "IAMPolicy.Get")]]);
+  }
+
+  @test
+  async theCommandCompletesADenyOnly() {
+    const deny = (...operations: string[]) => ({ effect: "deny", operations });
+    const statements = [deny("IAMPolicy.*"), { effect: "allow", operations: ["IAMPolicy.*"] }];
+    this.checked = [{ id: "IAMPolicies.Query", previousId: "IAMPolicy.Query" }];
+    const correct = { policy: "P", from: "IAMPolicy.*", apply: true };
+    const { results, policies } = await this.repair(
+      [{ name: "P", statements }],
+      {},
+      { ...correct, to: "IAMPolicies.Query" },
+      { ...correct, to: "IAMPolicy.*" },
+      { ...correct, remove: true },
+      { ...correct, to: "IAMPolicy.*,IAMPolicies.Query" }
+    );
+    assert.strictEqual(results[0], 1);
+    assert.match(results[1], /would leave IAMPolicy\.\w+, .*: name it in --to$/);
+    assert.match(results[2], /would leave IAMPolicies\.Query: name it in --to$/);
+    assert.match(results[3], /^IAMPolicy\.\* names operations, it cannot be removed: IAMPolicy\./);
+    assert.strictEqual(results[4], 0);
+    assert.deepStrictEqual(policies, [[deny("IAMPolicy.*", "IAMPolicies.Query"), statements[1]]]);
   }
 }

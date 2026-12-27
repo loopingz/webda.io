@@ -23,6 +23,8 @@ export interface OperationRule {
   restricts?: string;
   /** It can name the operations of another application, or it only opens what it names: warn instead of failing */
   optional?: boolean;
+  /** For an exclusion, the operations served without what it names: warn when it leaves some of a model it names */
+  serves?: (operationId: string) => boolean;
 }
 
 /**
@@ -36,13 +38,39 @@ export interface CheckedOperation {
 }
 
 /**
+ * What a rule names wrongly
+ */
+export interface OperationRuleFinding {
+  /** The rule */
+  rule: OperationRule;
+  /** The patterns to correct */
+  patterns: string[];
+  /** The operations the rule should name, when they are known */
+  operations: string[];
+  /** The description of the finding */
+  message: string;
+}
+
+/**
  * What the rules name wrongly
  */
 export interface OperationRulesReport {
+  /** What to correct in the rules, errors and warnings */
+  findings: OperationRuleFinding[];
   /** The rules that must be fixed */
   errors: string[];
   /** The rules that may be right in another application */
   warnings: string[];
+}
+
+/**
+ * Return the ids that a rule can name: the registered operations and the ids submitted by the services
+ * @param services - the services of the application
+ * @returns the ids
+ */
+export function getKnownOperations(services: { [name: string]: AbstractService }): Set<string> {
+  const checked = Object.values(services).flatMap(service => service?.getCheckedOperations() ?? []);
+  return new Set([...Object.keys(useInstanceStorage().operations), ...checked.map(({ id }) => id)]);
 }
 
 /**
@@ -90,39 +118,57 @@ export function verifyOperationRules(
   rules: OperationRule[],
   services: { [name: string]: AbstractService }
 ): OperationRulesReport {
-  const report: OperationRulesReport = { errors: [], warnings: [] };
+  const report: OperationRulesReport = { findings: [], errors: [], warnings: [] };
   const checked = Object.values(services).flatMap(service => service?.getCheckedOperations() ?? []);
-  const known = new Set([...Object.keys(useInstanceStorage().operations), ...checked.map(({ id }) => id)]);
+  const known = getKnownOperations(services);
   const mistaken = getMistakenIds(checked, known);
   const renamed = checked.filter(({ previousId }) => previousId && !known.has(previousId));
   const mayBeAbsent = getAbsentFilter(known);
-  for (const { name, patterns, matches, restricts, optional } of rules) {
+  for (const rule of rules) {
+    const { name, patterns, matches, restricts, optional, serves } = rule;
+    const find = (warning: boolean, wrong: string[], operations: string[], message: string) => {
+      report.findings.push({ rule, patterns: wrong, operations, message });
+      (warning ? report.warnings : report.errors).push(message);
+    };
     const unknown = patterns.filter(
       // A pattern that matches an empty id is a catch-all, it names nothing
       pattern => !matches("", pattern) && ![...known].some(id => matches(id, pattern))
     );
     for (const pattern of unknown) {
-      const ids = new Set(mistaken.filter(([id]) => matches(id, pattern)).map(([, id]) => id));
+      const ids = [...new Set(mistaken.filter(([id]) => matches(id, pattern)).map(([, id]) => id))];
       const message = `${name} names ${pattern}, which is not a registered operation`;
-      if (ids.size) {
-        (optional ? report.warnings : report.errors).push(`${message}: use ${[...ids].join(", ")}`);
-      } else if (optional || mayBeAbsent(pattern)) {
-        report.warnings.push(message);
+      if (ids.length) {
+        find(optional === true, [pattern], ids, `${message}: use ${ids.join(", ")}`);
       } else {
-        report.errors.push(message);
+        find(optional === true || mayBeAbsent(pattern), [pattern], [], message);
+      }
+    }
+    if (serves) {
+      for (const pattern of patterns.filter(p => !unknown.includes(p))) {
+        const left = new Set(
+          mistaken.filter(([id, right]) => matches(id, pattern) && serves(right)).map(([, id]) => id)
+        );
+        if (left.size === 0) continue;
+        const ids = [...left].join(", ");
+        find(
+          true,
+          [pattern],
+          [...left],
+          `${name} names ${pattern}, which leaves ${ids} of the same model: name it too`
+        );
       }
     }
     if (!restricts) continue;
     const group = rules.filter(rule => rule.restricts === restricts);
     for (const { id, previousId } of renamed) {
-      const covers = patterns.some(pattern => !unknown.includes(pattern) && matches(previousId!, pattern));
-      if (!covers || patterns.some(pattern => matches(id, pattern))) continue;
+      const covering = patterns.filter(pattern => !unknown.includes(pattern) && matches(previousId!, pattern));
+      if (covering.length === 0 || patterns.some(pattern => matches(id, pattern))) continue;
       const message = `${name} covers ${previousId}, which is now ${id}`;
-      const other = group.find(rule => rule.patterns.some(pattern => rule.matches(id, pattern)));
+      const other = group.find(candidate => candidate.patterns.some(pattern => candidate.matches(id, pattern)));
       if (other) {
-        report.warnings.push(`${message} and only named by another rule: ${other.name}`);
+        find(true, covering, [id], `${message} and only named by another rule: ${other.name}`);
       } else {
-        report.errors.push(`${message}: add ${id}, or name each operation it covers`);
+        find(false, covering, [id], `${message}: add ${id}, or name each operation it covers`);
       }
     }
   }

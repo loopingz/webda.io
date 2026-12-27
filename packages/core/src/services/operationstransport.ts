@@ -12,16 +12,23 @@ export { operationPatternMatches };
  * what it names, maybe registered later
  * @param name - what to call the list in the messages
  * @param patterns - e.g. `["*", "!User.Delete"]`
+ * @param serves - whether an operation is served with this list
  * @returns the rules
  */
-export function getExposureRules(name: string, patterns: string[]): OperationRule[] {
+export function getExposureRules(
+  name: string,
+  patterns: string[],
+  serves: (operationId: string) => boolean = createOperationFilter(patterns)
+): OperationRule[] {
   const matches = operationPatternMatches;
   return [
     { name, patterns: patterns.filter(p => !p.startsWith("!")), matches, optional: true },
     {
       name: `${name} (exclusion)`,
       patterns: patterns.filter(p => p.startsWith("!")).map(p => p.substring(1)),
-      matches
+      matches,
+      // An operation included by its id is served on purpose
+      serves: id => serves(id) && !patterns.includes(id)
     }
   ];
 }

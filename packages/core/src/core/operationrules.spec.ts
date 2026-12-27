@@ -185,6 +185,26 @@ class OperationRulesTest extends WebdaApplicationTest {
   }
 
   @test
+  async anExclusionThatLeavesAnOperationOfTheModel() {
+    const start = (...operations: string[]) => this.start({ Rest: { type: "Webda/OperationsTransport", operations } });
+    const message = "WARN The operations of Rest (exclusion) names Task.*, which leaves Tasks.Query of the same model";
+    assert.deepStrictEqual(await start("*", "!Task.*"), { error: undefined, logs: [`${message}: name it too`] });
+    const items = await start("!Tasks.*");
+    assert.strictEqual(items.logs.length, 1);
+    assert.match(items.logs[0], /names Tasks\.\*, which leaves .*Task\.Get.* of the same model: name it too$/);
+    for (const operations of [
+      ["*", "!Task.*", "!Tasks.*"],
+      ["*", "!Task.Get"],
+      ["*", "!*"],
+      ["Virtual.Read", "!Task.*"]
+    ]) {
+      assert.deepStrictEqual(await start(...operations), { error: undefined, logs: [] }, operations.join());
+    }
+    // Served on purpose
+    assert.deepStrictEqual((await start("*", "Tasks.Query", "!Task.*")).logs, []);
+  }
+
+  @test
   async theOperationsOfAnAbsentModule() {
     const rule = { name: "The rule", matches: globMatch, restricts: "the rules" };
     const regexp = { name: "The regexp", matches: (id: string, p: string) => new RegExp(p).test(id) };

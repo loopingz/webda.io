@@ -2,6 +2,7 @@ import { suite, test } from "@webda/test";
 import { CoreModel, runWithInstanceStorage } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
+import { useWorkerOutput } from "@webda/workout";
 import * as assert from "assert";
 import { GraphQLService } from "./graphql.service.js";
 
@@ -119,5 +120,35 @@ class GraphQLOperationRulesTest extends WebdaApplicationTest {
       (await this.start(["Auth.Me"], { GraphQL: { ...GraphQL, exposeOperations: ["*", "!Memo.Query"] } }))!,
       /The feature flag beta names Auth\.Me.*\n - The exposeOperations of GraphQL \(exclusion\) names Memo\.Query, .*: use Memos\.Query\nIf the module/
     );
+  }
+  @test
+  async theListsThatServeMoreThanTheyNameAreReported() {
+    const logs: string[] = [];
+    const listener = (message: any) => {
+      const line = String(message.log?.args?.join(" "));
+      if (message.log?.level === "WARN" && line.includes("exposeOperations"))
+        logs.push(line.replace(/^\[GraphQL\] /, ""));
+    };
+    const start = async (...exposeOperations: string[]) => {
+      logs.length = 0;
+      const GraphQL = { type: "Webda/GraphQLService", models: ["WebdaDemo/Memo"], exposeOperations };
+      assert.strictEqual(await this.start([], { GraphQL }), undefined);
+      return [...logs];
+    };
+    const included = (pattern: string) =>
+      `exposeOperations includes ${pattern}, but the inclusions do not select the operations of the models: the others ` +
+      "are served too. Choose the models with `models`, or exclude operations";
+    useWorkerOutput().on("message", listener);
+    try {
+      assert.deepStrictEqual(await start("Memos.Query", "Memo.*"), [included("Memos.Query"), included("Memo.*")]);
+      assert.deepStrictEqual(await start("*", "!Memo.*"), [
+        "The exposeOperations of GraphQL (exclusion) names Memo.*, which leaves Memos.Query of the same model: name it too"
+      ]);
+      for (const list of [["*"], [], ["*", "!Memo.*", "!Memos.Query"], ["!Memo.Get"]]) {
+        assert.deepStrictEqual(await start(...list), [], list.join());
+      }
+    } finally {
+      useWorkerOutput().removeListener("message", listener);
+    }
   }
 }

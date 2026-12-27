@@ -27,6 +27,7 @@ import {
   readOperationBody,
   isOperationEnabled,
   createOperationFilter,
+  operationPatternMatches,
   getExposureRules,
   checkModelRestrictions,
   isInstanceRestricted,
@@ -2211,7 +2212,36 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    * @override
    */
   getOperationRules(): OperationRule[] {
-    return getExposureRules(`The exposeOperations of ${this.getName()}`, this.parameters.exposeOperations);
+    const served = new Set([...this.getServedModelOperations(), ...Object.keys(this.operationPlacements)]);
+    return getExposureRules(`The exposeOperations of ${this.getName()}`, this.parameters.exposeOperations, id =>
+      served.has(id)
+    );
+  }
+
+  /**
+   * Return the operations of the models that have fields in the schema
+   * @returns the operation ids
+   */
+  protected getServedModelOperations(): string[] {
+    return this.getCheckedOperations()
+      .filter(({ previousId }) => previousId)
+      .map(({ id }) => id);
+  }
+
+  /**
+   * Warn about the inclusions of `exposeOperations` that name operations of the models: they do not hide the other ones,
+   * as they would in the `operations` of a transport
+   */
+  protected warnModelInclusions(): void {
+    const served = this.getServedModelOperations();
+    for (const pattern of this.parameters.exposeOperations) {
+      if (pattern === "*" || !served.some(id => operationPatternMatches(id, pattern))) continue;
+      this.log(
+        "WARN",
+        `exposeOperations includes ${pattern}, but the inclusions do not select the operations of the models: ` +
+          "the others are served too. Choose the models with `models`, or exclude operations"
+      );
+    }
   }
 
   /**
@@ -2245,6 +2275,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     this.app = useApplication();
     // Generate GraphQL schema and its HTTP and WebSocket handlers
     this.generateSchema();
+    this.warnModelInclusions();
     this.createHandlers();
     const storage = useInstanceStorage();
     this.wss.on("connection", async (socket, request: IncomingMessage & { webdaContext?: WebContext }) => {

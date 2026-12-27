@@ -143,7 +143,7 @@
             },
             "from": {
               "type": "string",
-              "description": "Operation id or pattern to correct, as written in the policy"
+              "description": "Operation id or pattern to correct, as reported for the policy"
             },
             "to": {
               "type": "string",
@@ -153,6 +153,11 @@
               "type": "boolean",
               "default": false,
               "description": "Remove an id that names no operation, instead of replacing it"
+            },
+            "apply": {
+              "type": "boolean",
+              "default": false,
+              "description": "Write the correction: it is only printed without this option"
             }
           },
           "phase": "repair"

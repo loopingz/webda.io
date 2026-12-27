@@ -251,6 +251,13 @@ the `HttpServer` are now applied: check their values if your configuration sets 
 `context.getInput()` throws when the body cannot be read. It still ignores a body that is not JSON:
 `context.hasInvalidInput()` tells it.
 
+## Input declared in the URL
+
+A `POST`, `PUT` or `PATCH` operation whose whole input is declared in its URL (path and query) does not read values from
+the body anymore. With `POST /tasks/{uuid}/close{?note?}`, a client that sends `{ "note": "text" }` must send
+`?note=text`, or the operation must declare `note` as a body value: remove it from the `{?...}` of its route. Calls by
+operation id (`POST /operations/{id}`) still send every value in the body.
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below

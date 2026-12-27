@@ -65,6 +65,14 @@ class BodyService extends Service {
   }
 
   /**
+   * Answer without reading the body, once the client sends it
+   */
+  async later() {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    calls.push("later");
+  }
+
+  /**
    * Answer before reading the body
    */
   async early() {
@@ -208,6 +216,7 @@ class RequestBodyTest extends WebdaApplicationTest {
       input: "Body.empty",
       rest: { method, path: "archive" }
     });
+    registerOperation("Body.Later", { service, method: "later", input: "Body.empty", rest: { method, path: "later" } });
     registerOperation("Body.Filter", {
       service,
       method: "run",
@@ -377,6 +386,106 @@ class RequestBodyTest extends WebdaApplicationTest {
     accepted.socket.destroy();
     assert.deepStrictEqual(accepted.statuses(), [204, 400, 204]);
     assert.deepStrictEqual(calls, [["first"], ["third"]]);
+  }
+
+  @test
+  async aBodyThatNobodyReadsIsBounded() {
+    const chunk = `10000\r\n${"a".repeat(0x10000)}\r\n`;
+    const head = (path: string, header: string) => `POST ${path} HTTP/1.1\r\nHost: localhost\r\n${header}\r\n\r\n`;
+    const endless = "Transfer-Encoding: chunked";
+    for (const [path, header, status] of [
+      ["/filter?id=one", endless, 204],
+      ["/filter?id=one", `Content-Length: ${OVERSIZED}`, 204],
+      ["/unknown", endless, 404]
+    ] as const) {
+      this.sockets = [];
+      const socket = connect(this.port, "127.0.0.1");
+      let received = "";
+      socket.on("data", data => (received += data));
+      socket.on("error", () => {});
+      let closed = false;
+      socket.on("close", () => (closed = true));
+      const write = () => {
+        while (socket.writable && socket.write(chunk));
+      };
+      socket.on("drain", write);
+      socket.write(head(path, header));
+      write();
+      await this.until(() => closed);
+      const label = `${path} ${header}`;
+      assert.match(received, new RegExp(`^HTTP/1\\.1 ${status} `), label);
+      await this.until(() => this.sockets[0].destroyed);
+      const { bytesRead } = this.sockets[0];
+      assert.ok(bytesRead < LIMIT + 1024 * 1024, `${label} read ${bytesRead} bytes`);
+    }
+    assert.deepStrictEqual(calls.splice(0), [
+      ["one", undefined],
+      ["one", undefined]
+    ]);
+    assert.strictEqual((await this.send({ path: "/filter?id=next" })).status, 204);
+
+    // Under the limit it is read to its end, and the connection kept
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    try {
+      const answers = [];
+      for (let i = 0; i < 3; i++) {
+        answers.push(await this.send({ path: "/filter?id=one", body: "a".repeat(LIMIT), agent }));
+      }
+      assert.deepStrictEqual(
+        answers.map(answer => answer.status),
+        [204, 204, 204]
+      );
+      assert.strictEqual(new Set(answers.map(answer => answer.port)).size, 1);
+    } finally {
+      agent.destroy();
+    }
+  }
+
+  @test
+  async anUpgradeWaitsForItsConnection() {
+    const server = (useService<any>("HttpServer") as HttpServer).server;
+    const upgrades: string[] = [];
+    const accept = (req: http.IncomingMessage, socket: Socket) => {
+      upgrades.push(req.url!);
+      socket.end("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: test\r\n\r\n");
+    };
+    const upgrade = (path: string) =>
+      `GET ${path} HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: test\r\n\r\n`;
+    const post = (body: string) =>
+      `POST /optional HTTP/1.1\r\nHost: localhost\r\nContent-Length: ${body.length}\r\n\r\n${body}`;
+    const exchange = async (...messages: string[]) => {
+      const socket = connect(this.port, "127.0.0.1");
+      let received = "";
+      let closed = false;
+      socket.on("data", data => (received += data));
+      socket.on("error", () => {});
+      socket.on("close", () => (closed = true));
+      const statuses = () => [...received.matchAll(/HTTP\/1\.1 (\d+)/g)].map(match => Number(match[1]));
+      for (const [i, message] of messages.entries()) {
+        socket.write(message);
+        if (i < messages.length - 1) await this.until(() => statuses().length > i);
+      }
+      await this.until(() => closed || statuses().includes(404));
+      socket.destroy();
+      return statuses();
+    };
+    const oversized = post(JSON.stringify({ name: "a".repeat(LIMIT) }));
+    // Without listener, a request as any other
+    assert.deepStrictEqual(await exchange(upgrade("/none")), [404]);
+    server.on("upgrade", accept);
+    try {
+      // Behind a refused body, sent at once or while the connection is closing
+      assert.deepStrictEqual(await exchange(oversized + upgrade("/at-once")), [413]);
+      assert.deepStrictEqual(await exchange(oversized, upgrade("/closing")), [413]);
+      // Behind a request that is not answered yet
+      assert.deepStrictEqual(await exchange(post("{}") + upgrade("/pending")), [204, 404]);
+      assert.deepStrictEqual(upgrades, []);
+      assert.deepStrictEqual(await exchange(upgrade("/first")), [101]);
+      assert.deepStrictEqual(await exchange(post("{}"), upgrade("/next")), [204, 101]);
+      assert.deepStrictEqual(upgrades, ["/first", "/next"]);
+    } finally {
+      server.off("upgrade", accept);
+    }
   }
 
   @test
@@ -651,6 +760,23 @@ class RequestBodyTest extends WebdaApplicationTest {
         await closed;
         assert.strictEqual(stream.rstCode, http2.constants.NGHTTP2_NO_ERROR);
       }
+      // A body that nobody reads
+      const unread = post({ ":path": "/later" });
+      unread.stream.resume();
+      let sent = 0;
+      const send = () => {
+        const chunk = Buffer.alloc(64 * 1024, "a");
+        do sent += chunk.length;
+        while (unread.stream.writable && unread.stream.write(chunk));
+      };
+      unread.stream.on("drain", send);
+      send();
+      assert.strictEqual(await unread.answer, 204);
+      await unread.closed;
+      assert.strictEqual(unread.stream.rstCode, http2.constants.NGHTTP2_NO_ERROR);
+      assert.ok(sent > LIMIT, `sent ${sent} bytes`);
+      assert.ok(sent < 2 * 1024 * 1024, `sent ${sent} bytes`);
+      assert.deepStrictEqual(calls.splice(0), ["later"]);
       // A stream its client resets
       const { stream, closed } = post();
       stream.write(`{"name":"cut"}`);
@@ -659,6 +785,12 @@ class RequestBodyTest extends WebdaApplicationTest {
       await closed;
       await new Promise(resolve => setTimeout(resolve, 50));
       assert.deepStrictEqual(calls, []);
+      // Nothing stays open on the server
+      const [connection] = (server as any).sessions;
+      const open: any[] = [
+        ...connection[Object.getOwnPropertySymbols(connection).find(s => s.description === "state")!].streams
+      ];
+      assert.deepStrictEqual(open, []);
       // The connection serves the next request
       const next = post();
       next.stream.resume();

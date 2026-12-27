@@ -93,7 +93,11 @@ pipelined behind it. A `requestTimeout` of `0` removes the time limit.
 
 The body of a `POST`, `PUT` or `PATCH` operation whose input only comes from the path and the query is left alone: the
 operation can read it with `getRawInput(limit)`, and that limit is then the only one. This is how a file upload accepts
-files up to the `maxFileSize` of its binary service, whatever the `requestLimit`. Without an input schema, malformed JSON is refused only if the `Content-Type` is JSON. `multipart/*`,
+files up to the `maxFileSize` of its binary service, whatever the `requestLimit`. The values of the query are only read
+from the URL: `{ "note": "text" }` in the body of a `POST /tasks/{uuid}/close{?note?}` is ignored. If nobody reads the
+body, the server closes the connection after the answer once `requestLimit` more bytes came.
+
+Without an input schema, malformed JSON is refused only if the `Content-Type` is JSON. `multipart/*`,
 `application/octet-stream`, image, audio, video and font bodies are never parsed: the operation reads them itself.
 
 ## Streaming operations

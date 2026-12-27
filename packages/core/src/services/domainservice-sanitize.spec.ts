@@ -528,14 +528,13 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
       (err: any) => err instanceof SanitizerUnavailable && err.getResponseCode() === 501
     );
     assert.strictEqual((await Team.query("")).results.length, 1, "nothing created");
-    // Any other failure to read the body is an absent body, as before
+    // Neither is any other failure to read the body taken for an absent one
     const unreadable = await this.context({});
     unreadable.setParameters({ uuid: "team-a" });
     unreadable.getInput = async () => {
       throw new Error("unreadable");
     };
-    await callOperation(unreadable, "Team.Get");
-    assert.strictEqual(JSON.parse(unreadable.getOutput()).displayName, "Initial");
+    await assert.rejects(() => callOperation(unreadable, "Team.Get"), /unreadable/);
   }
 
   @test

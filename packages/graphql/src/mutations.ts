@@ -142,6 +142,20 @@ export function validateModelInput(model: any, action: string, input: any): void
 }
 
 /**
+ * Find the operation a DomainService registered for a model CRUD method, whatever its naming (`Memo.Get`,
+ * `Memos.Query`)
+ * @param model - model class
+ * @param method - the DomainService method of the operation
+ * @returns the operation id, or undefined when not registered
+ */
+export function findModelOperation(model: any, method: string): string | undefined {
+  const operations: Record<string, any> = useInstanceStorage().operations!;
+  return Object.keys(operations).find(
+    name => operations[name].method === method && operations[name].context?.model === model
+  );
+}
+
+/**
  * Enforce MFA pending guard, operation permission/MFA freshness, token scopes, and registered OperationAuthorizers
  * for a model CRUD action
  * @param model - model class
@@ -149,24 +163,47 @@ export function validateModelInput(model: any, action: string, input: any): void
  * @param action - CRUD action ("get", "query", "create", "update", "delete")
  * @param input - optional input payload passed to authorizers
  * @param step - the part of the authorizers to ask, all of them by default: `access` before the input is sanitized
+ * @param renewal - true to ask again for a subscription still delivering
  */
 export async function enforceModelOperationPermission(
   model: any,
   context: any,
   action: string,
   input: any,
-  step?: AuthorizationStep
+  step?: AuthorizationStep,
+  renewal?: boolean
 ): Promise<void> {
-  let storage: ReturnType<typeof useInstanceStorage> | undefined;
   try {
-    storage = useInstanceStorage();
+    useInstanceStorage();
   } catch {
     return;
   }
+  const name = action.charAt(0).toUpperCase() + action.slice(1);
+  const id = findModelOperation(model, `model${name}`) ?? `${model.name}.${name}`;
+  await enforceOperation(id, context, input, step, renewal);
+}
+
+/**
+ * Check an operation GraphQL serves itself, as {@link enforceModelOperationPermission} does for a model: its feature
+ * flag, then the caller. An operation that is not registered is still submitted to the scopes and the authorizers
+ * @param primaryId - the operation id
+ * @param context - caller context
+ * @param input - the input handed to the authorizers
+ * @param step - the part of the authorizers to ask, all of them by default
+ * @param renewal - true to ask again for a subscription still delivering
+ * @throws GraphQLError NOT_FOUND when disabled, PERMISSION_DENIED when refused, or the error of an authorizer
+ */
+export async function enforceOperation(
+  primaryId: string,
+  context: any,
+  input: any,
+  step?: AuthorizationStep,
+  renewal?: boolean
+): Promise<void> {
   const session = context.getSession?.();
-  const primaryId = `${model.name}.${action.charAt(0).toUpperCase() + action.slice(1)}`;
   const op =
-    storage.operations?.[primaryId] ?? ({ id: primaryId, input: "void", output: "void" } as OperationDefinition);
+    useInstanceStorage().operations?.[primaryId] ??
+    ({ id: primaryId, input: "void", output: "void" } as OperationDefinition);
   const opContext: OperationContext = Object.assign(Object.create(context), {
     isGlobalContext: () => false,
     getSession: () => session
@@ -176,9 +213,16 @@ export async function enforceModelOperationPermission(
     throw notFound();
   }
   try {
-    await checkModelOperation(opContext, primaryId, op, input, step);
+    await checkModelOperation(opContext, primaryId, op, input, step, renewal);
   } catch (err) {
-    await waitCoreEvent("Webda.OperationRefused", { context: opContext, operationId: primaryId, error: err as Error });
+    // A renewal is not a new call
+    if (!renewal) {
+      await waitCoreEvent("Webda.OperationRefused", {
+        context: opContext,
+        operationId: primaryId,
+        error: err as Error
+      });
+    }
     throw err;
   }
 }
@@ -190,6 +234,7 @@ export async function enforceModelOperationPermission(
  * @param op - the operation
  * @param input - the input handed to the authorizers
  * @param step - the part of the authorizers to ask, all of them by default
+ * @param renewal - true to ask again for a subscription still delivering
  * @throws GraphQLError PERMISSION_DENIED, or the error of an authorizer
  */
 async function checkModelOperation(
@@ -197,7 +242,8 @@ async function checkModelOperation(
   primaryId: string,
   op: OperationDefinition,
   input: any,
-  step?: AuthorizationStep
+  step?: AuthorizationStep,
+  renewal?: boolean
 ): Promise<void> {
   const session: any = opContext.getSession();
   if (session?.mfa === "pending") {
@@ -214,8 +260,9 @@ async function checkModelOperation(
   ) {
     throw permissionDenied();
   }
+  const call = { input, probe: false, ...(renewal ? { renewal } : {}) };
   for (const authorizer of listOperationAuthorizers()) {
-    const options = getAuthorizerOptions(authorizer, { input, probe: false }, step);
+    const options = getAuthorizerOptions(authorizer, call, step);
     if (authorizer === scopeAuthorizer || !options) continue;
     if ((await authorizer(opContext, primaryId, op, options)) !== true) {
       throw permissionDenied();

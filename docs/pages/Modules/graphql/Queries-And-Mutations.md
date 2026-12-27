@@ -159,7 +159,8 @@ When `exposeMe: true` (the default), a `Me` query exposes the current authentica
 }
 ```
 
-Returns `null` for unauthenticated requests.
+Returns `null` for unauthenticated requests. The caller must be allowed to call `Auth.Me`, the operation of `GET /auth/me`: a
+token with scopes needs it, and the operation authorizers are asked.
 
 ## Error handling
 

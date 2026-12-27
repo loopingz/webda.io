@@ -15,6 +15,7 @@ import {
   Service,
   ServiceParameters,
   SimpleOperationContext,
+  checkInputRead,
   useApplication,
   useCore,
   useDynamicService,
@@ -611,6 +612,8 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     let input: any;
     if (operation.input && operation.input !== "void") {
       input = await context.getInput();
+      // The job would run as if nothing was sent
+      checkInputRead(context, operation);
       try {
         validateSchema(operation.input, input);
       } catch (err) {

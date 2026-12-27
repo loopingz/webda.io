@@ -34,6 +34,13 @@ class Cookie {
  */
 export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P, U> {
   /**
+   * @override
+   */
+  hasRequestBody(): boolean {
+    return true;
+  }
+
+  /**
    * Contains the response headers
    */
   protected _outputHeaders: http.OutgoingHttpHeaders;
@@ -99,11 +106,7 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
    *
    * @override
    */
-  async getRawInputAsString(
-    limit: number = 1024 * 1024 * 10,
-    timeout: number = 60000,
-    encoding?: string
-  ): Promise<string> {
+  async getRawInputAsString(limit?: number, timeout?: number, encoding?: string): Promise<string> {
     return this.getHttpContext().getRawBodyAsString(limit, timeout, encoding);
   }
 
@@ -124,7 +127,7 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
   /**
    * @override
    */
-  async getRawInput(limit: number = 1024 * 1024 * 10, timeout: number = 60000) {
+  async getRawInput(limit?: number, timeout?: number) {
     return (await this.getHttpContext().getRawBody(limit, timeout)) || Buffer.from("");
   }
 

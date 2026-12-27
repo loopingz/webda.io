@@ -527,6 +527,21 @@ class IAMServiceTest extends IAMTest {
   }
 
   @test
+  async aRenewalLoadsTheUserAgain() {
+    const user = { uuid: "u8", groups: ["editors"], loads: 0 };
+    const ctx = new IAMContext(user);
+    await ctx.init();
+    const ask = (options: any = {}) =>
+      this.service.authorize(ctx, "Tasks.Update", { input: {}, probe: false, ...options });
+    assert.strictEqual(await ask(), true);
+    user.groups = [];
+    assert.strictEqual(await ask(), true, "the user is cached during a call");
+    assert.strictEqual(user.loads, 1);
+    assert.notStrictEqual(await ask({ renewal: true }), true);
+    assert.strictEqual(user.loads, 2);
+  }
+
+  @test
   async requestOfAMinimalCaller() {
     // An application session without groups nor claims
     const appCtx = new IAMContext(undefined, {});

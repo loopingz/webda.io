@@ -1323,7 +1323,7 @@
           },
           "requestTimeout": {
             "default": 60000,
-            "description": "Will not take more than this to read a request (unit: milliseconds)\n\nThis parameter can be overriden by a direct call to\ngetHttpContext().getRawBody(undefined, xxx)",
+            "description": "Will not take more than this to read a request (unit: milliseconds)\n\nThis parameter can be overriden by a direct call to\ngetHttpContext().getRawBody(undefined, xxx)\n\n0 removes the limit. A value over the longest timer (about 24 days) is reduced to it, and a negative value or one\nthat is not a number is replaced by the default.",
             "type": "number"
           },
           "shutdownGracePeriod": {

@@ -527,13 +527,14 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    * @param options - authorizer options (`probe`, `input`)
    * @param options.input - operation input payload
    * @param options.probe - true when probing/listing operations
+   * @param options.renewal - true to ask again for a call still delivering: only the bans are checked
    * @returns `true` when allowed
    */
   async guardOperation(
     context: OperationContext,
     operationId: string,
     operation: OperationDefinition,
-    options: { input?: any; probe: boolean }
+    options: { input?: any; probe: boolean; renewal?: boolean }
   ): Promise<true | string | false> {
     if (options.probe || !this.parameters.enabled || this.isExempt(context, operationId)) {
       return true;
@@ -548,6 +549,10 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
     this.markCounted(context, operationId);
     await this.checkActiveBans(context, input);
     this.takeCounted(context, operationId);
+    // The call was counted, and its CAPTCHA solved, when it was authorized
+    if (options.renewal) {
+      return true;
+    }
 
     // 2. Enforce mandatory CAPTCHA on configured operations or paths
     if (

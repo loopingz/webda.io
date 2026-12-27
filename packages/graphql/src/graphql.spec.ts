@@ -11,13 +11,16 @@ import {
   ServiceParameters,
   WebContext,
   WebdaError,
+  registerOperationAuthorizer,
   registerRepository,
   registerUserResolver,
   runWithContext,
+  unregisterOperationAuthorizer,
   useApplication,
   useContext,
   useRepository,
-  useService
+  useService,
+  type OperationAuthorizer
 } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
@@ -249,7 +252,7 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     return {
       services: {
         Fake: { type: "Webda/FakeEventsService" },
-        HttpServer: { type: "Webda/HttpServer", port: 0 },
+        HttpServer: { type: "Webda/HttpServer", port: 0, requestLimit: 100000 },
         GraphQL: { type: "Webda/GraphQLService", userModel: "Person", exposeGraphiQL: false }
       }
     };
@@ -413,6 +416,23 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     assert.deepStrictEqual(result.data.Me, { name: "User 2", computers: { results: [{ name: "laptop" }] } });
     result = await this.gql(`{ Me { name } }`);
     assert.strictEqual(result.data.Me, null);
+    // Asked as the operation of the current user on the other transports
+    const asked: any[] = [];
+    const authorizer: OperationAuthorizer = async (_context, id, _operation, options) => {
+      asked.push([id, options]);
+      return id !== "Auth.Me";
+    };
+    registerOperationAuthorizer(authorizer);
+    try {
+      result = await this.gql(`{ Me { name } }`, users[1].uuid);
+      assert.strictEqual(result.errors[0].extensions.code, "PERMISSION_DENIED");
+      assert.deepStrictEqual(asked.splice(0), [["Auth.Me", { input: undefined, probe: false }]]);
+      result = await this.gql(`{ Me { name } }`);
+      assert.strictEqual(result.data.Me, null);
+      assert.deepStrictEqual(asked, [], "without user there is nothing to read");
+    } finally {
+      unregisterOperationAuthorizer(authorizer);
+    }
   }
 
   @test
@@ -765,6 +785,21 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     } finally {
       await client.dispose();
     }
+  }
+
+  @test
+  async bodyThatCannotBeReadIsNotAnEmptyOne() {
+    const url = (await this.wsUrl()).replace(/^ws/, "http");
+    const post = async (body: string, type = "application/json") => {
+      const started = Date.now();
+      const res = await fetch(url, { method: "POST", headers: { "content-type": type }, body });
+      assert.ok(Date.now() - started < 1000);
+      return res.status;
+    };
+    assert.strictEqual(await post(JSON.stringify({ query: "{ __typename }" })), 200);
+    assert.strictEqual(await post(JSON.stringify({ query: "{ __typename }", padding: "a".repeat(200000) })), 413);
+    assert.strictEqual(await post("{}", "application/json; charset=unknown"), 415);
+    assert.strictEqual(await post("{"), 400);
   }
 
   @test

@@ -119,6 +119,24 @@ class Fail2BanTest extends WebdaApplicationTest {
   }
 
   @test
+  async aRenewalIsNotANewCall() {
+    const f2b = new Fail2BanService("Fail2Ban", {
+      rules: [{ id: "flood", scope: "ip", match: { countAllRequests: true }, maxAttempts: 2 }]
+    });
+    f2b.resolve();
+    const http = new HttpContext("test.webda.io", "GET", "/api/items");
+    http.setClientIp("203.0.113.7");
+    const context = await this.newWebContext(http);
+    const renew = () => f2b.guardOperation(context, "Api.Items", {} as any, { probe: false, renewal: true });
+    for (let i = 0; i < 4; i++) {
+      assert.strictEqual(await renew(), true);
+    }
+    assert.strictEqual(await f2b.isBanned("ip:203.0.113.7"), false);
+    await f2b.ban("ip:203.0.113.7", 60_000, "manual");
+    await assert.rejects(renew, WebdaError.TooManyRequests);
+  }
+
+  @test
   async customAnalyzerAndCustomKeyExtractor() {
     const f2b = new Fail2BanService("Fail2Ban", { rules: [] });
     f2b.resolve();

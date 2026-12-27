@@ -8,12 +8,7 @@ import {
   type DryRunResult
 } from "./icore.js";
 import { OperationContext } from "../contexts/operationcontext.js";
-import {
-  DEFAULT_SANITIZE_OPTIONS,
-  getSanitizeModes,
-  SanitizerUnavailable,
-  type SanitizeModes
-} from "../contexts/sanitize.js";
+import { DEFAULT_SANITIZE_OPTIONS, getSanitizeModes, type SanitizeModes } from "../contexts/sanitize.js";
 import { WebContext } from "../contexts/webcontext.js";
 import * as WebdaError from "../errors/errors.js";
 import { validateSchema, ValidationError } from "../schemas/hooks.js";
@@ -30,7 +25,7 @@ import { toOperationOutput } from "../contexts/output.js";
 import { checkStaticModelPermission, loadModelForAction } from "../models/permissions.js";
 import { MfaRequired, MfaStepUpRequired } from "../errors/mfa.js";
 import { Duration } from "@webda/utils";
-import { bindRestInput, resolveInputSchema } from "../rest/binding.js";
+import { bindRestInput, resolveInputSchema, type RestBinding } from "../rest/binding.js";
 import { listOperationTransactionParticipants, OperationTransaction, useOperationTransaction } from "./transactions.js";
 import type { OperationTransactionParticipant } from "./transactions.js";
 
@@ -136,12 +131,16 @@ export function checkOperationMfa(
  *
  * An operation that consumes a stream is checked once, before its first message is read, with `probe: false` and
  * `input` undefined: its messages are not submitted to the authorizers.
+ *
+ * `renewal: true` asks again for a call already authorized and still delivering (a GraphQL subscription), with the
+ * input it was authorized with: refuse a caller who lost the right, but do not count a new call, and do not trust what
+ * was cached on the context when it was authorized.
  */
 export type OperationAuthorizer = ((
   context: OperationContext,
   operationId: string,
   operation: OperationDefinition,
-  options: { input?: any; probe: boolean }
+  options: { input?: any; probe: boolean; renewal?: boolean }
 ) => Promise<true | string | false>) & {
   /**
    * Whether the decision can depend on the input: `false` to be asked once, before the input is read
@@ -197,19 +196,21 @@ export function listOperationAuthorizers(): OperationAuthorizer[] {
  * @param options - the input and probe mode of the call
  * @param options.input - the operation input
  * @param options.probe - true to ask whether some input could be allowed
+ * @param options.renewal - true to ask again for a call still delivering
  * @param step - the authorizers to ask, all of them by default
  * @returns its options, undefined when the authorizer is not asked at this step
  */
 export function getAuthorizerOptions(
   authorizer: OperationAuthorizer,
-  options: { input?: any; probe: boolean },
+  options: { input?: any; probe: boolean; renewal?: boolean },
   step?: AuthorizationStep
-): { input?: any; probe: boolean } | undefined {
+): { input?: any; probe: boolean; renewal?: boolean } | undefined {
   if (authorizer.needsInput !== false) {
     return step === "access" ? { input: undefined, probe: true } : options;
   }
   if (step === "input") return undefined;
   return {
+    ...(options.renewal ? { renewal: true } : {}),
     probe: step === undefined && options.probe,
     /**
      * Refuse to give the input
@@ -780,11 +781,77 @@ function getOperationSanitizeModes(context: OperationContext, operationId: strin
  * @param context - the execution context
  * @param operationId - the operation identifier
  * @returns the body, undefined when there is none
+ * @throws HttpError if the body cannot be read, see {@link checkInputRead} for one that is not JSON
  */
 export async function readOperationBody(context: OperationContext, operationId: string): Promise<any> {
   const modes = getOperationSanitizeModes(context, operationId);
   // Without a mode the context is called as before, so a context that overrides getInput keeps working
-  return Object.keys(modes).length > 0 ? context.getInput({ ...DEFAULT_SANITIZE_OPTIONS, modes }) : context.getInput();
+  const input = await (Object.keys(modes).length > 0
+    ? context.getInput({ ...DEFAULT_SANITIZE_OPTIONS, modes })
+    : context.getInput());
+  checkInputRead(context, useInstanceStorage().operations[operationId]);
+  return input;
+}
+
+/**
+ * Where an operation takes its input values from, over REST
+ * @param operation - the operation definition
+ * @returns the binding, undefined when the operation does not describe its input
+ */
+function getInputBinding(operation?: OperationDefinition): RestBinding | undefined {
+  // Without schema ("void" by default), the method gets the body as its only argument
+  const schema: any = operation?.input && operation.input !== "void" && useApplication().getSchema(operation.input);
+  if (!schema) return undefined;
+  // Any property is accepted
+  if (!schema.properties) return { path: [], query: [], body: ["*"] };
+  const { path = "", method = "post", body } = operation!.rest || {};
+  return bindRestInput(path, method, schema, body).binding;
+}
+
+/**
+ * Whether an operation called over HTTP leaves the request body alone: the URL gives all its input, and it can read the
+ * body on its own with its own limits, a file upload for example
+ * @param context - the execution context
+ * @param operation - the operation definition
+ * @returns true when the body is not part of the input
+ */
+function ownsRequestBody(context: OperationContext, operation?: OperationDefinition): boolean {
+  if (!context.hasRequestBody?.() || context.getExtension("operationInputInBody")) return false;
+  // The values of the query of a GET or DELETE operation can come from the body, and must not conflict with the URL
+  if (["get", "delete"].includes((operation?.rest && operation.rest.method)?.toLowerCase() ?? "")) return false;
+  const binding = getInputBinding(operation);
+  if (!binding || binding.body.length > 0) return false;
+  const params = context.getParameters();
+  // Called another way than by its URL, the values are in the body
+  return [...binding.path, ...binding.query.filter(q => q.required).map(q => q.name)].every(
+    name => params[name] !== undefined
+  );
+}
+
+/**
+ * Refuse a request whose body `context.getInput()` ignored because it is not JSON, when the operation needs it: it would
+ * run as if nothing was sent
+ *
+ * @param context - the execution context, once its input is read
+ * @param operation - the operation definition
+ * @throws BadRequest if the body is said to be JSON, or nothing says what it is
+ * @throws UnsupportedMediaType if the body is said to be something else
+ */
+export function checkInputRead(context: OperationContext, operation?: OperationDefinition): void {
+  if (!context.hasInvalidInput?.()) return;
+  const type = context instanceof WebContext ? context.getHttpContext().getUniqueHeader("content-type") : undefined;
+  const isJson = /^[^;]*json/i.test(type ?? "");
+  // Without description, only a body that claims to be JSON is meant for it
+  const binding = getInputBinding(operation);
+  const names = binding && [
+    ...binding.body,
+    ...(context.getExtension("operationInputInBody") ? [...binding.path, ...binding.query] : [])
+  ];
+  if (names ? names.length === 0 : !isJson) return;
+  if (type && !isJson) {
+    throw new WebdaError.UnsupportedMediaType("Request body must be JSON");
+  }
+  throw new WebdaError.BadRequest("Request body is not valid JSON");
 }
 
 /**
@@ -797,23 +864,16 @@ export async function readOperationBody(context: OperationContext, operationId: 
  * @param operationId - the operation identifier
  * @returns the raw body, the parameters, the body object and the merged input
  * @throws BadRequest if a body value conflicts with a parameter
+ * @throws HttpError if the body cannot be read
  */
 async function getOperationInput(
   context: OperationContext,
   operationId: string
 ): Promise<{ input: any; params: Record<string, any>; body: Record<string, any>; merged: any }> {
   const params = context.getParameters() || {};
-  let input: any;
-  try {
-    input = await readOperationBody(context, operationId);
-  } catch (err) {
-    // A text that cannot be sanitized is never taken for an absent one
-    if (err instanceof SanitizerUnavailable) {
-      throw err;
-    }
-    // No input (e.g., GET request)
-  }
   const operation = useInstanceStorage().operations[operationId];
+  // An error stops the operation: it must not run as if there was no body
+  const input: any = ownsRequestBody(context, operation) ? undefined : await readOperationBody(context, operationId);
   const bodyParameter = getBodyParameter(context, operation);
   const body = bodyParameter
     ? input === undefined

@@ -17,6 +17,8 @@
  *   own tsconfig without `runExternalCode`, so content mappers are inert there
  *   and no recursion is possible; the files are simply read as authored.
  */
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { API, type Checker, type Program, type Project } from "typescript/sync";
 import { createFileSystemLayer } from "typescript/fs";
 import type { SourceFile } from "typescript/ast";
@@ -68,6 +70,8 @@ export interface TransformOutcome extends MappedText {
    * Edit count
    */
   editCount: number;
+  /** The edits, on the text that was given. */
+  edits: Edit[];
   /** Generator diagnostics, for `TransformResult.diagnostics`. */
   diagnostics: GeneratedDiagnostic[];
 }
@@ -125,7 +129,30 @@ export class WarmSession {
    * @returns the source file count
    */
   get fileCount(): number {
-    return this.project().program.getSourceFileNames().length;
+    return this.fileNames.length;
+  }
+
+  /**
+   * Names of the files in the resident program.
+   * @returns them, with "/" even on Windows
+   */
+  get fileNames(): readonly string[] {
+    return this.project().program.getSourceFileNames();
+  }
+
+  /**
+   * Identify what the generated code of a file can depend on, as it is on the disk: the options and every file of the
+   * program, those of the packages included.
+   * @returns a digest of them all
+   */
+  digest(): string {
+    const { program } = this.project();
+    const hash = createHash("sha256").update(JSON.stringify(program.getCompilerOptions()));
+    for (const file of program.getSourceFileNames()) {
+      const content = readFileSync(file);
+      hash.update(`\0${file}\0${content.length}\0`).update(content);
+    }
+    return hash.digest("hex");
   }
 
   /**
@@ -206,6 +233,7 @@ export class WarmSession {
       ...mapped,
       diagnostics,
       editCount: edits.length,
+      edits,
       timing: { snapshotMs, analyzeMs, spliceMs, totalMs: ms(t0), changed }
     };
   }

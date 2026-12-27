@@ -21,7 +21,7 @@ import { WebContext } from "../contexts/webcontext.js";
 import { WebSocketOperationContext } from "../contexts/websocketcontext.js";
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
-import { WebSocketServer, type WebSocket } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import { hasSchema } from "../schemas/hooks.js";
 import {
   CONDITIONED_QUERY,
@@ -320,7 +320,7 @@ export class RESTOperationsTransport<
       if (!(await isOperationEnabled(base, opId))) {
         return 404;
       }
-      if (!(await useRouter().checkRequest(base)) || !(await canCallOperation(base, opId))) {
+      if (!(await useRouter().checkRequest(base)) || !(await canCallOperation(base, opId, { step: "access" }))) {
         return 403;
       }
       return 200;
@@ -355,7 +355,11 @@ export class RESTOperationsTransport<
     ctx.setExtension("operationInputStream", input);
     const maxQueued = this.parameters.webSocketMaxQueuedMessages;
     const maxQueuedBytes = this.parameters.webSocketMaxQueuedBytes;
+    // Nothing is read before the caller is authorized. The socket stays open on a refusal until its close is answered:
+    // what still comes is dropped
+    ws.pause?.();
     ws.on("message", data => {
+      if (ws.readyState !== WebSocket.OPEN) return;
       let message: unknown;
       try {
         message = JSON.parse(String(data));
@@ -379,7 +383,7 @@ export class RESTOperationsTransport<
       input.end();
     });
     try {
-      await callOperation(ctx, opId);
+      await callOperation(ctx, opId, { prepareInput: async () => ws.resume?.() });
       if (ctx.isCancelled) return;
       const output = ctx.getExtension("operationStreaming") ? undefined : ctx.getOutput();
       if (output) ws.send(output);
@@ -394,6 +398,8 @@ export class RESTOperationsTransport<
       }
       useLog("ERROR", `[WebSocket ${opId}] operation threw:`, err);
       ws.close(status ? 4000 + status : 1011, "Internal server error");
+    } finally {
+      ws.resume?.();
     }
   }
 
@@ -628,7 +634,8 @@ export class RESTOperationsTransport<
     useRouter()?.registerModelUrl(app.getModelId(model), prefix);
 
     // Determine whether item operations were registered under singular or plural model name
-    const itemOpPrefix = ["Create", "Get", "Update", "Delete", "Patch"].some(k => operations[`${plural}.${k}`])
+    const registered = useInstanceStorage().operations;
+    const itemOpPrefix = ["Create", "Get", "Update", "Delete", "Patch"].some(k => registered[`${plural}.${k}`])
       ? plural
       : shortId;
 
@@ -651,13 +658,14 @@ export class RESTOperationsTransport<
           actionName,
           actions[actionName],
           depth,
-          injectAttribute
+          injectAttribute,
+          operations
         );
       });
 
     // Register behavior routes
     (relations.behaviors || []).forEach(behavior => {
-      this.exposeBehaviorRoutes(prefix, itemOpPrefix, Identifier, name, behavior);
+      this.exposeBehaviorRoutes(prefix, itemOpPrefix, Identifier, name, behavior, operations);
     });
 
     // Find children (models whose parent points to this model)
@@ -786,65 +794,70 @@ export class RESTOperationsTransport<
       `${prefix}${this.parameters.queryMethod === "GET" ? "{?q?,count?}" : ""}`,
       [this.parameters.queryMethod],
       async (context: WebContext) => {
-        let queryString = "";
-        let count: unknown;
-        const parentId = `pid.${depth - 1}`;
-        if (context.getHttpContext().getMethod() === "PUT") {
-          // The query is not HTML-sanitized, like the `q` of the URL with GET: it is parsed, and its literals are
-          // sanitized per attribute by the query operation
-          const input = await context.getInput({ ...DEFAULT_SANITIZE_OPTIONS, modes: { q: "none" } });
-          if (input === undefined || input === null) {
-            // getInput() yields undefined for an empty body (query everything) but also for a body that is not
-            // JSON: report the latter as a client error instead of failing on `.q`
-            if ((await context.getRawInputAsString()).trim() !== "") {
+        /**
+         * Read the query, from the body or the URL, once the caller may call the operation
+         */
+        const prepareInput = async () => {
+          let queryString = "";
+          let count: unknown;
+          const parentId = `pid.${depth - 1}`;
+          if (context.getHttpContext().getMethod() === "PUT") {
+            // The query is not HTML-sanitized, like the `q` of the URL with GET: it is parsed, and its literals are
+            // sanitized per attribute by the query operation
+            const input = await context.getInput({ ...DEFAULT_SANITIZE_OPTIONS, modes: { q: "none" } });
+            if (input === undefined || input === null) {
+              // getInput() yields undefined for an empty body (query everything) but also for a body that is not
+              // JSON: report the latter as a client error instead of failing on `.q`
+              if ((await context.getRawInputAsString()).trim() !== "") {
+                throw new WebdaError.BadRequest("Query body must be a JSON object");
+              }
+            } else if (typeof input !== "object") {
               throw new WebdaError.BadRequest("Query body must be a JSON object");
+            } else {
+              // A misnamed field (e.g. `query`, the GraphQL and MCP name) would otherwise query everything
+              const unknown = Object.keys(input).filter(key => key !== "q" && key !== "count");
+              if (unknown.length > 0) {
+                throw new WebdaError.BadRequest(
+                  `Unknown query body field ${unknown.join(", ")}: the WebdaQL query goes in "q"`
+                );
+              }
             }
-          } else if (typeof input !== "object") {
-            throw new WebdaError.BadRequest("Query body must be a JSON object");
+            queryString = input?.q ?? "";
+            count = input?.count;
+            context.clearInput();
+            if (count !== undefined && typeof count !== "boolean") {
+              throw new WebdaError.BadRequest("count must be a boolean");
+            }
           } else {
-            // A misnamed field (e.g. `query`, the GraphQL and MCP name) would otherwise query everything
-            const unknown = Object.keys(input).filter(key => key !== "q" && key !== "count");
-            if (unknown.length > 0) {
-              throw new WebdaError.BadRequest(
-                `Unknown query body field ${unknown.join(", ")}: the WebdaQL query goes in "q"`
-              );
-            }
+            queryString = context.parameter("q", "");
+            // "true" / "1" are coerced by the operation input schema, other values are refused
+            count = context.parameter("count");
           }
-          queryString = input?.q ?? "";
-          count = input?.count;
-          context.clearInput();
-          if (count !== undefined && typeof count !== "boolean") {
-            throw new WebdaError.BadRequest("count must be a boolean");
+          if (typeof queryString !== "string") {
+            throw new WebdaError.BadRequest("Query must be a string");
           }
-        } else {
-          queryString = context.parameter("q", "");
-          // "true" / "1" are coerced by the operation input schema, other values are refused
-          count = context.parameter("count");
-        }
-        if (typeof queryString !== "string") {
-          throw new WebdaError.BadRequest("Query must be a string");
-        }
-        let query: QueryValidator;
-        try {
-          query = new QueryValidator(queryString);
-        } catch (err) {
-          // The message of the query operation on every transport: the query is not echoed
-          throw new WebdaError.BadRequest("Query syntax error");
-        }
+          let query: QueryValidator;
+          try {
+            query = new QueryValidator(queryString);
+          } catch (err) {
+            // The message of the query operation on every transport: the query is not echoed
+            throw new WebdaError.BadRequest("Query syntax error");
+          }
 
-        // The parent of the route, apart from the client query: it may be an attribute a client does not see
-        if (injectAttribute) {
-          // The parent id comes from the URL: bind it as an escaped value
-          const condition = bind(`${injectAttribute} = ?`, [context.parameter(parentId)]);
-          const client = query.toString();
-          query.merge(condition);
-          context.setExtension(CONDITIONED_QUERY, { query: query.toString(), client, condition });
-        }
-        context.getParameters().query = query.toString();
-        if (count !== undefined) {
-          context.getParameters().count = count;
-        }
-        return callOperation(context, operationId);
+          // The parent of the route, apart from the client query: it may be an attribute a client does not see
+          if (injectAttribute) {
+            // The parent id comes from the URL: bind it as an escaped value
+            const condition = bind(`${injectAttribute} = ?`, [context.parameter(parentId)]);
+            const client = query.toString();
+            query.merge(condition);
+            context.setExtension(CONDITIONED_QUERY, { query: query.toString(), client, condition });
+          }
+          context.getParameters().query = query.toString();
+          if (count !== undefined) {
+            context.getParameters().count = count;
+          }
+        };
+        return callOperation(context, operationId, { prepareInput });
       },
       openapi
     );
@@ -916,13 +929,17 @@ export class RESTOperationsTransport<
       `${prefix}`,
       ["POST"],
       async (context: WebContext) => {
-        // Inject the parent attribute
-        if (injectAttribute) {
-          // Read as the operation will, so the injected value is on the body it validates and stores
-          (await readOperationBody(context, operationId))[injectAttribute] = context.parameter(`pid.${depth - 1}`);
-        }
+        const parentId = context.parameter(`pid.${depth - 1}`);
         this.clearParentParameters(context);
-        await callOperation(context, operationId);
+        await callOperation(context, operationId, {
+          prepareInput: async () => {
+            // Inject the parent attribute
+            if (injectAttribute) {
+              // Read as the operation will, so the injected value is on the body it validates and stores
+              (await readOperationBody(context, operationId))[injectAttribute] = parentId;
+            }
+          }
+        });
         // Add Location for successful creates without changing the status code —
         // the rest of the framework (and the shipped tests) assume 2xx without
         // the 200→201 upgrade, so surface the URL via header only.
@@ -1022,10 +1039,12 @@ export class RESTOperationsTransport<
 
     const hasUpdate = operations[updateOpId] !== undefined;
     const hasPatch = operations[patchOpId] !== undefined;
-    // The other verb must not serve what `@Restrict` keeps out of the domain
+    // The other verb must not serve what `@Restrict` keeps out of the domain, nor what this transport excludes
     const model = useApplication().getModels()[identifier];
-    const servesPut = hasUpdate || !model || !isModelRestricted(model, "update");
-    const servesPatch = hasPatch || !model || !isModelRestricted(model, "patch");
+    const mayServe = (operationId: string, verb: "update" | "patch") =>
+      this.parameters.isIncluded(operationId) && (!model || !isModelRestricted(model, verb));
+    const servesPut = hasUpdate || mayServe(updateOpId, "update");
+    const servesPatch = hasPatch || mayServe(patchOpId, "patch");
     const describe = (operationId: string, verb: "Update" | "Patch") => ({
       tags: [shortId],
       operationId,
@@ -1172,6 +1191,7 @@ export class RESTOperationsTransport<
    * @param action - the action definition
    * @param depth - nesting depth for parent id parameters
    * @param injectAttribute - parent attribute to inject
+   * @param operations - the filtered operations map
    */
   protected exposeActionRoute(
     prefix: string,
@@ -1180,11 +1200,12 @@ export class RESTOperationsTransport<
     actionName: string,
     action: ModelAction,
     depth: number,
-    injectAttribute: string | undefined
+    injectAttribute: string | undefined,
+    operations: Record<string, OperationDefinition> = this.getOperations()
   ): void {
     const actionOperationName = actionName.substring(0, 1).toUpperCase() + actionName.substring(1);
     const operationId = `${shortId}.${actionOperationName}`;
-    const op = useInstanceStorage().operations?.[operationId];
+    const op = operations[operationId];
     if (!op || op.hidden || op.rest === false) return;
     const hint = op.rest;
     const methods = (
@@ -1245,13 +1266,15 @@ export class RESTOperationsTransport<
    *   for symmetry with `walkModel`'s caller signature even though we don't currently use it
    * @param name - the model display name used in OpenAPI tags
    * @param behavior - the Behavior attribute relation to expose
+   * @param operations - the filtered operations map
    */
   protected exposeBehaviorRoutes(
     prefix: string,
     shortId: string,
     identifier: string,
     name: string,
-    behavior: ModelGraphBehaviorDefinition
+    behavior: ModelGraphBehaviorDefinition,
+    operations: Record<string, OperationDefinition> = this.getOperations()
   ): void {
     void identifier;
     void name;
@@ -1262,7 +1285,6 @@ export class RESTOperationsTransport<
     }
     const attributeCap = operationIdSegment(behavior.attribute);
 
-    const ops = useInstanceStorage().operations;
     Object.keys(behaviorMeta.Actions || {}).forEach(actionName => {
       const actionCap = actionName.substring(0, 1).toUpperCase() + actionName.substring(1);
       const operationId = `${shortId}.${attributeCap}.${actionCap}`;
@@ -1270,7 +1292,7 @@ export class RESTOperationsTransport<
       // Read REST hints from the registered operation. addBehaviorOperations
       // resolves the action's `rest: { route, method }` decorator option (if
       // any) and writes the final method+path here, so we just mirror it.
-      const op = ops?.[operationId];
+      const op = operations[operationId];
       const restHint = op?.rest && typeof op.rest === "object" ? op.rest : undefined;
       if (!op || op.hidden || op.rest === false) return;
       const metadata = behaviorMeta.Actions[actionName];

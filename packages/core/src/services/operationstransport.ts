@@ -33,39 +33,14 @@ export class OperationsTransportParameters extends ServiceParameters {
   operations?: string[];
 
   /**
-   * Parsed exclude list
-   * @SchemaIgnore
-   */
-  private excludedOperations: string[];
-
-  /**
-   * Load parameters and parse the include/exclude lists
+   * Load parameters and default the list
    * @param params - the service parameters
    * @returns this for chaining
    */
   load(params: any = {}): this {
     super.load(params);
     this.operations ??= ["*"];
-    // Only re-derive exclude list when the raw operations still contain negation entries
-    if (this.operations.some(i => i.startsWith("!"))) {
-      this.excludedOperations = this.operations.filter(i => i.startsWith("!")).map(i => i.substring(1));
-      this.operations = this.operations.filter(i => !i.startsWith("!"));
-      if (this.operations.length === 0) {
-        this.operations = ["*"];
-      }
-    }
-    this.excludedOperations ??= [];
     return this;
-  }
-
-  /**
-   * Check if an operation matches a pattern (supports trailing wildcard)
-   * @param operationId - the operation identifier
-   * @param pattern - the pattern to match against
-   * @returns true if the operation matches the pattern
-   */
-  private matchesPattern(operationId: string, pattern: string): boolean {
-    return operationPatternMatches(operationId, pattern);
   }
 
   /**
@@ -74,10 +49,7 @@ export class OperationsTransportParameters extends ServiceParameters {
    * @returns true if the operation is included
    */
   isIncluded(operationId: string): boolean {
-    if (this.excludedOperations.some(p => this.matchesPattern(operationId, p))) {
-      return false;
-    }
-    return this.operations.some(p => this.matchesPattern(operationId, p));
+    return createOperationFilter(this.operations)(operationId);
   }
 }
 

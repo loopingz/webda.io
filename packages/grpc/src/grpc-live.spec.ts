@@ -136,7 +136,8 @@ class GrpcLiveTest extends WebdaApplicationTest {
       unregisterOperationAuthorizer(authorizer);
       unsubscribe();
     }
-    assert.deepStrictEqual(seen, ["authorizer Bearer c1", "listener Bearer c1"]);
+    // The authorizer is asked before the message is read, then with it
+    assert.deepStrictEqual(seen, ["authorizer Bearer c1", "authorizer Bearer c1", "listener Bearer c1"]);
   }
 
   @test

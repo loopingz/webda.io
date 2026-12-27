@@ -30,7 +30,7 @@ describe("webdaContentMapper", () => {
       const transformed = plugin.transform(readFileSync(holderPath, "utf8"), holderPath + "?v=1");
       expect(transformed).toBeDefined();
       expect(transformed.code).toContain("new MFA");
-      expect(transformed.map).toBeNull();
+      expect(transformed.map.sources).toEqual([holderPath]);
     } finally {
       plugin.buildEnd();
     }

@@ -823,9 +823,10 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     const admin = await this.request("admin", "PUT", "/perm/reports/rebuild", {});
     assert.strictEqual(admin.status, 200);
     assert.deepStrictEqual(admin.body, { rebuilt: true });
-    // The static action was asked without an object
+    // The static action was asked without an object: before the input is read for each call, and by the action itself
+    // for the allowed one
     const statics = Report.calls.filter(c => c.action === "rebuild");
-    assert.strictEqual(statics.length, 3);
+    assert.strictEqual(statics.length, 4);
     assert.ok(statics.every(c => c.object === undefined));
     // A static action with an input schema receives its arguments
     const echo = await this.request("admin", "PUT", "/perm/reports/echo", { value: "hello" });

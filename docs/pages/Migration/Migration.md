@@ -276,6 +276,12 @@ the command. Run your scripts once, and check the ones that pass a file as posit
 `-d <name>` selects the deployment before and after the command: `webda serve -d production` applies it, where the first
 versions of Webda 4 ignored it.
 
+## Exclusions of the operations lists
+
+The `!` exclusions of the `operations` of a transport or of the `AuditService` were ignored once the application was
+started, and the REST actions of the models ignored the whole list. They now apply: an excluded operation leaves the
+transport. Review these lists before the upgrade.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

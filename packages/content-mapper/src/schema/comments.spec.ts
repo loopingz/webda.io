@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   documentationComments,
+  documentedAgainIn,
   documentsCommentedAttribute,
-  isDocumentedAgain,
   isFirstOnLine,
   visibilityTag
 } from "./comments.ts";
@@ -38,10 +38,11 @@ function charactersRead(run: () => unknown): number {
  * @returns the visibility tags found
  */
 function readAll(text: string): (string | undefined)[] {
+  const isDocumentedAgain = documentedAgainIn(text);
   return documentationComments(text, 0, text.length).map(({ start, end }) => {
     isFirstOnLine(text, start);
     documentsCommentedAttribute(text, end);
-    return visibilityTag(text.slice(start, end), isDocumentedAgain(text, end));
+    return visibilityTag(text.slice(start, end), isDocumentedAgain(end));
   });
 }
 
@@ -56,7 +57,11 @@ describe("the comments of a source file", () => {
     ["empty lines", "\n"],
     ["asterisks", "*"],
     ["documentation comments", "/** a */\n"],
-    ["commented attributes", "/** a */ // b c\n"]
+    ["commented attributes", "/** a */ // b c\n"],
+    ["documentation comments before a line comment", "/** a *///"],
+    ["documentation comments in line comments", "// /** a */\n"],
+    ["documentation comments between ordinary ones", "/** a *//* b */"],
+    ["documentation comments in lines of comments", "/** a *//* b *///\n// /** c */ /* d */ //\n"]
   ])("are read in a time proportional to their length: %s", (_name, unit) => {
     const text = (length: number) =>
       `/** @serverOnly */ //${unit.repeat(length / unit.length)}\n/** ${"\n".repeat(length / 10)}*/`;
@@ -76,10 +81,27 @@ describe("the comments of a source file", () => {
 
   it("are followed by another documentation", () => {
     for (const text of [" /** a */", "/* b */ // c\n\n/** a */", "// /* b\r\n/** a */"]) {
-      expect(isDocumentedAgain(text, 0), text).toBe(true);
+      expect(documentedAgainIn(text)(0), text).toBe(true);
     }
     for (const text of ["", " a /** b */", "/* b */ a; /* c */ /** d */", "// /** b */", "/* open"]) {
-      expect(isDocumentedAgain(text, 0), text).toBe(false);
+      expect(documentedAgainIn(text)(0), text).toBe(false);
+    }
+  });
+
+  it("are followed by the same comments on one line, or in line comments", () => {
+    for (const [text, expected] of [
+      ["/** a *///** b *///\n// c", [false, false]],
+      ["/** a *///** b *///\n/** c */", [true, true, false]],
+      ["/** a */\n// /** b */ d\n// /** c */\n/* e */ f", [false, false, false]],
+      ["/** a */\n// /** b */\n// /** c */ // d\n/** e */", [true, true, true, false]],
+      ["// /** a */ /* b\n// c */ // d\n/** e */", [true, false]],
+      ["/** a */ // b\nc; /** d */ // e\n/** f */", [false, true, false]]
+    ] as const) {
+      const isDocumentedAgain = documentedAgainIn(text);
+      expect(
+        documentationComments(text, 0, text.length).map(({ end }) => isDocumentedAgain(end)),
+        text
+      ).toEqual(expected);
     }
   });
 

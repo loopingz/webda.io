@@ -12,8 +12,8 @@ import type { Node } from "typescript/ast";
 import { skipTrivia } from "typescript/ast/scanner";
 import {
   documentationComments,
+  documentedAgainIn,
   documentsCommentedAttribute,
-  isDocumentedAgain,
   isFirstOnLine,
   visibilityTag
 } from "./comments.ts";
@@ -27,6 +27,59 @@ const ATTRIBUTES = [
   SyntaxKind.SetAccessor
 ];
 
+/** The literals whose text can look like a comment. */
+const LITERALS = [
+  SyntaxKind.StringLiteral,
+  SyntaxKind.NoSubstitutionTemplateLiteral,
+  SyntaxKind.TemplateHead,
+  SyntaxKind.TemplateMiddle,
+  SyntaxKind.TemplateTail,
+  SyntaxKind.RegularExpressionLiteral
+];
+
+/** A part of a file: positions in its text. */
+type Part = [from: number, to: number];
+
+/**
+ * What is left of a part of a file without some others.
+ * @param from - start of the part
+ * @param to - its end
+ * @param others - what to leave out
+ * @returns the start and the end of each piece
+ */
+function without(from: number, to: number, others: Part[]): Part[] {
+  const parts: Part[] = [];
+  for (const [start, end] of others.sort((a, b) => a[0] - b[0])) {
+    parts.push([from, start]);
+    from = Math.max(from, end);
+  }
+  return [...parts, [from, to]];
+}
+
+/**
+ * The parts before the end of the name of a member where a comment can be: not in a string, a template or a regular
+ * expression, of the arguments of a decorator or of the name.
+ * @param member - the member
+ * @param to - the end of its name
+ * @param text - the text of the file
+ * @returns the start and the end of each part
+ */
+function partsBefore(member: Node, to: number, text: string): Part[] {
+  const literals: Part[] = [];
+  const nodes = [member];
+  for (let node = nodes.pop(); node; node = nodes.pop()) {
+    node.forEachChild(child => {
+      if (LITERALS.includes(child.kind)) literals.push([skipTrivia(text, child.pos), child.end]);
+      else if (child.pos < to) nodes.push(child);
+    });
+  }
+  return without(
+    member.pos,
+    to,
+    literals.filter(([, end]) => end <= to)
+  );
+}
+
 /**
  * The parts of the declaration of an attribute where a comment is about it: not in a string, nor in what the declaration
  * holds and that has its own comments (the members of a type or of an object, the parameters and the code of a function).
@@ -35,8 +88,8 @@ const ATTRIBUTES = [
  * @param text - the text of the file
  * @returns the start and the end of each part
  */
-function ownParts(declaration: Node, from: number, text: string): [from: number, to: number][] {
-  const others: [from: number, to: number][] = [];
+function ownParts(declaration: Node, from: number, text: string): Part[] {
+  const others: Part[] = [];
   const nodes = [declaration];
   for (let node = nodes.pop(); node; node = nodes.pop()) {
     node.forEachChild(child => {
@@ -57,12 +110,7 @@ function ownParts(declaration: Node, from: number, text: string): [from: number,
       others.push([skipTrivia(text, child.pos), child.end]);
     });
   }
-  const parts: [from: number, to: number][] = [];
-  for (const [start, end] of others.sort((a, b) => a[0] - b[0])) {
-    parts.push([from, start]);
-    from = Math.max(from, end);
-  }
-  return [...parts, [from, declaration.end]];
+  return without(from, declaration.end, others);
 }
 
 /** The types holding the attributes read for the schemas of a project. */
@@ -103,6 +151,7 @@ export class AttributeOwners {
 function unreadIn(node: Node, fileName: string): string[] {
   const { text } = node.getSourceFile();
   const errors: string[] = [];
+  const isDocumentedAgain = documentedAgainIn(text);
   const members: any[] = (node as any).members ?? (node as any).properties ?? [];
   const owner = (node as any).name?.text ?? "a type";
   /**
@@ -117,7 +166,7 @@ function unreadIn(node: Node, fileName: string): string[] {
     for (const { start, end } of documentationComments(text, from, to)) {
       // The position of the read comment covers the ones before it on the line of the previous attribute
       if (start >= before || read?.end === end) continue;
-      const tag = visibilityTag(text.slice(start, end), isDocumentedAgain(text, end));
+      const tag = visibilityTag(text.slice(start, end), isDocumentedAgain(end));
       // After an attribute, the text of an ordinary comment is about it, whatever it looks like
       if (!tag || (isFirstOnLine(text, start) && documentsCommentedAttribute(text, end))) continue;
       errors.push(
@@ -130,7 +179,9 @@ function unreadIn(node: Node, fileName: string): string[] {
     // A constructor, an index signature: the comments before it, not the ones of its parameters
     const end = member.name?.end ?? skipTrivia(text, member.pos);
     const name = member.name?.text;
-    report(member.pos, end, name ? `before ${name} in ${owner}` : `in ${owner}`, member.jsDoc?.at(-1));
+    for (const [from, to] of partsBefore(member, end, text)) {
+      report(from, to, name ? `before ${name} in ${owner}` : `in ${owner}`, member.jsDoc?.at(-1));
+    }
     if (ATTRIBUTES.includes(member.kind)) {
       for (const [from, to] of ownParts(member, end, text)) {
         report(from, to, `in the declaration of ${name ?? "an attribute"} in ${owner}`);

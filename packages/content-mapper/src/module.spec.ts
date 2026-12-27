@@ -1414,6 +1414,33 @@ export class User extends Model {
     ]);
   });
 
+  it("does not take the text of a literal for a comment", () => {
+    const { errors } = visibilityErrors({
+      "app/src/users.model.ts": `import { Model } from "@webda/models";
+declare function Dec(...args: any[]): any;
+export class User extends Model {
+  @Dec("src/**") @readonly name: string;
+  @Dec("src/**", '/** @serverOnly */') label: string;
+  @Dec(\`/** @serverOnly */\`, \`src/**\${"/** @readOnly */"}/** @readOnly */\${1}/** @readOnly */\`) template: string;
+  @Dec(/[/**]@serverOnly /, { glob: ["**/*.ts", "/** @readOnly */"] }) pattern: string;
+  @Dec("src/**") /** @serverOnly */ secret: string;
+  @Dec(\`src/**\`, /** @readOnly */ "*/") code: string;
+  "/** @serverOnly */": string;
+  ["/** @readOnly */"]: string;
+  glob = "src/**"; /** @readOnly */ after: string;
+  @Dec("/** @serverOnly */") run() {}
+}
+declare function readonly(...args: any[]): any;
+`
+    });
+    const file = "src/users.model.ts";
+    expect(errors.sort()).toEqual([
+      unread(file, "readOnly", "before after in User"),
+      unread(file, "readOnly", "before code in User"),
+      unread(file, "serverOnly", "before secret in User")
+    ]);
+  });
+
   it.each(["//", "/", "//\n", "/**/"])("checks a file of 1 MB of %j", unit => {
     const { errors } = visibilityErrors({
       "app/src/users.model.ts":

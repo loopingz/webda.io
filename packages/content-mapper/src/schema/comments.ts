@@ -84,19 +84,37 @@ export function documentationComments(text: string, from: number, to: number): D
 }
 
 /**
- * Whether another documentation comment comes after a comment, with only spaces and ordinary comments between them: it is
- * the documentation, and the text before it can be prose.
+ * Prepare the search, after the comments of a file, of another documentation comment with only spaces and ordinary
+ * comments between them: it is the documentation, and the text before it can be prose.
+ *
+ * The comments inside a line comment, or at the end of one line, are all followed by the same ones: these are read once.
  * @param text - the text of the file
- * @param pos - the end of the comment
- * @returns true when there is one
+ * @returns a function telling whether there is one after a position, the end of a comment
  */
-export function isDocumentedAgain(text: string, pos: number): boolean {
-  pos = skipSpaces(text, pos);
-  while (text.startsWith("//", pos) || text.startsWith("/*", pos)) {
-    if (text.startsWith("/**", pos)) return true;
-    pos = skipSpaces(text, skipComment(text, pos));
-  }
-  return false;
+export function documentedAgainIn(text: string): (pos: number) => boolean {
+  // The answer after each line comment read, by its end
+  const answers = new Map<number, boolean>();
+  // The last line comment read
+  let line = { start: 0, end: 0 };
+  return pos => {
+    const ends: number[] = [];
+    let documented: boolean | undefined;
+    while (documented === undefined) {
+      pos = skipSpaces(text, pos);
+      if (text.startsWith("//", pos)) {
+        if (pos < line.start || pos >= line.end) line = { start: pos, end: skipComment(text, pos) };
+        pos = line.end;
+        documented = answers.get(pos);
+        ends.push(pos);
+      } else if (text.startsWith("/*", pos) && text[pos + 2] !== "*") {
+        pos = skipComment(text, pos);
+      } else {
+        documented = text.startsWith("/**", pos);
+      }
+    }
+    for (const end of ends) answers.set(end, documented);
+    return documented;
+  };
 }
 
 /**

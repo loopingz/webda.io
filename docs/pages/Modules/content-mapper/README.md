@@ -24,6 +24,9 @@ You rarely use it directly: `webdac build` (from `@webda/compiler`) runs it for 
 | `behaviors`      | Members of the [Behaviors](https://webda.io/docs/Concepts/Models/Behaviors) attached to a model                                                                                                                                    |
 | `qlValidator`    | Compile-time validation of `WebdaQLString<T>` queries, reported as TypeScript diagnostics; a sealed field in a query, in a `getPermissionQuery` or under an `@Index` / `@Unique` tag is a warning (`webda9004` in `tsc`/IDE diagnostics, logged as `WQL9004` by `webdac build`); a value interpolated between quotes (`` `name = '${name}'` ``) is an error (`webda9005`), as the rewrite adds the quotes, and so is a template with a value in a concatenation (`webda9006`), which is not rewritten |
 
+An initial value must have the declared type of the attribute, as in any class: `createdAt: Date = new Date("2020-01-01")`.
+Only an assignment is coerced.
+
 It also discovers the Webda objects of a project and produces the JSON schemas of models, services and operations
 used in `webda.module.json`.
 

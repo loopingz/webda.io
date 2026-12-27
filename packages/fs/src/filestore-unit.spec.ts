@@ -177,6 +177,53 @@ class FileBackedMapTest {
     });
   }
 
+  /**
+   * An object identifier only names a file of the store folder: one that is not a single file name reads, writes
+   * and deletes nothing
+   */
+  @test
+  async identifiersNeverLeaveTheFolder() {
+    await runWithInstanceStorage({}, async () => {
+      const MockModel: any = class MockModel {};
+      MockModel.Metadata = { Identifier: "Test/MockModelKeys", PrimaryKey: ["uuid"], Subclasses: [] };
+      const storage = (this.store.getRepository(MockModel) as any).repository.storage;
+      const folder = path.join(this.tmpDir, "store");
+      fs.mkdirSync(folder);
+      const map = new (storage.constructor as any)(folder);
+      // A file next to the store folder, and one in a sub-folder of it
+      const outside = path.join(this.tmpDir, "outside.json");
+      fs.writeFileSync(outside, '{"secret":true}');
+      fs.mkdirSync(path.join(folder, "sub"));
+      fs.writeFileSync(path.join(folder, "sub", "nested.json"), "{}");
+      const hostile = [
+        "../outside",
+        "sub/nested",
+        "sub/../../outside",
+        path.join(this.tmpDir, "outside"),
+        "..\\outside\0",
+        "nul\0",
+        "a".repeat(5000),
+        ["..", "outside"].join(path.sep)
+      ];
+      for (const key of hostile) {
+        assert.strictEqual(map.has(key), false, `has ${key.substring(0, 30)}`);
+        assert.strictEqual(map.get(key), undefined, `get ${key.substring(0, 30)}`);
+        assert.strictEqual(map.delete(key), false, `delete ${key.substring(0, 30)}`);
+        assert.throws(() => map.set(key, '{"written":true}'), /Invalid object identifier/);
+      }
+      assert.strictEqual(fs.readFileSync(outside, "utf-8"), '{"secret":true}');
+      assert.ok(fs.existsSync(path.join(folder, "sub", "nested.json")));
+      // Identifiers that are file names keep working, dots and all
+      for (const key of ["..", ".", "a..b", "user@example.com", "with space", "é".repeat(100)]) {
+        map.set(key, "{}");
+        assert.strictEqual(map.get(key), "{}");
+        assert.strictEqual(map.has(key), true);
+        assert.strictEqual(map.delete(key), true);
+      }
+      assert.deepStrictEqual(fs.readdirSync(this.tmpDir).sort(), ["outside.json", "store"]);
+    });
+  }
+
   @test
   async fileBackedMapEdgeCases() {
     await runWithInstanceStorage({}, async () => {

@@ -180,6 +180,59 @@ class StorageChallengeTest extends WebdaApplicationTest {
   }
 
   /**
+   * A legacy marker was named after the raw object identifier: an identifier whose legacy name would leave the hash
+   * once normalised has no legacy marker, the usage of another object is never removed
+   */
+  @test
+  async legacyMarkerNameStaysUnderTheHash() {
+    const hash = "0123456789abcdef0123456789abcdef";
+    for (const uuid of ["x/../files_sibling", "x/./../files_sibling", `x/../../${hash}/files_sibling`]) {
+      const own = "@Webda~2FPage_files_" + uuid.replace(/\//g, "~2F").replace(/_/g, "~5F");
+      const deleted = this.listed(hash, { [own]: "Webda/Page", files_sibling: "Webda/Page" });
+      await this.binary._cleanUsage(hash, uuid, "files", "Webda/Page");
+      assert.deepStrictEqual(deleted, [this.binary._getKey(hash, own)], uuid);
+    }
+  }
+
+  /**
+   * Every key is built from the hash: each entry refuses a value that is not a hash (400)
+   */
+  @test
+  async everyEntryRefusesAValueThatIsNotAHash() {
+    const user = await User.create({ uuid: "gcs-entries" } as any);
+    const badRequest = (e: any) => e?.getResponseCode?.() === 400;
+    for (const hash of [
+      "..",
+      "../other",
+      "%2e%2e%2fother",
+      "/abs",
+      "a\0b",
+      "..\\o",
+      "a".repeat(5000),
+      ["ab"],
+      { a: 1 },
+      42
+    ]) {
+      const label = `${JSON.stringify(hash)?.substring(0, 30)}`;
+      await assert.rejects(
+        () => this.binary.putRedirectUrl(user, "images", { hash, challenge: "c" } as any),
+        badRequest,
+        `challenge ${label}`
+      );
+      await assert.rejects(() => this.binary._get({ hash } as any), badRequest, `get ${label}`);
+      assert.throws(() => this.binary.getSignedUrlFromMap({ hash } as any, 30, undefined), badRequest, `url ${label}`);
+      await assert.rejects(() => this.binary.getUsageCount(hash as any), badRequest, `usage ${label}`);
+      await assert.rejects(
+        () => this.binary._cleanUsage(hash as any, "gcs-entries", "images", "Webda/User"),
+        badRequest,
+        `clean ${label}`
+      );
+      await assert.rejects(() => this.binary.putMarker(hash as any, "@m_a_u", "Webda/User"), badRequest, label);
+    }
+    assert.deepStrictEqual(this.saved, []);
+  }
+
+  /**
    * Without the attribute or the model the exact marker is unknown: nothing is removed
    */
   @test

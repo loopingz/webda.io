@@ -190,7 +190,7 @@ class S3BinaryChallengeTest extends WebdaApplicationTest {
       `inline; filename="l'_t_ _1_; x=_.png"; filename*=UTF-8''l%27%C3%A9t%C3%A9%20%221%22%3B%20x%3D%5C.png`
     );
     await this.binary.getSignedUrlFromMap(
-      { hash: "h", name: "l'été.png", mimetype: "image/png" } as any,
+      { hash: "a1", name: "l'été.png", mimetype: "image/png" } as any,
       30,
       undefined as any
     );
@@ -202,7 +202,7 @@ class S3BinaryChallengeTest extends WebdaApplicationTest {
     assert.strictEqual(params.ResponseContentType, "image/png");
     // Without name, the original file name is used
     await this.binary.getSignedUrlFromMap(
-      { hash: "h", originalname: "original.png", mimetype: "image/png" } as any,
+      { hash: "a1", originalname: "original.png", mimetype: "image/png" } as any,
       30,
       undefined as any
     );
@@ -541,6 +541,84 @@ class S3BinaryChallengeTest extends WebdaApplicationTest {
       (e: any) => e.getResponseCode() === 400
     );
     assert.deepStrictEqual(this.written, []);
+  }
+
+  /**
+   * Every key is built from the hash: each entry refuses a value that is not a hash (400) and touches no object
+   */
+  @test
+  async everyEntryRefusesAValueThatIsNotAHash() {
+    const user: any = await ImageUser.create({ uuid: "s3-entries" } as any);
+    const hostile: any[] = [
+      "..",
+      "../other",
+      "%2e%2e%2fother",
+      "/abs",
+      "a\0b",
+      "..\\o",
+      "a".repeat(5000),
+      ["ab"],
+      { a: 1 },
+      42
+    ];
+    const badRequest = (e: any) => e?.getResponseCode?.() === 400;
+    for (const hash of hostile) {
+      const label = `${JSON.stringify(hash)?.substring(0, 30)}`;
+      await assert.rejects(
+        () => this.binary.putRedirectUrl(user, "images", { hash, challenge: "c" } as any),
+        badRequest,
+        `challenge ${label}`
+      );
+      await assert.rejects(() => this.binary.completeUpload(user, "images", hash), badRequest, `complete ${label}`);
+      await assert.rejects(() => this.binary._get({ hash } as any), badRequest, `get ${label}`);
+      await assert.rejects(
+        () => this.binary.getSignedUrlFromMap({ hash } as any, 30, undefined as any),
+        badRequest,
+        `signed url ${label}`
+      );
+      await assert.rejects(() => this.binary.getUsageCount(hash), badRequest, `usage ${label}`);
+      await assert.rejects(
+        () => this.binary._cleanUsage(hash, "s3-entries", "images", "WebdaDemo/ImageUser"),
+        badRequest,
+        `clean ${label}`
+      );
+      const holder: any = { constructor: ImageUser, getUUID: () => "s3-entries", images: [{ hash }] };
+      holder.patch = async () => {};
+      await assert.rejects(() => this.binary.delete(holder, "images", 0), badRequest, `delete ${label}`);
+      // The cascade logs and goes on
+      await this.binary.cascadeDelete({ hash } as any, "s3-entries", "images", "WebdaDemo/ImageUser");
+    }
+    assert.deepStrictEqual(this.written, []);
+    assert.deepStrictEqual(this.deleted, []);
+    assert.strictEqual(this.mock.calls().length, 0);
+  }
+
+  /**
+   * A legacy usage marker was named after the raw object identifier: an identifier whose legacy name would leave
+   * the hash once normalised has no legacy marker, the usage of another object is never read nor removed
+   */
+  @test
+  async legacyMarkerNameStaysUnderTheHash() {
+    const { file } = await this.file("legacy name");
+    this.uploaded("legacy name");
+    const other = await this.file("legacy other");
+    this.uploaded("legacy other");
+    // Usages of another object: on another content, and on the same one
+    const victim = this.legacyMarker(other.file.hash, "images", "victim", "WebdaDemo/ImageUser");
+    const sibling = this.legacyMarker(file.hash, "images", "sibling", "WebdaDemo/ImageUser");
+    for (const uuid of [`x/../../${other.file.hash}/images_victim`, "x/../images_sibling", "x/./../images_sibling"]) {
+      const own = this.marker(file.hash, "images", uuid);
+      this.keys.push(own);
+      this.mock.resetHistory();
+      await this.binary._cleanUsage(file.hash, uuid, "images", "WebdaDemo/ImageUser");
+      assert.ok(!this.keys.includes(own), "own usage removed");
+      assert.strictEqual(this.mock.commandCalls(HeadObjectCommand).length, 0);
+    }
+    assert.ok(this.keys.includes(victim) && this.keys.includes(sibling), "usages of the other objects kept");
+    // An identifier with a slash keeps its legacy marker
+    const nested = this.legacyMarker(file.hash, "images", "a/b", "WebdaDemo/ImageUser");
+    await this.binary._cleanUsage(file.hash, "a/b", "images", "WebdaDemo/ImageUser");
+    assert.ok(!this.keys.includes(nested));
   }
 
   @test

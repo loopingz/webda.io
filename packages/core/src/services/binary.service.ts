@@ -588,6 +588,7 @@ export class Binary<T extends object = {}> extends BinaryMap<T> {
       body = await context.getInput();
     }
     body = normalizeHashes(body);
+    checkHash(body?.hash);
     if (this.hash === body.hash) {
       return; // already linked
     }
@@ -616,6 +617,7 @@ export class Binary<T extends object = {}> extends BinaryMap<T> {
       throw new Error("Binary parent not yet wired — cannot complete");
     }
     hash = normalizeHash(hash);
+    checkHash(hash);
     if (this.hash === hash) {
       return; // already linked
     }
@@ -985,6 +987,7 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
       body = await context.getInput();
     }
     body = normalizeHashes(body);
+    checkHash(body?.hash);
     if (this.find(item => item.hash === body.hash)) {
       return; // dedup
     }
@@ -1012,6 +1015,7 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
       throw new Error("Binaries parent not yet wired — cannot complete");
     }
     hash = normalizeHash(hash);
+    checkHash(hash);
     if (this.find(item => item.hash === hash)) {
       return; // already linked
     }
@@ -1031,8 +1035,8 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
   async get(index: number): Promise<void> {
     const context = useContext<OperationContext>();
     const service = this.getService();
-    const idx = typeof index === "number" ? index : parseInt(index as any);
-    if (this.length <= idx || idx < 0) {
+    const idx = itemIndex(index, this.length);
+    if (idx < 0) {
       throw new WebdaError.NotFound("Object does not exist or attachment does not exist");
     }
     const file = this[idx];
@@ -1068,8 +1072,8 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
   async getUrl(index: number): Promise<{ Location: string | undefined; Map: BinaryMap<T> }> {
     const context = useContext<OperationContext>();
     const service = this.getService();
-    const idx = typeof index === "number" ? index : parseInt(index as any);
-    if (this.length <= idx || idx < 0) {
+    const idx = itemIndex(index, this.length);
+    if (idx < 0) {
       throw new WebdaError.NotFound("Object does not exist or attachment does not exist");
     }
     const file = this[idx];
@@ -1107,7 +1111,7 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
     if (!parent) {
       throw new Error("Binaries parent not yet wired — cannot delete");
     }
-    const idx = typeof index === "number" ? index : parseInt(index as any);
+    const idx = itemIndex(index, this.length);
     const file = this[idx];
     if (!file || file.hash !== hash) {
       throw new WebdaError.BadRequest("Hash does not match");
@@ -1138,7 +1142,7 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
     if (!parent) {
       throw new Error("Binaries parent not yet wired — cannot setMetadata");
     }
-    const idx = typeof index === "number" ? index : parseInt(index as any);
+    const idx = itemIndex(index, this.length);
     const file = this[idx];
     if (!file || file.hash !== hash) {
       throw new WebdaError.BadRequest("Hash does not match");
@@ -1187,6 +1191,39 @@ export type Binaries<T extends object = {}> = BinariesImpl<T>;
  */
 export function normalizeHash<T>(hash: T): T {
   return (typeof hash === "string" ? hash.toLowerCase() : hash) as T;
+}
+
+/**
+ * Longest hash accepted in a storage path or key: the hexadecimal form of a 512-bit digest
+ */
+const MAX_HASH_LENGTH = 128;
+
+/**
+ * Reject a hash that cannot safely name a folder or an object key: every store derives the location of a content
+ * from its hash, so it must be a non-empty hexadecimal string (no separator, no dot segment) of a bounded length.
+ *
+ * The stores compute md5 (32 characters), but the length is not pinned here: stores that are stricter keep their
+ * own check on top of this one.
+ * @param hash - the hash, as received from a client or read from a stored binary
+ */
+export function checkHash(hash: unknown): asserts hash is string {
+  if (hash === undefined || hash === null || hash === "") {
+    throw new WebdaError.BadRequest("Missing binary hash");
+  }
+  if (typeof hash !== "string" || hash.length > MAX_HASH_LENGTH || !/^[0-9a-fA-F]+$/.test(hash)) {
+    throw new WebdaError.BadRequest("Invalid binary hash");
+  }
+}
+
+/**
+ * Position of an item in a binaries collection, from a route parameter
+ * @param index - the index as received
+ * @param length - the collection length
+ * @returns the index, or -1 when it does not name an item
+ */
+function itemIndex(index: unknown, length: number): number {
+  const idx = typeof index === "number" ? index : typeof index === "string" && /^\d+$/.test(index) ? Number(index) : -1;
+  return Number.isInteger(idx) && idx >= 0 && idx < length ? idx : -1;
 }
 
 /**

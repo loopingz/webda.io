@@ -6,6 +6,7 @@ import {
   BinaryFileInfo,
   BinaryMap,
   BinaryNotFoundError,
+  checkHash,
   CloudBinary,
   CloudBinaryParameters,
   ContentBody,
@@ -349,12 +350,18 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
   /**
    * Get storage path for a hash
    *
+   * Every path of a content is built here, so this is where the hash is validated (hexadecimal: one folder name
+   * under the storage folder) and where a postfix that is not a single file name is refused
+   *
    * @param hash - the content hash
    * @param postfix - optional path suffix
    * @returns the filesystem path
    */
   _getPath(hash: string | undefined, postfix?: string) {
-    if (!hash) throw new WebdaError.BadRequest("Missing binary hash");
+    checkHash(hash);
+    if (postfix !== undefined && (typeof postfix !== "string" || !/^(?!\.{1,2}$)[^/\\\0]+$/.test(postfix))) {
+      throw new WebdaError.BadRequest("Invalid binary path");
+    }
     if (postfix === undefined) {
       return this.parameters.folder + hash;
     }
@@ -391,7 +398,7 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     expiresIn: number = 60,
     target?: UploadTarget
   ): Promise<string> {
-    if (!hash) throw new WebdaError.BadRequest("Missing binary hash");
+    checkHash(hash);
     return this.cryptoService.jwtSign(target ? { hash, method, target } : { hash, method }, { expiresIn });
   }
 

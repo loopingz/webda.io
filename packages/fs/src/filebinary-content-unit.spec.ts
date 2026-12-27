@@ -112,6 +112,6 @@ class FileBinaryContentTest extends WebdaApplicationTest {
   @test
   async getPropagatesUnexpectedReadFailures() {
     vi.spyOn(this.fileBinary, "getContent").mockRejectedValueOnce(new Error("read failed"));
-    await assert.rejects(this.fileBinary._get({ hash: "sample" } as any), /read failed/);
+    await assert.rejects(this.fileBinary._get({ hash: "5a3b1e" } as any), /read failed/);
   }
 }

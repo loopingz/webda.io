@@ -12,6 +12,7 @@ import {
   Command,
   mapRawPage,
   mapRawPatch,
+  WebdaError,
   type MigratableStore,
   type RawPage,
   type RawPatch,
@@ -51,11 +52,18 @@ class FileBackedMap extends Map<string, string> {
   /**
    * Build the full filesystem path for a given key.
    *
+   * A key is an object identifier, possibly chosen by a client: it only names a file of the folder. One that is
+   * not a single file name (a path separator, a NUL, longer than a file name can be) names no file
+   *
    * @param key - the storage key
-   * @returns the full file path
+   * @returns the full file path, undefined when the key cannot name a file of the folder
    */
-  private filePath(key: string): string {
-    return path.join(this.folder, `${key}${this.extension}`);
+  private filePath(key: string): string | undefined {
+    const name = `${key}${this.extension}`;
+    if (name.includes("\0") || path.basename(name) !== name || Buffer.byteLength(name) > 255) {
+      return undefined;
+    }
+    return path.join(this.folder, name);
   }
 
   /**
@@ -65,7 +73,8 @@ class FileBackedMap extends Map<string, string> {
    * @returns true if the file exists
    */
   has(key: string): boolean {
-    return fs.existsSync(this.filePath(key));
+    const p = this.filePath(key);
+    return p !== undefined && fs.existsSync(p);
   }
 
   /**
@@ -76,7 +85,7 @@ class FileBackedMap extends Map<string, string> {
    */
   get(key: string): string | undefined {
     const p = this.filePath(key);
-    if (!fs.existsSync(p)) return undefined;
+    if (p === undefined || !fs.existsSync(p)) return undefined;
     return fs.readFileSync(p, "utf-8");
   }
 
@@ -90,7 +99,11 @@ class FileBackedMap extends Map<string, string> {
   set(key: string, value: string): this {
     // The repository hands the object serialized: it is only laid out again when asked to
     const content = this.beautify === undefined ? value : JSON.stringify(JSON.parse(value), undefined, this.beautify);
-    fs.writeFileSync(this.filePath(key), content, "utf-8");
+    const p = this.filePath(key);
+    if (p === undefined) {
+      throw new WebdaError.BadRequest("Invalid object identifier");
+    }
+    fs.writeFileSync(p, content, "utf-8");
     return this;
   }
 
@@ -102,7 +115,7 @@ class FileBackedMap extends Map<string, string> {
    */
   delete(key: string): boolean {
     const p = this.filePath(key);
-    if (!fs.existsSync(p)) return false;
+    if (p === undefined || !fs.existsSync(p)) return false;
     fs.unlinkSync(p);
     return true;
   }

@@ -81,6 +81,51 @@ export function lowercaseHeaders(headers: { [key: string]: any } = {}): { [key: 
 }
 
 /**
+ * How many times a path is percent-decoded to look for a dot segment
+ */
+const MAX_ENCODING_DEPTH = 4;
+
+/**
+ * Build the backend URL of a request: the path and query of the request under the configured backend
+ *
+ * The scheme, host, port and credentials only come from the backend, and the path is sent as received under the
+ * backend one: a dot segment (`.` or `..`) is refused in every encoding a backend may decode (`%2e`, an encoded
+ * separator, nested encodings, a path parameter `..;x`), and so are the characters a URL parser rewrites, drops or
+ * takes for a delimiter (backslash, whitespace, control characters, `#`)
+ * @param backend - configured backend URL
+ * @param subUrl - path and query of the request, relative to the proxy
+ * @returns the URL to request
+ * @throws BadRequest when the request cannot be mapped under the backend path
+ */
+export function resolveBackendUrl(backend: string, subUrl: string = "/"): URL {
+  const base = new URL(backend);
+  const queryIndex = subUrl.indexOf("?");
+  let path = queryIndex < 0 ? subUrl : subUrl.substring(0, queryIndex);
+  if (/[\u0000-\u0020\u007f#]/.test(subUrl) || path.includes("\\")) {
+    throw new WebdaError.BadRequest("Invalid character in the proxied path");
+  }
+  if (!path.startsWith("/")) {
+    path = "/" + path;
+  }
+  let decoded = path;
+  for (let depth = 0; /%(2e|2f|5c|25)/i.test(decoded); depth++) {
+    if (depth === MAX_ENCODING_DEPTH) {
+      throw new WebdaError.BadRequest("Too many encodings in the proxied path");
+    }
+    decoded = decoded.replace(/%(2e|2f|5c|25)/gi, (_, code) => String.fromCharCode(parseInt(code, 16)));
+  }
+  if (decoded.split(/[\\/]/).some(segment => [".", ".."].includes(segment.split(";")[0]))) {
+    throw new WebdaError.BadRequest("Dot segment in the proxied path");
+  }
+  const target = new URL(
+    `${base.protocol}//${base.host}${base.pathname.replace(/\/+$/, "")}${path}${queryIndex < 0 ? "" : subUrl.substring(queryIndex)}`
+  );
+  target.username = base.username;
+  target.password = base.password;
+  return target;
+}
+
+/**
  * Proxy to a backend service
  */
 export class ProxyParameters extends ServiceParameters {
@@ -355,7 +400,7 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
       socket.destroy();
       return;
     }
-    return this.rawProxyWS(webdaContext, `${this.getBackend(webdaContext)}${rest}`, socket);
+    return this.rawProxyWS(webdaContext, resolveBackendUrl(this.getBackend(webdaContext), rest).href, socket);
   }
 
   /**
@@ -447,9 +492,7 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
    * @param headers - extra headers to merge into the forwarded request
    */
   async rawProxy(ctx: WebContext, host: string, url: string = "/", headers: any = {}) {
-    if (!url.startsWith("/")) {
-      url = "/" + url;
-    }
+    const target = resolveBackendUrl(host, url);
     this.log("DEBUG", "Proxying to", `${ctx.getHttpContext().getMethod()} ${host} ${url}`);
     this.metrics.http_request_in_flight.inc();
     await new Promise<void>((resolve, reject) => {
@@ -464,19 +507,13 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
         this.onError(e);
         resolve();
       };
-      let Host: string | undefined;
-      try {
-        Host = new URL(host).host;
-      } catch (err) {
-        // Skip wrong host
-      }
       try {
         const req = this.createRequest(
-          `${host}${url}`,
+          target.href,
           ctx.getHttpContext().getMethod(),
           {
             ...this.getRequestHeaders(ctx.getHttpContext()),
-            host: Host,
+            host: target.host,
             // Lowercased so the headers given here replace the client ones
             ...lowercaseHeaders(headers)
           },

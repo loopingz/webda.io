@@ -1,0 +1,412 @@
+import { suite, test } from "@webda/test";
+import * as assert from "assert";
+import * as http from "node:http";
+import { vi } from "vitest";
+import WebSocket from "ws";
+
+const seen = vi.hoisted(() => ({ validated: [] as string[], sanitized: 0 }));
+vi.mock("../schemas/hooks.js", async importOriginal => {
+  const original = await importOriginal<any>();
+  return {
+    ...original,
+    validateSchema: (name: string, ...args: any[]) => {
+      seen.validated.push(name);
+      return original.validateSchema(name, ...args);
+    }
+  };
+});
+vi.mock("../contexts/sanitize.js", async importOriginal => {
+  const original = await importOriginal<any>();
+  return {
+    ...original,
+    sanitizeInputWith: (...args: any[]) => {
+      seen.sanitized++;
+      return original.sanitizeInputWith(...args);
+    }
+  };
+});
+
+import { registerSchema } from "../schemas/hooks.js";
+import { useApplication } from "../application/hooks.js";
+import { useService } from "./hooks.js";
+import { useInstanceStorage } from "./instancestorage.js";
+import {
+  callOperation,
+  canCallOperation,
+  registerOperation,
+  registerOperationAuthorizer,
+  unregisterOperationAuthorizer,
+  type OperationAuthorizer
+} from "./operations.js";
+import { SimpleOperationContext } from "../contexts/simplecontext.js";
+import { WebdaApplicationTest } from "../test/index.js";
+import { TestApplication } from "../test/objects.js";
+import { HttpServer } from "../services/httpserver.service.js";
+import { scopeAuthorizer } from "../services/scopeauthorizer.js";
+import { Service } from "../services/service.js";
+import { ServiceParameters } from "../services/serviceparameters.js";
+import { Session } from "../session/session.js";
+import * as WebdaError from "../errors/errors.js";
+
+const state = { calls: [] as any[], canAct: true };
+
+/** Operations that record how they are called */
+class OrderFixtureService extends Service {
+  /**
+   * @param params - the raw parameters
+   * @returns the parameters
+   */
+  static createConfiguration(params: any) {
+    return new ServiceParameters().load(params);
+  }
+
+  /**
+   * @param params - the raw parameters
+   * @returns them
+   */
+  static filterParameters(params: any) {
+    return params;
+  }
+
+  /**
+   * @param args - the arguments
+   * @returns the first argument
+   */
+  async run(...args: any[]) {
+    state.calls.push(args);
+    return { done: true };
+  }
+
+  /**
+   * @param n - the number of chunks
+   * @yields the chunks
+   */
+  async *repeat(n: number) {
+    for (let i = 0; i < n; i++) yield { i };
+  }
+
+  /**
+   * @param frames - the messages
+   * @yields each of them
+   */
+  async *echo(frames: AsyncIterable<{ n: number }>) {
+    for await (const frame of frames) yield frame;
+  }
+}
+
+/** A model whose static action is guarded by its static `canAct` */
+class Guarded {
+  /** @returns whether the action is allowed */
+  static canAct() {
+    return state.canAct;
+  }
+
+  /**
+   * @param n - the input
+   * @returns it
+   */
+  static async rebuild(n: number) {
+    return { n };
+  }
+}
+
+/**
+ * @param name - the schema name
+ * @param value - the schema
+ */
+function schema(name: string, value: any): void {
+  useApplication().getSchemas()[name] = value;
+  try {
+    registerSchema(name, value);
+  } catch {
+    // registered by a previous test
+  }
+}
+
+const BODIES: Record<string, string> = {
+  valid: JSON.stringify({ n: 1 }),
+  invalid: JSON.stringify({ n: "<b>not a number</b>" }),
+  malformed: "{ not json",
+  huge: JSON.stringify({ n: "<i>".repeat(500_000) })
+};
+
+@suite
+class AuthorizationOrderTest extends WebdaApplicationTest {
+  port: number;
+  authorizers: OperationAuthorizer[] = [];
+
+  /** @returns the configuration */
+  getTestConfiguration(): any {
+    return {
+      services: {
+        Order: { type: "Webda/OrderFixtureService" },
+        HttpServer: { type: "Webda/HttpServer", port: 0 },
+        RESTService: { type: "Webda/RESTOperationsTransport", queryMethod: "PUT" }
+      }
+    };
+  }
+
+  /** @param app - the test application */
+  async tweakApp(app: TestApplication): Promise<void> {
+    await super.tweakApp(app);
+    app.addModda("Webda/OrderFixtureService", OrderFixtureService);
+    app.addModda("Webda/HttpServer", HttpServer);
+  }
+
+  /** Register the operations and start the server */
+  async beforeEach(): Promise<void> {
+    await super.beforeEach();
+    if (!this.port) {
+      const input = { type: "object", properties: { n: { type: "number" } }, required: ["n"] };
+      schema("Order.Input", input);
+      schema("Order.Frame", { ...input, "x-webda-stream": true });
+      schema("Order.Query", { type: "object", properties: { query: { type: "string" }, count: { type: "boolean" } } });
+      schema("Order.Child", { type: "object", properties: { n: { type: "number" }, parent: { type: "string" } } });
+      const op = (id: string, extra: any) => registerOperation(id, { service: "Order", method: "run", ...extra });
+      op("Order.Run", { input: "Order.Input", output: "void" });
+      op("Order.Declared", { input: "Order.Input", output: "void", permission: "userId = 'nobody'" });
+      op("Order.Mfa", { input: "Order.Input", output: "void", maxMfaAge: 60 });
+      op("Order.Repeat", { method: "repeat", input: "Order.Input", output: "Order.Frame" });
+      op("Order.Echo", { method: "echo", input: "Order.Frame", output: "Order.Frame" });
+      op("Child.Create", { input: "Order.Child", output: "void" });
+      op("Child.Query", { input: "Order.Query", output: "void" });
+      vi.spyOn(useApplication() as any, "getModel").mockImplementation(() => Guarded);
+      registerOperation("Guarded.Rebuild", {
+        model: "Test/Guarded",
+        method: "rebuild",
+        input: "Order.Input",
+        output: "void"
+      } as any);
+      const rest = useService("RESTService" as any) as any;
+      const ops = useInstanceStorage().operations;
+      rest.exposeServiceOperations(
+        Object.fromEntries(Object.entries(ops).filter(([id]) => /^(Order|Guarded)\./.test(id)))
+      );
+      rest.exposeCreateRoute("/parents/{pid.0}/children", "Child", "Child", 1, "parent", ops);
+      rest.exposeQueryRoute("/parents/{pid.0}/children", "Child", "Child", "Child", 1, "parent", ops);
+      const server = useService("HttpServer" as any) as any;
+      await server.start("127.0.0.1", 0);
+      for (let i = 0; i < 500 && !server.server?.listening; i++) await new Promise(r => setTimeout(r, 10));
+      this.port = server.server.address().port;
+    }
+    state.calls = [];
+    state.canAct = true;
+    this.forget();
+  }
+
+  /** Remove the authorizers of the test */
+  async afterEach(): Promise<void> {
+    this.authorizers.splice(0).forEach(unregisterOperationAuthorizer);
+    await super.afterEach();
+  }
+
+  /** Forget what was validated and sanitized */
+  forget(): void {
+    seen.validated = [];
+    seen.sanitized = 0;
+  }
+
+  /** @param authorizer - registered until the end of the test */
+  authorize(authorizer: OperationAuthorizer): void {
+    registerOperationAuthorizer(authorizer);
+    this.authorizers.push(authorizer);
+  }
+
+  /**
+   * @param method - the HTTP method
+   * @param path - the path
+   * @param body - what is sent of the body
+   * @param length - the announced length, to send only a part of the body
+   * @returns the status and the body of the answer
+   */
+  request(method: string, path: string, body: string, length?: number): Promise<{ status: number; body: string }> {
+    return new Promise((resolve, reject) => {
+      const headers = { "content-type": "application/json", "content-length": length ?? Buffer.byteLength(body) };
+      const req = http.request({ host: "127.0.0.1", port: this.port, method, path, headers }, res => {
+        let text = "";
+        res.on("data", chunk => (text += chunk));
+        res.on("end", () => {
+          if (length !== undefined) req.destroy();
+          resolve({ status: res.statusCode, body: text });
+        });
+      });
+      req.on("error", reject);
+      if (length === undefined) {
+        req.end(body);
+      } else {
+        req.write(body);
+      }
+    });
+  }
+
+  /**
+   * Check that a route answers the same refusal to every body, and reads none
+   * @param method - the HTTP method
+   * @param path - the path
+   * @param status - the expected status
+   */
+  async refusesEveryBody(method: string, path: string, status: number): Promise<void> {
+    const answers = new Set<string>();
+    for (const [name, body] of Object.entries(BODIES)) {
+      const answer = await this.request(method, path, body);
+      assert.strictEqual(answer.status, status, `${method} ${path} ${name}: ${answer.body}`);
+      answers.add(answer.body);
+    }
+    // The answer does not wait for the body
+    const partial = await this.request(method, path, "{", 5_000_000);
+    assert.strictEqual(partial.status, status);
+    answers.add(partial.body);
+    assert.strictEqual(answers.size, 1, "the refusal does not depend on the body");
+    assert.deepStrictEqual(seen, { validated: [], sanitized: 0 });
+    assert.deepStrictEqual(state.calls, []);
+  }
+
+  @test
+  async restRefusesBeforeTheBody() {
+    await this.refusesEveryBody("PUT", "/order/declared", 403);
+    await this.refusesEveryBody("PUT", "/order/mfa", 401);
+    state.canAct = false;
+    await this.refusesEveryBody("PUT", "/guarded/rebuild", 403);
+  }
+
+  @test
+  async restAsksTheAuthorizersBeforeTheBody() {
+    const options: any[] = [];
+    // Never looks at the input: asked once, exactly
+    this.authorize(
+      Object.assign(
+        async (_context: any, _id: string, _operation: any, opts: any) => {
+          options.push(opts);
+          return "no" as const;
+        },
+        { needsInput: false }
+      )
+    );
+    await this.refusesEveryBody("PUT", "/order/run", 403);
+    await this.refusesEveryBody("PUT", "/order/repeat", 403);
+    await this.refusesEveryBody("POST", "/parents/p1/children", 403);
+    await this.refusesEveryBody("PUT", "/parents/p1/children", 403);
+    assert.ok(options.length === 20 && options.every(o => o.probe === false && o.input === undefined));
+  }
+
+  @test
+  async restProbesAnAuthorizerThatNeedsTheInput() {
+    this.authorize(async (_context, _id, _operation, { probe }) => (probe ? "never" : true));
+    await this.refusesEveryBody("PUT", "/order/run", 403);
+  }
+
+  @test
+  async restKeepsTheAnswersOfAnAuthorizedCaller() {
+    const options: any[] = [];
+    this.authorize(async (_context, id, _operation, opts) => {
+      if (id === "Order.Run") options.push(opts);
+      return opts.probe || id !== "Order.Run" || opts.input.n < 10 ? true : "too much";
+    });
+    assert.strictEqual((await this.request("PUT", "/order/run", BODIES.invalid)).status, 400);
+    assert.deepStrictEqual(options.splice(0), [{ input: undefined, probe: true }], "not asked on an invalid input");
+    assert.ok(seen.sanitized > 0 && seen.validated.includes("Order.Input"));
+    assert.strictEqual((await this.request("PUT", "/order/run", '{"n":50}')).status, 403);
+    assert.deepStrictEqual(options.splice(0), [
+      { input: undefined, probe: true },
+      { input: { n: 50 }, probe: false }
+    ]);
+    assert.strictEqual((await this.request("PUT", "/order/run", BODIES.valid)).status, 200);
+    assert.deepStrictEqual(state.calls.splice(0), [[1]]);
+    assert.deepStrictEqual(await this.request("PUT", "/order/repeat", '{"n":2}'), {
+      status: 200,
+      body: '{"i":0}\n{"i":1}\n'
+    });
+    assert.strictEqual((await this.request("PUT", "/guarded/rebuild", '{"n":2}')).body, '{"n":2}');
+    assert.strictEqual((await this.request("PUT", "/guarded/rebuild", "{}")).status, 400);
+
+    // The parent of the URL is on the created object and in the query
+    assert.strictEqual((await this.request("POST", "/parents/p1/children", '{"n":3}')).status, 200);
+    assert.deepStrictEqual(state.calls.splice(0), [[3, "p1"]]);
+    assert.strictEqual((await this.request("PUT", "/parents/p1/children", '{"q":"n = 3","count":true}')).status, 200);
+    const [query, count] = state.calls.splice(0)[0];
+    assert.match(query, /n = 3/);
+    assert.match(query, /parent = ['"]p1['"]/);
+    assert.strictEqual(count, true);
+    assert.strictEqual((await this.request("PUT", "/parents/p1/children", '{"q":"n = "}')).status, 400);
+    assert.strictEqual((await this.request("PUT", "/parents/p1/children", '{"query":"n = 1"}')).status, 400);
+    assert.deepStrictEqual(state.calls, []);
+  }
+
+  @test
+  async anErrorOfAnEarlyAuthorizerIsKept() {
+    this.authorize(scopeAuthorizer);
+    const context = new SimpleOperationContext();
+    await context.init();
+    context.setSession(Object.assign(new Session(), { scopes: ["Other.*"] }));
+    context.setInput(Buffer.from(BODIES.invalid));
+    await assert.rejects(
+      () => callOperation(context, "Order.Run"),
+      (err: any) => err instanceof WebdaError.Forbidden && err.code === "insufficient_scope"
+    );
+    assert.deepStrictEqual(seen, { validated: [], sanitized: 0 });
+  }
+
+  @test
+  async canCallOperationAsksOneStep() {
+    const asked: string[] = [];
+    this.authorize(
+      Object.assign(
+        async () => {
+          asked.push("early");
+          return true as const;
+        },
+        { needsInput: false }
+      )
+    );
+    this.authorize(async (_context, _id, _operation, { probe, input }) => {
+      asked.push(probe ? "probe" : `input ${input?.n}`);
+      return true;
+    });
+    const context = new SimpleOperationContext();
+    await context.init();
+    assert.strictEqual(await canCallOperation(context, "Order.Run", { step: "access" }), true);
+    assert.deepStrictEqual(asked.splice(0), ["early", "probe"]);
+    assert.strictEqual(await canCallOperation(context, "Order.Run", { step: "input", input: { n: 1 } }), true);
+    assert.deepStrictEqual(asked.splice(0), ["input 1"]);
+    assert.strictEqual(await canCallOperation(context, "Order.Run", { input: { n: 1 } }), true);
+    assert.deepStrictEqual(asked, ["early", "input 1"]);
+  }
+
+  /**
+   * Open a WebSocket, send messages at once and wait for its end
+   * @param messages - what is sent
+   * @returns the messages received and the close code
+   */
+  async socket(messages: string[]): Promise<{ received: string[]; code: number }> {
+    const ws = new WebSocket(`ws://127.0.0.1:${this.port}/order/echo`);
+    const received: string[] = [];
+    const code = await new Promise<number>((resolve, reject) => {
+      ws.on("open", () => messages.forEach(message => ws.send(message)));
+      ws.on("message", data => {
+        received.push(String(data));
+        ws.close(1000);
+      });
+      ws.on("close", resolve);
+      ws.on("error", reject);
+    });
+    return { received, code };
+  }
+
+  @test
+  async webSocketRefusesBeforeTheMessages() {
+    let refuse = true;
+    this.authorize(async (_context, _id, _operation, { probe }) => {
+      // Let the messages arrive before the answer
+      if (!probe) await new Promise(resolve => setTimeout(resolve, 50));
+      return probe || !refuse ? true : "no";
+    });
+    for (const body of [BODIES.valid, BODIES.invalid, BODIES.malformed]) {
+      assert.deepStrictEqual(await this.socket([body]), { received: [], code: 4403 });
+    }
+    assert.deepStrictEqual(seen, { validated: [], sanitized: 0 });
+    refuse = false;
+    assert.deepStrictEqual(await this.socket([BODIES.invalid]), { received: [], code: 4400 });
+    assert.deepStrictEqual(await this.socket([BODIES.malformed]), { received: [], code: 4400 });
+    assert.deepStrictEqual((await this.socket([BODIES.valid])).received, ['{"n":1}']);
+  }
+}

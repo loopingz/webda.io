@@ -24,6 +24,10 @@ export class GrpcOperationContext extends StreamingOperationContext {
    * Message
    */
   private message?: Buffer;
+  /**
+   * Gives the message the first time it is read
+   */
+  private messageSource?: () => Promise<unknown>;
 
   /**
    * Create a new GrpcOperationContext instance
@@ -50,9 +54,24 @@ export class GrpcOperationContext extends StreamingOperationContext {
   }
 
   /**
+   * Wait for the request message when the input is read, not before
+   * @param source - gives the decoded message
+   * @returns this
+   */
+  setMessageSource(source: () => Promise<unknown>): this {
+    this.messageSource = source;
+    return this;
+  }
+
+  /**
    * @override
    */
   async getRawInput(limit: number = 10 * 1024 * 1024): Promise<Buffer> {
+    const source = this.messageSource;
+    if (source) {
+      this.messageSource = undefined;
+      this.setMessage(await source());
+    }
     return (this.message ?? Buffer.from("{}")).subarray(0, limit);
   }
 

@@ -242,6 +242,13 @@ export class Account extends UuidModel {
 
 See [Open objects](../Concepts/Models/Models.md#open-objects).
 
+## Authorization runs before the input validation
+
+A refused call with an invalid input used to answer 400, it now answers 401 or 403. An operation authorizer that needs the
+input is also asked before the input is read, with `probe: true` and no `input`: it must answer `true` when its decision
+depends on the input, otherwise every call is refused. See
+[Order of the checks](../Concepts/Operations.md#order-of-the-checks).
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below

@@ -217,6 +217,8 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   protected unsubscribers: Array<() => void> = [];
   /** Registered OperationAuthorizer callback */
   protected operationAuthorizer?: OperationAuthorizer;
+  /** Registered OperationAuthorizer callback for the bans that no input can lift */
+  protected banAuthorizer?: OperationAuthorizer;
 
   /** @override */
   static createConfiguration(params: any): Fail2BanServiceParameters {
@@ -241,6 +243,12 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   async init(): Promise<this> {
     await super.init();
     this.destroy();
+    this.banAuthorizer = Object.assign(
+      (context: OperationContext, operationId: string, _operation: OperationDefinition, options: { probe: boolean }) =>
+        this.guardBans(context, operationId, options),
+      { needsInput: false }
+    );
+    registerOperationAuthorizer(this.banAuthorizer);
     this.operationAuthorizer = (context, operationId, operation, options) =>
       this.guardOperation(context, operationId, operation, options);
     registerOperationAuthorizer(this.operationAuthorizer);
@@ -260,6 +268,10 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    * Unregister the OperationAuthorizer and unsubscribe from core events on service teardown
    */
   destroy(): void {
+    if (this.banAuthorizer) {
+      unregisterOperationAuthorizer(this.banAuthorizer);
+      this.banAuthorizer = undefined;
+    }
     if (this.operationAuthorizer) {
       unregisterOperationAuthorizer(this.operationAuthorizer);
       this.operationAuthorizer = undefined;
@@ -476,6 +488,27 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
       }
       this.rejectWithBan(context, ban, false);
     }
+  }
+
+  /**
+   * Refuse a banned caller before the input of the operation is read, unless a CAPTCHA token in it can lift the ban
+   * @param context - operation context
+   * @param operationId - operation identifier
+   * @param options - authorizer options
+   * @param options.probe - true when probing/listing operations
+   * @returns `true` when allowed
+   */
+  async guardBans(context: OperationContext, operationId: string, options: { probe: boolean }): Promise<true> {
+    if (options.probe || !this.parameters.enabled || this.isExempt(context, operationId)) {
+      return true;
+    }
+    for (const key of this.collectCandidateKeys(context)) {
+      const ban = await this.storage.getBan(key);
+      if (ban && !(ban.action === "captcha" && this.captcha?.hasProvider())) {
+        this.rejectWithBan(context, ban, false);
+      }
+    }
+    return true;
   }
 
   /**

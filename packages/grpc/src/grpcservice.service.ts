@@ -395,6 +395,8 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       return;
     }
     const stream = new GrpcStream(req, res, methodDef);
+    // The messages are neither received nor decoded before the caller is authorized
+    req.pause?.();
     stream.onStatus(setStatus);
     const streaming = getOperationStreaming(this.getOperations()[opId]);
     const ctx = new GrpcOperationContext(httpContext, stream, res);
@@ -440,12 +442,17 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       if (streaming === "client" || streaming === "bidi") {
         ctx.setExtension("operationInputStream", input);
       } else {
-        const first = await input.next();
-        if (finished()) return;
-        ctx.setMessage(first.done ? {} : first.value);
+        ctx.setMessageSource(async () => {
+          const first = await input.next();
+          return first.done ? {} : first.value;
+        });
       }
       if (finished()) return;
-      await callOperation(ctx, opId);
+      await callOperation(ctx, opId, {
+        prepareInput: async () => {
+          req.resume?.();
+        }
+      });
       if (finished()) return;
       if (ctx.getExtension("operationStreaming")) {
         stream.end(GrpcStatus.OK);
@@ -464,6 +471,9 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       const code = err?.getResponseCode?.();
       const visible = typeof code === "number" && code >= 400 && code < 500;
       stream.sendError(this.errorToGrpcStatus(err), visible ? err.message || "Bad request" : "Internal server error");
+    } finally {
+      // Drain what a refused caller sent, so the call can end
+      req.resume?.();
     }
   }
 

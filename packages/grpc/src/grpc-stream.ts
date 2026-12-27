@@ -107,7 +107,8 @@ export class GrpcStream<RequestType = any, ResponseType = any> {
     // Parse incoming gRPC frames (1-byte flag + 4-byte big-endian length + payload); a chunk may hold part of a
     // header, several frames, or both
     req.on("data", (data: Buffer) => {
-      if (this.failed) return;
+      // Once the response is over, what the client still sends is dropped
+      if (this.failed || (this.response as any).writableEnded) return;
       this.chunk = this.chunk ? Buffer.concat([this.chunk, data]) : data;
       while (this.chunk.length >= 5) {
         const compressed = this.chunk.readUInt8(0);

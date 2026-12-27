@@ -12,7 +12,7 @@ import jwt from "jsonwebtoken";
 import * as util from "util";
 import { FileUtils, JSONUtils } from "@webda/utils";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { deepmerge } from "deepmerge-ts";
 
@@ -29,6 +29,7 @@ import { OperationContext } from "../contexts/operationcontext.js";
 import { Route } from "../rest/irest.js";
 import { useRegistry } from "../models/registry.model.js";
 import { useApplication } from "../application/hooks.js";
+import { runAsSystem } from "../contexts/execution.js";
 import { findConfigurationSecrets, OPT_OUT_ENCRYPTER, secretPathExcluder, type SecretFinding } from "./secretscheck.js";
 
 /**
@@ -346,6 +347,62 @@ export interface JsonWebKey {
 }
 
 /**
+ * Milliseconds between two reads of the stored keys caused by key ids the service does not know
+ */
+const UNKNOWN_KEY_RELOAD_INTERVAL = 5000;
+/**
+ * Seconds the id of a key created by another instance can be ahead of the local clock
+ */
+const MAX_CLOCK_SKEW = 3600;
+/**
+ * Depth of the objects searched for encrypted values in a record
+ */
+const REENCRYPTION_DEPTH = 8;
+
+/**
+ * Read the creation time out of a key id created by a rotation
+ * @param id - the key id
+ * @returns the seconds since the epoch, undefined when the id is not a time in base 36
+ */
+function parseKeyTime(id: string): number | undefined {
+  if (!/^[0-9a-z]{1,11}$/.test(id)) {
+    return undefined;
+  }
+  const time = parseInt(id, 36);
+  return time.toString(36) === id ? time : undefined;
+}
+
+/**
+ * Result of {@link CryptoService.reencryptStores}
+ */
+export interface ReencryptionReport {
+  /**
+   * Id of the key the values are encrypted with after the run
+   */
+  key: string;
+  /**
+   * Nothing was written
+   */
+  dryRun: boolean;
+  /**
+   * Number of records read
+   */
+  scanned: number;
+  /**
+   * Number of values encrypted again with the current key, to encrypt again with `dryRun`
+   */
+  reencrypted: number;
+  /**
+   * Number of values that could not be decrypted or saved, their key must be kept
+   */
+  failed: number;
+  /**
+   * Every value found is encrypted with the current key
+   */
+  complete: boolean;
+}
+
+/**
  * Keys registry type definition
  */
 export type KeysRegistry = {
@@ -361,7 +418,13 @@ export type KeysRegistry = {
     publicKey: string;
     privateKey: string;
     symetric: string;
+    created?: number;
   };
+  /**
+   * Creation time of the key that was current when `webda crypto reencrypt` last found every value encrypted with
+   * it: the data encrypted with an older key was re-encrypted
+   */
+  reencrypted?: number;
   /**
    * Current key
    */
@@ -520,6 +583,26 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * Modification time, size and inode of the keys file last read, to reload it only when it changes
    */
   protected keysFileSignature?: string;
+  /**
+   * Creation time of the key up to which the stored data was re-encrypted, see {@link KeysRegistry.reencrypted}
+   */
+  protected reencrypted?: number;
+  /**
+   * Time of the next read of the registry keys
+   */
+  protected nextRefresh: number = 0;
+  /**
+   * Time before which an unknown key id does not read the registry
+   */
+  protected unknownKeyReload: number = 0;
+  /**
+   * The `current` field as stored, the condition of the next rotation: it also names an unfinished first creation
+   */
+  protected storedCurrent?: string;
+  /**
+   * Warnings already logged, each is logged once
+   */
+  protected warned: Set<string> = new Set();
 
   /**
    * @override
@@ -531,10 +614,239 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     if (this.parameters.keysFile) {
       // Fail now rather than with "No keys" at first use
       await this.refreshKeysFile();
-    } else if (this.parameters.autoCreate && !(await this.load())) {
-      await this.rotate();
+      this.warnRotationDue();
+      return this;
+    }
+    this.nextRefresh = this.now() + this.parameters.keysRefresh * 1000;
+    if ((await this.load()) && this.current) {
+      await this.maintainKeys();
+    } else if (this.parameters.autoCreate) {
+      await this.createFirstKey();
     }
     return this;
+  }
+
+  /**
+   * Current time, the only clock of the key lifecycle
+   * @returns milliseconds since the epoch
+   */
+  protected now(): number {
+    return Date.now();
+  }
+
+  /**
+   * Wait
+   * @param ms - milliseconds
+   * @returns once elapsed
+   */
+  protected sleep(ms: number): Promise<void> {
+    return new Promise(done => setTimeout(done, ms));
+  }
+
+  /**
+   * Log a warning once per process
+   * @param id - identifies the warning
+   * @param message - the message
+   */
+  protected warnOnce(id: string, message: string) {
+    if (!this.warned.has(id)) {
+      this.warned.add(id);
+      this.log("WARN", message);
+    }
+  }
+
+  /**
+   * Create the first key of an empty registry
+   *
+   * Another instance starting at the same time may be creating it: its key is used.
+   */
+  protected async createFirstKey(): Promise<void> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if ((await this.createKey()) || (this.current && this.hasKey(this.current))) {
+        return;
+      }
+      await this.sleep(200);
+    }
+    await this.getCurrentKeys();
+  }
+
+  /**
+   * Whether a key id is one of the loaded keys
+   * @param id - the key id
+   * @returns true for a loaded key
+   */
+  protected hasKey(id: string): boolean {
+    return !!this.keys && Object.hasOwn(this.keys, id);
+  }
+
+  /**
+   * Creation time of a loaded key
+   *
+   * A key of the registry is named after its creation time. A key of a keys file is named by the operator: its
+   * time is only known from its `created` field.
+   * @param id - the key id
+   * @returns seconds since the epoch, undefined when unknown
+   */
+  protected getKeyCreation(id: string): number | undefined {
+    const created = this.keys[id].created;
+    if (typeof created === "number") {
+      return created;
+    }
+    return this.parameters.keysFile ? undefined : parseKeyTime(id);
+  }
+
+  /**
+   * Time a loaded key stops verifying: `keyLifespan` after the next key was created
+   * @param id - the key id
+   * @returns seconds since the epoch, undefined for the current key, a key nothing replaced, or an unknown age
+   */
+  getKeyExpiration(id: string): number | undefined {
+    const lifespan = this.parameters.keyLifespan;
+    if (!lifespan || id === this.current) {
+      return undefined;
+    }
+    const created = this.getKeyCreation(id);
+    if (created === undefined) {
+      return undefined;
+    }
+    let replaced: number;
+    for (const other of Object.keys(this.keys)) {
+      const time = this.getKeyCreation(other);
+      if (time !== undefined && time > created && (replaced === undefined || time < replaced)) {
+        replaced = time;
+      }
+    }
+    return replaced === undefined ? undefined : replaced + lifespan * 3600;
+  }
+
+  /**
+   * Whether a loaded key is past its lifespan: it verifies no token and no HMAC
+   * @param id - the key id
+   * @returns true when expired
+   */
+  isKeyExpired(id: string): boolean {
+    const expiration = this.getKeyExpiration(id);
+    return expiration !== undefined && this.now() / 1000 > expiration;
+  }
+
+  /**
+   * Whether the current key is older than its active period
+   * @returns true when a new key must replace it
+   */
+  protected isRotationDue(): boolean {
+    const period = this.parameters.keyActiveLifespan
+      ? this.parameters.keyActiveLifespan * 3600
+      : this.parameters.autoRotate * 86400;
+    if (!period || !this.current || !this.hasKey(this.current)) {
+      return false;
+    }
+    const created = this.getKeyCreation(this.current);
+    return created !== undefined && this.now() / 1000 - created > period;
+  }
+
+  /**
+   * Warn that the current key of a keys file is older than its active period: the service does not write the file
+   */
+  protected warnRotationDue() {
+    if (this.isRotationDue()) {
+      this.warnOnce(
+        `rotation:${this.current}`,
+        `The current key of keysFile ${this.getKeysFile()} is older than its active period: rotate it with 'webda crypto rotate'`
+      );
+    }
+  }
+
+  /**
+   * Learn the keys the other instances created or removed, then rotate and retire
+   *
+   * The registry is read once per `keysRefresh` at most. A failure is logged and the loaded keys are kept: signing
+   * and verifying never depend on the registry being available.
+   */
+  protected async refreshKeys(): Promise<void> {
+    if (this.parameters.keysFile) {
+      await this.refreshKeysFile();
+      this.warnRotationDue();
+      return;
+    }
+    const now = this.now();
+    if (now < this.nextRefresh) {
+      return;
+    }
+    // Set first: the concurrent calls keep using the loaded keys
+    this.nextRefresh = now + this.parameters.keysRefresh * 1000;
+    if (await this.load()) {
+      await this.maintainKeys();
+    }
+  }
+
+  /**
+   * Replace the current key when it is older than its active period and remove the keys past their lifespan
+   */
+  protected async maintainKeys(): Promise<void> {
+    try {
+      if (this.isRotationDue()) {
+        const previous = this.current;
+        if (await this.createKey()) {
+          this.log("INFO", `Key ${previous} is older than its active period: key ${this.current} replaces it`);
+        }
+      }
+      const removed = await this.retireKeys();
+      if (removed.length) {
+        this.log("INFO", `Keys past their lifespan removed: ${removed.join(", ")}`);
+      }
+    } catch (err) {
+      this.log("WARN", `Cannot maintain the keys, keeping the loaded ones: ${err.message}`);
+    }
+  }
+
+  /**
+   * Whether the data encrypted with a key was re-encrypted with a newer one
+   * @param id - the key id
+   * @returns true once `webda crypto reencrypt` completed with a newer key
+   */
+  protected isReencrypted(id: string): boolean {
+    const created = this.getKeyCreation(id);
+    return created !== undefined && this.reencrypted !== undefined && created < this.reencrypted;
+  }
+
+  /**
+   * Remove keys from the storage
+   *
+   * A key is only removed once the data encrypted with it was re-encrypted, unless forced: a value encrypted with
+   * a removed key cannot be read anymore.
+   * @param options - what to remove
+   * @param options.all - every key but the current one, instead of the keys past their lifespan
+   * @param options.force - also the keys whose data was not reported re-encrypted
+   * @returns the ids removed
+   */
+  async retireKeys(options: { all?: boolean; force?: boolean } = {}): Promise<string[]> {
+    const force = options.force ?? this.parameters.retireWithoutReencryption;
+    const removed: string[] = [];
+    for (const id of Object.keys(this.keys ?? {})) {
+      if (id === this.current || !(options.all || this.isKeyExpired(id))) {
+        continue;
+      }
+      if (force || this.isReencrypted(id)) {
+        removed.push(id);
+      } else {
+        this.warnOnce(
+          `retire:${id}`,
+          `Key ${id} is kept to decrypt the data encrypted with it: run 'webda crypto reencrypt' so it can be removed`
+        );
+      }
+    }
+    if (removed.length) {
+      if (this.parameters.keysFile) {
+        await this.updateKeysFile(content => removed.forEach(id => delete content[`key_${id}`]));
+      } else {
+        for (const id of removed) {
+          await useRegistry().removeAttribute("keys", `key_${id}`);
+          delete this.keys[id];
+          delete this.jwks[id];
+        }
+      }
+    }
+    return removed;
   }
 
   /**
@@ -550,13 +862,14 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    *
    * Only the asymmetric public keys are published, the symmetric keys never leave the service. The `kid` matches the
    * one {@link jwtSign} writes for asymmetric tokens (`A<keyId>`), so any JOSE library can verify them. Keys of an
-   * old rotation stay published while they are in the registry: tokens they signed remain verifiable.
+   * old rotation stay published until their lifespan ends: tokens they signed remain verifiable.
    * @returns the key set
    */
   getJWKS(): { keys: JsonWebKey[] } {
     const algorithm = this.parameters.jwt?.algorithm;
     return {
       keys: Object.keys(this.keys || {})
+        .filter(k => !this.isKeyExpired(k))
         .map(k => {
           if (this.jwks[k] === undefined) {
             try {
@@ -698,8 +1011,31 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
           throw new Error(`keysFile ${file}: ${id}.${field} must be a string`);
         }
       }
+      if (content[id].created !== undefined && !Number.isFinite(content[id].created)) {
+        throw new Error(`keysFile ${file}: ${id}.created must be a number of seconds`);
+      }
     }
     return content;
+  }
+
+  /**
+   * Change the keys file: read, modify, write next to it then rename, so a reader never sees half a file
+   * @param update - modifies the content
+   */
+  protected async updateKeysFile(update: (content: KeysRegistry) => void): Promise<void> {
+    const file = this.getKeysFile();
+    const content = await this.readKeysFile(file);
+    update(content);
+    const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+    try {
+      await writeFile(temporary, JSON.stringify(content, undefined, 2), { mode: 0o600, flag: "wx" });
+      await rename(temporary, file);
+    } catch (err) {
+      await rm(temporary, { force: true });
+      throw new Error(`Cannot write keysFile ${file}: ${err.message}. Change it where the file is managed`);
+    }
+    this.keysFileSignature = undefined;
+    await this.refreshKeysFile();
   }
 
   /**
@@ -707,6 +1043,8 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param load - the keys
    */
   protected setKeys(load: KeysRegistry) {
+    this.reencrypted = typeof load.reencrypted === "number" ? load.reencrypted : undefined;
+    this.storedCurrent = load.current;
     this.keys = {};
     Object.keys(load)
       .filter(k => k.startsWith("key_"))
@@ -744,17 +1082,15 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @returns the result
    */
   async getCurrentKeys(): Promise<{ id: string; keys: KeysDefinition }> {
-    if (this.parameters.keysFile) {
-      // Pick up a new current key from an updated secret
-      await this.refreshKeysFile();
-    }
-    if (!this.keys || !this.current || !this.keys[this.current]) {
+    // Pick up a new current key from an updated secret or from another instance
+    await this.refreshKeys();
+    if (!this.keys || !this.current || !this.hasKey(this.current)) {
       let msg = "";
       if (!this.keys) {
         msg = ": No keys";
       } else if (!this.current) {
         msg = ": No current key";
-      } else if (!this.keys[this.current]) {
+      } else {
         msg = ": Current key does not match";
         msg += " (current=" + this.current + ", keys=[" + Object.keys(this.keys).join(",") + "])";
       }
@@ -772,6 +1108,9 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   public async hmac(data: string | any, keyId?: string): Promise<string> {
     if (typeof data !== "string") {
       data = JSONUtils.stringify(data);
+    }
+    if (keyId && !(await this.checkKey(keyId))) {
+      throw new Error("Unknown key");
     }
     const key = keyId ? { id: keyId, keys: this.keys[keyId] } : await this.getCurrentKeys();
     return key.id + "." + createHmac("sha256", key.keys.symetric).update(data).digest("hex");
@@ -823,41 +1162,55 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   }
 
   /**
-   * Check key
+   * Check that a key can verify
+   *
+   * An unknown id reads the registry only when it can be a key another instance just created: an id in the
+   * rotation format, newer than the current key and not ahead of the clock, and once per
+   * {@link UNKNOWN_KEY_RELOAD_INTERVAL} at most.
    * @param keyId - the key identifier
-   * @returns true if the condition is met
+   * @param allowExpired - accept a key past its lifespan that is still stored, to decrypt data at rest
+   * @returns true if the key is loaded and usable
    */
-  async checkKey(keyId: string): Promise<boolean> {
-    if (this.parameters.keysFile) {
-      // The file is the source of truth: a key removed from it is not accepted anymore
-      await this.refreshKeysFile();
-      return Object.hasOwn(this.keys, keyId);
-    }
-    if (!this.keys[keyId]) {
-      // Key is more recent than current one so try to reload
-      if (parseInt(keyId, 36) > this.age) {
-        await this.load();
+  async checkKey(keyId: string, allowExpired: boolean = false): Promise<boolean> {
+    // The file is the source of truth: a key removed from it is not accepted anymore
+    await this.refreshKeys();
+    if (!this.hasKey(keyId)) {
+      const now = this.now();
+      if (this.parameters.keysFile || !this.canBeNewKey(keyId) || now < this.unknownKeyReload) {
+        return false;
       }
-      // Key is still not found
-      if (!this.keys[keyId]) {
+      this.unknownKeyReload = now + UNKNOWN_KEY_RELOAD_INTERVAL;
+      await this.load();
+      if (!this.hasKey(keyId)) {
         return false;
       }
     }
-    return true;
+    return allowExpired || !this.isKeyExpired(keyId);
+  }
+
+  /**
+   * Whether an unknown key id can be a key created by another instance since the last read of the registry
+   * @param keyId - the key identifier
+   * @returns true when reading the registry can find it
+   */
+  protected canBeNewKey(keyId: string): boolean {
+    const time = parseKeyTime(keyId);
+    return time !== undefined && time > this.age && time <= this.now() / 1000 + MAX_CLOCK_SKEW;
   }
 
   /**
    * Get JWT key based on kid
    * @param header - the JWT header
    * @param callback - the callback function
+   * @param allowExpired - accept a key past its lifespan that is still stored
    */
-  public async getJWTKey(header, callback) {
+  public async getJWTKey(header, callback, allowExpired: boolean = false) {
     if (!header || typeof header.kid !== "string" || header.kid.length < 2) {
       callback(new Error("Unknown key"));
       return;
     }
     const keyId = header.kid.substring(1);
-    if (!(await this.checkKey(keyId))) {
+    if (!(await this.checkKey(keyId, allowExpired))) {
       callback(new Error("Unknown key"));
       return;
     }
@@ -878,12 +1231,23 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @returns the result
    */
   public async jwtVerify(token: string, options?: JWTOptions): Promise<string | any> {
+    return this.verifyToken(token, options, false);
+  }
+
+  /**
+   * JWT token verification
+   * @param token - the token
+   * @param options - the options
+   * @param allowExpired - accept a key past its lifespan that is still stored
+   * @returns the result
+   */
+  protected async verifyToken(token: string, options: JWTOptions, allowExpired: boolean): Promise<string | any> {
     // Encrypted configuration values (secretOrPublicKey) are unwrapped to plain strings
     options = SecretString.unwrap(options);
     return new Promise((resolve, reject) => {
       jwt.verify(
         token,
-        options?.secretOrPublicKey || this.getJWTKey.bind(this),
+        options?.secretOrPublicKey || ((header, callback) => this.getJWTKey(header, callback, allowExpired)),
         {
           ...options,
           secretOrPublicKey: undefined
@@ -1550,13 +1914,15 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       params.asymetricOptions
     );
     // Same id format as the registry rotation
-    const id = Math.floor(Date.now() / 1000).toString(36);
+    const created = Math.floor(Date.now() / 1000);
+    const id = created.toString(36);
     const keys = {
       current: id,
       [`key_${id}`]: {
         publicKey,
         privateKey,
-        symetric: randomBytes(params.symetricKeyLength / 8).toString("base64")
+        symetric: randomBytes(params.symetricKeyLength / 8).toString("base64"),
+        created
       }
     };
     try {
@@ -1574,11 +1940,14 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
 
   /**
    * Decrypt data
+   *
+   * A key past its lifespan still decrypts while it is stored: data at rest stays readable until it is
+   * re-encrypted.
    * @param token - the token
    * @returns the result
    */
   public async decrypt(token: string): Promise<any> {
-    const raw = await this.jwtVerify(token);
+    const raw = await this.verifyToken(token, undefined, true);
     const header = this.getJWTHeader(token);
     const input = typeof raw === "string" ? Buffer.from(raw, "base64") : Buffer.alloc(0);
     if (input.length <= 16 || !header || typeof header.kid !== "string" || !header.kid.startsWith("S")) {
@@ -1594,48 +1963,322 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   }
 
   /**
+   * Whether a value returned by {@link encrypt} must be encrypted again: its key is not the current one
+   * @param token - the encrypted value
+   * @returns true when {@link encrypt} would use another key
+   */
+  needsReencryption(token: string): boolean {
+    let kid: unknown;
+    try {
+      kid = this.getJWTHeader(token).kid;
+    } catch {
+      // Not a value of encrypt
+    }
+    return typeof kid !== "string" || kid.substring(1) !== this.current;
+  }
+
+  /**
+   * Encrypt again, with the current key, the encrypted values found in a record
+   * @param value - the record or one of its attributes, modified in place
+   * @param report - counts the values encrypted again and the failures
+   * @param dryRun - only count
+   * @param location - where the value is, for the logs
+   * @param seen - objects already visited
+   * @param depth - depth of value in the record
+   * @returns true when a value was changed
+   */
+  protected async reencryptValues(
+    value: any,
+    report: ReencryptionReport,
+    dryRun: boolean,
+    location: string,
+    seen: WeakSet<object> = new WeakSet(),
+    depth: number = 0
+  ): Promise<boolean> {
+    if (
+      value === null ||
+      typeof value !== "object" ||
+      ArrayBuffer.isView(value) ||
+      seen.has(value) ||
+      depth > REENCRYPTION_DEPTH
+    ) {
+      return false;
+    }
+    seen.add(value);
+    if (typeof value.__ciphertext === "string" && value.__ciphertext) {
+      if (!this.needsReencryption(value.__ciphertext)) {
+        return false;
+      }
+      try {
+        const encrypted = await this.encrypt(await this.decrypt(value.__ciphertext));
+        if (!dryRun) {
+          value.__ciphertext = encrypted;
+        }
+        report.reencrypted++;
+        return !dryRun;
+      } catch (err) {
+        report.failed++;
+        this.log("WARN", `Cannot re-encrypt ${location}: ${err.message}`);
+        return false;
+      }
+    }
+    let changed = false;
+    for (const key of Object.keys(value)) {
+      changed =
+        (await this.reencryptValues(value[key], report, dryRun, `${location}.${key}`, seen, depth + 1)) || changed;
+    }
+    return changed;
+  }
+
+  /**
+   * Encrypt again, with the current key, every `EncryptedField` of the stores
+   *
+   * Reads every record of the models that hold a behavior, and saves the attributes whose encrypted values use
+   * another key. When every value found is encrypted with the current key, it is recorded with the keys: the
+   * older keys can then be removed at the end of their lifespan. Safe to run again, and while the application
+   * runs.
+   * @param options - options
+   * @param options.dryRun - only count, write nothing
+   * @param options.all - read every model, not only the ones holding a behavior
+   * @returns the report
+   */
+  async reencryptStores(options: { dryRun?: boolean; all?: boolean } = {}): Promise<ReencryptionReport> {
+    const dryRun = !!options.dryRun;
+    const { id } = await this.getCurrentKeys();
+    const report: ReencryptionReport = { key: id, dryRun, scanned: 0, reencrypted: 0, failed: 0, complete: false };
+    const models = useApplication().getModels();
+    const registered = new Set<any>(Object.values(models));
+    await runAsSystem(async () => {
+      for (const [identifier, model] of Object.entries<any>(models)) {
+        // A model without primary key stores no record
+        if (!model.Metadata?.PrimaryKey?.length || !(options.all || model.Metadata.Relations?.behaviors?.length)) {
+          continue;
+        }
+        try {
+          for await (const record of model.iterate("")) {
+            // A record is also listed by the parents of its model: it is handled once, as its own model
+            if (record.constructor === model || !registered.has(record.constructor)) {
+              report.scanned++;
+              await this.reencryptRecord(record, report, `${identifier} ${JSON.stringify(record.getPrimaryKey())}`);
+            }
+          }
+        } catch (err) {
+          report.failed++;
+          this.log("WARN", `Cannot read the ${identifier} records: ${err.message}`);
+        }
+      }
+    });
+    report.complete = !dryRun && report.failed === 0 && this.current === id;
+    if (report.complete) {
+      await this.setReencrypted(this.getKeyCreation(id));
+    }
+    return report;
+  }
+
+  /**
+   * Encrypt again the encrypted values of a record, and save the attributes holding them
+   * @param record - the record
+   * @param report - counts the values encrypted again and the failures
+   * @param location - the model and key of the record, for the logs
+   */
+  protected async reencryptRecord(record: any, report: ReencryptionReport, location: string): Promise<void> {
+    const patch: Record<string, any> = {};
+    for (const attribute of Object.keys(record)) {
+      if (await this.reencryptValues(record[attribute], report, report.dryRun, `${location} ${attribute}`)) {
+        patch[attribute] = record[attribute];
+      }
+    }
+    if (Object.keys(patch).length) {
+      try {
+        await record.ref().patch(patch);
+      } catch (err) {
+        report.failed++;
+        this.log("WARN", `Cannot save ${location}: ${err.message}`);
+      }
+    }
+  }
+
+  /**
+   * Record that the data encrypted with the keys older than a key was re-encrypted
+   * @param created - creation time of that key
+   */
+  protected async setReencrypted(created: number | undefined): Promise<void> {
+    if (created === undefined) {
+      this.log("WARN", "The current key has no creation time: the re-encryption cannot be recorded");
+      return;
+    }
+    try {
+      if (this.parameters.keysFile) {
+        await this.updateKeysFile(content => {
+          content.reencrypted = created;
+        });
+      } else {
+        await useRegistry().setAttribute("keys", "reencrypted", created);
+      }
+      this.reencrypted = created;
+    } catch (err) {
+      this.log("WARN", `The re-encryption cannot be recorded, removing the older keys must be forced: ${err.message}`);
+    }
+  }
+
+  /**
+   * Wait until every instance uses the current key: an instance learns a new key within `keysRefresh`
+   */
+  protected async waitForCurrentKey(): Promise<void> {
+    const created = this.getKeyCreation(this.current);
+    const wait = created === undefined ? 0 : created + this.parameters.keysRefresh + 1 - this.now() / 1000;
+    if (wait > 0) {
+      this.log("INFO", `Waiting ${Math.ceil(wait)}s for the other instances to use key ${this.current}`);
+      await this.sleep(wait * 1000);
+    }
+  }
+
+  /**
+   * Encrypt again, with the current key, every `EncryptedField` of the stores
+   *
+   * Run it after a rotation and before the previous key reaches the end of its lifespan. See
+   * {@link reencryptStores}.
+   * @param dryRun - only count, write nothing
+   * @param all - read every model, not only the ones holding a behavior
+   * @returns 1 when a value could not be re-encrypted, 0 otherwise
+   */
+  @Command("crypto reencrypt", {
+    description: "Encrypt the encrypted fields of the stores again with the current key of the CryptoService"
+  })
+  async reencryptCommand(
+    /** @description Only count the values to encrypt again, write nothing */
+    dryRun: boolean = false,
+    /** @description Read every model, not only the ones holding a behavior */
+    all: boolean = false
+  ): Promise<number> {
+    if (!dryRun) {
+      await this.waitForCurrentKey();
+    }
+    const report = await this.reencryptStores({ dryRun, all });
+    this.log("INFO", "Re-encryption", report);
+    return report.failed ? 1 : 0;
+  }
+
+  /**
+   * Remove the keys past their lifespan from the storage, or every key but the current one
+   *
+   * A key whose data was not reported re-encrypted by `webda crypto reencrypt` is kept, unless forced.
+   * @param all - remove every key but the current one, whatever their age
+   * @param force - also remove the keys whose data was not reported re-encrypted: that data cannot be read anymore
+   * @returns 1 when a key was kept, 0 otherwise
+   */
+  @Command("crypto retire", {
+    description: "Remove the keys of the CryptoService past their lifespan, or all but the current one with --all"
+  })
+  async retireCommand(
+    /** @description Remove every key but the current one, whatever their age */
+    all: boolean = false,
+    /** @description Also remove the keys whose data was not re-encrypted: that data cannot be read anymore */
+    force: boolean = false
+  ): Promise<number> {
+    await this.load();
+    const candidates = Object.keys(this.keys ?? {}).filter(id => id !== this.current && (all || this.isKeyExpired(id)));
+    const removed = await this.retireKeys({ all, force });
+    this.log("INFO", `Keys removed: ${removed.join(", ") || "none"}`);
+    const kept = candidates.filter(id => !removed.includes(id));
+    if (kept.length) {
+      this.log("ERROR", `Keys kept, run 'webda crypto reencrypt' first or use --force: ${kept.join(", ")}`);
+    }
+    return kept.length ? 1 : 0;
+  }
+
+  /**
    * Get next id
    * @returns the result
    */
   getNextId(): { id: string; age: number } {
-    // Should be good for years as 8char
-    const age = Math.floor(Date.now() / 1000);
+    // A clock behind the one that created the current key still gives a newer id
+    const age = Math.max(Math.floor(this.now() / 1000), (this.age || 0) + 1);
     return { age, id: age.toString(36) };
   }
 
   /**
-   * Rotate keys
+   * Create a key and make it the current one
+   *
+   * The registry only takes it when its current key is still the one this instance knows: when several
+   * instances rotate together one key wins, and the others load it.
+   * @returns true when the key created by this instance is the current one
    */
-  async rotate() {
-    if (this.parameters.keysFile) {
-      throw new Error(`Cannot rotate keys read from keysFile ${this.getKeysFile()}: update the file instead`);
-    }
+  protected async createKey(): Promise<boolean> {
     const { age, id } = this.getNextId();
+    const key = { ...this.generateAsymetricKeys(), symetric: this.generateSymetricKey(), created: age };
+    if (this.parameters.keysFile) {
+      await this.updateKeysFile(content => {
+        content[`key_${id}`] = key;
+        content.current = id;
+      });
+      return this.current === id;
+    }
     const registry = useRegistry();
     const next: KeysRegistry = {
       current: id,
       rotationInstance: useCore().getInstanceId()
     };
-    next[`key_${id}`] = {
-      ...this.generateAsymetricKeys(),
-      symetric: this.generateSymetricKey()
-    };
-    if (!(await registry.exists("keys"))) {
-      this.current = `init-${useCore().getInstanceId()}`;
-      await registry.put("keys", { current: this.current });
-    }
+    next[`key_${id}`] = key;
     try {
-      await registry.patch("keys", next, "current", this.current);
+      if (!(await registry.exists("keys"))) {
+        this.storedCurrent = `init-${useCore().getInstanceId()}`;
+        await registry.put("keys", { current: this.storedCurrent });
+      }
+      await registry.patch("keys", next, "current", this.storedCurrent);
       this.keys ??= {};
-      this.keys[id] = next[`key_${id}`];
-      this.current = id;
+      this.keys[id] = key;
+      this.current = this.storedCurrent = id;
       this.age = age;
+      return true;
     } catch (err) {
       useLog("TRACE", "Failed to rotate keys", err);
       // Reload as something else has modified
       await this.load();
-      await this.getCurrentKeys();
+      return false;
     }
+  }
+
+  /**
+   * Replace the current key by a new one
+   *
+   * The previous keys keep verifying and decrypting until the end of their lifespan. After a leak, `retire`
+   * removes them now: the tokens and sessions they signed stop working at once, on the other instances within
+   * `keysRefresh`. The encrypted fields of the stores are first encrypted again with the new key; `force` skips
+   * it and removes the keys whatever they still protect.
+   * @param retire - remove the previous keys once their data is encrypted with the new key
+   * @param force - with retire, remove the previous keys without re-encrypting
+   */
+  @Command("crypto rotate", {
+    description: "Replace the current key of the CryptoService, and remove the previous ones with --retire"
+  })
+  async rotate(
+    /** @description Remove the previous keys now, once the stores are encrypted again with the new key */
+    retire: boolean = false,
+    /** @description With --retire, remove the previous keys without re-encrypting: their data cannot be read anymore */
+    force: boolean = false
+  ): Promise<void> {
+    if (!(await this.createKey())) {
+      // Fails when the stored keys are not usable
+      const { id } = await this.getCurrentKeys();
+      throw new Error(`The keys were not rotated: key ${id} was made current by another instance, or the store failed`);
+    }
+    this.log("INFO", `Key ${this.current} is now the current key`);
+    if (!retire) {
+      return;
+    }
+    if (!force) {
+      await this.waitForCurrentKey();
+      const report = await this.reencryptStores();
+      this.log("INFO", "Re-encryption", report);
+      if (!report.complete) {
+        throw new Error(
+          "The previous keys are kept: some values could not be re-encrypted. Use --force to remove them anyway"
+        );
+      }
+    }
+    const removed = await this.retireKeys({ all: true, force });
+    this.log("INFO", `Keys removed: ${removed.join(", ") || "none"}`);
   }
 }
 

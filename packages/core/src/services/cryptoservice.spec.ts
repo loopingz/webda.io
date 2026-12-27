@@ -77,7 +77,8 @@ class CryptoServiceTest extends WebdaApplicationTest {
   @test
   async failedRotation() {
     // Check failed rotate
-    await useRegistry().put("keys", { current: "123" });
+    // An id of this time: the keys the next tests create after it are not past their lifespan
+    await useRegistry().put("keys", { current: Math.floor(Date.now() / 1000).toString(36) });
     await assert.rejects(() => useCrypto().rotate(), /Current key does not match/);
   }
 
@@ -98,8 +99,9 @@ class CryptoServiceTest extends WebdaApplicationTest {
   async jwks() {
     const crypto = useCrypto();
     this.stub(crypto, "getNextId").callsFake(this.nextIdStub(crypto));
-    // Start from a valid current key whatever the previous tests did
+    // Start from a valid current key whatever the previous tests did, and from the keys of the registry
     await crypto.rotate();
+    await crypto.load();
     const ctx = await this.newContext();
     await crypto.serveJWKS(ctx);
     let body = JSON.parse(<string>ctx.getResponseBody());
@@ -458,9 +460,15 @@ class CryptoServiceKeysFileTest extends WebdaApplicationTest {
   async noRotation() {
     this.writeKeys({ current: "k1", key_k1: newKeySet() });
     const crypto = await this.newService({ autoCreate: true, autoRotate: 1 });
-    await assert.rejects(() => crypto.rotate(), /keysFile/);
+    // The service never writes the file by itself
+    await crypto.getCurrentKeys();
     assert.strictEqual(crypto.current, "k1");
     assert.deepStrictEqual(Object.keys(crypto.keys), ["k1"]);
+    // The operator command does
+    await crypto.rotate();
+    assert.notStrictEqual(crypto.current, "k1");
+    assert.deepStrictEqual(Object.keys(crypto.keys).sort(), ["k1", crypto.current].sort());
+    assert.strictEqual(JSON.parse(readFileSync(this.file, "utf-8")).current, crypto.current);
   }
 
   @test
@@ -854,6 +862,7 @@ class CryptoConfigurationTest {
 
     // 2. getCurrentKeys with keys set and current undefined (line 756)
     svc.current = undefined;
+    svc.nextRefresh = Infinity;
     await assert.rejects(() => svc.getCurrentKeys(), /No current key/);
 
     // 3. load() when keysFile is set (line 619)

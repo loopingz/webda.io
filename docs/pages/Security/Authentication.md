@@ -309,7 +309,9 @@ useService("google").on("GoogleAuth.Tokens", async ({ tokens, context }) => {
 CryptoService: `await field.set(value)`, `await field.get()`, `field.clear()`, `field.isSet()`. Only `__ciphertext`
 is stored (server-only, never in an API output): the JSON value encrypted with the current symmetric key (random IV)
 inside a JWT signed with that key, so tampering is detected. Values encrypted before a key rotation still decrypt
-while the old key is in the CryptoService registry. Declare it like any behavior: `secret: EncryptedField<MyType>;`.
+while the old key is in the CryptoService registry; a value read with an old key is encrypted again with the current
+one (and saved, when the field is an attribute of a stored model), and `webda crypto reencrypt` does it for the
+values nobody reads, see [key rotation](../Concepts/Services/CryptoService.md#rotation). Declare it like any behavior: `secret: EncryptedField<MyType>;`.
 **Every instance must share the CryptoService keys** (the `Registry` store): an instance without the key cannot
 decrypt. When the Registry is in the same database as the encrypted data, read the keys from a secret file with
 the CryptoService `keysFile` parameter, so a database dump does not contain them (see

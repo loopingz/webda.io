@@ -488,6 +488,10 @@ class HawkServiceTest extends WebdaApplicationTest {
     const saved = Reflect.get(ctx.getSession(), "bouzouf");
     Reflect.set(ctx.getSession(), "bouzouf", 123);
     await assert.rejects(() => test._redirect(ctx), /Invalid session key/);
+    // A secret bound to a key the CryptoService does not have anymore is replaced
+    Reflect.set(ctx.getSession(), "bouzouf", "retired.secret");
+    await test._redirect(ctx);
+    assert.ok(String(Reflect.get(ctx.getSession(), "bouzouf")).startsWith(`${useCrypto().current}.`));
     Reflect.set(ctx.getSession(), "bouzouf", saved);
     test.getParameters().dynamicSessionKey = undefined;
     await assert.rejects(() => test._redirect(ctx), /Dynamic session key is not configured/);

@@ -125,6 +125,8 @@ export class User extends UuidModel {
   /**
    * Client representation: private fields are never sent; the email is added for the owner only
    */
+  toJSON(): User; // What is sent, for the output schema
+  toJSON(): any;
   toJSON(): any {
     const { __password: _hash, __email: email, ...profile } = this as any;
     let viewer: string | undefined;

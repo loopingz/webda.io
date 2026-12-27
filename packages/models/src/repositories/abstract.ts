@@ -23,7 +23,7 @@ import type {
   MetricSpec
 } from "../aggregation.js";
 import { ModelTypeResolver, useTypeResolver, WEBDA3_ROOT_IDENTIFIER } from "../types-resolver.js";
-import { isServerOnlyPath } from "../visibility.js";
+import { isServerOnlyPath, serverOnlySchemas } from "../visibility.js";
 import { getTimestamps } from "../timestamps.js";
 import type { QueryExecutionInfo, QueryMonitorOptions, QueryOperation } from "./monitoring.js";
 
@@ -542,7 +542,7 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
         if (segments[0] === "__type" || segments.some(s => s in Object.prototype || s === "prototype")) {
           throw new WebdaQL.WebdaQLError(`UPDATE cannot set the reserved field '${field}'`);
         }
-        if (isServerOnlyPath((this.model as any)?.Metadata?.Schemas?.ServerOnly, segments)) {
+        if (serverOnlySchemas(this.model).some(schema => isServerOnlyPath(schema, segments))) {
           throw new WebdaQL.WebdaQLError(`UPDATE cannot set the server-only field '${field}'`);
         }
         // The same field twice, or a field and one of its children: the result would depend on the store

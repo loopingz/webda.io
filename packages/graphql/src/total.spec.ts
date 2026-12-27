@@ -8,6 +8,11 @@ import { GraphQLService } from "./graphql.service.js";
  * Owner-only rows (complete permission query: partial false), linked to a parent
  */
 class Entry extends OwnerModel {
+  // The parent is not sent to clients: the relation condition is the server's
+  static Metadata: any = {
+    ...OwnerModel.Metadata,
+    Schemas: { Output: { properties: { uuid: { type: "string" } } } }
+  };
   parent: string;
 }
 Entry.registerSerializer();

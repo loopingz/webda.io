@@ -1261,6 +1261,14 @@ class DomainServiceTest extends WebdaApplicationTest {
     };
     assert.deepStrictEqual(getServerOnlyAttributes(account), ["passwordHash"]);
     assert.deepStrictEqual(getServerOnlyAttributes(null), []);
+    // The ones of the parent classes too, whatever the module of the class says
+    class Parent {
+      static Metadata: any = { Schemas: { ServerOnly: { properties: { secret: { serverOnly: true }, held: {} } } } };
+    }
+    class Child extends Parent {
+      static Metadata: any = { Schemas: {} };
+    }
+    assert.deepStrictEqual(getServerOnlyAttributes(Child), ["secret"]);
     // Metadata without schemas
     assert.deepStrictEqual(getReadOnlyAttributes({ Metadata: {} }), []);
     assert.deepStrictEqual(getServerOnlyAttributes({ Metadata: {} }), []);

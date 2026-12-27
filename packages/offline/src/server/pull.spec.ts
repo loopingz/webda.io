@@ -125,14 +125,21 @@ class PullTest extends SyncTest {
   }
 
   @test
-  async rejectsPrivateFields() {
+  async rejectsHiddenFields() {
+    // Stored and not in the output schema: refused whether a note matches or not
+    await Note.create({ title: "a", status: "open", margin: "hidden" } as any);
+    for (const value of ["hidden", "other"]) {
+      const scope = { model: "Test/Note", query: `margin = '${value}'` };
+      await assert.rejects(() => this.op("Sync.Pull", { scopes: [scope] }), /Unknown field "margin"/);
+      await assert.rejects(() => this.op("Sync.Snapshot", { scope }), /Unknown field "margin"/);
+    }
     await assert.rejects(
       () => this.op("Sync.Pull", { scopes: [{ model: "Test/Note", query: "__secret = 'a'" }] }),
-      /Private/
+      /Unknown field "__secret"/
     );
     await assert.rejects(
       () => this.op("Sync.Snapshot", { scope: { model: "Test/Note", query: "__secret = 'a'" } }),
-      /Private/
+      /Unknown field "__secret"/
     );
   }
 

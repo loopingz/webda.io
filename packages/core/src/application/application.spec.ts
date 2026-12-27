@@ -307,6 +307,59 @@ class ApplicationTest extends WebdaInternalTest {
   }
 
   @test
+  async loadModuleWarnsOfFormerCompiler() {
+    const root = mkdtempSync(path.join(tmpdir(), "webda-former-"));
+    const write = (file: string, content: object) => {
+      mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      writeFileSync(path.join(root, file), JSON.stringify(content));
+    };
+    write("package.json", { name: "app" });
+    // Only says how to read the files: not the package
+    write("lib/package.json", { type: "module" });
+    write("node_modules/former/package.json", { name: "former" });
+    write("node_modules/current/package.json", { name: "current" });
+    const app = new TestInternalApplication(__dirname + "/../../test/config.json");
+    const model = (Import: string, Output?: any) => ({ Import, Ancestors: [], Subclasses: [], Schemas: { Output } });
+    const models: any = {
+      "App/One": model("lib/one:One", { $webda: "toDto$auto" }),
+      "App/Two": model("lib/two:Two", { $webda: "toDto$return" }),
+      "Former/One": model("node_modules/former/lib/one:One", { $webda: "toDto$auto" }),
+      "Current/One": model("node_modules/current/lib/one:One", { $webda: "toDTO$auto" }),
+      "Current/Bare": model("node_modules/current/lib/bare:Bare", {}),
+      "Current/None": model("node_modules/current/lib/none:None"),
+      "Current/Older": { Import: "node_modules/current/lib/older:Older", Ancestors: [], Subclasses: [] }
+    };
+    for (const id of Object.keys(models)) {
+      app.getModels()[id] = <any>class extends CoreModel {};
+    }
+    const logs = new MemoryLogger(app.getWorkerOutput(), "WARN");
+    const warnings = () =>
+      logs
+        .getMessages()
+        .map(m => m.log?.args.join(" "))
+        .filter(message => message?.includes("former version"));
+    const message = (name: string) =>
+      `Module '${name}' was built by a former version of the Webda compiler: @serverOnly attributes that its models ` +
+      "hold from another package may be sent to clients, and clients cannot filter its models. " +
+      "Upgrade this module if it is a dependency, then rebuild the application";
+    try {
+      app["warnFormerModules"](undefined, root);
+      assert.deepStrictEqual(warnings(), []);
+      await app.loadModule(<any>{ models, schemas: {} }, root);
+      assert.deepStrictEqual(warnings(), [message("app"), message("former")]);
+      // The merged modules are loaded again when the application starts
+      await app.loadModule(<any>{ models, schemas: {} }, root);
+      assert.strictEqual(warnings().length, 2);
+      // A bundle has no package.json: the namespace tells the module
+      app["warnFormerModules"](<any>{ "Bundled/One": models["App/One"] }, path.parse(root).root);
+      assert.deepStrictEqual(warnings().slice(2), [message("Bundled")]);
+    } finally {
+      logs.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  @test
   async configurationFactoriesNotInherited() {
     const app = new TestInternalApplication(__dirname + "/../../test/config.json");
     class ParentModda {}

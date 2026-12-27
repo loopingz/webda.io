@@ -201,6 +201,7 @@ export class SyncTest extends WebdaApplicationTest {
       Events: [],
       Schemas: {
         Input: <any>NOTE_SCHEMA,
+        Output: <any>NOTE_SCHEMA,
         // What the compiler generates for `@serverOnly`
         ServerOnly: <any>{ properties: { __secret: { serverOnly: true }, __private: { serverOnly: true } } }
       },

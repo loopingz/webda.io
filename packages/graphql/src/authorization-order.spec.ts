@@ -114,7 +114,7 @@ class GraphQLAuthorizationOrderTest extends WebdaApplicationTest {
       Relations: {},
       PrimaryKey: ["uuid"],
       Events: ["test"],
-      Schemas: { Input: schema },
+      Schemas: { Input: schema, Output: schema },
       Actions: {},
       Import: "",
       Plural: "Memos",

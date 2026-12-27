@@ -784,6 +784,15 @@ class GraphQLPublicFormTest extends WebdaApplicationTest {
   }
 
   @test
+  aSubclassHidesWhatItsParentKeepsForTheServer() {
+    // Written by a former compiler: its module does not say what the parent keeps
+    class Former extends Account {}
+    const metadata = { ...(Account as any).Metadata, Schemas: { Output: {} } };
+    Object.defineProperty(Former, "Metadata", { value: metadata });
+    assert.ok(hidesAttributes(new Former()));
+  }
+
+  @test
   hidingModels() {
     assert.deepStrictEqual(
       [

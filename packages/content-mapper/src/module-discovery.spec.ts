@@ -10,7 +10,7 @@ import {
   buildModelMetadata,
   buildRelations,
   classTree,
-  dependencyModelName,
+  dependencyModel,
   discoverWebdaObjects,
   exportedName,
   packageOf,
@@ -179,25 +179,25 @@ describe("dependency models", () => {
       }
     });
     // A source file matches its compiled counterpart
-    expect(dependencyModelName(join(root, "src", "models", "owned.ts"), "Owned", tmp)).toBe("Dep/Owned");
-    expect(dependencyModelName(join(root, "src", "models", "exact.ts"), "Exact", tmp)).toBe("Dep/Exact");
-    expect(dependencyModelName(join(root, "lib", "models", "owned.d.ts"), "Owned", tmp)).toBe("Dep/Owned");
+    expect(dependencyModel(join(root, "src", "models", "owned.ts"), "Owned", tmp)?.name).toBe("Dep/Owned");
+    expect(dependencyModel(join(root, "src", "models", "exact.ts"), "Exact", tmp)?.name).toBe("Dep/Exact");
+    expect(dependencyModel(join(root, "lib", "models", "owned.d.ts"), "Owned", tmp)?.name).toBe("Dep/Owned");
     // A default export is trusted when its model name matches the class
-    expect(dependencyModelName(join(root, "src", "models", "defaulted.ts"), "Defaulted", tmp)).toBe("Dep/Defaulted");
-    expect(dependencyModelName(join(root, "src", "models", "defaulted.ts"), "Other", tmp)).toBeUndefined();
-    expect(dependencyModelName(join(root, "src", "models", "unknown.ts"), "Unknown", tmp)).toBeUndefined();
+    expect(dependencyModel(join(root, "src", "models", "defaulted.ts"), "Defaulted", tmp)?.name).toBe("Dep/Defaulted");
+    expect(dependencyModel(join(root, "src", "models", "defaulted.ts"), "Other", tmp)).toBeUndefined();
+    expect(dependencyModel(join(root, "src", "models", "unknown.ts"), "Unknown", tmp)).toBeUndefined();
   });
 
   it("ignores the compiled project itself and packages without models", () => {
     const root = dependency("self", { models: { "Self/A": { Import: "lib/a:A" } } });
-    expect(dependencyModelName(join(root, "src", "a.ts"), "A", root)).toBeUndefined();
+    expect(dependencyModel(join(root, "src", "a.ts"), "A", root)).toBeUndefined();
     const bare = dependency("bare");
-    expect(dependencyModelName(join(bare, "src", "a.ts"), "A", tmp)).toBeUndefined();
+    expect(dependencyModel(join(bare, "src", "a.ts"), "A", tmp)).toBeUndefined();
     const broken = dependency("broken", "{ not json");
-    expect(dependencyModelName(join(broken, "src", "a.ts"), "A", tmp)).toBeUndefined();
+    expect(dependencyModel(join(broken, "src", "a.ts"), "A", tmp)).toBeUndefined();
     const empty = dependency("empty", {});
-    expect(dependencyModelName(join(empty, "src", "a.ts"), "A", tmp)).toBeUndefined();
-    expect(dependencyModelName(join(tmp, "loose", "a.ts"), "A", tmp)).toBeUndefined();
+    expect(dependencyModel(join(empty, "src", "a.ts"), "A", tmp)).toBeUndefined();
+    expect(dependencyModel(join(tmp, "loose", "a.ts"), "A", tmp)).toBeUndefined();
   });
 });
 

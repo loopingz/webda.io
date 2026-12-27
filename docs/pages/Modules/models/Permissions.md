@@ -322,7 +322,7 @@ export class Draft extends UuidModel {
 
 A query (`<Plural>.Query`, the GraphQL list query, relation sub-queries and query subscriptions) is checked, then filtered:
 
-- a client query that reads a **`@serverOnly` attribute** at any depth, in its filter or its `ORDER BY` (`passwordHash = '...'`, `profile.secret LIKE 'a%'`), is a `400`: matching rows would reveal the field value. The `filter` argument of GraphQL links and maps follows the same rule (`BAD_USER_INPUT`);
+- a client query that reads an attribute **that is not in the output schema** of the model, at any depth, in its filter or its `ORDER BY` (`passwordHash = '...'`, `profile.secret LIKE 'a%'`), is a `400`: matching rows would reveal the value. This covers the `@serverOnly` attributes and the ones the declared `toDTO()` leaves out ([rule](../../Concepts/Models/Models.md#what-a-client-query-can-read)). The `filter` argument of GraphQL links and maps follows the same rule (`BAD_USER_INPUT`);
 - its `LIMIT` is capped at `MAX_QUERY_LIMIT` (1000);
 - a model defining neither `canAct` form gets an empty result: the store is not asked.
 

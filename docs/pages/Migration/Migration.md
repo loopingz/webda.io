@@ -426,8 +426,9 @@ deleted. **Add `getTombstoneAttributes()` to every synced model**: it returns th
 Without it, clients are not told that an object was deleted and keep it until they resync; the service logs a warning at
 start for these models.
 
-Clients now resync at least once every `resyncInterval` (`1d` by default), and once after the upgrade, since the cursors
-of the former version are not accepted. Expect these extra reads. See
+Clients now resync at least once every `resyncInterval` (`1d` by default). The cursors of the former version are
+accepted: these clients resync at random times within the first interval after the upgrade. Expect these extra reads, up
+to two resyncs per client and per day. See
 [What is kept of a deleted object](../Modules/offline/README.md#what-is-kept-of-a-deleted-object).
 
 ## Node.js

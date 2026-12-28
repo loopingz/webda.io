@@ -44,7 +44,7 @@
           },
           "resyncInterval": {
             "default": "1d",
-            "description": "How long a client syncs from its changes before it is made to resync: the time within which it drops an object\nit was not told about, deleted or no longer readable",
+            "description": "How long a client syncs from its changes at most before it is made to resync: the time within which it drops an\nobject it was not told about, deleted or no longer readable. Each resync takes place at a random time in the\nsecond half of the interval, so the clients do not resync together. At least 10 minutes: a client has to end its\nsnapshots before the next resync.",
             "type": "string"
           },
           "retention": {

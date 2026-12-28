@@ -63,8 +63,10 @@ export class SyncServiceParameters extends ServiceParameters {
    */
   retention: string;
   /**
-   * How long a client syncs from its changes before it is made to resync: the time within which it drops an object
-   * it was not told about, deleted or no longer readable
+   * How long a client syncs from its changes at most before it is made to resync: the time within which it drops an
+   * object it was not told about, deleted or no longer readable. Each resync takes place at a random time in the
+   * second half of the interval, so the clients do not resync together. At least 10 minutes: a client has to end its
+   * snapshots before the next resync.
    * @default "1d"
    */
   resyncInterval: string;
@@ -164,6 +166,11 @@ function withoutUnsafeKeys(value: any): any {
 const MAX_PENDING_DELETES = 1000;
 
 /**
+ * Shortest `resyncInterval`, in milliseconds
+ */
+const MIN_RESYNC_INTERVAL = 600000;
+
+/**
  * Seq width: epoch milliseconds zero-padded to 15 digits
  */
 const SEQ_WIDTH = 15;
@@ -242,6 +249,9 @@ export class SyncService extends Service<SyncServiceParameters> {
    */
   async init(): Promise<this> {
     await super.init();
+    if (parseDuration(this.parameters.resyncInterval) < MIN_RESYNC_INTERVAL) {
+      throw new Error(`SyncService: resyncInterval must be at least ${MIN_RESYNC_INTERVAL / 60000}m`);
+    }
     for (const id of this.parameters.models) {
       // Throws "Undefined model <id>" for an unknown one
       const model = useModel(id);
@@ -618,12 +628,32 @@ export class SyncService extends Service<SyncServiceParameters> {
   /**
    * Read the cursor of a pull
    * @param cursor - the cursor the client sent
-   * @returns its parts, nothing for an absent cursor or one without the time of a resync (a former version): the
-   * client has to resync
+   * @returns its parts, no `since` for an absent or malformed cursor: the client has to resync
    */
   protected parseCursor(cursor?: string): { since?: string; origin: string } {
-    const [, since, origin = ""] = /^([^~]+)~(\d+)$/.exec(cursor ?? "") ?? [];
-    return { since, origin };
+    // `seqAt()` or `nextSeq()`, then the time
+    const match = /^(\d{15}(?:-[^~]*)?)(?:~(\d{15}))?$/.exec(cursor ?? "");
+    // A cursor of a former version has no time: these clients all come back after the upgrade, and resync over a
+    // whole interval
+    return { since: match?.[1], origin: match?.[2] ?? this.randomOrigin(1) };
+  }
+
+  /**
+   * Random number, to spread the resyncs
+   * @returns a number from 0 included to 1 excluded
+   */
+  protected random(): number {
+    return Math.random();
+  }
+
+  /**
+   * Choose the time a client is considered to have resynced: in the past, so its next resync comes before the end of
+   * `resyncInterval` and not at the same time as the one of the other clients
+   * @param part - the part of the interval to choose in
+   * @returns the time
+   */
+  protected randomOrigin(part: number): string {
+    return this.seqAt(Date.now() - this.random() * part * parseDuration(this.parameters.resyncInterval));
   }
 
   /**
@@ -632,7 +662,7 @@ export class SyncService extends Service<SyncServiceParameters> {
    * @returns true when the client has to resync
    */
   protected isExpired(origin: string): boolean {
-    return origin < this.seqAt(Date.now() - parseDuration(this.parameters.resyncInterval));
+    return origin <= this.seqAt(Date.now() - parseDuration(this.parameters.resyncInterval));
   }
 
   /**
@@ -823,7 +853,7 @@ export class SyncService extends Service<SyncServiceParameters> {
     const settle = this.seqAt(Date.now() - parseDuration(this.parameters.overlap));
     const { since, origin } = this.parseCursor(cursor);
     if (since === undefined || since < this.horizon() || this.isExpired(origin)) {
-      const resynced = this.formatCursor(settle, this.seqAt(Date.now()));
+      const resynced = this.formatCursor(settle, this.randomOrigin(0.5));
       return { upserts: [], evicts: [], cursor: resynced, hasMore: false, resync: true };
     }
     const pageSize = Math.min(

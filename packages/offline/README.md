@@ -158,15 +158,28 @@ The permission is asked on an object that only has the kept attributes. Any othe
 attribute, a list of the attributes (`Object.keys`, a spread, `for...in`), `toJSON()`, `toDTO()` or a write. The service
 then logs a warning, once for each access, that says what the permission used.
 
+Two things are outside of this protection, because the object is not what the permission uses:
+
+- a permission that reads the object again from the store (`object.ref().get()`, `refresh()`, a query), or reads data
+  deleted with it, gets what the store answers after the delete, which is nothing;
+- a permission that catches errors and then accepts can hide an error that is not a refused access, such as the one of a
+  missing object, of `structuredClone(object)` or of a `#private` field.
+
+In `canAct(context, "get")`, read the attributes of the object only, and refuse in a `catch`.
+
 ### When a client is not told
 
 A client is not told about an object it may no longer read, about a delete made with `deleteMany`, and about a delete
 that has nothing kept: the model has no `getTombstoneAttributes()`, its permission uses something else, or `forget` was
 called. The client keeps its copy until it resyncs.
 
-The server makes each client resync `resyncInterval` (`1d` by default) after its previous resync, however often it
-pulls. A resync reads every object of the scopes again: a shorter interval removes these copies sooner and costs more
-reads. A client that is offline drops them when it connects again.
+The server makes each client resync at the latest `resyncInterval` (`1d` by default, at least `10m`) after its previous
+resync, however often it pulls. Each resync comes at a random time in the second half of the interval, so the clients
+do not resync together. A client that is offline drops these copies when it connects again.
+
+A resync reads every object of the scopes again. With the default interval, count up to two resyncs per client and per
+day: 1000 clients with 500 objects each are at most a million reads, and permission checks, per day. A shorter interval
+removes the copies sooner and costs more reads.
 
 ### Erasure requests
 

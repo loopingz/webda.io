@@ -369,6 +369,8 @@ class TombstoneTest extends SyncTest {
     let hours = 0;
     let resyncs = 0;
     const clock = vi.spyOn(Date, "now").mockImplementation(() => start + hours * 3600 * 1000);
+    // The longest life of a cursor
+    const random = vi.spyOn(this.sync as any, "random").mockReturnValue(0);
     const call = async (operation: string, body: any) => {
       const ctx = new UserContext(user, body);
       await ctx.init();
@@ -392,7 +394,10 @@ class TombstoneTest extends SyncTest {
     return {
       keys,
       resyncs: () => resyncs,
-      stop: () => clock.mockRestore(),
+      stop: () => {
+        random.mockRestore();
+        clock.mockRestore();
+      },
       hour: async () => {
         hours++;
         const other: any = await (model === "Test/Silent" ? Silent : Note).create({ title: `at ${hours}` } as any);
@@ -442,13 +447,122 @@ class TombstoneTest extends SyncTest {
   }
 
   @test
-  async cursorsOfAFormerVersionResync() {
-    for (const cursor of [this.sync.seqAt(Date.now()), `${this.sync.seqAt(Date.now())}~x`, "~"]) {
+  async malformedCursorsResync() {
+    for (const cursor of [`${this.sync.seqAt(Date.now())}~x`, "~", "abc", `${this.sync.seqAt(Date.now())}~1`]) {
       const res = await this.op("Sync.Pull", { scopes: [{ model: "Test/Note" }], cursor });
       assert.strictEqual(res.resync, true, cursor);
       const next = await this.op("Sync.Pull", { scopes: [{ model: "Test/Note" }], cursor: res.cursor });
       assert.ok(!next.resync);
       assert.strictEqual(next.cursor.split("~")[1], res.cursor.split("~")[1], "a pull does not extend it");
+    }
+  }
+
+  @test
+  async aCursorNeverOutlivesTheInterval() {
+    const start = Date.now();
+    const day = 24 * 3600 * 1000;
+    let now = start;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const random = vi.spyOn(this.sync as any, "random");
+    const pull = async (cursor?: string) => this.op("Sync.Pull", { scopes: [{ model: "Test/Note" }], cursor });
+    try {
+      // The extremes of the random source: the whole interval, and half of it
+      for (const [value, life] of [
+        [0, day],
+        [1 - Number.EPSILON, day / 2]
+      ]) {
+        now = start;
+        random.mockReturnValue(value);
+        const { cursor } = await pull();
+        now = start + life - 1000;
+        assert.ok(!(await pull(cursor)).resync, `${value}: still valid`);
+        now = start + life;
+        assert.strictEqual((await pull(cursor)).resync, true, `${value}: expired`);
+      }
+      // A cursor of a former version gets a time at the first pull, and at most the whole interval
+      now = start;
+      random.mockReturnValue(0);
+      const former = await pull(this.sync.seqAt(start - 1000));
+      assert.ok(!former.resync);
+      now = start + day;
+      assert.strictEqual((await pull(former.cursor)).resync, true);
+      // It is refused once older than the retention
+      assert.strictEqual((await pull(this.sync.seqAt(now - 31 * day))).resync, true);
+    } finally {
+      random.mockRestore();
+      clock.mockRestore();
+    }
+  }
+
+  @test
+  async theResyncsOfTheClientsAreSpread() {
+    const hour = 3600 * 1000;
+    const start = Date.now();
+    let now = start;
+    // Park-Miller generator: the same sequence for every run
+    let seed = 42;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const random = vi
+      .spyOn(this.sync as any, "random")
+      .mockImplementation(() => (seed = (seed * 48271) % 2147483647) / 2147483647);
+    // Only the cursors matter here: no change to read
+    const validate = vi.spyOn(this.sync as any, "validateScopes").mockResolvedValue([{ model: "Test/Note" }]);
+    const query = vi.spyOn(SyncChange, "query").mockResolvedValue({ results: [] } as any);
+    const count = 200;
+    const scopes = [{ model: "Test/Note" }];
+    const simulate = async (cursors: (string | undefined)[]) => {
+      const last = cursors.map(() => now);
+      const perHour: number[] = [];
+      for (let h = 0; h < 72; h++) {
+        let resyncs = 0;
+        for (let i = 0; i < count; i++) {
+          const res = await this.sync.pull(scopes, cursors[i]);
+          cursors[i] = res.cursor;
+          if (!res.resync) continue;
+          resyncs++;
+          assert.ok(now - last[i] <= 24 * hour, "never later than the interval");
+          last[i] = now;
+        }
+        perHour.push(resyncs);
+        now += hour;
+      }
+      assert.ok(
+        last.every(time => now - hour - time < 24 * hour),
+        "no client is left out"
+      );
+      return perHour;
+    };
+    try {
+      // After an upgrade, every client comes back with a cursor of the former version
+      const upgrade = await simulate(new Array(count).fill(this.sync.seqAt(now - hour)));
+      assert.strictEqual(upgrade[0], 0);
+      assert.ok(Math.max(...upgrade) <= count * 0.15, `at most 15% in an hour: ${upgrade}`);
+      // New clients all resync at first, then drift apart
+      const fresh = await simulate(new Array(count).fill(undefined));
+      assert.strictEqual(fresh[0], count);
+      assert.ok(Math.max(...fresh.slice(1)) <= count * 0.15, `at most 15% in an hour: ${fresh}`);
+    } finally {
+      validate.mockRestore();
+      query.mockRestore();
+      random.mockRestore();
+      clock.mockRestore();
+    }
+  }
+
+  @test
+  async aShortIntervalIsRefused() {
+    const parameters = this.sync.getParameters();
+    const hook = vi.spyOn(this.sync as any, "hook").mockImplementation(() => {});
+    try {
+      for (const interval of ["0s", "9m", "599999ms"]) {
+        parameters.resyncInterval = interval;
+        await assert.rejects(() => this.sync.init(), /resyncInterval must be at least 10m/, interval);
+      }
+      parameters.resyncInterval = "10m";
+      await this.sync.init();
+    } finally {
+      parameters.resyncInterval = "1d";
+      hook.mockRestore();
     }
   }
 

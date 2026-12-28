@@ -1751,6 +1751,8 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
       mfaAt: identity.mfaAt,
       mfaVerifications: identity.mfaVerifications
     });
+    // The exchange of a code is not a login
+    session.authAt = identity.authAt;
     const tokens = await this.tokenService().issue(session, undefined, {
       clientId,
       scope,

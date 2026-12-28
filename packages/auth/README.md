@@ -29,7 +29,7 @@ pnpm add @webda/auth
 {
   "services": {
     "Authentication": { "type": "Webda/Authentication" },
-    "emailAuth": { "type": "Webda/EmailPasswordProvider", "mailer": "Mailer" },
+    "emailAuth": { "type": "Webda/EmailPasswordProvider", "mailer": "Mailer", "baseUrl": "https://api.example.com" },
     "db": { "type": "MemoryStore", "models": ["Webda/User", "Webda/Ident", "Webda/RefreshToken"] }
   }
 }

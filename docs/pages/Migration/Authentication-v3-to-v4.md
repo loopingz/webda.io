@@ -27,6 +27,8 @@ service, `Webda/EmailPasswordProvider`.
     "emailAuth": {
       "type": "Webda/EmailPasswordProvider",
       "verification": "before",
+      // public address of the API root: the emailed links start with it, required to send mails
+      "baseUrl": "https://api.example.com",
       // example values: pages of your front-end, required (no defaults)
       "redirects": {
         "verified": "https://app.example.com/email-verified",
@@ -43,7 +45,7 @@ service, `Webda/EmailPasswordProvider`.
 `verification` is `"none"`: the provider refuses to start without them. The recovery mail links to
 `GET <url>/recover?token=...`, redirected to `redirects.recover?token=...`.
 
-New in v4: `redirects.recover`, `redirects.confirm`, `linking`, `registration`, `allowedEmailDomains`, `trustEmailVerification`,
+New in v4: `baseUrl`, `redirects.recover`, `redirects.confirm`, `linking`, `registration`, `allowedEmailDomains`, `trustEmailVerification`,
 `throttle.lockout`, `password.verifier`.
 
 ## Route map
@@ -132,8 +134,8 @@ new user, and the v3 account is orphaned. See
 4. Set `compatibility.v3: false` once the report is clean.
 
 Field map: `_failedLogin` -> `_loginAttempts`, `_lastFailedLogin` -> `_lastLoginAttemptAt`, `_lastValidationEmail` ->
-`_throttle.lastSentAt`, `_validation` -> `verifiedAt`, `__password` -> `password.__hash`. A v3 failure count without
-`_lastFailedLogin` is treated as an expired lock: the next login is verified normally and counting resumes.
+`_lastSentAt`, `_validation` -> `verifiedAt`, `__password` -> `password.__hash`. A v3 failure count without
+`_lastFailedLogin` is treated as a delay that has passed: the next login is verified normally and counting resumes.
 
 ### Collisions and malformed keys
 

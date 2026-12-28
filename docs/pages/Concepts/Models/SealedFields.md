@@ -5,6 +5,7 @@ sidebar_position: 6
 # Sealed fields
 
 <!-- webda-video:webda-sealed-client -->
+
 [![Webda Sealed Client](https://i.ytimg.com/vi/Yq6kQposINc/hqdefault.jpg)](https://www.youtube.com/watch?v=Yq6kQposINc)
 <!-- /webda-video -->
 
@@ -105,7 +106,7 @@ The binding also applies to legitimate changes: **renaming the model or its name
 
 ## Fresh authentication
 
-Every key management operation (`User.Keys.GetEscrow`, `Setup`, `SetEscrow`, `RemoveEscrow`, `GetKeyring`, `Rotate`, `RegisterDevice`, `RevokeDevice`) requires a **recent authentication**: the session `authAt` younger than `reauthMaxAge` seconds (default 300), and `session.mfa === "verified"` when the user has MFA enabled. Otherwise the call fails with 401. A stolen idle session therefore cannot register an attacker key, nor fetch the escrow. Only the user themselves can call them (`User.canAct`).
+Every key management operation (`User.Keys.GetEscrow`, `Setup`, `SetEscrow`, `RemoveEscrow`, `GetKeyring`, `Rotate`, `RegisterDevice`, `RevokeDevice`) requires a **recent authentication**: the session `authAt` younger than `reauthMaxAge` seconds (default 300), and `session.mfa === "verified"` when the user has MFA enabled. Otherwise the call fails with 401 (`REAUTHENTICATION_REQUIRED` when the login is too old: log in again, a refresh is not enough). A stolen idle session therefore cannot register an attacker key, nor fetch the escrow. Only the user themselves can call them (`User.canAct`).
 
 `GetEscrow` is also **throttled** (5 fetches per 15 minutes by default, the counter decays and is not reset by a successful call: the unwrap happens on the client, so every fetch counts as a guess) and **audited** (`AuditService`, operation `User.Keys.GetEscrow`, with the success flag). `GetKeyring` serves the encrypted keyring and the public keys alone, without escrow: it is not throttled (it opens nothing without the keyring key) and lets an unlocked device refresh its local copy after a rotation done by another device.
 

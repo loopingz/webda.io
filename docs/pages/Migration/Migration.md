@@ -317,6 +317,96 @@ export class Account extends UuidModel {
 
 See [Open objects](../Concepts/Models/Models.md#open-objects).
 
+## Email addresses of the accounts
+
+An email address belongs to an account only once proven (a link received by mail, or a provider vouching for it), see
+[Proven addresses](../Security/Authentication.md#proven-addresses). What changes for an application:
+
+- `User.email` is read-only for clients: a `PATCH` or `PUT` of the user does not change it anymore. A user changes
+  their main email with `Auth.Email.StartVerification`, `Auth.Email.Verify` then `Auth.Email.Primary`.
+- A user registered through an OAuth, OpenID Connect or certificate provider only gets `User.email` when the provider
+  asserts the address as verified (and `trustEmailVerification` allows it).
+- With `verification: "after"` (or `"none"` with a mailer and `redirects.register`), `Auth.Email.Register` for an
+  address an account holds unverified answers `{ status: "verification_sent" }` instead of `ACCOUNT_EXISTS`: show the
+  same page as in `before` mode. The mail has the replacement `accountExists: true`, and the registration that comes
+  back with the token verifies the existing account when the password is its own, or answers `ACCOUNT_UNVERIFIED`.
+- **The first proof of the address of an account that had proven nothing** without a session
+  (`Auth.Password.Recover`, or `Auth.Email.Register` with the token) removes what was added to it before: other addresses, never
+  proven, second factors and recovery codes, sessions and tokens; the encryption keys are archived. The answer of
+  `Auth.Email.Register` has `accountReset`: show it. Verifying an address or linking a provider from a session removes
+  nothing.
+- `Auth.Email.Verify` also answers `identities` and `secondFactors`, and the `verified` redirect has their number: ask the user to remove what they did not add.
+- **Linking a provider, adding or verifying an address needs a recent login**: `REAUTHENTICATION_REQUIRED` (401, or the `reason` of the
+  failure redirect) when the session logged in more than `reauthMaxAge` seconds ago (parameter of `Authentication`, default
+  300; 0 restores the earlier behaviour) or has no `authAt`. **`Auth.Refresh` no longer counts as a login**: a
+  Bearer client logs in again for these operations, for the enrolment of a second factor and for the encryption keys,
+  and a refresh token issued before the upgrade counts as an old login. Same thing for a token obtained with an OAuth code. `User.Mfa.Enroll` and the encryption keys now answer `REAUTHENTICATION_REQUIRED` too, instead of `UNAUTHORIZED`. Send the user to the login, then to the link again. A
+  verification link opened with an older session redirects to `redirects.confirm` with that reason and its token.
+- An address never proven, on an account that has a proven identity, still logs in with its password but does not recover
+  the account any more, see [Existing unverified accounts](#existing-unverified-accounts).
+- New mail template `EMAIL_ADDRESS_REMOVED` (`{ to, email }`) and replacement `otherAccount` of `EMAIL_REGISTER`, see
+  [Mail templates](../Security/Authentication.md#mail-templates).
+- `Auth.Email.Register` accepts the `token` of a register link in every mode; an invalid one is refused
+  (`TOKEN_INVALID`) where `after` and `none` used to ignore it.
+- `Auth.Unlink` accepts `abandon: true`, to move a provider to the account the user keeps, see
+  [two accounts](../Security/Authentication.md#two-accounts).
+- `Auth.Password.Recover` refuses (`TOKEN_INVALID`) a link whose address the account no longer holds.
+- `linking: "always"` no longer links a login to an account that holds the address unverified: the login gets a separate
+  account, and its result says `unverifiedAccount: true`.
+- `Auth.Email.StartVerification` by a logged user is accepted for an address another account holds unverified; the
+  logged-out one sends a register link for it. `Auth.Email.Verify` then answers `ACCOUNT_UNVERIFIED`.
+- `registration: false` also closes `Auth.Email.Register` (`REGISTRATION_DISABLED`).
+- `Ident._throttle` is replaced by `_lastSentAt`, `_lastVerifySentAt` and `_lastRecoverySentAt`; the stored values are
+  ignored, so an address may get one more mail after the upgrade.
+- New events `Authentication.SessionsRevoked` and `Authentication.AccountReset`; `Authentication.Unlinked` is also emitted
+  for the idents removed by the first proof of an address, and for an address that somebody else proved. Delete on `Authentication.AccountReset` the Hawk `ApiKey` and the remembered
+  `OAuthGrant` of the user, which are not removed for you.
+
+### Existing unverified accounts
+
+With `verification` `"after"` or `"none"`, many of your accounts may never have verified their address. The upgrade
+removes nothing, and they all log in as before, with their password and linked identities. What changes:
+
+- **Only addresses never verified**: a recovery now removes the second factors and sessions, and archives the encryption
+  keys. A login through a new provider identity on the same address no longer reaches the account.
+- **A linked provider or another verified address too**: the address never verified no longer recovers the password. The
+  user logs in and verifies it (`Auth.Email.StartVerification`), which removes nothing. If somebody else proves the address
+  first, it goes to their account and this one keeps the rest. An identity whose provider vouched for that same address
+  proves it: nothing changes.
+
+List them, and ask their users to verify their address while they are logged in (`Auth.Email.StartVerification`): nothing
+is removed.
+
+```typescript
+await runAsSystem(async () => {
+  for await (const ident of Ident.iterate("provider = 'email'")) {
+    if (ident.getUser() && !ident.isVerified()) console.log(ident.providerUid, ident.getUser().toString());
+  }
+});
+```
+
+An account that someone else took over **before** the upgrade keeps the identity they linked to it. For each account of
+the list, and for the ones verified by a recovery, look at the identities whose email is another one, and ask the user or
+delete them:
+
+```typescript
+const { results } = await Ident.query("_user = ?", [userId]);
+const others = results.filter(ident => ident.provider !== "email" && ident.email !== address);
+```
+
+## Address of the emailed links
+
+`EmailPasswordProvider` builds the links of its mails (registration, verification, recovery) from its `baseUrl`
+parameter only: the public address of the API root, with the API prefix when there is one. It used to take the host of
+the request when `baseUrl` was not set, and the recovery link was then relative. The provider now refuses to start when
+a mailer is configured and `baseUrl` is not:
+
+```jsonc
+"emailAuth": { "type": "Webda/EmailPasswordProvider", "baseUrl": "https://api.example.com" }
+```
+
+`url` stays the path of the routes of the provider (`/auth/email`).
+
 ## Bodies that cannot be read
 
 An operation used to run without input when its body could not be read. It now answers 400 (malformed JSON), 408, 413 or
@@ -375,6 +465,32 @@ instead of `Post.*`. More generally, a rule that names an operation that does no
 
 What was declared on `Posts.Query` for the other transports (`permission`, `maxMfaAge`, `featureFlag`) now applies to
 GraphQL too.
+
+## Session cookies expire and can be ended
+
+The session cookie used to be valid for ever: the 7 days of `cookie.maxAge` were not applied, and a logout only
+cleared the cookie of the browser. Now ([Cookies](../Security/CookieConfiguration.md)):
+
+- a session ends 7 days after its last use (`cookie.maxAge`) and an authenticated one at most 30 days after its
+  login (`maxLifetime`, new parameter of the session manager). The cookie carries the matching `Max-Age`, as do the
+  other cookies written with `CookieOptions` (their `maxAge` was ignored);
+- a response only writes the session cookie when the request changed the session, or when the cookie is older than
+  `renewAfter` (a tenth of `cookie.maxAge` by default). It used to be in every response, for anonymous visitors too;
+- a logout, a new login or a verified second factor ends the session it replaces, and a password change or
+  recovery, a second factor enabled or `Auth.LogoutAll` (new operation, `POST auth/logout/all`) end the other
+  sessions of the user;
+- `session.login()` stamps `authAt` and a session identifier `sid`: a session logged by custom code is now checked
+  against the password changes of its user, which reads the user once per request.
+
+Sessions that exist at the upgrade: a cookie first issued less than `cookie.maxAge` ago is accepted and gets its
+expiry with the next response; an older one is refused and its user logs in again. Nothing to migrate. A logout ends
+the cookie it receives: another copy of a cookie issued before the upgrade, without identifier nor refresh family (a
+login by custom code), stays valid until 7 days after it was issued.
+
+What to check: the `RevokedAccess` model needs a store (it already holds the revoked access tokens), and its entries
+now live as long as a session can (`maxLifetime`). A logout that cannot be recorded there answers a 5xx error. A
+client that kept a session cookie after a logout to use it again gets an anonymous session. `jwt.expiresIn` of the
+session manager is no longer read: the lifetime is `cookie.maxAge`.
 
 ## Command line
 
@@ -478,6 +594,36 @@ is then what keeps them off your private network.
 The OAuth server fetches the metadata document of a client by connecting to an address it checked, without the proxy of
 the process. Where the server has no direct access to the Internet, list the hosts of the clients you accept in
 `clientMetadataHosts`: they are fetched with `fetch`, which uses the proxy.
+
+## Password checks
+
+Passwords are hashed with scrypt instead of bcrypt. The stored bcrypt hashes are still verified and are replaced at the next
+login of each user. An earlier version of the application cannot verify a scrypt hash: it would refuse the users who
+logged in, registered or changed their password on the new version. For a rolling deployment, or to be able to roll back:
+
+1. deploy with `hashing: { "algorithm": "bcrypt" }` on the email provider: the new version then writes bcrypt hashes only;
+2. once no earlier instance runs and you no longer plan to go back, remove the option: the hashes are replaced at the next
+   login of each user.
+
+If scrypt hashes were already written, set the option and let the users log in once on the new version before you go
+back: their hash is replaced by a bcrypt one. The others need a password recovery on the earlier version.
+
+Code that reads `password.__hash` with `bcrypt` must call
+`user.password.verify()`.
+
+`throttle` keeps its options with another meaning: after `failedBeforeDelay` failures an account is not locked for
+`lockout`, a delay starting at `delay` (1 s) doubles up to `lockout`. The failures are counted per client address, so set the
+`trustedProxies` of the `HttpServer` behind a reverse proxy. For a fixed delay, set `delay` to the value of `lockout`. The `throttle`
+of the second factors works the same way. See [Login throttling](../Security/Authentication.md#login-throttling).
+
+- A login or registration sets a `webda-device` cookie, which only recognizes the browser for the throttle. List it with
+  your strictly necessary cookies, and set `deviceCookie.sameSite` to `"none"` if your session cookie needs it.
+- `Auth.Email.Register` can answer 429: the registrations of one address are counted.
+- `Authentication.LoginFailed` is also emitted, with `throttled: true`, for some attempts refused without checking the
+  password.
+- A login may answer 503 (`PASSWORD_BUSY`) when too many password checks are waiting.
+- `User.Password.Change` is throttled: it can answer 429. A model of yours that holds a `Password` without extending `User`
+  must declare `_passwordAttempts: number = 0` and `_lastPasswordAttemptAt?: number`.
 
 ## Node.js
 

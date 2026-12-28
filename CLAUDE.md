@@ -754,6 +754,7 @@ import { Authentication, EmailPasswordProvider } from "@webda/auth";
     "emailAuth": {
       "type": "Webda/EmailPasswordProvider",
       "mailer": "Mailer",
+      "baseUrl": "https://api.example.com",
       "verification": "before"
     }
   }

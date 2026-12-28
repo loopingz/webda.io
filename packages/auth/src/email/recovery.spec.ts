@@ -120,9 +120,11 @@ class RecoveryTest extends EmailTest {
     const url = this.lastMailUrl();
     assert.ok(url.includes("/recover?token="));
     const token = this.tokenOf(url);
-    assert.strictEqual(await this.recoverRedirectOf(token), `https://app/recover?token=${encodeURIComponent(token)}`);
+    // The address was never verified: the page is told that the account will be reset
+    const page = `https://app/recover?token=${encodeURIComponent(token)}&reset=true`;
+    assert.strictEqual(await this.recoverRedirectOf(token), page);
     // The link is not consumed
-    assert.strictEqual(await this.recoverRedirectOf(token), `https://app/recover?token=${encodeURIComponent(token)}`);
+    assert.strictEqual(await this.recoverRedirectOf(token), page);
     await this.op("Auth.Password.Recover", { token, password: "brandnewpass" });
     // Invalid tokens go to the failure page, never throw
     assert.strictEqual(await this.recoverRedirectOf("bad"), "https://app/ko?reason=TOKEN_INVALID");
@@ -133,7 +135,10 @@ class RecoveryTest extends EmailTest {
   async redirectsAreRequired() {
     const { EmailPasswordProvider, EmailPasswordParameters } = await import("./emailpassword.service.js");
     const make = (params: any) =>
-      new EmailPasswordProvider("check", new EmailPasswordParameters().load({ mailer: "DefinedMailer", ...params }));
+      new EmailPasswordProvider(
+        "check",
+        new EmailPasswordParameters().load({ mailer: "DefinedMailer", baseUrl: "https://api.test", ...params })
+      );
     const all = { failure: "/ko", recover: "/rec", verified: "/ok", register: "/reg" };
     await make({ redirects: all }).init();
     await make({ verification: "none", redirects: { failure: "/ko", recover: "/rec" } }).init();
@@ -163,9 +168,9 @@ class RecoveryTest extends EmailTest {
     const ctx = await this.ctx();
     await this.op("Auth.Email.Register", { email: "a@x.com", password: "longenough" }, ctx);
     const token = this.tokenOf(this.lastMailUrl());
-    assert.deepStrictEqual(await this.op("Auth.Email.Verify", { token }, ctx), { status: "verified" });
+    assert.strictEqual(((await this.op("Auth.Email.Verify", { token }, ctx)) as any).status, "verified");
     assert.ok((await Ident.ref(Ident.key("a@x.com", "email")).get()).isVerified());
-    assert.deepStrictEqual(await this.op("Auth.Email.Verify", { token }, ctx), { status: "verified" });
+    assert.strictEqual(((await this.op("Auth.Email.Verify", { token }, ctx)) as any).status, "verified");
   }
 
   @test
@@ -194,6 +199,14 @@ class RecoveryTest extends EmailTest {
     await this.op("Auth.Email.Register", { email: "taken@x.com", password: "longenough" });
     const ctx = await this.ctx();
     await this.op("Auth.Email.Register", { email: "me@x.com", password: "longenough" }, ctx);
+    // Held without proof: the link is sent, nothing changes before it is followed
+    this.mailer.sent = [];
+    await this.op("Auth.Email.StartVerification", { email: "taken@x.com" }, ctx);
+    assert.strictEqual(this.mailer.sent.length, 1);
+    const ident = Ident.ref(Ident.key("taken@x.com", "email"));
+    assert.notStrictEqual((await ident.get()).getUser().toString(), ctx.getCurrentUserId());
+    // Proven by its holder: refused
+    await runAsSystem(() => ident.patch({ verifiedAt: new Date(), _lastSentAt: 0, _lastVerifySentAt: 0 } as any));
     await rejectsWith(
       () => this.op("Auth.Email.StartVerification", { email: "taken@x.com" }, ctx),
       "IDENT_LINKED_ELSEWHERE"
@@ -222,18 +235,32 @@ class RecoveryTest extends EmailTest {
     const ident = await Ident.ref(Ident.key("free@x.com", "email")).get();
     assert.ok(ident.isVerified());
     assert.strictEqual(ident.getUser().toString(), me);
-    // Non-existent ident with matching sub throws TokenInvalid (line 607)
+    // The ident may be gone since the mail was sent: the proof adds the address
     const missingTok = await signEmailToken("verify", { email: "missing-ident@x.com", sub: me });
-    await rejectsWith(() => this.op("Auth.Email.Verify", { token: missingTok }, ctx), "TOKEN_INVALID");
-    // Ident owned by someone else even with matching token sub throws IdentLinkedElsewhere (line 611)
+    await this.op("Auth.Email.Verify", { token: missingTok }, ctx);
+    const added = await Ident.ref(Ident.key("missing-ident@x.com", "email")).get();
+    assert.ok(added.isVerified());
+    assert.strictEqual(added.getUser().toString(), me);
+    // Ident proven by someone else: IdentLinkedElsewhere even with a matching token sub
     const ownedByOther = new Model({
       ...Ident.key("other-owned@x.com", "email"),
       email: "other-owned@x.com",
-      _user: "other-u"
+      _user: "other-u",
+      verifiedAt: new Date()
     } as any);
     await runAsSystem(() => ownedByOther.getRepository().create(ownedByOther));
     const mismatchTok = await signEmailToken("verify", { email: "other-owned@x.com", sub: me });
     await rejectsWith(() => this.op("Auth.Email.Verify", { token: mismatchTok }, ctx), "IDENT_LINKED_ELSEWHERE");
+    // Ident held without proof by a user that no longer exists: it goes to the user proving it
+    const dangling = new Model({
+      ...Ident.key("dangling@x.com", "email"),
+      email: "dangling@x.com",
+      _user: "deleted-u"
+    } as any);
+    await runAsSystem(() => dangling.getRepository().create(dangling));
+    const danglingTok = await signEmailToken("verify", { email: "dangling@x.com", sub: me });
+    await this.op("Auth.Email.Verify", { token: danglingTok }, ctx);
+    assert.strictEqual((await Ident.ref(Ident.key("dangling@x.com", "email")).get()).getUser().toString(), me);
   }
 
   @test
@@ -283,7 +310,10 @@ class RecoveryTest extends EmailTest {
     assert.ok((await this.redirectOf(token, other)).startsWith("https://app/confirm?reason=LOGIN_REQUIRED"));
     assert.ok(!(await Ident.ref(Ident.key("rd@x.com", "email")).get()).isVerified());
     // The owner's session verifies
-    assert.strictEqual(await this.redirectOf(token, ctxA), "https://app/ok?validation=email");
+    assert.strictEqual(
+      await this.redirectOf(token, ctxA),
+      "https://app/ok?validation=email&identities=1&secondFactors=0"
+    );
     assert.ok((await Ident.ref(Ident.key("rd@x.com", "email")).get()).isVerified());
   }
 
@@ -317,11 +347,12 @@ class RecoveryTest extends EmailTest {
       assert.strictEqual(await this.op("Auth.Email.StartVerification", { email }), undefined);
     }
     await this.flush();
-    assert.deepStrictEqual(this.mailer.sent.map((m: any) => m.to).sort(), ["u@x.com", "unknown@x.com"]);
+    // Only the address someone proved gets nothing: an unproven holder does not keep the owner from registering
+    assert.deepStrictEqual(this.mailer.sent.map((m: any) => m.to).sort(), ["o@x.com", "u@x.com", "unknown@x.com"]);
     // Resend is silently throttled
     await this.op("Auth.Email.StartVerification", { email: "unknown@x.com" });
     await this.flush();
-    assert.strictEqual(this.mailer.sent.length, 2);
+    assert.strictEqual(this.mailer.sent.length, 3);
   }
 
   @test
@@ -388,6 +419,152 @@ class RecoveryTest extends EmailTest {
   }
 
   @test
+  async recoveryLinkNeverOutlivedByItsThrottle() {
+    const email = "again@x.com";
+    await this.op("Auth.Email.Register", { email, password: "longenough" });
+    await this.flush();
+    this.mailer.sent = [];
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now");
+    // Read before any of the concurrent requests writes
+    const provider: any = this.email;
+    const getIdent = provider.getIdent.bind(provider);
+    provider.getIdent = async (address: string) => {
+      const ident = await getIdent(address);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      return ident;
+    };
+    const mailsAt = async (minutes: number) => {
+      clock.mockReturnValue(start + minutes * 60000);
+      const ask = () => this.op("Auth.Password.StartRecovery", { email });
+      assert.deepStrictEqual(await Promise.all([ask(), ask(), ask()]), [undefined, undefined, undefined]);
+      await this.flush();
+      return this.mailer.sent.splice(0).length;
+    };
+    const { throttle } = this.email.getParameters();
+    try {
+      assert.strictEqual(await mailsAt(1), 1);
+      // The link still works: no other mail
+      assert.strictEqual(await mailsAt(60), 0);
+      // It is dead, long before the 4 hours of the other mails
+      assert.strictEqual(throttle.resendDelay, 14400000);
+      assert.strictEqual(await mailsAt(62), 1);
+      assert.strictEqual(await mailsAt(121), 0);
+      // A shorter delay is kept
+      throttle.resendDelay = 60000;
+      assert.strictEqual(await mailsAt(124), 1);
+      // A store that fails is not a concurrent request
+      const ident = await getIdent(email);
+      const ref = ident.ref();
+      ident.ref = () => ref;
+      ref.patch = async () => assert.fail("store unavailable");
+      provider.getIdent = async () => ident;
+      clock.mockReturnValue(start + 200 * 60000);
+      await assert.rejects(() => this.op("Auth.Password.StartRecovery", { email }), /store unavailable/);
+    } finally {
+      throttle.resendDelay = 14400000;
+      delete provider.getIdent;
+      clock.mockRestore();
+    }
+  }
+
+  @test
+  async simultaneousRequestsSendOneMail() {
+    const provider: any = this.email;
+    provider.getParameters().verification = "after";
+    const ctx = await this.ctx();
+    await this.op("Auth.Email.Register", { email: "asker@x.com", password: "longenough" }, ctx);
+    await this.op("Auth.Email.Register", { email: "held@x.com", password: "longenough" });
+    await this.flush();
+    this.mailer.sent = [];
+    // Every request reads the ident before any of them writes it
+    const getIdent = provider.getIdent.bind(provider);
+    provider.getIdent = async (address: string) => {
+      const ident = await getIdent(address);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      return ident;
+    };
+    const send = this.mailer.send;
+    const burst = async (operation: string, email: string, caller?: any) => {
+      const results = await Promise.allSettled(Array.from({ length: 12 }, () => this.op(operation, { email }, caller)));
+      await this.flush();
+      return {
+        mails: this.mailer.sent.splice(0).length,
+        refused: results.filter(r => r.status === "rejected").map((r: any) => r.reason.code)
+      };
+    };
+    const throttled = (length: number) => Array.from({ length }, () => "THROTTLED");
+    try {
+      for (const [operation, email, caller] of [
+        // An address nobody has, then the one of an account, for a stranger and for a logged user
+        ["Auth.Email.StartVerification", "new@x.com"],
+        ["Auth.Email.StartVerification", "held@x.com"],
+        ["Auth.Email.StartVerification", "added@x.com", ctx],
+        ["Auth.Email.StartVerification", "asker@x.com", ctx],
+        ["Auth.Password.StartRecovery", "held@x.com"]
+      ] as [string, string, any?][]) {
+        const label = `${operation} ${email}`;
+        // The mail does not leave: the next request sends it
+        let failures = 0;
+        this.mailer.send = async () => {
+          failures++;
+          await new Promise(resolve => setTimeout(resolve, 100));
+          throw new Error("smtp down");
+        };
+        const failed = await burst(operation, email, caller);
+        assert.strictEqual(failures, 1, label);
+        assert.strictEqual(failed.refused.length, caller ? 12 : 0, label);
+        this.mailer.send = send;
+        assert.deepStrictEqual(
+          await burst(operation, email, caller),
+          { mails: 1, refused: caller ? throttled(11) : [] },
+          label
+        );
+        assert.deepStrictEqual(
+          await burst(operation, email, caller),
+          { mails: 0, refused: caller ? throttled(12) : [] },
+          label
+        );
+      }
+    } finally {
+      this.mailer.send = send;
+      delete provider.getIdent;
+    }
+  }
+
+  @test
+  async closedRegistrationMailsNoRegisterLink() {
+    const parameters = this.auth.getParameters();
+    const start = () => this.op("Auth.Email.StartVerification", { email: "closed@x.com" });
+    parameters.registration = false;
+    const read = vi.spyOn(this.email as any, "getIdent");
+    try {
+      assert.strictEqual(await start(), undefined);
+      await this.flush();
+      assert.deepStrictEqual(this.mailer.sent, []);
+      // Same answer for every address, known or not: none is looked up
+      assert.strictEqual(read.mock.calls.length, 0);
+      // A logged user still verifies an address
+      const ctx = await this.ctx();
+      parameters.registration = true;
+      await this.op("Auth.Email.Register", { email: "open@x.com", password: "longenough" }, ctx);
+      parameters.registration = false;
+      await this.flush();
+      this.mailer.sent = [];
+      await this.op("Auth.Email.StartVerification", { email: "more@x.com" }, ctx);
+      assert.strictEqual(this.mailer.sent.length, 1);
+    } finally {
+      parameters.registration = true;
+      read.mockRestore();
+    }
+    // It did not count either
+    this.mailer.sent = [];
+    await start();
+    await this.flush();
+    assert.strictEqual(this.mailer.sent.length, 1);
+  }
+
+  @test
   async recoveryDoesNotLeak() {
     assert.strictEqual(await this.op("Auth.Password.StartRecovery", { email: "ghost@x.com" }), undefined);
     await this.flush();
@@ -418,13 +595,14 @@ class RecoveryTest extends EmailTest {
       "UNAUTHORIZED"
     );
 
-    // Configured baseUrl overrides request Host header in buildLink
+    // The configured baseUrl is the origin of the links
+    const baseUrl = this.email.getParameters().baseUrl;
     this.email.getParameters().baseUrl = "https://canonical.example.com";
     try {
       const link = this.email.buildLink("/recover", "tok123");
       assert.strictEqual(link, "https://canonical.example.com/auth/email/recover?token=tok123");
     } finally {
-      delete this.email.getParameters().baseUrl;
+      this.email.getParameters().baseUrl = baseUrl;
     }
 
     // Repeated wrong current-password guesses in changePassword trigger throttling
@@ -462,7 +640,10 @@ class RecoveryTest extends EmailTest {
         resolveMail = () => reject(Object.assign(new Error("mail boom"), { code: "SMTP_ERR" }));
       });
     try {
-      (this.email as any).sendMailDetached("EMAIL_REGISTER", "err@x.com", "https://app/verify", "tok");
+      (this.email as any).detachMail(
+        "EMAIL_REGISTER",
+        (this.email as any).sendMail("EMAIL_REGISTER", "err@x.com", "https://app/verify", "tok")
+      );
       const flushPromise = this.email.flushMails();
       resolveMail();
       await flushPromise;
@@ -524,17 +705,17 @@ class RecoveryTest extends EmailTest {
     await this.flush();
     await this.op("Auth.Password.Recover", { token: this.tokenOf(this.lastMailUrl()), password: "brandnewpass" });
     assert.strictEqual(new Date((await key("kv@x.com").get()).verifiedAt).toISOString(), verifiedAt.toISOString());
-    // The email was removed from the account since the mail was sent: the password is still set
+    // The email was removed from the account since the mail was sent: the link recovers nothing
     await this.op("Auth.Email.Register", { email: "gone@x.com", password: "longenough" });
     await this.op("Auth.Password.StartRecovery", { email: "gone@x.com" });
     await this.flush();
     const token = this.tokenOf(this.lastMailUrl());
     const userId = (await key("gone@x.com").get()).getUser().toString();
     await runAsSystem(() => key("gone@x.com").delete());
-    await this.op("Auth.Password.Recover", { token, password: "brandnewpass" });
+    await rejectsWith(() => this.op("Auth.Password.Recover", { token, password: "brandnewpass" }), "TOKEN_INVALID");
     assert.ok(!(await key("gone@x.com").exists()));
     const user: any = await runAsSystem(() => this.auth.getUserModel().ref(userId).get());
-    assert.ok(await user.password.verify("brandnewpass"));
+    assert.ok(await user.password.verify("longenough"));
   }
 
   @test
@@ -561,6 +742,9 @@ class RecoveryTest extends EmailTest {
     } finally {
       complete.mockRestore();
     }
-    assert.strictEqual(await this.redirectOf(token, ctx), "https://app/ok?validation=email");
+    assert.strictEqual(
+      await this.redirectOf(token, ctx),
+      "https://app/ok?validation=email&identities=1&secondFactors=0"
+    );
   }
 }

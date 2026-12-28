@@ -1,4 +1,4 @@
-import { NotEnumerable } from "@webda/utils";
+import { getUuid, NotEnumerable } from "@webda/utils";
 
 /**
  * MFA progress of a session
@@ -132,10 +132,22 @@ export class Session {
   refreshFamily?: string;
 
   /**
-   * When the session was authenticated (ms timestamp, stamped by the Authentication service): a session older than
-   * the last password change of its user is loaded as anonymous
+   * When the session was authenticated (ms timestamp, stamped by {@link Session.login}): a session older than the
+   * last password change of its user, or than the longest session lifetime, is loaded as anonymous
    */
   authAt?: number;
+
+  /**
+   * When the session manager first wrote a session whose login time is unknown (ms): it bounds its life like
+   * `authAt`, without proving a recent login
+   */
+  firstSeenAt?: number;
+
+  /**
+   * Identifier of the authenticated session: new at each login and each second factor verification, so the session
+   * manager can end the session it replaces
+   */
+  sid?: string;
 
   /**
    * Operation globs the bearer token is restricted to (OAuth scope); undefined means unrestricted. Never set on
@@ -181,6 +193,9 @@ export class Session {
       delete this.mfaAt;
     }
     this.mfaVerifications = options.mfaVerifications ?? {};
+    this.authAt = Date.now();
+    delete this.firstSeenAt;
+    this.sid = getUuid("base64");
   }
   /**
    * Login an application (workload identity): the session becomes stateless and has no user
@@ -220,8 +235,18 @@ export class Session {
     delete this.mfaVerifications;
     delete this.refreshFamily;
     delete this.authAt;
+    delete this.firstSeenAt;
+    delete this.sid;
     delete this.scopes;
     delete this.clientId;
+  }
+
+  /**
+   * Time the life of the session is counted from
+   * @returns the login, or when the session was first written when its login is unknown (ms)
+   */
+  startedAt(): number | undefined {
+    return this.authAt ?? this.firstSeenAt;
   }
 
   /**
@@ -242,7 +267,7 @@ export class Session {
 
   /**
    * Record a second factor verified now on an already identified session (login completion or step-up): keeps the
-   * user, ident, provider, `authAt` and refresh family
+   * user, ident, provider, `authAt` and refresh family, and takes a new session identifier
    * @param amr - second factor method(s) verified, added to the session methods
    * @param now - verification time (ms)
    */
@@ -250,6 +275,7 @@ export class Session {
     this.mfa = "verified";
     this.mfaAt = now;
     this.amr = [...new Set([...(this.amr ?? []), ...amr])];
+    this.sid = getUuid("base64");
   }
 
   /**

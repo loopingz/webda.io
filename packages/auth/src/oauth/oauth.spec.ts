@@ -1,7 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { createHash } from "node:crypto";
-import { HttpContext, Ident, useRouter, useService, type WebContext } from "@webda/core";
+import { HttpContext, Ident, runAsSystem, useRouter, useService, User, type WebContext } from "@webda/core";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { AuthTest } from "../test/authtest.js";
@@ -621,6 +621,49 @@ class OAuthProviderTest extends AuthTest {
       (await this.route(other, "callback", { code: "sub6,,0", state: q.state })).location,
       `${OK}?mfa=required`
     );
+  }
+
+  @test
+  async callbackTellsAnUnverifiedAccountHoldsTheAddress() {
+    const user = await runAsSystem(() => User.create({ displayName: "Holder" } as any));
+    const held = new Ident({ ...Ident.key("held@x.com", "email"), email: "held@x.com" } as any);
+    held.setUser(user.getUUID());
+    await runAsSystem(() => held.getRepository().create(held));
+    const browser = await this.browser();
+    const q = await this.start(browser);
+    assert.strictEqual(
+      (await this.route(browser, "callback", { code: "sub-held,held@x.com,1", state: q.state })).location,
+      `${OK}?unverifiedAccount=true`
+    );
+  }
+
+  @test
+  async linkStartsAndEndsInTheSameRecentSession() {
+    const browser = await this.browser();
+    const { user } = await this.op<any>("Auth.Fake.Token", { token: "link1,link1@x.com,1" }, browser.ctx);
+    const session = browser.ctx.getSession();
+    const linked = async () => !!(await runAsSystem(() => Ident.ref(Ident.key("sub-link", "fake")).getOrNull()));
+    const end = async (q: any) =>
+      (await this.route(browser, "callback", { code: "sub-link,link2@x.com,1", state: q.state })).location;
+    // Another session, even of the same user
+    let q = await this.start(browser);
+    session.authAt += 1;
+    assert.strictEqual(await end(q), `${KO}?reason=STATE_MISMATCH`);
+    // A session that did not log in recently
+    const { authAt } = session;
+    session.authAt = Date.now() - 3600_000;
+    q = await this.start(browser);
+    assert.strictEqual(await end(q), `${KO}?reason=REAUTHENTICATION_REQUIRED`);
+    assert.ok(!(await linked()));
+    // It logs in again with an identity it has
+    q = await this.start(browser);
+    const back = await this.route(browser, "callback", { code: "link1,link1@x.com,1", state: q.state });
+    assert.strictEqual(back.location, OK);
+    browser.ctx.getSession().authAt = authAt;
+    q = await this.start(browser);
+    assert.strictEqual(await end(q), OK);
+    assert.ok(await linked());
+    assert.strictEqual(browser.ctx.getSession().userId, user.uuid);
   }
 
   @test

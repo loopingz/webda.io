@@ -6,6 +6,8 @@ import { Readable, Writable } from "node:stream";
 import { WritableStreamBuffer } from "stream-buffers";
 import { stringifySetCookie } from "cookie";
 import { useCore, useDynamicService, useService } from "../core/hooks.js";
+import { SessionNotEnded } from "../errors/errors.js";
+import { useLog } from "../loggers/hooks.js";
 
 /**
  * Cookie implementation
@@ -227,7 +229,8 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
    */
   getSetCookieHeaders(): string[] {
     return Object.values(this._cookie ?? {}).map((c: Cookie) =>
-      stringifySetCookie({ ...c.options, name: c.name, value: c.value })
+      // maxAge is an accessor of CookieOptions: a spread alone would drop it
+      stringifySetCookie({ ...c.options, maxAge: c.options?.maxAge, name: c.name, value: c.value })
     );
   }
 
@@ -277,7 +280,8 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
   /**
    * Save the session through the SessionManager, once
    *
-   * The SessionManager writes the session cookie: call it before the headers are flushed
+   * The SessionManager writes the session cookie: call it before the headers are flushed. A request that ends a
+   * session answers 503 when the end cannot be recorded, even if its operation succeeded.
    */
   async saveSession(): Promise<void> {
     if (this._sessionSaved || !this.getExtension("http") || !this.session) {
@@ -287,8 +291,13 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
     try {
       const sm = useDynamicService("SessionManager");
       if (sm) await (sm as any).save(this, this.session);
-    } catch {
-      // SessionManager may not be available
+    } catch (err) {
+      useLog("ERROR", "Cannot save the session", err);
+      if (err instanceof SessionNotEnded && !(this.statusCode >= 400)) {
+        this.resetResponse();
+        this.statusCode = err.getResponseCode();
+        this.write(<any>{ error: { code: err.code, message: err.message } });
+      }
     }
   }
 

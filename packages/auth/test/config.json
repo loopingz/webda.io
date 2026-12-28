@@ -12,6 +12,7 @@
     "emailAuth": {
       "type": "Webda/EmailPasswordProvider",
       "mailer": "DefinedMailer",
+      "baseUrl": "https://api.test",
       "redirects": {
         "verified": "https://app/verified",
         "failure": "https://app/failure",

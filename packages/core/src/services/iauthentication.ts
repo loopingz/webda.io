@@ -61,9 +61,46 @@ export interface ResolvedIdentity {
 }
 
 /**
- * Result of an authentication completion
+ * What was removed from an account by the first proof of its address: it was added before anybody proved anything, so
+ * maybe by somebody else
  */
-export type AuthResult = ({ status: "ok"; user: any } & IssuedTokens) | { status: "mfa_required"; methods: string[] };
+export interface AccountReset {
+  /**
+   * Providers of the identities removed: a user who linked one links it again
+   */
+  unlinked: string[];
+  /**
+   * Second factors were removed
+   */
+  mfaRemoved: boolean;
+  /**
+   * Encryption keys were set up on the account: they are archived, see `UserKeys.archive`
+   */
+  keysArchived: boolean;
+}
+
+/**
+ * What gives access to an account, shown to the person who proves its address: one they did not add was added by
+ * somebody else
+ */
+export interface AccountAccess {
+  /** Identities that log in to the account */
+  identities: { provider: string; providerUid: string; email?: string; verifiedAt?: Date }[];
+  /** Second factors enabled, without those limited to other operations than the login */
+  secondFactors: string[];
+}
+
+/**
+ * Result of an authentication completion
+ *
+ * `unverifiedAccount` is true when the provider vouches for an address that another account holds without having
+ * proved it: its owner gets that account back with a password recovery
+ *
+ * `accountReset` is set when a registration was the first proof of the address of the account
+ */
+export type AuthResult =
+  | ({ status: "ok"; user: any; unverifiedAccount?: boolean; accountReset?: AccountReset } & IssuedTokens)
+  | { status: "mfa_required"; methods: string[]; unverifiedAccount?: boolean; accountReset?: AccountReset };
 
 /**
  * Result of a second factor verified again on a logged session: tokens are only re-issued for first-party Bearer
@@ -171,7 +208,13 @@ export interface EventAuthenticationLogin<T extends User = User> extends EventWi
 /**
  * Emitted when a user failed to authenticate
  */
-export interface EventAuthenticationLoginFailed<T extends User = User> extends EventAuthenticationGetMe<T> {}
+export interface EventAuthenticationLoginFailed<T extends User = User> extends EventAuthenticationGetMe<T> {
+  /**
+   * The attempt was refused without checking the password, because of the earlier failures of the same address. An
+   * attempt refused because of the failures of others emits nothing
+   */
+  throttled?: boolean;
+}
 
 /**
  * Emitted when an ident is linked to a user
@@ -224,6 +267,46 @@ export interface EventAuthenticationMfa<T extends User = User> extends EventWith
 }
 
 /**
+ * Emitted when every session and token of a user authenticated before now must end
+ *
+ * The authentication service already revoked the refresh tokens and access tokens of the user; a session store that
+ * keeps its own state ends the sessions of `userId` created before this event.
+ */
+export interface EventAuthenticationSessionsRevoked<T extends User = User> extends EventWithContext {
+  /**
+   * User
+   */
+  user: T;
+  /**
+   * User identifier
+   */
+  userId: string;
+  /**
+   * Why: the password was recovered by mail, the address of the account was proven for the first time, or the account
+   * was left without login method
+   */
+  reason: "recovery" | "verification" | "abandon";
+}
+
+/**
+ * Emitted at the first proof of the address of an account that had proven nothing (recovery, verification link or
+ * registration with its link): what was added to it before is removed
+ *
+ * The account may have been opened by someone else: remove here what your application, or another module, attached to
+ * it as a credential (API keys, remembered consents). The user is worth telling what they have to set up again.
+ */
+export interface EventAuthenticationAccountReset<T extends User = User> extends EventWithContext, AccountReset {
+  /**
+   * User
+   */
+  user: T;
+  /**
+   * User identifier
+   */
+  userId: string;
+}
+
+/**
  * Authentication events map
  */
 export type AuthenticationEvents = {
@@ -236,6 +319,8 @@ export type AuthenticationEvents = {
   "Authentication.LoginFailed": EventAuthenticationLoginFailed;
   "Authentication.Linked": EventAuthenticationLinked;
   "Authentication.Unlinked": EventAuthenticationUnlinked;
+  "Authentication.SessionsRevoked": EventAuthenticationSessionsRevoked;
+  "Authentication.AccountReset": EventAuthenticationAccountReset;
   "Authentication.MfaEnabled": EventAuthenticationMfa;
   "Authentication.MfaDisabled": EventAuthenticationMfa;
   "Authentication.MfaVerified": EventAuthenticationMfa;

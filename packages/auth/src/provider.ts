@@ -16,6 +16,12 @@ export interface AuthProvider extends Service {
    * @returns the email policy
    */
   getEmailPolicy?(): ProviderEmailPolicy;
+  /**
+   * Called on the provider of an address that an account loses, because somebody else proved it
+   * @param email - address removed from the account
+   * @param to - proven address of the owner of the account
+   */
+  addressReleased?(email: string, to: string): void;
 }
 
 /** Per-provider rules on asserted emails; read from the provider service parameters */

@@ -46,6 +46,11 @@
             ],
             "type": "string"
           },
+          "reauthMaxAge": {
+            "default": 300,
+            "description": "Age (s) of the login that may still add an identity or an address to the account, or abandon it: an older session\nlogs in again first. 0 to accept any session",
+            "type": "number"
+          },
           "registration": {
             "default": true,
             "description": "Allow automatic registration of new users",
@@ -95,6 +100,7 @@
         "providers": {},
         "me": {},
         "logout": {},
+        "logoutAll": {},
         "refresh": {},
         "idents": {},
         "unlink": {}
@@ -193,6 +199,87 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "definitions": {
+          "Partial<PasswordHashing>": {
+            "additionalProperties": false,
+            "description": "Make all properties in T optional",
+            "properties": {
+              "algorithm": {
+                "default": "scrypt",
+                "description": "Algorithm of the new hashes. The hashes of both are always verified. Keep `bcrypt` while instances of a version\nthat only knows bcrypt still run on the same data, or may be deployed again: a scrypt hash is then replaced by a\nbcrypt one at the next login",
+                "enum": [
+                  "scrypt",
+                  "bcrypt"
+                ],
+                "type": "string"
+              },
+              "concurrency": {
+                "default": 2,
+                "description": "Hashes computed at the same time. They run in the libuv thread pool (4 threads unless `UV_THREADPOOL_SIZE` says\notherwise) that file and DNS operations also use: keep it below the size of the pool",
+                "minimum": 1,
+                "type": "number"
+              },
+              "cost": {
+                "default": 15,
+                "description": "log2 of the scrypt work factor: 15 is 32 MiB of memory per hash",
+                "maximum": 20,
+                "minimum": 10,
+                "type": "number"
+              },
+              "parallelization": {
+                "default": 3,
+                "description": "scrypt parallelization: multiplies the time of a hash, not its memory. OWASP recommends 3 with a cost of 15\n(2 with 16, 1 with 17)",
+                "maximum": 16,
+                "minimum": 1,
+                "type": "number"
+              },
+              "perNetwork": {
+                "default": "a quarter of `queue`, at least 1",
+                "description": "Hashes one network may have waiting",
+                "minimum": 1,
+                "type": "number"
+              },
+              "queue": {
+                "default": 32,
+                "description": "Hashes allowed to wait for their turn; one more is refused with {@link PasswordBusy}",
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "deviceCookie#2": {
+            "additionalProperties": false,
+            "default": {
+              "maxAge": 7776000,
+              "name": "webda-device",
+              "sameSite": "lax"
+            },
+            "description": "Cookie that recognizes a browser that already logged in to an account: its failed logins have their own count.\nSet `sameSite` to \"none\" when the pages are on another site than the API, as for the session cookie",
+            "properties": {
+              "domain": {
+                "description": "Domain of the cookie, the host of the request only when not set",
+                "type": "string"
+              },
+              "maxAge": {
+                "description": "Lifetime in seconds",
+                "type": "number"
+              },
+              "name": {
+                "description": "Name of the cookie",
+                "type": "string"
+              },
+              "sameSite": {
+                "description": "Same site",
+                "enum": [
+                  "none",
+                  "strict",
+                  "lax"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
           "password": {
             "additionalProperties": false,
             "default": {
@@ -236,25 +323,51 @@
           "throttle": {
             "additionalProperties": false,
             "default": {
+              "delay": 1000,
               "failedBeforeDelay": 3,
               "lockout": 900000,
               "resendDelay": 14400000
             },
             "description": "Throttling",
             "properties": {
+              "accountFailedBeforeDelay": {
+                "default": "10 times `failedBeforeDelay`",
+                "description": "Failed logins on one account, from all the sources that never logged in to it, before they are delayed",
+                "type": "number"
+              },
+              "delay": {
+                "default": 1000,
+                "description": "First delay between two attempts, in milliseconds: each further failure doubles it, up to `lockout`",
+                "type": "number"
+              },
               "failedBeforeDelay": {
                 "default": 3,
-                "description": "Failed before delay",
+                "description": "Failed logins of one source (client address) on one account, and failed checks of the current password of an\naccount, before a delay is asked between two attempts",
                 "type": "number"
               },
               "lockout": {
                 "default": 900000,
-                "description": "Lockout",
+                "description": "Longest delay between two attempts, in milliseconds",
+                "type": "number"
+              },
+              "networkFailedBeforeDelay": {
+                "default": "10 times `sourceFailedBeforeDelay`",
+                "description": "Failed logins of one IPv6 /48 network, on all the accounts its addresses never logged in to, before they are\ndelayed",
+                "type": "number"
+              },
+              "registrationsBeforeDelay": {
+                "default": "10 times `failedBeforeDelay`",
+                "description": "Registrations of one source before they are delayed (10 times more for an IPv6 /48 network)",
                 "type": "number"
               },
               "resendDelay": {
                 "default": 14400000,
                 "description": "Resend delay",
+                "type": "number"
+              },
+              "sourceFailedBeforeDelay": {
+                "default": "10 times `failedBeforeDelay`",
+                "description": "Failed logins of one source, on all the accounts it never logged in to, before they are delayed",
                 "type": "number"
               }
             },
@@ -271,8 +384,28 @@
             "type": "array"
           },
           "baseUrl": {
-            "description": "Optional canonical origin (e.g. \"https://api.example.com\") used to build emailed verification and recovery links\ninstead of trusting the request Host header",
+            "description": "Public address of the API root (e.g. \"https://api.example.com\", with the API prefix when there is one): emailed\nlinks are `<baseUrl><url>/...`. Required to send any mail: a link is never built from the request",
             "type": "string"
+          },
+          "deviceCookie": {
+            "$ref": "#/definitions/deviceCookie%232",
+            "default": {
+              "maxAge": 7776000,
+              "name": "webda-device",
+              "sameSite": "lax"
+            },
+            "description": "Cookie that recognizes a browser that already logged in to an account: its failed logins have their own count.\nSet `sameSite` to \"none\" when the pages are on another site than the API, as for the session cookie"
+          },
+          "hashing": {
+            "$ref": "#/definitions/Partial%3CPasswordHashing%3E",
+            "default": {
+              "algorithm": "scrypt",
+              "concurrency": 2,
+              "cost": 15,
+              "parallelization": 3,
+              "queue": 32
+            },
+            "description": "Algorithm and cost of the password hashes and how many are computed or wait at once (process-wide, like the\npassword policy)"
           },
           "mailer": {
             "default": "Mailer",
@@ -293,6 +426,7 @@
           "throttle": {
             "$ref": "#/definitions/throttle",
             "default": {
+              "delay": 1000,
               "failedBeforeDelay": 3,
               "lockout": 900000,
               "resendDelay": 14400000
@@ -319,7 +453,7 @@
           },
           "url": {
             "default": "/auth/email",
-            "description": "Base url for emailed links",
+            "description": "Path of the routes of this provider, relative to the API root",
             "type": "string"
           },
           "verification": {
@@ -350,6 +484,7 @@
         "register": {},
         "startVerification": {},
         "verify": {},
+        "setPrimary": {},
         "startRecovery": {},
         "recover": {},
         "changePassword": {}
@@ -365,12 +500,17 @@
             "additionalProperties": false,
             "description": "Throttle configuration options",
             "properties": {
+              "delay": {
+                "default": 1000,
+                "description": "First delay, in milliseconds: every further attempt doubles it, up to `lockout`. Set it to `lockout` for a\nfixed delay",
+                "type": "number"
+              },
               "failedBeforeDelay": {
-                "description": "Failures allowed before lockout engages",
+                "description": "Attempts allowed before a delay is asked between two attempts",
                 "type": "number"
               },
               "lockout": {
-                "description": "Lockout duration in milliseconds",
+                "description": "Longest delay between two attempts, in milliseconds",
                 "type": "number"
               }
             },
@@ -451,12 +591,17 @@
             "additionalProperties": false,
             "description": "Throttle configuration options",
             "properties": {
+              "delay": {
+                "default": 1000,
+                "description": "First delay, in milliseconds: every further attempt doubles it, up to `lockout`. Set it to `lockout` for a\nfixed delay",
+                "type": "number"
+              },
               "failedBeforeDelay": {
-                "description": "Failures allowed before lockout engages",
+                "description": "Attempts allowed before a delay is asked between two attempts",
                 "type": "number"
               },
               "lockout": {
-                "description": "Lockout duration in milliseconds",
+                "description": "Longest delay between two attempts, in milliseconds",
                 "type": "number"
               }
             },
@@ -665,6 +810,21 @@
       "$schema": "http://json-schema.org/draft-07/schema#",
       "not": {}
     },
+    "Authentication.logoutAll.input": {
+      "type": "object",
+      "properties": {},
+      "x-webda-rest": {
+        "method": "post",
+        "template": "auth/logout/all",
+        "path": [],
+        "query": [],
+        "body": []
+      }
+    },
+    "Authentication.logoutAll.output": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "not": {}
+    },
     "Authentication.refresh.input": {
       "type": "object",
       "properties": {
@@ -765,6 +925,9 @@
         },
         "providerUid": {
           "type": "string"
+        },
+        "abandon": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -778,7 +941,8 @@
         "query": [],
         "body": [
           "provider",
-          "providerUid"
+          "providerUid",
+          "abandon"
         ]
       }
     },
@@ -807,6 +971,9 @@
               "description": "Access token",
               "type": "string"
             },
+            "accountReset": {
+              "$ref": "#/definitions/AccountReset"
+            },
             "expiresIn": {
               "description": "Expires in",
               "type": "number"
@@ -818,6 +985,10 @@
             "status": {
               "const": "ok",
               "type": "string"
+            },
+            "unverifiedAccount": {
+              "default": false,
+              "type": "boolean"
             },
             "user": {}
           },
@@ -841,6 +1012,9 @@
         "#2": {
           "additionalProperties": false,
           "properties": {
+            "accountReset": {
+              "$ref": "#/definitions/AccountReset"
+            },
             "methods": {
               "items": {
                 "type": "string"
@@ -850,6 +1024,10 @@
             "status": {
               "const": "mfa_required",
               "type": "string"
+            },
+            "unverifiedAccount": {
+              "default": false,
+              "type": "boolean"
             }
           },
           "required": [
@@ -868,6 +1046,33 @@
           },
           "required": [
             "status"
+          ],
+          "type": "object"
+        },
+        "AccountReset": {
+          "additionalProperties": false,
+          "description": "What was removed from an account by the first proof of its address: it was added before anybody proved anything, so\nmaybe by somebody else",
+          "properties": {
+            "keysArchived": {
+              "default": false,
+              "description": "Encryption keys were set up on the account: they are archived, see `UserKeys.archive`",
+              "type": "boolean"
+            },
+            "mfaRemoved": {
+              "default": false,
+              "description": "Second factors were removed",
+              "type": "boolean"
+            },
+            "unlinked": {
+              "description": "Providers of the identities removed: a user who linked one links it again",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "unlinked"
           ],
           "type": "object"
         }
@@ -908,6 +1113,9 @@
               "description": "Access token",
               "type": "string"
             },
+            "accountReset": {
+              "$ref": "#/definitions/AccountReset"
+            },
             "expiresIn": {
               "description": "Expires in",
               "type": "number"
@@ -919,6 +1127,10 @@
             "status": {
               "const": "ok",
               "type": "string"
+            },
+            "unverifiedAccount": {
+              "default": false,
+              "type": "boolean"
             },
             "user": {}
           },
@@ -935,11 +1147,14 @@
           "$ref": "#/definitions/%232"
         }
       ],
-      "description": "Result of an authentication completion",
+      "description": "Result of an authentication completion\n\n`unverifiedAccount` is true when the provider vouches for an address that another account holds without having\nproved it: its owner gets that account back with a password recovery\n\n`accountReset` is set when a registration was the first proof of the address of the account",
       "definitions": {
         "#2": {
           "additionalProperties": false,
           "properties": {
+            "accountReset": {
+              "$ref": "#/definitions/AccountReset"
+            },
             "methods": {
               "items": {
                 "type": "string"
@@ -949,11 +1164,42 @@
             "status": {
               "const": "mfa_required",
               "type": "string"
+            },
+            "unverifiedAccount": {
+              "default": false,
+              "type": "boolean"
             }
           },
           "required": [
             "methods",
             "status"
+          ],
+          "type": "object"
+        },
+        "AccountReset": {
+          "additionalProperties": false,
+          "description": "What was removed from an account by the first proof of its address: it was added before anybody proved anything, so\nmaybe by somebody else",
+          "properties": {
+            "keysArchived": {
+              "default": false,
+              "description": "Encryption keys were set up on the account: they are archived, see `UserKeys.archive`",
+              "type": "boolean"
+            },
+            "mfaRemoved": {
+              "default": false,
+              "description": "Second factors were removed",
+              "type": "boolean"
+            },
+            "unlinked": {
+              "description": "Providers of the identities removed: a user who linked one links it again",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "unlinked"
           ],
           "type": "object"
         }
@@ -1041,15 +1287,80 @@
       "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
+        "identities": {
+          "description": "Identities that log in to the account",
+          "items": {
+            "$ref": "#/definitions/%262%24identities%5B%5D"
+          },
+          "type": "array"
+        },
+        "secondFactors": {
+          "description": "Second factors enabled, without those limited to other operations than the login",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "status": {
           "const": "verified",
           "type": "string"
         }
       },
       "required": [
+        "identities",
+        "secondFactors",
         "status"
       ],
-      "type": "object"
+      "type": "object",
+      "definitions": {
+        "&2$identities[]": {
+          "additionalProperties": false,
+          "properties": {
+            "email": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            },
+            "providerUid": {
+              "type": "string"
+            },
+            "verifiedAt": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "provider",
+            "providerUid"
+          ],
+          "type": "object"
+        }
+      }
+    },
+    "EmailPasswordProvider.setPrimary.input": {
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "email"
+      ],
+      "x-webda-rest": {
+        "method": "post",
+        "template": "auth/email/primary",
+        "path": [],
+        "query": [],
+        "body": [
+          "email"
+        ]
+      }
+    },
+    "EmailPasswordProvider.setPrimary.output": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "not": {}
     },
     "EmailPasswordProvider.startRecovery.input": {
       "type": "object",

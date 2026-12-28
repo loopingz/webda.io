@@ -4,6 +4,7 @@ import * as WebdaError from "../errors/errors.js";
 import { Service } from "./service.js";
 import { ServiceParameters } from "./serviceparameters.js";
 import { useCrypto } from "./cryptoservice.service.js";
+import { useService } from "../core/hooks.js";
 import { RefreshToken } from "../models/refreshtoken.model.js";
 import { RevokedAccess } from "../models/revokedaccess.model.js";
 import { covers, formatScope, InvalidScope, parseScope, type Scope } from "../session/scope.js";
@@ -222,7 +223,7 @@ export class TokenServiceParameters extends ServiceParameters {
  * @WebdaModda TokenService
  */
 export class TokenService<T extends TokenServiceParameters = TokenServiceParameters> extends Service<T> {
-  /** Revoked keys, cached until their expiry (`user:` entries only for revocationCacheTtl: they can be raised) */
+  /** Revoked keys, cached for revocationCacheTtl */
   protected revocationHits = new Map<string, { entry: RevokedAccess; until: number }>();
   /** Keys known not revoked, cached for revocationCacheTtl */
   protected revocationMisses = new Map<string, number>();
@@ -313,6 +314,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
       amr: session.getPersistentAmr(),
       mfa: session.mfa ?? "none",
       mfaAt: session.mfaAt,
+      authAt: session.authAt,
       mfaVerifications: session.mfaVerifications,
       family,
       expiresAt: Date.now() + (options.refreshTtl ?? this.parameters.refreshTtl) * 1000,
@@ -327,8 +329,6 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
       lastUsedAt: options.lastUsedAt
     } as any);
     session.refreshFamily = family;
-    // A refreshed session is re-authenticated by its (unrevoked) refresh token
-    session.authAt ??= Date.now();
     const claims: AccessClaims = {
       sub: session.userId,
       ident: session.identUsed,
@@ -395,13 +395,16 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
   /**
    * Return the entry, or undefined
    * @param key - denylist key
+   * @param fresh - read the store, whatever the caches hold
    * @returns the entry, or undefined
    */
-  protected async lookupRevoked(key: string): Promise<RevokedAccess | undefined> {
+  protected async lookupRevoked(key: string, fresh: boolean = false): Promise<RevokedAccess | undefined> {
     const now = Date.now();
-    const hit = this.revocationHits.get(key);
-    if (hit && hit.until > now) return hit.entry;
-    if ((this.revocationMisses.get(key) ?? 0) > now) return undefined;
+    if (!fresh) {
+      const hit = this.revocationHits.get(key);
+      if (hit && hit.until > now) return hit.entry;
+      if ((this.revocationMisses.get(key) ?? 0) > now) return undefined;
+    }
     const ref = RevokedAccess.ref({ key } as any);
     const entry = await ref.getOrNull();
     if (entry && entry.expiresAt > now) {
@@ -415,14 +418,13 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
   }
 
   /**
-   * Cache a revoked entry: a `user:` notBefore can be raised by a later revocation, so re-read it after the TTL
+   * Cache a revoked entry for revocationCacheTtl: a `user:` notBefore can be raised by a later revocation, and the
+   * entries that last as long as a session would otherwise pile up in memory
    * @param key - denylist key
    * @param entry - the entry
    */
   protected cacheHit(key: string, entry: RevokedAccess): void {
-    const until = key.startsWith("user:")
-      ? Math.min(entry.expiresAt, Date.now() + this.parameters.revocationCacheTtl * 1000)
-      : entry.expiresAt;
+    const until = Math.min(entry.expiresAt, Date.now() + this.parameters.revocationCacheTtl * 1000);
     this.revocationHits.set(key, { entry, until });
   }
 
@@ -440,13 +442,14 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
   /**
    * Check whether revoked
    * @param claims - verified access claims
+   * @param fresh - read the store, whatever the caches hold
    * @returns true when the family or the user was revoked after the token was issued
    */
-  async isRevoked(claims: AccessClaims): Promise<boolean> {
+  async isRevoked(claims: AccessClaims, fresh: boolean = false): Promise<boolean> {
     if (!this.parameters.revocationCheck) return false;
-    if (claims.fam && (await this.lookupRevoked(`fam:${claims.fam}`))) return true;
+    if (claims.fam && (await this.lookupRevoked(`fam:${claims.fam}`, fresh))) return true;
     if (!claims.sub) return false;
-    const user = await this.lookupRevoked(`user:${claims.sub}`);
+    const user = await this.lookupRevoked(`user:${claims.sub}`, fresh);
     // Tokens without iatMs fall back to iat, rounded down to the second: rejected when in doubt
     // A token issued in the very ms of the revocation is accepted: a login right after a revocation (MFA confirm)
     return user !== undefined && (claims.iatMs ?? (claims.iat ?? 0) * 1000) < (user.notBefore ?? Infinity);
@@ -479,29 +482,75 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
   }
 
   /**
+   * Whether a cookie session was ended: by its identifier (logout, or the login or second factor that replaced it),
+   * by its refresh family, or by a revocation of its user after the session last proved who it is
+   *
+   * Up to three denylist lookups, each cached like the ones of {@link isRevoked}
+   * @param session - session loaded by the session manager
+   * @param fresh - read the store, whatever the caches hold: the revocations of the other instances are seen at once
+   * @returns true when the session must not be honored
+   */
+  async isSessionRevoked(session: Session, fresh: boolean = false): Promise<boolean> {
+    if (!this.parameters.revocationCheck) return false;
+    if (session.sid && (await this.lookupRevoked(`sid:${session.sid}`, fresh))) return true;
+    return this.isRevoked(
+      {
+        fam: session.refreshFamily,
+        sub: session.userId,
+        // A second factor verified after the revocation keeps the session that verified it
+        iatMs: Math.max(session.startedAt() ?? 0, session.mfaAt ?? 0)
+      } as AccessClaims,
+      fresh
+    );
+  }
+
+  /**
+   * End one cookie session
+   * @param sid - identifier of the session
+   * @param ttl - how long (s) the revocation is kept: the longest time the session could still be presented
+   * @returns true when this call ended the session, false when it was already ended. Of concurrent calls, only one
+   * gets true
+   */
+  async revokeSession(sid: string, ttl: number): Promise<boolean> {
+    return this.writeDenylist(`sid:${sid}`, undefined, ttl);
+  }
+
+  /**
    * Perform denylist
    * @param key - denylist key
    * @param notBefore - for user entries, tokens issued before are rejected (ms)
-   * @param accessTtl - longest lifetime (s) of the access tokens to reject, at least the `accessTtl` parameter
+   * @param accessTtl - longest lifetime (s) of what the entry rejects, at least the `accessTtl` parameter and the
+   * lifetime of a session of the session manager
    */
   protected async denylist(key: string, notBefore?: number, accessTtl: number = 0): Promise<void> {
-    const entry = {
-      key,
-      notBefore,
-      expiresAt: Date.now() + Math.max(accessTtl, this.parameters.accessTtl) * 1000
-    };
+    const sessionTtl = useService("SessionManager").getSessionTtl();
+    await this.writeDenylist(key, notBefore, Math.max(accessTtl, this.parameters.accessTtl, sessionTtl));
+  }
+
+  /**
+   * Write a denylist entry, never shortening the one that is there
+   * @param key - denylist key
+   * @param notBefore - for user entries, tokens issued before are rejected (ms)
+   * @param ttl - how long the entry is kept (s)
+   * @returns whether the entry was created: false when there was one
+   */
+  private async writeDenylist(key: string, notBefore: number | undefined, ttl: number): Promise<boolean> {
+    const entry = { key, notBefore, expiresAt: Date.now() + ttl * 1000 };
+    let created = true;
     const ref = RevokedAccess.ref({ key } as any);
     try {
       await RevokedAccess.create(entry as any);
     } catch (err) {
       // Created concurrently (or already there): update it, an existing row means the conflict is benign
       if (!(await ref.exists())) throw err;
+      created = false;
       // Never shorten an entry: it may cover longer-lived access tokens
       entry.expiresAt = Math.max(entry.expiresAt, (await ref.get()).expiresAt ?? 0);
       await ref.patch(entry as any);
     }
     this.revocationMisses.delete(key);
     this.cacheHit(key, entry as any);
+    return created;
   }
 
   /**
@@ -624,6 +673,8 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
       mfaAt: stored.mfaAt,
       mfaVerifications: stored.mfaVerifications
     });
+    // Holding a refresh token is not a login
+    session.authAt = stored.authAt;
     const tokens = await this.issue(session, stored.family, {
       clientId: stored.clientId,
       scope,

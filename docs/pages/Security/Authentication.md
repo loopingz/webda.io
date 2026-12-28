@@ -46,6 +46,7 @@ pnpm add @webda/auth
       "userModel": "Webda/User", // default
       "identModel": "Webda/Ident", // default
       "linking": "verified", // "never" | "verified" | "always", default "verified"
+      "reauthMaxAge": 300, // age (s) of the login that may still add an identity or an address, 0 for any session
       "registration": true, // default true: allow automatic registration
       "compatibility": { "v3": true } // default { "v3": true }
     },
@@ -59,8 +60,27 @@ pnpm add @webda/auth
       },
       "throttle": {
         "resendDelay": 14400000, // ms between two emails to the same address (4h)
-        "failedBeforeDelay": 3, // failed logins before locking
-        "lockout": 900000 // ms (15 min)
+        "failedBeforeDelay": 3, // failed logins of one address on one account before a delay
+        "delay": 1000, // first delay in ms, doubled by each further failure
+        "lockout": 900000, // longest delay in ms (15 min)
+        "accountFailedBeforeDelay": 30, // failures on one account from unknown addresses (default 10 x failedBeforeDelay)
+        "sourceFailedBeforeDelay": 30, // failures of one address on all accounts (default 10 x failedBeforeDelay)
+        "networkFailedBeforeDelay": 300, // the same for an IPv6 /48 network (default 10 x sourceFailedBeforeDelay)
+        "registrationsBeforeDelay": 30 // registrations of one address (default 10 x failedBeforeDelay)
+      },
+      "hashing": {
+        "algorithm": "scrypt", // "bcrypt" while instances that only know bcrypt still run
+        "cost": 15, // log2 of the scrypt work factor (32 MiB per hash)
+        "concurrency": 2, // hashes computed at once, keep it below UV_THREADPOOL_SIZE (default 4)
+        "parallelization": 3, // scrypt p: multiplies the time, not the memory
+        "queue": 32, // hashes waiting; one more answers 503 PASSWORD_BUSY
+        "perNetwork": 8 // hashes one network may have waiting (default queue / 4)
+      },
+      "deviceCookie": {
+        // recognizes a browser that logged in; set sameSite to "none" like the session cookie for a cross-site API
+        "name": "webda-device",
+        "maxAge": 7776000, // seconds (90 days)
+        "sameSite": "lax"
       },
       // Pages of YOUR front-end (example values, there are no defaults). init() fails naming a missing key:
       // failure and recover are always required, verified and register unless verification is "none"
@@ -71,8 +91,11 @@ pnpm add @webda/auth
         "recover": "https://app.example.com/reset-password", // GET recovery link, receives ?token=...
         "confirm": "https://app.example.com/login" // optional: verify link without the matching session (default: failure)
       },
-      // base url of emailed links, default "/auth/email"; prefer an absolute url
-      "url": "https://api.example.com/auth/email",
+      // path of the provider routes, default "/auth/email"
+      "url": "/auth/email",
+      // public address of the API root (with the API prefix if any): emailed links are <baseUrl><url>/...
+      // required as soon as a mailer is configured
+      "baseUrl": "https://api.example.com",
       "allowedEmailDomains": ["example.com"], // optional
       "trustEmailVerification": true // optional, boolean | string[]
     }
@@ -86,12 +109,22 @@ pnpm add @webda/auth
 - `after`: the account is created immediately, the email is unverified until the user verifies it
 - `none`: the account is created immediately and no verification mail is sent
 
+With `after` and `none` an account holds its address without having proved it: see
+[Proven addresses](#proven-addresses) for what that account can and cannot keep.
+
+`registration: false` closes registration for every provider: `Auth.Email.Register` answers `REGISTRATION_DISABLED`
+like a first login through any other provider. With the default `true`, any identity a configured provider accepts
+creates an account: restrict the provider (`allowedEmailDomains`, the hosted domain of Google, the accepted
+certificate authorities) or set `registration: false` when accounts are created another way.
+
 ### Per-provider email policy
 
 Any provider (it reads its own service parameters) may set:
 
 - `trustEmailVerification`: whether the provider's "email verified" claim is believed. `true` (default) believes it,
-  `false` never, a `string[]` only for those domains. A distrusted claim is treated as unverified.
+  `false` never, a `string[]` only for those domains. A distrusted claim is treated as unverified. Keep `true` only for a
+  provider that checks the mailbox itself: a claim that is believed proves the address of an account. An address that
+  was only proven by such a claim, without its own `verifiedAt`, follows the current setting; the others keep theirs.
 - `allowedEmailDomains`: only these domains may log in (case-insensitive, exact domain match, no wildcard, `[]` refuses
   everyone). The email must be **verified and trusted**; otherwise login fails with `EMAIL_DOMAIN_NOT_ALLOWED`. As a
   consequence, under an allow-list email/password registration in `after` or `none` mode is refused (the new email is
@@ -133,33 +166,38 @@ There is no `LegacyIdent` model: v3 ident records stored under the `"<uid>_<prov
 
 All operations are exposed through the REST API with the path shown (relative to the API root) and as operations by id.
 
-| Operation id                   | REST                                  | Inputs                                    | Result / notes                                                                                        |
-| ------------------------------ | ------------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `Auth.Providers`               | `GET auth/providers`                  | -                                         | list of `{ name, type, startUrl? }`                                                                   |
-| `Auth.Me`                      | `GET auth/me`                         | -                                         | public entry of the user, 404 when not logged in                                                      |
-| `Auth.Logout`                  | `POST auth/logout`                    | -                                         | revokes the refresh family of the session, clears the session; also abandons pending MFA              |
-| `Auth.Refresh`                 | `POST auth/refresh`                   | `refreshToken`                            | `{ accessToken, refreshToken, expiresIn }`                                                            |
-| `Auth.Idents`                  | `GET auth/idents`                     | -                                         | `[{ provider, providerUid, email?, verifiedAt?, lastUsedAt? }]`; upgrades v3 idents first             |
-| `Auth.Unlink`                  | `POST auth/idents/unlink`             | `provider`, `providerUid`                 | 409 `LAST_LOGIN_METHOD` if no usable login method would remain (see below)                            |
-| `Auth.Email.Login`             | `POST auth/email/login`               | `email`, `password`                       | `{ status: "ok", user, accessToken, ... }` or `{ status: "mfa_required", methods }`                   |
-| `Auth.Email.Register`          | `POST auth/email/register`            | `email`, `password`, `token?`, `profile?` | `{ status: "verification_sent" }` (mode `before`, no token) or the login result                       |
-| `Auth.Email.StartVerification` | `POST auth/email/verification`        | `email`                                   | 204. Logged out: never reveals whether the email exists                                               |
-| `Auth.Email.Verify`            | `POST auth/email/verify`              | `token`                                   | `{ status: "verified" }`. Needs a session of the user named by the token                              |
-| (GET link)                     | `GET auth/email/verify?token=...`     | `token`                                   | 302 redirect, see below                                                                               |
-| (GET link)                     | `GET auth/email/recover?token=...`    | `token`                                   | 302 to `redirects.recover?token=...` (token not consumed), invalid: `redirects.failure?reason=`       |
-| `Auth.Password.StartRecovery`  | `POST auth/password/recovery`         | `email`                                   | always 204 (never reveals accounts)                                                                   |
-| `Auth.Password.Recover`        | `POST auth/password/recover`          | `token`, `password`                       | sets the password, marks the email verified, ends all sessions (see below); does not log in           |
-| `Auth.Password.Change`         | `POST auth/password/change`           | `current`, `next`, `escrow?`              | requires login; ends the other sessions (see below); emits `Authentication.PasswordUpdate`            |
-| `Auth.<Provider>.Token`        | `POST auth/<provider>/token`          | `token`                                   | OAuth providers, e.g. `Auth.Google.Token`: the login result (see [OAuth providers](#oauth-providers)) |
-| (GET link)                     | `GET <url>?redirect=...`              | `redirect?`                               | OAuth providers: 302 to the provider, see [OAuth providers](#oauth-providers)                         |
-| (GET link)                     | `GET <url>/callback`                  | `code`, `state`                           | OAuth providers: 302 to the login target or `redirects.failure?reason=`                               |
-| `User.Mfa.Enroll`              | `POST users/{uuid}/mfa.enroll`        | `method`, `input?`                        | `{ secret, uri }`: start TOTP enrollment (URI formatted for authenticator QR code)                    |
-| `User.Mfa.Challenge`           | `POST users/{uuid}/mfa.challenge`     | `method`                                  | `{ phone, expiresIn }`: send a code (SMS), also allowed on a pending session; phone masked            |
-| `User.Mfa.Confirm`             | `POST users/{uuid}/mfa.confirm`       | `method`, `code`                          | `{ recoveryCodes, ...tokens }`: confirm factor, issue recovery codes, re-issue the caller's tokens    |
-| `User.Mfa.Verify`              | `POST users/{uuid}/mfa.verify`        | `code`, `method?`                         | verify TOTP code on pending session, issue access/refresh tokens                                      |
-| `User.Mfa.Disable`             | `POST users/{uuid}/mfa.disable`       | `method`, `code`                          | disable TOTP method (requires current TOTP code or recovery code)                                     |
-| `User.Mfa.Recover`             | `POST users/{uuid}/mfa.recover`       | `code`                                    | login with a single-use recovery code on pending session                                              |
-| `User.Mfa.RecoveryCodes`       | `POST users/{uuid}/mfa.recoveryCodes` | `code`                                    | `{ recoveryCodes }`: regenerate recovery codes (requires factor code or recovery code)                |
+| Operation id                   | REST                                  | Inputs                                    | Result / notes                                                                                                                                         |
+| ------------------------------ | ------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Auth.Providers`               | `GET auth/providers`                  | -                                         | list of `{ name, type, startUrl? }`                                                                                                                    |
+| `Auth.Me`                      | `GET auth/me`                         | -                                         | public entry of the user, 404 when not logged in                                                                                                       |
+| `Auth.Logout`                  | `POST auth/logout`                    | -                                         | revokes the refresh family and the cookie session, clears the session; also abandons pending MFA                                                       |
+| `Auth.LogoutAll`               | `POST auth/logout/all`                | -                                         | logout everywhere: revokes every refresh token, access token and cookie session of the user                                                            |
+| `Auth.Refresh`                 | `POST auth/refresh`                   | `refreshToken`                            | `{ accessToken, refreshToken, expiresIn }`                                                                                                             |
+| `Auth.Idents`                  | `GET auth/idents`                     | -                                         | `[{ provider, providerUid, email?, verifiedAt?, lastUsedAt? }]`; upgrades v3 idents first                                                              |
+| `Auth.Unlink`                  | `POST auth/idents/unlink`             | `provider`, `providerUid`, `abandon?`     | 409 `LAST_LOGIN_METHOD` if no usable login method would remain (see below)                                                                             |
+| `Auth.Email.Login`             | `POST auth/email/login`               | `email`, `password`                       | `{ status: "ok", user, accessToken, ... }` or `{ status: "mfa_required", methods }`                                                                    |
+| `Auth.Email.Register`          | `POST auth/email/register`            | `email`, `password`, `token?`, `profile?` | `{ status: "verification_sent" }` (no token: mode `before`, or address held unproven) or the login result                                              |
+| `Auth.Email.StartVerification` | `POST auth/email/verification`        | `email`                                   | 204. Logged out: never reveals whether the email exists                                                                                                |
+| `Auth.Email.Verify`            | `POST auth/email/verify`              | `token`                                   | `{ status: "verified", identities, secondFactors }`, see [below](#account-access). Needs a session of the user named by the token, with a recent login |
+| `Auth.Email.Primary`           | `POST auth/email/primary`             | `email`                                   | 204: makes a verified email of the logged user their `User.email`; 412 for any other address                                                           |
+| (GET link)                     | `GET auth/email/verify?token=...`     | `token`                                   | 302 redirect, see below                                                                                                                                |
+| (GET link)                     | `GET auth/email/recover?token=...`    | `token`                                   | 302 to `redirects.recover?token=...` (token not consumed), invalid: `redirects.failure?reason=`                                                        |
+| `Auth.Password.StartRecovery`  | `POST auth/password/recovery`         | `email`                                   | always 204 (never reveals accounts)                                                                                                                    |
+| `Auth.Password.Recover`        | `POST auth/password/recover`          | `token`, `password`                       | sets the password, marks the email verified, ends all sessions (see below); does not log in                                                            |
+| `Auth.Password.Change`         | `POST auth/password/change`           | `current`, `next`, `escrow?`              | requires login; ends the other sessions (see below); emits `Authentication.PasswordUpdate`                                                             |
+| `Auth.<Provider>.Token`        | `POST auth/<provider>/token`          | `token`                                   | OAuth providers, e.g. `Auth.Google.Token`: the login result (see [OAuth providers](#oauth-providers))                                                  |
+| (GET link)                     | `GET <url>?redirect=...`              | `redirect?`                               | OAuth providers: 302 to the provider, see [OAuth providers](#oauth-providers)                                                                          |
+| (GET link)                     | `GET <url>/callback`                  | `code`, `state`                           | OAuth providers: 302 to the login target or `redirects.failure?reason=`                                                                                |
+| `User.Mfa.Enroll`              | `POST users/{uuid}/mfa.enroll`        | `method`, `input?`                        | `{ secret, uri }`: start TOTP enrollment (URI formatted for authenticator QR code)                                                                     |
+| `User.Mfa.Challenge`           | `POST users/{uuid}/mfa.challenge`     | `method`                                  | `{ phone, expiresIn }`: send a code (SMS), also allowed on a pending session; phone masked                                                             |
+| `User.Mfa.Confirm`             | `POST users/{uuid}/mfa.confirm`       | `method`, `code`                          | `{ recoveryCodes, ...tokens }`: confirm factor, issue recovery codes, re-issue the caller's tokens                                                     |
+| `User.Mfa.Verify`              | `POST users/{uuid}/mfa.verify`        | `code`, `method?`                         | verify TOTP code on pending session, issue access/refresh tokens                                                                                       |
+| `User.Mfa.Disable`             | `POST users/{uuid}/mfa.disable`       | `method`, `code`                          | disable TOTP method (requires current TOTP code or recovery code)                                                                                      |
+| `User.Mfa.Recover`             | `POST users/{uuid}/mfa.recover`       | `code`                                    | login with a single-use recovery code on pending session                                                                                               |
+| `User.Mfa.RecoveryCodes`       | `POST users/{uuid}/mfa.recoveryCodes` | `code`                                    | `{ recoveryCodes }`: regenerate recovery codes (requires factor code or recovery code)                                                                 |
+
+`Auth.Unlink` with `abandon: true` accepts to remove the last one in the case described in
+[two accounts](#two-accounts).
 
 `Auth.Unlink` only counts the **usable** remaining login methods: idents of other providers, plus email idents when
 the user has a password (without one an email ident allows neither login nor recovery). It also refuses to remove the
@@ -178,9 +216,118 @@ logged-out browser, cannot verify anything.
   `redirects.failure`) with `?reason=LOGIN_REQUIRED&token=...`. Log in, then call `Auth.Email.Verify` with the token
 - `Auth.Email.Register` in `before` mode without a token answers `{ status: "verification_sent" }` and sends the
   register link like a logged-out `Auth.Email.StartVerification`: in the background, at most once per
-  `throttle.resendDelay` per address (further calls are silently ignored), never for an owned or verified email
+  `throttle.resendDelay` per address (further calls are silently ignored), never for a verified email
+- the recovery mails have their own count too: a register link asked by anybody never delays them. The next one is sent
+  after `throttle.resendDelay` or the hour the link lives, whichever is shorter
+- with `registration: false`, a logged-out `Auth.Email.StartVerification` answers the same and sends nothing
+
 - `Auth.Email.StartVerification` while logged in emails a link for the current account; the ident only becomes yours
-  when `Auth.Email.Verify` is called by that same session
+  when `Auth.Email.Verify` is called by that same session. It is refused (`IDENT_LINKED_ELSEWHERE`) for an address
+  another user verified. These mails have their own `throttle.resendDelay` count: they never delay a register link
+
+### Proven addresses
+
+An email address is an identity only once proven: by a link received at that address (verification, registration or
+recovery link), or by a provider that asserts it as verified and is trusted for it. An email ident with a
+`verifiedAt` is proven; `Auth.Idents` shows it.
+
+With `verification: "after"` or `"none"` an account is created before any proof and **holds** its address. Four rules
+follow, whatever the configuration:
+
+- **An account that never proved anything does not lose its address, password or data through a login or a
+  registration**: it may be the account of the real owner.
+- **Whoever receives the mails of its address takes such an account over with a password recovery.**
+- **The first proof of its address without a session of the account ends what was added before**: a recovery, or a
+  registration that comes back with its link. The person who receives the mails may not be the one who opened the account,
+  even with the right password: somebody else may have opened it with a password its owner uses elsewhere.
+- **What is added from a session of the account removes nothing**: linking a provider, whatever address it gives,
+  verifying the address of the account, or proving another one. An address not proven yet stays. It needs a login of less than `reauthMaxAge` seconds
+  (parameter of `Authentication`, 300 by default, 0 for any session), otherwise `REAUTHENTICATION_REQUIRED` (401): log in
+  again, with any identity of the account. A provider link ends in the session that asked for it (`STATE_MISMATCH`). A verification link
+  opened with an older session changes nothing: it redirects to `redirects.confirm` with
+  `?reason=REAUTHENTICATION_REQUIRED&token=...`, log in then call `Auth.Email.Verify` with the token.
+
+<a id="account-access"></a>**Show what the account has when the address is verified.** `Auth.Email.Verify` answers with its
+`identities` (`provider`, `providerUid`, `email`, `verifiedAt`) and `secondFactors`. `redirects.verified` only receives
+how many there are (`&identities=2&secondFactors=1`), since the address of a page ends up in histories and logs: the page reads the identities with `Auth.Idents`. Only the answer of `Auth.Email.Verify` lists the second factors. Ask the user to remove what they did not add (`Auth.Unlink`, `User.Mfa.Disable`) and, if
+there is something, to choose a new password and to end the other sessions (`Auth.LogoutAll`): somebody else opened or
+used the account.
+
+<a id="stale-address"></a>An account can so have a proven identity **and** an address never proven. That address still logs
+in with the password, which only the owner of the account knows, but receiving its mails gives no access to the account:
+no recovery, no reset, no session. Verified from a session of the account, it becomes proven and nothing else changes.
+Whoever else proves it (register link, provider that vouches for it, verification from another account) takes the address,
+and nothing else: the account keeps its proven identities, and its owner is told at a proven address with the mail
+`EMAIL_ADDRESS_REMOVED`, since the password alone may not log in any more. A recovery asked for such an address sends the
+register link (with a `redirects.register` page): it leads to a new account.
+
+| Who                                                                                                          | Does what                                                                                      | Result                                                                                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| anyone                                                                                                       | `Auth.Email.Register`, free address                                                            | `before`: register link; `after`/`none`: account holding the address                                                                                                           |
+| anyone                                                                                                       | `Auth.Email.Register`, address held unproven, no token                                         | register link (`verification_sent`) whose mail says that an account exists; `ACCOUNT_EXISTS` when no link can be sent (see below)                                              |
+| receiver of the register link                                                                                | `Auth.Email.Register` with the token, free address                                             | new account owning the proven address                                                                                                                                          |
+| receiver of the register link                                                                                | `Auth.Email.Register` with the token, address held unproven                                    | the password is the one of that account: it is [reset](#reset-account), becomes proven and is logged in; otherwise `ACCOUNT_UNVERIFIED`, nothing changes: recover the password |
+| anyone                                                                                                       | `Auth.Email.Register`, proven address                                                          | `ACCOUNT_EXISTS`, with or without token                                                                                                                                        |
+| holder, logged in                                                                                            | `Auth.Email.StartVerification` then `Auth.Email.Verify`, address of the account or another one | the address is proven for the holder, nothing removed                                                                                                                          |
+| anyone, logged out                                                                                           | verification link                                                                              | nothing changes, `LOGIN_REQUIRED`: log in first                                                                                                                                |
+| another logged user                                                                                          | `Auth.Email.StartVerification` then `Auth.Email.Verify`                                        | held unproven: `ACCOUNT_UNVERIFIED`, recover that account; proven: `IDENT_LINKED_ELSEWHERE`                                                                                    |
+| receiver of the recovery link                                                                                | `Auth.Password.Recover`, proven address, or another identity of the account vouches for it     | new password, sessions ended, identities and keys kept                                                                                                                         |
+| receiver of the recovery link                                                                                | `Auth.Password.Recover`, address held unproven                                                 | the account is [reset](#reset-account) to that address and the new password                                                                                                    |
+| anyone with a provider identity                                                                              | login, provider vouches for an address held unproven                                           | a separate account without `User.email`, and `unverifiedAccount: true` in the result; the other account does not change                                                        |
+| receiver of the mails of an address never proven, on an account that has a [proven identity](#stale-address) | register link, provider that vouches for it, or verification from another account              | the address goes to their account, the account it was on keeps the rest                                                                                                        |
+| receiver of the mails of an address never proven, on an account that has a [proven identity](#stale-address) | recovery                                                                                       | the mail has the register link, for an account of their own; nothing is sent when registration is closed                                                                       |
+| anyone with a provider identity                                                                              | login, provider does not vouch for the address                                                 | a separate account without `User.email`; an address held unproven never links, whatever `linking`                                                                              |
+| logged user                                                                                                  | links a provider identity (OAuth flow, certificate)                                            | linked, nothing removed; the address of the account becomes proven when the provider vouches for the same; `IDENT_LINKED_ELSEWHERE` when it belongs to another user            |
+| logged user                                                                                                  | `Auth.Unlink`                                                                                  | removed unless it is the last login method (see [two accounts](#two-accounts)); a removed main email falls back on another verified one                                        |
+| logged user                                                                                                  | `Auth.Email.Primary`                                                                           | `User.email` becomes one of their verified addresses                                                                                                                           |
+| logged user                                                                                                  | writes `email` on their user (`PATCH`, `PUT`)                                                  | ignored: the attribute is read-only                                                                                                                                            |
+
+<a id="two-accounts"></a>**Two accounts for one person.** There is no account merge. Somebody who registered with a
+password, never verified the address, then logged in with a provider has two accounts. To keep the first one:
+
+1. logged in with the provider, call `Auth.Unlink` with `provider`, `providerUid` and `abandon: true`. It is accepted for
+   the last login method only when the address the provider vouches for belongs to another account that has a password or
+   a provider identity, and within `reauthMaxAge` of the login, second factor included (401 otherwise). The account that is
+   left stays stored, with its data and nobody can log in to it: copy what matters before. Its sessions end;
+2. log in to the first account with its password, or recover it;
+3. link the provider to it, like any other (log in with the provider while logged in).
+
+To keep the second one, nothing has to be done: the first one keeps the address until somebody recovers it.
+
+**An unverified account exists.** `unverifiedAccount: true` is in the result of a login whose provider vouches for the
+address (`?unverifiedAccount=true` on the success redirect of an OAuth login): propose to recover the password of that
+account. It is never told to a login whose provider does not vouch for the address. The mails sent for a held address
+carry the replacement `accountExists: true`, and their link opens `redirects.register` with `&accountExists=true&reset=true`: ask there for the password of that account, and offer the recovery. `otherAccount: true` (`&otherAccount=true`) instead means
+that the address is on an account that has a proven identity: say that going on opens a new account and takes the address
+away from the other one, and that its owner should rather log in to it and verify the address.
+
+<a id="reset-account"></a>**Reset account.** At the first proof, by a recovery or a register link, of the address of an account that had proven
+nothing, nothing added before is kept, except the password (the new one after a recovery): every other ident, unproven too, is deleted
+(`Authentication.Unlinked` for each), the second factors and recovery codes are removed, the encryption keys are archived,
+`User.email` is the proven address, every session and token ends (`Authentication.SessionsRevoked`), then
+`Authentication.AccountReset` is emitted. It happens once: what is added after the proof
+stays.
+
+- Say it: the answer of `Auth.Email.Register` has `accountReset: { unlinked, mfaRemoved, keysArchived }` when something was
+  removed.
+- **Propose a new password when `accountReset` is returned**: somebody else who knows the current one can still log in,
+  and link an identity that a later recovery keeps.
+- `redirects.recover` and `redirects.register` receive `&reset=true`: warn the user, before they type a password, that the second factors, encryption keys and other identities of the account will be removed.
+- The archived keys are not served by any operation. `Authentication.AccountReset` has `keysArchived: true`: tell the
+  user. If your application can establish that they set the keys up themselves, `user.keys.restoreArchive()` then
+  `user.save()` brings them back, while no new keys were set up.
+- The credentials other modules attach to a user are not removed: on `Authentication.AccountReset`, delete the `ApiKey`
+  of `@webda/hawk` and the remembered `OAuthGrant` of `@webda/oauth` that belong to `userId`, and whatever a previous
+  holder may have written in your application.
+
+A register link for a held address needs a mailer and the `redirects.register` page. With `verification: "none"`
+and without them, `Auth.Email.Register` answers `ACCOUNT_EXISTS` for a held address and recovery is the way to prove
+it.
+
+`User.email` is read-only for clients. It is set at registration (email provider: the registered address; other
+providers: only an address the provider vouches for) and changed by `Auth.Email.Primary`. To change their email a
+user verifies the new address (`Auth.Email.StartVerification`, `Auth.Email.Verify`), makes it the main one
+(`Auth.Email.Primary`), then may remove the old one (`Auth.Unlink`).
 
 ### Recovery link
 
@@ -193,11 +340,82 @@ Emailed links carry their token in the query string: serve the `confirm`, `regis
 
 ### Login throttling
 
-Failed logins are counted **before** the password is checked, with atomic increments on the ident's top-level
-`_loginAttempts` and `_lastLoginAttemptAt` attributes, so parallel guesses are counted on every store. After
-`failedBeforeDelay` attempts the ident is locked for `lockout` ms (`THROTTLED`, 429). A success, or a successful
-`Auth.Password.Recover`, resets the counter. A count without `_lastLoginAttemptAt` (upgraded v3 data) is an expired lock.
-`Auth.Email.Register` refuses any email already owned (`ACCOUNT_EXISTS`).
+Attempts are counted **before** the password is checked, so parallel guesses cannot all be checked. Nothing locks an
+account: after a number of free attempts, a delay is asked between two attempts. It starts at `delay` (1 s), doubles
+with each further failure and never exceeds `lockout` (15 min). An attempt made too early answers `THROTTLED` (429)
+without checking the password, and does not extend the delay. When the delay ends, one attempt is checked.
+
+A failed login is counted several times:
+
+| Count                                                                     | Free attempts                              | Kept in                                             |
+| ------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------- |
+| One address on one account                                                | `failedBeforeDelay` (3)                    | the memory of the process                           |
+| One address on all the accounts it never logged in to                     | `sourceFailedBeforeDelay` (30)             | the memory of the process                           |
+| One IPv6 /48 network on all the accounts its addresses never logged in to | `networkFailedBeforeDelay` (300)           | the memory of the process                           |
+| One IPv6 /48 network on one account                                       | a third of `accountFailedBeforeDelay` (10) | the memory of the process                           |
+| All the addresses that never logged in to the account                     | `accountFailedBeforeDelay` (30)            | the ident (`_loginAttempts`, `_lastLoginAttemptAt`) |
+| One browser that already logged in to the account, instead of the others  | `failedBeforeDelay` (3)                    | the memory of the process                           |
+
+- **A browser that already logged in is not kept out by others**, even behind an address shared with them. A login or a
+  registration with a password sets a signed cookie (`webda-device`, `HttpOnly`) for this account: the attempts sent with
+  it only have their own count. It logs nobody in, and is no longer recognized once the password changes.
+- The last 8 addresses that logged in to an account, registered it or recovered it are remembered on the user
+  (`__knownSources`, as digests keyed with the keys of the application). Without the cookie, only the first count
+  applies to them: somebody failing from the same address on the same account still delays the owner there.
+- **One network cannot delay an account for the others.** An IPv4 address or an IPv6 /48 network only adds a third of
+  `accountFailedBeforeDelay` to the count of an account, until a success clears it. After that it is left to its own delays.
+- What remains is an attack from many networks: three or more reach the limit of an account together. A browser or an
+  address that never logged in to this account then waits, up to `lockout`, and may lose its turn to another one. The
+  known browsers and addresses are not concerned, and a password recovery makes the address known. Ban the networks
+  upstream (`@webda/fail2ban`, a firewall).
+- **Registrations are counted too**: past `registrationsBeforeDelay` (30) from one address, or 10 times more from one
+  IPv6 /48 network, `Auth.Email.Register` answers `THROTTLED`.
+- **An unknown email answers like an existing one**: it is counted the same way and a password hash is computed too.
+- An address is an IPv4 address, or the /64 network of an IPv6 address. Behind a reverse proxy, set the `trustedProxies`
+  of the `HttpServer`: otherwise all the clients share the address of the proxy, and its count.
+- With several instances, the counts kept in memory are per instance; the one of the ident is shared through the store. Add
+  [`@webda/fail2ban`](../Modules/fail2ban/README.md) to ban an address on all of them. Feed it with
+  `Authentication.LoginFailed`, not with the 429 answers of `Auth.Email.Login`: those are also given to an address that did
+  nothing, when others filled the count of the account.
+- A success from an address that was not known, or a successful `Auth.Password.Recover`, clears the count of the account.
+- `Authentication.LoginFailed` is emitted with `throttled: true` for an attempt refused because of the failures of the
+  same address. An attempt refused because of the failures of others emits nothing: its address did nothing.
+
+`User.Password.Change` and `Auth.Password.Change` count the checks of the current password on the user
+(`_passwordAttempts`, `_lastPasswordAttemptAt`), with `failedBeforeDelay`, `delay` and `lockout`. A model of yours that
+holds a `Password` declares both attributes, as `User` does. The second factors have [their own count](#storage-and-security-model).
+Recovery and verification tokens are signed: they cannot be guessed, and their attempts are not counted.
+
+`Auth.Email.Register` refuses any email someone proved (`ACCOUNT_EXISTS`).
+
+### Password hashes
+
+Passwords are hashed with scrypt (`node:crypto`), in the thread pool of Node.js: a login does not block the other
+requests. The defaults, `cost: 15` with `parallelization: 3`, are one of the settings the
+[OWASP password storage recommendations](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+give as equivalent; the others are 17 with 1, 16 with 2, 14 with 5 and 13 with 10. A hash needs 2^`cost` KiB of memory:
+32 MiB for 15, 128 MiB for 17, times `hashing.concurrency`.
+
+`hashing.concurrency` hashes are computed at once and `hashing.queue` wait for their turn: with a hash of 200 ms, a full
+queue of 32 is about 3 seconds. The capacity is shared between networks (an IPv4 address or an IPv6 /48), right passwords
+included: their hashes are computed in turn, one network uses at most half of the `concurrency` and has at most
+`hashing.perNetwork` hashes waiting, so a client that asks for many only delays its own network. When the queue is full,
+the network with the most places loses one to a newcomer. Without a place, the operation answers `PASSWORD_BUSY` (503)
+and the attempt is held against nobody. An attack from more than `hashing.queue` networks at once can still fill the
+queue: known browsers and addresses then keep their place over unknown ones.
+
+Behind a proxy that is not in `trustedProxies`, every client is on the network of the proxy: they share half of the
+capacity.
+
+The bcrypt hashes of the earlier versions are still verified. A hash made with another algorithm, `cost` or
+`parallelization` is replaced at the next successful login; the sessions of the user stay valid. Until then, an account
+with a bcrypt hash does not take exactly the same time to answer as an unknown email.
+
+A version of the application that only knows bcrypt refuses the passwords hashed with scrypt. Set `hashing.algorithm` to
+`"bcrypt"` while such instances still run on the same data, see the
+[migration guide](../Migration/Migration.md#password-checks).
+
+The hashing options are process-wide, like the [password policy](#password-policy).
 
 ## OAuth providers
 
@@ -352,7 +570,8 @@ a cookie session or a Bearer token carrying `authAt`, it reads the user (one rea
 resolver registered by `Authentication`) and treats the session as **anonymous** when `user.password.changedAt` is
 later than `authAt`. A failing read also yields an anonymous session. So:
 
-- `Auth.Password.Recover` revokes every refresh token of the user and ends all of its cookie sessions and access tokens.
+- `Auth.Password.Recover` revokes every refresh token of the user and ends all of its cookie sessions and access tokens
+  (`Authentication.SessionsRevoked` is emitted).
 - `Auth.Password.Change` does the same for every other session; the calling cookie session is re-stamped and stays
   logged in. A Bearer caller must log in again (its refresh token is revoked too).
 
@@ -361,8 +580,31 @@ escrow of the new password as `escrow` (built by `KeyVault.createPasswordEscrow`
 change is refused with 412 without it, and the escrow is stored with the new password hash in the same write. A user
 whose keys have no password escrow may send one to create it; `escrow` without keys is a 400.
 
-Sessions without `authAt` (created before this check existed, or by custom code calling `session.login()`) are not
-checked.
+`session.login()` stamps `authAt`, so a session logged by custom code is checked too. A session whose login time is unknown
+(created before this check existed) is checked from its next response (`firstSeenAt`), and is not a recent login.
+
+**Only a login or the current password renews `authAt`.** A refresh token and an OAuth code carry the time of the login
+they come from, a second factor changes `mfaAt` only, and a client certificate, a workflow or the configured user of an
+MCP server have none. What needs a recent login (`reauthMaxAge`: linking an identity, enrolling a second factor, managing
+the encryption keys) therefore asks a mobile or single page client to log in again after a while, refreshed or not.
+Refresh tokens issued before the upgrade have no login time: they still refresh, and count as an old login. Code that
+rebuilds a session from a stored credential sets `session.authAt` to the time of the real login after `session.login()`, or deletes it. An OAuth client cannot ask for a new login: the authorization endpoint knows neither `prompt=login` nor `max_age`, the user logs out of the browser session first.
+
+### Lifetime and end of a cookie session
+
+A cookie session expires on the server: 7 days after its last use (`cookie.maxAge` of the session manager) and at
+most 30 days after the login (`maxLifetime`). It ends before that, on every instance, when:
+
+- the user logs out (`Auth.Logout`), or logs in again or verifies a second factor in the same browser: the session
+  continues under a new identifier and the previous cookie is refused;
+- the user logs out everywhere (`Auth.LogoutAll`), changes or recovers the password, or confirms a second factor:
+  every other session of the user ends. The session that confirmed the factor, or changed the password with
+  `Auth.Password.Change`, goes on; after the `User.Password.Change` action of the model, the caller logs in again too.
+
+A logout that cannot be recorded clears the cookie of the browser but answers a 5xx error: the caller knows that the
+session may still be valid on the server, and can try again with `Auth.LogoutAll` after a new login.
+
+See [Cookies](./CookieConfiguration.md) for the parameters, what a check costs and how it behaves across instances.
 
 ## Multi-Factor Authentication (MFA / TOTP)
 
@@ -404,8 +646,9 @@ Configure each attribute under `models.<Model>.behaviors.<attribute>`, independe
       "window": 1, // accepted drift window in time steps (default 1)
       "recoveryCodes": 10, // provider default; the behavior attribute can override it
       "throttle": {
-        "failedBeforeDelay": 5, // failed verification attempts before lockout (the strictest enabled method applies)
-        "lockout": 900000 // lockout duration in ms (15 min)
+        "failedBeforeDelay": 5, // failed verifications before a delay (the strictest enabled method applies)
+        "delay": 1000, // first delay in ms, doubled by each further failure
+        "lockout": 900000 // longest delay in ms (15 min)
       }
     }
   }
@@ -426,13 +669,14 @@ Configure each attribute under `models.<Model>.behaviors.<attribute>`, independe
   them and answers `recoveryCodes: []`; disabling the last factor drops them.
 - **Brute-force protection**: Failed attempts are atomically counted in `_mfaAttempts` and `_lastMfaAttemptAt` on the
   model holding the behavior (`countAttempt`). Every operation that checks a code shares this counter: verify, recover,
-  confirm, disable and recovery-codes, whatever the method. When failures reach the strictest `failedBeforeDelay` of the
-  enabled methods, all of them are locked out (`THROTTLED`, 429) for `lockout` ms. A successful check clears the counter.
+  confirm, disable and recovery-codes, whatever the method. Past the strictest `failedBeforeDelay` of the
+  enabled methods, a delay is asked between two attempts, whatever the method (`THROTTLED`, 429): it starts at `delay` and
+  doubles up to `lockout`. A successful check clears the counter.
 
 ### Authentication Flow
 
 1. **Enrollment**:
-   - `POST users/{uuid}/mfa.enroll` with `{ method: "totp" }` requires an active logged-in session (and requires reauthentication if the session is older than `reauthMaxAge`).
+   - `POST users/{uuid}/mfa.enroll` with `{ method: "totp" }` requires an active logged-in session (`REAUTHENTICATION_REQUIRED` if the login is older than `reauthMaxAge`).
    - Returns `{ secret, uri }` where `uri` is a standard `otpauth://totp/...` URI ready for QR code rendering.
 2. **Confirmation**:
    - `POST users/{uuid}/mfa.confirm` with `{ method: "totp", code: "123456" }`.
@@ -504,7 +748,7 @@ Security notes:
   masked. Logs of `DebugSmsSender` contain the phone and the code: do not use it in production.
 - Codes come from `crypto.randomInt`, are stored as SHA-256 hashes inside the encrypted factor data, compared in
   constant time, expire after `ttl` and are single use (cleared on success).
-- Wrong codes count in the same `_mfaAttempts` lock-out as TOTP; `resendDelay` limits the SMS sent per factor.
+- Wrong codes count in the same `_mfaAttempts` as TOTP; `resendDelay` limits the SMS sent per factor.
 
 ### Extending SecondFactorService
 
@@ -667,72 +911,85 @@ gives clients the dedicated `MFA_STEP_UP_REQUIRED` answer and the `maxAge` to re
 ## Linking policy
 
 `linking` decides what happens when an **unauthenticated** login presents an email that an existing account owns. Only
-a **verified** email ident counts as an owner under `never` and `verified`; an unverified one is treated as absent.
+a **verified** email ident counts as an owner, under every policy; an account that holds the address unverified is
+neither linked nor changed, the login gets a separate account (see [Proven addresses](#proven-addresses)).
 
-| Policy     | Provider asserts the email as verified (and trusted)  | Provider does not assert verification |
-| ---------- | ----------------------------------------------------- | ------------------------------------- |
-| `never`    | `ACCOUNT_EXISTS` (log in, then link)                  | `ACCOUNT_EXISTS`                      |
-| `verified` | linked to the owning account                          | `ACCOUNT_EXISTS`                      |
-| `always`   | linked (admin accepted risk, owner may be unverified) | linked                                |
+| Policy     | Provider asserts the email as verified (and trusted) | Provider does not assert verification                   |
+| ---------- | ---------------------------------------------------- | ------------------------------------------------------- |
+| `never`    | `ACCOUNT_EXISTS` (log in, then link)                 | `ACCOUNT_EXISTS`                                        |
+| `verified` | linked to the owning account                         | `ACCOUNT_EXISTS`                                        |
+| `always`   | linked                                               | linked (accepted risk: the provider is trusted blindly) |
 
 Other rules:
 
 - A logged-in user presenting an ident that belongs to another user gets `IDENT_LINKED_ELSEWHERE`.
 - If the provider hands a user (`identity.user`) that differs from the ident's owner: `ACCOUNT_EXISTS`.
 - An existing ident with no owner is adopted by the resolved, current or newly registered user.
-- The additional `email` ident is only created when the provider asserts (trusted) verification.
+- The additional `email` ident is only created when the provider asserts (trusted) verification and no other account has
+  the address. A later login through the same identity verifies the address of its own account if it is not yet.
+- `User.email` of a user registered by a provider is only set when the provider asserts (trusted) verification and no
+  other account has the address.
 - With `registration: false` a new user is refused with `REGISTRATION_DISABLED`.
 
 ## Events
 
 Listen on the `Authentication` service. All payloads include `context`.
 
-| Event                           | Payload                                                                                                                                        |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Authentication.Register`       | `user`, `data`, `identId`, `identity`                                                                                                          |
-| `Authentication.Login`          | `userId`, `user`, `identId`, `ident`, `provider`, `identity`                                                                                   |
-| `Authentication.LoginFailed`    | `user` (undefined for an unknown email)                                                                                                        |
-| `Authentication.Logout`         | -                                                                                                                                              |
-| `Authentication.GetMe`          | `user`                                                                                                                                         |
-| `Authentication.PasswordCreate` | `user`, `password`                                                                                                                             |
-| `Authentication.PasswordUpdate` | `user`, `password`                                                                                                                             |
-| `Authentication.Linked`         | `user`, `ident`                                                                                                                                |
-| `Authentication.Unlinked`       | `user`, `ident` (projection: `uuid`, `provider`, `providerUid`, `email`, `verifiedAt`, `lastUsedAt`, `userId`; no provider tokens nor profile) |
-| `Authentication.MfaEnabled`     | `user`, `userId`, `method`                                                                                                                     |
-| `Authentication.MfaDisabled`    | `user`, `userId`, `method`                                                                                                                     |
-| `Authentication.MfaVerified`    | `user`, `userId`, `method`, `stepUp` (true when a logged session verified again)                                                               |
-| `Authentication.MfaFailed`      | `user`, `userId`, `method`                                                                                                                     |
+| Event                            | Payload                                                                                                                                                           |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Authentication.Register`        | `user`, `data`, `identId`, `identity`                                                                                                                             |
+| `Authentication.Login`           | `userId`, `user`, `identId`, `ident`, `provider`, `identity`                                                                                                      |
+| `Authentication.LoginFailed`     | `user` (undefined for an unknown email), `throttled` (true when refused without checking the password, see [Login throttling](#login-throttling))                 |
+| `Authentication.Logout`          | `everywhere` (true for `Auth.LogoutAll`)                                                                                                                          |
+| `Authentication.GetMe`           | `user`                                                                                                                                                            |
+| `Authentication.PasswordCreate`  | `user`, `password`                                                                                                                                                |
+| `Authentication.PasswordUpdate`  | `user`, `password`                                                                                                                                                |
+| `Authentication.Linked`          | `user`, `ident`                                                                                                                                                   |
+| `Authentication.Unlinked`        | `user`, `ident` (projection: `uuid`, `provider`, `providerUid`, `email`, `verifiedAt`, `lastUsedAt`, `userId`; no provider tokens nor profile)                    |
+| `Authentication.SessionsRevoked` | `user`, `userId`, `reason` (`"recovery"`, `"verification"`: first proof of the address, `"abandon"`): everything `userId` authenticated before now must end       |
+| `Authentication.AccountReset`    | `user`, `userId`, `unlinked`, `mfaRemoved`, `keysArchived`: first proof of the address of an account that had proven nothing, see [Reset account](#reset-account) |
+| `Authentication.MfaEnabled`      | `user`, `userId`, `method`                                                                                                                                        |
+| `Authentication.MfaDisabled`     | `user`, `userId`, `method`                                                                                                                                        |
+| `Authentication.MfaVerified`     | `user`, `userId`, `method`, `stepUp` (true when a logged session verified again)                                                                                  |
+| `Authentication.MfaFailed`       | `user`, `userId`, `method`                                                                                                                                        |
 
 The `identity` of `Authentication.Register` and `Authentication.Login` never carries the provider `tokens` (see
 [OAuth providers](#oauth-providers)). `Authentication.Register` is emitted before the new user is saved: it can still
 change it. `Authentication.LoginFailed`
-carries `{ context, user }` only (`user` is undefined for an unknown email).
+carries `{ context, user, throttled }` only (`user` is undefined for an unknown email).
+
+`Authentication.SessionsRevoked` is emitted after the refresh and access tokens of the user are revoked and the
+password stamp that ends the cookie sessions is written. A session store that keeps its own state listens to it to
+end the sessions of `userId` created before the event.
 
 ## Errors
 
-| Code                       | HTTP | Meaning                                                              |
-| -------------------------- | ---- | -------------------------------------------------------------------- |
-| `ACCOUNT_EXISTS`           | 409  | An account owns this email, log in to link                           |
-| `IDENT_LINKED_ELSEWHERE`   | 409  | The ident belongs to another user                                    |
-| `IDENT_CONFLICT`           | 409  | A v3 ident upgrades onto a key another user holds                    |
-| `LAST_LOGIN_METHOD`        | 409  | The last login method cannot be removed                              |
-| `INVALID_CREDENTIALS`      | 403  | Wrong email or password                                              |
-| `REGISTRATION_DISABLED`    | 403  | Automatic registration is off                                        |
-| `EMAIL_DOMAIN_NOT_ALLOWED` | 403  | The provider policy refuses this email (domain, or not verified)     |
-| `TOKEN_INVALID`            | 403  | Malformed, wrong purpose, revoked or reused token                    |
-| `TOKEN_EXPIRED`            | 410  | Expired emailed token                                                |
-| `THROTTLED`                | 429  | Too many attempts, or a mail was sent too recently                   |
-| `INVALID_MFA_CODE`         | 401  | Invalid, replayed, or unrecognised MFA verification or recovery code |
-| `MFA_NOT_ENABLED`          | 400  | MFA (or specific method) is not enabled for the user                 |
-| `MFA_ALREADY_ENABLED`      | 409  | Factor method is already enabled for the user                        |
-| `MFA_NOT_PENDING`          | 401  | Session is neither logged in nor pending second factor verification  |
-| `MFA_REQUIRED`             | 403  | The operation has `maxMfaAge` and the user has no second factor      |
-| `MFA_STEP_UP_REQUIRED`     | 401  | Second factor older than `maxMfaAge`, `details.maxAge` in seconds    |
-| `INVALID_PHONE`            | 400  | The SMS enrollment phone is not an E.164 number (`+` country code)   |
-| `PASSWORD_POLICY`          | 400  | The password does not satisfy the policy                             |
-| `INVALID_IDENT`            | 400  | Malformed ident                                                      |
-| `UNSUPPORTED_MEDIA_TYPE`   | 415  | `Auth.<Provider>.Token` called without a JSON body                   |
-| `BAD_REQUEST`              | 400  | `complete()` called for a provider name that is not registered       |
+| Code                        | HTTP | Meaning                                                                                                                                                                             |
+| --------------------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ACCOUNT_EXISTS`            | 409  | An account owns this email, log in to link                                                                                                                                          |
+| `ACCOUNT_UNVERIFIED`        | 409  | An account that never verified this email exists, recover its password                                                                                                              |
+| `REAUTHENTICATION_REQUIRED` | 401  | The login of the session is too old to add an identity or an address, enroll a second factor, use the encryption keys or abandon the account: log in again, a refresh is not enough |
+| `IDENT_LINKED_ELSEWHERE`    | 409  | The ident belongs to another user                                                                                                                                                   |
+| `IDENT_CONFLICT`            | 409  | A v3 ident upgrades onto a key another user holds                                                                                                                                   |
+| `LAST_LOGIN_METHOD`         | 409  | The last login method cannot be removed                                                                                                                                             |
+| `INVALID_CREDENTIALS`       | 403  | Wrong email or password                                                                                                                                                             |
+| `REGISTRATION_DISABLED`     | 403  | Automatic registration is off                                                                                                                                                       |
+| `EMAIL_DOMAIN_NOT_ALLOWED`  | 403  | The provider policy refuses this email (domain, or not verified)                                                                                                                    |
+| `TOKEN_INVALID`             | 403  | Malformed, wrong purpose, revoked or reused token                                                                                                                                   |
+| `TOKEN_EXPIRED`             | 410  | Expired emailed token                                                                                                                                                               |
+| `THROTTLED`                 | 429  | Too many attempts, or a mail was sent too recently                                                                                                                                  |
+| `PASSWORD_BUSY`             | 503  | Too many password hashes are waiting, retry later                                                                                                                                   |
+| `INVALID_MFA_CODE`          | 401  | Invalid, replayed, or unrecognised MFA verification or recovery code                                                                                                                |
+| `MFA_NOT_ENABLED`           | 400  | MFA (or specific method) is not enabled for the user                                                                                                                                |
+| `MFA_ALREADY_ENABLED`       | 409  | Factor method is already enabled for the user                                                                                                                                       |
+| `MFA_NOT_PENDING`           | 401  | Session is neither logged in nor pending second factor verification                                                                                                                 |
+| `MFA_REQUIRED`              | 403  | The operation has `maxMfaAge` and the user has no second factor                                                                                                                     |
+| `MFA_STEP_UP_REQUIRED`      | 401  | Second factor older than `maxMfaAge`, `details.maxAge` in seconds                                                                                                                   |
+| `INVALID_PHONE`             | 400  | The SMS enrollment phone is not an E.164 number (`+` country code)                                                                                                                  |
+| `PASSWORD_POLICY`           | 400  | The password does not satisfy the policy                                                                                                                                            |
+| `INVALID_IDENT`             | 400  | Malformed ident                                                                                                                                                                     |
+| `UNSUPPORTED_MEDIA_TYPE`    | 415  | `Auth.<Provider>.Token` called without a JSON body                                                                                                                                  |
+| `BAD_REQUEST`               | 400  | `complete()` called for a provider name that is not registered                                                                                                                      |
 
 Importable from `@webda/auth` (`AccountExists`, `Throttled`, `InvalidMfaCode`, `MfaNotEnabled`, ...).
 
@@ -754,15 +1011,28 @@ The policy is process-wide: with several `EmailPasswordProvider` instances, the 
 
 ## Mail templates
 
-The provider sends through the configured `Mailer` with these templates and replacements `{ url, token, to }`:
+The provider sends through the configured `Mailer` with these templates and replacements `{ url, token, to, accountExists, otherAccount }`:
 
-- `EMAIL_REGISTER`: registration and verification links
+- `EMAIL_REGISTER`: registration and verification links. When `accountExists` is true, write that an account already
+  exists for the address and that its password can be recovered: the link does not create another one. When
+  `otherAccount` is true, write that the link opens a new account and takes the address away from the other one
+- `EMAIL_ADDRESS_REMOVED`: **new**, replacements `{ to, email }`, sent to a proven address of an account: `email` was
+  proven by somebody else and does not log in to this account any more. Without this template the mail is not sent (logged)
 - `EMAIL_RECOVERY`: password recovery link
 
-`url` is the full link (`<url>/verify?token=...` or `<url>/recover?token=...`), `token` the raw token, `to` the address.
-A relative `url` parameter is made absolute from the request when one is available; configure an absolute `url` so
-links are correct whatever triggered the mail.
-Emailed tokens are purpose-scoped JWTs (audience `webda-email`): register and verify 24 h, recover 1 h.
+`url` is the full link (`<baseUrl><url>/verify?token=...` or `<baseUrl><url>/recover?token=...`), `token` the raw
+token, `to` the address.
+
+The links are built from the `baseUrl` parameter only, never from the request that triggers the mail (its `Host`
+header is chosen by the caller). `baseUrl` is the public address of the API root, with the API prefix when there is
+one (`https://api.example.com`, `https://example.com/api`): an http(s) url without credentials, query or fragment.
+The provider refuses to start with a mailer and without `baseUrl`. Without a mailer (`verification: "none"`) and
+without `baseUrl`, no mail is sent: `Auth.Password.StartRecovery` answers 204 and does nothing.
+
+Emailed tokens are purpose-scoped JWTs (audience `webda-email`): register and verify 24 h, recover 1 h. A register
+token is bound to its address and stops working once the address has an owner; a verify token is bound to its address
+and user and only works in a session of that user; a recover token is bound to its user and to the password it
+replaces, so it works once.
 
 ## Known limitations
 
@@ -770,4 +1040,20 @@ Emailed tokens are purpose-scoped JWTs (audience `webda-email`): register and ve
   change does end them (see above).
 - `Auth.<Provider>.Token` accepts a valid provider token until it expires: a client must protect the tokens it
   obtains (there is no server nonce on this operation).
-- `Auth.Email.Register` answers `ACCOUNT_EXISTS` for a registered email, so it can be used to enumerate accounts.
+- The attempts on an email without account are counted in the memory of each instance, those on an account in the store:
+  with several instances, a client that spreads many attempts over them can tell one from the other.
+- `Auth.Email.Register` answers `ACCOUNT_EXISTS` for a verified email, and `verification_sent` in `after` mode for an
+  address an account holds unverified, so it can be used to enumerate accounts.
+- The first proof keeps the password of the account when it is the one its owner gave: somebody else who knows it can
+  still log in with it. Second factors set up after the proof, or a password used nowhere else, are the answer.
+- Two accounts of one person are not merged, see [two accounts](#two-accounts).
+- With `verification: "none"` and no mailer nothing can prove an address: the first registration keeps it.
+- When somebody opened an account with the address and password of another person, that person who logs in with the
+  password and verifies the address keeps what the first one added: identities, second factors and open sessions. The
+  answer [shows it](#account-access). A recovery or a register link does not have that limit.
+- Linking an identity asks for a recent login, not for a new one: `Authentication.Linked` lets the application notify the
+  user. It cannot tell a session that somebody else just opened in the browser of the user (a shared computer, a login
+  request sent by another site): show whose account it is on
+  the page that links. **The check of the origin of the requests is needed for this**: it refuses a login or a registration
+  posted by another site, logged in or not (see "Requests sent by another site" in [CORS](CORS.md)). Do not deploy these
+  flows on a version without it.

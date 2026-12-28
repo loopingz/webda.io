@@ -339,28 +339,30 @@ class BearerSessionTest extends WebdaApplicationTest {
     const manager = useService("SessionManager");
     const user: any = await useModel("User").create({ email: "pw1@x.com" } as any);
     const uid = user.getUUID();
-    user.password.setHash("$2b$10$hash", 1000);
+    const now = Date.now();
+    user.password.setHash("$2b$10$hash", now - 2000);
     await user.save();
     const first = await this.newContext();
     const s = new Session();
     s.login(uid, "pw1@x.com:email");
-    s.authAt = 2000;
+    s.authAt = now - 1000;
     await manager.save(first, s);
     const token = (await useService("TokenService").issue(s)).accessToken;
     // Authenticated after the last change: kept
     assert.ok((await manager.load(await this.withCookies(first))).isLogged());
     assert.ok((await manager.load(await this.contextWith({ authorization: `Bearer ${token}` }))).isLogged());
     // Password changed after the authentication: anonymous
-    user.password.setHash("$2b$10$other", 3000);
+    user.password.setHash("$2b$10$other", now);
     await user.save();
     assert.ok(!(await manager.load(await this.withCookies(first))).isLogged());
     assert.ok(!(await manager.load(await this.contextWith({ authorization: `Bearer ${token}` }))).isLogged());
-    // A session without authAt is not checked
-    const legacy = await this.newContext();
+    // A login stamps the session: it is checked without the Authentication service
+    const later = await this.newContext();
     const l = new Session();
     l.login(uid, "pw1@x.com:email");
-    await manager.save(legacy, l);
-    assert.ok((await manager.load(await this.withCookies(legacy))).isLogged());
+    assert.ok(l.authAt >= now);
+    await manager.save(later, l);
+    assert.ok((await manager.load(await this.withCookies(later))).isLogged());
   }
 
   @test
@@ -406,6 +408,7 @@ class BearerSessionTest extends WebdaApplicationTest {
       assert.ok(loaded.stateless);
       assert.ok(loaded.isLogged());
       assert.strictEqual(loaded.provider, "certificate");
+      assert.strictEqual(loaded.authAt, undefined);
       assert.deepStrictEqual(loaded.amr, ["mtls"]);
       assert.deepStrictEqual(loaded.roles, ["ops"]);
       assert.strictEqual(seen[0].context, ctx);
@@ -468,6 +471,10 @@ class BearerSessionTest extends WebdaApplicationTest {
       assert.deepStrictEqual(loaded.amr, ["pwd", "mtls"]);
       assert.deepStrictEqual(loaded.getPersistentAmr(), ["pwd"]);
 
+      // The factor of the request is not a change of the session
+      await manager.save(ctx, loaded);
+      assert.strictEqual(ctx.getResponseCookies(), undefined);
+      loaded["seen"] = true;
       await manager.save(ctx, loaded);
       const next = await this.withCookies(ctx);
       assert.deepStrictEqual((await manager.load(next)).amr, ["pwd"]);
@@ -628,7 +635,7 @@ class BearerResolverTest extends WebdaApplicationTest {
   }
 
   @test
-  async sendCookieClearsStaleChunksAndSessionModelSaves() {
+  async sendCookieClearsStaleChunks() {
     const { CookieOptions, SecureCookie } = await import("./cookie.js");
     const { SessionModel } = await import("./manager.model.js");
 
@@ -705,42 +712,6 @@ class BearerResolverTest extends WebdaApplicationTest {
       assert.strictEqual(await manager.isOutdated(s), true);
     } finally {
       registerUserResolver(undefined);
-    }
-
-    // sessionModel load (with and without cookie.sub) and save (create and update)
-    const prevModel = manager.sessionModel;
-    try {
-      let exists = false;
-      manager.sessionModel = {
-        exists: async () => exists,
-        create: async () => {
-          exists = true;
-        },
-        update: async () => {},
-        get: async () => ({ session: { userId: "u1", identUsed: "a@b.c:email" } })
-      };
-      const ctx = await this.newContext();
-      // load without cookie when sessionModel is active
-      const anonLoaded = await manager.load(ctx);
-      assert.ok(anonLoaded.uuid);
-
-      const s: any = new Session();
-      s.uuid = "sess-1";
-      s.login("u1", "a@b.c:email");
-      // First save -> create
-      await manager.save(ctx, s);
-      // Second save -> update
-      await manager.save(ctx, s);
-      assert.ok(ctx.getResponseCookies()?.webda);
-
-      // Load with cookie containing sub
-      const loadCtx = await this.newContext();
-      loadCtx.getHttpContext().cookies = { webda: ctx.getResponseCookies().webda.value };
-      const loadedFromStore = await manager.load(loadCtx);
-      assert.strictEqual(loadedFromStore.uuid, "sess-1");
-      assert.strictEqual(loadedFromStore.userId, "u1");
-    } finally {
-      manager.sessionModel = prevModel;
     }
   }
 

@@ -8,6 +8,7 @@ export {
   MfaRequired,
   MfaStepUpRequired,
   PasswordPolicyError,
+  ReauthenticationRequired,
   Throttled,
   TokenInvalid
 } from "@webda/core";
@@ -19,6 +20,17 @@ export class AccountExists extends WebdaError.HttpError {
    * @param message - error message
    */
   constructor(message: string = "Account exists, log in to link") {
+    super(message, 409);
+  }
+}
+
+/** Another account holds this email without having proved it; its owner recovers its password (409) */
+export class AccountUnverified extends WebdaError.HttpError {
+  /**
+   * Create a new AccountUnverified instance
+   * @param message - error message
+   */
+  constructor(message: string = "An account that never verified this email exists, recover its password") {
     super(message, 409);
   }
 }

@@ -35,10 +35,16 @@ export class GatewayServerParameters extends ServiceParameters {
     return this._requestLimit;
   }
   /**
-   * Proxies in front of the gateway (addresses or CIDRs), whose `X-Forwarded-*` headers describe the original request.
-   * From any other peer these headers are ignored
+   * Proxies in front of the gateway (addresses or CIDRs): their `X-Forwarded-For` and `X-Forwarded-Proto` headers give
+   * the address and the scheme of the client. From any other peer these headers are ignored
    */
   trustedProxies: string[];
+  /**
+   * Header the `trustedProxies` give the public host in. The proxy must write it on every request, over what the client
+   * sent. Without it the host is the one of the gateway: `X-Forwarded-Host` is never read by default, as a proxy may
+   * pass on the one of its client
+   */
+  hostHeader?: string;
 
   /**
    * @override
@@ -53,31 +59,43 @@ export class GatewayServerParameters extends ServiceParameters {
   }
 }
 
+/** The headers of a proxy the origin is not resolved with: a proxy may pass on the ones of its client */
+const UNRELIABLE_HEADERS = ["x-forwarded-host", "x-forwarded-port"];
+
 /**
  * The HttpContext of a request received through the gateway of a serverless platform: its host, scheme, port and
- * client address are the ones the platform gives, unless the peer of the gateway is a trusted proxy
+ * client address are the ones the platform gives. A trusted proxy gives the scheme and the client address instead, and
+ * the host in the header configured for it
  *
- * A gateway adds `X-Forwarded-*` headers to every request, so they cannot be refused as the HttpServer does: from a
- * peer that is not a trusted proxy they are removed.
+ * A gateway adds `X-Forwarded-*` headers to every request, so they cannot be refused as the HttpServer does: the ones
+ * that are not used are removed, and `x-forwarded-host` is only there for the application when it is the resolved host.
  * @param request - the request
  * @param request.connection - what the platform says of the request
  * @param request.method - its method
  * @param request.uri - its path and query string
  * @param request.headers - its headers
- * @param isProxyTrusted - tells whether an address is a trusted proxy
+ * @param proxies - the trusted proxies
+ * @param proxies.isTrusted - tells whether an address is one of them
+ * @param proxies.hostHeader - the header they give the public host in, if any
  * @returns the context, without body
+ * @throws WebdaError.BadRequest when the host, or what a trusted proxy gives, is malformed
  */
 export function createGatewayHttpContext(
   request: { connection: RequestConnection; method: string; uri: string; headers: RequestHeaders },
-  isProxyTrusted: ProxyTrust
+  proxies: { isTrusted: ProxyTrust; hostHeader?: string }
 ): HttpContext {
-  const trusted = isProxyTrusted(request.connection.peer);
-  const headers = Object.fromEntries(
-    Object.entries(request.headers)
-      .map(([name, value]) => [name.toLowerCase(), value] as const)
-      .filter(([name]) => trusted || !FORWARDED_HEADERS.includes(name))
+  const trusted = proxies.isTrusted(request.connection.peer);
+  const removed = trusted ? UNRELIABLE_HEADERS : FORWARDED_HEADERS;
+  const received = Object.fromEntries(
+    Object.entries(request.headers).map(([name, value]) => [name.toLowerCase(), value] as const)
   );
-  const origin = resolveRequestOrigin(request.connection, headers, isProxyTrusted);
+  const headers = Object.fromEntries(Object.entries(received).filter(([name]) => !removed.includes(name)));
+  const publicHost = trusted && proxies.hostHeader ? received[proxies.hostHeader.toLowerCase()] : undefined;
+  if (publicHost) {
+    // The closest proxy writes last
+    headers["x-forwarded-host"] = String(publicHost).split(",").pop()!.trim();
+  }
+  const origin = resolveRequestOrigin(request.connection, headers, proxies.isTrusted);
   return new HttpContext(
     origin.host,
     <HttpMethodType>request.method,

@@ -1291,6 +1291,10 @@
             },
             "type": "array"
           },
+          "hostHeader": {
+            "description": "Header the `trustedProxies` give the public host in. The proxy must write it on every request, over what the client\nsent. Without it the host is the one of the gateway: `X-Forwarded-Host` is never read by default, as a proxy may\npass on the one of its client",
+            "type": "string"
+          },
           "lambdaRequestHeader": {
             "description": "Header to add to the response with the Lambda request id",
             "type": "string"
@@ -1305,7 +1309,7 @@
             ]
           },
           "trustedProxies": {
-            "description": "Proxies in front of the gateway (addresses or CIDRs), whose `X-Forwarded-*` headers describe the original request.\nFrom any other peer these headers are ignored",
+            "description": "Proxies in front of the gateway (addresses or CIDRs): their `X-Forwarded-For` and `X-Forwarded-Proto` headers give\nthe address and the scheme of the client. From any other peer these headers are ignored",
             "items": {
               "type": "string"
             },

@@ -226,11 +226,31 @@ class FunctionServerTest extends AzureTest {
       new AzureFunctionServerParameters().load({ trustedProxies: ["203.0.113.0/24"] })
     ).resolve();
     expect(await this.contextOf(trusting, "https://app.example.net/path", headers)).toEqual({
-      origin: "http://www.example.com",
-      host: "www.example.com",
+      origin: "http://app.example.net",
+      host: "app.example.net",
       clientIp: "10.0.0.1",
-      forwarded: ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto"]
+      forwarded: ["x-forwarded-for", "x-forwarded-proto"]
     });
+    trusting.getParameters().hostHeader = "x-public-host";
+    const withHost = { ...headers, "x-public-host": "www.example.com" };
+    expect((await this.contextOf(trusting, "https://app.example.net/path", withHost)).origin).toBe(
+      "http://www.example.com"
+    );
+    // What cannot be a host is refused, any other failure is not hidden
+    const request = (host: string) =>
+      trusting.handleRequest(
+        {
+          url: "https://app.example.net/",
+          method: "GET",
+          headers: new Headers({ ...headers, "x-public-host": host })
+        } as any,
+        {} as any
+      );
+    expect(await request("www.example.com/@other.example.com")).toEqual({ status: 400 });
+    (trusting as any).isProxyTrusted = () => {
+      throw new Error("unexpected");
+    };
+    await expect(request("www.example.com")).rejects.toThrow("unexpected");
   }
 
   @test async limitsTheBody() {

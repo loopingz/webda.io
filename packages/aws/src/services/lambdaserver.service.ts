@@ -280,15 +280,25 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
     const method = event.httpMethod || "GET";
     let resourcePath = event.path || "/";
     // Rebuild query string
-    if (event.queryStringParameters) {
-      let sep = "?";
-      for (const i in event.queryStringParameters) {
-        resourcePath += sep + encodeURIComponent(i) + "=" + encodeURIComponent(String(event.queryStringParameters[i]));
-        sep = "&";
-      }
+    const query = event.queryStringParameters ?? event.multiValueQueryStringParameters ?? {};
+    const search = Object.entries(query)
+      .flatMap(([name, value]) =>
+        [value].flat().map(v => `${encodeURIComponent(name)}=${encodeURIComponent(String(v))}`)
+      )
+      .join("&");
+    if (search) {
+      resourcePath += `?${search}`;
     }
     this.log("INFO", method, event.path);
-    const httpContext = this.createHttpContext(event, method, resourcePath, headers);
+    let httpContext: HttpContext;
+    try {
+      httpContext = this.createHttpContext(event, method, resourcePath, headers);
+    } catch (err) {
+      if (err instanceof WebdaError.BadRequest) {
+        return { statusCode: err.getResponseCode(), headers: {} };
+      }
+      throw err;
+    }
     const scheme = httpContext.getProtocol() === "https:" ? "https" : "http";
     // API Gateway stage or custom domain base path: the router matches on the uri relative to it
     this.computePrefix(event, httpContext);
@@ -438,6 +448,7 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
    * @param uri - its path and query string
    * @param headers - its headers, with lowercase names
    * @returns the context
+   * @throws WebdaError.BadRequest when its host is malformed
    */
   protected createHttpContext(
     event: APIGatewayProxyEvent,
@@ -447,13 +458,12 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
   ): HttpContext {
     const forwarded = { ...headers };
     if (forwarded["cloudfront-forwarded-proto"]) {
-      // CloudFront gives the scheme of its viewer here: X-Forwarded-Proto and -Port are the ones of its own connection
+      // CloudFront gives the scheme of its viewer here: X-Forwarded-Proto is the one of its own connection
       forwarded["x-forwarded-proto"] = forwarded["cloudfront-forwarded-proto"];
-      delete forwarded["x-forwarded-port"];
     }
     return createGatewayHttpContext(
       { connection: this.getConnection(event, headers), method, uri, headers: forwarded },
-      this.isProxyTrusted
+      { isTrusted: this.isProxyTrusted, hostHeader: this.parameters.hostHeader }
     );
   }
 

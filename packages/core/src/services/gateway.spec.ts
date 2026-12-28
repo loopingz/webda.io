@@ -1,5 +1,6 @@
 import { describe, it } from "vitest";
 import * as assert from "assert";
+import * as WebdaError from "../errors/errors.js";
 import { createGatewayHttpContext, GatewayServerParameters } from "./gateway.js";
 import { createSubnetChecker } from "./subnetchecker.js";
 
@@ -7,6 +8,7 @@ const connection = { peer: "203.0.113.7", scheme: "https" as const, host: "api.e
 const headers = {
   "X-Forwarded-For": "198.51.100.4",
   "X-Forwarded-Host": "www.example.com",
+  "X-Forwarded-Port": "8080",
   "X-Forwarded-Proto": "http",
   "X-Custom": "kept"
 };
@@ -32,7 +34,7 @@ describe("gateway of a serverless platform", () => {
     for (const peer of ["203.0.113.7", undefined]) {
       const http = createGatewayHttpContext(
         { connection: { ...connection, peer }, method: "GET", uri: "/path?q=1", headers },
-        createSubnetChecker(["10.0.0.0/8"])
+        { isTrusted: createSubnetChecker(["10.0.0.0/8"]), hostHeader: "X-Public-Host" }
       );
       assert.strictEqual(http.getOrigin(), "https://api.example.com");
       assert.strictEqual(http.getClientIp(), peer);
@@ -41,14 +43,34 @@ describe("gateway of a serverless platform", () => {
     }
   });
 
-  it("reads the forwarded headers of a trusted proxy", () => {
+  it("reads the scheme and the client address of a trusted proxy, not the host it may pass on", () => {
     const http = createGatewayHttpContext(
       { connection, method: "POST", uri: "/", headers },
-      createSubnetChecker(["203.0.113.0/24"])
+      { isTrusted: createSubnetChecker(["203.0.113.0/24"]) }
     );
-    assert.strictEqual(http.getOrigin(), "http://www.example.com");
+    assert.strictEqual(http.getOrigin(), "http://api.example.com");
     assert.strictEqual(http.getClientIp(), "198.51.100.4");
     assert.strictEqual(http.getMethod(), "POST");
-    assert.strictEqual(http.getUniqueHeader("x-forwarded-host"), "www.example.com");
+    // What reads the header itself does not find the one of the client either
+    assert.strictEqual(http.getUniqueHeader("x-forwarded-host"), undefined);
+    assert.strictEqual(http.getUniqueHeader("x-forwarded-port"), undefined);
+  });
+
+  it("reads the host in the configured header of a trusted proxy", () => {
+    const origin = (host: string | undefined, hostHeader: string = "X-Public-Host") => {
+      const http = createGatewayHttpContext(
+        { connection, method: "GET", uri: "/", headers: { ...headers, [hostHeader]: host } },
+        { isTrusted: createSubnetChecker(["203.0.113.0/24"]), hostHeader }
+      );
+      return [http.getOrigin(), http.getUniqueHeader("x-forwarded-host")];
+    };
+    assert.deepStrictEqual(origin("shop.example.com"), ["http://shop.example.com", "shop.example.com"]);
+    assert.deepStrictEqual(origin("other.example.com, shop.example.com:81"), [
+      "http://shop.example.com:81",
+      "shop.example.com:81"
+    ]);
+    assert.deepStrictEqual(origin("shop.example.com", "X-Forwarded-Host")[0], "http://shop.example.com");
+    assert.deepStrictEqual(origin(undefined), ["http://api.example.com", undefined]);
+    assert.throws(() => origin("shop.example.com/@other.example.com"), WebdaError.BadRequest);
   });
 });

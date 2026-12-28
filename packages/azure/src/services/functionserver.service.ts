@@ -138,20 +138,26 @@ export class AzureFunctionServer extends Service<AzureFunctionServerParameters> 
     const url = new URL(request.url),
       headers = Object.fromEntries(request.headers.entries()),
       urlScheme = url.protocol === "http:" ? "http" : "https";
-    const http = createGatewayHttpContext(
-      {
-        connection: {
-          peer: this.getPeer(headers["x-forwarded-for"]),
-          scheme: urlScheme,
-          host: url.host,
-          port: Number(url.port || (urlScheme === "http" ? 80 : 443))
+    let http: HttpContext;
+    try {
+      http = createGatewayHttpContext(
+        {
+          connection: {
+            peer: this.getPeer(headers["x-forwarded-for"]),
+            scheme: urlScheme,
+            host: url.host,
+            port: Number(url.port || (urlScheme === "http" ? 80 : 443))
+          },
+          method: request.method,
+          uri: url.pathname + url.search,
+          headers
         },
-        method: request.method,
-        uri: url.pathname + url.search,
-        headers
-      },
-      this.isProxyTrusted
-    );
+        { isTrusted: this.isProxyTrusted, hostHeader: this.parameters.hostHeader }
+      );
+    } catch (error) {
+      if (error instanceof WebdaError.BadRequest) return { status: error.getResponseCode() };
+      throw error;
+    }
     const scheme = http.getProtocol() === "https:" ? "https" : "http";
     if (!["GET", "HEAD"].includes(request.method)) {
       http.setBody(Buffer.from(await request.arrayBuffer()), { limit: this.parameters.requestLimit });

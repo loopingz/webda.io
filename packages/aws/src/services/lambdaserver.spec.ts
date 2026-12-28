@@ -763,19 +763,28 @@ class LambdaHandlerTest extends WebdaApplicationTest {
       new LambdaServer("LambdaServer", new LambdaServerParameters().load({ trustedProxies: "192.0.2.0/24" }))
     ).resolve();
     const gateway = { domainName: "origin.example.com", identity: { sourceIp: "192.0.2.10" } };
-    assert.deepStrictEqual(
-      await this.originOf(gateway, {
-        "X-Forwarded-For": "198.51.100.4, 192.0.2.10",
-        "X-Forwarded-Host": "www.example.com",
-        "X-Forwarded-Proto": "https",
-        "X-Forwarded-Port": "443"
-      }),
-      {
-        origin: "https://www.example.com",
-        clientIp: "198.51.100.4",
-        forwarded: ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port"]
-      }
-    );
+    const headers = {
+      "X-Forwarded-For": "198.51.100.4, 192.0.2.10",
+      // The proxy may pass on what its client sent
+      "X-Forwarded-Host": "other.example.com",
+      "X-Forwarded-Proto": "https",
+      "X-Forwarded-Port": "8443",
+      "X-Public-Host": "www.example.com"
+    };
+    const expected = {
+      origin: "https://origin.example.com",
+      clientIp: "198.51.100.4",
+      forwarded: ["x-forwarded-for", "x-forwarded-proto"]
+    };
+    assert.deepStrictEqual(await this.originOf(gateway, headers), expected);
+    // The host only comes from the header configured for it
+    this.handler.getParameters().hostHeader = "X-Public-Host";
+    assert.deepStrictEqual(await this.originOf(gateway, headers), {
+      ...expected,
+      origin: "https://www.example.com",
+      forwarded: [...expected.forwarded, "x-forwarded-host"]
+    });
+    this.handler.getParameters().hostHeader = undefined;
     // The scheme of the viewer of CloudFront wins over the one of its connection to the gateway
     const viewer = await this.originOf(gateway, {
       "X-Forwarded-For": "198.51.100.4, 192.0.2.10",
@@ -791,6 +800,35 @@ class LambdaHandlerTest extends WebdaApplicationTest {
       clientIp: "198.51.100.7",
       forwarded: []
     });
+  }
+
+  @test
+  async aMalformedHostIsRefused() {
+    const event = { httpMethod: "GET", path: "/route/origin", requestContext: { elb: {} } };
+    const request = (host: string) => this.handler.handleRequest({ ...event, headers: { host } }, this.context);
+    assert.strictEqual((await request("api.example.com/@other.example.com")).statusCode, 400);
+    assert.strictEqual((await request("api.example.com")).statusCode, 200);
+    // Only the refusals of the origin are answered so
+    const failing = vi.spyOn(this.handler as any, "createHttpContext").mockImplementation(() => {
+      throw new Error("unexpected");
+    });
+    await assert.rejects(() => request("api.example.com"), /unexpected/);
+    failing.mockRestore();
+  }
+
+  @test
+  async queryOfALoadBalancerWithListsOfValues() {
+    const res = await this.handler.handleRequest(
+      {
+        httpMethod: "GET",
+        path: "/route/string",
+        requestContext: { elb: {} },
+        multiValueHeaders: { host: ["api.example.com"] },
+        multiValueQueryStringParameters: { test: ["Plop"] }
+      },
+      this.context
+    );
+    assert.strictEqual(res.body, "CodeCoveragePlop");
   }
 
   @test

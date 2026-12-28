@@ -65,22 +65,32 @@ pnpm add @webda/aws
 
 ## Requests of the `LambdaServer`
 
-| Parameter        | Default | Description                                                                                              |
-| ---------------- | ------- | -------------------------------------------------------------------------------------------------------- |
-| `requestLimit`   | `"10M"` | Largest body, once decoded from base64: a bigger one is answered 413                                     |
-| `trustedProxies` | `[]`    | Proxies in front of the gateway (addresses or CIDRs), whose `X-Forwarded-*` headers describe the request |
+| Parameter        | Default | Description                                                                                                |
+| ---------------- | ------- | ---------------------------------------------------------------------------------------------------------- |
+| `requestLimit`   | `"10M"` | Largest body, once decoded from base64: a bigger one is answered 413                                       |
+| `trustedProxies` | `[]`    | Proxies in front of the gateway (addresses or CIDRs), trusted for the scheme and the address of the client |
+| `hostHeader`     | none    | Header the `trustedProxies` write the public host in                                                       |
 
 What a request is seen with (`getHttpContext()`, the absolute URLs, the `Secure` flag of the cookies) comes from the
 platform:
 
 - behind an API Gateway: `https`, the `domainName` and the `identity.sourceIp` of the `requestContext`;
 - behind an Application Load Balancer: the scheme, port and client address it writes in the `X-Forwarded-*` headers, and
-  the `Host` header. The balancer accepts any host by default: use host conditions in its rules.
+  the `Host` header. Use host conditions in the rules of the balancer: a rule without one accepts any host. A malformed
+  host is answered 400.
 
-The other `X-Forwarded-*` headers, and `CloudFront-Forwarded-Proto`, are ignored and the `X-Forwarded-*` ones are not
-given to the application, unless the peer of the gateway is one of the `trustedProxies`. To use the headers of a
-CloudFront distribution in front of a regional API or a load balancer, list its
-[address ranges](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/LocationsOfEdgeServers.html).
+The host is then the one of the gateway, not the one the browser shows, when a CloudFront distribution or another proxy
+is in front of it: the links in the e-mails and the domain of the cookies differ from the public site. The simplest is to
+give the gateway the public domain (a custom domain, and a distribution that forwards `Host`).
+
+Otherwise a proxy listed in `trustedProxies` gives the scheme (`CloudFront-Forwarded-Proto` or `X-Forwarded-Proto`) and
+the address of the client (`X-Forwarded-For`). `X-Forwarded-Host` and `X-Forwarded-Port` are not read, even from a trusted
+proxy: it may pass on what its client sent. To give the public host, have the proxy write it in a header of its own on
+every request, and name this header in `hostHeader`.
+
+> The address ranges of CloudFront are shared by all its customers: anybody can put a distribution of their own in front
+> of your gateway. Do not list them, nor set `hostHeader`, unless the gateway refuses the requests that do not come from
+> your distribution, for example with a secret header the distribution adds and the gateway or its firewall checks.
 
 ## Reference
 

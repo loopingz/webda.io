@@ -1688,6 +1688,36 @@ device flow client in every application and answered a remembered consent withou
 
 See [@webda/oauth](../Modules/oauth/README.md#issuer).
 
+## OAuth server: clients and authorization requests
+
+- **An unknown attribute of a client stops the start**, as any invalid client does. Remove `client_secret`, and any
+  `token_endpoint_auth_method` but `none`: the clients were public already, these attributes were ignored. Comments
+  (`$comment`, `//`, `description`) are accepted. An invalid `clientMetadata*` parameter stops the start too.
+- **`prompt` and `max_age` are applied**. A client that sent `prompt=login`, `select_account` or `max_age` without effect
+  now makes the user log in again, and an unknown value answers `invalid_request`. `loginUrl` receives `prompt=login`:
+  your login page must log in again a user who is already logged in. A consent page of your own must handle the
+  `REAUTHENTICATION_REQUIRED` code (401).
+- **The errors of `/authorize` are shown to the user** and not sent to the client when it is registered or described by a
+  metadata document, unless it redirects to a loopback address or the user accepted it before (`prompt=none`).
+- **`client.verified` is `false` for the metadata document clients** in `OAuth.Consent.Get`: only the clients of the
+  configuration are verified. `client.published` tells the documents apart.
+- **Redirect schemes**: a registered or metadata document client redirects to `https`, a loopback `http`, a scheme with a
+  dot, or one of `clientRedirectSchemes`: `cursor`, `vscode` and `vscode-insiders` by default. Add the scheme of your
+  native application there if it has no dot, with the default ones you still need. A client already registered keeps its
+  redirect URIs. A metadata document client loses the ones that are not accepted, and keeps its sessions.
+- **The device grant is announced** in the metadata of the server only when a client of the configuration has
+  `deviceFlow: true`. A registration that asks for it is accepted, and answered with the grants the client has.
+- **Metadata documents** are read on port 443: list the others in `clientMetadataPorts`. An address is limited to 20
+  unknown clients per 10 minutes (`clientMetadataRateLimit`), an IPv6 /56 to 40 and a /48 to 80: set `trustedProxies`
+  behind a reverse proxy.
+- **The revocation endpoint** answers `200` to an unknown client, and revokes a token whatever became of its client.
+- The redirections to the clients have an `iss` parameter: a client that refuses unknown parameters must accept it.
+- A service that extends `OAuthServer` passes the context first to `codeRedirect()`, and uses `countAttempts()` and
+  `recordAttempt()` no more.
+
+See [Authorization request](../Modules/oauth/README.md#authorization-request) and
+[Clients](../Modules/oauth/README.md#clients).
+
 ## OAuth providers: `redirect_uri` is required
 
 The OAuth providers of `@webda/auth` (`Webda/GoogleAuthentication` and the services extending `OAuthService`) built

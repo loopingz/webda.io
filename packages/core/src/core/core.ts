@@ -882,6 +882,7 @@ export class Core implements ICore {
    * Create a specific service
    * @param service - the service instance
    * @returns the result
+   * @throws FatalInitError when the service refuses its configuration with it
    */
   protected createService(service: string) {
     delete this.serviceErrors[service];
@@ -900,6 +901,8 @@ export class Core implements ICore {
     } catch (err) {
       this.serviceErrors[service] = err;
       this.log("ERROR", "Cannot create service", service, err.message || err);
+      // The application must not start without it
+      if (err instanceof WebdaError.FatalInitError) throw err;
     }
     return this.services[service];
   }

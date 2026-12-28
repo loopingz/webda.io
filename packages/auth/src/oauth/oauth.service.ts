@@ -64,6 +64,8 @@ export interface OAuthAuthorizationRequest {
   codeChallengeMethod: "S256";
   /** OpenID Connect nonce: the ID token of the callback must carry it */
   nonce: string;
+  /** Ask the user to log in again, or to choose the account, even with a session open at the provider */
+  prompt?: "login";
 }
 
 /** Parameters of a code exchange */
@@ -726,11 +728,11 @@ export abstract class OAuthProvider<
    * Start a login: redirect the browser to the provider
    * @param ctx - web context
    */
-  @Route(".{?redirect?,link?}", ["GET"], {
+  @Route(".{?redirect?,link?,prompt?}", ["GET"], {
     get: {
       summary: "Start an OAuth login",
       description:
-        "Redirects to the provider; `redirect` must match the provider authorized_uris; `link=1` adds the identity to the logged user instead of logging its own user in",
+        "Redirects to the provider; `redirect` must match the provider authorized_uris; `link=1` adds the identity to the logged user instead of logging its own user in; `prompt=login` asks for a new login",
       responses: {
         "302": { description: "Redirect to the provider, or to redirects.failure" },
         "503": { description: "The server is not configured for the address of the request" }
@@ -777,7 +779,8 @@ export abstract class OAuthProvider<
         scope: this.parameters.scope ?? [],
         codeChallenge: createHash("sha256").update(pending.verifier).digest("base64url"),
         codeChallengeMethod: "S256",
-        nonce: pending.nonce
+        nonce: pending.nonce,
+        ...(ctx.parameter("prompt") === "login" ? { prompt: "login" as const } : {})
       });
       const cookie = this.getPendingCookie(ctx, pending.redirectUri);
       const value = await useCrypto().encrypt(pending, this.getPendingContext(), { shortLived: true });

@@ -15,6 +15,7 @@ import {
 } from "@webda/core";
 import { AsyncJobService, AsyncJobServiceParameters } from "@webda/async";
 import { WebdaApplicationTest } from "@webda/core/lib/test/index.js";
+import { QueryCostError } from "@webda/ql";
 import { suite, test } from "@webda/test";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import * as assert from "assert";
@@ -40,6 +41,10 @@ class ExceptionExecutor extends Service {
       throw 401;
     } else if (type === "Error") {
       throw new Error();
+    } else if (type === "query") {
+      throw new QueryCostError(50);
+    } else if (type === "unavailable") {
+      throw new WebdaError.ServiceUnavailable("OnPurpose");
     }
   }
 
@@ -518,6 +523,20 @@ class LambdaHandlerTest extends WebdaApplicationTest {
     this.evt.resource = "/route/broken/unauthorized";
     res = await this.handler.handleRequest(this.evt, this.context);
     assert.strictEqual(res.statusCode, 401);
+  }
+
+  @test
+  async handleRequestErrorStatus() {
+    this.ensureGoodCSRF();
+    // The errors of the queries are no HttpError: their status is the one of the answer too
+    for (const [type, status] of [
+      ["query", 400],
+      ["unavailable", 503]
+    ] as [string, number][]) {
+      this.evt.path = `/route/broken/${type}`;
+      this.evt.resource = `/route/broken/${type}`;
+      assert.strictEqual((await this.handler.handleRequest(this.evt, this.context)).statusCode, status, type);
+    }
   }
 
   @test

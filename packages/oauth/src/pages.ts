@@ -135,6 +135,7 @@ const SCRIPT_HELPERS = `
     if (!res.ok) {
       const err = new Error("HTTP " + res.status);
       err.status = res.status;
+      err.code = (await res.json().catch(() => undefined))?.error?.code;
       throw err;
     }
     return res.json();
@@ -167,10 +168,11 @@ const CONSENT_SCRIPT = `"use strict";
     head.append(el("h1", unverified ? "\u201c" + (req.client.name || req.client.id) + "\u201d" : req.client.name || req.client.id));
     app.append(head);
     if (unverified) {
-      app.append(el("p", "Unverified application: its name was chosen by whoever registered it.", "warning"));
-      if (req.client.host) app.append(el("p", "Redirects to " + req.client.host, "muted"));
-    } else if (req.client.host) {
-      app.append(el("p", "Application published by " + req.client.host, "muted"));
+      const author = req.client.published ? "published" : "registered";
+      app.append(el("p", "Unverified application: its name was chosen by whoever " + author + " it.", "warning"));
+      if (req.client.host) {
+        app.append(el("p", (req.client.published ? "Published by " : "Redirects to ") + req.client.host, "muted"));
+      }
     }
     if (https(req.client.uri)) {
       const link = el("a", req.client.uri);
@@ -290,7 +292,7 @@ const CONSENT_SCRIPT = `"use strict";
         const res = await call("POST", "/consent/decide", body);
         go(res.redirect);
       } catch (err) {
-        fail(failure(err));
+        refuse(err);
         for (const button of actions.querySelectorAll("button")) button.disabled = false;
       }
     };
@@ -306,7 +308,17 @@ const CONSENT_SCRIPT = `"use strict";
     actions.append(deny);
     app.append(actions, status);
   };
-  call("GET", "/consent/request").then(render, err => fail(failure(err)));
+  const refuse = err => {
+    if (err.code !== "REAUTHENTICATION_REQUIRED") return fail(failure(err));
+    // A link and not a redirection: a login page that sends the user back without a new login would loop
+    const link = el("a", "Sign in again");
+    link.href = app.dataset.login;
+    const line = el("p");
+    line.append(link);
+    status.textContent = "The application asks you to sign in again before you continue.";
+    app.replaceChildren(status, line);
+  };
+  call("GET", "/consent/request").then(render, refuse);
 })();
 `;
 
@@ -314,12 +326,14 @@ const CONSENT_SCRIPT = `"use strict";
  * Consent page
  * @param apiBase - path of the OAuthServer routes of the browser operations (`<apiBase>/consent/request`)
  * @param nonce - nonce of the page script
+ * @param login - address of the login page, for a request that asks for a new login
  * @returns the HTML document
  */
-export function consentHtml(apiBase: string, nonce: string): string {
+export function consentHtml(apiBase: string, nonce: string, login: string): string {
   return renderPage(
     "Authorize access",
-    `<main id="app" data-api="${escapeHtml(apiBase)}"><p id="status" class="muted">Loading…</p></main>`,
+    `<main id="app" data-api="${escapeHtml(apiBase)}" data-login="${escapeHtml(login)}">` +
+      `<p id="status" class="muted">Loading…</p></main>`,
     CONSENT_SCRIPT,
     nonce
   );

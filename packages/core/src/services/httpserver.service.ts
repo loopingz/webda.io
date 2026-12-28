@@ -681,7 +681,7 @@ export class HttpServer<
           await useRouter().execute(webCtx);
         } catch (err) {
           truncated = res.headersSent;
-          webCtx.statusCode = err?.getResponseCode?.() || 500;
+          webCtx.statusCode = WebdaError.getErrorStatus(err) || 500;
           // A Redirect carries its target: without the Location header the client only gets the JSON body
           if (err instanceof WebdaError.Redirect && err.location && !webCtx.hasFlushedHeaders?.()) {
             webCtx.setHeader("Location", err.location);

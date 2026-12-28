@@ -1,4 +1,4 @@
-import { InvalidKeyError, ModelNotFoundError, ReservedKeyError } from "@webda/models";
+import { InvalidKeyError, ModelNotFoundError } from "@webda/models";
 
 /**
  * Error with a code
@@ -250,8 +250,8 @@ export class OperationCancelledError extends Error {
 }
 
 /**
- * Raised by a service `init()` when the application must not start: `Core` stops its startup instead of logging the
- * error and starting the other services (an invalid configuration for example)
+ * Raised by a service `init()`, or while its parameters are loaded, when the application must not start: `Core` stops
+ * its startup instead of logging the error and starting the other services (an invalid configuration for example)
  */
 export class FatalInitError extends Error {
   /** Code of the error, when it has one */
@@ -294,11 +294,37 @@ export function isInvalidKey(err: unknown): err is InvalidKeyError {
 }
 
 /**
- * Whether an error carries an HTTP status meant for the client (a {@link HttpError}, a {@link ModelNotFoundError}, or
- * the {@link InvalidKeyError} or {@link ReservedKeyError} of a key no repository accepts)
+ * Get the HTTP status an error carries, to turn it into an answer
+ *
+ * It is read whatever the class of the error: the ones of the models and of the queries (a key no repository accepts,
+ * a cost, a scan or a page token refused) are no {@link HttpError}.
+ * @param err - what was thrown
+ * @returns the status, undefined for an error without one, which is a failure of the server
+ */
+export function getErrorStatus(err: unknown): number | undefined {
+  const { getResponseCode } = (err ?? {}) as { getResponseCode?: unknown };
+  const status = typeof getResponseCode === "function" ? getResponseCode.call(err) : undefined;
+  return typeof status === "number" ? status : undefined;
+}
+
+/**
+ * Whether an error is about the request (4xx): its message is meant for the client, the one of any other error is not
+ * @param err - what was thrown
+ * @returns true for a client error, whatever its class (see {@link getErrorStatus})
+ */
+export function isClientError(err: unknown): err is Error & { getResponseCode(): number } {
+  const status = getErrorStatus(err) ?? 500;
+  return err instanceof Error && status >= 400 && status < 500;
+}
+
+/**
+ * Whether an error carries an HTTP status meant for the client: a {@link HttpError}, or an error of the models and of
+ * the queries that has one (see {@link getErrorStatus}). The status of any other {@link CodeError} is not
  * @param err - the error
  * @returns true for an HTTP error
  */
-export function isHttpError(err: unknown): err is HttpError | ModelNotFoundError | InvalidKeyError | ReservedKeyError {
-  return [HttpError, ModelNotFoundError, InvalidKeyError, ReservedKeyError].some(type => err instanceof type);
+export function isHttpError(err: unknown): err is Error & { getResponseCode(): number } {
+  return err instanceof CodeError
+    ? err instanceof HttpError
+    : err instanceof Error && getErrorStatus(err) !== undefined;
 }

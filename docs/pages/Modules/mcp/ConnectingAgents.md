@@ -70,6 +70,9 @@ The MCP endpoint is `https://api.example.com/mcp`: that is the URL to give to ev
   Patterns are matched against the canonical redirect URI without its query; the port of a loopback host is ignored
   (`http://127.0.0.1/*` matches `http://127.0.0.1:54321/callback`).
 
+- **Editor schemes**: a client may also redirect to a scheme of `clientRedirectSchemes`, which has `cursor`, `vscode`
+  and `vscode-insiders` by default. See [Clients](../oauth/README.md#clients) to accept another editor.
+
 - Hosted connectors (claude.ai, ChatGPT) reach the server from the internet: the endpoint must be public and served
   over https. Local clients (Claude Code, Cursor, VS Code, Codex CLI, Gemini CLI) can use `http://localhost:18080/mcp`
   during development (keep `localhost` in `allowedHosts`).
@@ -175,12 +178,15 @@ callback.
 
 ## Troubleshooting
 
-| Symptom                                           | Cause                                                                                                 |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `invalid_redirect_uri` at registration            | Redirect not canonical, not an accepted kind, or not matching `registrationRedirectPatterns`          |
-| `429 slow_down` at registration                   | More than `registrationRateLimit` registrations from the IP in the window (default 20 per hour)       |
-| `invalid_target`                                  | The `resource` is not `publicUrl` + the MCP path, or several MCP endpoints and none was named         |
-| `401 invalid_token` right after signing in        | `publicUrl` differs from the URL the client uses (missing path prefix, other host or scheme)          |
-| `403 Host not allowed`                            | The public hostname is missing from `allowedHosts`                                                    |
-| Consent asked again after reinstalling the client | Each registration is a new client: remembered consent is per `client_id`                              |
-| Client refused after a day unused                 | A registered client expires after `registrationUnusedTtl` without a token; the client registers again |
+| Symptom                                                       | Cause                                                                                                           |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `invalid_redirect_uri` at registration                        | Redirect not canonical, not an accepted kind, or not matching `registrationRedirectPatterns`                    |
+| "Too many requests: try again later" page                     | An address started more than `clientMetadataRateLimit` unknown metadata document clients in 10 minutes          |
+| "The application cannot be checked now" page                  | Too many metadata documents are being read (`clientMetadataMaxRequests`), or a failure in the log of the server |
+| "The application sent a request that cannot be answered" page | An invalid request of a client that is not in the configuration: the code is in the page                        |
+| `429 slow_down` at registration                               | More than `registrationRateLimit` registrations from the IP in the window (default 20 per hour)                 |
+| `invalid_target`                                              | The `resource` is not `publicUrl` + the MCP path, or several MCP endpoints and none was named                   |
+| `401 invalid_token` right after signing in                    | `publicUrl` differs from the URL the client uses (missing path prefix, other host or scheme)                    |
+| `403 Host not allowed`                                        | The public hostname is missing from `allowedHosts`                                                              |
+| Consent asked again after reinstalling the client             | Each registration is a new client: remembered consent is per `client_id`                                        |
+| Client refused after a day unused                             | A registered client expires after `registrationUnusedTtl` without a token; the client registers again           |

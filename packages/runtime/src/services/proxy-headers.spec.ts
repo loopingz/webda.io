@@ -141,7 +141,7 @@ describe("ProxyService.getRequestHeaders", () => {
         accept: "text/html"
       })
     );
-    assert.deepStrictEqual(headers, { "transfer-encoding": "chunked", accept: "text/html" });
+    assert.deepStrictEqual(headers, { accept: "text/html" });
     assert.deepStrictEqual(
       proxy(false).getRequestHeaders(context({ connection: ["close", "X-Hop"], "x-hop": "1", accept: "*/*" })),
       { accept: "*/*" }

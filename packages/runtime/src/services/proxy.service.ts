@@ -20,8 +20,9 @@ import {
 } from "@webda/core";
 import * as http from "http";
 import * as https from "https";
+import { Http2ServerRequest } from "http2";
 import type { Socket } from "net";
-import type { Duplex } from "stream";
+import { type Duplex, Readable, Transform } from "stream";
 
 /**
  * Build a raw HTTP header block from a status line and header map
@@ -56,7 +57,7 @@ export function createHttpHeader(line: string, headers: http.IncomingHttpHeaders
 
 /**
  * Hop-by-hop headers (RFC 9110 section 7.6.1): they describe the client connection, not the request,
- * so they are never forwarded. `transfer-encoding` is kept: Node frames the piped body from it.
+ * so they are never forwarded
  */
 export const HOP_BY_HOP_HEADERS = [
   "connection",
@@ -82,6 +83,21 @@ export function getConnectionHeaders(headers: { [key: string]: any }): string[] 
       .split(",")
       .map((h: string) => h.trim().toLowerCase())
   ];
+}
+
+/**
+ * Headers that say where the body of a request ends. The proxy sets them from the body it sends: with those of the
+ * client, a backend could read the end of a body as another request
+ */
+const FRAMING_HEADERS = ["content-length", "transfer-encoding", "expect"];
+
+/**
+ * Name of a header as a backend may read it: CGI-like servers do not distinguish `X_Real_IP` from `X-Real-IP`
+ * @param name - name of the header
+ * @returns the name lowercased, with a dash for every other separator
+ */
+function canonicalName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, "-");
 }
 
 /**
@@ -141,7 +157,7 @@ const upgradeListeners = new WeakMap<
  * Headers by which a proxy describes the request it received: a backend trusts them, so none is forwarded from
  * the request, except the four the HTTP server only accepts from a trusted proxy
  */
-const FORWARDING_HEADERS = /^(forwarded|x-real-ip|x-rewrite-url|x-forwarded-.*|x-original-.*)$/;
+const FORWARDING_HEADERS = /^(forwarded|x-real-ip|x-rewrite-url|x-forwarded(-.*)?|x-original-.*)$/;
 
 /**
  * Forwarding headers the HTTP server refuses from a client that is not a trusted proxy
@@ -561,20 +577,24 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
    * Build request headers to forward, adding X-Forwarded-* if configured
    *
    * Keys are lowercased. Hop-by-hop headers (and those the client lists in `Connection`) are dropped,
-   * and so are `Authorization` and `Cookie` unless `forwardCredentials` is set, and the forwarding headers a
-   * client can set freely (`Forwarded`, `X-Real-IP`, `X-Original-*`, `X-Rewrite-URL`, other `X-Forwarded-*`)
+   * and so are `Authorization` and `Cookie` unless `forwardCredentials` is set, the headers framing the body
+   * ({@link getBody} decides them), and the forwarding headers a client can set freely (`Forwarded`, `X-Real-IP`,
+   * `X-Original-*`, `X-Rewrite-URL`, other `X-Forwarded-*`). A name is compared as {@link canonicalName}
    * @param context - the original HTTP context from the client
    * @returns header map to send to the backend including proxy headers
    */
   getRequestHeaders(context: HttpContext) {
     const headers: { [key: string]: any } = lowercaseHeaders(context.getHeaders());
-    const stripped = [
-      ...getConnectionHeaders(headers),
-      ...(this.parameters.forwardCredentials ? [] : CREDENTIAL_HEADERS),
-      ...Object.keys(headers).filter(k => FORWARDING_HEADERS.test(k) && !CHECKED_FORWARDING_HEADERS.includes(k))
+    const dropped = [
+      ...getConnectionHeaders(headers).map(canonicalName),
+      ...FRAMING_HEADERS,
+      ...(this.parameters.forwardCredentials ? [] : CREDENTIAL_HEADERS)
     ];
-    for (const name of stripped) {
-      delete headers[name];
+    for (const key of Object.keys(headers)) {
+      const name = canonicalName(key);
+      if (dropped.includes(name) || (FORWARDING_HEADERS.test(name) && !CHECKED_FORWARDING_HEADERS.includes(key))) {
+        delete headers[key];
+      }
     }
     if (this.parameters.proxyHeaders) {
       const existing = context.getHeader("x-forwarded-for");
@@ -592,6 +612,75 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
         ...(xff ? { "X-Forwarded-For": xff } : {})
       };
       Object.assign(headers, lowercaseHeaders(forwarded));
+    }
+    return headers;
+  }
+
+  /**
+   * Body to send to the backend, with its length when it is known
+   *
+   * The headers of the client only describe the body of the request as the server received it: a body the
+   * application set has its own length
+   * @param context - the HTTP context of the request
+   * @returns the body, undefined for a request without one, and its length, undefined when only its end tells it
+   * @throws BadRequest when the length is not a number, HttpError 501 for a body with another coding than `chunked`
+   */
+  protected getBody(context: HttpContext): { body?: Readable; length?: number } {
+    const { body } = context;
+    if (!(body instanceof Readable)) {
+      return body?.length ? { body: Readable.from([body]), length: body.length } : {};
+    }
+    const http2Request = body instanceof Http2ServerRequest;
+    if (!http2Request && !(body instanceof http.IncomingMessage)) {
+      return { body };
+    }
+    const { "content-length": length, "transfer-encoding": coding } = body.headers;
+    if (coding !== undefined) {
+      // The server only removes the chunks: the backend would take the coded body for the content
+      if (coding.trim().toLowerCase() !== "chunked") {
+        throw new WebdaError.HttpError("Unsupported transfer coding", 501);
+      }
+      return { body };
+    }
+    if (length !== undefined) {
+      if (!/^\d+$/.test(length) || !Number.isSafeInteger(Number(length))) {
+        throw new WebdaError.BadRequest("Invalid content length");
+      }
+      return Number(length) === 0 ? {} : { body, length: Number(length) };
+    }
+    // Without these headers an HTTP/1 request has no body, an HTTP/2 one may have
+    return http2Request && !body.stream.endAfterHeaders ? { body } : {};
+  }
+
+  /**
+   * Headers of the request to the backend
+   *
+   * `Host`, then the given headers, replace those of the client whatever their spelling, and the framing always
+   * comes from the body sent
+   * @param context - the HTTP context of the request
+   * @param host - host of the backend
+   * @param extra - headers to add
+   * @param sent - what is sent, see {@link getBody}
+   * @param sent.body - the body, if any
+   * @param sent.length - its length, if known
+   * @returns the headers
+   */
+  protected getBackendHeaders(
+    context: HttpContext,
+    host: string,
+    extra: { [key: string]: any },
+    sent: { body?: Readable; length?: number }
+  ): { [key: string]: any } {
+    const own = { host, ...lowercaseHeaders(extra) };
+    const replaced = [...Object.keys(own).map(canonicalName), ...FRAMING_HEADERS];
+    const headers: { [key: string]: any } = Object.fromEntries([
+      ...Object.entries(this.getRequestHeaders(context)).filter(([key]) => !replaced.includes(canonicalName(key))),
+      ...Object.entries(own).filter(([key]) => !FRAMING_HEADERS.includes(canonicalName(key)))
+    ]);
+    if (sent.length !== undefined) {
+      headers["content-length"] = `${sent.length}`;
+    } else if (sent.body) {
+      headers["transfer-encoding"] = "chunked";
     }
     return headers;
   }
@@ -862,8 +951,8 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
    * @param ctx - incoming web context
    * @param host - backend base URL
    * @param url - path to append to the host
-   * @param headers - extra headers to merge into the forwarded request
-   * @throws BadRequest when the path cannot be mapped under the backend one
+   * @param headers - extra headers to merge into the forwarded request, except those that frame its body
+   * @throws BadRequest when the path cannot be mapped under the backend one, or the body cannot be forwarded
    */
   async rawProxy(ctx: WebContext, host: string, url: string = "/", headers: any = {}) {
     let target: URL;
@@ -877,6 +966,7 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
       ctx.writeHead(502);
       return;
     }
+    const sent = this.getBody(ctx.getHttpContext());
     const labels = this.getMetricLabels(ctx, target);
     this.log("DEBUG", "Proxying to", `${labels.method} ${target.origin}${target.pathname}`);
     this.metrics.http_request_in_flight.inc();
@@ -920,7 +1010,7 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
         if (ctx.hasFlushedHeaders()) {
           output.destroy();
         } else {
-          ctx.writeHead(timedOut ? 504 : 502);
+          ctx.writeHead(e instanceof WebdaError.HttpError ? e.getResponseCode() : timedOut ? 504 : 502);
         }
       };
       output?.once("close", onClientClose);
@@ -928,12 +1018,7 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
         const request: http.ClientRequest = this.createRequest(
           target.href,
           labels.method,
-          {
-            ...this.getRequestHeaders(ctx.getHttpContext()),
-            host: target.host,
-            // Lowercased so the headers given here replace the client ones
-            ...lowercaseHeaders(headers)
-          },
+          this.getBackendHeaders(ctx.getHttpContext(), target.host, headers, sent),
           res => {
             // The timeout is for the response headers: a stream can stay idle longer
             request.setTimeout(0);
@@ -956,8 +1041,44 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
           timedOut = true;
           request.destroy(new Error(`No answer from the backend in ${this.parameters.timeout}ms`));
         });
+        const { body, length } = sent;
+        if (!body) {
+          request.end();
+          return;
+        }
+        let size = 0;
+        const checked = new Transform({
+          /**
+           * Never send more than announced
+           * @param chunk - part of the body
+           * @param _encoding - unused, the body is binary
+           * @param callback - called with the part to send
+           */
+          transform(chunk, _encoding, callback) {
+            size += chunk.length;
+            if (length !== undefined && size > length) {
+              callback(new WebdaError.BadRequest("Body longer than announced"));
+            } else {
+              callback(null, chunk);
+            }
+          },
+          /**
+           * Only end the request when the body is complete
+           * @param callback - ends the request
+           */
+          flush(callback) {
+            // An HTTP/2 request ends when its client resets it
+            if ((body as { aborted?: boolean }).aborted) {
+              onClientClose();
+            } else if (length !== undefined && size !== length) {
+              callback(new WebdaError.BadRequest("Body shorter than announced"));
+            } else {
+              callback();
+            }
+          }
+        });
         // An interrupted request body is a client that left
-        ctx.getHttpContext().getRawStream().on("error", onClientClose).pipe(request);
+        body.on("error", onClientClose).pipe(checked).on("error", onError).pipe(request);
       } catch (e) {
         onError(e);
       }

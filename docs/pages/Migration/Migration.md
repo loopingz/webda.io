@@ -422,6 +422,11 @@ The proxy of `@webda/runtime` is stricter on what it forwards and no longer hide
   escape (send `%25`), or an encoded control character.
 - `Forwarded`, `X-Real-IP`, `X-Original-*` and the `X-Forwarded-*` headers other than `-For`, `-Host`, `-Proto` and
   `-Port` are no longer forwarded to the backend. Override `getRequestHeaders` if it needs one of them.
+- The proxy sets `Content-Length` or `Transfer-Encoding` from the body it sends: those of the client, or given to
+  `rawProxy` by a subclass, are ignored. The body of a `GET` was not forwarded, its length is not anymore either. A
+  body with another transfer coding than `chunked` gets a 501.
+- A header whose name only differs from one the proxy sets or removes by its separators (`X_Forwarded_For`) is not
+  forwarded.
 - A backend that cannot be reached gets the client a 502, where it got an empty 204. `timeout` (30 seconds by
   default) now applies: a backend that has not sent its response headers by then gets the client a 504. Raise it for
   slow backends, `0` removes the limit.

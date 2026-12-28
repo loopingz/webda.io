@@ -81,7 +81,8 @@ The path and the query string of the request, after `url`, are appended as recei
 scheme, host, port and credentials of the backend request only come from `backend`. A request whose path has a `.`
 or `..` segment gets a 400 and is not forwarded, whatever its encoding (`%2e`, an encoded `/` or `\`, several
 encodings, `..;x`), and so does a path with a backslash, whitespace, `#`, a `%` that does not start an escape (send
-`%25`), a control character or an overlong UTF-8 sequence, encoded or not, or more than four levels of encoding.
+`%25`), a control character or an overlong UTF-8 sequence, encoded or not, or more than four levels of encoding. The check applies at every level, so a path whose text is itself
+such a sequence (`%25u0041`) or that is encoded in Latin-1 (`%C0`) is refused too: encode paths in UTF-8.
 
 #### Authorization
 
@@ -110,10 +111,19 @@ The proxy forwards the client request headers with their keys lowercased, so the
 same name. It never forwards hop-by-hop headers (`connection`, `keep-alive`, `proxy-authorization`, `te`,
 `trailer`, `upgrade`, ... and the headers listed in `Connection`). `Host` is the host of the backend.
 
+The proxy frames the body itself, whatever the client or a subclass sets: `Content-Length` when the length is known (a
+body of another length is not a complete request for the backend), `Transfer-Encoding: chunked` otherwise, none of them
+without a body. `HttpServer` only gives a body to `POST`, `PUT`, `PATCH` and `DELETE` requests: the one of another
+request is not forwarded. A body with another transfer coding than `chunked` gets a 501. `Expect` is not forwarded, the
+server has answered it already.
+
+Header names are compared as a CGI-like backend reads them, `X_Real_IP` as `X-Real-IP`: a spelling with `_` (or another
+separator) of a header the proxy sets or removes is never forwarded.
+
 The client address is appended to `X-Forwarded-For`. `X-Forwarded-Host`, `-Proto` and `-Port` describe the request
 received, or repeat the values of an upstream proxy: `HttpServer` refuses these four headers with a 400 when the client
 is not one of its `trustedProxies`. The other headers of this kind are never forwarded, even from a trusted proxy:
-`Forwarded`, `X-Real-IP`, `X-Original-*`, any other `X-Forwarded-*`, and `X-Rewrite-URL`, which the proxy sets itself.
+`Forwarded`, `X-Forwarded`, `X-Real-IP`, `X-Original-*`, any other `X-Forwarded-*`, and `X-Rewrite-URL`, which the proxy sets itself.
 A subclass can add them in `getRequestHeaders`. A header specific to a provider (such as a CDN client address) is
 forwarded as received: the backend must not trust it unless the upstream proxy always sets it.
 

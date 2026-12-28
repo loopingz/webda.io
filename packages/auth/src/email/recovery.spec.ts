@@ -165,9 +165,9 @@ class RecoveryTest extends EmailTest {
     const ctx = await this.ctx();
     await this.op("Auth.Email.Register", { email: "a@x.com", password: "longenough" }, ctx);
     const token = this.tokenOf(this.lastMailUrl());
-    assert.deepStrictEqual(await this.op("Auth.Email.Verify", { token }, ctx), { status: "verified" });
+    assert.strictEqual(((await this.op("Auth.Email.Verify", { token }, ctx)) as any).status, "verified");
     assert.ok((await Ident.ref(Ident.key("a@x.com", "email")).get()).isVerified());
-    assert.deepStrictEqual(await this.op("Auth.Email.Verify", { token }, ctx), { status: "verified" });
+    assert.strictEqual(((await this.op("Auth.Email.Verify", { token }, ctx)) as any).status, "verified");
   }
 
   @test
@@ -307,7 +307,7 @@ class RecoveryTest extends EmailTest {
     assert.ok((await this.redirectOf(token, other)).startsWith("https://app/confirm?reason=LOGIN_REQUIRED"));
     assert.ok(!(await Ident.ref(Ident.key("rd@x.com", "email")).get()).isVerified());
     // The owner's session verifies
-    assert.strictEqual(await this.redirectOf(token, ctxA), "https://app/ok?validation=email");
+    assert.strictEqual(await this.redirectOf(token, ctxA), "https://app/ok?validation=email&identities=email");
     assert.ok((await Ident.ref(Ident.key("rd@x.com", "email")).get()).isVerified());
   }
 
@@ -586,6 +586,6 @@ class RecoveryTest extends EmailTest {
     } finally {
       complete.mockRestore();
     }
-    assert.strictEqual(await this.redirectOf(token, ctx), "https://app/ok?validation=email");
+    assert.strictEqual(await this.redirectOf(token, ctx), "https://app/ok?validation=email&identities=email");
   }
 }

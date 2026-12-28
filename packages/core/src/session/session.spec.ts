@@ -10,7 +10,8 @@ import {
   type BearerTokenResolver,
   registerBearerResolver,
   unregisterBearerResolver,
-  useBearerResolvers
+  useBearerResolvers,
+  SessionManager
 } from "./manager.model.js";
 import { SimpleOperationContext } from "../contexts/simplecontext.js";
 
@@ -739,9 +740,38 @@ class BearerResolverTest extends WebdaApplicationTest {
       const loadedFromStore = await manager.load(loadCtx);
       assert.strictEqual(loadedFromStore.uuid, "sess-1");
       assert.strictEqual(loadedFromStore.userId, "u1");
+
+      // A login takes another id, and nothing is left under the previous one
+      const deleted: string[] = [];
+      manager.sessionModel.delete = async (id: string) => deleted.push(id);
+      await manager.renewId(loadedFromStore);
+      assert.ok(loadedFromStore.uuid && loadedFromStore.uuid !== "sess-1");
+      assert.strictEqual(loadedFromStore.userId, "u1");
+      assert.deepStrictEqual(deleted, ["sess-1"]);
+      // Nothing stored yet, or no id
+      exists = false;
+      await manager.renewId(loadedFromStore);
+      const fresh: any = new Session();
+      await manager.renewId(fresh);
+      assert.ok(fresh.uuid);
+      assert.deepStrictEqual(deleted, ["sess-1"]);
+      // A session created during the request gets one when it is saved
+      const created: any = new Session();
+      await manager.save(ctx, created);
+      assert.ok(created.uuid);
+      // A Bearer session has none
+      const bearer: any = new Session();
+      bearer.stateless = true;
+      await manager.renewId(bearer);
+      assert.strictEqual(bearer.uuid, undefined);
     } finally {
       manager.sessionModel = prevModel;
     }
+    // The browser holds the whole session: there is no id to replace
+    const held: any = new Session();
+    await manager.renewId(held);
+    await SessionManager.prototype.renewId.call(manager, held);
+    assert.strictEqual(held.uuid, undefined);
   }
 
   @test

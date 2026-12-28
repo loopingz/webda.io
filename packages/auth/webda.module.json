@@ -1271,8 +1271,19 @@
       "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
-        "accountReset": {
-          "$ref": "#/definitions/AccountReset"
+        "identities": {
+          "description": "Identities that log in to the account",
+          "items": {
+            "$ref": "#/definitions/%262%24identities%5B%5D"
+          },
+          "type": "array"
+        },
+        "secondFactors": {
+          "description": "Second factors enabled, without those limited to other operations than the login",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "status": {
           "const": "verified",
@@ -1280,34 +1291,29 @@
         }
       },
       "required": [
+        "identities",
+        "secondFactors",
         "status"
       ],
       "type": "object",
       "definitions": {
-        "AccountReset": {
+        "&2$identities[]": {
           "additionalProperties": false,
-          "description": "What was removed from an account by the first proof of its address: it was added before anybody proved anything, so\nmaybe by somebody else",
           "properties": {
-            "keysArchived": {
-              "default": false,
-              "description": "Encryption keys were set up on the account: they are archived, see `UserKeys.archive`",
-              "type": "boolean"
+            "provider": {
+              "type": "string"
             },
-            "mfaRemoved": {
-              "default": false,
-              "description": "Second factors were removed",
-              "type": "boolean"
+            "providerUid": {
+              "type": "string"
             },
-            "unlinked": {
-              "description": "Providers of the identities removed: a user who linked one links it again",
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
+            "verifiedAt": {
+              "format": "date-time",
+              "type": "string"
             }
           },
           "required": [
-            "unlinked"
+            "provider",
+            "providerUid"
           ],
           "type": "object"
         }

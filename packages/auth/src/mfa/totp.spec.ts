@@ -17,6 +17,7 @@ import { AuthTest } from "../test/authtest.js";
 import { addStubProviders, stubProvidersConfig } from "../test/stubprovider.js";
 import { Authentication } from "../authentication.service.js";
 import { EmailPasswordProvider } from "../email/emailpassword.service.js";
+import { signEmailToken } from "../email/tokens.js";
 import { InvalidMfaCode, MfaAlreadyEnabled, MfaNotEnabled, MfaNotPending, Throttled } from "../errors.js";
 import { TotpService } from "./totp.service.js";
 import { SecondFactorService } from "./secondfactor.service.js";
@@ -179,6 +180,30 @@ class TotpTest extends AuthTest {
     assert.strictEqual(verified.method, "totp");
     const claims = await useService("TokenService").verifyAccess(verifyRes.accessToken);
     assert.deepStrictEqual(claims.mfaVerifications["User.Mfa.Verify"], verified);
+  }
+
+  @test
+  async verifyingTheAddressKeepsTheSecondFactor() {
+    const { ctx, email, password } = await this.registerUser();
+    const enrolled: any = await this.op("User.Mfa.Enroll", { method: "totp" }, ctx);
+    const confirmCode = hotp(enrolled.secret, totpStep());
+    await this.op("User.Mfa.Confirm", { method: "totp", code: confirmCode }, ctx);
+    // The link of the registration mail, in the same browser
+    const { userId } = ctx.getSession();
+    const token = await this.inContext(ctx, () => signEmailToken("verify", { email, sub: userId }));
+    const page: any = Object.assign(ctx, { parameter: () => token });
+    await this.inContext(page, () => useService<EmailPasswordProvider>("emailAuth" as any).verifyRedirect(page));
+    assert.match(page.getResponseHeaders().Location, /validation=email&identities=email&secondFactors=totp$/);
+    const ident = await runAsSystem(() => Ident.ref(Ident.key(email, "email")).get());
+    assert.ok(ident.isVerified());
+    assert.ok(ctx.getSession().isLogged());
+    await this.op("Auth.Logout", {}, ctx);
+    const login: any = await this.op("Auth.Email.Login", { email, password }, ctx);
+    assert.strictEqual(login.status, "mfa_required");
+    const code = hotp(enrolled.secret, totpStep() + 1);
+    const verified: any = await this.op("User.Mfa.Verify", { method: "totp", code }, ctx);
+    assert.strictEqual(verified.status, "ok");
+    assert.strictEqual(ctx.getSession().userId, userId);
   }
 
   @test

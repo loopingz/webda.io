@@ -72,6 +72,12 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
    */
   abstract load(context: Context): Promise<Session>;
   /**
+   * Give a session another id when somebody logs in: whoever knows the previous one must not follow. Nothing to do when
+   * the browser holds the session itself
+   * @param _session - session being logged in
+   */
+  async renewId(_session: Session): Promise<void> {}
+  /**
    * Save the session within the context
    * @param context
    * @param session
@@ -338,6 +344,16 @@ export class CookieSessionManager<
   /**
    * @override
    */
+  async renewId(session: Session): Promise<void> {
+    if (!this.sessionModel || session.stateless) return;
+    const previous = session.uuid;
+    session.uuid = getUuid("base64");
+    if (previous && (await this.sessionModel.exists(previous))) await this.sessionModel.delete(previous);
+  }
+
+  /**
+   * @override
+   */
   async save(context: Context, session: Session) {
     if (!isWebContext(context)) {
       return;
@@ -350,6 +366,8 @@ export class CookieSessionManager<
       : session;
     // If store is found session info are stored in db
     if (this.sessionModel) {
+      // A session created during the request has no id yet
+      session.uuid ??= getUuid("base64");
       if (await this.sessionModel.exists(session.uuid)) {
         await this.sessionModel.update({
           uuid: session.uuid,

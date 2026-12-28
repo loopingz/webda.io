@@ -1,5 +1,6 @@
 import {
   type AuthenticationEvents,
+  type AccountAccess,
   type AccountReset,
   type AuthResult,
   type StepUpResult,
@@ -22,6 +23,7 @@ import {
   Service,
   ServiceParameters,
   useContext,
+  useDynamicService,
   useCore,
   useModel,
   useModelMetadata,
@@ -696,17 +698,27 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
   }
 
   /**
-   * Give the browser whose session just proved the address a new session, logged in like the previous one
-   * @param ctx - request context
-   * @param ident - ident proving the address: the one the session was opened with may be removed
+   * Return what gives access to an account
+   * @param userId - user
+   * @returns its identities and login second factors
    */
-  renewSession(ctx: any, ident: Ident): void {
-    const { userId, amr, stateless } = ctx.getSession();
-    // The access token of a Bearer caller is revoked: there is no session to renew
-    if (!userId || stateless) return;
-    const session = ctx.newSession();
-    session.login(userId, ident.getUUID(), { provider: ident.provider, amr });
-    session.authAt = Date.now();
+  async describeAccess(userId: string): Promise<AccountAccess> {
+    return {
+      identities: (await this.listIdents(userId)).map(({ provider, providerUid, verifiedAt }) => ({
+        provider,
+        providerUid,
+        verifiedAt
+      })),
+      secondFactors: this.mfaMethods(await this.loadUser(userId))
+    };
+  }
+
+  /**
+   * Replace the id of the session that logs in
+   * @param session - session
+   */
+  protected async renewSessionId(session: any): Promise<void> {
+    await (useDynamicService("SessionManager") as any)?.renewId?.(session);
   }
 
   /**
@@ -940,6 +952,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     const methods = this.mfaMethods(userObj);
     // MFA is satisfied by one of the user's enabled methods on top of a primary factor
     const amr = identity.amr ?? [];
+    await this.renewSessionId(session);
     const secondFactor = amr.some(m => methods.includes(m)) && amr.some(m => PRIMARY_FACTORS.includes(m));
     const mfa = methods.length ? (secondFactor ? "verified" : "pending") : "none";
     session.login(userId, ident.getUUID(), {
@@ -1106,6 +1119,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     const provider = session.provider;
     const ident = await runAsSystem(() => this.getIdentModel().ref(session.identUsed).get());
     const authAt = session.authAt;
+    await this.renewSessionId(session);
     session.login(userId, session.identUsed, {
       provider,
       amr: [...(session.amr ?? []), ...amr],

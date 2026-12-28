@@ -1,5 +1,5 @@
 import {
-  type AccountReset,
+  type AccountAccess,
   AttemptLedger,
   type AuthResult,
   Ident,
@@ -40,6 +40,7 @@ import {
   AccountUnverified,
   IdentLinkedElsewhere,
   InvalidCredentials,
+  ReauthenticationRequired,
   RegistrationDisabled,
   Throttled,
   TokenInvalid
@@ -1139,7 +1140,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     output: "EmailPasswordProvider.verify.output",
     rest: { method: "post", path: "auth/email/verify" }
   })
-  async verify(token: string): Promise<{ status: "verified"; accountReset?: AccountReset }> {
+  async verify(token: string): Promise<{ status: "verified" } & AccountAccess> {
     return this.verifyWith(token, useContext<any>());
   }
 
@@ -1149,10 +1150,9 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
    * @param ctx - context whose session must match the token
    * @returns status
    */
-  protected async verifyWith(token: string, ctx: any): Promise<{ status: "verified"; accountReset?: AccountReset }> {
+  protected async verifyWith(token: string, ctx: any): Promise<{ status: "verified" } & AccountAccess> {
     const claims = await verifyEmailToken(token, "verify");
-    const accountReset = await this.completeVerify(claims, ctx);
-    return { status: "verified", ...(accountReset ? { accountReset } : {}) };
+    return { status: "verified", ...(await this.completeVerify(claims, ctx)) };
   }
 
   /**
@@ -1167,16 +1167,16 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   }
 
   /**
-   * Complete a verification; nothing changes unless every check passes. The first proof of the address an account was
-   * opened with ends what was added to it before, sessions included: this one is replaced by a new one. Another address,
-   * or one of an account that has a proven identity, is only added
+   * Complete a verification; nothing changes unless every check passes. The person holds both the mailbox and a session
+   * that logged in recently: the address becomes proven and nothing is removed
    * @param claims - verified token claims
    * @param claims.email - email of the token
    * @param claims.sub - user id
    * @param ctx - context
-   * @returns what was removed from the account, when it was its first proof
+   * @returns what gives access to the account, for the person to recognize
+   * @throws ReauthenticationRequired when the login of the session is too old; the link still works after a new login
    */
-  protected async completeVerify(claims: { email: string; sub?: string }, ctx: any): Promise<AccountReset | undefined> {
+  protected async completeVerify(claims: { email: string; sub?: string }, ctx: any): Promise<AccountAccess> {
     if (!ctx?.getSession?.()?.isLogged()) {
       throw new WebdaError.Unauthorized("Login required");
     }
@@ -1184,32 +1184,18 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       throw new IdentLinkedElsewhere();
     }
     const userId = claims.sub;
-    const source = this.sourceOf(ctx);
-    const reset = await runAsSystem(async () => {
+    return runAsSystem(async () => {
       // The ident may have been removed since the mail was sent: this proof adds the address again
       const ident = await this.getIdent(claims.email);
       const auth = useAuthentication();
-      // The address the account was opened with: who receives its mails may not be who opened it, even with the right
-      // password. Another address, or an account that proved something else, only gains this one
-      const reset =
-        ident?.getUser()?.toString() === userId && (await auth.isUnproven(userId))
-          ? await auth.endUnproven(userId, ident as Ident, ctx)
-          : undefined;
+      // A link followed twice changes nothing the second time
+      if (!ident?.isVerified()) auth.requireRecentLogin(ctx);
       const claim = await auth.claimEmail(claims.email, userId, ident);
       if (claim !== "claimed") {
         throw claim === "held" ? new AccountUnverified() : new IdentLinkedElsewhere();
       }
-      if (reset) {
-        await this.rememberSource(reset.user, source);
-        await reset.user.ref().patch({ __knownSources: reset.user.__knownSources } as any);
-      }
-      return reset && { ...reset, ident: ident as Ident };
+      return auth.describeAccess(userId);
     });
-    if (reset) {
-      useAuthentication().renewSession(ctx, reset.ident);
-      await this.rememberDevice(ctx, reset.user);
-    }
-    return reset?.summary;
   }
 
   /**
@@ -1442,10 +1428,17 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
         redirect(`${confirm}?reason=LOGIN_REQUIRED&token=${encodeURIComponent(token)}`);
         return;
       }
-      const reset = await this.completeVerify(claims, ctx);
-      const removed = reset?.unlinked.length ? `&unlinked=${encodeURIComponent(reset.unlinked.join(","))}` : "";
-      redirect(`${verified}?validation=email${reset ? "&accountReset=true" : ""}${removed}`);
+      const { identities, secondFactors } = await this.completeVerify(claims, ctx);
+      const providers = [...new Set(identities.map(i => i.provider))];
+      const list = (name: string, values: string[]) =>
+        values.length ? `&${name}=${encodeURIComponent(values.join(","))}` : "";
+      redirect(`${verified}?validation=email${list("identities", providers)}${list("secondFactors", secondFactors)}`);
     } catch (err) {
+      if (err instanceof ReauthenticationRequired) {
+        // Nothing changed: the same link works after a new login
+        redirect(`${confirm}?reason=REAUTHENTICATION_REQUIRED&token=${encodeURIComponent(token)}`);
+        return;
+      }
       try {
         const claims = await verifyEmailToken(token, "register");
         const ident = await this.getIdent(claims.email);

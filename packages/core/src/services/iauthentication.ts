@@ -80,6 +80,17 @@ export interface AccountReset {
 }
 
 /**
+ * What gives access to an account, shown to the person who proves its address: one they did not add was added by
+ * somebody else
+ */
+export interface AccountAccess {
+  /** Identities that log in to the account */
+  identities: { provider: string; providerUid: string; verifiedAt?: Date }[];
+  /** Second factors enabled, without those limited to other operations than the login */
+  secondFactors: string[];
+}
+
+/**
  * Result of an authentication completion
  *
  * `unverifiedAccount` is true when the provider vouches for an address that another account holds without having

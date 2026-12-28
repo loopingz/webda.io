@@ -569,9 +569,17 @@ class ClusterServiceTest extends ClusterTest {
     this.cluster._ready = true;
     const interrupted: any = await this.newContext();
     this.pubSub.isConnected = () => false;
-    await this.http({ url: "/ready", context: interrupted });
-    assert.strictEqual(interrupted.statusCode, 503);
-    delete (this.pubSub as any).isConnected;
+    const connected = async () => (await this.cluster.metrics.pubsub_connected.get()).values[0].value;
+    try {
+      // The other instances are in the same case, and this one still serves
+      const answer = await this.http({ url: "/ready", context: interrupted });
+      assert.deepStrictEqual(answer, { ready: true, degraded: true });
+      assert.strictEqual(interrupted.statusCode, 200);
+      assert.strictEqual(await connected(), 0);
+    } finally {
+      delete (this.pubSub as any).isConnected;
+    }
+    assert.strictEqual(await connected(), 1);
   }
 
   @test

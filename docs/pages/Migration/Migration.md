@@ -473,6 +473,12 @@ The [`InvitationService`](../Modules/runtime/InvitationService.md) changes:
 - The `emitterId` of the `ClusterService` is the one of the process, new at each start, and no longer the id of the
   machine: two processes of one host now receive the events of each other.
 
+## Connections to PostgreSQL
+
+Opening a connection to PostgreSQL, for a store, a queue or a pub/sub, fails after 10 seconds instead of waiting for the
+server. Set `connectionTimeoutMillis` in `postgresqlServer` for another limit, `0` for none. Set on a pool, it also limits
+the wait for a connection in use.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

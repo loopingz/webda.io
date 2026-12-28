@@ -242,6 +242,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    */
   metrics: {
     members: Gauge;
+    pubsub_connected: Gauge;
   };
   /**
    * If service is ready
@@ -305,6 +306,11 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
     super.initMetrics();
     this.metrics.members = this.getMetric(Gauge, { name: "members", help: "Number of members in the cluster" });
     this.metrics.members.inc();
+    this.metrics.pubsub_connected = this.getMetric(Gauge, {
+      name: "pubsub_connected",
+      help: "1 when the messages of the other members are received, 0 during an interruption",
+      collect: () => this.metrics.pubsub_connected.set(this.pubSub?.isConnected() ? 1 : 0)
+    });
   }
 
   /**
@@ -444,16 +450,19 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
   }
 
   /**
-   * Health-check endpoint returning 503 until the cluster is ready, and while the pub/sub is interrupted
+   * Health-check endpoint returning 503 until the cluster is ready
+   *
+   * An interruption of the pub/sub only adds `degraded`, still with a 200: every instance has it at the same time, and
+   * each one still serves
    * @param ctx - incoming web context
    */
   @Route(".")
   readyEndpoint(ctx: WebContext) {
-    if (!this._ready || !this.pubSub.isConnected()) {
+    if (!this._ready) {
       ctx.writeHead(503);
       return;
     }
-    ctx.write({ ready: true });
+    ctx.write(this.pubSub.isConnected() ? { ready: true } : { ready: true, degraded: true });
   }
 
   /**

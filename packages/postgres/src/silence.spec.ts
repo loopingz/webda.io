@@ -18,7 +18,7 @@ class SilentProxy {
 
   /** @returns the configuration to connect through it */
   async start() {
-    const server = createServer(client => {
+    const server = createServer({ allowHalfOpen: true }, client => {
       let silent = false;
       const database = connect(Number(process.env.PGPORT || 5432), process.env.PGHOST || "localhost");
       this.silence.set(client, () => (silent = true));
@@ -149,6 +149,32 @@ class PostgresSilenceTest extends WebdaApplicationTest {
     // On another connection
     await pub.sendMessage("after");
     assert.strictEqual(errors.length, 1);
+  }
+
+  @test
+  async aStopDoesNotWaitForASilentServer() {
+    const service = await this.pubsub({ postgresqlServer: await this.proxy.start() });
+    await service.sendMessage("before");
+    this.proxy.cut();
+    // Before the time limit of the test, and of a query
+    await service.stop();
+    assert.strictEqual(service.isConnected(), false);
+  }
+
+  @test
+  async aStopCancelsTheReconnection() {
+    const listener: any = new PostgresListener(postgresqlServer, "silence_waiting", {
+      name: "Waiting",
+      reconnectDelay: 60000,
+      onNotification: () => {}
+    });
+    await listener.connect();
+    const clear = vi.spyOn(globalThis, "clearTimeout");
+    listener.client.connection.stream.destroy();
+    await until(() => listener.reconnectTimer !== undefined);
+    await listener.stop();
+    assert.ok(clear.mock.calls.some(([timer]) => timer === listener.reconnectTimer));
+    clear.mockRestore();
   }
 
   @test

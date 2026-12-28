@@ -81,6 +81,10 @@ export class PostgresListener {
    */
   protected heartbeat?: NodeJS.Timeout;
   /**
+   * Next reconnection
+   */
+  protected reconnectTimer?: NodeJS.Timeout;
+  /**
    * Set during {@link stop} so reconnect handlers don't try to come back after teardown.
    */
   protected stopping = false;
@@ -176,8 +180,7 @@ export class PostgresListener {
     this.client = undefined;
     this.options.onDisconnect?.();
     const delay = this.options.reconnectDelay + Math.floor(Math.random() * 250);
-    setTimeout(() => {
-      if (this.stopping) return;
+    this.reconnectTimer = setTimeout(() => {
       this.connect()
         .then(() => this.options.onReconnect?.())
         .catch(err => {
@@ -187,21 +190,19 @@ export class PostgresListener {
   }
 
   /**
-   * UNLISTEN and close the connection, without reconnecting
+   * Close the connection, which ends LISTEN, without reconnecting nor waiting for the server
    */
   async stop(): Promise<void> {
     this.stopping = true;
     clearInterval(this.heartbeat);
+    clearTimeout(this.reconnectTimer);
     if (this.opening) closeNow(this.opening);
     if (this.client) {
       const client = this.client;
       this.client = undefined;
-      try {
-        await client.query(`UNLISTEN ${this.channel}`);
-      } catch {
-        /* connection may already be dead */
-      }
-      await client.end().catch(() => {
+      const ended = client.end();
+      closeNow(client);
+      await ended.catch(() => {
         /* already ended */
       });
     }

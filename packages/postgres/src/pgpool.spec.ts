@@ -215,8 +215,7 @@ class PgPoolTest extends WebdaApplicationTest {
         lastClient = this;
         if (failConnect) throw new Error("connect failed");
       }
-      async query(sql: string) {
-        if (sql.startsWith("UNLISTEN")) throw new Error("unlisten failed");
+      async query(_sql: string) {
         return { rows: [{ count: "0" }] };
       }
       async end() {
@@ -267,7 +266,7 @@ class PgPoolTest extends WebdaApplicationTest {
       await new Promise(r => setTimeout(r, 300));
       failConnect = false;
 
-      // Stop swallows UNLISTEN & end errors and ignores subsequent handleDisconnect
+      // Stop swallows end errors and ignores subsequent handleDisconnect
       await listener.connect();
       await listener.stop();
       (listener as any).handleDisconnect();

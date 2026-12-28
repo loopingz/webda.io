@@ -138,6 +138,13 @@ only the headers and body you pass. A refusal or an exceeded limit throws an `Ou
 (`PROTOCOL_REFUSED`, `HOST_REFUSED`, `ADDRESS_REFUSED`, `CREDENTIALS_REFUSED`, `INVALID_URL`, `TIMEOUT`,
 `RESPONSE_TOO_LARGE`).
 
+The message of an `OutboundError` can be shown to who chose the address. When a name resolves to a refused address, that
+address is only in the `address` property of the error: log it, do not return it.
+
+An entry of `allowedNetworks` is an address, or an address, `/` and a prefix length. Any other entry is an error with the
+code `POLICY_INVALID`, thrown before anything is resolved. Call `checkOutboundPolicy(policy)` where your application
+reads its configuration, so it refuses to start on a mistake.
+
 ## Reference
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/utils/`.

@@ -3,6 +3,7 @@ import * as assert from "assert";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { getDefaultAutoSelectFamily, setDefaultAutoSelectFamily } from "node:net";
 import {
+  checkOutboundPolicy,
   checkOutboundUrl,
   isOutboundAddressAllowed,
   OutboundError,
@@ -70,12 +71,18 @@ class OutboundTest {
    *
    * @param code - the expected code
    * @param action - the call
+   * @returns the error
    */
-  async refused(code: string, action: () => unknown): Promise<void> {
+  async refused(code: string, action: () => unknown): Promise<OutboundError> {
+    let error: any;
     await assert.rejects(
       async () => action(),
-      (err: any) => err instanceof OutboundError && err.name === "OutboundError" && err.code === code
+      (err: any) => {
+        error = err;
+        return err instanceof OutboundError && err.name === "OutboundError" && err.code === code;
+      }
     );
+    return error;
   }
 
   @test
@@ -97,6 +104,10 @@ class OutboundTest {
       "::ffff:127.0.0.1",
       "::ffff:7f00:1",
       "::ffff:10.0.0.1",
+      "::127.0.0.1",
+      "::a9fe:a9fe",
+      "::ffff:0:127.0.0.1",
+      "::ffff:0:a9fe:a9fe",
       "64:ff9b::7f00:1",
       "2002:7f00:1::",
       "fd00::1",
@@ -113,9 +124,40 @@ class OutboundTest {
     assert.strictEqual(isOutboundAddressAllowed("10.1.2.3", ["10.1.2.3"]), true);
     assert.strictEqual(isOutboundAddressAllowed("fd00::1", ["10.0.0.0/8", "fd00::1"]), true);
     assert.strictEqual(isOutboundAddressAllowed("192.168.1.1", ["10.0.0.0/8"]), false);
-    for (const network of ["example.com/8", "10.0.0.0/33", "10.0.0.0/x", "fd00::/129", "10.0.0.0/-1"]) {
-      assert.throws(() => isOutboundAddressAllowed("10.1.2.3", [network]), /Invalid network/, network);
+    for (const network of [
+      "example.com/8",
+      "10.0.0.0/33",
+      "10.0.0.0/x",
+      "fd00::/129",
+      "10.0.0.0/-1",
+      "127.0.0.0/",
+      "10.0.0.0/8/9",
+      "10.0.0.0/ 8",
+      "10.0.0.0/1e1",
+      "10.0.0.0/+8",
+      "",
+      "/8"
+    ]) {
+      // A network that cannot be read is an error of the policy, never a wider network
+      for (const address of ["10.1.2.3", "8.8.8.8", "fd00::1", "not-an-address"]) {
+        assert.throws(
+          () => isOutboundAddressAllowed(address, ["8.8.8.8", network]),
+          (err: any) => err.code === "POLICY_INVALID" && /Invalid network/.test(err.message),
+          network
+        );
+      }
+      // Found before any address is looked at
+      assert.throws(() => checkOutboundPolicy({ allowedNetworks: [network] }), /Invalid network/, network);
+      assert.throws(
+        () => checkOutboundUrl("https://example.com/", { allowedNetworks: ["10.0.0.0/8", network] }),
+        (err: any) => err.code === "POLICY_INVALID",
+        network
+      );
     }
+    checkOutboundPolicy({});
+    checkOutboundPolicy({ allowedNetworks: ["10.0.0.0/8", "fd00::/8", "10.1.2.3", "0.0.0.0/0"] });
+    assert.throws(() => checkOutboundPolicy({ allowedNetworks: <any>"10.0.0.0/8" }), /Invalid network/);
+    assert.throws(() => checkOutboundPolicy({ allowedNetworks: <any>[8] }), /Invalid network/);
   }
 
   @test
@@ -135,6 +177,8 @@ class OutboundTest {
       "https://0x7f.1/",
       "https://[::1]/",
       "https://[::ffff:127.0.0.1]/",
+      "https://[::127.0.0.1]/",
+      "https://[::ffff:0:127.0.0.1]/",
       "https://169.254.169.254/latest"
     ]) {
       await this.refused("ADDRESS_REFUSED", () => checkOutboundUrl(url));
@@ -209,10 +253,14 @@ class OutboundTest {
     // A name resolving to a refused address never connects
     for (const addresses of [["127.0.0.1"], ["8.8.8.8", "127.0.0.1"], ["169.254.169.254"], ["::1"], []]) {
       const resolver = fixedLookup(...addresses);
-      await this.refused("ADDRESS_REFUSED", () =>
+      const error = await this.refused("ADDRESS_REFUSED", () =>
         outboundRequest(`http://sink.test:${PORT}/`, {}, { protocols: ["http:"] }, resolver.lookup)
       );
       assert.deepStrictEqual(resolver.calls, ["sink.test"]);
+      // What the name resolves to is for the logs, not for who chose the name
+      const refused = addresses.find(address => address !== "8.8.8.8");
+      assert.strictEqual(error.address, refused);
+      assert.ok(!refused || !error.message.includes(refused), error.message);
     }
     assert.strictEqual(this.hits.length, 0);
     // The name is resolved once: the connection uses the address that was checked
@@ -246,6 +294,7 @@ class OutboundTest {
       outboundRequest(`http://sink.test:${PORT}/`, {}, { ...LOCAL, allowedNetworks: ["bad/1"] }, resolver.lookup),
       /Invalid network/
     );
+    assert.deepStrictEqual(resolver.calls, ["sink.test"], "refused before resolving");
   }
 
   @test

@@ -419,16 +419,12 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
    */
   protected async findStoredIdent(provider: string, providerUid: string): Promise<Ident | undefined> {
     const IdentModel = this.getIdentModel();
-    const ref = IdentModel.ref(Ident.key(providerUid, provider));
-    if (await ref.exists()) {
-      return ref.get();
-    }
-    if (!this.parameters.compatibility?.v3) {
-      return undefined;
-    }
-    const legacy = IdentModel.ref(legacyKey(providerUid, provider) as any);
-    if (!(await legacy.exists())) {
-      return undefined;
+    // The same reads whether the ident exists or not: their time must not tell it
+    const current = await IdentModel.ref(Ident.key(providerUid, provider)).getOrNull();
+    const legacy = this.parameters.compatibility?.v3 && IdentModel.ref(legacyKey(providerUid, provider) as any);
+    const hasLegacy = legacy && (await legacy.exists());
+    if (current || !hasLegacy) {
+      return current ?? undefined;
     }
     // The v3-looking key of a shared store may hold another model's row: only a v3 ident is upgraded
     const v3 = await legacy.get().catch(() => undefined);

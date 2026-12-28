@@ -390,6 +390,11 @@
                 "description": "Resend delay",
                 "type": "number"
               },
+              "slots": {
+                "default": 100000,
+                "description": "Records kept in the store of `Webda/LoginAttempts` to count the failed logins per email, with or without account.\nEmails share one when there are more. Same value on every instance",
+                "type": "number"
+              },
               "sourceFailedBeforeDelay": {
                 "default": "10 times `failedBeforeDelay`",
                 "description": "Failed logins of one source, on all the accounts it never logged in to, before they are delayed",
@@ -692,7 +697,289 @@
       "operations": {}
     }
   },
-  "models": {},
+  "models": {
+    "Webda/LoginAttempts": {
+      "Plural": "LoginAttemptses",
+      "Import": "lib/email/loginattempts.model:LoginAttempts",
+      "Relations": {},
+      "Ancestors": [],
+      "Subclasses": [],
+      "Reflection": {
+        "uuid": {
+          "type": "string"
+        },
+        "rev": {
+          "type": "number"
+        },
+        "attempts": {
+          "type": "number"
+        },
+        "lastAt": {
+          "type": "number"
+        },
+        "entries": {
+          "type": "Array",
+          "typeParameters": [
+            "LoginAttemptsEntry"
+          ]
+        },
+        "expiresAt": {
+          "type": "number"
+        }
+      },
+      "Schemas": {
+        "Output": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "WebdaModel": true,
+          "additionalProperties": false,
+          "definitions": {
+            "LoginAttemptsEntry": {
+              "additionalProperties": false,
+              "description": "Failed logins of one source, network or browser on an email",
+              "properties": {
+                "at": {
+                  "description": "Timestamp (ms) of the last one",
+                  "type": "number"
+                },
+                "count": {
+                  "description": "Attempts counted",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "Keyed digest of the email and of what is counted",
+                  "type": "string"
+                },
+                "share": {
+                  "description": "Attempts added to the count shared by all the unknown sources",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "at",
+                "count",
+                "id",
+                "share"
+              ],
+              "type": "object"
+            }
+          },
+          "description": "Failed logins on an email, whether it has an account or not\n\nThe number of records is fixed: an email is counted in one of the slots, chosen by its digest, and shares it with\nthe other emails that fall there. A record without a recent attempt is removed.",
+          "properties": {
+            "attempts": {
+              "description": "Attempts of all the sources that never logged in to the account",
+              "type": "number"
+            },
+            "entries": {
+              "description": "Attempts per source, network and browser",
+              "items": {
+                "$ref": "#/definitions/LoginAttemptsEntry"
+              },
+              "type": "array"
+            },
+            "expiresAt": {
+              "description": "Removal time (ms)",
+              "type": "number"
+            },
+            "lastAt": {
+              "description": "Timestamp (ms) of the last one, 0 without any",
+              "type": "number"
+            },
+            "rev": {
+              "description": "Changed by each write, which is conditional on it",
+              "type": "number"
+            },
+            "uuid": {
+              "description": "Slot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "attempts",
+            "entries",
+            "expiresAt",
+            "lastAt",
+            "rev",
+            "uuid"
+          ],
+          "type": "object",
+          "$webda": "toDTO$auto"
+        },
+        "Input": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "WebdaModel": true,
+          "additionalProperties": false,
+          "definitions": {
+            "LoginAttemptsEntry": {
+              "additionalProperties": false,
+              "description": "Failed logins of one source, network or browser on an email",
+              "properties": {
+                "at": {
+                  "description": "Timestamp (ms) of the last one",
+                  "type": "number"
+                },
+                "count": {
+                  "description": "Attempts counted",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "Keyed digest of the email and of what is counted",
+                  "type": "string"
+                },
+                "share": {
+                  "description": "Attempts added to the count shared by all the unknown sources",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "at",
+                "count",
+                "id",
+                "share"
+              ],
+              "type": "object"
+            }
+          },
+          "description": "Failed logins on an email, whether it has an account or not\n\nThe number of records is fixed: an email is counted in one of the slots, chosen by its digest, and shares it with\nthe other emails that fall there. A record without a recent attempt is removed.",
+          "properties": {
+            "attempts": {
+              "description": "Attempts of all the sources that never logged in to the account",
+              "type": "number"
+            },
+            "entries": {
+              "description": "Attempts per source, network and browser",
+              "items": {
+                "$ref": "#/definitions/LoginAttemptsEntry"
+              },
+              "type": "array"
+            },
+            "expiresAt": {
+              "description": "Removal time (ms)",
+              "type": "number"
+            },
+            "lastAt": {
+              "description": "Timestamp (ms) of the last one, 0 without any",
+              "type": "number"
+            },
+            "rev": {
+              "description": "Changed by each write, which is conditional on it",
+              "type": "number"
+            },
+            "uuid": {
+              "description": "Slot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "attempts",
+            "entries",
+            "expiresAt",
+            "lastAt",
+            "rev",
+            "uuid"
+          ],
+          "type": "object",
+          "$webda": "fromDto$auto"
+        },
+        "Stored": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "WebdaModel": true,
+          "additionalProperties": false,
+          "definitions": {
+            "LoginAttemptsEntry": {
+              "additionalProperties": false,
+              "description": "Failed logins of one source, network or browser on an email",
+              "properties": {
+                "at": {
+                  "description": "Timestamp (ms) of the last one",
+                  "type": "number"
+                },
+                "count": {
+                  "description": "Attempts counted",
+                  "type": "number"
+                },
+                "id": {
+                  "description": "Keyed digest of the email and of what is counted",
+                  "type": "string"
+                },
+                "share": {
+                  "description": "Attempts added to the count shared by all the unknown sources",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "at",
+                "count",
+                "id",
+                "share"
+              ],
+              "type": "object"
+            }
+          },
+          "description": "Failed logins on an email, whether it has an account or not\n\nThe number of records is fixed: an email is counted in one of the slots, chosen by its digest, and shares it with\nthe other emails that fall there. A record without a recent attempt is removed.",
+          "properties": {
+            "attempts": {
+              "description": "Attempts of all the sources that never logged in to the account",
+              "type": "number"
+            },
+            "entries": {
+              "description": "Attempts per source, network and browser",
+              "items": {
+                "$ref": "#/definitions/LoginAttemptsEntry"
+              },
+              "type": "array"
+            },
+            "expiresAt": {
+              "description": "Removal time (ms)",
+              "type": "number"
+            },
+            "lastAt": {
+              "description": "Timestamp (ms) of the last one, 0 without any",
+              "type": "number"
+            },
+            "rev": {
+              "description": "Changed by each write, which is conditional on it",
+              "type": "number"
+            },
+            "uuid": {
+              "description": "Slot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "attempts",
+            "entries",
+            "expiresAt",
+            "lastAt",
+            "rev",
+            "uuid"
+          ],
+          "type": "object",
+          "$webda": "toJSON$return"
+        }
+      },
+      "Actions": {},
+      "Events": [
+        "Create",
+        "PartialUpdate",
+        "Delete",
+        "Update",
+        "Patch",
+        "Query",
+        "Aggregate",
+        "Created",
+        "PartialUpdated",
+        "Deleted",
+        "Patched",
+        "Updated",
+        "Queried",
+        "Aggregated"
+      ],
+      "PrimaryKey": [
+        "uuid"
+      ],
+      "Identifier": "Webda/LoginAttempts"
+    }
+  },
   "schemas": {
     "Webda/BinaryFile": {
       "$schema": "http://json-schema.org/draft-07/schema#",

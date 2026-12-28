@@ -46,6 +46,7 @@ See the full documentation in [docs/pages/Modules/oauth/README.md](../../docs/pa
         "Webda/Ident",
         "Webda/RefreshToken",
         "Webda/RevokedAccess",
+        "Webda/LoginAttempts",
         "Webda/OAuthCode",
         "Webda/OAuthDeviceCode",
         "Webda/OAuthGrant"

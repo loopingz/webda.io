@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   type AccountAccess,
   AttemptLedger,
@@ -5,6 +6,7 @@ import {
   Ident,
   type AbstractMailer,
   isWebContext,
+  MemoryStore,
   networkPrefix,
   Operation,
   parseEmailAddress,
@@ -18,6 +20,7 @@ import {
   registerPasswordThrottle,
   runAsSystem,
   SecureCookie,
+  Store,
   Service,
   ServiceParameters,
   useContext,
@@ -48,15 +51,9 @@ import {
   TokenInvalid
 } from "../errors.js";
 import { EMAIL_TOKEN_TTL, signEmailToken, verifyEmailToken } from "./tokens.js";
-import {
-  canSend,
-  countAttempt,
-  isConditionFailure,
-  NetworkShares,
-  PhantomAttempts,
-  type SendSlot,
-  uncountAttempt
-} from "../throttle.js";
+import { canSend, isConditionFailure, type SendSlot } from "../throttle.js";
+import { LoginAttempts } from "./loginattempts.model.js";
+import { type LoginAttempt, type LoginCount, LoginCounter, type OpenedLogin } from "./logincounter.js";
 
 /** When the email is verified relative to account creation */
 export type VerificationMode = "before" | "after" | "none";
@@ -130,6 +127,12 @@ export class EmailPasswordParameters extends ServiceParameters {
      * @default 10 times `failedBeforeDelay`
      */
     registrationsBeforeDelay?: number;
+    /**
+     * Records kept in the store of `Webda/LoginAttempts` to count the failed logins per email, with or without account.
+     * Emails share one when there are more. Same value on every instance
+     * @default 100000
+     */
+    slots?: number;
   };
   /**
    * Algorithm and cost of the password hashes and how many are computed or wait at once (process-wide, like the
@@ -204,11 +207,8 @@ export class EmailPasswordParameters extends ServiceParameters {
 /** Sources remembered per account */
 const KNOWN_SOURCES = 8;
 
-/**
- * Time (ms) after which the last failed login counted on an account does not hold a network that used up its share
- * anymore
- */
-const SHARE_MEMORY = 86400000;
+/** Time (ms) between two removals of the expired counts */
+const SWEEP_INTERVAL = 3600000;
 
 /** Audience of the device cookie: no other token of the application is taken for one */
 const DEVICE_AUDIENCE = "webda-device";
@@ -230,28 +230,6 @@ interface LinkNotes {
   /** It has a proven identity: proving the address only takes the address away from it */
   otherAccount?: boolean;
 }
-
-/** Where a login attempt comes from */
-interface LoginAttempt {
-  /** Normalised email */
-  email: string;
-  /** Client address, "" when unknown (see {@link EmailPasswordProvider.sourceOf}) */
-  source: string;
-  /** Network of the client, the source itself for IPv4 (see {@link EmailPasswordProvider.networkOf}) */
-  network: string;
-  /** The source already logged in to this account */
-  known: boolean;
-  /** Id of the browser, when it already logged in to this account */
-  device?: string;
-  /** The attempt was added to the count of the account */
-  counted?: boolean;
-}
-
-/**
- * Count that refused a login attempt: `pair` is the source on this account, `networkPair` its IPv6 network on this
- * account, `account` all the unknown sources on this account
- */
-type LoginCount = "device" | "source" | "network" | "pair" | "networkPair" | "account";
 
 /**
  * Check an address used as the prefix of emailed links
@@ -387,11 +365,34 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
         `EmailPasswordProvider '${this.getName()}' requires the 'baseUrl' parameter: the public address of the API, used in the emailed links`
       );
     }
+    const isLocal = (model: any) => Store.storeOf(model) instanceof MemoryStore;
+    if (isLocal(LoginAttempts) && !isLocal(useAuthentication().getIdentModel())) {
+      this.log(
+        "WARN",
+        "Failed logins are counted per instance: each one gives as many attempts. Map Webda/LoginAttempts to a shared store"
+      );
+    }
+    const sweep = () =>
+      this.logins
+        .sweep()
+        .catch(err =>
+          this.log(
+            "WARN",
+            "Cannot read Webda/LoginAttempts: every login fails while its table or collection is missing",
+            err
+          )
+        );
+    clearInterval(this.sweepTimer);
+    // The start does not wait for it: it can read every record
+    void sweep();
+    this.sweepTimer = setInterval(sweep, SWEEP_INTERVAL);
+    this.sweepTimer.unref();
     return this;
   }
 
   /** @override */
   async stop(): Promise<void> {
+    clearInterval(this.sweepTimer);
     registerPasswordPolicy(undefined);
     registerPasswordHashing(undefined);
     registerPasswordThrottle(undefined);
@@ -471,23 +472,22 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     });
   }
 
-  /** Failed logins counted in this process, per account and source */
-  protected attempts = new AttemptLedger();
+  /** Failed logins on each email, with or without account, in the store */
+  protected logins = new LoginCounter(() => ({
+    attempt: this.attemptThrottle(),
+    account: this.accountThrottle(),
+    networkShare: this.networkShare(),
+    slots: this.parameters.throttle.slots ?? 100000
+  }));
 
-  /** Failed logins counted in this process, per source: apart, so that no other key takes their place */
+  /** Removal of the expired counts */
+  protected sweepTimer?: ReturnType<typeof setInterval>;
+
+  /** Failed logins of each source on all the accounts, counted in this process */
   protected sources = new AttemptLedger();
-
-  /** Failed logins counted in this process, per device */
-  protected devices = new AttemptLedger();
-
-  /** What each network added to the count of each account */
-  protected shares = new NetworkShares();
 
   /** Registrations counted in this process, per source */
   protected registrations = new AttemptLedger();
-
-  /** Failed logins on emails without account, counted like those of an ident */
-  protected phantoms = new PhantomAttempts();
 
   /**
    * Return the throttle of the attempts of one source on one account
@@ -524,12 +524,18 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
    * @returns the tag, undefined when the source never logged in
    */
   protected async knownTag(user: User | undefined, source: string): Promise<string | undefined> {
-    for (const tag of (source && user?.__knownSources) || []) {
-      if (await useCrypto().hmacVerify(`known-source\n${user!.getUUID()}\n${source}`, tag)) {
-        return tag;
-      }
+    if (!source) {
+      return undefined;
     }
-    return undefined;
+    // As many digests for any user, or none: their time must not tell whether there is one
+    const decoy = await useCrypto().hmac("known-source");
+    const signed = `known-source\n${user?.getUUID()}\n${source}`;
+    let known: string | undefined;
+    for (let i = 0; i < KNOWN_SOURCES; i++) {
+      const tag = user?.__knownSources?.[i];
+      if (await useCrypto().hmacVerify(signed, tag ?? decoy)) known ??= tag;
+    }
+    return known;
   }
 
   /**
@@ -550,15 +556,21 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   }
 
   /**
-   * Return the id of the browser when its device cookie was set by a login to this account with the current password
+   * Read the device cookie
    * @param ctx - request context
+   * @returns its claims, empty without a valid cookie
+   */
+  protected async deviceClaims(ctx: any): Promise<any> {
+    return SecureCookie.load(this.parameters.deviceCookie!.name!, {}, ctx, { audience: DEVICE_AUDIENCE });
+  }
+
+  /**
+   * Return the id of the browser when its device cookie was set by a login to this account with the current password
+   * @param claims - claims of the cookie
    * @param user - user, when it exists
    * @returns the id, undefined for any other browser
    */
-  protected async deviceOf(ctx: any, user: User | undefined): Promise<string | undefined> {
-    const claims: any = await SecureCookie.load(this.parameters.deviceCookie!.name!, {}, ctx, {
-      audience: DEVICE_AUDIENCE
-    });
+  protected deviceOf(claims: any, user: User | undefined): string | undefined {
     return user && claims.sub === user.getUUID() && claims.at >= (user.password?.changedAt ?? 0)
       ? claims.jti
       : undefined;
@@ -587,28 +599,22 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   /**
    * Return the counts kept in this process a login attempt is subject to
    * @param attempt - where the attempt comes from
-   * @returns name, ledger, key and throttle of each, the ones of the source first
+   * @returns name, key and throttle of each
    */
-  protected localCounts(attempt: LoginAttempt): [LoginCount, AttemptLedger, string, ThrottleParameters][] {
-    const { email, source, network, known, device } = attempt;
-    const throttle = this.attemptThrottle();
-    if (device) {
-      return [["device", this.devices, device, throttle]];
+  protected localCounts(attempt: LoginAttempt): [LoginCount, string, ThrottleParameters][] {
+    const { source, network, known, device } = attempt;
+    if (device || known || !source) {
+      return [];
     }
+    const throttle = this.attemptThrottle();
     const { sourceFailedBeforeDelay, networkFailedBeforeDelay } = this.parameters.throttle;
     const perSource = sourceFailedBeforeDelay ?? 10 * (throttle.failedBeforeDelay as number);
-    const wide = network !== source;
-    const counts: [LoginCount, AttemptLedger, string, ThrottleParameters][] = [];
-    if (source && !known) {
-      counts.push(["source", this.sources, source, { ...throttle, failedBeforeDelay: perSource }]);
-      if (wide) {
-        const failedBeforeDelay = networkFailedBeforeDelay ?? 10 * perSource;
-        counts.push(["network", this.sources, network, { ...throttle, failedBeforeDelay }]);
-        const onAccount = { ...throttle, failedBeforeDelay: this.networkShare() };
-        counts.push(["networkPair", this.attempts, `${email}\n${network}`, onAccount]);
-      }
+    const counts: [LoginCount, string, ThrottleParameters][] = [
+      ["source", source, { ...throttle, failedBeforeDelay: perSource }]
+    ];
+    if (network !== source) {
+      counts.push(["network", network, { ...throttle, failedBeforeDelay: networkFailedBeforeDelay ?? 10 * perSource }]);
     }
-    counts.push(["pair", this.attempts, `${email}\n${source}`, throttle]);
     return counts;
   }
 
@@ -631,76 +637,44 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   }
 
   /**
-   * Count an attempt of an unknown source on the account
-   *
-   * One network only adds {@link networkShare} attempts to this count. Then it is left to its own delays while the
-   * account is under its limit, and refused once other networks reached it: it never keeps the account delayed.
-   * @param attempt - where the attempt comes from
-   * @param ref - reference of the record counting the attempts on the account
-   * @param record - this record before the attempt
-   * @returns true when the attempt must be refused; `attempt.counted` tells whether it was added to the count
-   */
-  protected async countOnAccount(attempt: LoginAttempt, ref: any, record: any): Promise<boolean> {
-    const throttle = this.accountThrottle();
-    const key = `${attempt.email}\n${attempt.network}`;
-    if (attempt.network && this.shares.get(key) >= this.networkShare()) {
-      return (
-        record._loginAttempts >= (throttle.failedBeforeDelay as number) &&
-        record._lastLoginAttemptAt + SHARE_MEMORY > Date.now()
-      );
-    }
-    // Taken before the store answers: parallel attempts of one network do not all pass
-    this.shares.add(key, 1);
-    attempt.counted = true;
-    if (await countAttempt(ref, "_loginAttempts", "_lastLoginAttemptAt", throttle, record)) {
-      this.shares.add(key, -1);
-      attempt.counted = false;
-      return true;
-    }
-    return false;
-  }
-
-  /**
    * Count a login attempt before the password is checked and decide whether it must be refused
    *
    * Each count has free attempts then a delay doubling up to `lockout` between two attempts:
-   * - a browser that already logged in to this account (device cookie) only has its own (`failedBeforeDelay`);
-   * - this source on this account (`failedBeforeDelay`), in the memory of this process;
    * - this source, and its IPv6 /48 network, on the accounts it never logged in to (`sourceFailedBeforeDelay`,
    *   `networkFailedBeforeDelay`), in the memory of this process;
-   * - any source that never logged in to this account (`accountFailedBeforeDelay`, one network only adds a third of
-   *   it, see {@link countOnAccount}), on the ident
-   *   (`_loginAttempts`, `_lastLoginAttemptAt`), so shared by every instance, with atomic store operations
-   *   (see `countAttempt`). An email without account is counted the same way in memory: both answer alike.
+   * - on this email, in the store, so shared by every instance (see {@link LoginCounter}): this source
+   *   (`failedBeforeDelay`), its IPv6 network, and all the sources that never logged in to this account
+   *   (`accountFailedBeforeDelay`, one network only adds a third of it);
+   * - a browser that already logged in to this account (device cookie) only has its own (`failedBeforeDelay`).
    *
    * A source that already logged in to the account is only subject to its count on this account: failed logins from
    * elsewhere, or on other accounts from an address shared with others, never keep the owner out. A refused attempt
    * is not counted anywhere.
    * @param attempt - where the attempt comes from
-   * @param ref - reference of the record counting the attempts on the account
-   * @param record - this record before the attempt
+   * @param opened - record of the email
    * @returns the count that refuses this attempt without checking the password, undefined when it goes on
    */
-  protected async countLogin(attempt: LoginAttempt, ref: any, record: any): Promise<LoginCount | undefined> {
+  protected async countLogin(attempt: LoginAttempt, opened: OpenedLogin): Promise<LoginCount | undefined> {
     const counts = this.localCounts(attempt);
-    const refusing = counts.find(([, ledger, key, throttle]) => ledger.isDelayed(key, throttle));
+    const refusing = counts.find(([, key, throttle]) => this.sources.isDelayed(key, throttle));
     if (refusing) {
       return refusing[0];
     }
-    counts.forEach(([, ledger, key, throttle]) => ledger.count(key, throttle));
-    if (!attempt.known && !attempt.device && (await this.countOnAccount(attempt, ref, record))) {
-      this.uncountLogin(attempt);
-      return "account";
+    // Taken before the store answers: parallel attempts of one source do not all pass
+    counts.forEach(([, key, throttle]) => this.sources.count(key, throttle));
+    const refused = await this.logins.count(attempt, opened);
+    if (refused) {
+      this.uncountSource(attempt);
     }
-    return undefined;
+    return refused;
   }
 
   /**
    * Take back what {@link countLogin} counted in this process
    * @param attempt - the value given to countLogin
    */
-  protected uncountLogin(attempt: LoginAttempt): void {
-    this.localCounts(attempt).forEach(([, ledger, key]) => ledger.uncount(key));
+  protected uncountSource(attempt: LoginAttempt): void {
+    this.localCounts(attempt).forEach(([, key]) => this.sources.uncount(key));
   }
 
   /**
@@ -754,32 +728,35 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   /**
    * Check a password sent by somebody who is not logged in: counts the attempt before the check, remembers the address
    * and the browser after a success, and replaces an outdated hash
+   *
+   * An address that used up its attempts on this email is refused before the user is looked for: `find` is not called.
    * @param value - email, in any of its spellings: they share the same counts
-   * @param ident - its ident, when it exists
-   * @param user - the user of the ident, when it exists
+   * @param find - looks for its user, with the same reads whether it exists or not
    * @param password - password to check
    * @throws Throttled when the password was not checked
    * @throws InvalidCredentials when it is not the one of the user, or there is no user
    */
-  protected async checkPassword(
-    value: string,
-    ident: Ident | undefined,
-    user: User | undefined,
-    password: string
-  ): Promise<void> {
+  protected async checkPassword(value: string, find: () => Promise<User | undefined>, password: string): Promise<void> {
     const ctx = useContext<any>();
     const auth = useAuthentication();
     const email = accountKey(value);
     const source = this.sourceOf(ctx);
     const network = this.networkOf(ctx);
-    const device = await this.deviceOf(ctx, user);
+    const claims = await this.deviceClaims(ctx);
+    const opened = await this.logins.open({ email, source, network, known: false });
+    // A browser that logged in to an account has a count of its own
+    if (opened.delayed && !claims.sub) {
+      if (source) {
+        await auth.emit("Authentication.LoginFailed", { context: ctx, throttled: true } as any);
+      }
+      throw new Throttled();
+    }
+    const user = await find();
+    const device = this.deviceOf(claims, user);
     const known = !!(await this.knownTag(user, source));
     const attempt: LoginAttempt = { email, source, network, known, device };
-    // The two attributes as they are now: given back when the password could not be checked
-    const ref = ident ? ident.ref() : this.phantoms.ref(email);
-    const record: any = ident ?? (await ref.get());
     // Counted before verifying: parallel guesses each take their turn, they cannot all be checked
-    const refusing = await this.countLogin(attempt, ref, record);
+    const refusing = await this.countLogin(attempt, opened);
     if (refusing) {
       // Only what this address did itself is reported: others can fill the other counts
       if (source && (refusing === "source" || refusing === "pair")) {
@@ -796,30 +773,19 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
         : await verifyDummyPassword(password, caller);
     } catch (err) {
       // Nothing was checked (the server is busy): this attempt is held against nobody
-      this.uncountLogin(attempt);
-      if (attempt.counted) {
-        this.shares.add(`${email}\n${network}`, -1);
-        await uncountAttempt(ref, "_loginAttempts", "_lastLoginAttemptAt", this.accountThrottle(), record);
-      }
+      this.uncountSource(attempt);
+      await this.logins.uncount(attempt);
       throw err;
     }
     if (!verified) {
       await auth.emit("Authentication.LoginFailed", { context: ctx, user } as any);
       throw new InvalidCredentials();
     }
-    // A verified password is the one of a user, found through its ident
-    const [account, emailIdent] = [user as User, ident as Ident];
-    this.uncountLogin(attempt);
-    if (device) {
-      this.devices.clear(device);
-    } else {
-      this.attempts.clear(`${email}\n${source}`);
-    }
+    // A verified password is the one of a user
+    const account = user as User;
+    this.uncountSource(attempt);
+    await this.logins.clear(attempt);
     await runAsSystem(async () => {
-      if (!caller.known) {
-        this.shares.add(`${email}\n${network}`, -Infinity);
-        await emailIdent.ref().setAttribute("_loginAttempts", 0);
-      }
       if (source && !known) {
         await this.rememberSource(account, source);
         await account.ref().patch({ __knownSources: account.__knownSources } as any);
@@ -832,8 +798,8 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   /**
    * Login with email and password
    *
-   * The answer and its cost are the same for an email without account as for a wrong password: the attempt is
-   * counted the same way and a password hash is computed in both cases.
+   * The answer and its cost are the same for an email without account as for a wrong password: the store gets the same
+   * reads and writes and, unless the attempt is refused, a password hash is computed in both cases.
    * @param email - email
    * @param password - password
    * @returns the auth result
@@ -848,12 +814,16 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   async login(email: string, password: string): Promise<AuthResult> {
     const ctx = useContext<any>();
     const auth = useAuthentication();
-    const ident = await this.getIdent(email.trim().toLowerCase());
-    const userId = ident?.getUser()?.toString();
-    const user: User | undefined = userId
-      ? await runAsSystem(() => auth.getUserModel().ref(userId).get()).catch(() => undefined)
-      : undefined;
-    await this.checkPassword(email, ident, user, password);
+    let ident: Ident | undefined;
+    let user: User | undefined;
+    const find = async () => {
+      ident = await this.getIdent(email.trim().toLowerCase());
+      // Without account, a user that does not exist is read: the time of an answer does not tell it
+      const userId = ident?.getUser()?.toString() ?? randomUUID();
+      user = await runAsSystem(() => auth.getUserModel().ref(userId).get()).catch(() => undefined);
+      return user;
+    };
+    await this.checkPassword(email, find, password);
     // A verified password is the one of a user, found through its ident
     const [account, emailIdent] = [user as User, ident as Ident];
     return auth.complete({
@@ -1006,7 +976,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   protected async verifyHolder(ident: Ident, user: User, password: string): Promise<AuthResult> {
     const auth = useAuthentication();
     try {
-      await this.checkPassword(ident.providerUid, ident, user, password);
+      await this.checkPassword(ident.providerUid, async () => user, password);
     } catch (err) {
       throw err instanceof InvalidCredentials ? new AccountUnverified() : err;
     }
@@ -1486,11 +1456,8 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       // and their address: failed logins from elsewhere do not delay the login that follows
       await this.rememberSource(user, source);
       await user.ref().patch({ __knownSources: user.__knownSources } as any);
-      const account = accountKey(claims.email);
-      this.attempts.clear(`${account}\n${source}`);
-      this.shares.add(`${account}\n${network}`, -Infinity);
       // Receiving the mail proves possession of the address; the new password also ends any login lock
-      await ident.ref().setAttribute("_loginAttempts", 0);
+      await this.logins.clear({ email: accountKey(claims.email), source, network, known: false });
       if (!ident.isVerified()) await ident.ref().patch({ verifiedAt: new Date() } as any);
       await auth.emit("Authentication.PasswordUpdate", {
         context: useContext(),

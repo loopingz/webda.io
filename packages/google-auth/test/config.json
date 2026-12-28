@@ -4,7 +4,7 @@
   "services": {
     "AuthStore": {
       "type": "Webda/MemoryStore",
-      "models": ["Webda/User", "Webda/Ident", "Webda/RefreshToken", "Webda/RevokedAccess"]
+      "models": ["Webda/User", "Webda/Ident", "Webda/RefreshToken", "Webda/RevokedAccess", "Webda/LoginAttempts"]
     },
     "Authentication": { "type": "Webda/Authentication" },
     "google": {

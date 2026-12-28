@@ -178,17 +178,21 @@ const functions: { [key in FunctionName]: (...args: any[]) => any } = {
 };
 
 /**
- * Functions reading every character of their arguments
- */
-const LINEAR_FUNCTIONS = new Set(["ABS", "INT", "BOOL"]);
-/**
  * Functions producing a string as long as their arguments
  */
 const PRODUCING_FUNCTIONS = new Set(["CONCAT", "CONCAT_WS", "LOWER", "UPPER", "TRIM"]);
 /**
+ * Position of the first argument each function reads as a number
+ */
+const NUMERIC_FROM: { [key: string]: number } = { ABS: 0, INT: 0, LEFT: 1, RIGHT: 1, SUBSTRING: 1 };
+/**
  * Characters of a string a function produces, or a LIKE reads, at most
  */
 const MAX_STRING_LENGTH = 65536;
+/**
+ * Characters of a string read as a number at most: no number the dialect or JavaScript writes is longer
+ */
+const MAX_NUMBER_LENGTH = 32;
 
 /**
  * Length of a value when it is a string
@@ -200,40 +204,55 @@ function lengthOf(value: any): number {
 }
 
 /**
- * Draw the cost of a function call from the budget, before it runs
+ * Refuse to read long strings as numbers
+ * @param values - the values about to be converted
+ * @throws Error when one is a string longer than any number
+ */
+function checkNumeric(...values: any[]): void {
+  if (values.some(value => lengthOf(value) > MAX_NUMBER_LENGTH)) {
+    throw new Error(`A number is written with at most ${MAX_NUMBER_LENGTH} characters`);
+  }
+}
+
+/**
+ * Call a function of the dialect
  *
+ * Every function pays for the strings it receives before it runs, whatever it does with them: a function added to
+ * the dialect has nothing to declare to be bounded.
  * @param name - the function
  * @param args - its arguments
- * @throws Error when the string it would produce is too long
+ * @returns its result
+ * @throws Error when a number is too long, or the string it would produce
  */
-function chargeFunction(name: string, args: any[]): void {
-  const produces = PRODUCING_FUNCTIONS.has(name);
-  if (!produces && !LINEAR_FUNCTIONS.has(name)) {
-    return;
-  }
+function callFunction(name: FunctionName, args: any[]): any {
   let size = args.reduce((sum, arg) => sum + lengthOf(arg), 0);
   if (name === "CONCAT_WS") {
     size += lengthOf(args[0]) * args.length;
   }
-  if (produces && size > MAX_STRING_LENGTH) {
+  FilterBudget.charge(size);
+  if (PRODUCING_FUNCTIONS.has(name) && size > MAX_STRING_LENGTH) {
     throw new Error(`${name} produces a string of at most ${MAX_STRING_LENGTH} characters`);
   }
-  FilterBudget.charge(size);
+  checkNumeric(...args.slice(NUMERIC_FROM[name] ?? args.length));
+  return functions[name](...args);
 }
 
 /**
- * Draw the cost of comparing or computing two values from the budget
+ * Prepare two values for a comparison, and draw its cost from the budget
  *
- * Two strings are compared by blocks; a string is read whole to make a number of it.
+ * Two strings are compared by blocks. Compared with a value of another type, a string is read as a number: one that
+ * is too long is not a number.
  * @param left - the left value
  * @param right - the right value
- * @param times - the number of comparisons
+ * @returns the values to compare
  */
-function chargeOperands(left: any, right: any, times: number = 1): void {
-  const both = typeof left === "string" && typeof right === "string";
-  FilterBudget.charge(
-    times * (both ? Math.ceil(Math.min(left.length, right.length) / 8) : lengthOf(left) + lengthOf(right))
-  );
+function comparable(left: any, right: any): [any, any] {
+  if (typeof left === "string" && typeof right === "string") {
+    FilterBudget.charge(Math.ceil(Math.min(left.length, right.length) / 8));
+    return [left, right];
+  }
+  const read = (value: any) => (lengthOf(value) > MAX_NUMBER_LENGTH ? NaN : value);
+  return [read(left), read(right)];
 }
 
 /**
@@ -328,9 +347,18 @@ export class FunctionExpression extends Expression {
    * @override
    */
   eval(target: any) {
-    const args = this.args.map(a => a.eval(target));
-    chargeFunction(this.functionName, args);
-    return functions[this.functionName](...args);
+    return callFunction(
+      this.functionName,
+      this.args.map(a => a.eval(target))
+    );
+  }
+
+  /**
+   * The functions of the dialect
+   * @returns their names
+   */
+  static getFunctions(): FunctionName[] {
+    return <FunctionName[]>Object.keys(functions);
   }
 
   /**
@@ -387,7 +415,7 @@ export class UnaryNumericExpression extends Expression {
    */
   eval(target: any): number {
     const value = this.child.eval(target);
-    FilterBudget.charge(lengthOf(value));
+    checkNumeric(value);
     return -1 * value;
   }
 
@@ -614,7 +642,7 @@ export class InExpression extends Expression {
   eval(target: any): boolean {
     const right = this.staticContent || this.right.map(r => r.eval(target));
     const left = this.left.eval(target);
-    chargeOperands(left, left, right.length);
+    FilterBudget.charge(right.length * Math.ceil(lengthOf(left) / 8));
     return right.includes(left) !== this.invert;
   }
 
@@ -650,7 +678,7 @@ export class BinaryMultiplicativeExpression extends Expression {
    */
   eval(target: any) {
     const [left, right] = [this.left.eval(target), this.right.eval(target)];
-    FilterBudget.charge(lengthOf(left) + lengthOf(right));
+    checkNumeric(left, right);
     switch (this.operator) {
       case "*":
         return left * right;
@@ -693,7 +721,7 @@ export class BinaryAdditiveExpression extends Expression {
    */
   eval(target: any) {
     const [left, right] = [this.left.eval(target), this.right.eval(target)];
-    FilterBudget.charge(lengthOf(left) + lengthOf(right));
+    checkNumeric(left, right);
     return left + right * (this.operator === "+" ? 1 : -1);
   }
 
@@ -728,8 +756,7 @@ export class BinaryComparisonExpression extends Expression {
    * @override
    */
   eval(target: any) {
-    const [left, right] = [this.left.eval(target), this.right.eval(target)];
-    chargeOperands(left, right);
+    const [left, right] = comparable(this.left.eval(target), this.right.eval(target));
     switch (this.operator) {
       case ">":
         return left > right;

@@ -197,14 +197,58 @@ export default interface Subscription {
 }
 
 /**
- * The compiled filters of each subscription, with the definition they were compiled from
- *
- * Kept outside of the objects so they are neither stored nor serialized with them.
+ * A definition once built: its filter, or why it is refused
  */
-const compiledFilters = new WeakMap<
-  object,
-  { definition: string; filter?: FilterImplementation<Filter>; error?: unknown }
->();
+type CompiledFilters = { filter?: FilterImplementation<Filter>; error?: unknown };
+
+/**
+ * Characters of the definitions kept in {@link compiledFilters} at most
+ */
+const MAX_COMPILED_SIZE = 262144;
+/**
+ * The filters built last, by definition, the oldest used first
+ *
+ * An application can load its subscriptions from the store for each event: they are not built again. They are kept
+ * outside of the objects, so they are neither stored nor serialized with them.
+ */
+const compiledFilters = new Map<string, CompiledFilters>();
+/**
+ * Characters of the definitions in {@link compiledFilters}
+ */
+let compiledSize = 0;
+
+/**
+ * Get the implementation of the filters of a subscription
+ * @param filters - the filters
+ * @returns the implementation
+ * @throws Error when the definition is refused
+ */
+function compile(filters: Filter[]): FilterImplementation<Filter> {
+  const definition = serializeFilters(filters);
+  let compiled = compiledFilters.get(definition);
+  if (compiled) {
+    compiledFilters.delete(definition);
+  } else {
+    compiled = {};
+    try {
+      // From the text: the filters keep their definition, and the subscription can change its own
+      compiled.filter = FiltersHelper.get({ all: JSON.parse(definition) });
+    } catch (error) {
+      compiled.error = error;
+    }
+    compiledSize += definition.length;
+  }
+  compiledFilters.set(definition, compiled);
+  for (const oldest of compiledFilters.keys()) {
+    if (compiledSize <= MAX_COMPILED_SIZE) break;
+    compiledFilters.delete(oldest);
+    compiledSize -= oldest.length;
+  }
+  if (!compiled.filter) {
+    throw compiled.error;
+  }
+  return compiled.filter;
+}
 
 /**
  * The last evaluation asked by `emit()`
@@ -289,22 +333,7 @@ export function SubscriptionMixIn(clazz: any) {
       if (this.types && !this.types.includes(event.type)) {
         return false;
       }
-      const definition = serializeFilters(this.filters ?? []);
-      let compiled = compiledFilters.get(this);
-      if (compiled?.definition !== definition) {
-        compiled = { definition };
-        try {
-          compiled.filter = FiltersHelper.get({ all: this.filters ?? [] });
-        } catch (error) {
-          // Not built again for the next event
-          compiled.error = error;
-        }
-        compiledFilters.set(this, compiled);
-      }
-      if (!compiled.filter) {
-        throw compiled.error;
-      }
-      return compiled.filter.match(event);
+      return compile(this.filters ?? []).match(event);
     }
 
     /**

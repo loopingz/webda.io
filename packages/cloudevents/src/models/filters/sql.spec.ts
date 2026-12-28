@@ -10,6 +10,7 @@ import {
   LikePattern,
   AttributeExpression,
   InExpression,
+  FunctionExpression,
   ValueExpression
 } from "./sql.js";
 import { CESQLParserLexer } from "./sql/CESQLParserLexer.js";
@@ -1544,22 +1545,14 @@ test("An evaluation has one budget", () => {
     }).matched
   ).toBe(undefined);
 
-  // The functions, comparisons and conversions draw from it too
+  // The functions and comparisons draw from it too
   const large = (length: number) =>
     new CloudEvent({ type: "t", source: "/s", subject: "1".repeat(length), other: "1".repeat(length - 1) + "2" });
   for (const [expression, length] of [
     ["LOWER(subject) = 'x'", 60000],
-    ["UPPER(subject) = 'x'", 60000],
-    ["TRIM(subject) = 'x'", 60000],
-    ["CONCAT(subject, 'b') = 'x'", 60000],
     ["CONCAT_WS('', subject, 'b') = 'x'", 60000],
-    ["INT(subject) = 0", 60000],
-    ["ABS(subject) = 0", 60000],
-    ["BOOL(subject)", 60000],
-    ["subject > 1 AND FALSE", 60000],
-    ["subject * 2 = 1", 60000],
-    ["subject - 2 = 1", 60000],
-    ["-subject = 1", 60000],
+    ["LENGTH(subject) = 0", 60000],
+    ["LEFT(CONCAT(subject, 'a'), 2) = 'x'", 60000],
     ["subject = other", 500000],
     ["subject IN (other)", 500000]
   ] as [string, number][]) {
@@ -1571,8 +1564,6 @@ test("An evaluation has one budget", () => {
   }
   // Each token has a cost
   expect(spent({ sql: "subject = 'x' AND ".repeat(50) + "TRUE" }).steps).toBeGreaterThanOrEqual(2000);
-  // Reading the start, the end or the length of a large attribute costs nothing more
-  expect(spent({ sql: "LENGTH(subject) = 2000000 AND LEFT(subject, 2) = '11'" }, large(2000000)).matched).toBe(true);
 });
 
 test("A string made by an expression is bounded", () => {
@@ -1593,4 +1584,56 @@ test("An attribute that is not of a type of the dialect has no value", () => {
   const event = new CloudEvent({ type: "t", source: "/s", data: ["a"] });
   expect(FiltersHelper.get({ sql: "data = 'a' OR INT(data) = 1" }).match(event)).toBe(false);
   expect(FiltersHelper.get({ sql: "EXISTS data" }).match(event)).toBe(true);
+});
+
+test("Every function of the dialect pays for its arguments before it runs", () => {
+  const names = FunctionExpression.getFunctions();
+  expect(names).toContain("SUBSTRING");
+  const digits = "1".repeat(50000);
+  for (const name of names) {
+    for (let count = 1; count <= 3; count++) {
+      // One long argument at each position, then all of them
+      for (let position = 0; position <= count; position++) {
+        const args = new Array(count).fill(0).map((_, i) => (position === count || i === position ? digits : "1"));
+        const size = args.reduce((sum, arg) => sum + arg.length, 0);
+        const budget = new FilterBudget();
+        try {
+          budget.run(() => new FunctionExpression(name, ...args.map(arg => new ValueExpression(arg))).eval({}));
+        } catch {
+          // Refused: a wrong number of arguments, or a long string where a number is expected
+        }
+        expect(budget.spent, `${name} with ${count} arguments`).toBeGreaterThanOrEqual(size);
+      }
+    }
+    // Over the budget, it does not run
+    const long = new ValueExpression("1".repeat(FilterBudget.MAX_STEPS + 1));
+    expect(() => new FilterBudget().run(() => new FunctionExpression(name, long).eval({})), name).toThrow(
+      FilterBudgetError
+    );
+  }
+});
+
+test("A long string is not a number", () => {
+  const event = new CloudEvent({
+    type: "t",
+    source: "/s",
+    subject: "1".repeat(33),
+    short: "1".repeat(15),
+    text: "abc"
+  });
+  const matches = (sql: string) => FiltersHelper.get({ sql }).match(event);
+  for (const value of ["LEFT(text, V) = 'abc'", "RIGHT(text, V) = 'abc'", "SUBSTRING(text, 0, V) = 'abc'"]) {
+    expect(matches(`TRUE AND ${value.replace("V", "short")}`), value).toBe(true);
+    // Refused: the negation does not match either
+    expect(matches(`TRUE AND ${value.replace("V", "subject")}`), value).toBe(false);
+    expect(matches(`TRUE AND NOT (${value.replace("V", "subject")})`), value).toBe(false);
+  }
+  for (const value of ["ABS(V) > 0", "INT(V) > 0", "V * 1 > 0", "1 * V > 0", "V - 1 != 'x'", "1 + V > 0", "-V < 0"]) {
+    expect(matches(value.replace("V", "short")), value).toBe(true);
+    expect(matches(value.replace("V", "subject")), value).toBe(false);
+  }
+  // Compared with a number, it is different from all of them
+  expect(matches("short > 1 AND 1 < short")).toBe(true);
+  expect(matches("subject > 1 OR subject < 1 OR subject >= 1 OR TRUE = subject")).toBe(false);
+  expect(matches("subject != 1 AND 1 != subject")).toBe(true);
 });

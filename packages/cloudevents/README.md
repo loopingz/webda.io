@@ -106,15 +106,18 @@ built: build the filters (`FiltersHelper.get({ all: filters })`) when a subscrip
 
 In a `LIKE` pattern, `%` is any run of characters, `_` exactly one character, `\%` and `\_` the characters themselves.
 Only a string is `LIKE` a pattern. An expression that fails on an event (a function called on a missing attribute, a
-`LIKE` on a value of more than 65536 characters, a function that would produce a longer string) does not match it,
+`LIKE` on a value of more than 65536 characters, a function that would produce a longer string, a string of more than 32
+characters where a number is expected) does not match it,
 whether the condition is negated or not. An attribute that is not a string, a number or a boolean, such as an object in
 `data`, has no value in an expression.
 
 **The work done for one event is bounded.** All the filters of a definition share a budget of one million steps
 (`FilterBudget.MAX_STEPS`), a step being about one character read or compared. `LIKE`, the functions, the comparisons
-and each token of an expression draw from it. When it runs out, the whole definition does not match the event, and a
+and each token of an expression draw from it. A function pays for the whole length of the strings it receives, so an
+expression that gives a function an attribute of more than one million characters does not match. When it runs out, the whole definition does not match the event, and a
 warning is logged once. On a recent laptop the budget is about 5 ms of processor time, and the first event of a
-subscription object also pays to build its filters, up to about 70 ms for the largest definition.
+definition also pays to build its filters, up to about 70 ms for the largest one. The filters built last are kept by
+definition (262144 characters in total), so subscriptions loaded from the store for each event are not built again.
 
 ### Subscriptions
 
@@ -170,7 +173,8 @@ An error of `checkSink()` with the code `POLICY_INVALID` is a mistake of your po
 `emit` evaluates the filters of each subscription in its own turn of the event loop, whether you call it for one
 subscription after the other or for all of them at once, so the process keeps serving between two evaluations. A loop on
 `match(event)` does not do that. The total work of an event still grows with the number of subscriptions: limit how many
-a subscriber may create.
+a subscriber may create. The evaluations share one queue, so the costly subscriptions of one subscriber delay the
+deliveries of the others.
 
 Nothing asks the owner of a sink whether it agrees to receive events. When the subscribers are not trusted, restrict
 `allowedHosts`, or verify that the subscriber owns the sink before you store the subscription.

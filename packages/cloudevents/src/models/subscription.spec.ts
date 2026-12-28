@@ -262,3 +262,33 @@ test("A definition that is refused is built once and does not stop the others", 
     build.mockRestore();
   }
 });
+
+test("A subscription loaded again does not build its filters again", () => {
+  const build = vi.spyOn(FiltersHelper, "get");
+  const event = new CloudEvent({ ...source, subject: "cached" });
+  const built = (filters: any[]) => {
+    build.mockClear();
+    const matched = Object.assign(new LocalSubscription(), { filters }).match(event);
+    return [matched, build.mock.calls.filter(([, depth]) => !depth).length];
+  };
+  const filler = (name: string) => [{ any: [{ prefix: { subject: `${name}${"x".repeat(15000)}` } }] }];
+  try {
+    const filters = [{ prefix: { subject: "cach" } }];
+    expect(built(filters)).toEqual([true, 1]);
+    expect(built(filters)).toEqual([true, 0]);
+    expect(built(JSON.parse(JSON.stringify(filters)))).toEqual([true, 0]);
+    // The subscription that was built first changes: the other ones keep theirs
+    filters[0].prefix.subject = "other";
+    expect(built(filters)).toEqual([false, 1]);
+    expect(built([{ prefix: { subject: "cach" } }])).toEqual([true, 0]);
+    // The definitions kept are bounded: the ones not used leave first
+    for (let i = 0; i < 40; i++) {
+      built(filler(`${i}-`));
+      expect(built([{ prefix: { subject: "cach" } }])).toEqual([true, 0]);
+    }
+    expect(built(filler("39-"))).toEqual([false, 0]);
+    expect(built(filler("0-"))).toEqual([false, 1]);
+  } finally {
+    build.mockRestore();
+  }
+});

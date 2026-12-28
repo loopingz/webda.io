@@ -113,14 +113,59 @@ service TaskService {
 - A field is in a message when it is in the schema the message comes from: mark it `@readOnly` to keep it
   out of `<Model>Input`.
 - A union with a single scalar type among its members (`string | null`) is that scalar. Any other union, and
-  an object without declared properties, is a `google.protobuf.Struct`.
+  an object without declared properties, is a `google.protobuf.Struct`: the operation gets, and returns, the JSON object
+  it stands for.
+
+### Fields that are not set
+
+Every field but a list is `optional`, the required ones included: an operation tells a field that is not set from one set
+to `""`, `0` or `false`, as over REST.
+
+- `Patch` changes the fields that are set and keeps the others. Setting `""`, `0` or `false` empties
+  the field. `Update` does the same.
+- A required field that is not set is refused with `INVALID_ARGUMENT`.
+- Nothing distinguishes an empty list from one that is not set: `Patch` and `Update` keep the stored list, and the stored
+  map for an empty `Struct`. See [Empty a list or a map](#empty-a-list-or-a-map).
+- An operation or a nested object that requires a list gets an empty one when it is not set.
+- `null` cannot be sent, except in a `Struct`.
+
+A client generated from an older `.proto` file, where the required fields were not `optional`, keeps working: the numbers
+and the encoding of the fields are the same. Most generated clients do not send such a field when its value is `""`, `0` or
+`false`, so the server takes it as not set: `Patch` and `Update` keep the stored value, and an operation that requires it
+refuses the call. Generate the client again to send these values.
+
+An attribute `name` next to an attribute `_name` is the exception: it is not `optional`, so that `@grpc/proto-loader` can load
+the generated file. `protoc` refuses this file, with or without `optional`, as both names have the same JSON form: rename one
+of the attributes to generate clients with it.
+
+### Empty a list or a map
+
+The requests of `Update` and `Patch` have an `optional google.protobuf.FieldMask update_mask`. A list or a map that it
+names and that the request leaves empty is emptied:
+
+```js
+client.Patch({ uuid, update_mask: { paths: ["tags"] } }, callback);
+```
+
+- A path is the name of the attribute as in the `.proto` file, or goes down to it through nested objects: `note.links`,
+  with `note` in the request. No path goes through a list. A client that takes the mask in its JSON form (`grpcurl`) turns
+  `myList` into `my_list`, which is refused.
+- The other fields do not need the mask: every field that is set is written, named or not, and a value wins over the mask.
+- The mask grants nothing. An attribute that the caller cannot write (`@readOnly`, `getProtectedAttributes()`) is ignored,
+  as its value is. A path that is not an attribute of the request, or that is neither set nor a list or a map, is refused
+  with `INVALID_ARGUMENT`. The result is validated like any input.
+- `Create` takes the same message, when it has the same input: a list that the mask names is stored empty instead of absent.
+- Its number is 536870911, the last one of protobuf, that no attribute can reach. A model with an attribute `update_mask` or
+  `updateMask` keeps it: the mask is then named `update_mask_2`, with the same number.
+
+The gRPC client of `@webda/sdk` sets the mask itself.
 
 ## Partial query results
 
 A Query RPC takes a WebdaQL filter, or `SELECT title, status WHERE ...` to get only those fields plus the primary
 key (see [Field selection](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/ql/Statements.md#field-selection)). The message types do
-not change: a field that is not selected is not sent, so a required (non-`optional`) proto3 field decodes as its
-default value (`""`, `0`, `false`). Read only the fields you selected.
+not change: a field that is not selected is not set, and most clients read it as its default value (`""`, `0`, `false`).
+Read only the fields you selected.
 
 ## Streaming
 

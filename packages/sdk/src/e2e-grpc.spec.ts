@@ -4,8 +4,9 @@ import type { TestApplication } from "@webda/core/lib/test/objects.js";
 import { GrpcService } from "@webda/grpc";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
+import { connect } from "node:http2";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -18,6 +19,7 @@ import { writeSdk } from "../test/compile.js";
 import { SampleAppTest } from "../test/sample-app.js";
 import { SdkError } from "./client/errors.js";
 import { GrpcTransport } from "./client/grpc/index.js";
+import { HttpTransport } from "./client/http.js";
 import { SdkModel } from "./client/model.js";
 import type { SdkGenerator } from "./sdkgenerator.service.js";
 
@@ -141,8 +143,7 @@ class SdkGrpcE2ETest extends SampleAppTest {
   @test
   async crudOverGrpc() {
     const api = this.client();
-    // GrpcService decodes the requests with proto defaults: an absent `uuid` would arrive as "" and fail its format
-    const created = await api.Company.create({ uuid: randomUUID(), name: "Grpc Inc", permissions: ["PRODUCT_1"] });
+    const created = await api.Company.create({ name: "Grpc Inc", permissions: ["PRODUCT_1"] });
     assert.ok(created instanceof SdkModel);
     assert.ok(created.uuid);
     assert.strictEqual(created.name, "Grpc Inc");
@@ -161,6 +162,73 @@ class SdkGrpcE2ETest extends SampleAppTest {
     await api.Company.delete(created.uuid);
     const error: SdkError = await api.Company.get(created.uuid, { cache: "reload" }).catch((e: SdkError) => e);
     assert.strictEqual(error.status, 404);
+  }
+
+  @test
+  async listsAndMapsAreTheOnesOfRest() {
+    const { port } = new URL(`http://${SdkGrpcE2ETest.address}`);
+    // The server only speaks HTTP/2
+    const fetch = (async (url: string, init: any) => {
+      const session = connect(`http://127.0.0.1:${port}`);
+      try {
+        const request = session.request({
+          ":method": init.method,
+          ":path": new URL(url).pathname,
+          "content-type": "application/json"
+        });
+        request.end(init.body);
+        const [headers] = await once(request, "response");
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const body = Buffer.concat(chunks);
+        const status = headers[":status"];
+        return new Response(body.length ? body : null, { status, headers: { "content-type": "application/json" } });
+      } finally {
+        session.close();
+      }
+    }) as any;
+    const rest = SdkGrpcE2ETest.sdk.createClient({
+      transports: [new HttpTransport({ baseUrl: `http://127.0.0.1:${port}`, fetch })]
+    });
+    const api = this.client();
+    const full = {
+      name: "Maps Inc",
+      permissions: ["PRODUCT_1", "PRODUCT_2"],
+      mapAny: { text: "", zero: 0, off: false, none: null, list: [1, { deep: {} }], map: {} },
+      mapString: { a: "b" },
+      mapNumber: { zero: 0, pi: 3.14 },
+      mapBoolean: { yes: true, no: false },
+      mapObject: { one: { status: "", test: 0 } }
+    };
+    const content = (value: any) => {
+      const { uuid: _uuid, createdAt: _created, updatedAt: _updated, ...others } = value.toJSON();
+      return others;
+    };
+    const stored = async (uuid: string) => content(await rest.Company.get(uuid, { cache: "reload" }));
+    const [one, other] = [await api.Company.create(full), await rest.Company.create(full)];
+    assert.deepStrictEqual(content(one), content(other));
+    const empty = { permissions: [], mapAny: {}, mapString: {}, mapNumber: {}, mapBoolean: {}, mapObject: {} };
+    for (const method of ["patch", "update"]) {
+      for (const change of [
+        { name: "Renamed" },
+        { name: "Renamed", mapString: { c: "" }, permissions: ["PRODUCT_3"] },
+        { name: "Renamed", ...empty },
+        full
+      ]) {
+        await api.Company[method](one.uuid, change);
+        await rest.Company[method](other.uuid, change);
+        const result = await stored(one.uuid);
+        assert.deepStrictEqual(result, await stored(other.uuid), `${method} ${JSON.stringify(change)}`);
+        for (const [key, value] of Object.entries(change)) assert.deepStrictEqual(result[key], value, key);
+      }
+    }
+    // The answer of gRPC has the maps too
+    assert.deepStrictEqual(content(await api.Company.get(one.uuid, { cache: "reload" })), await stored(one.uuid));
+    const created = [
+      await api.Company.create({ name: "x", ...empty }),
+      await rest.Company.create({ name: "x", ...empty })
+    ];
+    assert.deepStrictEqual(await stored(created[0].uuid), await stored(created[1].uuid));
   }
 
   @test

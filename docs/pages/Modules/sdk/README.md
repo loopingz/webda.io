@@ -165,8 +165,11 @@ Electron and service-to-service calls. The manifest names each rpc as `generateP
 `<Rest>`) for the operations the `GrpcService` serves; the `.proto` it generated is loaded with `@grpc/proto-loader`
 (`keepCase`, absent fields stay absent) and calls go through `@grpc/grpc-js`, both optional peer dependencies imported
 on the first call. Pass `package` when `GrpcService.packageName` is not `webda`. The call `headers` become metadata;
-gRPC statuses map to HTTP-like statuses (`NOT_FOUND` → 404, `UNAVAILABLE` → 0, i.e. offline...). `GrpcService` decodes
-requests with proto defaults: a required attribute left out arrives as `""` / `0`.
+gRPC statuses map to HTTP-like statuses (`NOT_FOUND` → 404, `UNAVAILABLE` → 0, i.e. offline...). An
+attribute left out is not set on the server either, and maps are plain objects. An empty list or map given to `update()`,
+`patch()` or `create()` is stored empty, as over REST: the client names it in the
+[update mask](../grpc/README.md#empty-a-list-or-a-map). In a request without this mask, or in the objects of a
+list, an empty optional list counts as left out. An empty list in an answer is absent.
 
 ### Web tracing
 

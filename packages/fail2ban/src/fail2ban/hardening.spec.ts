@@ -17,6 +17,7 @@ import { TestApplication } from "@webda/core/lib/test/objects.js";
 import * as assert from "node:assert";
 import { CaptchaService } from "../captcha/captcha.service.js";
 import { DEFAULT_FAIL2BAN_RULES, Fail2BanService, NOT_FOUND_SCAN_RULE } from "./fail2ban.service.js";
+import { Fail2BanCounter } from "./fail2bancounter.model.js";
 import { Fail2BanEntry } from "./fail2banentry.model.js";
 import { CacheFail2BanStorage, StoreFail2BanStorage, groupAddress } from "./types.js";
 
@@ -63,6 +64,8 @@ class Fail2BanHardeningTest extends WebdaApplicationTest {
     // The class of the sources, not the one of the last build
     app.addModel("Webda/Fail2BanEntry", Fail2BanEntry, app.getModel("Webda/Fail2BanEntry").Metadata);
     Fail2BanEntry.registerSerializer(true, "Webda/Fail2BanEntry");
+    app.addModel("Webda/Fail2BanCounter", Fail2BanCounter, app.getModel("Webda/Fail2BanCounter").Metadata);
+    Fail2BanCounter.registerSerializer(true, "Webda/Fail2BanCounter");
   }
 
   async afterEach() {
@@ -607,9 +610,10 @@ class Fail2BanHardeningTest extends WebdaApplicationTest {
   /**
    * Bans in the store of the application, with a clock the test moves
    * @param shared - whether the store counts as visible to other processes
+   * @param maxEntries - counters kept
    * @returns the storage
    */
-  stored(shared: boolean = true) {
+  stored(shared: boolean = true, maxEntries?: number) {
     return new (class extends StoreFail2BanStorage {
       time = Date.now();
 
@@ -622,7 +626,15 @@ class Fail2BanHardeningTest extends WebdaApplicationTest {
       isProcessLocal(): boolean {
         return !shared && super.isProcessLocal();
       }
-    })();
+
+      /**
+       * Counters of this process
+       * @returns the number of counters kept in memory
+       */
+      inMemory(): number {
+        return this.counters.size;
+      }
+    })(maxEntries);
   }
 
   @test
@@ -666,6 +678,152 @@ class Fail2BanHardeningTest extends WebdaApplicationTest {
     await server.ban("user:carol", 600_000);
     assert.strictEqual(await Fail2BanEntry.ref(Fail2BanEntry.idOf("user:bob") as any).exists(), false);
     assert.strictEqual(await server.isBanned("user:alice"), true);
+  }
+
+  @test
+  async strikesOfTheInstancesAddUp() {
+    const instances = [this.stored(), this.stored(), this.stored()];
+    const started: Awaited<ReturnType<Fail2BanHardeningTest["start"]>>[] = [];
+    for (const storage of instances) {
+      started.push(await this.start({ banStorage: "store" }, storage));
+    }
+    const fail = async (i: number, ip: string) =>
+      (started[i % 3].f2b as any).reportAuthenticationFailure(await this.context("/login", ip));
+    // 10 failures before a ban, whatever the instance that answers
+    for (let i = 0; i < 9; i++) await fail(i, "203.0.113.80");
+    assert.strictEqual(await started[0].f2b.isBanned("ip:203.0.113.80"), false);
+    await fail(9, "203.0.113.80");
+    assert.strictEqual(await started[2].f2b.isBanned("ip:203.0.113.80"), true);
+    // Also at the same time
+    await Promise.all(Array.from({ length: 9 }, (_, i) => fail(i, "203.0.113.81")));
+    assert.strictEqual(await started[1].f2b.isBanned("ip:203.0.113.81"), false);
+    await fail(9, "203.0.113.81");
+    assert.strictEqual(await started[1].f2b.isBanned("ip:203.0.113.81"), true);
+    // The tokens tried on a ban are counted together
+    await started[0].f2b.ban("ip:203.0.113.83", 600_000, "test", "captcha");
+    const ban = (await started[0].f2b.getBan("ip:203.0.113.83"))!;
+    const counts: number[] = [];
+    for (let i = 0; i < 6; i++) counts.push(await (started[i % 3].f2b as any).countCaptchaAttempt(ban, 1));
+    assert.deepStrictEqual(counts, [1, 2, 3, 4, 5, 6]);
+    assert.strictEqual(await (started[1].f2b as any).countCaptchaAttempt(ban, -1), 5);
+    assert.strictEqual(await (started[2].f2b as any).countCaptchaAttempt(ban, 0), 5);
+    // A window that ended starts again
+    for (let i = 0; i < 9; i++) await fail(i, "203.0.113.82");
+    instances.forEach(storage => (storage.time += 86_400_000));
+    await fail(0, "203.0.113.82");
+    assert.strictEqual(await started[1].f2b.isBanned("ip:203.0.113.82"), false);
+    assert.deepStrictEqual(
+      instances.map(storage => storage.inMemory()),
+      [0, 0, 0]
+    );
+    assert.strictEqual(Fail2BanCounter.canAct(), "Fail2BanCounter is internal");
+  }
+
+  @test
+  async requestsThatDidNotFailAreNotWritten() {
+    const storage = this.stored();
+    const rule = { scope: "ip" as const, maxAttempts: 3, windowMs: 60_000, banDurationMs: 60_000 };
+    const { f2b } = await this.start(
+      {
+        banStorage: "store",
+        rules: [
+          { ...rule, id: "rate", match: { countAllRequests: true, operations: ["Item\\.Get"] } },
+          { ...rule, id: "both", match: { operations: ["Item\\.Get"] } },
+          { ...rule, id: "status", match: { statusCodes: [200, 404] } },
+          { ...rule, id: "missing", match: { statusCodes: [404] } },
+          { ...rule, id: "code", match: { errorCodes: ["REFUSED"] } }
+        ]
+      },
+      storage
+    );
+    const service: any = f2b;
+    const stored = async () => (await Fail2BanCounter.query("")).results.length;
+    const before = await stored();
+    const context = await this.context("/items", "203.0.113.90", "Item.Get", 200);
+    await service.guardOperation(context, "Item.Get", {}, { probe: false });
+    await service.onOperationSuccess(context, "Item.Get");
+    await service.onResult(await this.context("/items", "203.0.113.90", undefined, 200));
+    assert.strictEqual(await stored(), before);
+    assert.strictEqual(storage.inMemory(), 3);
+    // The rules that count failures only are shared
+    await service.onResult(await this.context("/items", "203.0.113.91", undefined, 404));
+    assert.strictEqual(await stored(), before + 1);
+    await service.onOperationFailure(context, "Item.Get", Object.assign(new Error("No"), { code: "REFUSED" }));
+    assert.strictEqual(await stored(), before + 2);
+    // A ban forgets the count in memory
+    for (let i = 0; i < 3; i++) {
+      await service.guardOperation(context, "Item.Get", {}, { probe: false }).catch(() => undefined);
+    }
+    assert.strictEqual(await f2b.isBanned("ip:203.0.113.90"), true);
+    // Nothing to report when both models are shared
+    storage.countsAlone = () => false;
+    await f2b.init();
+  }
+
+  @test
+  async countersAreBoundedInTheStore() {
+    for await (const counter of Fail2BanCounter.iterate("")) await counter.delete();
+    const [one, two] = [this.stored(true, 1), this.stored(true, 1)];
+    assert.strictEqual(await one.increment("a", 1, 1_000), 1);
+    // The only slot is taken: the other keys are counted by each instance
+    assert.strictEqual(await one.increment("b", 1, 1_000), 1);
+    assert.strictEqual(await two.increment("b", 1, 1_000), 1);
+    await two.resetCounter("b");
+    assert.strictEqual(await two.increment("a", 1, 1_000), 2);
+    assert.strictEqual((await Fail2BanCounter.query("")).results.length, 1);
+    // Nothing to give back to a window that ended
+    two.time += 2_000;
+    assert.strictEqual(await two.increment("a", -1, 1_000), 0);
+    assert.strictEqual(await two.increment("c", 1, 1_000), 1);
+    // The counters that ended leave the store with the bans
+    const last = this.stored(true, 1000);
+    last.time += 86_400_000;
+    await last.increment("d", 1, 1_000);
+    assert.strictEqual((await Fail2BanCounter.query("")).results.length, 1);
+    await last.resetCounter("d");
+    await last.resetCounter("d");
+    assert.strictEqual((await Fail2BanCounter.query("")).results.length, 0);
+  }
+
+  @test
+  async countersWithoutTheStore() {
+    const storage = this.stored();
+    const repository = Fail2BanCounter.getRepository() as any;
+    const { create, patch, incrementAttributes, delete: remove } = repository;
+    const down = async () => {
+      throw new Error("Store down");
+    };
+    const lost = async () => {
+      throw new WebdaError.NotFound("Removed");
+    };
+    try {
+      // Counted in memory while the store does not answer
+      repository.create = down;
+      assert.strictEqual(await storage.increment("down", 1, 60_000), 1);
+      assert.strictEqual(await storage.increment("down", 1, 60_000), 2);
+      repository.create = create;
+      assert.strictEqual(await storage.increment("up", 1, 60_000), 1);
+      repository.incrementAttributes = down;
+      assert.strictEqual(await storage.increment("up", 1, 60_000), 1);
+      // Reset by others each time
+      let tries = 0;
+      repository.incrementAttributes = () => (tries++, lost());
+      assert.strictEqual(await storage.increment("up", 1, 60_000), 2);
+      assert.strictEqual(tries, 10);
+      // Not every store returns the new count
+      repository.incrementAttributes = async (...args: any[]) => {
+        await incrementAttributes.apply(repository, args);
+      };
+      assert.strictEqual(await storage.increment("up", 1, 60_000), 2);
+      // A ban does not depend on the reset
+      repository.delete = lost;
+      await storage.resetCounter("up");
+      repository.delete = down;
+      await storage.resetCounter("up");
+      assert.strictEqual(await storage.increment("up", 0, 60_000), 2);
+    } finally {
+      Object.assign(repository, { create, patch, incrementAttributes, delete: remove });
+    }
   }
 
   @test

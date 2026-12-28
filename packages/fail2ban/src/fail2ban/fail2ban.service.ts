@@ -154,8 +154,10 @@ export class Fail2BanServiceParameters extends ServiceParameters {
    */
   maxCaptchaFailures: number = 5;
   /**
-   * Where the bans are kept: in the memory of each process, or in the store of the `Webda/Fail2BanEntry` model,
-   * shared by the instances and the commands. The counters stay in memory
+   * Where the bans and the strikes are kept: in the memory of each process, for an application with one instance (with
+   * N instances, a client has N times more attempts), or in the stores of the `Webda/Fail2BanEntry` and
+   * `Webda/Fail2BanCounter` models, shared by the instances and the commands. The rules that also count requests that
+   * did not fail (`countAllRequests`) always count in memory
    * @default "memory"
    */
   banStorage: "memory" | "store" = "memory";
@@ -278,7 +280,12 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
     await super.init();
     this.destroy();
     if (this.parameters.banStorage === "store" && this.storage.isProcessLocal?.()) {
-      useLog("WARN", "Fail2Ban bans are lost on restart and not shared: map Webda/Fail2BanEntry to a persistent store");
+      useLog(
+        "WARN",
+        "Fail2Ban bans are lost on restart and not shared: map Webda/Fail2BanEntry and Webda/Fail2BanCounter to a persistent store"
+      );
+    } else if (this.storage instanceof StoreFail2BanStorage && this.storage.countsAlone()) {
+      useLog("WARN", "Fail2Ban counts the failures per instance: map Webda/Fail2BanCounter to a shared store");
     }
     this.banAuthorizer = Object.assign(
       (context: OperationContext, operationId: string, _operation: OperationDefinition, options: { probe: boolean }) =>
@@ -998,7 +1005,8 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
         windowMs: rule.windowMs,
         maxAttempts: rule.maxAttempts,
         banDurationMs: rule.banDurationMs,
-        action: rule.action ?? "ban"
+        action: rule.action ?? "ban",
+        local: !this.countsFailures(rule)
       });
     }
 
@@ -1012,6 +1020,19 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
         await this.applySignal(context, signal);
       }
     }
+  }
+
+  /**
+   * Whether a rule only counts requests that failed: only its counter is worth a write in a shared store
+   * @param rule - rule
+   * @returns false for a rule that also counts normal requests
+   */
+  protected countsFailures(rule: Fail2BanRule): boolean {
+    const { countAllRequests, authenticationFailure, errorCodes, statusCodes } = rule.match;
+    return Boolean(
+      !countAllRequests &&
+      (authenticationFailure || errorCodes?.length || (statusCodes?.length && statusCodes.every(code => code >= 400)))
+    );
   }
 
   /**
@@ -1045,6 +1066,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    * @param options.maxAttempts - strike threshold before banning
    * @param options.banDurationMs - ban duration in ms (`0` = permanent)
    * @param options.action - action to take when banned (`"ban"` or `"captcha"`)
+   * @param options.local - the strike does not come from a failure, see {@link Fail2BanStorage.increment}
    * @returns the created {@link BanRecord} if banned, otherwise undefined
    */
   async recordStrike(
@@ -1056,12 +1078,13 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
       maxAttempts: number;
       banDurationMs: number;
       action?: Fail2BanAction;
+      local?: boolean;
     }
   ): Promise<BanRecord | undefined> {
     const counterKey = `${options.reason}:${key}`;
-    const count = await this.storage.increment(counterKey, options.weight ?? 1, options.windowMs);
+    const count = await this.storage.increment(counterKey, options.weight ?? 1, options.windowMs, options.local);
     if (count >= options.maxAttempts) {
-      await this.storage.resetCounter(counterKey);
+      await this.storage.resetCounter(counterKey, options.local);
       return this.ban(key, options.banDurationMs, options.reason, options.action ?? "ban", count);
     }
     return undefined;

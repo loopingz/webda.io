@@ -231,7 +231,7 @@
           },
           "banStorage": {
             "default": "memory",
-            "description": "Where the bans are kept: in the memory of each process, or in the store of the `Webda/Fail2BanEntry` model,\nshared by the instances and the commands. The counters stay in memory",
+            "description": "Where the bans and the strikes are kept: in the memory of each process, for an application with one instance (with\nN instances, a client has N times more attempts), or in the stores of the `Webda/Fail2BanEntry` and\n`Webda/Fail2BanCounter` models, shared by the instances and the commands. The rules that also count requests that\ndid not fail (`countAllRequests`) always count in memory",
             "enum": [
               "memory",
               "store"
@@ -364,6 +364,165 @@
     }
   },
   "models": {
+    "Webda/Fail2BanCounter": {
+      "Plural": "Fail2BanCounters",
+      "Import": "lib/fail2ban/fail2bancounter.model:Fail2BanCounter",
+      "Relations": {},
+      "Ancestors": [],
+      "Subclasses": [],
+      "Reflection": {
+        "uuid": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "period": {
+          "type": "string"
+        },
+        "strikes": {
+          "type": "number"
+        },
+        "expiresAt": {
+          "type": "number"
+        }
+      },
+      "Schemas": {
+        "Output": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "WebdaModel": true,
+          "additionalProperties": false,
+          "description": "Strikes counted in a store, when `banStorage` is `store`. Internal\n\nThe number of records is fixed: a counter lives in one of the slots, chosen by its digest, and is counted in memory\nwhile another one is there.\n\nThe fields are only declared: the test transformer does not initialize those of a decorated class in the right order",
+          "properties": {
+            "expiresAt": {
+              "description": "End of the window (ms)",
+              "type": "number"
+            },
+            "owner": {
+              "description": "Digest of the counted key",
+              "type": "string"
+            },
+            "period": {
+              "description": "Changed for each counting window: a strike is only added to the window that was read",
+              "type": "string"
+            },
+            "strikes": {
+              "description": "Strikes",
+              "type": "number"
+            },
+            "uuid": {
+              "description": "Slot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "expiresAt",
+            "owner",
+            "period",
+            "strikes",
+            "uuid"
+          ],
+          "type": "object",
+          "$webda": "toDTO$auto"
+        },
+        "Input": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "WebdaModel": true,
+          "additionalProperties": false,
+          "description": "Strikes counted in a store, when `banStorage` is `store`. Internal\n\nThe number of records is fixed: a counter lives in one of the slots, chosen by its digest, and is counted in memory\nwhile another one is there.\n\nThe fields are only declared: the test transformer does not initialize those of a decorated class in the right order",
+          "properties": {
+            "expiresAt": {
+              "description": "End of the window (ms)",
+              "type": "number"
+            },
+            "owner": {
+              "description": "Digest of the counted key",
+              "type": "string"
+            },
+            "period": {
+              "description": "Changed for each counting window: a strike is only added to the window that was read",
+              "type": "string"
+            },
+            "strikes": {
+              "description": "Strikes",
+              "type": "number"
+            },
+            "uuid": {
+              "description": "Slot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "expiresAt",
+            "owner",
+            "period",
+            "strikes",
+            "uuid"
+          ],
+          "type": "object",
+          "$webda": "fromDto$auto"
+        },
+        "Stored": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "WebdaModel": true,
+          "additionalProperties": false,
+          "description": "Strikes counted in a store, when `banStorage` is `store`. Internal\n\nThe number of records is fixed: a counter lives in one of the slots, chosen by its digest, and is counted in memory\nwhile another one is there.\n\nThe fields are only declared: the test transformer does not initialize those of a decorated class in the right order",
+          "properties": {
+            "expiresAt": {
+              "description": "End of the window (ms)",
+              "type": "number"
+            },
+            "owner": {
+              "description": "Digest of the counted key",
+              "type": "string"
+            },
+            "period": {
+              "description": "Changed for each counting window: a strike is only added to the window that was read",
+              "type": "string"
+            },
+            "strikes": {
+              "description": "Strikes",
+              "type": "number"
+            },
+            "uuid": {
+              "description": "Slot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "expiresAt",
+            "owner",
+            "period",
+            "strikes",
+            "uuid"
+          ],
+          "type": "object",
+          "$webda": "toJSON$return"
+        }
+      },
+      "Actions": {},
+      "Events": [
+        "Create",
+        "PartialUpdate",
+        "Delete",
+        "Update",
+        "Patch",
+        "Query",
+        "Aggregate",
+        "Created",
+        "PartialUpdated",
+        "Deleted",
+        "Patched",
+        "Updated",
+        "Queried",
+        "Aggregated"
+      ],
+      "PrimaryKey": [
+        "uuid"
+      ],
+      "Identifier": "Webda/Fail2BanCounter",
+      "Restrict": true
+    },
     "Webda/Fail2BanEntry": {
       "Plural": "Fail2BanEntries",
       "Import": "lib/fail2ban/fail2banentry.model:Fail2BanEntry",

@@ -1288,6 +1288,16 @@ cannot be parsed is dropped). An upload or a challenge whose content type has no
 A binary sent by the framework has no `Content-Length`: a client cannot display the progress of the download. The size
 stored with a binary is the one of its content, no longer the announced one. See [Binary](../Concepts/Services/Binary.md#downloads).
 
+## Mail templates
+
+- `webda react-email build` writes `{{key}}` in `html.mustache` where it wrote `{{{key}}}`: the value is html-escaped
+  when the mail is rendered. Build the templates again. A prop that holds html on purpose is named in the
+  `UnescapedProps` of the email, see [Precompile mode](../Modules/react-email/README.md#precompile-mode).
+- `Webda/Mailer` no longer downloads the stylesheets the html links to, and only inlines a `<link rel="stylesheet">`
+  that names a `.css` file of the templates folder. A link to a remote stylesheet (a web font) stays a link in the mail:
+  copy the stylesheet into the templates folder to have it inlined. Of `emailTemplateOptions.juiceResources.webResources`
+  only `relativeTo` and `links` remain.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

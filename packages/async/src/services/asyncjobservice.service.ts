@@ -5,6 +5,7 @@ import {
   isOperationEnabled,
   CronDefinition,
   CronService,
+  excerpt,
   listFullOperations,
   OperationContext,
   OperationDefinition,
@@ -35,6 +36,7 @@ import { WorkerLogLevel } from "@webda/workout";
 import axios, { AxiosResponse } from "axios";
 import { JSONSchema7 } from "json-schema";
 import { schedule as crontabSchedule } from "node-cron";
+import { createHash, timingSafeEqual } from "node:crypto";
 import {
   getStoredContext,
   AsyncAction,
@@ -116,6 +118,17 @@ function invalidRules(entry: any): string[] {
 }
 
 /**
+ * Tells whether a value has all the information of a job
+ * @param info - what was received
+ * @returns true when it does
+ */
+function isJobInfo(info: any): info is JobInfo {
+  return ["JOB_ORCHESTRATOR", "JOB_ID", "JOB_SECRET_KEY", "JOB_HOOK"].every(
+    key => typeof info?.[key] === "string" && info[key] !== ""
+  );
+}
+
+/**
  * Represent a Job information as you will find in env
  */
 export interface JobInfo {
@@ -136,6 +149,11 @@ export interface JobInfo {
    */
   JOB_ORCHESTRATOR: string;
 }
+
+/**
+ * The job information read from the environment of the process: who started it chose the hook, not a caller
+ */
+const processJobs = new WeakSet<JobInfo>();
 
 /**
  * Configuration parameters for AsyncJobService
@@ -178,6 +196,13 @@ export class AsyncJobServiceParameters extends ServiceParameters {
    * @default false
    */
   onlyHttpHook!: boolean;
+  /**
+   * Status hook of another application whose jobs this one runs when it is called with them, as a Lambda function is:
+   * `https://api.example.com/async/status`
+   *
+   * The jobs that report to the store or to the hook of this service do not need it, any other hook is refused
+   */
+  remoteHook?: string;
   /**
    * Include Cron annotation to launch them as AsyncOperationAction
    *
@@ -756,11 +781,52 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       ).data;
     } else if (jobInfo.JOB_HOOK === "store") {
       // If executor and orchestrator runs within same privilege it simplify the infrastructure
-      return <Promise<AsyncWebdaAction>>(
-        (await ((await this.findJob(jobInfo.JOB_ID)) ?? this.model.ref(jobInfo.JOB_ID)).get()).update(message)
-      );
+      return <Promise<AsyncWebdaAction>>(await this.getStoredJob(jobInfo)).update(message);
     }
     throw new WebdaError.BadRequest(`Unsupported job hook: ${jobInfo.JOB_HOOK}`);
+  }
+
+  /**
+   * Read a job from the store
+   * @param jobInfo - the job information
+   * @returns the action
+   * @throws WebdaError.Forbidden when the job does not exist, or has another secret
+   */
+  protected async getStoredJob(jobInfo: JobInfo): Promise<AsyncAction> {
+    const action = await (await this.findJob(jobInfo.JOB_ID))?.get();
+    // The hashes have the same length, whatever the secret received
+    const hash = (secret: string) => createHash("sha256").update(secret).digest();
+    if (!action?.__secretKey || !timingSafeEqual(hash(action.__secretKey), hash(jobInfo.JOB_SECRET_KEY))) {
+      throw new WebdaError.Forbidden("Invalid job");
+    }
+    return action;
+  }
+
+  /**
+   * Tells whether the hook of a job is one this service is configured with
+   * @param hook - the hook of the job information
+   * @returns true for the store, the hook of this service and the `remoteHook`
+   */
+  protected isKnownHook(hook: string): boolean {
+    return ["store", this.getHookUrl(), this.parameters.remoteHook].includes(hook);
+  }
+
+  /**
+   * Report the error of a job that is refused before it runs, it would stay in `STARTING`
+   *
+   * Nothing is reported without the secret of the job. A hook this service does not know is not called: the job is then
+   * only reported when it is in the store.
+   * @param jobInfo - the job information
+   * @param errorMessage - why it is refused
+   */
+  async refuseJob(jobInfo: JobInfo, errorMessage: string): Promise<void> {
+    if (!isJobInfo(jobInfo)) return;
+    const JOB_HOOK = this.isKnownHook(jobInfo.JOB_HOOK) ? jobInfo.JOB_HOOK : "store";
+    try {
+      await this.postHook({ ...jobInfo, JOB_HOOK }, { status: "ERROR", errorMessage });
+    } catch (err) {
+      this.log("WARN", `Cannot report the refusal of the job ${excerpt(jobInfo.JOB_ID)}:`, (err as Error).message);
+    }
   }
 
   /**
@@ -809,8 +875,12 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
 
   /**
    * Wrap async job and call the job status hook
+   *
+   * What to run comes from the hook. When the job information is given, by a `launch` event for example, the hook must be
+   * one this service is configured with, and the secret must be the one of the job.
    * @param jobInfo - the job information, from environment if not provided
    * @returns a promise resolved once the job is reported
+   * @throws WebdaError.Forbidden when the job is refused
    */
   async runAsyncOperationAction(jobInfo?: JobInfo): Promise<void> {
     // Get it from environment
@@ -820,18 +890,32 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
         .filter(k => k.startsWith("JOB_"))
         // @ts-ignore
         .forEach((k: string) => (jobInfo[k] = process.env[k]));
+      processJobs.add(jobInfo);
     }
     // Ensure correct context
-    if (!jobInfo.JOB_ORCHESTRATOR || !jobInfo.JOB_ID || !jobInfo.JOB_SECRET_KEY || !jobInfo.JOB_HOOK) {
+    if (!isJobInfo(jobInfo)) {
       this.log("ERROR", "Cannot run AsyncAction without context");
       throw new Error("Cannot run AsyncAction without context");
     }
     // If we are not the target redirect to the right one
     if (jobInfo.JOB_ORCHESTRATOR !== this.getName()) {
-      this.log("DEBUG", `Passing jobInfo ${jobInfo} to targeted service`);
-      return useDynamicService<AsyncJobService>(jobInfo.JOB_ORCHESTRATOR).runAsyncOperationAction(jobInfo);
+      const target = useDynamicService<AsyncJobService>(jobInfo.JOB_ORCHESTRATOR);
+      if (!processJobs.has(jobInfo) && !(target instanceof AsyncJobService)) {
+        throw new WebdaError.Forbidden("Invalid job");
+      }
+      this.log("DEBUG", `Passing the job ${jobInfo.JOB_ID} to ${jobInfo.JOB_ORCHESTRATOR}`);
+      return target.runAsyncOperationAction(jobInfo);
     }
-    this.log("DEBUG", "Getting action to execute from hook", jobInfo);
+    if (!processJobs.has(jobInfo) && !this.isKnownHook(jobInfo.JOB_HOOK)) {
+      this.log(
+        "ERROR",
+        `The job ${excerpt(jobInfo.JOB_ID)} is refused: its hook ${excerpt(jobInfo.JOB_HOOK)} is neither ${this.getHookUrl()} nor the "remoteHook" of "${this.getName()}"`
+      );
+      const reason = "The hook of the job is not one of the application that runs it";
+      await this.refuseJob(jobInfo, reason);
+      throw new WebdaError.Forbidden(reason);
+    }
+    this.log("DEBUG", "Getting action to execute from hook", jobInfo.JOB_HOOK, jobInfo.JOB_ID);
     // Get action info by calling the hook
     const action = (await this.postHook(jobInfo, {
       agent: {

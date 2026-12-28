@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/aws"
 ---
+
 # aws
 
 <!-- webda-video:webda-aws -->
+
 [![Webda AWS](https://i.ytimg.com/vi/Ch9tUM02EW4/hqdefault.jpg)](https://www.youtube.com/watch?v=Ch9tUM02EW4)
 <!-- /webda-video -->
 
@@ -65,18 +67,49 @@ pnpm add @webda/aws
 
 ## Requests of the `LambdaServer`
 
-| Parameter        | Default             | Description                                                                                                |
-| ---------------- | ------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `requestLimit`   | `"10M"`             | Largest body, once decoded from base64: a bigger one is answered 413                                       |
-| `trustedProxies` | `[]`                | Proxies in front of the gateway (addresses or CIDRs), trusted for the scheme and the address of the client |
-| `hostHeader`     | none                | Header the `trustedProxies` write the public host in                                                       |
-| `schemeHeader`   | `X-Forwarded-Proto` | Header the `trustedProxies` write the scheme of the client in                                              |
+| Parameter               | Default             | Description                                                                                                |
+| ----------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `requestLimit`          | `"10M"`             | Largest body, once decoded from base64: a bigger one is answered 413                                       |
+| `trustedProxies`        | `[]`                | Proxies in front of the gateway (addresses or CIDRs), trusted for the scheme and the address of the client |
+| `hostHeader`            | none                | Header the `trustedProxies` write the public host in                                                       |
+| `schemeHeader`          | `X-Forwarded-Proto` | Header the `trustedProxies` write the scheme of the client in                                              |
+| `allowedLaunchServices` | none                | Services a `launch` event may call, see below                                                              |
 
 It serves the requests of an API Gateway in the payload format 1.0 (always the one of a REST API) and of an Application
 Load Balancer. A request in another format, such as the 2.0 of a function URL, is answered 501: set the payload format
 version of the integration of an HTTP API to 1.0. An event that is not a request, a `launch` command or an event of a
-known source fails the invocation. Whoever may invoke the function can `launch` any public method of any service: list
-the services it is for in `allowedLaunchServices`.
+known source fails the invocation.
+
+The event `{ "command": "launch", "service": "Reports", "method": "rebuild", "args": [] }` calls a method of a service, without
+user nor permission check. It is refused, and the invocation fails, unless `allowedLaunchServices` allows it:
+
+```json
+"LambdaServer": {
+  "type": "Webda/LambdaServer",
+  "allowedLaunchServices": ["Reports.rebuild"]
+}
+```
+
+- `"Reports.rebuild"` allows one method. Prefer it.
+- `"Reports"` allows **all the public methods** of the service, the ones it inherits included. For an `AsyncJobService`, that
+  is any method of any service: `executeAsAsyncAction` calls the one it is given.
+- `"unsafe-any-service"`, instead of the list, allows every public method of every service.
+
+The log of the function has the value that allows a refused event, the caller does not receive it.
+
+A `LambdaCaller` runs the jobs of an `AsyncJobService` with the event `Jobs.runAsyncOperationAction`, where `Jobs` is the
+name of the service. The function only runs a job that exists, see
+[Jobs run by another process](../async/README.md#jobs-run-by-another-process).
+
+- `webda aws package` allows this method for the services that have a `LambdaCaller` in their `runners`, when the
+  parameter is not set, and logs what it allows. With another packaging, set it yourself.
+- **A function that runs the jobs of another application** has no `LambdaCaller`: neither the package nor the start can
+  know it. Both log a warning when the function has an `AsyncJobService` and the parameter is not set. Set it to
+  `["Jobs.runAsyncOperationAction"]`, or to `[]` if the function runs no job.
+- A job that is refused is set to `ERROR` when the function can reach its store or its status hook. If it cannot, or does
+  not have the service, the job stays `STARTING`: the `LambdaCaller` does not wait for the answer of the function. Set an alarm on the
+  errors of the function, or a dead-letter queue. Lambda sends a failed event twice again by default: the job runs if it is
+  allowed meanwhile.
 
 A response that is not text is sent as base64. A REST API only decodes it for the types in its `binaryMediaTypes`:
 the `CloudFormationDeployer` sets none, add them as `BinaryMediaTypes` in its `APIGateway`. Behind

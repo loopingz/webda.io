@@ -5,6 +5,7 @@ import {
   Route,
   Service,
   Session,
+  useCore,
   useRouter,
   useService,
   WebContext,
@@ -12,6 +13,7 @@ import {
   type RequestTracer,
   type TracedRequest
 } from "@webda/core";
+import { AsyncJobService, AsyncJobServiceParameters } from "@webda/async";
 import { WebdaApplicationTest } from "@webda/core/lib/test/index.js";
 import { suite, test } from "@webda/test";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
@@ -20,7 +22,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { vi } from "vitest";
 import { AWSEventsHandler } from "../../test/fixture.js";
-import { LambdaServer, LambdaServerParameters } from "./lambdaserver.service.js";
+import { LambdaServer, LambdaServerParameters, LAUNCH_ANY_SERVICE } from "./lambdaserver.service.js";
 
 /**
  * Service exposing routes used by the tests
@@ -183,6 +185,7 @@ class LambdaHandlerTest extends WebdaApplicationTest {
       body: JSON.stringify({})
     };
     this.getMailer().sent = [];
+    delete useCore().getServices()["Jobs"];
     AWSEventsHandler.lastEvents = [];
   }
 
@@ -226,6 +229,7 @@ class LambdaHandlerTest extends WebdaApplicationTest {
 
   @test
   async handleRequestCustomLaunch() {
+    this.handler.getParameters().allowedLaunchServices = ["DebugMailer"];
     await this.handler.handleRequest(
       {
         command: "launch",
@@ -240,27 +244,37 @@ class LambdaHandlerTest extends WebdaApplicationTest {
 
   @test
   async handleRequestCustomLaunchBadService() {
-    await this.handler.handleRequest(
-      {
-        command: "launch",
-        service: "DebugMailers",
-        method: "send",
-        args: ["test"]
-      },
-      undefined
+    this.handler.getParameters().allowedLaunchServices = ["DebugMailers"];
+    await assert.rejects(
+      () =>
+        this.handler.handleRequest(
+          {
+            command: "launch",
+            service: "DebugMailers",
+            method: "send",
+            args: ["test"]
+          },
+          undefined
+        ),
+      WebdaError.NotFound
     );
     assert.strictEqual(this.getMailer().sent.length, 0);
   }
 
   @test
   async handleRequestCustomLaunchBadMethod() {
-    await this.handler.handleRequest(
-      {
-        command: "launch",
-        service: "DebugMailer",
-        method: "sends"
-      },
-      undefined
+    this.handler.getParameters().allowedLaunchServices = ["DebugMailer"];
+    await assert.rejects(
+      () =>
+        this.handler.handleRequest(
+          {
+            command: "launch",
+            service: "DebugMailer",
+            method: "sends"
+          },
+          undefined
+        ),
+      WebdaError.NotFound
     );
     assert.strictEqual(this.getMailer().sent.length, 0);
   }
@@ -769,9 +783,10 @@ class LambdaHandlerTest extends WebdaApplicationTest {
 
   @test
   async traceRequestSkipsNonHttpEvents() {
+    this.handler.getParameters().allowedLaunchServices = ["DebugMailer"];
     const traced = this.recordTraces();
     try {
-      await this.handler.handleRequest({ command: "launch", service: "unknown", method: "x" }, this.context);
+      await this.handler.handleRequest({ command: "launch", service: "DebugMailer", method: "send" }, this.context);
       await this.handler.handleRequest({ awslogs: {} }, this.context);
       assert.strictEqual(traced.length, 0);
     } finally {
@@ -1044,25 +1059,128 @@ class LambdaHandlerTest extends WebdaApplicationTest {
     assert.strictEqual(this.getMailer().sent.length, 0);
 
     // Lifecycle / private methods are blocked
-    await this.handler.handleRequest(
-      {
-        command: "launch",
-        service: "DebugMailer",
-        method: "init",
-        args: []
-      },
-      undefined
-    );
-    this.handler.getParameters().allowedLaunchServices = ["OtherService"];
-    await this.handler.handleRequest(
-      {
-        command: "launch",
-        service: "DebugMailer",
-        method: "send",
-        args: ["blocked"]
-      },
-      undefined
-    );
+    this.handler.getParameters().allowedLaunchServices = ["DebugMailer"];
+    for (const method of ["init", "_private", "constructor"]) {
+      await assert.rejects(
+        () => this.handler.handleRequest({ command: "launch", service: "DebugMailer", method, args: [] }, undefined),
+        WebdaError.Forbidden
+      );
+    }
     assert.strictEqual(this.getMailer().sent.length, 0);
+  }
+
+  @test
+  async launchIsRefusedByDefault() {
+    const launch = (service: any = "DebugMailer", method: any = "send") =>
+      this.handler.handleRequest({ command: "launch", service, method, args: ["sent"] }, undefined);
+    const refused = async (list: any, value: string, method?: string) => {
+      this.handler.getParameters().allowedLaunchServices = list;
+      const [log] = await this.logs("ERROR", () =>
+        // The caller is not told what is allowed
+        assert.rejects(() => launch("DebugMailer", method), {
+          message: `The launch of DebugMailer.${method ?? "send"} is not allowed`
+        })
+      );
+      assert.ok(log.endsWith(`set "allowedLaunchServices": ${value} on the service "LambdaServer"`), log);
+    };
+    assert.strictEqual(this.handler.getParameters().allowedLaunchServices, undefined);
+    await refused(undefined, '["DebugMailer.send"]');
+    // The value to set keeps what is already allowed
+    await refused(["Other"], '["Other","DebugMailer.send"]');
+    await refused(["DebugMailer.send"], '["DebugMailer.send","DebugMailer.getName"]', "getName");
+    // Neither a list nor the value that allows everything
+    for (const wrong of ["DebugMailer", "*", ["*"], ["DebugMailer.*"], []]) {
+      this.handler.getParameters().allowedLaunchServices = wrong as any;
+      await assert.rejects(() => launch(), WebdaError.Forbidden, JSON.stringify(wrong));
+    }
+    assert.deepStrictEqual(this.getMailer().sent, []);
+    // A method, a service, everything
+    for (const right of [["DebugMailer.send"], ["DebugMailer"], LAUNCH_ANY_SERVICE] as any[]) {
+      this.handler.getParameters().allowedLaunchServices = right;
+      await launch();
+      await assert.rejects(() => launch(["DebugMailer"]), WebdaError.Forbidden);
+      await assert.rejects(() => launch("DebugMailer", ["send"]), WebdaError.Forbidden);
+    }
+    assert.deepStrictEqual(this.getMailer().sent, ["sent", "sent", "sent"]);
+    await assert.rejects(() => launch("constructor", "assign"), WebdaError.NotFound);
+  }
+
+  /**
+   * Add a service that runs jobs
+   * @param name - its name
+   * @returns the service
+   */
+  addJobs(name: string): AsyncJobService {
+    return this.registerService(new AsyncJobService(name, new AsyncJobServiceParameters().load({})));
+  }
+
+  @test
+  async aRefusedJobIsReported() {
+    const refuse = vi.spyOn(this.addJobs("Jobs"), "refuseJob").mockResolvedValue();
+    const launch = (service: string, method: string, args?: any[]) =>
+      assert.rejects(
+        () => this.handler.handleRequest({ command: "launch", service, method, args }, undefined),
+        WebdaError.Forbidden
+      );
+    const job = { JOB_ID: "job" };
+    await launch("DebugMailer", "runAsyncOperationAction", [job]);
+    await launch("Jobs", "worker", [job]);
+    assert.strictEqual(refuse.mock.calls.length, 0);
+    await launch("Jobs", "runAsyncOperationAction", [job]);
+    await launch("Jobs", "runAsyncOperationAction");
+    const reason = "The launch of Jobs.runAsyncOperationAction is not allowed";
+    assert.deepStrictEqual(refuse.mock.calls, [
+      [job, reason],
+      [undefined, reason]
+    ]);
+  }
+
+  @test
+  async theSecretOfAJobIsNotLogged() {
+    this.handler.getParameters().allowedLaunchServices = ["DebugMailer.send"];
+    const args = [{ JOB_SECRET_KEY: "the-secret" }];
+    const logs = await this.logs("INFO", async () => {
+      await this.handler.handleRequest({ command: "launch", service: "DebugMailer", method: "send", args }, undefined);
+    });
+    assert.ok(logs.some(log => log.includes("Executing send on DebugMailer")));
+    assert.ok(!logs.some(log => log.includes("the-secret")));
+  }
+
+  @test
+  async theStartTellsWhichJobsAreRefused() {
+    const start = (params: any) =>
+      this.logs("WARN", async () => {
+        await new LambdaServer("Api", new LambdaServerParameters().load(params)).init();
+      });
+    assert.deepStrictEqual(await start({}), []);
+    // The LambdaCaller can be in another application
+    this.addJobs("Jobs");
+    const [warning, ...others] = await start({});
+    assert.match(
+      warning,
+      /of another one.*set "allowedLaunchServices": \["Jobs.runAsyncOperationAction"\] on the service "Api"/
+    );
+    assert.deepStrictEqual(others, []);
+    // Chosen by the application
+    assert.deepStrictEqual(await start({ allowedLaunchServices: [] }), []);
+  }
+
+  /**
+   * Run fn capturing the logs of a level
+   * @param level - the level
+   * @param fn - the function to run
+   * @returns the lines
+   */
+  async logs(level: string, fn: () => Promise<void>): Promise<string[]> {
+    const memoryLogger = new MemoryLogger(useWorkerOutput(), "INFO");
+    try {
+      await fn();
+    } finally {
+      memoryLogger.close();
+    }
+    return memoryLogger
+      .getLogs()
+      .filter(m => m.log?.level === level)
+      .map(m => m.log!.args.map(arg => (typeof arg === "string" ? arg : JSON.stringify(arg))).join(" "));
   }
 }

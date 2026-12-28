@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import * as WebdaQL from "@webda/ql";
 import { parse } from "@webda/ql";
-import { MongoClient } from "mongodb";
+import { Long, MongoClient, ObjectId } from "mongodb";
 import {
   checkAggregation,
   checkCount,
@@ -13,6 +13,7 @@ import {
 } from "@webda/core/lib/test";
 import {
   EventRepository,
+  keyToken,
   MemoryRepository,
   runWithScanBudget,
   ScanBudget,
@@ -355,6 +356,40 @@ export class MongoStoreTest extends WebdaApplicationTest {
     assert.deepStrictEqual(await uuids(`LIMIT 5 OFFSET '${token}'`), await uuids("LIMIT 5 OFFSET '10'"));
     await assert.rejects(() => this.repo.query(`ORDER BY count ASC OFFSET '${token}'`), /Invalid continuation token/);
     await assert.rejects(() => this.repo.query("OFFSET 'abc'"), /Invalid continuation token/);
+    await collection.deleteMany({});
+  }
+
+  @test
+  async pagesFollowKeysOfEveryType() {
+    const collection = (await this.store._connect()) as any;
+    await collection.deleteMany({});
+    const ids = Array.from({ length: 30 }, () => new ObjectId());
+    const texts = Array.from({ length: 28 }, (_, i) => `t${i}`);
+    // A text that looks like an ObjectId, and one that looks like an operator
+    const keys = [
+      ...ids,
+      ...texts,
+      new ObjectId().toHexString(),
+      "$count",
+      '{"$oid":"' + ids[3] + '"}',
+      Long.fromString("9007199254740993"),
+      1,
+      2.5,
+      new Date()
+    ];
+    await collection.insertMany(keys.map((_id, i) => ({ _id, uuid: `n${i}`, __type: "Test/Item" })));
+    for (const limit of [1, 7, 10, 30]) {
+      const seen: string[] = [];
+      for await (const item of this.repo.iterate(`LIMIT ${limit}`)) seen.push(item.uuid);
+      assert.strictEqual(seen.length, keys.length, `pages of ${limit}`);
+      assert.strictEqual(new Set(seen).size, keys.length);
+    }
+    for (const key of [["bson", "{"], ["bson", '{"$oid":"zz"}'], ["string", "a"], ["bson"]]) {
+      await assert.rejects(() => this.repo.query(`OFFSET '${keyToken(key)}'`), /Invalid continuation token/);
+    }
+    // What the token holds is a value
+    const forged = keyToken(["bson", '{"$add":[1,2]}']);
+    assert.strictEqual((await this.repo.query(`OFFSET '${forged}'`)).results.length, ids.length + 1);
     await collection.deleteMany({});
   }
 

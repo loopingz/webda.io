@@ -104,6 +104,13 @@ export interface SQLDialect {
   /** Clause ordering text in code unit order: `COLLATE "C"` / `COLLATE BINARY` */
   readonly binaryCollation: string;
   /**
+   * Text of a key column in the order of its bytes, cheaper to compare than under the collation of the database, on an
+   * engine where they differ
+   * @param column - the column
+   * @returns the expression
+   */
+  binaryText?(column: string): string;
+  /**
    * Positional placeholder of the i-th (1-based) parameter: `$1` / `?1`
    * @param i - the parameter position
    * @returns the placeholder

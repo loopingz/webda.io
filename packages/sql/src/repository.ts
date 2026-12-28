@@ -2,6 +2,7 @@ import { MemoryRepository, StoreNotFoundError, UpdateConditionFailError } from "
 import type { CountResult, ModelClass } from "@webda/core";
 import {
   keyToken,
+  type PageStart,
   ModelNotFoundError,
   readPageToken,
   scanBudget,
@@ -699,12 +700,14 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
       sql = `(${sql}) AND ${classCondition}`;
     }
     const order = (parsed.orderBy ?? []).map(c => `${this.mapExpressionAttribute(c.field.split("."))} ${c.direction}`);
-    const { offset, after } = readPageToken((parsed as any).continuationToken, order.length ? 0 : 1);
+    const { offset, after, keys, next } = this.startOfPage((parsed as any).continuationToken, order.length > 0, [
+      { column: "uuid", text: true }
+    ]);
     if (after) {
       sql = `(${sql}) AND ${this.afterKey(after, args)}`;
     }
     // The key last: a page counts the rows before it, their order must be the same each time
-    sql += ` ORDER BY ${[...order, "uuid"].join(", ")}`;
+    sql += ` ORDER BY ${[...order, ...keys].join(", ")}`;
     const limit = (parsed as any).limit || 1000;
     sql += ` LIMIT ${limit}`;
     if (offset) {
@@ -715,11 +718,31 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     return {
       results,
       continuationToken:
-        limit > results.length
-          ? undefined
-          : order.length
-            ? (offset + limit).toString()
-            : keyToken([res.rows[res.rows.length - 1].uuid])
+        limit > results.length ? undefined : order.length ? next(limit) : keyToken([res.rows[res.rows.length - 1].uuid])
+    };
+  }
+
+  /**
+   * Where a page starts, and how its keys are sorted
+   *
+   * After an ORDER BY the keys only break ties: they are sorted by their bytes, which costs less. The tokens given
+   * before that are plain numbers: their query goes on in the order it started with.
+   * @param token - the continuation token
+   * @param ordered - whether the query has an ORDER BY
+   * @param columns - the key columns, and whether they hold a text
+   * @returns the start, the sort expressions of the keys, and the token of the next page of an ordered query
+   */
+  protected startOfPage(
+    token: string | undefined,
+    ordered: boolean,
+    columns: { column: string; text: boolean }[]
+  ): PageStart & { keys: string[]; next: (limit: number) => string } {
+    const binary = ordered && this.dialect.binaryText !== undefined && (!token || /^o\d/.test(token));
+    const start = readPageToken(binary ? token?.substring(1) : token, ordered ? 0 : columns.length);
+    return {
+      ...start,
+      keys: columns.map(({ column, text }) => (binary && text ? this.dialect.binaryText!(column) : column)),
+      next: limit => `${binary ? "o" : ""}${start.offset + limit}`
     };
   }
 

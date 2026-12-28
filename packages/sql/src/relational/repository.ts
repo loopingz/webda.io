@@ -6,7 +6,7 @@ import {
   useApplication
 } from "@webda/core";
 import type { ModelClass } from "@webda/core";
-import { keyToken, readPageToken } from "@webda/models";
+import { keyToken } from "@webda/models";
 import * as WebdaQL from "@webda/ql";
 import { KEY_COLUMN, referenceIdentifier } from "@webda/sql-schema";
 import type {
@@ -788,12 +788,20 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
         `${this.mapExpressionAttribute(c.field.split("."))} ${c.direction} NULLS ${c.direction === "DESC" ? "LAST" : "FIRST"}`
     );
     const keys = this.keyColumns();
-    const { offset, after } = readPageToken((parsed as any).continuationToken, order.length ? 0 : keys.length);
+    const start = this.startOfPage(
+      (parsed as any).continuationToken,
+      order.length > 0,
+      this.mapping.primaryKey.map((name, i) => ({
+        column: keys[i],
+        text: ["text", "varchar"].includes(this.mapping.table.columns.find(c => c.name === name)!.type.kind)
+      }))
+    );
+    const { offset, after } = start;
     if (after) {
       sql += ` AND ${this.afterKey(after, args)}`;
     }
     // The key last: a page counts the rows before it, their order must be the same each time
-    sql += ` ORDER BY ${[...order, ...keys].join(", ")}`;
+    sql += ` ORDER BY ${[...order, ...start.keys].join(", ")}`;
     const limit = parsed.limit || 1000;
     sql += ` LIMIT ${limit}`;
     if (offset) {
@@ -813,7 +821,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
         limit > results.length
           ? undefined
           : order.length
-            ? (offset + limit).toString()
+            ? start.next(limit)
             : keyToken(keys.map((_, i) => last[`__key${i}`]))
     };
   }

@@ -11,6 +11,7 @@ import {
   StoreNotFoundError,
   StoreParameters,
   UNTYPED,
+  InvalidPageTokenError,
   keyToken,
   readPageToken,
   UpdateConditionFailError,
@@ -27,7 +28,7 @@ import type {
   StoredTypeCounts
 } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
-import { Collection, Db, DbOptions, Document, MongoClient } from "mongodb";
+import { BSON, Collection, Db, DbOptions, Document, MongoClient } from "mongodb";
 
 /**
  * MongoDB store parameters
@@ -186,6 +187,33 @@ export function matchIgnoreCase(names: string[]): RegExp[] {
   return [...new Set(names.map(name => name.toLowerCase()))].map(
     name => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i")
   );
+}
+
+/**
+ * Token of the page after a document
+ * @param id - its `_id`, of any type: a document written by another application can have an `ObjectId`
+ * @returns the token
+ */
+function idToken(id: unknown): string {
+  return keyToken(["bson", BSON.EJSON.stringify(id, { relaxed: false })]);
+}
+
+/**
+ * Filter of the documents following the one of an {@link idToken}
+ *
+ * `$expr` compares `_id` whatever its type, in the order of the sort, where `$gt` alone keeps the ones of the same type.
+ * `$literal` makes a value of what the token holds, never an operator.
+ * @param after - the values of the token
+ * @returns the filter
+ * @throws InvalidPageTokenError for another token
+ */
+function afterId(after: any[]): Document {
+  try {
+    if (after[0] !== "bson") throw new InvalidPageTokenError();
+    return { $expr: { $gt: ["$_id", { $literal: BSON.EJSON.parse(after[1], { relaxed: false }) }] } };
+  } catch {
+    throw new InvalidPageTokenError();
+  }
 }
 
 /**
@@ -688,7 +716,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     const parsed: any = typeof query === "string" ? WebdaQL.parse(query) : WebdaQL.normalizeQuery(query);
     // DELETE / UPDATE go to deleteMany / updateMany; a field list is not a projection here
     WebdaQL.assertFilterQuery(parsed);
-    const { offset, after } = readPageToken(parsed.continuationToken, parsed.orderBy?.length ? 0 : 1);
+    const { offset, after } = readPageToken(parsed.continuationToken, parsed.orderBy?.length ? 0 : 2);
     const sort: Record<string, 1 | -1> = {};
     for (const order of parsed.orderBy ?? []) {
       sort[order.field] = order.direction === "ASC" ? 1 : -1;
@@ -698,7 +726,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     const limit = parsed.limit || 1000;
     const matching = this.buildFilter(parsed.filter);
     // A seek in the index of the keys, where MongoDB would read every document before a `skip`
-    const filter = after ? { $and: [matching, { _id: { $gt: after[0] } }] } : matching;
+    const filter = after ? { $and: [matching, afterId(after)] } : matching;
     const collection = await this.getCollection();
     const docs = await withinScanTime(timeout =>
       collection.find(filter, timeout).sort(sort).skip(offset).limit(limit).toArray()
@@ -711,7 +739,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
           ? undefined
           : parsed.orderBy?.length
             ? (offset + limit).toString()
-            : keyToken([docs[docs.length - 1]._id])
+            : idToken(docs[docs.length - 1]._id)
     };
   }
 

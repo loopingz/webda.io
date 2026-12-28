@@ -1,6 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import pg from "pg";
+import { vi } from "vitest";
 import { AndExpression, escape, WebdaQLError, PrependCondition, parse, toAggregationQuery } from "@webda/ql";
 import {
   checkAggregation,
@@ -356,6 +357,26 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
     }
   }
 
+  @test
+  async ordersATableWhoseKeyIsAUuid() {
+    const pool = new pg.Pool({ ...params.postgresqlServer });
+    try {
+      await pool.query("CREATE TABLE typed_rows (uuid uuid NOT NULL PRIMARY KEY, data jsonb)");
+      await pool.query(
+        `INSERT INTO typed_rows SELECT u, jsonb_build_object('uuid', u, 'k', 1) FROM (SELECT gen_random_uuid() AS u FROM generate_series(1, 20)) s`
+      );
+      const repo: any = new PostgresRepository<any>(Row as any, ["uuid"], pool as any, "typed_rows");
+      for (const query of ["LIMIT 3", "ORDER BY k ASC LIMIT 3"]) {
+        const found = (await collect<any>(repo.iterate(query))).map(r => r.uuid);
+        assert.strictEqual(new Set(found).size, 20, query);
+        assert.strictEqual(found.length, 20);
+      }
+    } finally {
+      await pool.query("DROP TABLE IF EXISTS typed_rows");
+      await pool.end();
+    }
+  }
+
   @test({ timeout: 60000 })
   async pagesOfEqualSortKeysMissNoRow() {
     const pool = new pg.Pool({ ...params.postgresqlServer });
@@ -371,6 +392,39 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
         assert.strictEqual(found.length, 5000);
         assert.strictEqual(new Set(found).size, 5000, query);
       }
+      // A token given before the ties were in the order of the bytes: its query goes on in the former order
+      await pool.query(
+        `INSERT INTO paged_rows SELECT u, jsonb_build_object('uuid', u, 'k', 9) FROM unnest(ARRAY['a', 'B', 'c', 'D']) AS u`
+      );
+      const ties = async (token?: string) => {
+        const uuids: string[] = [];
+        const tokens: string[] = [];
+        do {
+          const page = await repo.query(`k = 9 ORDER BY k ASC LIMIT 1${token ? ` OFFSET '${token}'` : ""}`);
+          uuids.push(...page.results.map((r: any) => r.uuid));
+          token = page.continuationToken;
+          tokens.push(token!);
+        } while (token);
+        return { uuids, tokens };
+      };
+      assert.deepStrictEqual((await ties()).uuids, ["B", "D", "a", "c"]);
+      const former = await pool.query(`SELECT uuid FROM paged_rows WHERE data->>'k' = '9' ORDER BY uuid`);
+      const rest = await ties("1");
+      assert.deepStrictEqual(
+        rest.uuids,
+        former.rows.slice(1).map(r => r.uuid)
+      );
+      assert.deepStrictEqual(rest.tokens.slice(0, 2), ["2", "3"]);
+      await pool.query(`DELETE FROM paged_rows WHERE data->>'k' = '9'`);
+      // The index of the sort field still gives the rows in order
+      await pool.query(`CREATE INDEX ON paged_rows ((data#>>'{k}'))`);
+      await pool.query("ANALYZE paged_rows");
+      const asked = vi.spyOn(repo, "executeRead");
+      await repo.query("ORDER BY k ASC LIMIT 10");
+      const [statement, values] = asked.mock.calls[0] as [string, any[]];
+      asked.mockRestore();
+      const plan = await pool.query(`EXPLAIN ${statement}`, values);
+      assert.match(plan.rows.map(r => r["QUERY PLAN"]).join("\n"), /Index Scan using paged_rows_/);
       // Records added and removed meanwhile: none is met twice, none of the others is missed
       const seen: string[] = [];
       for await (const row of repo.iterate("LIMIT 500")) {
@@ -384,8 +438,8 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
       // A page by key is a seek, whatever comes before; a token of the former version still works
       const token = (await repo.query("LIMIT 10")).continuationToken;
       const next = (await repo.query(`k >= 0 OR k = 9 LIMIT 5 OFFSET '${token}'`)).results.map((r: any) => r.uuid);
-      const former = (await repo.query("LIMIT 5 OFFSET '10'")).results.map((r: any) => r.uuid);
-      assert.deepStrictEqual(next, former);
+      const counted = (await repo.query("LIMIT 5 OFFSET '10'")).results.map((r: any) => r.uuid);
+      assert.deepStrictEqual(next, counted);
       for (const query of ["OFFSET 'abc'", `ORDER BY k ASC OFFSET '${token}'`]) {
         await assert.rejects(() => repo.query(query), /Invalid continuation token/);
       }

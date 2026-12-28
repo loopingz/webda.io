@@ -14,6 +14,11 @@ export class PostgresDialect implements SQLDialect {
    */
   readonly binaryCollation = `COLLATE "C"`;
 
+  /** @override the cast accepts the tables whose key is a `uuid`, which has no collation */
+  binaryText(column: string): string {
+    return `CAST(${column} AS text) COLLATE "C"`;
+  }
+
   /** @override */
   placeholder(i: number): string {
     return `$${i}`;

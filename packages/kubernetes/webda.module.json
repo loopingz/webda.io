@@ -412,7 +412,7 @@
           },
           "securityContext": {
             "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
-            "description": "Security context of the container, merged over the default one: user and group 1000, no root, no privilege\nescalation, no capability and the `RuntimeDefault` seccomp profile\n\nAdd `{ \"readOnlyRootFilesystem\": true }` when the application writes no file. Ignored on Cloud Run."
+            "description": "Security context of the container, merged over the default one: user 1000, no root, no privilege\nescalation, no capability and the `RuntimeDefault` seccomp profile\n\nAdd `{ \"readOnlyRootFilesystem\": true }` when the application writes no file. Ignored on Cloud Run."
           },
           "serviceAccountName": {
             "description": "Service account of the pods",
@@ -829,6 +829,15 @@
         "kubernetes crd install": {
           "description": "Create or update the CustomResourceDefinitions of the Kubernetes stores",
           "method": "crdInstall",
+          "args": {},
+          "requires": [
+            "kubernetes-crd-export"
+          ],
+          "phase": "resolved"
+        },
+        "kubernetes crd migrate": {
+          "description": "Move the fields only the application writes from the spec of the resources to their status",
+          "method": "crdMigrate",
           "args": {},
           "requires": [
             "kubernetes-crd-export"
@@ -1292,7 +1301,7 @@
           },
           "serverFieldsFromSpec": {
             "default": false,
-            "description": "Read the fields only the application writes (`@readOnly`, `@serverOnly`, behaviors) from the spec when the status\ndoes not have them, for the resources written before they were stored in the status. Saving an object moves them.\n\nWhoever can write the resources chooses their values meanwhile: only for the time of the migration.",
+            "description": "Read the fields only the application writes (`@readOnly`, `@serverOnly`, behaviors) from the spec when the status\ndoes not have them, for the resources written before they were stored in the status. The definitions keep them\ndeclared in the spec, and saving an object, the operator or `webda kubernetes crd migrate` moves them.\n\nWhoever can write the resources chooses their values meanwhile: only for the time of the migration.",
             "type": "boolean"
           },
           "slowQueryLogLevel": {

@@ -82,6 +82,10 @@ Run it with `webda kubernetes operator`, or set `autoStart: true` to start it wi
   `reconcile()`: an invalid one is not reconciled until it is corrected, `Ready` is `False` with reason
   `InvalidResource` and what is wrong. The fields it [cannot give](./KubernetesStore.md#who-writes-what) are ignored and
   named in the condition `FieldsAccepted`. `finalize()` runs on an invalid resource too.
+- A resource that an earlier version reconciled, without its server fields in the `status`, is neither reconciled nor
+  finalized: `Ready` is `False` with reason `NotMigrated`, and says what to do. See the
+  [migration](../../Migration/Migration.md#fields-only-the-application-writes). A resource restored from a backup without
+  its `status` gives the same.
 - The text of an error is only written in the status when it is made for the user: a `WebdaError.HttpError` with a 4xx
   status (`throw new WebdaError.BadRequest("The plan does not exist")`) or a missing object. For any other one, the
   message is `Internal error, see the log of the operator with the identifier <id>`, and the log has the error with this

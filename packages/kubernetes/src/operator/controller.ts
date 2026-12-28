@@ -12,7 +12,8 @@ import {
   describeNames,
   TYPE_ANNOTATION,
   TYPE_STATUS,
-  type KubernetesRepository
+  type KubernetesRepository,
+  ResourceNotMigratedError
 } from "../stores/kubernetesrepository.js";
 import { CustomResource, CustomResources, isApiStatus } from "../stores/resources.js";
 import { KubernetesInformer } from "../utils/informer.js";
@@ -342,9 +343,38 @@ export class ModelController {
       if (this.attempted.get(name) === generation) return;
       const ready = resource.status?.conditions?.find((c: ResourceCondition) => c.type === "Ready");
       // Reconciled before this operator started
-      if (resource.status?.observedGeneration === generation && ready?.status === "True") return;
+      const done = resource.status?.observedGeneration === generation && ready?.status === "True";
+      if (done && !this.filter.isUnrecorded(resource)) return;
     }
     this.enqueue(name);
+  }
+
+  /**
+   * Migrate a resource of an earlier version, whose server fields are in the spec, or refuse it: without them, what the
+   * application created for it would be created again, or left behind
+   * @param resource - the resource
+   * @returns the resource to use
+   * @throws ResourceNotMigratedError when it has to be migrated first
+   */
+  protected async prepare(resource: CustomResource): Promise<CustomResource> {
+    const { name, generation } = resource.metadata;
+    const known = this.hasFinalizer(resource) || resource.status?.observedGeneration !== undefined;
+    try {
+      const prepared = await this.filter.prepare(resource, known);
+      if (known && this.filter.isUnrecorded(resource) && !this.filter.hasServerFields(prepared)) {
+        this.options.onWarning?.(
+          name,
+          "reconciled by an earlier version, it has none of the fields only the application writes"
+        );
+      }
+      return prepared;
+    } catch (err) {
+      if (err instanceof ResourceNotMigratedError && err.writable) {
+        const condition = { type: "Ready", status: "False", reason: "NotMigrated", message: err.message } as const;
+        await this.writeStatus(name, generation!, condition);
+      }
+      throw err;
+    }
   }
 
   /**
@@ -364,8 +394,10 @@ export class ModelController {
     const model = this.modelOf(resource);
     if (model === undefined) return;
     if (resource.metadata.deletionTimestamp) {
-      return this.finalize(resource, model);
+      return this.hasFinalizer(resource) ? this.finalize(await this.prepare(resource), model) : undefined;
     }
+    if (model !== null) this.attempted.set(name, resource.metadata.generation!);
+    resource = await this.prepare(resource);
     const generation = resource.metadata.generation!;
     if (model === null) {
       const message = `The annotation ${TYPE_ANNOTATION} names a model these resources do not hold: ${describeNames([
@@ -419,7 +451,9 @@ export class ModelController {
   protected validate(resource: CustomResource, model: string): string | undefined {
     const schema = useModelMetadata(useModel(model)).Schemas?.Input;
     if (!schema) return undefined;
-    const input = this.filter.toInput(resource);
+    const input = Object.fromEntries(
+      Object.entries(this.filter.toInput(resource)).filter(([field]) => !this.filter.isManaged(field))
+    );
     try {
       validateSchemaDefinition(schema, input);
       return undefined;
@@ -515,13 +549,13 @@ export class ModelController {
   }
 
   /**
-   * Call `finalize` of an object being deleted, then remove the finalizer
+   * Call `finalize` of an object being deleted that has the finalizer, then remove it
    * @param resource - the resource
    * @param model - its model, always known with the finalizer
    */
   protected async finalize(resource: CustomResource, model: string | null): Promise<void> {
+    if (!this.hasFinalizer(resource)) return;
     const { finalizer } = this.options;
-    if (!finalizer || !this.hasFinalizer(resource)) return;
     const object = this.filter.fromResource(resource, model!) as unknown as Reconcilable;
     try {
       await object.finalize?.();
@@ -530,8 +564,8 @@ export class ModelController {
       throw err;
     }
     await this.update(resource.metadata.name, current => {
-      if (!current.metadata.finalizers?.includes(finalizer)) return false;
-      current.metadata.finalizers = current.metadata.finalizers.filter(f => f !== finalizer);
+      if (!this.hasFinalizer(current)) return false;
+      current.metadata.finalizers = current.metadata.finalizers!.filter(f => f !== finalizer);
       return true;
     });
   }

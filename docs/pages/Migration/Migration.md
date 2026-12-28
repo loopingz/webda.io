@@ -419,16 +419,42 @@ posts, its subscriptions and the relations to them.
 A [`KubernetesStore`](../Modules/kubernetes/KubernetesStore.md) wrote every field of a model in the `spec` of its
 resource. It now stores the fields a client cannot write (`@readOnly`, `@serverOnly`, behaviors and
 `getProtectedAttributes()`) in the `status`, and ignores them in the `spec`, with a warning: whoever can write the
-resource does not choose them. In this order:
+resource does not choose them.
 
-1. Before the application, apply the definitions again (`webda kubernetes crd export`): the ones of these models get a
-   `status` with these fields. With an older definition, a write of such a field fails and names the definition.
-2. The account of the application needs `get` and `update` on `<plural>/status`: `webda kubernetes rbac export` has
-   always given it. Do not give it to the users that write the resources.
-3. **The values already in the `spec` are not read any more.** To keep them, set `serverFieldsFromSpec: true` on the
-   store, save every object once (`for await (const object of repository.iterate("")) await object.save()`), then remove
-   the parameter. Until then, whoever can write the resources still chooses the values that are not in the `status`:
-   check them if you do not trust these users.
+Kubernetes does not return the fields that a definition does not declare, and removes them at the next write of the
+resource. So the definition must keep these fields in the `spec` until they are moved. **For existing resources, in this
+order:**
+
+1. Set `serverFieldsFromSpec: true` on the store. With this configuration, run `webda kubernetes crd export` and apply the
+   definitions: they have the fields in the `status`, and still in the `spec`, deprecated. The earlier version goes on
+   working.
+2. Stop the earlier version, then start the new one with the parameter (strategy `Recreate`, not a rolling update: the
+   earlier version does not read the `status`). Its account needs `get` and `update` on `<plural>/status`, which
+   `webda kubernetes rbac export` has always given. Do not give them to the users that write the resources.
+3. Run `webda kubernetes crd migrate` with the same configuration and account. It moves the fields of every resource, and
+   names the ones reconciled before that have none: check that it is expected. It can be run again after an error. The
+   operator, and the application when it saves an object, move them too.
+4. Remove the parameter and deploy. Then run `webda kubernetes crd export` again and apply the definitions, now without
+   the deprecated fields.
+
+While the parameter is on, whoever can write the resources still chooses the values that are not in the `status`: check
+them if you do not trust these users, and do not keep the parameter.
+
+A new application, or one without existing resources, needs none of this.
+
+In another order, the application refuses to work instead of losing a value:
+
+| What was done | What happens | What to do |
+| --- | --- | --- |
+| New version without the parameter | The operator neither reconciles nor finalizes the resources it handled before: `Ready` is `False` with the reason `NotMigrated`. A save keeps the former values in the `spec`, not read | Start at step 1 |
+| New version with the parameter, former definitions | The store fails to start | Step 1 |
+| Definitions exported without the parameter | The values are hidden, still in the storage of Kubernetes. The new version writes nothing in these resources, not even their status, and its log says so; with the parameter, it fails to start | Stop everything that writes the resources, then step 1: the values are back |
+| `crd install` or `installCrds: true` without the parameter | The definition is not replaced, the command or the start fails with the names of the resources | Start at step 1 |
+| Parameter removed before step 3 | As the first line for the resources not moved yet | Set it again, step 3 |
+
+**The earlier version has none of these checks**: if it still runs when the last definitions are applied, its next write of
+a resource removes the values. The new version then says `NotMigrated` for this resource: put the value back from a
+backup or by hand in the `spec` during the migration, before step 3.
 
 Creating an object with such a field is two writes, the resource then its status: an operator can see it in between.
 
@@ -481,7 +507,10 @@ not root, without privilege escalation nor capabilities, and without the token o
 the application uses the Kubernetes API. Before you deploy:
 
 - An image whose files are only readable by another user, or an application that writes in its folder, needs
-  `securityContext` (Knative) or a template of its own (`--template`, `jobResources`), or a volume.
+  `securityContext` (Knative) or a template of its own (`--template`, `jobResources`), or a volume. This includes the file
+  Registry (`.registry` in the folder of the application). The volumes of a CronJob or a Job belong to the group 1000
+  (`fsGroup`); see [Knative](../Deployments/Knative.md#security) for a Service.
+- The user 1000 may not listen on a port under 1024: use another one.
 - An application that calls the Kubernetes API without a Webda service needs `automountServiceAccountToken: true` (Knative)
   or `--automountServiceAccountToken` (CronJobs).
 - Knative refuses a different template under the same revision name: deploy from a new commit or with another

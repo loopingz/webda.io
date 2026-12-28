@@ -55,7 +55,7 @@ pnpm add @webda/kubernetes
 | `context`      | string           | —       | No       | Kubernetes context name (from kubeconfig) to use                                           |
 
 The default Job runs as the user 1000 (`node` in the Node.js images), not root, without privilege escalation nor
-capabilities. It gets the token of the service account only when the application has a `KubernetesStore`,
+capabilities; its volumes belong to the group 1000. It gets the token of the service account only when the application has a `KubernetesStore`,
 `KubernetesOperator` or `KubernetesClusterService` without a `config` of its own. For anything else (another user, a
 volume, a service account), give the whole Job in `jobResources`: it is used as is.
 
@@ -184,7 +184,7 @@ Roles, ClusterRole and bindings the stores and operators need. The rights to ins
 | `scope`                        | `Namespaced`                      | `Namespaced` or `Cluster`                                                                   |
 | `labelFields`                  | `{}`                              | Fields mirrored as labels, by model                                                         |
 | `statusFields`                 | `{}`                              | Fields written through the status subresource, by model                                     |
-| `serverFieldsFromSpec`         | `false`                           | Migration only: read the server fields missing in the status from the spec                  |
+| `serverFieldsFromSpec`         | `false`                           | Migration only: read the server fields of earlier versions, see `crd migrate`               |
 | `installCrds`                  | `false`                           | Create or update the definitions at init                                                    |
 | `maxRetries`                   | `5`                               | Attempts of a read-modify-write on conflicts                                                |
 | `watch`                        | `false`                           | Emit the repository events of the changes made by others (kubectl, GitOps, another replica) |

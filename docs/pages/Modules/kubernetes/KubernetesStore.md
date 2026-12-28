@@ -98,7 +98,7 @@ Whoever can write a resource chooses its `spec`: the store reads it as the input
 - A `@serverOnly` attribute inside an object of the model stays with this object, in the `spec`. Put it in an attribute
   of the model itself.
 - `serverFieldsFromSpec: true` reads the server fields missing in the `status` from the `spec`, for the resources
-  written before, see the [migration](../../Migration/Migration.md#fields-only-the-application-writes).
+  written before, keeps them in the definitions and has `webda kubernetes crd migrate` move them. See the [migration](../../Migration/Migration.md#fields-only-the-application-writes).
 
 ## Changes made by others
 
@@ -135,7 +135,8 @@ The rights are limited to the objects of the application: its own resources, and
 its definitions. Only `create` cannot be limited to a name in Kubernetes.
 
 The cluster can install the definitions itself. `webda kubernetes crd install`, in a Job, creates or updates them. It
-needs `get` and `update` on these definitions and `create` on `customresourcedefinitions.apiextensions.k8s.io`: more than
+does not replace one that would hide values the resources still have in their `spec` only, so it lists them. It
+needs `list` on the resources, `get` and `update` on these definitions and `create` on `customresourcedefinitions.apiextensions.k8s.io`: more than
 the application should have. `rbac export --installServiceAccount my-app-install` gives them to an account of its own, in a
 ClusterRole `<name>-install`.
 

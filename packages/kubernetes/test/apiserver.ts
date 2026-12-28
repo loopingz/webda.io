@@ -13,6 +13,33 @@ export type FakeResource = {
   [key: string]: any;
 };
 
+/** Prefix of the definitions in the resources */
+const DEFINITIONS = "apiextensions.k8s.io/customresourcedefinitions//";
+
+/**
+ * Drop what a structural schema does not declare
+ * @param value - the value
+ * @param schema - its schema
+ * @returns the value the API server keeps
+ */
+function prune(value: any, schema: any): any {
+  if (!schema || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(item => prune(item, schema.items));
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(
+        ([key]) =>
+          Object.hasOwn(schema.properties ?? {}, key) ||
+          schema.additionalProperties ||
+          schema["x-kubernetes-preserve-unknown-fields"]
+      )
+      .map(([key, item]) => [
+        key,
+        prune(item, Object.hasOwn(schema.properties ?? {}, key) ? schema.properties[key] : schema.additionalProperties)
+      ])
+  );
+}
+
 /**
  * In-memory Kubernetes API server for custom resources
  *
@@ -20,6 +47,10 @@ export type FakeResource = {
  * `=`, `==`, `!=`, `in`, `notin`, `key`, `!key`; `limit` and `continue`), get, create, replace (optimistic concurrency
  * on `resourceVersion`, `generation` bumped on spec changes), status replace, delete (`preconditions.resourceVersion`)
  * and watch. Every request is recorded in `requests`.
+ *
+ * With the definition of the resources (created through the API, or {@link define}), it does as Kubernetes with the fields
+ * it does not declare: not returned when read from the storage, removed from the storage by the next write of the
+ * resource, status included. `metadata.managedFields` names the fields of the stored spec.
  */
 export class FakeApiServer {
   /**
@@ -84,6 +115,61 @@ export class FakeApiServer {
    */
   list(group: string, plural: string): FakeResource[] {
     return [...this.resources.entries()].filter(([key]) => key.startsWith(`${group}/${plural}/`)).map(([, r]) => r);
+  }
+
+  /**
+   * Install a definition, as `kubectl apply` does
+   * @param crd - the definition
+   */
+  define(crd: any) {
+    this.resources.set(`${DEFINITIONS}${crd.metadata.name}`, {
+      ...structuredClone(crd),
+      status: { conditions: [{ type: "Established", status: "True" }] }
+    });
+  }
+
+  /**
+   * Version of a definition
+   * @param group - the API group
+   * @param plural - the plural
+   * @returns the version, undefined without definition
+   */
+  protected definition(group: string, plural: string): any {
+    return this.resources.get(`${DEFINITIONS}${plural}.${group}`)?.spec.versions[0];
+  }
+
+  /**
+   * A resource as the API server decodes it: without the fields its definition does not declare
+   * @param prefix - `<group>/<plural>/<namespace>` of the resource
+   * @param resource - the resource
+   * @returns the resource
+   */
+  protected decode<R extends FakeResource | undefined>(prefix: string, resource: R): R {
+    const [group, plural] = prefix.split("/");
+    const properties = this.definition(group, plural)?.schema.openAPIV3Schema.properties;
+    if (!resource || !properties) return resource;
+    const { spec, status, ...rest } = resource;
+    return {
+      ...rest,
+      ...(spec !== undefined ? { spec: prune(spec, properties.spec) } : {}),
+      ...(status !== undefined && properties.status ? { status: prune(status, properties.status) } : {})
+    } as R;
+  }
+
+  /**
+   * The manager of the fields of a spec
+   * @param spec - the spec
+   * @returns the managed fields
+   */
+  protected managedFields(spec: any) {
+    const names = spec && typeof spec === "object" ? Object.keys(spec) : [];
+    return [
+      {
+        manager: "fake",
+        operation: "Update",
+        fieldsV1: { "f:spec": Object.fromEntries(names.map(n => [`f:${n}`, {}])) }
+      }
+    ];
   }
 
   /**
@@ -159,7 +245,12 @@ export class FakeApiServer {
     const [, group, version, namespace = "", plural, name, subresource] = match;
     const prefix = `${group}/${plural}/${namespace}`;
     const key = `${prefix}/${name}`;
-    const existing = name ? this.resources.get(key) : undefined;
+    const existing = name ? this.decode(prefix, this.resources.get(key)) : undefined;
+    const dryRun = url.searchParams.get("dryRun") === "All";
+    if (body?.metadata) body = this.decode(prefix, body);
+    if (subresource && this.definition(group, plural) && !this.definition(group, plural).subresources?.status) {
+      return this.send(res, 404, this.status(404, "NotFound", "the server could not find the requested resource"));
+    }
     const notFound = () => this.send(res, 404, this.status(404, "NotFound", `${plural} "${name}" not found`));
 
     if (req.method === "GET" && !name) {
@@ -171,7 +262,7 @@ export class FakeApiServer {
       }
       const items = [...this.resources.entries()]
         .filter(([k]) => (namespace ? k.startsWith(`${prefix}/`) : k.startsWith(`${group}/${plural}/`)))
-        .map(([, r]) => r)
+        .map(([, r]) => this.decode(prefix, r))
         .filter(r => FakeApiServer.matches(r.metadata.labels, url.searchParams.get("labelSelector")))
         .sort((a, b) => a.metadata.name.localeCompare(b.metadata.name));
       const start = parseInt(url.searchParams.get("continue") || "0");
@@ -206,6 +297,7 @@ export class FakeApiServer {
       };
       // The status subresource ignores the status on create
       delete resource.status;
+      if (this.definition(group, plural)) resource.metadata.managedFields = this.managedFields(resource.spec);
       if (plural === "customresourcedefinitions") {
         resource.status = { conditions: [{ type: "Established", status: "True" }] };
       }
@@ -230,8 +322,10 @@ export class FakeApiServer {
           !subresource && JSON.stringify(body.spec) !== JSON.stringify(existing.spec)
             ? existing.metadata.generation + 1
             : existing.metadata.generation,
-        resourceVersion: `${++this.resourceVersion}`
+        ...(this.definition(group, plural) ? { managedFields: this.managedFields(updated.spec) } : {}),
+        resourceVersion: `${dryRun ? this.resourceVersion : ++this.resourceVersion}`
       };
+      if (dryRun) return this.send(res, 200, updated);
       if (updated.metadata.deletionTimestamp && !updated.metadata.finalizers?.length) {
         this.resources.delete(key);
         this.notify(prefix, "DELETED", updated);
@@ -250,6 +344,7 @@ export class FakeApiServer {
       if (existing.metadata.finalizers?.length) {
         existing.metadata.deletionTimestamp ??= new Date().toISOString();
         existing.metadata.resourceVersion = `${++this.resourceVersion}`;
+        this.resources.set(key, existing);
         this.notify(prefix, "MODIFIED", existing);
         return this.send(res, 200, existing);
       }
@@ -272,7 +367,7 @@ export class FakeApiServer {
       const [g, p] = prefix.split("/");
       if (g !== group || p !== plural || (namespace && prefix !== watch.prefix)) continue;
       if (!FakeApiServer.matches(object.metadata.labels, watch.selector)) continue;
-      watch.res.write(JSON.stringify({ type, object }) + "\n");
+      watch.res.write(JSON.stringify({ type, object: this.decode(prefix, object) }) + "\n");
     }
   }
 }

@@ -390,6 +390,11 @@ export interface CrdOptions {
    */
   serverFields?: string[];
   /**
+   * Keep the server fields declared in the spec, deprecated: an earlier version wrote them there, and Kubernetes drops
+   * the values a definition does not declare
+   */
+  formerServerFields?: boolean;
+  /**
    * Fields mirrored as labels, shown as printer columns
    */
   labelFields?: string[];
@@ -526,6 +531,12 @@ export function buildCrd(model: CrdModel, options: CrdOptions): CustomResourceDe
     definitions
   );
   if (options.preserveUnknownFields) spec["x-kubernetes-preserve-unknown-fields"] = true;
+  if (options.formerServerFields) {
+    // Of any type: a former value must not have the whole resource refused
+    for (const field of serverFields) {
+      spec.properties![field] = anyValue("Deprecated: moved to the status, only the application writes it");
+    }
+  }
   const root: StructuralSchema = {
     type: "object",
     ...(stored.description ? { description: stored.description } : {}),

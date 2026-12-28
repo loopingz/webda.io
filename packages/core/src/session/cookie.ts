@@ -201,7 +201,12 @@ export class SecureCookie {
     name ??= "webda";
     let cookieName = name;
     let limit;
-    const mapLength = stringifySetCookie({ ...(<CookieSerializeOptions>params), name, value: "" }).length;
+    const mapLength = stringifySetCookie({
+      ...(<CookieSerializeOptions>params),
+      maxAge: params.maxAge,
+      name,
+      value: ""
+    }).length;
     for (let i = 0; i < value.length;) {
       limit = SPLIT - mapLength;
       if (j > 1) {

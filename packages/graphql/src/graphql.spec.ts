@@ -1369,7 +1369,7 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     assert.strictEqual(result.errors[0].message, 'Cannot query field "Teachr" on type "Query".');
     assert.strictEqual((await this.gql(`{ __typename }`)).data.__typename, "Query");
     // A WebSocket message is limited like a request body
-    assert.strictEqual(this.service.wss.options.maxPayload, 10 * 1024 * 1024);
+    assert.strictEqual(this.service.wss.options.maxPayload, 1024 * 1024);
     assert.strictEqual(GraphQLService.createConfiguration({ limits: { depth: 5 } }).limits.depth, 5);
     assert.strictEqual(GraphQLService.createConfiguration({}).limits.fields, 1000);
   }

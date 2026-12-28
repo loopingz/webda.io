@@ -286,10 +286,10 @@ describe("GraphQL request limits", () => {
       2 + 4 * 3
     );
     assert.strictEqual(cost(`{ thing { __typename ... on Tag { label } } hello }`), 4);
-    // Introspection, a mutation, the largest operation of a document
+    // Introspection, a mutation, all the operations of a document
     assert.strictEqual(cost(`{ __schema { types { name } } __type(name: "Post") { name } }`), 2 + 10 + 2);
     assert.strictEqual(cost(`mutation { touch }`), 1);
-    assert.strictEqual(cost(`query a { hello } query b { hello big } fragment unused on Query { hello }`), 2);
+    assert.strictEqual(cost(`query a { hello } query b { hello big } fragment unused on Query { hello }`), 3);
     // What the validation refuses counts for nothing instead of looping
     assert.strictEqual(cost(`{ ...loop } fragment loop on Query { hello ...loop ...missing }`), 1);
     assert.strictEqual(cost(`{ unknown { hello } }`), 1);
@@ -322,14 +322,31 @@ describe("GraphQL request limits", () => {
       assert.strictEqual(prepare(`query ($q: String) { ${posts(1, () => "$q")} }`, { q: long }), tooLong);
       assert.strictEqual(prepare(`query ($q: String = "${long}") { ${posts(1, () => "$q")} }`), tooLong);
       assert.strictEqual(parsed.mock.calls.length, 0);
-      // The length counts in the cost: many long values stop the estimate
+      // All the filters share one budget of characters, wherever they are used
       const variables = Object.fromEntries(
         Array.from({ length: 400 }, (_, i) => [`v${i}`, `title = '${"a".repeat(9000)}${i}'`])
       );
       const names = Object.keys(variables);
       const many = `query (${names.map(n => `$${n}: String`).join(" ")}) { ${posts(400, i => `$${names[i]}`)} }`;
-      assert.match(prepare(many, variables), /may return more values than the limit of 100000/);
-      assert.ok(parsed.mock.calls.length <= 112, `${parsed.mock.calls.length} values read`);
+      const tooMany = "The `query` arguments are longer than the limit of 100000 characters in total";
+      assert.strictEqual(prepare(many, variables), tooMany);
+      assert.strictEqual(parsed.mock.calls.length, 11);
+      // Ten operations have no more than one: 5 MB of variables, of which 11 values are read
+      const large = Object.fromEntries(names.slice(0, 250).map(n => [n, `${variables[n]} ${" ".repeat(10)}`]));
+      const operations = Array.from(
+        { length: 10 },
+        (_, o) => `query o${o}(${names.slice(o * 25, o * 25 + 25).map(n => `$${n}: String`)}) {
+          ${posts(25, i => `$${names[o * 25 + i]}`)} }`
+      ).join(" ");
+      assert.strictEqual(prepare(operations, large), tooMany);
+      assert.strictEqual(parsed.mock.calls.length, 11);
+      const spreads = Array.from({ length: 10 }, (_, o) => `query o${o}($v0: String) { ...f ...f }`).join(" ");
+      const fragment = "fragment f on Query { Posts(query: $v0) { continuationToken } }";
+      assert.strictEqual(prepare(`${spreads} ${fragment}`, variables), tooMany);
+      assert.strictEqual(parsed.mock.calls.length, 1);
+      // The length counts in the cost too, once per object it is read for
+      const nested = `query ($q: String) { Posts { results { comments(query: $q) { continuationToken: __typename } } } }`;
+      assert.match(prepare(nested, { q: variables.v0 }), /may return more values than the limit of 100000/);
       // What selects no field counts as work too
       const chain = `${"... on Query { ".repeat(50)} hello ${"} ".repeat(50)}`;
       const spread = `{ ${"...chain ".repeat(900)} } fragment chain on Query { ${chain} }`;
@@ -349,6 +366,52 @@ describe("GraphQL request limits", () => {
       const res = prepareRequest(schema(), { query }, { limits: DEFAULT_LIMITS, introspection: true });
       if (Array.isArray(res)) assert.match(res[0].message, /nested deeper than the limit of 20/);
     }
+  });
+
+  it("refuses a filter nested beyond the call stack", () => {
+    const parsed = vi.spyOn(WebdaQL.QueryValidator.prototype, "getLimit").mockImplementation(() => {
+      throw new RangeError("Maximum call stack size exceeded");
+    });
+    try {
+      const res = prepareRequest(
+        schema(),
+        { query: `{ Posts(query: "((a = 1))") { continuationToken } }` },
+        {
+          limits: DEFAULT_LIMITS,
+          introspection: true
+        }
+      );
+      assert.strictEqual((res as any)[0].message, "A `query` argument is nested too deep");
+    } finally {
+      parsed.mockRestore();
+    }
+  });
+
+  it("refuses a body over the limit without parsing it", async () => {
+    const { svc } = service({ limits: limitsWith({ requestSize: 1000 }) });
+    const limits: (number | undefined)[] = [];
+    const read = (text: string) =>
+      (svc as any).readRequest({
+        getRawInputAsString: async (limit?: number) => {
+          limits.push(limit);
+          return text;
+        }
+      });
+    assert.deepStrictEqual(await read(`{"query":"{ hello }"}`), { query: "{ hello }" });
+    assert.deepStrictEqual(limits, [1000]);
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      // Bytes, not characters
+      await assert.rejects(
+        () => read(`{"query":"${"é".repeat(600)}"}`),
+        (err: any) => err.getResponseCode() === 413
+      );
+      assert.strictEqual(parse.mock.calls.length, 0);
+    } finally {
+      parse.mockRestore();
+    }
+    // A body holds one request: a list of them is not executed
+    assert.match((await post(service().svc, [{ query: "{ hello }" }, { query: "{ hello }" }])).errors[0].message, /./);
   });
 
   it("reads the default of a variable", () => {

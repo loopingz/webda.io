@@ -20,7 +20,7 @@
               },
               "cost": {
                 "default": 100000,
-                "description": "Estimated number of values in the response: a field counts for one, plus one per 10 characters of its `query`, and what a list field selects counts once\nper item of the list — the `LIMIT` of its query (1000 without one, and never more than\n`maxOperationsPerRequest` for the query of a relation, which counts its results as operations), 10 for any other\nlist",
+                "description": "Estimated number of values in the response, all the operations of the document included: a field counts for one, plus one per 10 characters of its `query`, and what a list field selects counts once\nper item of the list — the `LIMIT` of its query (1000 without one, and never more than\n`maxOperationsPerRequest` for the query of a relation, which counts its results as operations), 10 for any other\nlist",
                 "type": "number"
               },
               "depth": {
@@ -38,8 +38,13 @@
                 "description": "Size of one `query` argument, in characters, whether it is written in the document or sent as a variable",
                 "type": "number"
               },
+              "filtersSize": {
+                "default": 100000,
+                "description": "Size of all the `query` arguments of a request, in characters: one used by several fields counts for each",
+                "type": "number"
+              },
               "messageSize": {
-                "default": 10485760,
+                "default": 1048576,
                 "description": "Size of one message received on the WebSocket, in bytes",
                 "type": "number"
               },
@@ -51,6 +56,11 @@
               "querySize": {
                 "default": 100000,
                 "description": "Size of the query text, in characters",
+                "type": "number"
+              },
+              "requestSize": {
+                "default": 1048576,
+                "description": "Size of the body of a request, in bytes: a larger one is answered 413 before it is parsed",
                 "type": "number"
               },
               "responseSize": {

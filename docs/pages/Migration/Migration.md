@@ -380,10 +380,11 @@ GraphQL too.
 
 The GraphQL service now refuses a request before it runs when it is over one of its
 [limits](../Modules/graphql/README.md#limits-of-a-request) (`QUERY_TOO_COMPLEX`): 100 000 characters, a depth of 20,
-1000 fields, 100 aliases, 10 operations in a document, 10 000 characters in a `query` argument, an estimated 100 000
-values in the response. A response over 10 MiB is replaced by a `RESPONSE_TOO_LARGE` error, and a WebSocket message over 10 MiB closes the socket (100 MiB
-before). What to check:
+1000 fields, 100 aliases, 10 operations in a document, 10 000 characters in a `query` argument and 100 000 in all of
+them, an estimated 100 000 values in the response. A body over 1 MiB is answered 413, a WebSocket message over 1 MiB
+closes the socket (100 MiB before), and a response over 10 MiB is replaced by a `RESPONSE_TOO_LARGE` error. What to check:
 
+- a mutation that sends more than 1 MiB: raise `limits.requestSize` (and `limits.messageSize`), or upload a file;
 - a client that batches more than 100 aliased fields in one request: raise `limits.aliases` (and
   `maxOperationsPerRequest` as before);
 - a query selecting many fields of a list without `LIMIT`: a list counts for 1000 objects, so add a `LIMIT` to the

@@ -28,6 +28,11 @@ import {
  */
 export interface GraphQLLimits {
   /**
+   * Size of the body of a request, in bytes: a larger one is answered 413 before it is parsed
+   * @default 1048576
+   */
+  requestSize: number;
+  /**
    * Size of the query text, in characters
    * @default 100000
    */
@@ -58,7 +63,12 @@ export interface GraphQLLimits {
    */
   filterSize: number;
   /**
-   * Estimated number of values in the response: a field counts for one, plus one per 10 characters of its `query`, and what a list field selects counts once
+   * Size of all the `query` arguments of a request, in characters: one used by several fields counts for each
+   * @default 100000
+   */
+  filtersSize: number;
+  /**
+   * Estimated number of values in the response, all the operations of the document included: a field counts for one, plus one per 10 characters of its `query`, and what a list field selects counts once
    * per item of the list — the `LIMIT` of its query (1000 without one, and never more than
    * `maxOperationsPerRequest` for the query of a relation, which counts its results as operations), 10 for any other
    * list
@@ -72,22 +82,24 @@ export interface GraphQLLimits {
   responseSize: number;
   /**
    * Size of one message received on the WebSocket, in bytes
-   * @default 10485760
+   * @default 1048576
    */
   messageSize: number;
 }
 
 /** The limits of a service that configures none */
 export const DEFAULT_LIMITS: GraphQLLimits = {
+  requestSize: 1024 * 1024,
   querySize: 100_000,
   depth: 20,
   fields: 1000,
   aliases: 100,
   operations: 10,
   filterSize: 10_000,
+  filtersSize: 100_000,
   cost: 100_000,
   responseSize: 10 * 1024 * 1024,
-  messageSize: 10 * 1024 * 1024
+  messageSize: 1024 * 1024
 };
 
 /** Items a list is assumed to hold when no query gives its page size */
@@ -219,7 +231,7 @@ function fieldDefinition(
  * @param definition - its definition
  * @param context - the variables of the request, and their defaults
  * @returns the query, undefined for a field that takes none, null when it cannot be known yet
- * @throws GraphQLError when it is longer than the limit
+ * @throws GraphQLError when it is longer than the limit, or the ones read so far are together
  */
 function fieldQuery(
   field: FieldNode,
@@ -238,6 +250,12 @@ function fieldQuery(
   if (query.length > context.filterSize) {
     throw limitError(`A \`${QUERY_ARGUMENT}\` argument is longer than the limit of ${context.filterSize} characters`);
   }
+  context.filterCharacters += query.length;
+  if (context.filterCharacters > context.filtersSize) {
+    throw limitError(
+      `The \`${QUERY_ARGUMENT}\` arguments are longer than the limit of ${context.filtersSize} characters in total`
+    );
+  }
   return query;
 }
 
@@ -246,6 +264,7 @@ function fieldQuery(
  * @param query - the query, null when it is not known
  * @param pages - the page sizes already read, by query
  * @returns the page size
+ * @throws GraphQLError when it overflows the call stack
  */
 function pageSize(query: string | null, pages: Map<string, number>): number {
   if (query === null) return MAX_QUERY_LIMIT;
@@ -253,7 +272,8 @@ function pageSize(query: string | null, pages: Map<string, number>): number {
   if (page === undefined) {
     try {
       page = Math.min(new WebdaQL.QueryValidator(query).getLimit(), MAX_QUERY_LIMIT);
-    } catch {
+    } catch (err) {
+      if (err instanceof RangeError) throw limitError(`A \`${QUERY_ARGUMENT}\` argument is nested too deep`);
       page = MAX_QUERY_LIMIT;
     }
     pages.set(query, page);
@@ -280,17 +300,21 @@ type CostContext = {
   defaults: Map<string, unknown>;
   /** The most characters of a `query` argument */
   filterSize: number;
+  /** The most characters of all the `query` arguments */
+  filtersSize: number;
+  /** Characters of the `query` arguments read so far */
+  filterCharacters: number;
   /** The most objects the query of a relation returns */
   relationPage: number;
   /** Page sizes already read, by query: each distinct query is parsed once */
   pages: Map<string, number>;
   /** Fragments being followed: a cycle counts for nothing, the validation refuses it */
   following: Set<string>;
-  /** The estimate stops once the cost of an operation, or the selections walked for all of them, are over it */
+  /** The estimate stops once the cost, or the selections walked, are over it */
   budget: number;
-  /** Cost of the operation so far */
+  /** Cost of the request so far */
   cost: number;
-  /** Selections walked so far, for all the operations */
+  /** Selections walked so far */
   walked: number;
 };
 
@@ -342,7 +366,8 @@ function addSelectionCost(
 }
 
 /**
- * Estimate how many values the response of a validated document holds: the largest of its operations
+ * Estimate how many values the response of a validated document holds, all its operations included: one
+ * budget for the request, whatever it is split into
  * @param schema - the schema
  * @param document - the validated document
  * @param variables - the variables of the request, as received
@@ -350,6 +375,7 @@ function addSelectionCost(
  * @param options.relationPage - the most objects the query of a relation returns
  * @param options.budget - the estimate stops above it
  * @param options.filterSize - the most characters of a `query` argument
+ * @param options.filtersSize - the most characters of all of them
  * @returns the estimate, Infinity when it takes more work than the budget
  * @throws GraphQLError when a `query` argument is longer than the limit
  */
@@ -357,13 +383,15 @@ export function estimateCost(
   schema: GraphQLSchema,
   document: DocumentNode,
   variables?: unknown,
-  options: { relationPage?: number; budget?: number; filterSize?: number } = {}
+  options: { relationPage?: number; budget?: number; filterSize?: number; filtersSize?: number } = {}
 ): number {
   const context: CostContext = {
     schema,
     relationPage: options.relationPage ?? MAX_QUERY_LIMIT,
     budget: options.budget ?? Infinity,
     filterSize: options.filterSize ?? DEFAULT_LIMITS.filterSize,
+    filtersSize: options.filtersSize ?? DEFAULT_LIMITS.filtersSize,
+    filterCharacters: 0,
     fragments: new Map(),
     variables: variables && typeof variables === "object" ? (variables as Record<string, unknown>) : {},
     defaults: new Map(),
@@ -375,19 +403,17 @@ export function estimateCost(
   for (const definition of document.definitions) {
     if (definition.kind === Kind.FRAGMENT_DEFINITION) context.fragments.set(definition.name.value, definition);
   }
-  let cost = 0;
   for (const definition of document.definitions) {
     if (definition.kind !== Kind.OPERATION_DEFINITION) continue;
-    context.cost = 0;
     context.defaults.clear();
     for (const { variable, defaultValue } of definition.variableDefinitions ?? []) {
       if (defaultValue?.kind === Kind.STRING) context.defaults.set(variable.name.value, defaultValue.value);
     }
     addSelectionCost(definition.selectionSet, schema.getRootType(definition.operation), undefined, 1, context);
     if (context.walked > context.budget) return Infinity;
-    cost = Math.max(cost, context.cost);
+    if (context.cost > context.budget) break;
   }
-  return cost;
+  return context.cost;
 }
 
 /**
@@ -482,8 +508,8 @@ export function prepareRequest(
     );
     if (invalid.length) return [...invalid];
     const { relationPage } = options;
-    const { cost: budget, filterSize } = limits;
-    cost = estimateCost(schema, document, request.variables, { relationPage, budget, filterSize });
+    const { cost: budget, filterSize, filtersSize } = limits;
+    cost = estimateCost(schema, document, request.variables, { relationPage, budget, filterSize, filtersSize });
   } catch (err) {
     return refusal(err);
   }

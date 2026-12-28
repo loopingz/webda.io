@@ -1,6 +1,5 @@
 import {
   Gauge,
-  getMachineId,
   Inject,
   JSONUtils,
   PubSubService,
@@ -15,6 +14,7 @@ import {
   WebContext
 } from "@webda/core";
 import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
 
 /**
  * Message going through our pub/sub
@@ -73,6 +73,11 @@ const SIGNATURE_PURPOSE = "webda:ClusterService:message:1\n";
  * Messages remembered to refuse them a second time
  */
 const MAX_SEEN_MESSAGES = 50000;
+
+/**
+ * Id of this process: the processes of one host, or of containers that share a machine id, are different members
+ */
+const PROCESS_ID = `${process.env.HOSTNAME || hostname()}-${process.pid}-${randomUUID()}`;
 
 /**
  * Milliseconds between two warnings of the same kind about the messages received
@@ -161,6 +166,16 @@ export class ClusterServiceParameters extends ServiceParameters {
 }
 
 /**
+ * Events of the ClusterService
+ */
+export type ClusterEvents = {
+  /**
+   * The events of the other members may be lost, after the pub/sub was interrupted: read again what they keep up to date
+   */
+  "ClusterService.MessagesMissed": {};
+};
+
+/**
  * Cluster service
  *
  * It will listen to all events and forward them to the pubsub
@@ -171,7 +186,10 @@ export class ClusterServiceParameters extends ServiceParameters {
  *
  * @WebdaModda
  */
-export class ClusterService<T extends ClusterServiceParameters = ClusterServiceParameters> extends Service<T> {
+export class ClusterService<T extends ClusterServiceParameters = ClusterServiceParameters> extends Service<
+  T,
+  ClusterEvents
+> {
   /**
    * Pub sub
    */
@@ -196,7 +214,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
     };
   } = Object.create(null);
   /**
-   * Emitter id
+   * Emitter id, unique per process
    */
   emitterId: string;
 
@@ -224,6 +242,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    */
   metrics: {
     members: Gauge;
+    pubsub_connected: Gauge;
   };
   /**
    * If service is ready
@@ -235,6 +254,24 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    * Timer of the keep alive
    */
   protected keepAliveTimer?: ReturnType<typeof setInterval>;
+  /**
+   * Listener of the interruptions of the pub/sub
+   */
+  protected onMissed = async (): Promise<void> => {
+    this.log("WARN", "The pub/sub was interrupted: the events of the other instances may be lost");
+    // The subscribers first: the keep alive waits for the pub/sub
+    await Promise.all([
+      this.emit("ClusterService.MessagesMissed", {}),
+      ...Object.entries(this.services).map(async ([name, service]) => {
+        try {
+          await service?.clusterEventsMissed();
+        } catch (err) {
+          this.log("ERROR", `${name} could not read again what the lost events keep up to date`, err);
+        }
+      }),
+      this.updateCluster()
+    ]);
+  };
   /**
    * Subscription to the pub/sub
    */
@@ -279,6 +316,11 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
     super.initMetrics();
     this.metrics.members = this.getMetric(Gauge, { name: "members", help: "Number of members in the cluster" });
     this.metrics.members.inc();
+    this.metrics.pubsub_connected = this.getMetric(Gauge, {
+      name: "pubsub_connected",
+      help: "1 when the messages of the other members are received, 0 during an interruption",
+      collect: () => this.metrics.pubsub_connected.set(this.pubSub?.isConnected() ? 1 : 0)
+    });
   }
 
   /**
@@ -358,6 +400,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    */
   protected subscribe(): void {
     this.consumer = this.pubSub.consume(this.handleMessage.bind(this));
+    this.pubSub.on("PubSub.MessagesMissed", this.onMissed);
     this.consumer.catch(err => {
       if (err !== "Cancelled") this.log("ERROR", "Cannot receive the messages of the cluster", err);
     });
@@ -369,6 +412,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
   async stop(): Promise<void> {
     this._ready = false;
     clearInterval(this.keepAliveTimer);
+    this.pubSub?.off("PubSub.MessagesMissed", this.onMissed);
     await this.consumer?.cancel();
     await super.stop();
   }
@@ -419,6 +463,9 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
 
   /**
    * Health-check endpoint returning 503 until the cluster is ready
+   *
+   * An interruption of the pub/sub only adds `degraded`, still with a 200: every instance has it at the same time, and
+   * each one still serves
    * @param ctx - incoming web context
    */
   @Route(".")
@@ -427,7 +474,15 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
       ctx.writeHead(503);
       return;
     }
-    ctx.write({ ready: true });
+    ctx.write(this.isDegraded() ? { ready: true, degraded: true } : { ready: true });
+  }
+
+  /**
+   * @override
+   * @returns whether the events of the other members are not received
+   */
+  isDegraded(): boolean {
+    return this._ready && !this.pubSub.isConnected();
   }
 
   /**
@@ -491,7 +546,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    */
   resolve(): this {
     super.resolve();
-    this.emitterId = getMachineId();
+    this.emitterId = PROCESS_ID;
     this.log("DEBUG", `Cluster emitterId ${this.emitterId}`);
     const packageInfo = useApplication().getPackageDescription();
     // By default we will send the package name and version and any CLUSTER_* variables

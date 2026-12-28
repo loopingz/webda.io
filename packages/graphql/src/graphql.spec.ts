@@ -22,6 +22,7 @@ import {
   unregisterOperationAuthorizer,
   useApplication,
   useContext,
+  useCore,
   useInstanceStorage,
   useRepository,
   useService,
@@ -600,6 +601,12 @@ class GraphQLServiceTest extends WebdaApplicationTest {
       for (let i = 0; i < 100 && !http.server?.listening; i++) {
         await new Promise(r => setTimeout(r, 20));
       }
+      // A service that could not be created is undefined, and may come before the HttpServer
+      const services = useCore().getServices() as any;
+      const { HttpServer } = services;
+      delete services.HttpServer;
+      services.Broken = undefined;
+      services.HttpServer = HttpServer;
       this.port = http.server.address().port;
     }
     return `ws://127.0.0.1:${this.port}/graphql`;

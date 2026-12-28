@@ -103,6 +103,26 @@ export class PostgresDialect implements SQLDialect {
   }
 
   /**
+   * duplicate_table, or a unique violation in the system catalogs: two connections create the same table, its row type,
+   * its sequence or its index
+   * @override
+   */
+  isCreatedMeanwhile(err: unknown): boolean {
+    const { code, schema } = (err ?? {}) as { code?: string; schema?: string };
+    return code === "42P07" || (code === "23505" && schema === "pg_catalog");
+  }
+
+  /**
+   * character_not_in_repertoire or untranslatable_character: PostgreSQL stores no NUL character. In the statement
+   * itself, as in a filter of a query, it ends the text sent to the server
+   * @override
+   */
+  isRefusedText(err: unknown, statement: string): boolean {
+    const { code } = (err ?? {}) as { code?: string };
+    return code === "22021" || code === "22P05" || (code !== undefined && statement.includes("\0"));
+  }
+
+  /**
    * unique_violation
    * @override
    */

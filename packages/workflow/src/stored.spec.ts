@@ -255,8 +255,14 @@ class StoredTest extends WorkflowTestBase {
       consume: (callback: any) => {
         consumer = callback;
         return { cancel: async () => {} };
+      },
+      on: (event: string, listener: any) => (missed = { event, listener }),
+      off: (event: string, listener: any) => {
+        assert.deepStrictEqual(missed, { event, listener });
+        missed = undefined;
       }
     };
+    let missed: any;
     useCore().getServices()["WorkflowSync"] = pubsub;
     const other = this.registerService(
       new WorkflowService(
@@ -274,9 +280,31 @@ class StoredTest extends WorkflowTestBase {
       await pubsub.sendMessage({});
       await pubsub.sendMessage(null);
       assert.strictEqual(other.getFlow(wf.name)?.version, wf.version);
+      // The message of a change is lost: read once the pub/sub is back
+      const deliver = consumer!;
+      consumer = async () => {};
+      const later = await this.save();
+      assert.strictEqual(other.getFlow(later.name), undefined);
+      assert.strictEqual(missed.event, "PubSub.MessagesMissed");
+      await missed.listener();
+      assert.strictEqual(other.getFlow(later.name)?.version, later.version);
+      const reload = other["reloadStored"];
+      const errors: string[] = [];
+      other.log = ((level: string, message: string) => void errors.push(`${level} ${message}`)) as any;
+      other["reloadStored"] = async () => {
+        throw new Error("store down");
+      };
+      await missed.listener();
+      assert.deepStrictEqual(errors, ["ERROR Cannot reload the stored workflows"]);
+      other["reloadStored"] = reload;
+      consumer = deliver;
+      // Started once
+      other["startSync"]();
+      assert.strictEqual(consumer, deliver);
     } finally {
       delete this.service.getParameters().syncPubSub;
       await other.stop();
+      assert.strictEqual(missed, undefined);
       delete useCore().getServices()["Workflow2"];
       delete useCore().getServices()["WorkflowSync"];
     }

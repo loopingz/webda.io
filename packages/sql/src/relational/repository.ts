@@ -18,7 +18,7 @@ import type {
   TablePlan
 } from "@webda/sql-schema";
 import { SQLComparisonExpression } from "../comparison.js";
-import { sqlString, sqlValue } from "../dialect.js";
+import { mapStatementError, sqlString, sqlValue } from "../dialect.js";
 import type { SQLClient } from "../dialect.js";
 import { SQLRepository } from "../repository.js";
 import { SQLColumnComparisonExpression, SQLConditionExpression } from "./comparison.js";
@@ -738,7 +738,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     }
     const violation = this.sql.isForeignKeyViolation(err);
     if (!violation) {
-      return err;
+      return mapStatementError(this.sql, q, err);
     }
     const relation = this.relationOfConstraint(violation.constraint);
     const what = relation ? `${relation.model}.${relation.attribute}` : (violation.constraint ?? "a foreign key");

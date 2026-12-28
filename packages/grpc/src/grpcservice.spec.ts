@@ -744,6 +744,28 @@ class GrpcServiceInitTest {
   }
 
   @test
+  async aServiceThatCannotBeCreatedDoesNotStopTheOthers() {
+    const interceptors: Function[] = [];
+    mockCoreServices = {
+      Broken: undefined,
+      HttpServer: { registerRequestInterceptor: (fn: Function) => interceptors.push(fn) }
+    };
+    const service = new GrpcService(
+      "testGrpc",
+      new GrpcServiceParameters().load({ protoFile: "/nonexistent/file.proto" })
+    );
+    const logs: string[] = [];
+    (service as any).log = (level: string, message: string) => logs.push(`${level} ${message}`);
+    try {
+      await service.init();
+    } finally {
+      mockCoreServices = {};
+    }
+    assert.strictEqual(interceptors.length, 1);
+    assert.ok(logs.some(line => /^WARN .*not created: Broken$/.test(line)));
+  }
+
+  @test
   async initLogsWarningWhenNoHttpServer() {
     // No services registered → init should log a warning but not throw.
     mockCoreServices = {};

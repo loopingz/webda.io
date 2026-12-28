@@ -205,6 +205,22 @@ when the operation succeeds, rolled back when it throws. An operation writing se
 - **Events before commit**: repository events (`Created`, `Updated`...) are emitted when the statement runs, before
   the commit: a listener may see data that is later rolled back.
 
+## Several instances
+
+- Instances that start at the same time on an empty database can create the same table together: the one that comes second
+  tries again.
+- `Webda/PostgresPubSub` uses `LISTEN`: PostgreSQL keeps no message for an instance that is not connected. After a restart
+  of the server, or a network failure, the instance connects again and emits `PubSub.MessagesMissed`: read again what the
+  messages keep up to date. A message sent during the interruption fails, and is not sent again. The `ClusterService` and
+  the `syncPubSub` of the `WorkflowService` use this event. The queue loses nothing: its messages are rows.
+- The `LISTEN` connection is checked with a query every `heartbeatInterval` (15000 ms): without an answer before the next
+  check, it is closed and opened again. A proxy can keep a connection open once the server behind it is gone.
+- A message that PostgreSQL did not accept within `publishTimeout` (10000 ms) fails, with an error in the log. It may
+  still be sent.
+- Opening a connection fails after 10 seconds, unless `connectionTimeoutMillis` is set in `postgresqlServer`.
+
+PostgreSQL stores no NUL character (`\u0000`): a value, a key or a filter with one is answered with a 400.
+
 ## Reference
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/postgres/`.

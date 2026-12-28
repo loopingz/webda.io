@@ -94,6 +94,11 @@ export function acquirePool(config: PoolConfig | undefined): pg.Pool {
 }
 
 /**
+ * Milliseconds to open a connection of a pool, unless `connectionTimeoutMillis` is set
+ */
+const CONNECT_TIMEOUT = 10000;
+
+/**
  * Create a `pg.Pool` that survives the loss of its connections.
  *
  * `pg.Pool` emits `error` when one of its idle connections dies (server restart, failover, terminated backend):
@@ -106,7 +111,26 @@ export function acquirePool(config: PoolConfig | undefined): pg.Pool {
  * @returns the pool, not registered
  */
 export function createPool(config: PoolConfig | undefined): pg.Pool {
-  const pool = new pg.Pool(SecretString.unwrap(config));
+  /**
+   * Gives up a server that accepts the connection without answering: it would hold its place in the pool for good. On
+   * the pool itself, `connectionTimeoutMillis` also limits the wait for a connection in use
+   */
+  class PoolClient extends pg.Client {
+    /**
+     * Create a client of the pool
+     * @param options - the options of the pool
+     */
+    constructor(options: PoolConfig) {
+      // The pool hides the password from a plain copy
+      super(
+        Object.create(null, {
+          ...Object.getOwnPropertyDescriptors(options),
+          connectionTimeoutMillis: { value: options.connectionTimeoutMillis ?? CONNECT_TIMEOUT, enumerable: true }
+        })
+      );
+    }
+  }
+  const pool = new pg.Pool({ Client: PoolClient, ...SecretString.unwrap(config) } as PoolConfig);
   pool.on("error", err => useLog("WARN", `PostgreSQL idle connection lost, reconnecting on next use: ${err.message}`));
   return pool;
 }

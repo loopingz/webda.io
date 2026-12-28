@@ -48,8 +48,9 @@ What `ClusterService` shares between the instances:
 - Only the store events and the events listed in `getClientEvents()` are accepted; the others are ignored and reported as unsynchronized code.
 - At most `maxMembers` other members (1000 by default) are listed; the events of the next ones are still handled.
 - A model event carries the whole stored object, `@serverOnly` attributes included.
-- A member is identified by the id of its machine: two processes on the same machine ignore each other.
+- A member is a process: its id is new at each start, also for two processes of one host or two containers of one image. An instance that stopped is listed until `ttl`. `GoogleCloudPubSub` names its subscription after the id of the machine: give a different `WEBDA_MACHINE_ID` to the processes that share one, or each message reaches only one of them.
 - When the pub/sub fails, the error is logged and the instance goes on; the messages that could not be sent are lost.
+- Once a pub/sub that reports it (PostgreSQL, socket) is connected again, the instance announces itself and emits `ClusterService.MessagesMissed`: events of the others may be lost. A service that keeps something they keep up to date listens to it and reads it again. A service that has `getClusterEvents()` overrides `clusterEventsMissed()`: the `IAMService` reads the policies again. During the interruption, the `/ready` endpoint of the service still answers 200, with `"degraded": true`, and the `pubsub_connected` metric is 0: every instance is interrupted at the same time, and each one still serves. The `healthPath` of the `HttpServer` has the same `"degraded": true`.
 
 ### Utility models and services
 

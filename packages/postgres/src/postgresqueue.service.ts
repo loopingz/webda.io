@@ -1,9 +1,11 @@
 import { MessageReceipt, Queue, QueueParameters } from "@webda/core";
+import { createIfMissing, mapStatementError } from "@webda/sql";
 import { CancelablePromise, JSONUtils } from "@webda/utils";
 import { useLog } from "@webda/workout";
 import pg, { ClientConfig, PoolConfig } from "pg";
+import { PostgresDialect } from "./dialect.js";
 import { acquirePool, connectSingleConnectionPool, releasePool } from "./pgpool.js";
-import { PostgresListener } from "./pglisten.js";
+import { HEARTBEAT_INTERVAL, PostgresListener } from "./pglisten.js";
 
 /**
  * Configuration for {@link PostgresQueueService}.
@@ -84,6 +86,15 @@ export class PostgresQueueParameters extends QueueParameters {
    * @default 500
    */
   reconnectDelay?: number;
+  /**
+   * Milliseconds between two checks of the LISTEN connection, 0 to disable them
+   *
+   * A server that does not answer until the next check is given up: the service connects again. The connection can
+   * stay open without it, behind a proxy for example.
+   *
+   * @default 15000
+   */
+  heartbeatInterval?: number;
 
   /**
    * @override
@@ -100,6 +111,7 @@ export class PostgresQueueParameters extends QueueParameters {
     this.notify ??= true;
     this.waitTimeout ??= 20;
     this.reconnectDelay ??= 500;
+    this.heartbeatInterval ??= HEARTBEAT_INTERVAL;
     return this;
   }
 }
@@ -154,6 +166,11 @@ export default class PostgresQueueService<
   protected notifications = 0;
 
   /**
+   * Tells the errors of PostgreSQL apart
+   */
+  protected readonly dialect = new PostgresDialect();
+
+  /**
    * Resolved table identifier. Validated at init to keep the table name
    * out of any literal SQL paths that aren't parameterizable.
    * @returns the table name
@@ -196,7 +213,8 @@ export default class PostgresQueueService<
    * receive query, if they're missing.
    */
   protected async ensureTable(): Promise<void> {
-    await this.client!.query(`
+    const create = (statement: string) => createIfMissing(this.client!, this.dialect, statement);
+    await create(`
       CREATE TABLE IF NOT EXISTS ${this.table} (
         id BIGSERIAL PRIMARY KEY,
         payload JSONB NOT NULL,
@@ -210,7 +228,7 @@ export default class PostgresQueueService<
     // sequential `locked_until < now()` filter at query time, which scans
     // the (small) set of currently-locked rows. Pending rows — the hot path
     // for healthy receive loops — get the index.
-    await this.client!.query(`
+    await create(`
       CREATE INDEX IF NOT EXISTS ${this.table}_pending_idx
       ON ${this.table} (id)
       WHERE locked_until IS NULL
@@ -224,16 +242,19 @@ export default class PostgresQueueService<
   async sendMessage(event: T): Promise<void> {
     if (!this.client) throw new Error("PostgresQueue not connected");
     this.metrics?.messages_sent?.inc();
-    if (!this.parameters.notify) {
-      await this.client.query(`INSERT INTO ${this.table} (payload) VALUES ($1::jsonb)`, [JSONUtils.stringify(event)]);
-      return;
+    const values = [JSONUtils.stringify(event)];
+    let statement = `INSERT INTO ${this.table} (payload) VALUES ($1::jsonb)`;
+    if (this.parameters.notify) {
+      // Same statement, so same transaction: the notification is delivered when the row is committed
+      statement = `WITH inserted AS (${statement} RETURNING id)
+      SELECT pg_notify($2, '') FROM inserted`;
+      values.push(this.channel);
     }
-    // Same statement, so same transaction: the notification is delivered when the row is committed
-    await this.client.query(
-      `WITH inserted AS (INSERT INTO ${this.table} (payload) VALUES ($1::jsonb) RETURNING id)
-      SELECT pg_notify($2, '') FROM inserted`,
-      [JSONUtils.stringify(event), this.channel]
-    );
+    try {
+      await this.client.query(statement, values);
+    } catch (err) {
+      throw mapStatementError(this.dialect, statement, err);
+    }
   }
 
   /**
@@ -325,6 +346,7 @@ export default class PostgresQueueService<
     const listener = new PostgresListener(this.parameters.postgresqlServer, this.channel, {
       name: "PostgresQueue",
       reconnectDelay: this.parameters.reconnectDelay!,
+      heartbeatInterval: this.parameters.heartbeatInterval,
       onNotification: () => {
         this.notifications++;
         this.wakeUp(true);

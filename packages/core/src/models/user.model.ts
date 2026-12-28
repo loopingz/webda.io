@@ -2,6 +2,7 @@ import { IOperationContext } from "../contexts/icontext.js";
 import { bind } from "@webda/ql";
 import { Password, V3_PASSWORD_MAPPED } from "./password.model.js";
 import { MFA } from "./mfa.model.js";
+import { markUndefinedRoles } from "../contexts/sessionroles.js";
 import { UserKeys } from "./userkeys.model.js";
 import { type ModelClass, type ModelEvents, type Settable, UuidModel, WEBDA_EVENTS } from "@webda/models";
 
@@ -173,7 +174,8 @@ export class User extends UuidModel {
   }
 
   /**
-   * Get roles
+   * Get roles: none by default, and the roles the application writes in the session are then kept. A model that
+   * overrides it decides the roles of the sessions of its users
    * @returns the list of results
    */
   getRoles(): string[] {
@@ -225,3 +227,4 @@ export class User extends UuidModel {
     return `User[${this.getUUID()}]`;
   }
 }
+markUndefinedRoles(User.prototype.getRoles);

@@ -14,6 +14,7 @@ import {
   modelKeyInput,
   MarkdownTimeout,
   prepareCreateInput,
+  refreshSessionRoles,
   sanitizeModelInput,
   sanitizeModelText,
   scopeAuthorizer,
@@ -292,6 +293,7 @@ async function checkModelOperation(
   } catch {
     throw permissionDenied();
   }
+  await refreshSessionRoles(opContext);
   if (
     !checkOperationPermission(opContext, primaryId, op) ||
     (session?.scopes !== undefined && !scopeMatches(session.scopes, primaryId))

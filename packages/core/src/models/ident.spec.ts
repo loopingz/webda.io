@@ -120,7 +120,7 @@ class IdentTest extends WebdaApplicationTest {
     );
     const session: any = {};
     const roles = await dummy.getRoles({
-      getCurrentUserId: () => "u1",
+      getCurrentUserId: () => "u2",
       getSession: () => session,
       getCurrentUser: async () => ({ getRoles: () => ["admin"] })
     });

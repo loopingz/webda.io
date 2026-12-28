@@ -9,6 +9,7 @@ import {
 } from "./icore.js";
 import { OperationContext } from "../contexts/operationcontext.js";
 import { DEFAULT_SANITIZE_OPTIONS, getSanitizeModes, type SanitizeModes } from "../contexts/sanitize.js";
+import { refreshSessionRoles } from "../contexts/sessionroles.js";
 import { WebContext } from "../contexts/webcontext.js";
 import * as WebdaError from "../errors/errors.js";
 import { MAX_VALIDATION_ERRORS, validateSchema, ValidationError } from "../schemas/hooks.js";
@@ -295,6 +296,7 @@ export async function probeOperation(
   }
   let error: Error | undefined;
   try {
+    await refreshSessionRoles(context);
     if (checkOperationPermission(context, operationId, operation)) {
       checkOperationMfa(context, operationId, operation);
       answer = await runAuthorizers(
@@ -1086,6 +1088,7 @@ async function checkOperation(context: OperationContext, operationId: string, pr
       }
     }
   }
+  await refreshSessionRoles(context);
   const streamed = hasStreamedInput(operation);
   const hasInput = !streamed && operation.input && operation.input !== "void";
   // Without an input to validate, everything is decided here

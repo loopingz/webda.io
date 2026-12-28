@@ -429,6 +429,13 @@ twice, an alias without anchor, or a text with braces that is not quoted (`name:
 In a `.jsonc` file with a comment, `\n`, `\t` and `\u0041` were read as the letters `n`, `t` and `u0041`. They are now read as in
 JSON. A string that JSON does not accept, with a line break or `\d`, is refused: write `\n` or `\\d`.
 
+## Patterns with alternatives
+
+`RegExpValidator`, `RegExpStringValidator` and `OriginFilter` compare a pattern with the whole value. In a pattern such as
+`https://a\.com|https://b\.com`, this was not true for each alternative: `https://a.com.example.org` was accepted. If you
+relied on it, write the longer pattern: `https://a\.com.*|https://b\.com`. The login redirects (`authorized_uris`) and
+the CORS filter of `website` do not use these patterns.
+
 ## Exclusions of the operations lists
 
 The `!` exclusions of the `operations` of a transport or of the `AuditService` were ignored once the application was

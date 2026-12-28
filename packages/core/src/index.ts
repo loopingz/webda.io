@@ -15,6 +15,7 @@ export * from "./contexts/simplecontext.js";
 export * from "./contexts/icontext.js";
 export * from "./contexts/execution.js";
 export * from "./contexts/scanbudget.js";
+export * from "./contexts/querybudget.js";
 export * from "./contexts/dryrun.js";
 export * from "./contexts/webcontext.js";
 export * from "./contexts/httpcontext.js";

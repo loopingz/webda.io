@@ -587,10 +587,11 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     scanBudget()?.take(offset + res.docs.length);
     const results: InstanceType<T>[] = [];
     let read = 0;
+    const steps = WebdaQL.evaluationBudget();
     for (const doc of res.docs) {
       const item = this.fromFirestore(doc.data());
       read++;
-      if (filter.eval(item) && results.push(item) >= limit) {
+      if (filter.eval(item, steps) && results.push(item) >= limit) {
         break;
       }
     }

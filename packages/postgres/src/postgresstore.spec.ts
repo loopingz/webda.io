@@ -2,7 +2,15 @@ import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import pg from "pg";
 import { vi } from "vitest";
-import { AndExpression, escape, WebdaQLError, PrependCondition, parse, toAggregationQuery } from "@webda/ql";
+import {
+  AndExpression,
+  escape,
+  WebdaQLError,
+  PrependCondition,
+  parse,
+  QueryValidator,
+  toAggregationQuery
+} from "@webda/ql";
 import {
   checkAggregation,
   checkCount,
@@ -26,7 +34,18 @@ import PostgresStore, { PostgresParameters } from "./postgresstore.service.js";
 import { PostgresDialect } from "./dialect.js";
 import { PostgresRepository } from "./sqlstore.js";
 
-import { AggA, AggB, Animal, Cat, Dog, PARITY_QUERIES, PARITY_ROWS, Row } from "@webda/sql/lib/test";
+import {
+  AggA,
+  AggB,
+  Animal,
+  Cat,
+  Dog,
+  LIKE_PARITY_PATTERNS,
+  LIKE_PARITY_VALUES,
+  PARITY_QUERIES,
+  PARITY_ROWS,
+  Row
+} from "@webda/sql/lib/test";
 
 const params = {
   postgresqlServer: {
@@ -644,6 +663,26 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
     // A bulk statement affects the same rows as the query
     assert.strictEqual(await repo.deleteMany("DELETE WHERE n < 2"), 1);
     assert.strictEqual(await repo.updateMany("UPDATE SET hit = TRUE WHERE b = FALSE"), 1);
+  }
+
+  @test
+  async likeParityWithMemory() {
+    const repo = new PostgresRepository<any>(Row as any, ["uuid"], this.store!.getClient(), "smoke_idents");
+    const rows = LIKE_PARITY_VALUES.map((s, index) => ({ uuid: `r${index}`, s }));
+    for (const row of rows) {
+      await repo.create({ ...row });
+    }
+    const differences: string[] = [];
+    for (const pattern of LIKE_PARITY_PATTERNS) {
+      const query = escape(["s LIKE ", ""], [pattern]);
+      const validator = new QueryValidator(query);
+      const memory = rows.filter(row => validator.eval(row)).map(row => row.uuid);
+      const postgres = (await repo.query(query)).results.map((o: any) => o.uuid);
+      if (memory.sort().join() !== postgres.sort().join()) {
+        differences.push(`${JSON.stringify(pattern)}: memory ${memory.join()} postgres ${postgres.join()}`);
+      }
+    }
+    assert.deepStrictEqual(differences, []);
   }
 
   @test

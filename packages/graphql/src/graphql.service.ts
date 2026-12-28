@@ -14,6 +14,8 @@ import {
   useRepository,
   isModelActionAllowed,
   queryModelWithPermissions,
+  renewQueryBudget,
+  runWithQueryBudget,
   countModelWithPermissions,
   type QueryTotal,
   getServerOnlyAttributes,
@@ -984,7 +986,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     this.countOperation(context);
     // A missing object and an object the caller may not read answer the same NOT_FOUND
     const modelInstance = await loadForAction(model, referenceKey(reference, model), context, "get");
-    return filter && !filter.eval(modelInstance, false) ? null : modelInstance;
+    return filter && !runWithQueryBudget(context, () => filter.eval(modelInstance, false)) ? null : modelInstance;
   }
 
   /**
@@ -1926,6 +1928,11 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     await enforceModelOperationPermission(model, context, "query", { query });
     const runQuery = () => queryModelWithPermissions(model, query, context);
     let result = await runQuery();
+    // The subscription outlives the request: each event is its own unit of work
+    const rerunQuery = () => {
+      renewQueryBudget(context);
+      return runQuery();
+    };
     // Evaluated on the created objects as they are stored: its literals are sanitized like the page query ones
     const queryInfo = new WebdaQL.QueryValidator(query);
     await sanitizeQueryLiterals(model, queryInfo);
@@ -1953,7 +1960,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       // Deleted is different as we need to return null
       Deleted: async (evt: RepositoryEvent) => {
         if (!result.results.find(e => evt.object_id === e.getUUID())) return;
-        result = await runQuery();
+        result = await rerunQuery();
         return result;
       },
       Created: async (evt: RepositoryEvent) => {
@@ -1964,7 +1971,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           (await isModelActionAllowed(evt.object, context, "get", model, "query"))
         ) {
           // Should check with the order by of the query to see if we need to recompute
-          result = await runQuery();
+          result = await rerunQuery();
           return result;
         }
         return;
@@ -2351,8 +2358,10 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
 
     // Opening a subscription, then each of its events, is a request of its own: it gets the whole budget
     const resetCounter = (_req: unknown, _id: string, _payload: unknown, args: { contextValue?: unknown }) => {
-      const operation = (args.contextValue as Partial<WebContext>).getExtension?.<GraphQLContextExtension>("graphql");
+      const context = args.contextValue as Partial<WebContext>;
+      const operation = context.getExtension?.<GraphQLContextExtension>("graphql");
       if (operation) operation.count = 0;
+      renewQueryBudget(context);
     };
     // Define the mechanism to handle the websocket
     this.wsHandler = makeServer({

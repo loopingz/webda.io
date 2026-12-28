@@ -25,7 +25,7 @@ import {
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
-import { PrependCondition } from "@webda/ql";
+import { getQueryLimits, PrependCondition, setQueryLimits } from "@webda/ql";
 import * as assert from "assert";
 import { vi } from "vitest";
 import { Kind } from "graphql";
@@ -838,6 +838,33 @@ class GraphQLServiceTest extends WebdaApplicationTest {
       });
       assert.strictEqual(seen, 15);
     } finally {
+      await client.dispose();
+    }
+  }
+
+  @test
+  async theStepsOfASubscriptionAreCountedPerEvent() {
+    await Classroom.ref("room").create({ name: "room" } as any);
+    await Course.ref("c1").create({ name: "a".repeat(100), classroom: "room" } as any);
+    const client = await this.client("test");
+    const maxSteps = getQueryLimits().maxSteps;
+    const subscription = `subscription { Classroom(uuid: "room") { name courses(query: "name LIKE '%a%b%'") { results { name } } } }`;
+    try {
+      // Enough for several events, and for none of them twenty times
+      setQueryLimits({ maxSteps: 2000 });
+      let seen = 0;
+      await this.subscribe(client, subscription, async (data, i) => {
+        assert.deepStrictEqual(data.Classroom.courses.results, []);
+        seen = i;
+        if (i === 40) return true;
+        await Classroom.ref("room").patch({ name: `room ${i}` } as any);
+      });
+      assert.strictEqual(seen, 40);
+      // One event is still bounded
+      setQueryLimits({ maxSteps: 50 });
+      assert.match(await this.refusal(() => this.subscribe(client, subscription, () => true)), /more than 50 steps/);
+    } finally {
+      setQueryLimits({ maxSteps });
       await client.dispose();
     }
   }

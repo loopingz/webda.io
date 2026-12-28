@@ -114,6 +114,45 @@ async function withinScanTime<R>(run: (options: { maxTimeMS?: number }) => Promi
 }
 
 /**
+ * ASCII characters that are not letters or digits: after a backslash each is itself in a PCRE expression
+ */
+const ASCII_PUNCTUATION = /[^A-Za-z0-9\u0080-\u{10ffff}]/gu;
+
+/**
+ * Regular expression of a LIKE pattern for MongoDB (PCRE), to use with the `s` option
+ *
+ * The expression is anchored at both ends, as LIKE is in SQL and in memory. Each `%` followed by text is an atomic
+ * group taking the leftmost place of that text: once placed it is never tried elsewhere, so a value that does not
+ * match is refused after one pass per wildcard instead of one per combination of places.
+ *
+ * @param like - the LIKE pattern
+ * @returns the regular expression source
+ */
+export function likeToMongoRegex(like: string): string {
+  // Segments between the `%`
+  const segments = [""];
+  for (const token of WebdaQL.parseLikePattern(like)) {
+    if (token.type === "any") {
+      segments.push("");
+    } else {
+      segments[segments.length - 1] +=
+        token.type === "one"
+          ? "."
+          : token.value.replace(ASCII_PUNCTUATION, char => (char === "\0" ? "\\x00" : `\\${char}`));
+    }
+  }
+  if (segments.length === 1) {
+    return `^${segments[0]}\\z`;
+  }
+  const last = segments.pop();
+  const middle = segments
+    .slice(1)
+    .map(segment => `(?>.*?${segment})`)
+    .join("");
+  return `^${segments[0]}${middle}.*${last}\\z`;
+}
+
+/**
  * Get a mongodb query object from WebdaQL
  * @param expression - the WebdaQL expression
  * @returns the MongoDB filter
@@ -165,7 +204,7 @@ export function mapExpression(expression: WebdaQL.Expression): any {
       case "IN":
         return { [attribute]: { $in: expression.value } };
       case "LIKE":
-        return { [attribute]: WebdaQL.ComparisonExpression.likeToRegex(<string>expression.value) };
+        return { [attribute]: { $regex: likeToMongoRegex(<string>expression.value), $options: "s" } };
       case "IS NULL":
         // Matches documents where the field is null or missing
         return { [attribute]: null };

@@ -495,7 +495,6 @@ class ComparisonExpression<T extends ComparisonOperator = ComparisonOperator>
   setAttributeValue(target: any): void;
 
   static getAttributeValue(target: any, attribute: string[]): any;
-  static likeToRegex(like: string): RegExp;
 }
 ```
 
@@ -614,24 +613,18 @@ const value = ComparisonExpression.getAttributeValue(
 console.log(value);  // "Alice"
 ```
 
-#### static likeToRegex()
+#### likeMatch()
 
-Convert LIKE pattern to RegExp.
+`LIKE` is evaluated by `likeMatch(value, pattern)`, exported by the package: the pattern matches the whole value,
+`%` is any run of characters, `_` is one character, `\%`, `\_` and `\\` are literal.
 
 ```typescript
-static likeToRegex(like: string): RegExp
-```
+import { likeMatch, parseLikePattern } from "@webda/ql";
 
-**Example:**
-```typescript
-const regex1 = ComparisonExpression.likeToRegex("John%");
-console.log(regex1);  // /John.*/
-
-const regex2 = ComparisonExpression.likeToRegex("test_");
-console.log(regex2);  // /test.{1}/
-
-console.log("Johnny".match(regex1));  // ["Johnny"]
-console.log("test1".match(regex2));   // ["test1"]
+likeMatch("Johnny", "John%");  // true
+likeMatch("Johnny", "John");   // false: the whole value must match
+likeMatch("test1", "test_");   // true
+parseLikePattern("a%\\_");     // [{type: "literal", value: "a"}, {type: "any"}, {type: "literal", value: "_"}]
 ```
 
 ### AndExpression
@@ -1019,10 +1012,9 @@ const expr = new ComparisonExpression("LIKE", "email", "%@example.com");
 console.log(expr.eval({ email: "user@example.com" }));  // true
 console.log(expr.toString());  // 'email LIKE "%@example.com"'
 
-// 7. LIKE regex conversion
-const regex = ComparisonExpression.likeToRegex("test_%");
-console.log("test_1".match(regex));  // ["test_1"]
-console.log("test_123".match(regex));  // ["test_123"]
+// 7. LIKE matching
+console.log(likeMatch("test_1", "test\\_%"));  // true
+console.log(likeMatch("testX1", "test\\_%"));  // false
 ```
 
 ## Error Handling

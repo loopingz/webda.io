@@ -1,4 +1,5 @@
 import { WebdaError } from "@webda/core";
+import { evaluationBudget, likeMatch, type EvaluationBudget } from "@webda/ql";
 import type { SQLClient, SQLDatabase } from "@webda/sql";
 import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 
@@ -134,6 +135,14 @@ export function bindArguments(db: DatabaseSync, sql: string, values: any[]): any
   return Object.keys(named).length ? [named] : bound;
 }
 
+/**
+ * SQL function matching a text with a LIKE pattern, registered by {@link SQLiteClient}
+ *
+ * SQLite runs in the process, and its GLOB compares a long segment again at each position of the text: a pattern
+ * holding more than a prefix is matched by the evaluator of `@webda/ql`, within the budget of the query.
+ */
+export const LIKE_FUNCTION = "webda_like";
+
 /** SQLITE_READONLY */
 const READONLY = 8;
 
@@ -154,6 +163,11 @@ export class SQLiteClient implements SQLClient {
   protected exclusive?: { isOwner: () => boolean; released: Promise<void> };
 
   /**
+   * Steps the running statement may still take in {@link LIKE_FUNCTION}
+   */
+  protected budget?: EvaluationBudget;
+
+  /**
    * Create a new SQLiteClient instance
    * @param db - the open database
    * @param cacheSize - max prepared statements kept
@@ -161,7 +175,11 @@ export class SQLiteClient implements SQLClient {
   constructor(
     public readonly db: DatabaseSync,
     protected readonly cacheSize: number = 256
-  ) {}
+  ) {
+    db.function(LIKE_FUNCTION, { deterministic: true }, (text, pattern) =>
+      text === null ? null : Number(likeMatch(String(text), String(pattern), (this.budget ??= evaluationBudget())))
+    );
+  }
 
   /**
    * Return the prepared statement, cached
@@ -255,6 +273,7 @@ export class SQLiteClient implements SQLClient {
    * @returns the execution result
    */
   protected run<R>(sql: string, execute: () => R): R {
+    this.budget = undefined;
     try {
       return execute();
     } catch (err: any) {

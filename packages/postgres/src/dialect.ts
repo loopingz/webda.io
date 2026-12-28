@@ -1,6 +1,7 @@
 import type { JSONType, SQLClient, SQLDialect, UpdatedAt } from "@webda/sql";
 import pg from "pg";
 import { sqlString, sqlValue } from "@webda/sql";
+import * as WebdaQL from "@webda/ql";
 import { parseQualifiedName, quoteIdent } from "./identifiers.js";
 
 const KEY = /^[A-Za-z0-9_]+$/;
@@ -80,9 +81,18 @@ export class PostgresDialect implements SQLDialect {
     return `(CASE WHEN jsonb_typeof(${json}) = 'array' THEN ${json} END) @> ${sqlValue(JSON.stringify([value]))}::jsonb`;
   }
 
-  /** @override */
+  /**
+   * The pattern is written again with `!` as its escape character: the wildcards are the ones
+   * `WebdaQL.parseLikePattern` reads, as the in-memory matcher does, and a backslash is an ordinary character
+   * @override
+   */
   like(text: string, pattern: string): string {
-    return `${text} LIKE ${sqlValue(pattern)}`;
+    const rendered = WebdaQL.renderLikePattern(pattern, {
+      any: "%",
+      one: "_",
+      literal: char => (char === "%" || char === "_" || char === "!" ? `!${char}` : char)
+    });
+    return `${text} LIKE ${sqlValue(rendered)} ESCAPE '!'`;
   }
 
   /** @override */

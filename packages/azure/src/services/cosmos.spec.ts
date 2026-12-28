@@ -205,6 +205,10 @@ class CosmosTest extends AzureTest {
       expect(sql.query).not.toContain("'a'");
     }
     expect(cosmosQuery(QL.parse("name = 'a' ORDER BY name DESC")).query).toContain('ORDER BY c["value"]["name"] DESC');
+    // A LIKE pattern is bound with its own escape character: `[`, `]` and `^` are not character classes
+    const like = cosmosQuery(QL.parse("name LIKE 'a\\%[b]^!_%'"));
+    expect(like.query).toMatch(/ LIKE @p0 ESCAPE '!'$/);
+    expect(like.parameters).toEqual([{ name: "@p0", value: "a!%![b!]!^!!_%" }]);
   }
 
   @test async rejectsUnsafeMutationsAndPreservesAtomicConditions() {

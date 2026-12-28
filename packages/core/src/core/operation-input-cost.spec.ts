@@ -252,9 +252,9 @@ class OperationInputCostTest extends WebdaApplicationTest {
       unknown.message,
       /^Unknown query body field x+\.\.\.\(999744 characters omitted\)\.\.\.x+: the WebdaQL/
     );
-    const q = `SELECT ${"y".repeat(100_000)}`;
+    const q = `SELECT ${"y".repeat(50_000)}`;
     const field = await this.refusedBody(JSON.stringify({ q }), "/c/companies", "PUT");
-    assert.match(field.message, /^Unknown field "y+\.\.\.\(99744 characters omitted\)\.\.\.y+"$/);
+    assert.match(field.message, /^Unknown field "y+\.\.\.\(49744 characters omitted\)\.\.\.y+"$/);
   }
 
   /** An ordinary error is answered as AJV gives it */

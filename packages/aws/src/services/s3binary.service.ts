@@ -532,14 +532,11 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
   }
 
   /**
-   * Reject a hash that is not lower-case hexadecimal of a bounded length: it names S3 keys
-   * @param hash - the binary hash
+   * Reject a hash that is not hexadecimal of a bounded length: it names S3 keys
+   * @param hash - the binary hash, already in lower case
    */
   protected checkHash(hash: string): void {
     checkBinaryHash(hash);
-    if (!/^[0-9a-f]+$/.test(hash)) {
-      throw new WebdaError.BadRequest("Invalid hash");
-    }
   }
 
   /**

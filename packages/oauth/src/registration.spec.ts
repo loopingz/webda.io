@@ -145,6 +145,38 @@ class RegistrationTest extends OAuthTest {
   }
 
   @test
+  async aClientMayAskForMoreThanItGets() {
+    const metadata = async () => (await this.get(await this.browser(), "/.well-known/oauth-authorization-server")).body;
+    const device = "urn:ietf:params:oauth:grant-type:device_code";
+    const parameters = useService<any>("OAuthServer").getParameters();
+    const { clients } = parameters;
+    // Every client is refused the device grant: it is not announced
+    parameters.clients = { ...clients, "webda-cli": null };
+    let announced = await metadata();
+    assert.deepStrictEqual(announced.grant_types_supported, ["authorization_code", "refresh_token"]);
+    assert.strictEqual(announced.device_authorization_endpoint, undefined);
+    parameters.clients = clients;
+    announced = await metadata();
+    assert.deepStrictEqual(announced.grant_types_supported, ["authorization_code", "refresh_token", device]);
+    assert.strictEqual(announced.device_authorization_endpoint, "http://test.webda.io/oauth/device_authorization");
+    // An editor asks for what is announced
+    const res = await this.register({
+      client_name: "Visual Studio Code",
+      client_uri: "https://code.visualstudio.com",
+      grant_types: announced.grant_types_supported,
+      response_types: ["code", "id_token"],
+      redirect_uris: ["https://insiders.vscode.dev/redirect", "https://vscode.dev/redirect", "http://127.0.0.1:33418/"],
+      token_endpoint_auth_method: "none",
+      application_type: "native"
+    });
+    assert.strictEqual(res.status, 201, JSON.stringify(res.body));
+    assert.deepStrictEqual(res.body.grant_types, ["authorization_code", "refresh_token"]);
+    assert.deepStrictEqual(res.body.response_types, ["code"]);
+    const refused = await this.form("/oauth/device_authorization", { client_id: res.body.client_id, scope: "Task.*" });
+    assert.strictEqual(refused.body.error, "unauthorized_client", JSON.stringify(refused.body));
+  }
+
+  @test
   async registerEchoesClientAndLogoUri() {
     const res = await this.register({
       client_name: "Site",

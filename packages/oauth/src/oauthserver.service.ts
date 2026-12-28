@@ -41,7 +41,7 @@ import {
 } from "@webda/core";
 import { countAttempts, recordAttempt } from "./attempts.js";
 import { OAuthError } from "./errors.js";
-import { parseRegistration } from "./registration.js";
+import { GRANT_TYPES, parseRegistration, RESPONSE_TYPES } from "./registration.js";
 import {
   cleanLabel,
   ClientRegistry,
@@ -629,6 +629,8 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     const base = `${issuer}${this.parameters.url}`;
     const operations = this.findOperationsTransport();
     const jwks = useCrypto().getJWKSUrl();
+    // Announced only when a client may use it: the others would ask for it and be refused
+    const device = Object.values(this.parameters.clients).some(client => client?.deviceFlow === true);
     // Without a configured issuer the document depends on the loopback host used: no shared cache keeps it
     ctx.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store", Vary: "Host" });
     ctx.write(
@@ -638,10 +640,10 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
         token_endpoint: `${base}/token`,
         revocation_endpoint: `${base}/revoke`,
         jwks_uri: jwks ? `${issuer}${jwks}` : undefined,
-        device_authorization_endpoint: `${base}/device_authorization`,
+        device_authorization_endpoint: device ? `${base}/device_authorization` : undefined,
         registration_endpoint: this.registrationOpen() ? `${base}/register` : undefined,
-        response_types_supported: ["code"],
-        grant_types_supported: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"],
+        response_types_supported: RESPONSE_TYPES,
+        grant_types_supported: [...GRANT_TYPES, ...(device ? [DEVICE_GRANT] : [])],
         code_challenge_methods_supported: ["S256"],
         token_endpoint_auth_methods_supported: ["none"],
         scopes_supported: this.scopesSupported(),
@@ -735,8 +737,8 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
         client_uri: client.clientUri,
         logo_uri: client.logoUri,
         redirect_uris: client.redirect_uris,
-        grant_types: ["authorization_code", "refresh_token"],
-        response_types: ["code"],
+        grant_types: GRANT_TYPES,
+        response_types: RESPONSE_TYPES,
         token_endpoint_auth_method: "none",
         scope
       };

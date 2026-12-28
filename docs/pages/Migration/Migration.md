@@ -620,6 +620,8 @@ See [@webda/oauth](../Modules/oauth/README.md#issuer).
   dot, or one of `clientRedirectSchemes`: `cursor`, `vscode` and `vscode-insiders` by default. Add the scheme of your
   native application there if it has no dot, with the default ones you still need. A client already registered keeps its
   redirect URIs. A metadata document client loses the ones that are not accepted, and keeps its sessions.
+- **The device grant is announced** in the metadata of the server only when a client of the configuration has
+  `deviceFlow: true`. A registration that asks for it is accepted, and answered with the grants the client has.
 - **Metadata documents** are read on port 443: list the others in `clientMetadataPorts`. An address is limited to 20
   unknown clients per 10 minutes (`clientMetadataRateLimit`), an IPv6 /56 to 40 and a /48 to 80: set `trustedProxies`
   behind a reverse proxy.

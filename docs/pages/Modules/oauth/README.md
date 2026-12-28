@@ -123,6 +123,9 @@ sent the user to.
   `client.verified: false`, and `client.published: true` for a document, with the host that publishes it in `client.host`.
   A name without a visible letter or digit is replaced.
 
+A registration may ask for more grants than a registered client gets, the device grant for example: the response has the
+ones it got ([RFC 7591 §3.2.1](https://www.rfc-editor.org/rfc/rfc7591#section-3.2.1)).
+
 The redirect URIs of the last two are `https`, `http` on a loopback host, or a private-use scheme named after a domain
 (`com.example.app:/callback`, [RFC 8252 §7.1](https://www.rfc-editor.org/rfc/rfc8252#section-7.1)). `clientRedirectSchemes`
 lists the schemes without a dot accepted too, `cursor`, `vscode` and `vscode-insiders` by default. Your list replaces it.

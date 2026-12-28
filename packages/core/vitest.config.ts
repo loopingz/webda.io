@@ -72,6 +72,7 @@ export default defineConfig({
       "src/services/cron.spec.ts",
       "src/services/cryptoservice.spec.ts",
       "src/services/cryptorotation.spec.ts",
+      "src/services/cryptopurpose.spec.ts",
       "src/services/cryptoconfiguration.spec.ts",
       "src/services/pki.encrypter.spec.ts",
       "src/services/secretscheck.spec.ts",

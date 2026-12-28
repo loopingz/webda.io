@@ -65,6 +65,8 @@ class ClockedTest extends WebdaApplicationTest {
     }
     Object.assign(crypto, { keys: undefined, current: undefined, age: undefined, storedCurrent: undefined });
     Object.assign(crypto, { reencrypted: undefined, warned: new Set(), unknownKeyReload: 0, jwks: {} });
+    crypto.derivedKeys.clear();
+    crypto.unwrapped.clear();
     crypto.nextRefresh = this.clock + 60 * 1000;
     await crypto.createFirstKey();
   }
@@ -167,7 +169,7 @@ class CryptoRotationTest extends ClockedTest {
     // The previous key still verifies
     assert.strictEqual((await crypto.jwtVerify(token)).sub, "u1");
     assert.ok((await crypto.jwtSign({})).length > 0);
-    assert.strictEqual(crypto.getJWTHeader(await crypto.jwtSign({})).kid, `S${id}`);
+    assert.strictEqual(crypto.getJWTHeader(await crypto.jwtSign({})).kid, `H${id}`);
     // Not again before the new key is old
     this.clock += 29 * DAY;
     assert.strictEqual((await crypto.getCurrentKeys()).id, id);
@@ -339,7 +341,7 @@ class CryptoRotationTest extends ClockedTest {
     // The loaded keys keep signing and verifying
     assert.strictEqual((await crypto.getCurrentKeys()).id, first);
     assert.strictEqual((await crypto.jwtVerify(token)).sub, "u1");
-    assert.strictEqual(crypto.getJWTHeader(await crypto.jwtSign({})).kid, `S${first}`);
+    assert.strictEqual(crypto.getJWTHeader(await crypto.jwtSign({})).kid, `H${first}`);
     // Reading works again, writing does not
     stubs[0].restore();
     this.clock += 61 * 1000;
@@ -403,6 +405,7 @@ class CryptoRotationTest extends ClockedTest {
     const first = crypto.current;
     const token = await crypto.jwtSign({ sub: "u1" });
     const asymmetric = await crypto.jwtSign({ sub: "u1" }, { algorithm: "RS256" });
+    assert.strictEqual((await crypto.jwtVerify(asymmetric, { algorithm: "RS256" })).sub, "u1");
     const hmac = await crypto.hmac("data");
     const encrypted = await crypto.encrypt(SECRET);
     assert.strictEqual(crypto.getKeyExpiration(first), undefined);
@@ -420,7 +423,7 @@ class CryptoRotationTest extends ClockedTest {
     // Past its lifespan
     this.clock += 2 * DAY;
     await assert.rejects(() => crypto.jwtVerify(token), /Unknown key/);
-    await assert.rejects(() => crypto.jwtVerify(asymmetric), /Unknown key/);
+    await assert.rejects(() => crypto.jwtVerify(asymmetric, { algorithm: "RS256" }), /Unknown key/);
     assert.strictEqual(await crypto.hmacVerify("data", hmac), false);
     await assert.rejects(() => crypto.hmac("data", first), /Unknown key/);
     assert.deepStrictEqual(
@@ -503,22 +506,22 @@ class CryptoRotationTest extends ClockedTest {
     await crypto.rotate();
     const second = crypto.current;
     const kid = async () => [
-      crypto.getJWTHeader((await Ident.ref(Ident.key("enc1", "google")).get()).tokens.__ciphertext).kid,
-      crypto.getJWTHeader((await User.ref("u-reencrypt").get()).mfa.totp.__ciphertext).kid
+      (await Ident.ref(Ident.key("enc1", "google")).get()).tokens.__ciphertext.split(".")[1],
+      (await User.ref("u-reencrypt").get()).mfa.totp.__ciphertext.split(".")[1]
     ];
-    assert.deepStrictEqual(await kid(), [`S${first}`, `S${first}`]);
+    assert.deepStrictEqual(await kid(), [first, first]);
     // Count only
     report = await crypto.reencryptStores({ dryRun: true });
     assert.strictEqual(report.reencrypted, 2);
     assert.strictEqual(report.complete, false);
-    assert.deepStrictEqual(await kid(), [`S${first}`, `S${first}`]);
+    assert.deepStrictEqual(await kid(), [first, first]);
     assert.strictEqual((await useRegistry().get<any>("keys")).reencrypted, parseInt(first, 36));
     // For real, every model
     report = await crypto.reencryptStores({ all: true });
     assert.strictEqual(report.reencrypted, 2);
     assert.strictEqual(report.failed, 0);
     assert.strictEqual(report.complete, true);
-    assert.deepStrictEqual(await kid(), [`S${second}`, `S${second}`]);
+    assert.deepStrictEqual(await kid(), [second, second]);
     assert.strictEqual((await useRegistry().get<any>("keys")).reencrypted, parseInt(second, 36));
     assert.deepStrictEqual(await (await Ident.ref(Ident.key("enc1", "google")).get()).tokens.get(), SECRET);
     assert.strictEqual((await (await User.ref("u-reencrypt").get()).mfa.totp.get()).secret, "JBSWY3DPEHPK3PXP");
@@ -595,7 +598,7 @@ class CryptoRotationTest extends ClockedTest {
     let deep: any = { __ciphertext: stored.tokens.__ciphertext };
     for (let i = 0; i < 10; i++) deep = { deep };
     values.deep = deep;
-    assert.strictEqual(await (crypto as any).reencryptValues(values, report, false, "test"), false);
+    assert.strictEqual(await (crypto as any).reencryptValues(stored, values, "values", report, "test"), false);
     assert.strictEqual(crypto.needsReencryption("not-a-token"), true);
   }
 
@@ -611,19 +614,19 @@ class CryptoRotationTest extends ClockedTest {
     await detached.set(SECRET);
     this.clock += 1000;
     await crypto.rotate();
-    const kid = `S${crypto.current}`;
+    const kid = crypto.current;
     // Read from the store: saved with the current key
     const loaded = await Ident.ref(key).get();
-    assert.notStrictEqual(crypto.getJWTHeader(loaded.tokens.__ciphertext).kid, kid);
+    assert.notStrictEqual(loaded.tokens.__ciphertext.split(".")[1], kid);
     assert.deepStrictEqual(await loaded.tokens.get(), SECRET);
-    assert.strictEqual(crypto.getJWTHeader(loaded.tokens.__ciphertext).kid, kid);
+    assert.strictEqual(loaded.tokens.__ciphertext.split(".")[1], kid);
     const stored = await Ident.ref(key).get();
     assert.strictEqual(stored.tokens.__ciphertext, loaded.tokens.__ciphertext);
     assert.deepStrictEqual(await stored.tokens.get(), SECRET);
     assert.strictEqual(stored.tokens.__ciphertext, loaded.tokens.__ciphertext);
     // Without a model: in memory
     assert.deepStrictEqual(await detached.get(), SECRET);
-    assert.strictEqual(crypto.getJWTHeader(detached.__ciphertext).kid, kid);
+    assert.strictEqual(detached.__ciphertext.split(".")[1], kid);
     // The value is still returned when it cannot be saved
     this.clock += 1000;
     await crypto.rotate();
@@ -631,7 +634,7 @@ class CryptoRotationTest extends ClockedTest {
       throw new Error("Store unavailable");
     });
     assert.deepStrictEqual(await stored.tokens.get(), SECRET);
-    assert.strictEqual(crypto.getJWTHeader(stored.tokens.__ciphertext).kid, `S${crypto.current}`);
+    assert.strictEqual(stored.tokens.__ciphertext.split(".")[1], crypto.current);
   }
 
   @test

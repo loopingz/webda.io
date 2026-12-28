@@ -92,6 +92,16 @@ export class CookieOptions implements Omit<CookieSerializeOptions, "domain"> {
 }
 
 /**
+ * Purpose of the token of a cookie: no other token of the application, and no cookie of another name, is
+ * accepted in its place
+ * @param name - the cookie name
+ * @returns the purpose
+ */
+function cookiePurpose(name: string): string {
+  return `cookie:${name}`;
+}
+
+/**
  * Object that handle the session
  *
  * To get stateless server the session is encrypted inside a cookie, so you should not store large amount of data in it
@@ -146,7 +156,7 @@ export class SecureCookie {
 
     try {
       const header = useCrypto().getJWTHeader(raw);
-      const verified = await useCrypto().jwtVerify(raw, options);
+      const verified = await useCrypto().jwtVerify(raw, { ...options, purpose: cookiePurpose(name) });
       if (
         (header?.typ && header.typ !== "JWT") ||
         !verified ||
@@ -182,7 +192,7 @@ export class SecureCookie {
     options?: JWTOptions,
     cookieOptions?: Partial<CookieOptions>
   ) {
-    const value = await useCrypto().jwtSign(Object.assign({}, data), options);
+    const value = await useCrypto().jwtSign(Object.assign({}, data), { ...options, purpose: cookiePurpose(name) });
     this.sendCookie(context, name, value, new CookieOptions(cookieOptions, context.getHttpContext()));
   }
 

@@ -242,7 +242,7 @@ module that requires a plain string.
 
 | Name       | Package          | Key                                                                       | Use it for                                     |
 | ---------- | ---------------- | ------------------------------------------------------------------------- | ---------------------------------------------- |
-| `local`    | `@webda/core`    | the machine id, or the `WEBDA_MACHINE_ID` variable                        | local development secrets, never shared        |
+| `local`    | `@webda/core`    | the machine id, or the `WEBDA_MACHINE_ID` variable: not a secret          | development only: hides a value, protects none |
 | `password` | `@webda/runtime` | a password, from `WEBDA_CONFIG_PASSWORD` or a prompt                      | small teams sharing a password out of band     |
 | `gcp`      | `@webda/gcp`     | a Google Cloud KMS key, `WEBDA_GCP_KMS_KEY` to encrypt                    | production, access managed by IAM              |
 | `pki`      | `@webda/core`    | RSA key pairs: public keys in the repository, private keys in the runtime | anyone encrypts, only the application decrypts |
@@ -251,8 +251,11 @@ module that requires a plain string.
 An encrypter is available once its package is a dependency of the application: the package registers it when the
 application loads its modules.
 
-- **local**: a value encrypted on one machine can only be decrypted on the same machine. Set the same
-  `WEBDA_MACHINE_ID` on several machines (or in a container) to share it.
+- **local**: the key is derived from the machine id, which every user and process of the machine can read (in a
+  container it is `WEBDA_MACHINE_ID`, or the host name). It keeps a value out of sight of someone who only reads the
+  file, on a developer machine, and **protects against nothing else**: whoever reads the machine id decrypts every
+  value. Do not deploy with it: use `pki` or the encrypter of a key management service. The application logs a
+  warning when it decrypts a `local` value outside of debug mode.
 - **password**: the password is read from `WEBDA_CONFIG_PASSWORD`, otherwise asked once in the terminal. A server
   needs the environment variable.
 - **gcp**: encrypting needs `WEBDA_GCP_KMS_KEY=projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>`
@@ -420,8 +423,10 @@ webda -d production config encrypt -f k8s/webda.jsonc --migrate gcp
 
 Without a name, `--migrate` re-encrypts them with the [default encrypter](#default-encrypter).
 
-Re-encrypt every encrypted value with its own encrypter, to its current format (values written by earlier versions use an
-older unauthenticated format, still readable), or to the active key for `pki`:
+Re-encrypt every encrypted value with its own encrypter, to its current format, or to the active key for `pki`.
+Values written by earlier versions of `local` and `password` use a format that is not authenticated (an altered
+value decrypts to something else without error): the application refuses them, and this command upgrades them. To
+keep reading them meanwhile, set `parameters.configurationEncryption.encrypters.<local|password>.allowLegacy: true`.
 
 ```bash
 webda -d production config encrypt -f k8s/webda.jsonc --upgrade

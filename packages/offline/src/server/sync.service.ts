@@ -5,12 +5,17 @@ import {
   ServiceParameters,
   WebdaError,
   assertFilterOnly,
+  checkModelParent,
   checkModelPermission,
+  checkModelReparent,
+  createModel,
+  getParentRelation,
   isInstanceRestricted,
   isModelRestricted,
   assertVisibleFields,
   serializeSubjectKey,
   parseSubjectKey,
+  prepareCreateInput,
   useApplication,
   useModel,
   useContext,
@@ -145,6 +150,11 @@ function withoutUnsafeKeys(value: any): any {
 }
 
 /**
+ * Deleted objects remembered between the `Delete` and `Deleted` events of a repository, at most
+ */
+const MAX_PENDING_DELETES = 1000;
+
+/**
  * Seq width: epoch milliseconds zero-padded to 15 digits
  */
 const SEQ_WIDTH = 15;
@@ -170,9 +180,24 @@ export class SyncService extends Service<SyncServiceParameters> {
    */
   protected ownBumps = new WeakSet<object>();
   /**
-   * The Sync.Push write in progress: only the events it raises carry its mutationId
+   * The Sync.Push write in progress: only the events it raises carry its mutationId, and the first write of the
+   * pushed object is conditioned on `rev`, the revision the mutation was checked against
    */
-  protected pushContext = new AsyncLocalStorage<{ id: string; mutationId: string }>();
+  protected pushContext = new AsyncLocalStorage<{
+    id: string;
+    mutationId: string;
+    key?: string;
+    rev?: any;
+    logged?: boolean;
+  }>();
+  /**
+   * Repositories whose writes are logged, and conditioned during a Sync.Push
+   */
+  protected hooked = new WeakSet<object>();
+  /**
+   * Objects being deleted, by reference id: what the tombstone keeps to tell who could read them
+   */
+  protected deleting = new Map<string, any>();
   /**
    * Instance id used in seq
    */
@@ -216,7 +241,7 @@ export class SyncService extends Service<SyncServiceParameters> {
       if (restricted.length) {
         throw new Error(`SyncService: model ${id} cannot be synced, its @Restrict covers ${restricted.join(" and ")}`);
       }
-      this.hook(id, model);
+      this.hook(id, useRepository(model));
     }
     try {
       await this.prune();
@@ -310,11 +335,19 @@ export class SyncService extends Service<SyncServiceParameters> {
    * @param key - the canonical key
    * @param op - the kind of write
    * @param rev - the revision after the write, when known
+   * @param snapshot - the object a delete removed
    */
-  protected async append(modelId: string, key: string, op: "upsert" | "delete", rev?: number): Promise<void> {
+  protected async append(
+    modelId: string,
+    key: string,
+    op: "upsert" | "delete",
+    rev?: number,
+    snapshot?: any
+  ): Promise<void> {
     const id = refId({ model: modelId, key });
     const store = this.pushContext.getStore();
     const mutationId = store?.id === id ? store.mutationId : undefined;
+    if (store?.id === id) store.logged = true;
     const seq = this.nextSeq();
     await SyncChange.create({
       seq,
@@ -323,6 +356,7 @@ export class SyncService extends Service<SyncServiceParameters> {
       rev,
       op,
       mutationId,
+      snapshot,
       timestamp: new Date()
     } as any);
     this.changes.emit("change", { model: modelId, key, seq });
@@ -351,11 +385,16 @@ export class SyncService extends Service<SyncServiceParameters> {
 
   /**
    * Maintain `_rev` and log every write of a synced model
+   *
+   * Called for the repository of each synced model, then for the one of a subclass the first time a Sync.Push
+   * writes one of its objects: the model writes with its own repository.
    * @param modelId - the model identifier
-   * @param model - the model class
+   * @param repo - the repository
    */
-  protected hook(modelId: string, model: any): void {
-    const repo: any = useRepository(model);
+  protected hook(modelId: string, repo: any): void {
+    if (this.hooked.has(repo)) return;
+    this.hooked.add(repo);
+    this.unsubscribers.push(() => this.hooked.delete(repo));
     const fields = this.pkFields(modelId);
     const keyOf = (pk: unknown) => serializeSubjectKey(fields, pk);
     const currentRev = async (pk: unknown) => {
@@ -373,7 +412,7 @@ export class SyncService extends Service<SyncServiceParameters> {
         if (!this.revved.has(object)) object._rev = (await currentRev(object_id)) + 1;
       },
       Patch: async ({ object_id, object }) => {
-        if (!this.revved.has(object)) object._rev = (await currentRev(object_id)) + 1;
+        object._rev = (await currentRev(object_id)) + 1;
       },
       PartialUpdate: async ({ partial_update }) => {
         const increments = partial_update?.increments;
@@ -399,12 +438,36 @@ export class SyncService extends Service<SyncServiceParameters> {
           await this.append(modelId, key, "upsert");
         });
       },
-      Deleted: ({ object_id }) => this.safely(modelId, keyOf(object_id), key => this.append(modelId, key, "delete"))
+      Delete: async ({ object_id }) => {
+        const key = keyOf(object_id);
+        if (key === undefined) return;
+        const id = refId({ model: modelId, key });
+        this.deleting.delete(id);
+        try {
+          const object = await repo.get(object_id);
+          // Plain data: the tombstone is stored, and outlives the object
+          if (object) this.deleting.set(id, JSON.parse(JSON.stringify({ ...object })));
+        } catch {
+          // Nothing to delete: the tombstone will have no snapshot
+        }
+        // A delete that failed never reaches Deleted: its entry leaves with the oldest ones
+        while (this.deleting.size > MAX_PENDING_DELETES) {
+          this.deleting.delete(this.deleting.keys().next().value as string);
+        }
+      },
+      Deleted: ({ object_id }) =>
+        this.safely(modelId, keyOf(object_id), key => {
+          const id = refId({ model: modelId, key });
+          const snapshot = this.deleting.get(id);
+          this.deleting.delete(id);
+          return this.append(modelId, key, "delete", undefined, snapshot);
+        })
     };
     for (const [event, listener] of Object.entries(listeners)) {
       repo.on(event, listener);
       this.unsubscribers.push(() => repo.off(event, listener));
     }
+    this.condition(repo, fields);
     for (const method of ["deleteMany", "updateMany"]) {
       const original = repo[method];
       if (typeof original !== "function") continue;
@@ -415,6 +478,36 @@ export class SyncService extends Service<SyncServiceParameters> {
             "WARN",
             `${method} on synced model ${modelId} is not logged: call SyncService.touch() or clients only see it after a resync`
           );
+        }
+        return original.apply(repo, args);
+      };
+      this.unsubscribers.push(() => (repo[method] = original));
+    }
+  }
+
+  /**
+   * Make the first write a Sync.Push mutation does to its object conditional on the revision it was checked against
+   *
+   * The mutation is applied by the `patch()` or `delete()` of the model, which know nothing of revisions: the
+   * condition is added where they reach the repository, so a change made meanwhile by someone else is a conflict
+   * and never overwritten.
+   * @param repo - the repository of the model
+   * @param fields - the primary key fields of the model
+   */
+  protected condition(repo: any, fields: string[]): void {
+    // Position of `conditionField` in the arguments, `condition` follows it
+    for (const [method, at] of Object.entries({ patch: 2, delete: 1, update: 1 })) {
+      const original = repo[method];
+      repo[method] = (...args: any[]) => {
+        const store = this.pushContext.getStore();
+        if (store?.key !== undefined && !args[at]) {
+          const pk = method === "update" ? repo.getPrimaryKey(args[0]) : args[0];
+          if (serializeSubjectKey(fields, pk) === store.key) {
+            args[at] = "_rev";
+            args[at + 1] = store.rev;
+            // The first write only: what the model writes next follows its own change
+            store.key = undefined;
+          }
         }
         return original.apply(repo, args);
       };
@@ -527,7 +620,28 @@ export class SyncService extends Service<SyncServiceParameters> {
   }
 
   /**
+   * Whether the current caller could read an object a delete removed, from the snapshot its tombstone keeps
+   * @param modelId - the model identifier
+   * @param snapshot - the object as it was stored, undefined when the delete was not seen (a bulk delete)
+   * @returns true when the caller could read it: only then is it told the object is gone
+   */
+  protected async couldRead(modelId: string, snapshot: any): Promise<boolean> {
+    if (!snapshot || typeof snapshot !== "object") return false;
+    try {
+      const ghost = new (useModel(modelId) as any)();
+      ghost.load(snapshot);
+      return await this.canRead(ghost, modelId);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Changes of the scoped objects since `cursor`
+   *
+   * A caller only learns about objects it may read: an object it may read is an upsert when it is in a scope and
+   * an eviction otherwise, a deleted object is an eviction when the caller could read it, and an object it may not
+   * read is left out, whatever happened to it.
    * @param scopes - the sync scopes
    * @param cursor - the cursor of the previous pull, absent for the first one
    * @param limit - page size (capped by pageSize)
@@ -566,12 +680,19 @@ export class SyncService extends Service<SyncServiceParameters> {
       const ref = { model: entry.subjectModel, key: entry.subjectKey };
       const object = await this.load(ref.model, ref.key);
       if (!object) {
+        if (await this.couldRead(ref.model, entry.snapshot)) evicts.push(ref);
+        continue;
+      }
+      if (!(await this.canRead(object, ref.model))) {
+        continue;
+      }
+      // Kept by its model but deleted for its operations
+      if (object.isDeleted?.()) {
         evicts.push(ref);
         continue;
       }
       const synced = this.toSynced(ref.model, object);
-      const inScope = validated.some(s => s.model === ref.model && s.validator.eval(synced.object));
-      if (inScope && (await this.canRead(object, ref.model))) {
+      if (validated.some(s => s.model === ref.model && s.validator.eval(synced.object))) {
         upserts.push(synced);
       } else {
         evicts.push(ref);
@@ -606,7 +727,9 @@ export class SyncService extends Service<SyncServiceParameters> {
     const res = await (useModel(valid.model) as any).query(query);
     const objects: SyncedObject[] = [];
     for (const object of res.results) {
-      if (await this.canRead(object, valid.model)) objects.push(this.toSynced(valid.model, object));
+      if (!object.isDeleted?.() && (await this.canRead(object, valid.model))) {
+        objects.push(this.toSynced(valid.model, object));
+      }
     }
     return {
       objects,
@@ -725,6 +848,7 @@ export class SyncService extends Service<SyncServiceParameters> {
    * @returns the conflict, or a NOT_FOUND rejection
    */
   protected async guardedConflict(mutationId: string, modelId: string, object?: any): Promise<MutationResult> {
+    if (object?.isDeleted?.()) return this.conflict(mutationId, modelId);
     if (object && !(await this.canRead(object, modelId))) return this.hidden(mutationId);
     return this.conflict(mutationId, modelId, object);
   }
@@ -737,7 +861,7 @@ export class SyncService extends Service<SyncServiceParameters> {
    * @returns a conflict when readable, KEY_IN_USE otherwise (no content)
    */
   protected async keyInUse(mutationId: string, modelId: string, existing: any): Promise<MutationResult> {
-    return (await this.canRead(existing, modelId))
+    return !existing.isDeleted?.() && (await this.canRead(existing, modelId))
       ? this.conflict(mutationId, modelId, existing)
       : this.rejected(mutationId, "KEY_IN_USE", "Key already in use");
   }
@@ -788,24 +912,41 @@ export class SyncService extends Service<SyncServiceParameters> {
       const done = (await SyncChange.query(escape(["mutationId = ", " LIMIT 1"], [mutationId]))).results[0];
       if (done && done.subjectModel === modelId && done.subjectKey === m.ref.key) {
         const object = await this.load(modelId, m.ref.key);
-        if (!object) return { mutationId, status: "ok", rev: 0 };
+        if (!object || object.isDeleted?.()) return { mutationId, status: "ok", rev: 0 };
         if (!(await this.canRead(object, modelId))) return this.hidden(mutationId);
         return { mutationId, status: "ok", rev: object._rev ?? 0, object: this.toSynced(modelId, object).object };
       }
-      const current = await this.load(modelId, m.ref.key);
+      const stored = await this.load(modelId, m.ref.key);
+      // A soft-deleted object is a missing one, as for the operations of the model
+      const current = stored?.isDeleted?.() ? undefined : stored;
+      // The model writes, with the events of this mutation and the revision it was checked against
+      const write = async (action: () => Promise<unknown>) => {
+        const store = { id, mutationId, key: m.ref.key, rev: current?._rev, logged: false };
+        await this.pushContext.run(store, action);
+        if (!store.logged) {
+          // Written by a repository that raises no event: the change is logged all the same
+          const object = await this.load(modelId, m.ref.key);
+          await this.pushContext.run(store, () =>
+            this.append(modelId, m.ref.key, object ? "upsert" : "delete", object?._rev)
+          );
+        }
+      };
       if (m.op === "create") {
-        if (current) return this.keyInUse(mutationId, modelId, current);
+        if (stored) return this.keyInUse(mutationId, modelId, stored);
+        // As the create operation of the model does, with the key the client chose
         const input = {
-          ...sanitizeModelInput(model, await sanitizeModelText(model, m.patch ?? {}), context),
+          ...prepareCreateInput(model, await sanitizeModelText(model, m.patch ?? {}), context),
           ...keyFields
         };
         const candidate = new model();
         candidate["load"](input);
+        await checkModelParent(model, input[getParentRelation(model)?.attribute ?? ""], context);
+        await candidate.prepareCreate?.(context);
         await checkModelPermission(candidate, context, "create", model);
         const error = this.invalid(modelId, { ...input, _rev: 1 });
         if (error) return this.rejected(mutationId, "VALIDATION", error);
         try {
-          await this.pushContext.run({ id, mutationId }, () => model.create(input));
+          await this.pushContext.run({ id, mutationId }, () => createModel(candidate));
         } catch (err) {
           const existing = await this.load(modelId, m.ref.key);
           if (existing) return this.keyInUse(mutationId, modelId, existing);
@@ -819,18 +960,21 @@ export class SyncService extends Service<SyncServiceParameters> {
         if ((current._rev ?? 0) !== m.baseRev) {
           return this.guardedConflict(mutationId, modelId, current);
         }
+        // An object of a subclass is written by its own repository
+        this.hook(modelId, current.getRepository());
         if (m.op === "delete") {
           try {
-            await this.pushContext.run({ id, mutationId }, () =>
-              useRepository(model).delete(pk as any, "_rev" as any, current._rev)
-            );
+            // The model decides what a delete is: it can keep the object and mark it
+            await write(() => current.delete());
           } catch (err) {
             const reloaded = await this.load(modelId, m.ref.key);
             if (!reloaded) return { mutationId, status: "ok", rev: 0 };
             if ((reloaded._rev ?? 0) !== m.baseRev) return this.guardedConflict(mutationId, modelId, reloaded);
             throw err;
           }
-          return { mutationId, status: "ok", rev: 0 };
+          const kept = await this.load(modelId, m.ref.key);
+          // Still there when its model only marks it
+          return { mutationId, status: "ok", rev: kept && !kept.isDeleted?.() ? this.toSynced(modelId, kept).rev : 0 };
         }
         const before = this.toSynced(modelId, current).object;
         const after = await this.sanitizeChanges(model, before, applyDelta(before, m.patch));
@@ -843,9 +987,10 @@ export class SyncService extends Service<SyncServiceParameters> {
         if (error) {
           return this.rejected(mutationId, "VALIDATION", error);
         }
-        // patch, not update: MemoryRepository.update rebuilds the row with `new Model(data)`, which drops every field
-        // for models whose constructor ignores its argument. Only the attributes the mutation changed are written
-        // (an untouched Date stays a Date, not its DTO string); removed attributes are cleared explicitly.
+        // Moving the object to another parent needs the right to read that parent
+        await checkModelReparent(model, current, writable, context);
+        // Only the attributes the mutation changed are written (an untouched Date stays a Date, not its DTO
+        // string); removed attributes are cleared explicitly.
         const removed = Object.fromEntries(
           Object.keys(writableBefore)
             .filter(key => !(key in data))
@@ -854,13 +999,10 @@ export class SyncService extends Service<SyncServiceParameters> {
         const changed = Object.fromEntries(
           Object.entries(data).filter(([key, value]) => !sameJson(value, before[key]))
         );
-        const payload: any = { ...removed, ...changed, ...keyFields, _rev: m.baseRev + 1 };
-        // The Patch listener keeps this _rev instead of reading the stored one
-        this.revved.add(payload);
+        const payload: any = { ...removed, ...changed, _rev: m.baseRev + 1 };
         try {
-          await this.pushContext.run({ id, mutationId }, () =>
-            useRepository(model).patch(pk as any, payload, "_rev" as any, current._rev)
-          );
+          // The patch of the model, as its patch operation calls it
+          await write(() => current.patch(payload));
         } catch (err) {
           const reloaded = await this.load(modelId, m.ref.key);
           if ((reloaded?._rev ?? 0) !== m.baseRev) return this.guardedConflict(mutationId, modelId, reloaded);

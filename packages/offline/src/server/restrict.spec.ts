@@ -3,6 +3,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { diff } from "@webda/versioning";
 import { Note, SyncTest, Tag } from "../../test/fixture.js";
+import { SyncChange } from "./syncchange.model.js";
 import { SyncService, SyncServiceParameters } from "./sync.service.js";
 
 /** Rows of a synced model whose own class is not served */
@@ -16,7 +17,11 @@ class KeptNote extends Note {}
 @Restrict.replace("delete")
 class ShownNote extends SecretNote {}
 
+/** Served like the synced model */
+class OpenNote extends Note {}
+
 const SHOWN = "66666666-6666-4666-8666-666666666666";
+const OPEN = "77777777-7777-4777-8777-777777777777";
 const SECRET = "33333333-3333-4333-8333-333333333333";
 const KEPT = "44444444-4444-4444-8444-444444444444";
 const MISSING = "55555555-5555-4555-8555-555555555555";
@@ -113,8 +118,8 @@ class SyncRestrictTest extends SyncTest {
       cursor: this.sync.seqAt(Date.now() - 60000)
     });
     assert.deepStrictEqual(keys(upserts), [plain.uuid, KEPT, SHOWN].sort());
-    // A deleted object gives the same entry
-    assert.deepStrictEqual(evicts, [{ model: "Test/Note", key: SECRET }]);
+    // Like a deleted object nobody could read: its key is not told
+    assert.deepStrictEqual(evicts, []);
 
     const patch = diff({ title: "a" }, { title: "b" });
     for (const op of ["patch", "delete"]) {
@@ -124,6 +129,23 @@ class SyncRestrictTest extends SyncTest {
       // Served, but not for these operations
       assert.strictEqual((await this.push(op, KEPT, patch)).error.code, "NOT_FOUND", op);
     }
+    // An object of a served subclass is written by the repository of its class: logged and revised all the same
+    const shown = await this.push("patch", SHOWN, diff({ title: SHOWN }, { title: "renamed" }));
+    assert.deepStrictEqual([shown.status, shown.rev, shown.object.title], ["ok", 2, "renamed"]);
+    const logged = (await SyncChange.query("subjectKey = '" + SHOWN + "' AND rev = 2")).results;
+    assert.strictEqual(logged.length, 1);
+    assert.strictEqual(logged[0].mutationId, `patch-${SHOWN}`);
+    const removal = { mutationId: "delete-open", ref: { model: "Test/Note", key: OPEN }, op: "delete" };
+    (OpenNote as any).registerSerializer(true, "Test/OpenNote");
+    registerRepository(OpenNote, new MemoryRepository(OpenNote, ["uuid"], undefined, storage));
+    await Object.assign(new OpenNote(), { uuid: OPEN, title: OPEN, _rev: 1 }).save();
+    const [removed] = (await this.op("Sync.Push", { mutations: [{ ...removal, baseRev: 1 }] })).results;
+    assert.deepStrictEqual([removed.status, removed.rev], ["ok", 0]);
+    const tombstones = (await SyncChange.query("subjectKey = '" + OPEN + "' AND op = 'delete'")).results;
+    assert.deepStrictEqual(
+      tombstones.map(t => t.mutationId),
+      ["delete-open"]
+    );
     assert.strictEqual((await this.push("create", SECRET, { title: "b" })).error.code, "KEY_IN_USE");
     assert.strictEqual((await Note.ref(SECRET).get()).title, SECRET);
     assert.strictEqual((await Note.ref(KEPT).get()).title, KEPT);

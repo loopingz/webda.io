@@ -412,6 +412,18 @@ transport. Review these lists before the upgrade.
 The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
 posts, its subscriptions and the relations to them.
 
+## Offline sync follows the model
+
+A mutation pushed with `Sync.Push` now goes through what the operations of the model do: a create checks that the
+caller may read the parent and calls `prepareCreate(context)`, a patch that moves an object checks the new parent, and
+the writes are made by the `patch()` and `delete()` of the model, so their overrides apply (a model that archives on
+delete keeps its row). A push that attached an object to a parent the caller cannot read is now rejected with
+`NOT_FOUND`.
+
+`Sync.Pull` does not list the key of an object the caller may not read in `evicts` anymore, whether it changed or was
+deleted. The tombstone of a deleted object keeps a copy of it in `Webda/SyncChange`, for `retention`, to tell who could
+read it. See [What a client can read and write](../Modules/offline/README.md#what-a-client-can-read-and-write).
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

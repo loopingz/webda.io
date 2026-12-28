@@ -108,6 +108,9 @@
         "mutationId": {
           "type": "string"
         },
+        "snapshot": {
+          "type": "any"
+        },
         "timestamp": {
           "type": "Date"
         },
@@ -257,6 +260,10 @@
               "description": "Sortable sequence: zero-padded epoch ms, per-process counter, instance id",
               "type": "string"
             },
+            "snapshot": {
+              "description": "The object a delete removed, as it was stored: only read to tell which callers could read it, so the others\nare not told its key. It is deleted with the entry, after the retention.",
+              "serverOnly": true
+            },
             "subjectKey": {
               "description": "Canonical primary key (`serializeSubjectKey`)",
               "type": "string"
@@ -286,6 +293,13 @@
           ],
           "type": "object",
           "$webda": "toJSON$return"
+        },
+        "ServerOnly": {
+          "properties": {
+            "snapshot": {
+              "serverOnly": true
+            }
+          }
         }
       },
       "Actions": {},

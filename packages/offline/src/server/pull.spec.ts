@@ -1,7 +1,9 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { vi } from "vitest";
+import { useDynamicService, useRepository } from "@webda/core";
 import { Note, SyncTest, Tag } from "../../test/fixture.js";
+import type { SyncService } from "./sync.service.js";
 
 const MINE = [{ model: "Test/Note", query: "status = 'open'" }];
 
@@ -58,12 +60,64 @@ class PullTest extends SyncTest {
   }
 
   @test
-  async unreadableIsEvicted() {
+  async unreadableIsLeftOut() {
     const cursor = await this.start(MINE, "alice");
     const note = await Note.create({ title: "secret", status: "open", owner: "bob" } as any);
     const res = await this.op("Sync.Pull", { scopes: MINE, cursor }, "alice");
+    // Neither its content nor its key
     assert.deepStrictEqual(res.upserts, []);
-    assert.ok(res.evicts.map(e => e.key).includes(note.uuid));
+    assert.deepStrictEqual(res.evicts, []);
+    assert.ok(!JSON.stringify(res).includes(note.uuid));
+    // Its owner gets it
+    const own = await this.op("Sync.Pull", { scopes: MINE, cursor }, "bob");
+    assert.deepStrictEqual(
+      own.upserts.map(u => u.ref.key),
+      [note.uuid]
+    );
+  }
+
+  @test
+  async changesOfUnreadableObjectsAreNotTold() {
+    const scopes = [{ model: "Test/Note", query: "status = 'open'" }];
+    const cursor = await this.start(scopes, "alice");
+    const mine = await Note.create({ title: "mine", status: "open", owner: "alice" } as any);
+    const outOfScope = await Note.create({ title: "draft", status: "draft", owner: "alice" } as any);
+    const secret = await Note.create({ title: "secret", status: "draft", owner: "bob" } as any);
+    const deleted = await Note.create({ title: "deleted secret", status: "open", owner: "bob" } as any);
+    const mineDeleted = await Note.create({ title: "mine, deleted", status: "open", owner: "alice" } as any);
+    const shared = await Note.create({ title: "public, deleted", status: "open" } as any);
+    await deleted.ref().delete();
+    await mineDeleted.ref().delete();
+    await shared.ref().delete();
+    const keys = (refs: { key: string }[]) => refs.map(r => r.key).sort();
+
+    const alice = await this.op("Sync.Pull", { scopes, cursor }, "alice");
+    assert.deepStrictEqual(
+      alice.upserts.map(u => u.ref.key),
+      [mine.uuid]
+    );
+    // What alice may read and left her scope, and what she could read and was deleted
+    assert.deepStrictEqual(keys(alice.evicts), [outOfScope.uuid, mineDeleted.uuid, shared.uuid].sort());
+    for (const hidden of [secret.uuid, deleted.uuid]) {
+      assert.ok(!JSON.stringify(alice).includes(hidden), "the key of an object alice cannot read");
+    }
+    // Somebody who is not signed in only learns about what everybody could read
+    const anonymous = await this.op("Sync.Pull", { scopes, cursor });
+    assert.deepStrictEqual(anonymous.upserts, []);
+    assert.deepStrictEqual(keys(anonymous.evicts), [shared.uuid]);
+    // The owner is told
+    const bob = await this.op("Sync.Pull", { scopes, cursor }, "bob");
+    assert.deepStrictEqual(keys(bob.evicts), [secret.uuid, deleted.uuid, shared.uuid].sort());
+
+    // A delete the repository events did not see has no snapshot: nobody is told before a resync
+    const bulk = await Note.create({ title: "bulk", status: "open" } as any);
+    const next = (await this.op("Sync.Pull", { scopes, cursor }, "alice")).cursor;
+    await (useRepository(Note) as any).repository.delete(bulk.uuid);
+    await useDynamicService<SyncService>("sync").touch("Test/Note", [bulk.uuid]);
+    const after = await this.op("Sync.Pull", { scopes, cursor: next }, "alice");
+    assert.ok(!keys(after.evicts).includes(bulk.uuid));
+    // The snapshot of a tombstone is not sent
+    assert.ok(!JSON.stringify([alice, bob, anonymous]).includes("deleted secret"));
   }
 
   @test

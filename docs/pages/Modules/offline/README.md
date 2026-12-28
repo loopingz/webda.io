@@ -80,6 +80,38 @@ operations: an attribute tagged `@sanitize none` is kept as the client wrote it,
 computed it, then only the attributes it changed are sanitized. A synced model with a `@sanitize markdown` attribute
 needs `micromark` and `micromark-util-decode-string` installed in the application, as for its own operations.
 
+### What a client can read and write
+
+A pushed mutation is the change the operations of the model would make, for the caller of the push:
+
+- **create**: the input is the one of the create operation (read-only, server-only and protected attributes are
+  removed), the parent it names must be readable by the caller, the model sets its server-managed attributes with
+  `prepareCreate(context)` (the owner of an `OwnerModel`), then `canAct(context, "create")` is asked. The object keeps
+  the key the client generated.
+- **patch**: `canAct(context, "update")` on the stored object, only the attributes the caller may write are taken from
+  the patch, a new parent must be readable, and the change is written by the `patch()` of the model.
+- **delete**: `canAct(context, "delete")`, then the `delete()` of the model: a model that archives instead of deleting
+  keeps its row. An object its model reports as `isDeleted()` is a missing one for the next mutations and is evicted
+  from the clients.
+
+The revision is the conflict rule: a patch or delete whose `baseRev` is not the stored `_rev` is a conflict, and the
+first write the model makes to the object is conditional on that revision, so a change made meanwhile by somebody else
+is never overwritten.
+
+A pull or a snapshot only tells a caller about objects it may read (`canAct(context, "get")`):
+
+| The object                         | `Sync.Pull` answers                      |
+| ---------------------------------- | ---------------------------------------- |
+| readable, in a scope               | an upsert                                |
+| readable, in no scope              | an eviction                              |
+| deleted, and the caller could read | an eviction                              |
+| not readable, changed or deleted   | nothing: neither its content nor its key |
+
+To know who could read a deleted object, its tombstone in `Webda/SyncChange` keeps the object as it was stored, until
+`retention` prunes it; it is never sent. A delete the repository events do not see (`deleteMany`, then `touch()`) has no
+such copy and is not told to anybody: clients drop these objects at their next resync. For the same reason a client
+that loses the right to read an object keeps its last copy until it resyncs.
+
 ### Scope queries
 
 A scope query is a WebdaQL filter, empty to sync the whole model. Requests are rejected with a `400` when there is no
@@ -95,7 +127,7 @@ evaluates the same query on its local replica as it is written, against the stor
 - Index `SyncChange.seq` (every pull is a range query on it) and `SyncChange.mutationId` (every push looks its mutation
   up to answer a replay) in the store backing `Webda/SyncChange`.
 - Each write to a synced model costs one `SyncChange` insert. Each update or patch also costs an extra read to compute
-  the next `_rev` (patches made by `Sync.Push` excepted), and each partial update without an increment (e.g.
+  the next `_rev`, each delete an extra read to keep what its tombstone needs, and each partial update without an increment (e.g.
   `setAttribute`) an extra `incrementAttributes` write to bump it.
 - `_rev` restarts at 1 when a key is deleted and created again: clients always load the object a pull or snapshot
   returns, whatever its revision.
@@ -347,6 +379,8 @@ The local data is a replica of the server. If every provider is lost, nothing ca
   other stores may handle `undefined` in a patch differently.
 - Offline creates keep their client-generated key.
 - `deleteMany` / `updateMany` emit no per-object event: call `syncService.touch(model, keys)` or clients only see those
-  changes after a resync.
+  changes after a resync. A delete reported by `touch()` is only seen after a resync: nothing tells who could read the
+  object.
+- A client keeps the last copy of an object it may not read anymore until its next resync.
 - `Sync.Watch` hints only cover writes on the same server instance; polling keeps clients correct.
 - No relation following, binary attachments or cross-object transactions.

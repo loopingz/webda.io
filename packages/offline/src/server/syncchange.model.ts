@@ -33,6 +33,12 @@ export class SyncChange extends CoreModel {
    */
   mutationId?: string;
   /**
+   * The object a delete removed, as it was stored: only read to tell which callers could read it, so the others
+   * are not told its key. It is deleted with the entry, after the retention.
+   * @serverOnly
+   */
+  snapshot?: any;
+  /**
    * Time of the write
    */
   timestamp: Date;

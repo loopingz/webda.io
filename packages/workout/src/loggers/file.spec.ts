@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, vi } from "vitest";
 import * as assert from "assert";
-import { readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "fs";
 import { once } from "events";
 import { WorkerMessage, WorkerLog, WorkerOutput } from "../core.js";
 import { DebugLogger } from "./debug.js";
@@ -71,7 +71,6 @@ describe("FileConsoleTest", () => {
     const logger = new FileLogger(output, "INFO", "./test-file-mode.log");
     const shared = new FileLogger(output, "INFO", "./test-file-mode-shared.log", undefined, undefined, 0o640);
     output.log("INFO", "line");
-    await Promise.all([once(logger.outputStream!, "open"), once(shared.outputStream!, "open")]);
     // Windows has no permission bits to check
     if (process.platform !== "win32") {
       assert.strictEqual(statSync("./test-file-mode.log").mode & 0o777, 0o600);
@@ -97,24 +96,88 @@ describe("FileConsoleTest", () => {
     clean();
   });
 
+  it("rotates a first line longer than the limit without a failure, and keeps the order", async () => {
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      const logger = new FileLogger(output, "INFO", "./test-file-long.log", 5, "%(m)s");
+      const streams: any[] = [];
+      for (let i = 1; i <= 3; i++) {
+        output.log("INFO", `line number ${i}`);
+        streams.push(logger.outputStream!);
+      }
+      logger.close();
+      await new Promise<void>(resolve => logger.outputStream!.end(resolve));
+      await vi.waitFor(() => {
+        const content = ["2", "3", "4"].map(n => readFileSync(`./test-file-long.log${n}`, "utf8"));
+        assert.deepStrictEqual(content, ["line number 1\n", "line number 2\n", "line number 3\n"]);
+      });
+      assert.strictEqual(stderr.mock.calls.length, 0);
+    } finally {
+      stderr.mockRestore();
+      clean();
+    }
+  });
+
+  it("reports a failure again once the file could be written", async () => {
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const dir = "./test-file-directory";
+    try {
+      const logger = new FileLogger(output, "INFO", `${dir}/app.log`);
+      output.log("INFO", "a");
+      output.log("INFO", "b");
+      assert.strictEqual(stderr.mock.calls.length, 1);
+      mkdirSync(dir);
+      output.log("INFO", "c");
+      await new Promise<void>(resolve => logger.outputStream!.end(resolve));
+      assert.match(readFileSync(`${dir}/app.log`, "utf8"), /c\n$/);
+      logger.outputStream = undefined;
+      rmSync(dir, { recursive: true, force: true });
+      output.log("INFO", "d");
+      assert.strictEqual(stderr.mock.calls.length, 2);
+      logger.close();
+    } finally {
+      stderr.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+      clean();
+    }
+  });
+
   it("never fails the code that logs", async () => {
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     try {
       const logger = new FileLogger(output, "INFO", "./test-file-missing-directory/app.log", 10);
       // The directory does not exist: the file cannot be opened, nor rotated
       output.log("INFO", "a line longer than the size limit");
-      await once(logger.outputStream!, "error");
       assert.strictEqual(logger.outputStream, undefined);
       output.log("INFO", "another line longer than the size limit");
       logger.rotateLogs(logger.filepath);
-      // A stream that fails after it was replaced leaves the current one alone
-      const replaced = logger.outputStream!;
-      logger.outputStream = undefined;
-      await once(replaced, "error");
       assert.strictEqual(logger.outputStream, undefined);
       assert.strictEqual(stderr.mock.calls.length, 1);
       assert.match(String(stderr.mock.calls[0][0]), /FileLogger: cannot write to .*app\.log: /);
       logger.close();
+
+      // A disk that fails later: the next line opens the file again
+      const later = new FileLogger(output, "INFO", "./test-file-later.log");
+      output.log("INFO", "a");
+      const first = later.outputStream!;
+      first.destroy(new Error("disk full"));
+      await once(first, "error");
+      assert.strictEqual(later.outputStream, undefined);
+      assert.strictEqual(stderr.mock.calls.length, 2);
+      output.log("INFO", "b");
+      // A stream that fails after it was replaced leaves the current one alone
+      const second = later.outputStream!;
+      later.outputStream = undefined;
+      output.log("INFO", "c");
+      const third = later.outputStream!;
+      second.destroy(new Error("disk full"));
+      await once(second, "error");
+      assert.strictEqual(later.outputStream, third);
+      later.close();
+      const ended = once(third, "close");
+      third.close();
+      await ended;
+      stderr.mockClear();
 
       // A failure that is not an Error, with nothing left to report it to
       stderr.mockImplementation(() => {
@@ -125,8 +188,8 @@ describe("FileConsoleTest", () => {
         throw "not an error";
       };
       output.log("INFO", "line");
-      assert.strictEqual(stderr.mock.calls.length, 2);
-      assert.match(String(stderr.mock.calls[1][0]), /not an error/);
+      assert.strictEqual(stderr.mock.calls.length, 1);
+      assert.match(String(stderr.mock.calls[0][0]), /not an error/);
       const closed = once(failing.outputStream!, "close");
       failing.outputStream!.close();
       await closed;

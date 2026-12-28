@@ -3,6 +3,7 @@ import { constants } from "os";
 import * as readline from "readline";
 
 import { ConsoleLogger, formatLogArgument } from "../loggers/console.js";
+import { escapeControlCharacters } from "../redaction.js";
 import {
   LogFilter,
   WorkerInput,
@@ -226,7 +227,7 @@ export class Terminal {
    * @param title - Title text to display
    */
   setTitle(title: string = ""): void {
-    this.title = title;
+    this.title = escapeControlCharacters(title);
   }
 
   /**
@@ -314,7 +315,7 @@ export class Terminal {
    * @param msg - Message containing the title
    */
   handleTitleMessage(msg: WorkerMessage): void {
-    this.title = msg.title;
+    this.setTitle(msg.title);
     this.log(msg.groups, "INFO", [msg.title || ""]);
     this.displayScreen();
   }
@@ -333,7 +334,7 @@ export class Terminal {
     const levelColor = level.padStart(5);
     let groupsPart = "";
     if (groups.length) {
-      groupsPart = `[${groups.map(g => getLevelColor(g)).join(chalk.gray(">"))}] `;
+      groupsPart = `[${groups.map(g => getLevelColor(escapeControlCharacters(String(g)))).join(chalk.gray(">"))}] `;
     }
     args
       .map(arg => formatLogArgument(arg, true))
@@ -477,9 +478,9 @@ export class Terminal {
       .padStart(5);
     const numberLength = p.total.toString().length;
     let line = this.displayString(
-      `${bar} ${Math.floor(p.current).toString().padStart(numberLength)}/${p.total} ${percent}% ${
+      `${bar} ${Math.floor(p.current).toString().padStart(numberLength)}/${p.total} ${percent}% ${escapeControlCharacters(
         p.title || ""
-      }`.padEnd(this.width - 2)
+      )}`.padEnd(this.width - 2)
     );
     if (line.length > this.width - 2) {
       line = line.substring(0, this.width - 2);
@@ -604,7 +605,7 @@ export class Terminal {
     if (this.inputs.length) {
       process.stdout.write(
         "\x1B[?25h" +
-          chalk.bold(this.inputs[0].title + ": ") +
+          chalk.bold(escapeControlCharacters(this.inputs[0].title) + ": ") +
           (this.inputs[0].type === WorkerInputType.PASSWORD ? "*".repeat(this.inputValue.length) : this.inputValue)
       );
     }

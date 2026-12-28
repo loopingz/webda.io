@@ -216,15 +216,16 @@ add the keys and patterns of your application.
 ### Lines of the text loggers
 
 The console, file and terminal loggers write control characters visibly (`\r`, `\x1b`…), and a line feed inside a
-logged string starts a continuation line marked with `  | `: a logged value cannot change colors, move the cursor or
-pass for another record. What the program writes with `console.*` once `patchConsole()` routes it to the logger (a
+logged string, or in the text of a logged object or error, starts a continuation line marked with ` |`: a logged value
+cannot change colors, move the cursor or pass for another record. Every line of the stack of an error is marked too.
+Titles, group names and progress titles are written on one line. What the program writes with `console.*` once `patchConsole()` routes it to the logger (a
 help text, a table) keeps its line feeds, as it did on `console`; its other control characters are written visibly
 too. Loggers that keep structured data (memory, `DebugLogger`, the IPC to a parent) keep the
 value as it is, escaped by their own encoding.
 
 `FileLogger` creates its files readable and writable by their owner only (`0600`; last constructor argument to
-change it), and never throws into the code that logs: a file that cannot be written or rotated is reported once on
-stderr.
+change it), and never throws into the code that logs: a file that cannot be written or rotated is reported on stderr,
+once until it can be written again.
 
 ## Reference
 

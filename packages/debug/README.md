@@ -50,19 +50,22 @@ when you can.
 logs, the configuration of `/api/config` and of `/api/services` go through the
 [redaction filter of `@webda/workout`](https://github.com/loopingz/webda.io/tree/main/packages/workout#redaction-of-logged-data):
 passwords, tokens, cookies, card numbers and the like are replaced by a marker. Set the `redaction` parameter of the
-service to add keys and patterns. It is a safety net, not a guarantee: the dashboard still shows the data of your
+service to add keys and patterns for the requests and the configuration. The application logs are filtered before the
+service reads them, with the [filter of the loggers](https://github.com/loopingz/webda.io/blob/main/docs/pages/Modules/core/Logging.md#redaction):
+its options are the `redaction` parameter of a logger service. It is a safety net, not a guarantee: the dashboard still shows the data of your
 application, treat its session token as a credential.
 
-**Not in production.** With `NODE_ENV=production`, `webda debug` refuses to start. If you really need it there, set
+**Not in production.** With `NODE_ENV=production`, `webda debug` refuses to start. `NODE_ENV` is the only thing it can
+read: a deployment that does not set it is not protected, so set it, and do not run `webda debug` there. If you really need it there, set
 `"allowInProduction": true` on the service: the start is then logged as an error on every run.
 
-| Parameter              | Default | Meaning                                                                       |
-| ---------------------- | ------- | ----------------------------------------------------------------------------- |
-| `captureRequests`      | `true`  | keep headers and bodies of the requests, not only their status and duration   |
-| `captureBodyLimit`     | `65536` | bytes kept of a text body                                                     |
-| `captureBinaryPreview` | `4`     | bytes shown of a binary body                                                  |
-| `redaction`            |         | options of the redaction filter applied to what is captured and served        |
-| `allowInProduction`    | `false` | let the debug server start with `NODE_ENV=production`                         |
+| Parameter              | Default | Meaning                                                                     |
+| ---------------------- | ------- | --------------------------------------------------------------------------- |
+| `captureRequests`      | `true`  | keep headers and bodies of the requests, not only their status and duration |
+| `captureBodyLimit`     | `65536` | bytes kept of a text body                                                   |
+| `captureBinaryPreview` | `4`     | bytes shown of a binary body                                                |
+| `redaction`            |         | options of the redaction filter applied to what is captured and served      |
+| `allowInProduction`    | `false` | let the debug server start with `NODE_ENV=production`                       |
 
 ## Usage
 

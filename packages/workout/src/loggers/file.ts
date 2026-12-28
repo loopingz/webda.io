@@ -76,6 +76,7 @@ export class FileLogger extends WorkerLogger {
           this.outputCount = 0;
         }
         this.outputStream = this.openStream();
+        this.failed = false;
       }
       const line = this.getLine(msg);
       this.outputStream.write(line);
@@ -91,10 +92,14 @@ export class FileLogger extends WorkerLogger {
 
   /**
    * Open the log file, creating it with the permissions of this logger
+   *
+   * The file exists when this returns: it can be rotated after its first line
    * @returns the stream to write to
+   * @throws Error if the file cannot be opened
    */
   protected openStream(): fs.WriteStream {
-    const stream = fs.createWriteStream(this.filepath, { flags: "a", mode: this.mode });
+    const fd = fs.openSync(this.filepath, "a", this.mode);
+    const stream = fs.createWriteStream(this.filepath, { fd });
     stream.on("error", err => {
       if (this.outputStream === stream) {
         this.outputStream = undefined;
@@ -105,7 +110,7 @@ export class FileLogger extends WorkerLogger {
   }
 
   /**
-   * Report that the log file cannot be written, the first time only
+   * Report that the log file cannot be written, once until it can be again
    * @param err - what failed
    */
   protected onFailure(err: unknown) {
@@ -170,6 +175,10 @@ export class FileLogger extends WorkerLogger {
       // The current file keeps growing until the next attempt, one size limit later
       this.onFailure(err);
     }
-    this.outputStream ??= this.openStream();
+    try {
+      this.outputStream ??= this.openStream();
+    } catch (err) {
+      this.onFailure(err);
+    }
   }
 }

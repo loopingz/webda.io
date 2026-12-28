@@ -28,10 +28,10 @@ const CONTINUATION = "\n  | ";
 /**
  * Write the argument of a log record as text
  *
- * Control characters are made visible, and a line feed in a string starts a marked continuation line: a logged value
+ * Control characters are made visible, and a line feed starts a marked continuation line: a logged value
  * cannot move the cursor, change colors or look like another record
  * @param arg - the argument
- * @param keepLines - leave the line feeds of a string as they are: what the program wrote with `console`, or a
+ * @param keepLines - leave the line feeds as they are: what the program wrote with `console`, or a
  * display that splits lines itself
  * @returns its text
  */
@@ -51,16 +51,8 @@ export function formatLogArgument(arg: unknown, keepLines: boolean = false): str
   } catch {
     return "[Object that cannot be inspected]";
   }
-  // The message of an error is the only part of what inspect returns that is not escaped
-  for (let error: any = arg, i = 0; error instanceof Error && i < 5; error = error.cause, i++) {
-    if (typeof error.message === "string" && error.message.includes("\n")) {
-      // inspect indents the lines of a nested error
-      const lines = escapeControlCharacters(error.message, true).split("\n");
-      const message = new RegExp(lines.map(line => line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\n *"), "g");
-      text = text.replace(message, found => found.replace(/\n */g, "\\n"));
-    }
-  }
-  return text;
+  // Where the text of the caller is in it is not known: any line can hold it
+  return keepLines ? text : text.replaceAll("\n", CONTINUATION);
 }
 
 /**
@@ -243,8 +235,8 @@ class ConsoleLogger extends WorkerLogger {
       t: msg.timestamp,
       d: () => new Date(msg.timestamp).toISOString(),
       ll: msg.context?.line ?? 0,
-      ff: msg.context?.function ?? "",
-      f: msg.context?.file ?? "",
+      ff: escapeControlCharacters(String(msg.context?.function ?? "")),
+      f: escapeControlCharacters(String(msg.context?.file ?? "")),
       c: msg.context?.column ?? 0
     };
     try {

@@ -428,7 +428,8 @@ string, are replaced by a marker such as `[REDACTED:secret]`. What you will noti
   code, and a test that compares a logged object by identity must compare its content when it holds a sensitive key.
 
 **Text loggers neutralise control characters.** The console and file loggers write control characters visibly (`\r`,
-`\x1b`…), and a line feed in a logged string starts a line marked with `  | `. A parser that reads multi-line messages
+`\x1b`…), and a line feed in a logged string, or in the text of a logged object or error (each line of a stack), starts
+a line marked with ` |`. A parser that reads multi-line messages
 must accept the marker. What is written with `console.*` keeps its line feeds; write a multi-line message meant for
 a person with `useOutput` or `console`, or one line per `useLog` call.
 

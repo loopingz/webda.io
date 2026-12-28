@@ -87,6 +87,16 @@ class LoggerRedactionTest {
     owner.resolve();
     assert.strictEqual(owner.workoutLogger.mode, 0o600);
     owner.workoutLogger.close();
+    for (const mode of ["0640", "0o640"]) {
+      const other = new FileLoggerService("flogger", new FileLoggerServiceParameters().load({ file: "x.log", mode }));
+      other.resolve();
+      assert.strictEqual(other.workoutLogger.mode, 0o640);
+      other.workoutLogger.close();
+    }
+    for (const mode of ["rw", "0x1ff", "888", "", "64"]) {
+      const bad = new FileLoggerService("flogger", new FileLoggerServiceParameters().load({ file: "x.log", mode }));
+      assert.throws(() => bad.resolve(), /'mode' must be three octal digits/);
+    }
   }
 }
 

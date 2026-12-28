@@ -182,6 +182,8 @@ export class DebugService extends Service<DebugServiceParameters> {
   private unsubscribers: (() => void)[] = [];
   /** Filter applied to what is captured and served */
   private redactor: Redactor = new Redactor();
+  /** The same filter, that does not cut what is within the limit of a captured body */
+  private bodyRedactor: Redactor = new Redactor();
   /** Terminal UI of the running debug command */
   private tui?: DebugTui;
   /** Settle the running debug command */
@@ -271,9 +273,17 @@ export class DebugService extends Service<DebugServiceParameters> {
     // The HTTP handler runs outside the application's async context, so the
     // framework version is read here, where useApplication() is available.
     this.frameworkVersion = frameworkVersion();
-    if (this.parameters?.redaction) {
-      this.redactor = new Redactor(this.parameters.redaction);
-    }
+    const redaction = this.parameters?.redaction;
+    this.redactor = new Redactor(redaction);
+    // A JSON text has fewer values than characters
+    const limit = Math.max(this.getCaptureSettings().bodyLimit, 1);
+    this.bodyRedactor = new Redactor({
+      maxStringLength: limit,
+      maxKeys: limit,
+      maxNodes: limit,
+      maxDepth: 200,
+      ...redaction
+    });
     return this;
   }
 
@@ -402,7 +412,7 @@ export class DebugService extends Service<DebugServiceParameters> {
         if (buf !== undefined) {
           details.requestBody = redactBody(
             captureBody(buf, reqContentType, settings.bodyLimit, settings.binaryPreview),
-            this.redactor
+            this.bodyRedactor
           );
         }
       }
@@ -446,7 +456,7 @@ export class DebugService extends Service<DebugServiceParameters> {
             settings.bodyLimit,
             settings.binaryPreview
           ),
-          this.redactor
+          this.bodyRedactor
         );
       }
     } catch {

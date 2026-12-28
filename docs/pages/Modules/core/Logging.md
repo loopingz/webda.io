@@ -132,7 +132,7 @@ It is a safety net, not a guarantee: it recognises names and formats, not your d
 know, or in a format it does not know, is logged. Do not log credentials, and add the keys of your application.
 
 The console and file loggers also write control characters visibly, and mark the lines that continue a logged string
-with `  | `, so that a value coming from a request cannot pass for another log record. What the application writes
+with ` |`, so that a value coming from a request cannot pass for another log record. What the application writes
 with `console.*` keeps its line feeds.
 
 ### Requests in the logs

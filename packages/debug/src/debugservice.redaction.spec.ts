@@ -178,6 +178,37 @@ class DebugServiceRedactionTest {
   }
 
   @test
+  async bodiesAreKeptUpToTheConfiguredLimit() {
+    this.service = new DebugService();
+    this.service.resolve();
+    await this.service.startDebugServer(0);
+    const text = `password=hunter2&data=${"a".repeat(40000)}`;
+    const items = Array.from({ length: 1500 }, (_, i) => ({ id: i, token: "hunter2" }));
+    let deep: any = { password: "hunter2" };
+    for (let i = 0; i < 30; i++) {
+      deep = { deep };
+    }
+    for (const [body, type] of [
+      [text, "text/plain"],
+      [JSON.stringify(items), "application/json"],
+      [JSON.stringify(deep), "application/json"]
+    ]) {
+      const context = requestContext();
+      context.getResponseBody = () => body;
+      context.getResponseHeaders = () => ({ "content-type": type });
+      await send(context);
+    }
+    const [asText, asItems, asDeep] = (this.service as any).requestLog
+      .getEntries()
+      .map((entry: any) => entry.responseBody.content);
+    assert.strictEqual(asText, `password=[REDACTED:secret]&data=${"a".repeat(40000)}`);
+    const kept = JSON.parse(asItems);
+    assert.strictEqual(kept.length, 1500);
+    assert.deepStrictEqual(kept[1499], { id: 1499, token: "[REDACTED:secret]" });
+    assert.strictEqual(asDeep, JSON.stringify(deep).replace("hunter2", "[REDACTED:secret]"));
+  }
+
+  @test
   async configurationIsServedWithoutItsSecrets() {
     this.service = new DebugService();
     this.service.resolve();

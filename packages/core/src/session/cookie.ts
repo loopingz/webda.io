@@ -162,7 +162,9 @@ export class SecureCookie {
       return Object.assign(session, verified);
     } catch (err) {
       const http = context.getHttpContext();
-      const reason = `${(err as Error).message}`.substring(0, 100);
+      const { name, message } = err as Error;
+      // The message of a parser quotes what it read
+      const reason = /^[a-z ]{1,60}$/i.test(message) ? message : name;
       // Neither the cookie nor the request: both hold credentials
       useLog("WARN", "Ignoring bad cookie:", reason, "on", http.getMethod(), http.path);
       return session;

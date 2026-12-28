@@ -1151,10 +1151,29 @@ describe("formatLogArgument", () => {
     expect(formatLogArgument({ a: "x\ny\u001b" })).toBe("{ a: 'x\\ny\\x1B' }");
     const error = new Error("first\n2026 [ INFO] forged\u001b", { cause: new Error("inner\nline") });
     const text = formatLogArgument(error);
-    expect(text).toContain("first\\n2026 [ INFO] forged\\x1b");
-    expect(text).toContain("inner\\nline");
-    expect(text).toContain("\n    at ");
+    expect(text).toContain("first\n  | 2026 [ INFO] forged\\x1b");
+    expect(text).toContain("\n  |     at ");
     expect(formatLogArgument(new Error("single line"))).toContain("Error: single line\n");
+    // Whatever holds the text of the caller, no line starts like a record
+    const forged = "x\n2026-01-01T00:00:00.000Z [ INFO] forged";
+    const named = Object.assign(new Error("m"), { name: forged });
+    class Holder {
+      error = new Error(forged);
+    }
+    for (const value of [
+      named,
+      { err: new Error(forged) },
+      [new Error(forged)],
+      new AggregateError([new Error(forged)], "m"),
+      new Holder(),
+      new Map([["a", new Error(forged)]]),
+      { [Symbol.for("nodejs.util.inspect.custom")]: () => forged }
+    ]) {
+      const lines = formatLogArgument(value).split("\n");
+      expect(lines.slice(1).every(line => line.startsWith("  | "))).toBe(true);
+      expect(lines.length).toBeGreaterThan(1);
+    }
+    expect(formatLogArgument({ a: named }, true)).not.toContain("  | ");
     const hostile = {
       /**
        * @returns never
@@ -1164,5 +1183,16 @@ describe("formatLogArgument", () => {
       }
     };
     expect(formatLogArgument(hostile)).toBe("[Object that cannot be inspected]");
+  });
+
+  it("escapes the location of the log call", () => {
+    const message = new WorkerMessage("log", undefined, {
+      timestamp: 0,
+      log: new WorkerLog("INFO", "m"),
+      context: { file: "a\nb", function: "f\u001b[2J", line: 1, column: 2 }
+    });
+    expect(ConsoleLogger.format(message, ConsoleLogger.defaultFormatWithLine)).toBe(
+      "1970-01-01T00:00:00.000Z [ INFO] m (a\\nb:1:2 f\\x1b[2J)"
+    );
   });
 });

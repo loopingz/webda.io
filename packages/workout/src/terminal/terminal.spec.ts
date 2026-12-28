@@ -4,7 +4,7 @@ import chalk from "yoctocolors";
 import { stdin } from "mock-stdin";
 import { nextTick } from "process";
 import * as sinon from "sinon";
-import { WorkerInputType, WorkerMessage, WorkerOutput, WorkerProgress } from "../core.js";
+import { WorkerInput, WorkerInputType, WorkerMessage, WorkerOutput, WorkerProgress } from "../core.js";
 import { Terminal } from "./terminal.js";
 
 // This is needed to trigger stdin within github-actions
@@ -126,6 +126,31 @@ describe("TerminalTest", () => {
     const res = terminal.displayHistory(12);
   });
 
+  it("escapes what the application gives it", async () => {
+    const hostile = "a\nb\u001b[2J";
+    const escaped = "a\\nb\\x1b[2J";
+    terminal.width = 200;
+    output.setTitle(hostile);
+    output.openGroup(hostile);
+    output.log("WARN", "in group");
+    output.closeGroup();
+    output.startProgress("p1", 100, hostile);
+    await new Promise(resolve => nextTick(resolve));
+    const screen = terminal.displayHistory(20) + terminal.displayFooter();
+    assert.strictEqual(terminal.title, escaped);
+    assert.ok(screen.includes(`${escaped}`), JSON.stringify(screen));
+    assert.ok(!screen.includes("\u001b[2J") && !screen.includes("a\nb"), JSON.stringify(screen));
+    assert.strictEqual(terminal.displayProgress(new WorkerProgress("x", 1, [], hostile)).split("\n").length, 2);
+    terminal.inputs = [new WorkerInput("u", hostile, WorkerInputType.STRING, [])];
+    await terminal.displayScreen();
+    const written = stubs["process.stdout.write"]
+      .getCalls()
+      .map((c: any) => String(c.args[0]))
+      .join("");
+    assert.ok(written.includes(`${escaped}: `) && !written.includes("\u001b[2J"), JSON.stringify(written));
+    terminal.inputs = [];
+  });
+
   it("testDisplayString", () => {
     let test = terminal.displayString("Test" + "plop" + " " + "yep", 50);
     assert.strictEqual(test.length, 50);
@@ -239,7 +264,7 @@ describe("TerminalTest", () => {
     assert.deepStrictEqual(terminal.history.slice(size), [""]);
     // Title without value
     terminal.handleTitleMessage(new WorkerMessage("title.set", output));
-    assert.strictEqual(terminal.title, undefined);
+    assert.strictEqual(terminal.title, "");
     // A stopped progress does not keep the progress footer
     const progress = new WorkerProgress("done", 10, []);
     progress.updateProgress(10);

@@ -32,7 +32,9 @@ class LogFormTest extends WebdaApplicationTest {
       const lines = memory.getLogs().filter(l => l.log.args[0] === "Ignoring bad cookie:");
       assert.strictEqual(lines.length, 2);
       assert.deepStrictEqual(lines[0].log.args.slice(2), ["on", "POST", "/x"]);
-      assert.strictEqual(typeof lines[0].log.args[1], "string");
+      assert.strictEqual(lines[0].log.args[1], "jwt expired");
+      // A message that quotes the cookie is not logged
+      assert.match(lines[1].log.args[1], /^[\w ]+$/);
       for (const line of lines) {
         const text = ConsoleLogger.format(line);
         assert.ok(!text.includes("\n") && !text.includes("\u001b") && !text.includes("admin"), text);

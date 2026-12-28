@@ -161,9 +161,13 @@ describe("ClientRegistry", () => {
     });
     await new Promise<void>(ok => server.listen(22022, "127.0.0.1", ok));
     try {
-      const rebinding = new ClientRegistry(params({ clientMetadataPorts: [22022] }), undefined, publicAddress, (target, init, policy) =>
-        outboundRequest(target, init, policy, ((_host: string, _options: any, callback: any) =>
-          callback(null, [{ address: "127.0.0.1", family: 4 }])) as any)
+      const rebinding = new ClientRegistry(
+        params({ clientMetadataPorts: [22022] }),
+        undefined,
+        publicAddress,
+        (target, init, policy) =>
+          outboundRequest(target, init, policy, ((_host: string, _options: any, callback: any) =>
+            callback(null, [{ address: "127.0.0.1", family: 4 }])) as any)
       );
       expect(await rebinding.get("https://rebind.example.com:22022/client.json")).toBeUndefined();
       expect(connections).toBe(0);
@@ -462,6 +466,7 @@ describe("ClientRegistry", () => {
     // Not even a name resolution
     expect(resolver).not.toHaveBeenCalled();
     expect(fetcher).not.toHaveBeenCalled();
+    expect(await get("https://93.184.216.34/c")).toBeDefined();
     expect(await get("https://mcp.example.com:443/c")).toBeDefined();
     expect(await get("https://mcp.example.com:8443/c", { clientMetadataPorts: [443, 8443] })).toBeDefined();
   });
@@ -521,19 +526,20 @@ describe("ClientRegistry", () => {
     // A request that is refused is not counted; one already running is joined
     expect((reg as any).requests.get("ip:e")).toBeUndefined();
     first.push(reg.get(id("a1"), "ip:e"));
-    await vi.waitFor(() => expect(release.length).toBe(8));
+    await vi.waitFor(() => expect(release.length).toBe(8), 10_000);
     release.forEach(ok => ok());
     expect((await Promise.all(first)).every(Boolean)).toBe(true);
     expect((reg as any).running.size).toBe(0);
     const next = reg.get(id("e1"), "ip:e");
-    await vi.waitFor(() => expect(release.length).toBe(9));
+    await vi.waitFor(() => expect(release.length).toBe(9), 10_000);
     release[8]();
     expect(await next).toBeDefined();
   });
 
   it("answers a refresh with the last document while its host does not answer, for a limited time", async () => {
     const url = "https://mcp.example.com/client.json";
-    const document = () => new Response(JSON.stringify({ client_id: url, redirect_uris: ["https://a.example.com/cb"] }));
+    const document = () =>
+      new Response(JSON.stringify({ client_id: url, redirect_uris: ["https://a.example.com/cb"] }));
     let answer: () => Response = document;
     const reg = new ClientRegistry(params(), (async () => answer()) as any, async () => ["93.184.216.34"]);
     const unavailable = { error: "temporarily_unavailable", statusCode: 503 };

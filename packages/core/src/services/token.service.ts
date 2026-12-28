@@ -150,6 +150,8 @@ export interface AccessClaims {
   mfaVerifications?: Record<string, MfaVerification>;
   /** When the session was authenticated (ms): checked against the user's last password change */
   authAt?: number;
+  /** When the user logged in, seconds, in the tokens issued to an OAuth client (RFC 9068 §2.2.1) */
+  auth_time?: number;
   /** Audience: the bound resource, or {@link ACCESS_AUDIENCE} */
   aud?: string | string[];
   /** Granted scope (space-separated operation globs) */
@@ -342,7 +344,8 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
       authAt: session.authAt,
       iatMs: Date.now(),
       ...(scope !== undefined ? { scope } : {}),
-      ...(options.clientId ? { client_id: options.clientId } : {})
+      ...(options.clientId ? { client_id: options.clientId } : {}),
+      ...(options.clientId && session.authAt !== undefined ? { auth_time: Math.floor(session.authAt / 1000) } : {})
     };
     const accessToken = await useCrypto().jwtSign(claims, {
       audience,

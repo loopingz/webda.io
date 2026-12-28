@@ -143,6 +143,8 @@ export class GoogleAuthentication<T extends GoogleParameters = GoogleParameters>
    */
   getAuthorizationUrl(request: OAuthAuthorizationRequest): string {
     const { auth_options, access_type, hostedDomain } = this.parameters;
+    // Google has no value for a new login: the user confirms the account instead of coming back without a page
+    const prompts = `${auth_options?.prompt ?? ""}`.split(" ").filter(p => p && p !== "none" && p !== "select_account");
     return this.getClient(request.redirectUri).generateAuthUrl({
       ...(auth_options ?? {}),
       access_type,
@@ -153,6 +155,7 @@ export class GoogleAuthentication<T extends GoogleParameters = GoogleParameters>
       code_challenge_method: CodeChallengeMethod.S256,
       code_challenge: request.codeChallenge,
       nonce: request.nonce,
+      ...(request.prompt ? { prompt: [...prompts, "select_account"].join(" ") } : {}),
       ...(hostedDomain ? { hd: hostedDomain } : {})
     } as any);
   }

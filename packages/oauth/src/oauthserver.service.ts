@@ -21,6 +21,7 @@ import {
   operationGlobs,
   type OperationRule,
   parseScope,
+  ReauthenticationRequired,
   RefreshToken,
   resolveProtectedResources,
   runAsSystem,
@@ -59,6 +60,7 @@ import {
 } from "./devicecode.js";
 import { type GrantIdentity, OAuthCode, OAuthDeviceCode, OAuthGrant, OAuthRegisteredClient } from "./models.model.js";
 import { type OAuthClient, OAuthServerParameters } from "./parameters.js";
+import { parsePrompt, PROMPT_VALUES, type PromptRequest } from "./prompt.js";
 import { type PendingRequest, PENDING_TTL, readPending, writePending } from "./pending.js";
 import { consentHtml, deviceHtml, errorHtml, MAX_ECHO, newNonce, pageHeaders, resultHtml } from "./pages.js";
 
@@ -100,6 +102,7 @@ const AUTHORIZE_PARAMS = [
   "state",
   "scope",
   "prompt",
+  "max_age",
   "hostname",
   "resource"
 ];
@@ -642,6 +645,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
         code_challenge_methods_supported: ["S256"],
         token_endpoint_auth_methods_supported: ["none"],
         scopes_supported: this.scopesSupported(),
+        prompt_values_supported: PROMPT_VALUES,
         // RFC 9207: a client of several servers checks who answers it
         authorization_response_iss_parameter_supported: true,
         client_id_metadata_document_supported: this.parameters.clientMetadataDocuments,
@@ -804,9 +808,17 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     const rawState = p("state");
     // An oversized state is not echoed: it could not be kept in the pending cookie anyway
     const state = rawState !== undefined && rawState.length <= MAX_STATE ? rawState : undefined;
-    const prompt = p("prompt");
+    // The router keeps a single value of a repeated query parameter: they are read from the URL
+    const { searchParams } = new URL(ctx.getHttpContext().getUrl(), "http://localhost");
+    let prompt: PromptRequest | undefined;
+    let invalidPrompt: string | undefined;
+    try {
+      prompt = parsePrompt(searchParams, Date.now());
+    } catch (err) {
+      invalidPrompt = (err as Error).message;
+    }
     const fail = async (error: string, description: string) => {
-      if (!(await this.mayRedirectError(ctx, client, redirectUri, prompt === "none"))) {
+      if (!(await this.mayRedirectError(ctx, client, redirectUri, prompt?.silent === true))) {
         return this.errorPage(ctx, 400, `The application sent a request that cannot be answered (${error})`);
       }
       const iss = this.issuer(ctx);
@@ -814,6 +826,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     };
     if (rawState !== undefined && state === undefined) return fail("invalid_request", "state is too long");
     if (p("response_type") !== "code") return fail("unsupported_response_type", "Only response_type=code is supported");
+    if (!prompt) return fail("invalid_request", invalidPrompt!);
     const challenge = p("code_challenge");
     if (p("code_challenge_method") !== "S256" || !challenge || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) {
       return fail("invalid_request", "PKCE S256 required");
@@ -827,9 +840,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     let resource: string | undefined;
     let resources: string[] | undefined;
     try {
-      // The router keeps a single value of a repeated query parameter: every resource is read from the URL
-      const url = new URL(ctx.getHttpContext().getUrl(), "http://localhost");
-      ({ resource, resources } = this.resolveResources(ctx, client, url.searchParams.getAll("resource")));
+      ({ resource, resources } = this.resolveResources(ctx, client, searchParams.getAll("resource")));
     } catch (err) {
       return fail("invalid_target", (err as Error).message);
     }
@@ -843,22 +854,22 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
       hostname: this.cleanHostname(p("hostname")),
       resource,
       resources,
+      requireAuthAfter: prompt.requireAuthAfter,
       csrf: randomToken(24),
       expires: Date.now() + PENDING_TTL * 1000
     };
     const session = ctx.getSession();
-    if (!this.isBrowserSession(session)) {
-      if (prompt === "none") return fail("login_required", "Login required");
+    if (!this.isBrowserSession(session) || prompt.login || !this.isLoginRecent(session, pending)) {
+      if (prompt.silent) return fail("login_required", "Login required");
       if (!(await writePending(ctx, PENDING_COOKIE, this.pendingPath(ctx), pending))) {
         return fail("invalid_request", "Authorization request is too large");
       }
-      const login = this.parameters.loginUrl;
       return this.redirect(
         ctx,
-        `${login}${login.includes("?") ? "&" : "?"}redirect=${encodeURIComponent(this.pageUrl(ctx, "consent"))}`
+        this.loginLocation(this.pageUrl(ctx, "consent"), prompt.requireAuthAfter !== undefined)
       );
     }
-    if (prompt !== "consent") {
+    if (!prompt.consent) {
       // A remembered grant is per client, not per resource: it never answers for another application
       const remembered = this.isRemoteResource(ctx, resource)
         ? undefined
@@ -873,7 +884,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
         await this.touchGrant(session.userId!, client.id);
         return this.approveCode(ctx, pending, intersect(scope, remembered));
       }
-      if (prompt === "none") return fail("consent_required", "Consent required");
+      if (prompt.silent) return fail("consent_required", "Consent required");
     }
     // Bound to the signed-in user: consent from another user of the browser is refused
     pending.userId = session.userId;
@@ -891,6 +902,26 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
    */
   protected isBrowserSession(session: Session | undefined): session is Session {
     return !!session?.isLogged() && session.mfa !== "pending" && session.scopes === undefined;
+  }
+
+  /**
+   * Whether the login of a session answers what a request asked with `prompt` and `max_age`
+   * @param session - browser session
+   * @param pending - pending request
+   * @returns false when the user must log in again; a session whose login has no known time does not answer
+   */
+  protected isLoginRecent(session: Session, pending: PendingRequest): boolean {
+    return pending.requireAuthAfter === undefined || (session.authAt ?? -Infinity) >= pending.requireAuthAfter;
+  }
+
+  /**
+   * Address of the login page of the application
+   * @param back - where the page sends the user back
+   * @param again - ask the page for a new login, even of a user already logged in: `prompt=login`
+   * @returns the address
+   */
+  protected loginLocation(back: string, again: boolean = false): string {
+    return withQuery(this.parameters.loginUrl, { redirect: back, prompt: again ? "login" : undefined });
   }
 
   /**
@@ -1293,6 +1324,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
    * @param ctx - web context
    * @returns the pending request
    * @throws Unauthorized without a browser (cookie) session logged in
+   * @throws ReauthenticationRequired when the request asked for a more recent login
    * @throws BadRequest without a pending request
    * @throws Forbidden when the request belongs to another user
    */
@@ -1301,6 +1333,8 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     if (!this.isBrowserSession(session)) throw new WebdaError.Unauthorized("Login required");
     const pending = await readPending(ctx, PENDING_COOKIE);
     if (!pending) throw new WebdaError.BadRequest("No pending authorization request");
+    // Before the request is bound to the user: another one may log in
+    if (!this.isLoginRecent(session, pending)) throw new ReauthenticationRequired();
     if (pending.userId === undefined) {
       // Started before the login: bind it to the user who reviews it
       pending.userId = session.userId;
@@ -2186,10 +2220,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     const session = ctx.getSession();
     // A bearer (scoped) session cannot consent: consent comes from a browser session
     if (!session?.isLogged() || session.scopes !== undefined) throw new WebdaError.Unauthorized("Login required");
-    const keys = [
-      `session:${session.uuid ?? `user:${session.userId}`}`,
-      this.addressKey(ctx)
-    ];
+    const keys = [`session:${session.uuid ?? `user:${session.userId}`}`, this.addressKey(ctx)];
     const now = Date.now();
     if (
       this.countLookupFailures(keys[0], now) >= LOOKUP_SESSION_FAILURES ||
@@ -2279,7 +2310,8 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
    */
   async consentPage(ctx: WebContext): Promise<void> {
     if (!this.checkAddress(ctx)) return;
-    this.writePage(ctx, 200, nonce => consentHtml(this.pendingPath(ctx), nonce));
+    const login = this.loginLocation(this.pageUrl(ctx, "consent"), true);
+    this.writePage(ctx, 200, nonce => consentHtml(this.pendingPath(ctx), nonce, login));
   }
 
   /**
@@ -2294,8 +2326,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     const session = ctx.getSession();
     if (!session?.isLogged() || session.scopes !== undefined) {
       const back = `${this.issuer(ctx)}${this.parameters.url}/device`;
-      const login = this.parameters.loginUrl;
-      return this.redirect(ctx, `${login}${login.includes("?") ? "&" : "?"}redirect=${encodeURIComponent(back)}`);
+      return this.redirect(ctx, this.loginLocation(back));
     }
     this.writePage(ctx, 200, nonce => deviceHtml(this.pendingPath(ctx), nonce));
   }

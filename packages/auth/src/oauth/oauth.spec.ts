@@ -282,6 +282,31 @@ class OAuthProviderTest extends AuthTest {
   }
 
   @test
+  async aNewLoginIsAskedOfTheProvider() {
+    const asked: any[] = [];
+    const original = this.fake.getAuthorizationUrl;
+    this.fake.getAuthorizationUrl = async (request: any) => {
+      asked.push(request.prompt);
+      return original.call(this.fake, request);
+    };
+    try {
+      for (const prompt of ["login", "none", undefined]) await this.route(await this.browser(), "login", { prompt });
+    } finally {
+      this.fake.getAuthorizationUrl = original;
+    }
+    assert.deepStrictEqual(asked, ["login", undefined, undefined]);
+    // A user already logged in who comes back from the provider has a new login
+    const browser = await this.browser();
+    const login = async () =>
+      this.route(browser, "callback", { code: "again,,0", state: (await this.start(browser)).state });
+    await login();
+    browser.ctx.getSession().authAt = Date.now() - 3600_000;
+    const before = Date.now();
+    await login();
+    assert.ok(browser.ctx.getSession().authAt! >= before);
+  }
+
+  @test
   async loginWithoutAllowList() {
     this.fake.getParameters().authorized_uris = [];
     const browser = await this.browser();

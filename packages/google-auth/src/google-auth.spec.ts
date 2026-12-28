@@ -192,6 +192,27 @@ class GoogleAuthTest extends AuthTest {
   }
 
   @test
+  async aNewLoginAsksForTheAccount() {
+    const params = this.google.getParameters();
+    const prompt = async (parameters: any) =>
+      new URL(await this.route(await this.ctx(), "login", parameters)).searchParams.get("prompt");
+    delete params.auth_options;
+    assert.strictEqual(await prompt({}), null);
+    assert.strictEqual(await prompt({ prompt: "login" }), "select_account");
+    assert.strictEqual(await prompt({ prompt: "none" }), null);
+    // Added to the configured one
+    for (const [configured, sent] of [
+      ["consent", "consent select_account"],
+      ["none", "select_account"],
+      ["select_account", "select_account"]
+    ]) {
+      params.auth_options = { prompt: configured };
+      assert.strictEqual(await prompt({ prompt: "login" }), sent);
+    }
+    delete params.auth_options;
+  }
+
+  @test
   async callbackLogsInThroughAuthentication() {
     const ctx = await this.ctx();
     const url = await this.start(ctx, "https://app.example.com/after");

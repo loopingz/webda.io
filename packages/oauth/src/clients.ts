@@ -496,8 +496,7 @@ export class ClientRegistry {
     }
     return {
       id: url,
-      name:
-        (typeof doc.client_name === "string" && cleanLabel(doc.client_name, MAX_CLIENT_NAME)) || target.hostname,
+      name: (typeof doc.client_name === "string" && cleanLabel(doc.client_name, MAX_CLIENT_NAME)) || target.hostname,
       redirect_uris: [...doc.redirect_uris],
       logo: httpsUrl(doc.logo_uri),
       client_uri: httpsUrl(doc.client_uri),

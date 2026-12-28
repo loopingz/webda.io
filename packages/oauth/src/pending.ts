@@ -31,6 +31,8 @@ export interface PendingRequest {
   userCode?: string;
   /** User the request is bound to: the signed-in user when consent is first shown */
   userId?: string;
+  /** Oldest login the request accepts (ms since epoch), from its `prompt` and `max_age` */
+  requireAuthAfter?: number;
   /** CSRF token bound to this request */
   csrf: string;
   /** Expiry (ms since epoch) */
@@ -63,6 +65,7 @@ function isPendingRequest(value: any): value is PendingRequest {
       (Array.isArray(value.resources) && value.resources.every((r: unknown) => typeof r === "string"))) &&
     optional(value.userCode) &&
     optional(value.userId) &&
+    (value.requireAuthAfter === undefined || typeof value.requireAuthAfter === "number") &&
     (value.flow !== "code" || (typeof value.redirectUri === "string" && typeof value.codeChallenge === "string")) &&
     (value.flow !== "device" || typeof value.userCode === "string")
   );

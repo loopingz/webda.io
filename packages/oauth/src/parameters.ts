@@ -225,7 +225,10 @@ export class OAuthServerParameters extends ServiceParameters {
    * @default 20
    */
   clientMetadataMaxRequests: number;
-  /** Application login page, receives `?redirect=` */
+  /**
+   * Application login page, receives `?redirect=`, and `&prompt=login` when the client asks for a new login: the page
+   * must then log in again a user who is already logged in, as the providers of `@webda/auth` do
+   */
   loginUrl: string;
   /** Consent UI; defaults to the built-in page */
   consentUrl?: string;

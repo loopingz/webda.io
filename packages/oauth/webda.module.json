@@ -183,7 +183,7 @@
             "type": "string"
           },
           "loginUrl": {
-            "description": "Application login page, receives `?redirect=`",
+            "description": "Application login page, receives `?redirect=`, and `&prompt=login` when the client asks for a new login: the page\nmust then log in again a user who is already logged in, as the providers of `@webda/auth` do",
             "type": "string"
           },
           "refreshTtl": {

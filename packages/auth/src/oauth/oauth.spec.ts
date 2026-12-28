@@ -349,6 +349,10 @@ class OAuthProviderTest extends AuthTest {
     this.fake.computeParameters();
     this.fake.getParameters().authorized_uris = ["not a url"];
     assert.throws(() => this.fake.computeParameters(), /authorized_uris entries must be absolute/);
+    const live = this.fake.getLiveParameters();
+    assert.ok(live.includes("client_secret") && live.includes("authorized_uris"));
+    // Its routes are created with it
+    assert.ok(!live.includes("url"));
   }
 
   @test

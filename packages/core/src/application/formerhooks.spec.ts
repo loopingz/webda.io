@@ -90,7 +90,7 @@ class FormerModelHooksTest {
       title = "a";
       attributePermission = (_name: string, value: any) => value;
       validate = async (context: any) => context;
-      _onGet = function () {};
+      _onGet = function read() {};
       _onSave: any;
       constructor() {
         this._onSave = async (value: any) => value;

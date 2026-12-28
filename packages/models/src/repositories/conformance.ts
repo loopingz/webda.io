@@ -489,12 +489,15 @@ export async function checkCompareAndSet(
   const { text } = (await stored()).deep;
   const item = await repo.compareAndSet!(key, [attribute, "list", 1, "text"], "b", "c");
   const dotted = await repo.compareAndSet!(key, [attribute, "a.b"], "dotted", "new");
-  assert.notStrictEqual(item, false, "an array item");
-  assert.notStrictEqual(dotted, false, "a name holding a dot");
+  const replaced = (from: string, to: string) =>
+    new Map<unknown, string>([
+      [true, to],
+      [undefined, from]
+    ]);
   assert.deepStrictEqual(await stored(), {
     deep: { text, other: "kept" },
-    list: [{ text: "a" }, { text: item ? "c" : "b" }],
-    "a.b": dotted ? "new" : "dotted"
+    list: [{ text: "a" }, { text: replaced("b", "c").get(item) }],
+    "a.b": replaced("dotted", "new").get(dotted)
   });
 }
 

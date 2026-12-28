@@ -3454,7 +3454,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     if (!(await this.load())) {
       throw new Error("The stored keys cannot be read: no key is removed");
     }
-    const candidates = Object.keys(this.keys ?? {}).filter(id => id !== this.current && (all || this.isKeyExpired(id)));
+    const candidates = Object.keys(this.keys).filter(id => id !== this.current && (all || this.isKeyExpired(id)));
     if (force) {
       await this.warnUnreadableValues(candidates);
     }

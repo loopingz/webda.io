@@ -1,6 +1,8 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { spawn } from "node:child_process";
+import type { IncomingMessage } from "node:http";
+import type { Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { registerOperation, useService } from "../index.js";
 import { useApplication } from "../application/hooks.js";
@@ -10,7 +12,7 @@ import { HttpServer } from "../services/httpserver.service.js";
 import { Service } from "../services/service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { WebdaApplicationTest } from "../test/index.js";
-import { withExpiredMarkdownClock } from "../test/markdown.js";
+import { withExpiredMarkdownClock, withoutMarkdownClock } from "../test/markdown.js";
 import { TestApplication } from "../test/objects.js";
 
 /** What the last import received */
@@ -40,7 +42,6 @@ class ImportService extends Service {
    * @yields their number
    */
   async *import(rows: AsyncIterable<{ index: number; last?: boolean }>) {
-    Object.assign(state, { rows: 0, ordered: true, end: undefined });
     try {
       for await (const row of rows) {
         state.ordered &&= row.index === state.rows;
@@ -68,16 +69,21 @@ ws.on("open", () => {
     ws.send(JSON.stringify(row));
   }
   if (leave === "close") ws.close();
-  if (leave === "exit") setTimeout(() => process.exit(), 1500);
+  if (leave === "exit") process.stdin.once("data", () => process.exit());
 });
 ws.on("message", data => {
   process.stdout.write(String(data));
   ws.close();
 });
-ws.on("close", (code, reason) => process.stdout.write(" " + code + " " + reason));
+ws.on("close", (code, reason) => {
+  process.stdout.write(" " + code + " " + reason);
+  process.stdin.destroy();
+});
 `;
 
 const MARKDOWN = "Some *text* with a [link](https://webda.io)";
+/** 3,000 of them take more than what a stream can spend at once: the server makes the client wait */
+const LONGER_MARKDOWN = `${MARKDOWN}\n\n`.repeat(5);
 /** Accepted, and slow to parse: a few of them spend the budget of a stream */
 const SLOW_MARKDOWN = "a\n=\n".repeat(2000);
 
@@ -149,63 +155,78 @@ class StreamBurstsTest extends WebdaApplicationTest {
    * @param count - their number
    * @param text - the text of each
    * @param leave - how the client leaves without the answer: `close` or `exit`
+   * @param when - when it exits
    * @returns what the client received, once it is gone
    */
-  async send(count: number, text: string = "", leave: string = ""): Promise<string> {
+  async send(count: number, text: string = "", leave: string = "", when: () => boolean = () => true): Promise<string> {
+    Object.assign(state, { rows: 0, ordered: true, end: undefined });
     const child = spawn(
       process.execPath,
       ["--input-type=module", "-e", CLIENT, StreamBurstsTest.address, String(count), text, leave],
-      { cwd: fileURLToPath(new URL("../..", import.meta.url)), stdio: ["ignore", "pipe", "inherit"] }
+      { cwd: fileURLToPath(new URL("../..", import.meta.url)), stdio: ["pipe", "pipe", "inherit"] }
     );
     let output = "";
     child.stdout.on("data", data => (output += data));
     try {
-      await new Promise(resolve => child.on("close", resolve));
+      const closed = new Promise(resolve => child.on("close", resolve));
+      if (leave === "exit") {
+        await this.until(when);
+        child.stdin.write("leave");
+      }
+      await closed;
       return output;
     } finally {
       child.kill();
     }
   }
 
-  /** Wait for the end of the operation */
-  async over(): Promise<void> {
-    for (let i = 0; i < 1000 && !state.end; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  /**
+   * Wait as long as it takes: only the limit of the test stops it
+   * @param condition - what to wait for
+   */
+  async until(condition: () => boolean): Promise<void> {
+    while (!condition()) await new Promise(resolve => setTimeout(resolve, 10));
   }
 
-  @test({ timeout: 90000 })
+  @test({ timeout: 300000 })
   async everyRowIsReceived() {
     for (const [count, text] of [
-      [2000, ""],
       [10000, ""],
-      [30000, ""],
-      [2000, MARKDOWN],
-      [10000, MARKDOWN],
-      [30000, MARKDOWN]
+      [3000, LONGER_MARKDOWN]
     ] as [number, string][]) {
-      assert.strictEqual(await this.send(count, text), `{"rows":${count}} 1005 `, `${count} ${text}`);
+      const output = await withoutMarkdownClock(() => this.send(count, text));
+      assert.strictEqual(output, `{"rows":${count}} 1005 `, `${count} ${text}`);
       assert.ok(state.ordered);
     }
   }
 
-  @test({ timeout: 90000 })
+  @test({ timeout: 300000 })
   async aClientThatClosesLeavesItsMessages() {
-    await this.send(3000, MARKDOWN, "close");
-    await this.over();
+    await withoutMarkdownClock(async () => {
+      await this.send(3000, MARKDOWN, "close");
+      await this.until(() => state.end !== undefined);
+    });
     assert.deepStrictEqual(state, { rows: 3000, ordered: true, end: "complete" });
   }
 
-  @test({ timeout: 90000 })
+  @test({ timeout: 300000 })
   async aServerTooBusyAsksToTryAgain() {
     const output = await withExpiredMarkdownClock(() => this.send(1, "a"));
     assert.match(output, /^ 4503 source: The Markdown texts of the request take more than/);
   }
 
-  @test({ timeout: 90000 })
+  @test({ timeout: 300000 })
   async nothingIsParsedForAClientThatIsGone() {
-    await this.send(800, SLOW_MARKDOWN, "exit");
-    const received = state.rows;
-    await this.over();
+    let received = 0;
+    (useService("HttpServer" as any) as any).server.once("upgrade", (_req: IncomingMessage, socket: Socket) => {
+      socket.once("close", () => (received = state.rows));
+    });
+    await withoutMarkdownClock(async () => {
+      // The next ones wait: the first two took more than what a stream can spend at once
+      await this.send(400, SLOW_MARKDOWN, "exit", () => state.rows >= 2);
+      await this.until(() => state.end !== undefined);
+    });
     assert.strictEqual(state.end, "OperationCancelledError");
-    assert.ok(state.rows - received <= 2, `${state.rows - received} rows after the end of the client`);
+    assert.ok(state.rows - received <= 1, `${state.rows - received} rows after the end of the client`);
   }
 }

@@ -10,6 +10,7 @@ import {
   useContext
 } from "../index.js";
 import { WebdaApplicationTest } from "../test/index.js";
+import { withoutMarkdownClock } from "../test/markdown.js";
 import { TestApplication } from "../test/objects.js";
 import { OperationContext } from "../contexts/operationcontext.js";
 import * as WebdaError from "../errors/errors.js";
@@ -224,13 +225,17 @@ class StreamingOperationTest extends WebdaApplicationTest {
       ctx.setExtension("operationInputStream", queue);
       const definition: any = { id: "Stream.Markdown", input: "Stream.Markdown", streaming: "client" };
       const [input] = await resolveArguments(ctx, definition);
-      for (let i = 0; i < 4; i++) await input.next();
+      await withoutMarkdownClock(async () => {
+        for (let i = 0; i < 4; i++) await input.next();
+      });
       let received = false;
       const last = input.next().then(() => (received = true));
       for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve));
       assert.strictEqual(received, false);
-      await vi.advanceTimersByTimeAsync(5000);
-      await last;
+      await withoutMarkdownClock(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+        await last;
+      });
     } finally {
       vi.useRealTimers();
     }

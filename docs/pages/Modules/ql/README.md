@@ -49,7 +49,7 @@ field names, and `done = false` is a syntax error. Since the aggregation syntax,
 
 - Comparison: `field = value`, `field != value`, `field > value`, `field >= value`, `field < value`, `field <= value`
 - Time function: `field > NOW()`, `field < NOW('-10m')`, `field >= NOW('+1d')` (millisecond timestamp resolution)
-- Pattern match: `field LIKE "pattern"` (`_` = single char, `%` = any chars)
+- Pattern match: `field LIKE "pattern"` (`_` = single char, `%` = any chars, `\` escapes them; the pattern matches the whole value)
 - Set membership: `field IN [value, value, ...]`
 - Array contains: `field CONTAINS value`
 - Null checks: `field IS NULL`, `field IS NOT NULL` (missing, `undefined` or `null`)

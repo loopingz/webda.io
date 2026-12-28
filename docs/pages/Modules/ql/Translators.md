@@ -33,14 +33,14 @@ const results = Object.values(this.storage).filter(obj => query.filter.eval(obj)
 
 **Example:**
 
-| WQL                     | In-memory behavior                                           |
-| ----------------------- | ------------------------------------------------------------ |
-| `status = 'published'`  | `obj.status === 'published'`                                 |
-| `viewCount >= 100`      | `obj.viewCount >= 100`                                       |
-| `tags CONTAINS 'ts'`    | `Array.isArray(obj.tags) && obj.tags.includes('ts')`         |
-| `title LIKE 'Intro%'`   | `ComparisonExpression.likeToRegex('Intro%').test(obj.title)` |
-| `deletedAt IS NULL`     | `obj.deletedAt === undefined \|\| obj.deletedAt === null`    |
-| `deletedAt IS NOT NULL` | `obj.deletedAt !== undefined && obj.deletedAt !== null`      |
+| WQL                     | In-memory behavior                                        |
+| ----------------------- | --------------------------------------------------------- |
+| `status = 'published'`  | `obj.status === 'published'`                              |
+| `viewCount >= 100`      | `obj.viewCount >= 100`                                    |
+| `tags CONTAINS 'ts'`    | `Array.isArray(obj.tags) && obj.tags.includes('ts')`      |
+| `title LIKE 'Intro%'`   | `WebdaQL.likeMatch(String(obj.title), 'Intro%')`          |
+| `deletedAt IS NULL`     | `obj.deletedAt === undefined \|\| obj.deletedAt === null` |
+| `deletedAt IS NOT NULL` | `obj.deletedAt !== undefined && obj.deletedAt !== null`   |
 
 ---
 
@@ -59,7 +59,7 @@ The MongoDB store (`packages/mongodb/src/mongodb.service.ts`) translates the WQL
 | `field < value`        | `{ field: { $lt: value } }`                                                   |
 | `field <= value`       | `{ field: { $lte: value } }`                                                  |
 | `field IN [a, b]`      | `{ field: { $in: [a, b] } }`                                                  |
-| `field LIKE "pattern"` | `{ field: /regex/ }` (via `ComparisonExpression.likeToRegex`)                 |
+| `field LIKE "pattern"` | `{ field: { $regex, $options: "s" } }` (via `likeToMongoRegex`, anchored)     |
 | `field CONTAINS value` | `{ field: { $elemMatch: { $eq: value } } }` (only an array holding the value) |
 | `field IS NULL`        | `{ field: null }` (matches null and missing fields)                           |
 | `field IS NOT NULL`    | `{ field: { $ne: null } }`                                                    |
@@ -82,7 +82,7 @@ export function mapExpression(expression: WebdaQL.Expression): any {
     // "="  → { [field]: value }
     // ">"  → { [field]: { $gt: value } }
     // "IN" → { [field]: { $in: value } }
-    // "LIKE" → { [field]: /regex/ }
+    // "LIKE" → { [field]: { $regex: likeToMongoRegex(value), $options: "s" } }
   }
 }
 ```
@@ -100,7 +100,7 @@ WQL:   status = 'draft' OR status = 'archived'
 Mongo: { $or: [ { status: "draft" }, { status: "archived" } ] }
 
 WQL:   title LIKE "Intro%"
-Mongo: { title: /^Intro/i }
+Mongo: { title: { $regex: "^Intro.*\\z", $options: "s" } }
 ```
 
 **ORDER BY / LIMIT / OFFSET:**
@@ -123,21 +123,21 @@ The PostgreSQL store uses the SQL repository shared with SQLite (`packages/sql/s
 
 **Translation table:**
 
-| WQL operator           | SQL equivalent                                                                                            |
-| ---------------------- | --------------------------------------------------------------------------------------------------------- |
-| `field = 'value'`      | `field = 'value'`                                                                                         |
-| `field != value`       | `field IS DISTINCT FROM value` (null-safe)                                                                |
-| `field > value`        | `field > value`                                                                                           |
-| `field >= value`       | `field >= value`                                                                                          |
-| `field < value`        | `field < value`                                                                                           |
-| `field <= value`       | `field <= value`                                                                                          |
-| `field IN [a, b]`      | `field = 'a' OR field = 'b'` (expanded to OR)                                                             |
-| `field CONTAINS value` | `(CASE WHEN jsonb_typeof(field) = 'array' THEN field END) @> '["value"]'::jsonb` (JSONB array membership) |
-| `field LIKE "Intro%"`  | `field LIKE 'Intro%'`                                                                                     |
-| `field IS NULL`        | `data#>>'{field}' IS NULL` (missing key or JSON null)                                                     |
-| `field IS NOT NULL`    | `data#>>'{field}' IS NOT NULL`                                                                            |
-| `A AND B`              | `A AND B`                                                                                                 |
-| `A OR B`               | `A OR B`                                                                                                  |
+| WQL operator           | SQL equivalent                                                                                                                                    |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `field = 'value'`      | `field = 'value'`                                                                                                                                 |
+| `field != value`       | `field IS DISTINCT FROM value` (null-safe)                                                                                                        |
+| `field > value`        | `field > value`                                                                                                                                   |
+| `field >= value`       | `field >= value`                                                                                                                                  |
+| `field < value`        | `field < value`                                                                                                                                   |
+| `field <= value`       | `field <= value`                                                                                                                                  |
+| `field IN [a, b]`      | `field = 'a' OR field = 'b'` (expanded to OR)                                                                                                     |
+| `field CONTAINS value` | `(CASE WHEN jsonb_typeof(field) = 'array' THEN field END) @> '["value"]'::jsonb` (JSONB array membership)                                         |
+| `field LIKE "Intro%"`  | `field LIKE 'Intro%' ESCAPE '!'` (the pattern is rewritten with `!` as escape character; on SQLite `GLOB` for a prefix, `webda_like()` otherwise) |
+| `field IS NULL`        | `data#>>'{field}' IS NULL` (missing key or JSON null)                                                                                             |
+| `field IS NOT NULL`    | `data#>>'{field}' IS NOT NULL`                                                                                                                    |
+| `A AND B`              | `A AND B`                                                                                                                                         |
+| `A OR B`               | `A OR B`                                                                                                                                          |
 
 Note: `IN` is expanded to an OR chain of equality comparisons. `CONTAINS` uses PostgreSQL's `@>` JSONB operator, on arrays only, to check array membership.
 

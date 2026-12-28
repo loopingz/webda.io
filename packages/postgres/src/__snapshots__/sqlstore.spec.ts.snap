@@ -247,11 +247,11 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     "values": [],
   },
   {
-    "q": "SELECT * FROM animals WHERE (data#>>'{s}' LIKE 'a%') AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
+    "q": "SELECT * FROM animals WHERE (data#>>'{s}' LIKE 'a%' ESCAPE '!') AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM items WHERE data#>>'{s}' LIKE 'a%' LIMIT 1000",
+    "q": "SELECT * FROM items WHERE data#>>'{s}' LIKE 'a%' ESCAPE '!' LIMIT 1000",
     "values": [],
   },
   {

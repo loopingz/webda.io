@@ -925,6 +925,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     const limit = parsed.limit ?? 1000;
     const results: InstanceType<T>[] = [];
     let continuationToken = parsed.continuationToken;
+    const budget = WebdaQL.evaluationBudget();
     do {
       const page = await this.find({
         ...parsed,
@@ -932,7 +933,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
         limit: limit - results.length,
         continuationToken
       } as WebdaQL.Query);
-      results.push(...page.results.filter(item => page.filter.eval(item)));
+      results.push(...page.results.filter(item => page.filter.eval(item, budget)));
       continuationToken = page.continuationToken;
     } while (results.length < limit && continuationToken);
     return {

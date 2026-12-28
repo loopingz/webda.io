@@ -64,7 +64,12 @@ describe("PostgresRepository query translation", () => {
   });
 
   it("escapes quotes in LIKE patterns", async () => {
-    expect(await where("name LIKE 'o''brien%'")).toBe("data#>>'{name}' LIKE 'o''brien%'");
+    expect(await where("name LIKE 'o''brien%'")).toBe("data#>>'{name}' LIKE 'o''brien%' ESCAPE '!'");
+  });
+
+  it("writes LIKE patterns with their own escape character", async () => {
+    expect(await where("name LIKE 'a\\%b\\_c_%!'")).toBe("data#>>'{name}' LIKE 'a!%b!_c_%!!' ESCAPE '!'");
+    expect(await where("name LIKE 'a\\\\b\\c'")).toBe("data#>>'{name}' LIKE 'a\\b\\c' ESCAPE '!'");
   });
 
   it("escapes quotes in IN values", async () => {

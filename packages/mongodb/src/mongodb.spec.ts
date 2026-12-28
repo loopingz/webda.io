@@ -12,7 +12,7 @@ import {
   WebdaApplicationTest
 } from "@webda/core/lib/test";
 import { EventRepository, MemoryRepository, StoreNotFoundError, UpdateConditionFailError, useModel } from "@webda/core";
-import { MongoParameters, MongoRepository, MongoStore, mapExpression } from "./mongodb.service.js";
+import { MongoParameters, MongoRepository, MongoStore, likeToMongoRegex, mapExpression } from "./mongodb.service.js";
 
 /** A model without metadata */
 class Row {
@@ -58,6 +58,79 @@ const PARITY_QUERIES = [
 ];
 
 const MONGO_URL = "mongodb://root:webda.io@localhost:37017";
+
+/** Values and LIKE patterns MongoDB must read as the in-memory evaluation does */
+const LIKE_VALUES = [
+  "",
+  "a",
+  "ab",
+  "abc",
+  "ABC",
+  "aab",
+  "abab",
+  "xabcx",
+  "admin",
+  "not-admin-at-all",
+  "/users/42/x",
+  "/evil/users/42/x",
+  "a\nb",
+  "abc\n",
+  "a%b",
+  "a_b",
+  "a\\b",
+  "100%",
+  "1000",
+  "a.b",
+  "a(b)",
+  "a*b",
+  "[a]",
+  "it's",
+  "été",
+  "😀",
+  "a😀c"
+];
+const LIKE_PATTERNS = [
+  "",
+  "%",
+  "_",
+  "__",
+  "a",
+  "abc",
+  "ABC",
+  "a%",
+  "%a",
+  "%a%",
+  "a%a",
+  "a%b",
+  "ab%bc",
+  "%ab%ab%",
+  "a_c",
+  "_b_",
+  "%_",
+  "_%_",
+  "%_b_%",
+  "admin",
+  "%admin%",
+  "/users/42/%",
+  "a\\%b",
+  "a\\_b",
+  "a\\\\b",
+  "100\\%",
+  "100%",
+  "a.b",
+  "a(b)",
+  "a*b",
+  "[a]",
+  "[%]",
+  "it's",
+  "ét_",
+  "😀",
+  "😀_",
+  "a_c",
+  "a%b%c%d%e",
+  "%a%b%a%b%",
+  "a%\n"
+];
 
 /**
  * Simple model used to exercise the repository without the application metadata
@@ -142,7 +215,14 @@ export class MongoParametersTest {
     assert.deepStrictEqual(map("a >= 1"), { a: { $gte: 1 } });
     assert.deepStrictEqual(map("a != 1"), { a: { $ne: 1 } });
     assert.deepStrictEqual(map("a IN [1, 2]"), { a: { $in: [1, 2] } });
-    assert.ok(map("a LIKE 'b%'").a instanceof RegExp);
+    assert.deepStrictEqual(map("a LIKE 'b%'"), { a: { $regex: "^b.*\\z", $options: "s" } });
+    // Anchored, every `%` followed by text placed once, punctuation literal
+    assert.strictEqual(likeToMongoRegex(""), "^\\z");
+    assert.strictEqual(likeToMongoRegex("abc"), "^abc\\z");
+    assert.strictEqual(likeToMongoRegex("%"), "^.*\\z");
+    assert.strictEqual(likeToMongoRegex("a_c"), "^a.c\\z");
+    assert.strictEqual(likeToMongoRegex("%a%b_%c"), "^(?>.*?a)(?>.*?b.).*c\\z");
+    assert.strictEqual(likeToMongoRegex("a.b\\%(c)\\_é\\\\ \0"), "^a\\.b\\%\\(c\\)\\_é\\\\\\ \\x00\\z");
     assert.deepStrictEqual(map("a IS NULL"), { a: null });
     assert.deepStrictEqual(map("a.b IS NOT NULL"), { "a.b": { $ne: null } });
     // Two conditions on the same attribute must both apply
@@ -284,6 +364,33 @@ export class MongoStoreTest extends WebdaApplicationTest {
 
   async afterEach() {
     await this.store?.stop();
+  }
+
+  @test
+  async likeParityWithMemory() {
+    const collection = await this.store._connect();
+    const rows = LIKE_VALUES.map((name, index) => ({ uuid: `l${index}`, name }));
+    // A value on which each wildcard has many places to go: refused after one pass per wildcard
+    rows.push({ uuid: "long", name: `${"a".repeat(5000)}!` });
+    await collection.insertMany(rows.map(row => ({ _id: <any>row.uuid, ...row })));
+    const differences: string[] = [];
+    for (const pattern of LIKE_PATTERNS) {
+      const query = WebdaQL.escape(["name LIKE ", ""], [pattern]);
+      const filter = WebdaQL.parse(query).filter;
+      const memory = rows.filter(row => filter.eval(row)).map(row => row.uuid);
+      const mongo = (await collection.find(mapExpression(filter)).toArray()).map(doc => doc.uuid);
+      if (memory.sort().join() !== mongo.sort().join()) {
+        differences.push(`${JSON.stringify(pattern)}: memory ${memory.join()} mongo ${mongo.join()}`);
+      }
+    }
+    assert.deepStrictEqual(differences, []);
+    const found = await collection
+      .find(mapExpression(WebdaQL.parse("name LIKE '%a%a%a%a%a%a%a%a%!'").filter))
+      .toArray();
+    assert.deepStrictEqual(
+      found.map(doc => doc.uuid),
+      ["long"]
+    );
   }
 
   @test
@@ -679,6 +786,14 @@ export class MongoStoreTest extends WebdaApplicationTest {
       res.results.map(r => r.uuid),
       ["q1"]
     );
+    // The whole value must match
+    res = await this.repo.query("name LIKE 'name1'");
+    assert.deepStrictEqual(
+      res.results.map(r => r.uuid),
+      ["q1"]
+    );
+    res = await this.repo.query("name LIKE 'ame1'");
+    assert.strictEqual(res.results.length, 0);
     res = await this.repo.query("FALSE");
     assert.strictEqual(res.results.length, 0);
     // Parent sees subclasses and legacy documents

@@ -2,6 +2,7 @@ import type { ArrayElement } from "@webda/utils";
 import type {
   AggregationQuery,
   AggregationResult,
+  EvaluationBudget,
   Expression,
   Query as WebdaQLQuery,
   QueryParameters
@@ -37,7 +38,7 @@ export type Query = {
   orderBy?: { field: string; direction: "ASC" | "DESC" }[];
   continuationToken?: string;
   filter: {
-    eval: (item: any) => boolean;
+    eval: (item: any, budget?: EvaluationBudget) => boolean;
   };
 };
 
@@ -536,6 +537,7 @@ export class MemoryRepository<
     const originalOffset = parseInt(query.continuationToken || "0");
     const limit = hasOrderBy ? Number.MAX_SAFE_INTEGER : query.limit;
     let count = 0;
+    const budget = WebdaQL.evaluationBudget();
 
     const useTypeIndex = !ids || typeof (this.storage as any).keysOfTypes === "function";
     const keys: Iterable<string> = !ids
@@ -588,7 +590,7 @@ export class MemoryRepository<
           storageKey === key && isValidJson ? this.deserializeParsed(parsedRaw, itemRaw) : this.deserialize(itemRaw);
       }
 
-      if (obj && query.filter.eval(obj)) {
+      if (obj && query.filter.eval(obj, budget)) {
         result.results.push(obj);
         if (result.results.length >= limit) {
           result.continuationToken = count.toString();
@@ -705,6 +707,8 @@ export class MemoryRepository<
       // We need to retrieve everything to orderBy after
       limit = Number.MAX_SAFE_INTEGER;
     }
+    WebdaQL ??= await import("@webda/ql");
+    const budget = WebdaQL.evaluationBudget();
     // Need to transfert to Array
     for (const uuid of uuids) {
       count++;
@@ -713,7 +717,7 @@ export class MemoryRepository<
         continue;
       }
       const obj = (await repository.get(uuid as any)) as InstanceType<T>;
-      if (obj && query.filter.eval(obj)) {
+      if (obj && query.filter.eval(obj, budget)) {
         result.results.push(obj);
         if (result.results.length >= limit) {
           result.continuationToken = count.toString();
@@ -792,11 +796,12 @@ export class MemoryRepository<
     if (statement.limit !== undefined && statement.limit <= 0) {
       return matches;
     }
+    const budget = WebdaQL.evaluationBudget();
     for (const key of this.listKeysOfModel(this.buildClassFilterIdentifiers())) {
       const raw = this.storage.get(key);
       if (raw === undefined) continue;
       const item = this.deserialize(raw) as InstanceType<T>;
-      if (statement.filter.eval(item)) {
+      if (statement.filter.eval(item, budget)) {
         matches.push({ key, item });
         if (statement.limit && matches.length >= statement.limit) {
           break;
@@ -812,6 +817,7 @@ export class MemoryRepository<
    */
   async deleteMany(statement: string | WebdaQLQuery, params?: QueryParameters): Promise<number> {
     const parsed = await this.parseStatement("DELETE", statement, params);
+    WebdaQL ??= await import("@webda/ql");
     const matches = this.matchStorage(parsed);
     for (const { key } of matches) {
       this.storage.delete(key);
@@ -828,6 +834,7 @@ export class MemoryRepository<
    */
   async updateMany(statement: string | WebdaQLQuery, params?: QueryParameters): Promise<number> {
     const parsed = await this.parseStatement("UPDATE", statement, params);
+    WebdaQL ??= await import("@webda/ql");
     const matches = this.matchStorage(parsed);
     for (const { key, item } of matches) {
       this.storage.set(key, this.serialize(this.applyAssignments(item, parsed.assignments!)));

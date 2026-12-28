@@ -47,6 +47,8 @@ import {
   type Metric
 } from "./aggregation-query.js";
 import { escapeValue, WebdaQLError } from "./webdaql-string.js";
+import { likeMatch, parseLikePattern } from "./like.js";
+import { evaluationBudget, getQueryLimits, type EvaluationBudget } from "./limits.js";
 
 /**
  * Primitive value types supported by WebdaQL expressions
@@ -247,7 +249,7 @@ export interface Assignment {
  * - `\\` → `\` (escaped backslash)
  * - `\` followed by the literal's quote char → the quote char (backslash-escaped quote)
  * - the quote char doubled → one quote char (SQL-style doubled quote)
- * - any other `\x` → `\x` kept verbatim (so LIKE's `\%` and `\_` reach likeToRegex unchanged)
+ * - any other `\x` → `\x` kept verbatim (so LIKE's `\%` and `\_` reach the LIKE pattern unchanged)
  *
  * @param literal - the literal including its surrounding quotes
  * @returns the literal value
@@ -673,7 +675,8 @@ export class ExpressionBuilder extends AbstractParseTreeVisitor<Query> implement
   visitLikeExpression(ctx: LikeExpressionContext) {
     const left = ctx.getChild(0);
     const right = ctx.getChild(2);
-    const value = this.visit(right) as unknown as any[];
+    const value = this.visit(right) as unknown as string;
+    parseLikePattern(value);
     return new ComparisonExpression("LIKE", left.text, value);
   }
 
@@ -886,8 +889,11 @@ export abstract class Expression<T = string> {
   /**
    * Evaluate the expression for the target object
    * @param target to evaluate
+   * @param budget - the steps the evaluation may take, shared by the rows of a query; by default the one of
+   * {@link evaluationBudget}
+   * @throws {QueryCostError} when the budget is spent
    */
-  abstract eval(target: any): boolean;
+  abstract eval(target: any, budget?: EvaluationBudget): boolean;
   /**
    * Return the representation of the expression
    * @param depth
@@ -904,7 +910,7 @@ export abstract class Expression<T = string> {
  *
  * - `=` / `!=` use loose equality (`==` / `!=`)
  * - `<`, `<=`, `>`, `>=` use standard JS comparison
- * - `LIKE` uses SQL-style pattern matching (`%` = any chars, `_` = single char)
+ * - `LIKE` uses SQL-style pattern matching on the whole value (`%` = any chars, `_` = single char, `\\` escapes them)
  * - `IN` checks membership in a set (`field IN ['a', 'b']`)
  * - `CONTAINS` checks if an array field contains a value (`field CONTAINS 'a'`)
  * - `IS NULL` matches a missing, `undefined` or `null` field (`field IS NULL`)
@@ -917,6 +923,73 @@ export type ComparisonOperator =
  * Comparison operators that take no value
  */
 export const UNARY_COMPARISON_OPERATORS: readonly ComparisonOperator[] = ["IS NULL", "IS NOT NULL"];
+
+/**
+ * Operators reading an object as its text, as JavaScript comparisons do
+ */
+const TEXT_OPERATORS: ReadonlySet<string> = new Set(["=", "!=", "<", "<=", ">", ">=", "LIKE"]);
+
+/**
+ * Steps of one comparison, next to the ones of its operands
+ */
+const COMPARISON_STEPS = 8;
+
+/**
+ * Steps of testing one value of an `IN` list
+ */
+const LIST_VALUE_STEPS = 4;
+
+/**
+ * Steps of reading the right side of a comparison: per value of a list, per 16 characters of a text
+ * @param raw - the right side
+ * @returns the steps
+ */
+function operandSteps(raw: unknown): number {
+  return Array.isArray(raw) ? raw.length * LIST_VALUE_STEPS : typeof raw === "string" ? raw.length >> 4 : 0;
+}
+
+/**
+ * Text of a list, as `Array.prototype.toString` writes it: the items of the nested lists joined by commas. Not
+ * recursive, the depth of a stored list is not bounded here; its items and its length are taken from the budget.
+ * @param list - the list
+ * @param budget - the steps left
+ * @returns the text
+ */
+function listText(list: unknown[], budget: EvaluationBudget): string {
+  const texts: string[] = [];
+  const pending: unknown[] = [list];
+  while (pending.length) {
+    const item = pending.pop();
+    if (Array.isArray(item) && item.length) {
+      budget.spend(item.length * LIST_VALUE_STEPS);
+      for (let i = item.length - 1; i >= 0; i--) {
+        pending.push(item[i]);
+      }
+      continue;
+    }
+    const text = item === undefined || item === null ? "" : String(item);
+    budget.spend(text.length);
+    texts.push(text);
+  }
+  return texts.join();
+}
+
+/**
+ * Primitive a stored object compares as in JavaScript
+ * @param value - the object
+ * @param budget - the steps left
+ * @returns the primitive, or the object itself when it defines its own conversion (a Date)
+ */
+function primitiveOf(value: any, budget: EvaluationBudget): unknown {
+  if (Array.isArray(value)) {
+    return listText(value, budget);
+  }
+  if (typeof value[Symbol.toPrimitive] === "function") {
+    return value;
+  }
+  const own = value.valueOf();
+  return typeof own === "object" ? value.toString() : own;
+}
 
 /**
  * A leaf expression comparing an object attribute against a literal value
@@ -982,44 +1055,6 @@ export class ComparisonExpression<T extends ComparisonOperator = ComparisonOpera
   }
 
   /**
-   * Convert a SQL LIKE pattern to a JavaScript RegExp
-   *
-   * - `%` matches zero or more characters
-   * - `_` matches exactly one character
-   * - `\%` and `\_` are literal percent/underscore
-   * - Common regex metacharacters are escaped
-   *
-   * @param like - SQL LIKE pattern string
-   * @returns compiled RegExp
-   */
-  static likeToRegex(like: string): RegExp {
-    if (like.length > 512) {
-      throw new Error("LIKE pattern exceeds maximum length of 512 characters");
-    }
-    let pattern = "";
-    let wildcardCount = 0;
-    for (let i = 0; i < like.length; i++) {
-      const char = like[i];
-      if (char === "\\" && i + 1 < like.length && (like[i + 1] === "%" || like[i + 1] === "_")) {
-        pattern += like[++i];
-      } else if (char === "%") {
-        while (i + 1 < like.length && like[i + 1] === "%") {
-          i++;
-        }
-        if (++wildcardCount > 16) {
-          throw new Error("LIKE pattern contains too many wildcards");
-        }
-        pattern += ".*";
-      } else if (char === "_") {
-        pattern += ".{1}";
-      } else {
-        pattern += "\\^$.*+?()[]{}|".includes(char) ? "\\" + char : char;
-      }
-    }
-    return new RegExp(pattern);
-  }
-
-  /**
    * Traverse an object using a dot-notation attribute path
    *
    * @param target - object to read from
@@ -1061,7 +1096,8 @@ export class ComparisonExpression<T extends ComparisonOperator = ComparisonOpera
   /**
    * @override
    */
-  eval(target: any): boolean {
+  eval(target: any, budget: EvaluationBudget = evaluationBudget()): boolean {
+    budget.spend(COMPARISON_STEPS + this.attribute.length + operandSteps(this.rawValue));
     let left = ComparisonExpression.getAttributeValue(target, this.attribute);
     // WebdaQL has no date literal: a date compared with a string compares as its ISO 8601 form, the way it is
     // serialized; comparisons with numbers keep the native Date behavior
@@ -1072,6 +1108,9 @@ export class ComparisonExpression<T extends ComparisonOperator = ComparisonOpera
       (typeof this.value === "string" || (Array.isArray(this.value) && this.value.some(v => typeof v === "string")))
     ) {
       left = left.toISOString();
+    }
+    if (typeof left === "object" && left !== null && TEXT_OPERATORS.has(this.operator)) {
+      left = primitiveOf(left, budget);
     }
     switch (this.operator) {
       case "=":
@@ -1091,15 +1130,13 @@ export class ComparisonExpression<T extends ComparisonOperator = ComparisonOpera
         if (left === undefined || left === null) {
           return false;
         }
-        if (typeof left === "string") {
-          // Grammar definie value as stringLiteral
-          return left.match(ComparisonExpression.likeToRegex(this.value as string)) !== null;
-        }
-        return left.toString().match(ComparisonExpression.likeToRegex(this.value as string)) !== null;
+        // Grammar defines the value as a stringLiteral
+        return likeMatch(String(left), this.value as string, budget);
       case "IN":
         return (this.value as value[]).includes(left);
       case "CONTAINS":
         if (Array.isArray(left)) {
+          budget.spend(left.length);
           return left.includes(this.value);
         }
         return false;
@@ -1218,9 +1255,9 @@ export class AndExpression extends LogicalExpression<"AND"> {
   /**
    * @override
    */
-  eval(target: any): boolean {
+  eval(target: any, budget: EvaluationBudget = evaluationBudget()): boolean {
     for (const child of this.children) {
-      if (!child.eval(target)) {
+      if (!child.eval(target, budget)) {
         return false;
       }
     }
@@ -1246,9 +1283,9 @@ export class OrExpression extends LogicalExpression<"OR"> {
   /**
    * @override
    */
-  eval(target: any): boolean {
+  eval(target: any, budget: EvaluationBudget = evaluationBudget()): boolean {
     for (const child of this.children) {
-      if (child.eval(target)) {
+      if (child.eval(target, budget)) {
         return true;
       }
     }
@@ -1338,6 +1375,47 @@ function normalizeFilter(filter: Expression): Expression {
 }
 
 /**
+ * Token types that each start one more term of a query
+ */
+const TERM_TOKENS: ReadonlySet<number> = new Set([
+  WebdaQLLexer.EQUAL,
+  WebdaQLLexer.NOT_EQUAL,
+  WebdaQLLexer.GREATER,
+  WebdaQLLexer.GREATER_OR_EQUAL,
+  WebdaQLLexer.LESS,
+  WebdaQLLexer.LESS_OR_EQUAL,
+  WebdaQLLexer.LIKE,
+  WebdaQLLexer.IN,
+  WebdaQLLexer.CONTAINS,
+  WebdaQLLexer.IS,
+  WebdaQLLexer.COMMA
+]);
+
+/**
+ * Check the tokens of a query against the limits, before the parser recurses into them
+ *
+ * @param tokens - the token stream of the query
+ * @throws {SyntaxError} when the query nests deeper or holds more terms than allowed
+ */
+function checkTokenLimits(tokens: CommonTokenStream): void {
+  const { maxDepth, maxTerms } = getQueryLimits();
+  tokens.fill();
+  let depth = 0;
+  let terms = 0;
+  for (const token of tokens.getTokens()) {
+    if (token.type === WebdaQLLexer.LR_BRACKET) {
+      if (++depth > maxDepth) {
+        throw new SyntaxError(`WebdaQL query nests deeper than ${maxDepth} levels`);
+      }
+    } else if (token.type === WebdaQLLexer.RR_BRACKET) {
+      depth--;
+    } else if (TERM_TOKENS.has(token.type) && ++terms > maxTerms) {
+      throw new SyntaxError(`WebdaQL query holds more than ${maxTerms} terms`);
+    }
+  }
+}
+
+/**
  * Error listener turning lexer and parser errors into exceptions
  *
  * Without it, ANTLR logs the error and recovers: an unknown character was dropped,
@@ -1379,6 +1457,10 @@ export function createParser(
   sql: string,
   options?: CreateParserOptions
 ): { lexer: WebdaQLLexer; parser: WebdaQLParser; tokens: CommonTokenStream } {
+  const { maxLength } = getQueryLimits();
+  if (sql && sql.length > maxLength) {
+    throw new SyntaxError(`WebdaQL query is longer than ${maxLength} characters`);
+  }
   const lexer = new WebdaQLLexer(CharStreams.fromString(sql || ""));
   lexer.removeErrorListeners();
   if (!options?.tolerant) {
@@ -1389,6 +1471,7 @@ export function createParser(
   parser.removeErrorListeners();
   if (!options?.tolerant) {
     parser.addErrorListener(throwingErrorListener(sql));
+    checkTokenLimits(tokens);
   }
   return { lexer, parser, tokens };
 }
@@ -1764,9 +1847,10 @@ export class PartialComparisonExpression<
    * if not and we are in partial mode, return true
    *
    * @param target - the object to evaluate
+   * @param budget - the steps the evaluation may take
    * @returns true if the target matches
    */
-  eval(target: any): boolean {
+  eval(target: any, budget?: EvaluationBudget): boolean {
     if (this.builder.partial) {
       const left = ComparisonExpression.getAttributeValue(target, this.attribute);
       if (left === undefined) {
@@ -1774,7 +1858,7 @@ export class PartialComparisonExpression<
         return true;
       }
     }
-    return super.eval(target);
+    return super.eval(target, budget);
   }
 }
 
@@ -1818,7 +1902,8 @@ export class PartialExpressionBuilder extends ExpressionBuilder {
   visitLikeExpression(ctx: any) {
     const left = ctx.getChild(0);
     const right = ctx.getChild(2);
-    const value = this.visit(right) as unknown as any[];
+    const value = this.visit(right) as unknown as string;
+    parseLikePattern(value);
     return new PartialComparisonExpression(this, "LIKE", left.text, value);
   }
 

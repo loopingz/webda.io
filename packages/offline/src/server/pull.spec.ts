@@ -285,4 +285,28 @@ class PullTest extends SyncTest {
       [uuid]
     );
   }
+
+  @test
+  async boundsWhatAScopeCosts() {
+    const start = (await this.op("Sync.Pull", { scopes: [{ model: "Test/Note" }] })).cursor;
+    await Note.create({ title: "t1", body: "a".repeat(700000), count: 1 } as any);
+    // Within the length of a scope query, and cheap on one short text
+    const query = Array.from({ length: 40 }, (_, i) => `body LIKE '%b${i}%'`).join(" OR ");
+    await assert.rejects(
+      () => this.op("Sync.Pull", { scopes: [{ model: "Test/Note", query }], cursor: start }),
+      /more than 50000000 steps/
+    );
+    await assert.rejects(
+      () => this.op("Sync.Snapshot", { scope: { model: "Test/Note", query } }),
+      /more than 50000000 steps/
+    );
+    const narrow = await this.op("Sync.Pull", {
+      scopes: [{ model: "Test/Note", query: "body LIKE '%b%' OR title = 't1'" }],
+      cursor: start
+    });
+    assert.deepStrictEqual(
+      narrow.upserts.map(u => u.object.title),
+      ["t1"]
+    );
+  }
 }

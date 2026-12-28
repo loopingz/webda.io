@@ -1,4 +1,5 @@
 import {
+  shareQueryBudget,
   AsyncQueue,
   HttpContext,
   type OperationDefinition,
@@ -157,6 +158,7 @@ export class GraphQLOperationContext extends StreamingOperationContext {
     private readonly transform: (chunk: unknown, context: WebContext) => unknown = publicCopy
   ) {
     super(parent.getHttpContext?.() ?? new HttpContext("localhost", "POST", "/graphql"));
+    shareQueryBudget(this, parent);
     this.setSession(parent.getSession() ?? new Session());
     this.message = Buffer.from(input === undefined ? "" : JSON.stringify(input));
   }

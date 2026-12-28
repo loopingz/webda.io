@@ -14,7 +14,12 @@ import { FileUtils, YAMLUtils } from "@webda/utils";
 import { useLog, useOutput } from "@webda/workout";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
+import { KubernetesOperator } from "../operator/operator.service.js";
+import { KubernetesClusterService } from "../services/cluster.service.js";
+import { KubeRunner } from "../services/kuberunner.service.js";
+import { KubernetesStore } from "../stores/kubernetesstore.service.js";
 import { getKubernetesApiClient, type K8sConfiguration, type KubernetesParameters } from "../utils/client.js";
+import { CONTAINER_SECURITY_CONTEXT, looksLikeSecret, usesPodToken } from "../utils/podsecurity.js";
 
 /**
  * A traffic target of a Knative Service
@@ -37,6 +42,12 @@ export interface KnativeTrafficTarget {
    */
   tag?: string;
 }
+
+/**
+ * Value of an environment variable: a text, or the key of a Secret or a ConfigMap
+ */
+export type KnativeEnvValue =
+  string | { secretKeyRef: { name: string; key: string } } | { configMapKeyRef: { name: string; key: string } };
 
 /**
  * Environment variables loaded from a Secret or a ConfigMap
@@ -175,6 +186,7 @@ export interface KnativeServiceManifest {
         containerConcurrency?: number;
         timeoutSeconds?: number;
         serviceAccountName?: string;
+        automountServiceAccountToken?: boolean;
         containers: Record<string, any>[];
         [key: string]: any;
       };
@@ -221,7 +233,7 @@ export class KnativeDeployerParameters extends ServiceParameters implements Kube
   /**
    * Platform the manifest targets: `cloudrun` adjusts the fields Cloud Run rejects or ignores
    *
-   * Cloud Run: no `namespace` (unless set to the project), `minScale`/`maxScale` annotations are camel-cased,
+   * Cloud Run: no `securityContext` nor token (it has its own sandbox), no `namespace` (unless set to the project), `minScale`/`maxScale` annotations are camel-cased,
    * `target` and `envFrom` are dropped, `containerConcurrency` is capped to 1000 (0 becomes the Cloud Run
    * default), `timeoutSeconds` to 3600, the readiness probe becomes a startup probe and `visibility`
    * becomes the `run.googleapis.com/ingress` annotation.
@@ -261,9 +273,12 @@ export class KnativeDeployerParameters extends ServiceParameters implements Kube
    *
    * `WEBDA_HEALTH_PATH` is added with `healthPath`, so the application answers the readiness probe.
    *
+   * A text is in clear in the manifest: for a secret, use `{ "secretKeyRef": { "name": "db", "key": "password" } }`
+   * or `envFrom`.
+   *
    * @default {}
    */
-  env: Record<string, string>;
+  env: Record<string, KnativeEnvValue>;
   /**
    * Secrets and ConfigMaps loaded as environment variables
    *
@@ -349,7 +364,21 @@ export class KnativeDeployerParameters extends ServiceParameters implements Kube
    */
   serviceAccountName?: string;
   /**
-   * `cluster-local` keeps the Service off the external ingress
+   * Mount the token of the service account in the pods, to use the Kubernetes API
+   *
+   * By default, only when the application has a KubernetesStore, KubernetesOperator, KubernetesClusterService or
+   * KubeRunner service without `config`. Ignored on Cloud Run.
+   */
+  automountServiceAccountToken?: boolean;
+  /**
+   * Security context of the container, merged over the default one: user and group 1000, no root, no privilege
+   * escalation, no capability and the `RuntimeDefault` seccomp profile
+   *
+   * Add `{ "readOnlyRootFilesystem": true }` when the application writes no file. Ignored on Cloud Run.
+   */
+  securityContext?: Record<string, any>;
+  /**
+   * `public` exposes the Service outside the cluster, `cluster-local` keeps it off the external ingress
    *
    * @default "public"
    */
@@ -512,17 +541,32 @@ export function buildKnativeService(
     ports: [{ containerPort: params.port }]
   };
   if (Object.keys(env).length) {
-    container.env = Object.entries(env).map(([key, value]) => ({ name: key, value }));
+    container.env = Object.entries(env).map(([key, value]) => {
+      if (value !== null && typeof value === "object") return { name: key, valueFrom: value };
+      if (looksLikeSecret(key, value)) {
+        warn(
+          `The variable ${key} looks like a secret, and is in clear in the manifest: use ` +
+            `"${key}": { "secretKeyRef": { "name": "<secret>", "key": "<key>" } }${cloudRun ? "" : " or 'envFrom'"}`
+        );
+      }
+      return { name: key, value };
+    });
   }
   if (params.envFrom.length) {
     if (cloudRun) {
-      warn("Cloud Run does not support 'envFrom': mount the secrets with 'template' instead");
+      warn("Cloud Run does not support 'envFrom': use a 'secretKeyRef' in 'env' instead");
     } else {
       container.envFrom = params.envFrom;
     }
   }
   if (params.resources) {
     container.resources = params.resources;
+  }
+  if (!cloudRun) {
+    // On the container: Knative refuses the security context of the pod by default
+    container.securityContext = deepMerge(CONTAINER_SECURITY_CONTEXT, params.securityContext);
+  } else if (params.securityContext) {
+    warn("Cloud Run does not support 'securityContext': it runs the container in its own sandbox");
   }
   if (params.healthPath) {
     // Cloud Run gets a startup probe: it gates the first requests of an instance, but does not take a
@@ -568,6 +612,15 @@ export function buildKnativeService(
   };
   if (params.serviceAccountName) {
     spec.serviceAccountName = params.serviceAccountName;
+  } else if (cloudRun) {
+    warn(
+      "Without 'serviceAccountName', Cloud Run uses the default service account of the project, which can have wide " +
+        "rights: use a dedicated one"
+    );
+  }
+  if (!cloudRun && !params.automountServiceAccountToken) {
+    // The token is mounted without the field
+    spec.automountServiceAccountToken = false;
   }
   const templateMetadata: Record<string, any> = { annotations };
   if (params.revisionSuffix) {
@@ -742,6 +795,12 @@ export class KnativeDeployer<T extends KnativeDeployerParameters = KnativeDeploy
     if (image) {
       params.image = image;
     }
+    params.automountServiceAccountToken ??= usesPodToken([
+      KubernetesStore,
+      KubernetesOperator,
+      KubernetesClusterService,
+      KubeRunner
+    ]);
     const manifest = buildKnativeService(params, message => this.log("WARN", message));
     return deepMerge(manifest, typeof params.template === "object" ? params.template : {});
   }
@@ -754,6 +813,30 @@ export class KnativeDeployer<T extends KnativeDeployerParameters = KnativeDeploy
    */
   getTriggers(service: KnativeServiceManifest = this.getManifest()): KnativeTriggerManifest[] {
     return buildKnativeTriggers(this.getResolvedParameters(), service, message => this.log("WARN", message));
+  }
+
+  /**
+   * Tell who can reach the Service
+   *
+   * @param service - its manifest
+   */
+  protected logExposure(service: KnativeServiceManifest): void {
+    const { name, labels, annotations } = service.metadata;
+    if (this.parameters.platform === "cloudrun") {
+      if (!annotations?.["run.googleapis.com/ingress"]?.startsWith("internal")) {
+        this.log(
+          "INFO",
+          `${name} is public: it accepts requests from the Internet, and IAM (roles/run.invoker) decides who can call it. ` +
+            "Set 'visibility' to 'cluster-local' to keep it internal"
+        );
+      }
+    } else if (labels?.["networking.knative.dev/visibility"] !== "cluster-local") {
+      this.log(
+        "INFO",
+        `${name} is public: whoever reaches the ingress of the cluster can call it. ` +
+          "Set 'visibility' to 'cluster-local' to keep it inside the cluster"
+      );
+    }
   }
 
   /**
@@ -803,6 +886,7 @@ export class KnativeDeployer<T extends KnativeDeployerParameters = KnativeDeploy
   @Command("knative manifest", { description: "Print the Knative Service and Trigger manifests of the application" })
   async manifest(output?: string): Promise<string> {
     const manifests = this.getManifests();
+    this.logExposure(manifests[0] as KnativeServiceManifest);
     const yaml = KnativeDeployer.toYaml(manifests);
     const target = output ?? this.parameters.output;
     if (target) {
@@ -931,6 +1015,7 @@ export class KnativeDeployer<T extends KnativeDeployerParameters = KnativeDeploy
       image = `${pusher.getResolvedParameters().image}@${digest}`;
     }
     const manifest = this.getManifest(image);
+    this.logExposure(manifest);
     const triggers = this.getTriggers(manifest);
     if (this.parameters.output) {
       this.writeManifest([manifest, ...triggers], this.parameters.output);

@@ -101,7 +101,7 @@ Every string accepts the deployment templates (`${package.version}`, `${git.shor
 | `name`                 | string                                                | `"${package.name}"`                            | Name of the Service, sanitized to a DNS-1123 label (`@acme/api` gives `acme-api`)                                                     |
 | `image`                | string                                                | —                                              | Image to deploy, required unless `containerDeployer` provides it; `knative manifest` always needs it                                  |
 | `containerDeployer`    | string                                                | —                                              | Name of a `Webda/ContainerDeployer` unit: `deploy` pushes with it and deploys the digest                                              |
-| `env`                  | object                                                | `{}`                                           | Environment variables, `WEBDA_HEALTH_PATH` is added from `healthPath`                                                                 |
+| `env`                  | object                                                | `{}`                                           | Environment variables, `WEBDA_HEALTH_PATH` is added from `healthPath`; a value can be a `secretKeyRef`, see [Security](#security)                                                            |
 | `envFrom`              | `{ secretRef?, configMapRef?, prefix? }[]`            | `[]`                                           | Secrets and ConfigMaps loaded as environment variables                                                                                |
 | `minScale`             | number                                                | `0`                                            | `autoscaling.knative.dev/min-scale`: `0` scales to zero when idle                                                                     |
 | `maxScale`             | number                                                | —                                              | `autoscaling.knative.dev/max-scale`                                                                                                   |
@@ -115,7 +115,9 @@ Every string accepts the deployment templates (`${package.version}`, `${git.shor
 | `traffic`              | `{ revisionName?, latestRevision?, percent, tag? }[]` | `[{ "latestRevision": true, "percent": 100 }]` | Traffic split, a `tag` gives the target its own URL                                                                                   |
 | `revisionSuffix`       | string                                                | `"${git.short}"`                               | Revision name `<name>-<suffix>`, `""` to let Knative generate it                                                                      |
 | `serviceAccountName`   | string                                                | —                                              | Service account of the pods                                                                                                           |
-| `visibility`           | `"public"` \| `"cluster-local"`                       | `"public"`                                     | `cluster-local` keeps the Service off the external ingress                                                                            |
+| `automountServiceAccountToken` | boolean                                               | when the application uses the Kubernetes API   | Mount the token of the service account in the pods, see [Security](#security) |
+| `securityContext`      | object                                                | unprivileged, see [Security](#security)        | Security context of the container, merged over the default one |
+| `visibility`           | `"public"` \| `"cluster-local"`                       | `"public"`                                     | `public` accepts requests from outside the cluster, `cluster-local` keeps the Service off the external ingress                                                                            |
 | `annotations`          | object                                                | `{}`                                           | Annotations of the revision template, added to the autoscaling ones (set `autoscaling.knative.dev/class` here for the HPA autoscaler) |
 | `labels`               | object                                                | `{}`                                           | Labels of the revision template                                                                                                       |
 | `template`             | object \| string                                      | —                                              | Overrides deep-merged on the generated Service: an object or the path of a YAML/JSON file; arrays replace                             |
@@ -145,7 +147,49 @@ apply with a change creates a revision, identical applies still do not).
 ```
 
 A string is the path of a YAML or JSON file relative to the application, with the same templates. Arrays
-(`containers`, `traffic`, `envFrom`) replace the generated ones.
+(`containers`, `traffic`, `envFrom`) replace the generated ones: a `containers` of yours has no security context unless
+you write it.
+
+## Security
+
+**The Service is public by default**: whoever reaches the ingress of the cluster can call it, and `knative manifest` and
+`deploy` say so. Set `visibility: "cluster-local"` for an internal application. The routes of the application do their own
+authentication.
+
+The container runs with these defaults, which match the `restricted` Pod Security Standard:
+
+```yaml
+automountServiceAccountToken: false
+containers:
+  - securityContext:
+      allowPrivilegeEscalation: false
+      capabilities: { drop: ["ALL"] }
+      runAsNonRoot: true
+      runAsUser: 1000
+      runAsGroup: 1000
+      seccompProfile: { type: RuntimeDefault }
+```
+
+- 1000 is the user `node` of the Node.js images, the base of `Webda/ContainerDeployer`. For an image with another user:
+  `"securityContext": { "runAsUser": 65532, "runAsGroup": 65532 }`. Each default can be replaced this way.
+- An application that writes in its own folder needs this folder to belong to the user, or a volume.
+- The root file system is writable, as an application can write temporary files. When yours does not, or when it has a
+  volume for them, add `"securityContext": { "readOnlyRootFilesystem": true }`.
+- The token of the service account is only mounted when the application has a `KubernetesStore`, `KubernetesOperator`,
+  `KubernetesClusterService` or `KubeRunner` service without a `config` of its own. If your code calls the Kubernetes API
+  another way, set `automountServiceAccountToken: true`.
+
+The values of `env` are in clear in the manifest, for whoever can read the Service. A variable that looks like a secret
+(`DB_PASSWORD`, `API_TOKEN`, a URL with a password) gives a warning: reference a Secret instead.
+
+```jsonc
+{
+  "env": {
+    "NODE_ENV": "production",
+    "DB_PASSWORD": { "secretKeyRef": { "name": "api-secrets", "key": "db-password" } }
+  }
+}
+```
 
 ## Cloud Run
 
@@ -164,7 +208,13 @@ Differences with the Knative manifest, logged as warnings when a parameter is dr
   Cloud Run scales on `containerConcurrency`.
 - `containerConcurrency` is capped to 1000, and `0` is left out (the Cloud Run default is 80);
   `timeoutSeconds` is capped to 3600.
-- `envFrom` is not supported: reference secrets with `template` (`valueFrom.secretKeyRef`) or mount them.
+- `envFrom` is not supported: use a `secretKeyRef` in `env` (the name of the secret in Secret Manager, its version as the
+  `key`), or mount the secrets.
+- `securityContext` and `automountServiceAccountToken` are left out: Cloud Run has its own sandbox and no Kubernetes token.
+- Set `serviceAccountName`: without it Cloud Run uses the default service account of the project, which can have wide
+  rights. A warning says so.
+- With `visibility: "public"`, the Service accepts requests from the Internet, and IAM (`roles/run.invoker`) decides who
+  can call it.
 - The deployer emits the health check as a `startupProbe` instead of a `readinessProbe`. It gates the first
   requests of a new instance, but unlike a readiness probe it never takes a running instance out of rotation.
   Cloud Run readiness probes are in Preview: set `cloudRunReadinessProbe: true` to also emit a

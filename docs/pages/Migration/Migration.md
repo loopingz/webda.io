@@ -473,6 +473,23 @@ With `installCrds: true`, the application fails to start with the new file unles
 - run `webda kubernetes crd install` in a Job with the account `<name>-install` of the file, and remove `installCrds`;
 - keep `installCrds`, and export with `--installServiceAccount my-app`: the application can then create any definition.
 
+### Generated manifests
+
+The Service of [`KnativeDeployer`](../Deployments/Knative.md#security), the
+[CronJobs](../Deployments/Kubernetes/Kubernetes.md#crons) and the default Job of `KubeRunner` now run as the user 1000,
+not root, without privilege escalation nor capabilities, and without the token of the service account when no service of
+the application uses the Kubernetes API. Before you deploy:
+
+- An image whose files are only readable by another user, or an application that writes in its folder, needs
+  `securityContext` (Knative) or a template of its own (`--template`, `jobResources`), or a volume.
+- An application that calls the Kubernetes API without a Webda service needs `automountServiceAccountToken: true` (Knative)
+  or `--automountServiceAccountToken` (CronJobs).
+- Knative refuses a different template under the same revision name: deploy from a new commit or with another
+  `revisionSuffix`.
+- Your own templates are not changed. Copy these settings in them, and quote the schedule of a CronJob.
+- `deploy` warns for the variables of `env` that look like secrets: use `secretKeyRef`, and change the ones that were
+  readable in the Service.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

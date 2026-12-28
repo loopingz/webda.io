@@ -59,6 +59,11 @@ pnpm add @webda/kubernetes
 | `config`       | string \| object | —       | No       | Kubernetes config path or inline `K8sConfiguration` (defaults to in-cluster config)        |
 | `context`      | string           | —       | No       | Kubernetes context name (from kubeconfig) to use                                           |
 
+The default Job runs as the user 1000 (`node` in the Node.js images), not root, without privilege escalation nor
+capabilities. It gets the token of the service account only when the application has a `KubernetesStore`,
+`KubernetesOperator` or `KubernetesClusterService` without a `config` of its own. For anything else (another user, a
+volume, a service account), give the whole Job in `jobResources`: it is used as is.
+
 ### KnativeDeployer (Knative Serving / Cloud Run)
 
 A deployment unit generating and applying a `serving.knative.dev/v1` Service for the application image,
@@ -96,6 +101,9 @@ webda -d production knative delete --yes
 | `minScale` / `maxScale` / `target` | number           | `0` / — / —         | Autoscaling annotations                                                                            |
 | `containerConcurrency`             | number           | `0`                 | Concurrent requests per replica, `0` for unlimited                                                 |
 | `env` / `envFrom` / `resources`    | object           | `{}` / `[]` / —     | Container settings                                                                                 |
+| `securityContext`                  | object           | unprivileged        | Merged over the default: user 1000, not root, no privilege escalation, no capability               |
+| `automountServiceAccountToken`     | boolean          | when needed         | Token of the service account in the pods, by default when a service uses the Kubernetes API        |
+| `visibility`                       | string           | `public`            | `cluster-local` keeps the Service off the external ingress                                         |
 | `port` / `healthPath`              | number / string  | `8080` / `/healthz` | Listening port (injected as `PORT`) and readiness probe path (enabled through `WEBDA_HEALTH_PATH`) |
 | `traffic`                          | array            | latest 100%         | Traffic split between revisions                                                                    |
 | `revisionSuffix`                   | string           | `${git.short}`      | Deterministic revision names                                                                       |

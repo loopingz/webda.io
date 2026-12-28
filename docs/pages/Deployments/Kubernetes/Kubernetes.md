@@ -10,7 +10,8 @@ which calls the cron operation as the system with its input: the input is valida
 run.
 
 ```bash
-webda kubernetes cronExport [--template file] [--target ./crons] [--filenameTemplate name] [--image image]
+webda kubernetes cronExport [--template file] [--target ./crons] [--filenameTemplate name] [--image image] \
+  [--serviceAccount account] [--automountServiceAccountToken]
 ```
 
 - The default template names the CronJob `<operation id, dots as dashes, lower case>-<cronId>`, and the default
@@ -19,7 +20,14 @@ webda kubernetes cronExport [--template file] [--target ./crons] [--filenameTemp
   method of an operation that keeps its id keeps it.
 - A custom template can use the cron fields (`cron.cron`, `cron.operationId`, `cron.description`, `cron.input`,
   `cron.cronId`), `cron.operationName` (the operation id with dashes), `cron.inputJson` and `cron.inputb64` (the
-  input as JSON, and base64 encoded), `resources.tag` (the image) and `env`.
+  input as JSON, and base64 encoded), `resources.tag` (the image),
+  `resources.serviceAccount`, `resources.automountServiceAccountToken` and `env`. Quote the schedule, `"${cron.cron}"`:
+  `*/5 * * * *` is not valid YAML without quotes.
+- The default template runs the job as the user 1000, not root, without privilege escalation nor capabilities, with the
+  `RuntimeDefault` seccomp profile. The token of the service account (`default` unless `--serviceAccount`) is only mounted
+  when the application has a `KubernetesStore`, `KubernetesOperator`, `KubernetesClusterService` or `KubeRunner` service
+  without a `config` of its own, or with `--automountServiceAccountToken`. For another user, a volume or a
+  `readOnlyRootFilesystem`, use a template of your own: it is written as is, without these defaults.
 
 :::note
 The Webda 3 `cron.args`, `cron.argsLine`, `cron.argsLineSingleQuote` and `cron.argsArray` placeholders are gone with

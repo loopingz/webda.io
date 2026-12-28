@@ -280,6 +280,46 @@ class GrpcLiveTest extends WebdaApplicationTest {
   }
 
   @test
+  async streamedMessagesAreSanitizedLikeAUnaryInput() {
+    const client = await this.connect();
+    const note = {
+      title: "<b>t</b>",
+      body: "<b>b</b><script>s</script>",
+      source: "a <i>b</i> & [c](javascript:d)",
+      raw: "<b>r</b>",
+      tags: ["<u>1</u>"]
+    };
+    const received = async (send: (done: (err: Error | null, res?: any) => void) => void) => {
+      fixtureState.notes = [];
+      await new Promise<void>((resolve, reject) => send(err => (err ? reject(err) : resolve())));
+      return JSON.parse(JSON.stringify(fixtureState.notes[0]));
+    };
+    const unary = await received(done => client.Save({ note }, done));
+    assert.deepStrictEqual(unary, {
+      title: "t",
+      body: "<b>b</b>",
+      source: "a &lt;i>b&lt;/i> & [c](#)",
+      raw: "<b>r</b>",
+      tags: ["1"]
+    });
+    assert.deepStrictEqual(await received(done => client.SaveAll(done).end(note)), unary);
+    const each = await received(done => {
+      const call = client.SaveEach();
+      call.on("error", done);
+      call.on("data", () => call.end());
+      call.on("end", () => done(null));
+      call.write(note);
+    });
+    assert.deepStrictEqual(each, unary);
+    // A message refused by the sanitization ends the call as an invalid one does, and never reaches the operation
+    fixtureState.notes = [];
+    const err: any = await new Promise(resolve => client.SaveAll(resolve).end({ ...note, source: ">".repeat(1000) }));
+    assert.strictEqual(err.code, grpc.status.INVALID_ARGUMENT);
+    assert.match(err.details, /source: Markdown nests more than 100/);
+    assert.deepStrictEqual(fixtureState.notes, []);
+  }
+
+  @test
   async errorsBecomeStatuses() {
     const client = await this.connect();
     const call = client.Connect(new grpc.Metadata());

@@ -34,6 +34,16 @@ export const MAX_MARKDOWN_MEMORY = 1e8;
 export const MAX_MARKDOWN_TIME = 2000;
 
 /**
+ * Milliseconds a stream of messages takes to earn the budget of one request
+ */
+export const MARKDOWN_STREAM_PERIOD = 5000;
+
+/**
+ * Milliseconds a stream of messages can keep the event loop before the other requests get their turn
+ */
+const MAX_STREAM_TURN = 10;
+
+/**
  * The longest timeout `node:vm` takes, in milliseconds
  */
 const MAX_TIMEOUT = 2 ** 31 - 1;
@@ -165,6 +175,14 @@ export class MarkdownBudget {
   }
 
   /**
+   * The part of the budget that is spent
+   * @returns 0 when nothing was parsed, 1 or a little more when nothing is left
+   */
+  get spent(): number {
+    return Math.max(1 - this.work / (MAX_MARKDOWN_WORK * this.scale), 1 - this.time / this.maxTime);
+  }
+
+  /**
    * Run a synchronous parse, stopped after a time: nothing else than `node:vm` can stop synchronous code
    * @param timeout - the milliseconds it can take
    * @param parse - the parse, which still runs in the current realm
@@ -227,4 +245,55 @@ export function shareMarkdownBudget(context: object, parent: object): void {
  */
 export function renewMarkdownBudget(context: object): void {
   budgets.delete(context);
+}
+
+/**
+ * The pace at which the messages of a streamed input are sanitized
+ *
+ * Each message has the budget of a request, so the same text is accepted or refused on every transport, however long the
+ * stream lasts. A stream that spends more than one budget per {@link MARKDOWN_STREAM_PERIOD} is slowed down: its next
+ * message waits until what the previous ones spent is earned back. Messages without Markdown never wait.
+ */
+export class MarkdownPace {
+  /**
+   * The budgets earned and not spent, one at most; negative while the next message has to wait
+   */
+  private available: number = 1;
+  /**
+   * When `available` was computed
+   */
+  private updated: number = performance.now();
+  /**
+   * When the stream last let the event loop turn
+   */
+  private turn: number = this.updated;
+
+  /**
+   * Create the pace of a stream
+   * @param context - the context of the call, whose budget is renewed for each message
+   */
+  constructor(private readonly context: object) {
+    renewMarkdownBudget(context);
+  }
+
+  /**
+   * Wait until the next message can be sanitized, and give it a new budget
+   *
+   * What the operation itself spent with the context since the last message counts too.
+   */
+  async next(): Promise<void> {
+    const now = performance.now();
+    const earned = this.available + (now - this.updated) / MARKDOWN_STREAM_PERIOD;
+    const spent = budgets.get(this.context)?.spent ?? 0;
+    this.available = Math.min(1, earned) - spent;
+    this.updated = now;
+    if (spent > 0) renewMarkdownBudget(this.context);
+    if (this.available < 0) {
+      await new Promise(resolve => setTimeout(resolve, Math.ceil(-this.available * MARKDOWN_STREAM_PERIOD)));
+      this.turn = performance.now();
+    } else if (now - this.turn > MAX_STREAM_TURN) {
+      await new Promise(resolve => setImmediate(resolve));
+      this.turn = performance.now();
+    }
+  }
 }

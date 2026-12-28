@@ -122,8 +122,9 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
 }
 ```
 
-- Each incoming message is validated against `T` as it is read; an invalid one fails the call (`INVALID_ARGUMENT`,
-  WebSocket close `4400`).
+- Each incoming message is sanitized (`@sanitize`, `maxInputDepth`, `maxMarkdownLength`), then validated against `T`, as
+  it is read, like the body of a request; one that is refused fails the call (`INVALID_ARGUMENT`, WebSocket close
+  `4400`).
 - The operation authorizers (token scopes, IAM policies, fail2ban, `registerOperationAuthorizer`) run once, before the
   first message is read, with `probe: false` and no `input`. The messages are not submitted to them: an authorizer that
   needs the input refuses the call, and a rule on the content of a message belongs in the operation. A WebSocket is
@@ -351,8 +352,15 @@ The time and the memory a request can take grow in proportion: with 1,048,576 ch
 parser is stopped after 8 seconds. A lower value only shortens the texts: the limits of the request stay the same. Any client that can write such an attribute can use them: check the heap of the process
 (`--max-old-space-size`), and how many of these requests a client can send.
 
-The messages of a streamed input are not sanitized, so these limits do not apply to them, nor to a value read with the
-`raw` option of `getInput()`.
+The messages of a streamed input are sanitized and validated one by one, like the body of a request: the same text is
+accepted or refused over gRPC, a WebSocket and REST. Each message can take as much Markdown work as a request, and the
+stream earns that much every 5 seconds: when its messages take more, the next one waits. A stream is never refused for its
+length, but a client that keeps sending faster than its messages are read reaches the limits of the queue
+(`webSocketMaxQueuedMessages`, `maxQueuedMessages`...) and is disconnected: about 2,000 short Markdown texts per second, or
+one large document every few seconds. A stream sending without pause takes 3 to 35% of a processor core for its Markdown (measured on a recent laptop).
+The limit is per stream: a gRPC connection can hold several. Messages without Markdown never wait.
+
+These limits do not apply to a value read with the `raw` option of `getInput()`.
 
 An input that does not match its schema is a `400` whose `details.errors` lists the first 100 validation errors; the
 message ends with the number of the others (`; and 12 more`). The size of the error does not depend on the input: a path

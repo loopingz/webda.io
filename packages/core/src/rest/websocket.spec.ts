@@ -40,7 +40,8 @@ const state = {
   gate: Promise.resolve() as Promise<void>,
   reply: undefined as any,
   replyError: undefined as Error | undefined,
-  end: undefined as string | undefined
+  end: undefined as string | undefined,
+  notes: [] as any[]
 };
 
 /** A socket driven by the test instead of a client */
@@ -103,6 +104,20 @@ class WsFixtureService extends Service {
   reply() {
     if (state.replyError) throw state.replyError;
     return state.reply;
+  }
+
+  /** Keeps a note, as it receives it */
+  save(note: unknown) {
+    state.notes.push(note);
+    return { saved: true };
+  }
+
+  /** Keeps streamed notes, as it receives them */
+  async *saveEach(notes: AsyncIterable<unknown>) {
+    for await (const note of notes) {
+      state.notes.push(note);
+      yield { frame: "saved" };
+    }
   }
 
   /** Never reads its input: waits on the gate, then writes (which throws once cancelled) */
@@ -203,8 +218,26 @@ class WebSocketOperationTest extends WebdaApplicationTest {
         featureFlag: "ws-disabled-flag"
       });
       registerOperation("Ws.Stall", { service: "Ws", method: "stall", input: "Ws.Frame", output: "Ws.Frame" });
+      const note = {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          body: { type: "string", "x-webda-sanitize": "html" },
+          source: { type: "string", "x-webda-sanitize": "markdown" },
+          raw: { type: "string", "x-webda-sanitize": "none" },
+          tags: { type: "array", items: { type: "string" } }
+        },
+        required: ["title"],
+        additionalProperties: false
+      };
+      schema("Ws.Save.input", { type: "object", properties: { note }, required: ["note"] });
+      schema("Ws.Note", { ...note, "x-webda-stream": true });
+      registerOperation("Ws.Save", { service: "Ws", method: "save", input: "Ws.Save.input", output: "void" });
+      registerOperation("Ws.SaveEach", { service: "Ws", method: "saveEach", input: "Ws.Note", output: "Ws.Frame" });
       const ops = useInstanceStorage().operations;
       (useService("RESTService" as any) as any).exposeServiceOperations({
+        "Ws.Save": ops["Ws.Save"],
+        "Ws.SaveEach": ops["Ws.SaveEach"],
         "Ws.Connect": ops["Ws.Connect"],
         "Ws.Guarded": ops["Ws.Guarded"],
         "Ws.Flagged": ops["Ws.Flagged"],
@@ -531,6 +564,56 @@ class WebSocketOperationTest extends WebdaApplicationTest {
     assert.strictEqual(await run(ws => ws.close(1000)), "complete");
     assert.strictEqual(await run(ws => ws.close(4000)), "OperationCancelledError");
     assert.strictEqual(await run(ws => ws.terminate()), "OperationCancelledError");
+  }
+
+  @test
+  async messagesAreSanitizedAndValidatedLikeAUnaryInput() {
+    const url = await this.url();
+    const unary = async (note: string) => {
+      state.notes = [];
+      const response = await fetch(`http://${url}/ws/save`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: `{"note":${note}}`
+      });
+      return { ok: response.ok, note: state.notes[0] };
+    };
+    const streamed = async (note: string) => {
+      state.notes = [];
+      const ws = new WebSocket(`ws://${url}/ws/saveeach`);
+      const { closed, messages, reasons } = watch(ws);
+      await new Promise(resolve => ws.on("open", resolve));
+      ws.send(note);
+      const code = await Promise.race([closed, until(() => messages.length > 0).then(() => 1000)]);
+      ws.close();
+      return { ok: code === 1000, note: state.notes[0], code, reason: reasons[0] };
+    };
+    const note =
+      '{"title":"<b>t</b>","body":"<b>b</b><script>s</script>","source":"a <i>b</i> & [c](javascript:d)",' +
+      '"raw":"<b>r</b>","tags":["<u>1</u>"],"__proto__":{"a":1}}';
+    const expected = {
+      title: "t",
+      body: "<b>b</b>",
+      source: "a &lt;i>b&lt;/i> & [c](#)",
+      raw: "<b>r</b>",
+      tags: ["1"]
+    };
+    assert.deepStrictEqual(await unary(note), { ok: true, note: expected });
+    assert.deepStrictEqual((await streamed(note)).note, expected);
+    // An attribute that is not in the schema (one a client cannot write), a wrong type, too many levels, a text that
+    // takes too much to parse
+    for (const [refused, reason] of [
+      ['{"title":"a","owner":"me"}', /additional properties/],
+      ['{"title":1}', /must be string/],
+      [`{"title":"a","tags":${"[".repeat(1001)}${"]".repeat(1001)}}`, /nests more than 1000 levels/],
+      [JSON.stringify({ title: "a", source: ">".repeat(1000) }), /source: Markdown nests/]
+    ] as [string, RegExp][]) {
+      assert.deepStrictEqual(await unary(refused), { ok: false, note: undefined }, refused.slice(0, 40));
+      const result = await streamed(refused);
+      assert.strictEqual(result.code, 4400, refused.slice(0, 40));
+      assert.match(result.reason, reason);
+      assert.strictEqual(result.note, undefined);
+    }
   }
 
   @test

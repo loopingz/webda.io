@@ -8,7 +8,8 @@ import {
   type DryRunResult
 } from "./icore.js";
 import { OperationContext } from "../contexts/operationcontext.js";
-import { DEFAULT_SANITIZE_OPTIONS, getSanitizeModes, type SanitizeModes } from "../contexts/sanitize.js";
+import { DEFAULT_SANITIZE_OPTIONS, getSanitizeModes, sanitizeInput, type SanitizeModes } from "../contexts/sanitize.js";
+import { MarkdownPace } from "../contexts/markdownbudget.js";
 import { WebContext } from "../contexts/webcontext.js";
 import * as WebdaError from "../errors/errors.js";
 import { MAX_VALIDATION_ERRORS, validateSchema, ValidationError } from "../schemas/hooks.js";
@@ -477,18 +478,30 @@ export function validateOperationInput(operationId: string, schema: string, inpu
 }
 
 /**
- * The streamed input of an operation, each message validated against its input schema as it is read
- * @param operationId - the operation
- * @param schema - its input schema name
+ * The streamed input of an operation, each message sanitized then validated as it is read, like the body of a request
+ * ({@link readOperationBody}), whatever the transport
+ *
+ * A message waits when the Markdown texts of the previous ones took too much, see {@link MarkdownPace}.
+ * @param context - the context of the call
+ * @param operation - the operation
  * @param source - the messages from the transport
- * @returns the validated messages
+ * @returns the messages to hand to the operation
+ * @throws BadRequest for the first message that is refused, which ends the stream
  */
-async function* validatedStream(operationId: string, schema: string, source: AsyncIterable<unknown>) {
+async function* readStreamedInput(
+  context: OperationContext,
+  operation: OperationDefinition,
+  source: AsyncIterable<unknown>
+): AsyncGenerator<unknown> {
+  const modes = getInputSanitizeModes(operation);
+  const pace = new MarkdownPace(context);
   for await (const item of source) {
-    if (schema && schema !== "void") {
-      validateOperationInput(operationId, schema, item);
+    await pace.next();
+    const message = await sanitizeInput(item, { modes }, context);
+    if (operation.input && operation.input !== "void") {
+      validateOperationInput(operation.id, operation.input, message);
     }
-    yield item;
+    yield message;
   }
 }
 
@@ -789,6 +802,20 @@ function getBodyParameter(context: OperationContext, operation?: OperationDefini
 }
 
 /**
+ * Sanitization modes of the texts of an operation input
+ * @param operation - the operation definition
+ * @returns the modes its input schema declares, per path
+ */
+function getInputSanitizeModes(operation?: OperationDefinition): SanitizeModes {
+  if (!operation?.input || operation.input === "void") {
+    return {};
+  }
+  // The `?` variant only drops `required`: the base schema is a stable object, its modes are cached
+  const schema = operation.input.endsWith("?") ? operation.input.slice(0, -1) : operation.input;
+  return getSanitizeModes(useApplication().getSchema(schema));
+}
+
+/**
  * Sanitization modes of the texts of an operation body
  *
  * They come from the operation input schema (`x-webda-sanitize`, see {@link getSanitizeModes}), so a model
@@ -799,12 +826,7 @@ function getBodyParameter(context: OperationContext, operation?: OperationDefini
  */
 function getOperationSanitizeModes(context: OperationContext, operationId: string): SanitizeModes {
   const operation = useInstanceStorage().operations[operationId];
-  if (!operation?.input || operation.input === "void") {
-    return {};
-  }
-  // The `?` variant only drops `required`: the base schema is a stable object, its modes are cached
-  const schema = operation.input.endsWith("?") ? operation.input.slice(0, -1) : operation.input;
-  const modes = getSanitizeModes(useApplication().getSchema(schema));
+  const modes = getInputSanitizeModes(operation);
   const bodyParameter = getBodyParameter(context, operation);
   if (!bodyParameter) {
     return modes;
@@ -1044,7 +1066,7 @@ async function checkOperation(context: OperationContext, operationId: string, pr
     if (!context.getExtension("operationInputStream")) {
       throw new WebdaError.BadRequest(`${operationId} expects a stream of messages (gRPC stream or WebSocket)`);
     }
-    // Each message is validated as the operation reads it (resolveArguments): the authorizers decided without input
+    // Each message is sanitized and validated as the operation reads it (resolveArguments): the authorizers decided without input
   } else if (hasInput) {
     // Validate the merged (path params + request body) against the input schema.
     // Path params (e.g., {uuid}, {hash}) are provided via context.getParameters()
@@ -1082,7 +1104,7 @@ async function checkOperation(context: OperationContext, operationId: string, pr
 export async function resolveArguments(context: OperationContext, operation: OperationDefinition): Promise<any[]> {
   if (hasStreamedInput(operation)) {
     const source = context.getExtension<AsyncIterable<unknown>>("operationInputStream");
-    const stream = validatedStream(operation.id, operation.input, source);
+    const stream = readStreamedInput(context, operation, source);
     const next = stream.next.bind(stream);
     stream.next = () => {
       const message = next();

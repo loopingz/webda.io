@@ -365,6 +365,13 @@ export class Account extends UuidModel {
 
 See [Open objects](../Concepts/Models/Models.md#open-objects).
 
+## Streamed messages are sanitized
+
+The messages of a client-streaming or bidirectional operation (gRPC and WebSocket) are now sanitized like the body of a
+request, they were only validated: the tags are removed and `&`, `<` and `>` are escaped, unless the attribute has a
+`@sanitize` tag. Tag with `@sanitize none` what the operation needs as it was sent, such as code. See
+[Operations](../Concepts/Operations.md#streaming-operations).
+
 ## Markdown that takes long to parse
 
 A text tagged `@sanitize markdown` is a `400` when it is longer than 262,144 characters, when a line is in more than 100

@@ -1,11 +1,14 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
+import { vi } from "vitest";
 import { runWithInstanceStorage } from "../core/instancestorage.js";
 import { runWithContext } from "./execution.js";
 import {
   DEFAULT_MAX_MARKDOWN_LENGTH,
   getMarkdownBudget,
+  MARKDOWN_STREAM_PERIOD,
   MarkdownBudget,
+  MarkdownPace,
   MarkdownTooComplex,
   MAX_MARKDOWN_DEPTH,
   MAX_MARKDOWN_MEMORY,
@@ -356,5 +359,67 @@ class MarkdownBudgetTest {
       );
       assert.ok(sanitized > 0);
     });
+  }
+  @test
+  async aStreamIsSlowedDownInsteadOfRefused() {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout"] });
+    const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    try {
+      const context = {};
+      const pace = new MarkdownPace(context);
+      const text = fill("a\n=\n", 8000);
+      const message = () => getMarkdownBudget(context).parse(text, value => value);
+      /**
+       * Ask for the next message
+       * @returns whether it came
+       */
+      const ask = () => {
+        const asked = { came: false };
+        pace.next().then(() => (asked.came = true));
+        return asked;
+      };
+      // Each message has the budget of a request: the first two spend what was earned, and more
+      for (let i = 0; i < 2; i++) {
+        await pace.next();
+        message();
+        assert.ok(getMarkdownBudget(context).spent > 0.5);
+        assert.throws(message, refused(/too long to parse together$/));
+      }
+      const third = ask();
+      await advance(1);
+      assert.strictEqual(third.came, false);
+      await advance(MARKDOWN_STREAM_PERIOD);
+      assert.strictEqual(third.came, true);
+      assert.strictEqual(getMarkdownBudget(context).spent, 0);
+      // What is earned without a message is one budget at most
+      await advance(100 * MARKDOWN_STREAM_PERIOD);
+      for (let i = 0; i < 2; i++) {
+        message();
+        const next = ask();
+        await advance(0);
+        assert.strictEqual(next.came, i === 0);
+        await advance(i * MARKDOWN_STREAM_PERIOD);
+        assert.strictEqual(next.came, true);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  @test
+  async aLongStreamLetsTheOthersWork() {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    try {
+      const pace = new MarkdownPace({});
+      let turns = 0;
+      setImmediate(() => turns++);
+      await pace.next();
+      assert.strictEqual(turns, 0);
+      vi.advanceTimersByTime(11);
+      await pace.next();
+      assert.strictEqual(turns, 1);
+    } finally {
+      vi.useRealTimers();
+    }
   }
 }

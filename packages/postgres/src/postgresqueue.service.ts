@@ -1,7 +1,9 @@
 import { MessageReceipt, Queue, QueueParameters } from "@webda/core";
+import { createIfMissing } from "@webda/sql";
 import { CancelablePromise, JSONUtils } from "@webda/utils";
 import { useLog } from "@webda/workout";
 import pg, { ClientConfig, PoolConfig } from "pg";
+import { PostgresDialect } from "./dialect.js";
 import { acquirePool, connectSingleConnectionPool, releasePool } from "./pgpool.js";
 import { PostgresListener } from "./pglisten.js";
 
@@ -154,6 +156,11 @@ export default class PostgresQueueService<
   protected notifications = 0;
 
   /**
+   * Tells the errors of PostgreSQL apart
+   */
+  protected readonly dialect = new PostgresDialect();
+
+  /**
    * Resolved table identifier. Validated at init to keep the table name
    * out of any literal SQL paths that aren't parameterizable.
    * @returns the table name
@@ -196,7 +203,8 @@ export default class PostgresQueueService<
    * receive query, if they're missing.
    */
   protected async ensureTable(): Promise<void> {
-    await this.client!.query(`
+    const create = (statement: string) => createIfMissing(this.client!, this.dialect, statement);
+    await create(`
       CREATE TABLE IF NOT EXISTS ${this.table} (
         id BIGSERIAL PRIMARY KEY,
         payload JSONB NOT NULL,
@@ -210,7 +218,7 @@ export default class PostgresQueueService<
     // sequential `locked_until < now()` filter at query time, which scans
     // the (small) set of currently-locked rows. Pending rows — the hot path
     // for healthy receive loops — get the index.
-    await this.client!.query(`
+    await create(`
       CREATE INDEX IF NOT EXISTS ${this.table}_pending_idx
       ON ${this.table} (id)
       WHERE locked_until IS NULL

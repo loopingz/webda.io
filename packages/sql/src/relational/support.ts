@@ -8,6 +8,7 @@ import type {
   SchemaChange,
   SchemaModelMetadata
 } from "@webda/sql-schema";
+import { createIfMissing } from "../dialect.js";
 import type { SQLClient } from "../dialect.js";
 import type { SQLStore } from "../store.js";
 import { describeContractStep } from "./contract.js";
@@ -416,7 +417,7 @@ export class RelationalStoreSupport {
     const mode = this.host.getParameters().schemaSync ?? "create";
     if (mode === "create" || mode === "alter") {
       for (const table of new Set(Object.values(this.referencedTables).map(r => r.table))) {
-        await client.query(this.dialect.createTable(table));
+        await createIfMissing(client, this.dialect, this.dialect.createTable(table));
       }
     }
     this.appliedSteps = await this.manager.sync(

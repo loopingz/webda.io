@@ -5,7 +5,7 @@ import * as WebdaQL from "@webda/ql";
 import type { AggregationQuery, AggregationResult } from "@webda/ql";
 import { SQLComparisonExpression } from "./comparison.js";
 import type { SQLClient, SQLDialect, UpdatedAt } from "./dialect.js";
-import { sqlString } from "./dialect.js";
+import { createIfMissing, sqlString } from "./dialect.js";
 
 /**
  * SQL-backed repository for a single model class: one JSON `data` column per `uuid` row.
@@ -131,7 +131,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
    * @internal Not part of the @webda/models Repository interface.
    */
   async setupTable(): Promise<void> {
-    await this.client.query(this.dialect.createTable(this.table));
+    await createIfMissing(this.client, this.dialect, this.dialect.createTable(this.table));
   }
 
   /**

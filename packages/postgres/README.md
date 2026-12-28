@@ -212,6 +212,11 @@ when the operation succeeds, rolled back when it throws. An operation writing se
 - **Events before commit**: repository events (`Created`, `Updated`...) are emitted when the statement runs, before
   the commit: a listener may see data that is later rolled back.
 
+## Several instances
+
+- Instances that start at the same time on an empty database can create the same table together: the one that comes second
+  tries again.
+
 ## Reference
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/postgres/`.

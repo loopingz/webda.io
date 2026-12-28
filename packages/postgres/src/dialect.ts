@@ -87,6 +87,16 @@ export class PostgresDialect implements SQLDialect {
   }
 
   /**
+   * duplicate_table, or a unique violation in the system catalogs: two connections create the same table, its row type,
+   * its sequence or its index
+   * @override
+   */
+  isCreatedMeanwhile(err: unknown): boolean {
+    const { code, schema } = (err ?? {}) as { code?: string; schema?: string };
+    return code === "42P07" || (code === "23505" && schema === "pg_catalog");
+  }
+
+  /**
    * unique_violation
    * @override
    */

@@ -151,6 +151,13 @@ export interface SQLDialect {
    */
   createTable(table: string): string;
   /**
+   * Whether a `CREATE ... IF NOT EXISTS` failed because another connection created the same object at the same time: the
+   * statement is then run again. Never when the engine does not implement it
+   * @param err - the error
+   * @returns true when the object exists now
+   */
+  isCreatedMeanwhile?(err: unknown): boolean;
+  /**
    * Whether the error is a primary key / unique violation on insert
    * @param err - the error
    * @returns true for a unique violation
@@ -262,4 +269,32 @@ export interface SQLDialect {
    * @returns the decoded value
    */
   decode(value: any): any;
+}
+
+/**
+ * Attempts to create an object that other connections create at the same time
+ */
+const CREATE_ATTEMPTS = 5;
+
+/**
+ * Run a `CREATE ... IF NOT EXISTS` statement, again when another instance created the object at the same time
+ *
+ * The engine can check that the object is missing, then fail because it was just committed.
+ * @param client - the client, outside a transaction
+ * @param dialect - tells this error from the others
+ * @param statement - the statement
+ */
+export async function createIfMissing(
+  client: SQLClient,
+  dialect: Pick<SQLDialect, "isCreatedMeanwhile">,
+  statement: string
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await client.query(statement);
+      return;
+    } catch (err) {
+      if (attempt === CREATE_ATTEMPTS || !dialect.isCreatedMeanwhile?.(err)) throw err;
+    }
+  }
 }

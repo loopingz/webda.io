@@ -398,13 +398,15 @@ export interface CrdOptions {
    */
   preserveUnknownFields?: boolean;
   /**
-   * The resources are reconciled by an operator: the status holds `observedGeneration` and `conditions`
+   * The resources are reconciled by an operator: the status holds `webdaModel`, `observedGeneration` and
+   * `conditions`
    */
   reconciled?: boolean;
 }
 
 /** Status fields written by the operator */
 export const RECONCILED_STATUS: Record<string, StructuralSchema> = {
+  webdaModel: { type: "string", description: "Model of the resource, chosen when it was created" },
   observedGeneration: { type: "integer", description: "Generation of the spec last reconciled" },
   conditions: {
     type: "array",

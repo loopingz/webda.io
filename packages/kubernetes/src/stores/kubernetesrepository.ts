@@ -15,6 +15,11 @@ import { CustomResource, CustomResources, isApiStatus } from "./resources.js";
 export const TYPE_LABEL = "webda.io/model";
 /** Annotation holding the exact model identifier of a resource */
 export const TYPE_ANNOTATION = "webda.io/model";
+/**
+ * Status field holding the model a resource was created with, written by the operator: unlike the annotation, whoever
+ * can only write the resource cannot change it
+ */
+export const TYPE_STATUS = "webdaModel";
 
 /** Fields of a stored row the spec cannot set: its model, and the envelope choosing a serializer */
 const RESERVED_FIELDS = ["__type", "$serializer"];
@@ -244,12 +249,36 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
   }
 
   /**
-   * Model identifier of a resource
+   * Model identifier of a resource: the one the operator recorded, else the annotation
    * @param resource - the resource
    * @returns the identifier, undefined when the resource has none
    */
   protected typeOf(resource: CustomResource): string | undefined {
-    return resource.metadata.annotations?.[TYPE_ANNOTATION];
+    return this.recordedType(resource) ?? resource.metadata.annotations?.[TYPE_ANNOTATION];
+  }
+
+  /**
+   * Current identifier of the model a type names, among the ones sharing the resources
+   * @param type - the type, undefined for a resource without annotation
+   * @returns the identifier, the one of the root model without type, undefined for another model
+   */
+  canonicalType(type?: string): string | undefined {
+    const root: any = this.getTableRoot() ?? this.model;
+    const resolver = this.typeResolver();
+    if (!resolver.belongsToModel(root, type, root)) return undefined;
+    const clazz: any = type === undefined ? root : resolver.resolveStoredType(type);
+    // A type naming an ancestor of the root belongs to the root
+    return (clazz.prototype instanceof root ? clazz : root).Metadata.Identifier;
+  }
+
+  /**
+   * Model identifier the operator recorded when it first saw a resource
+   * @param resource - the resource
+   * @returns the identifier, undefined when there is none or it is not a model of these resources any more
+   */
+  recordedType(resource: CustomResource): string | undefined {
+    const recorded = resource.status?.[TYPE_STATUS];
+    return typeof recorded === "string" ? this.canonicalType(recorded) : undefined;
   }
 
   /**
@@ -350,11 +379,12 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
   /**
    * Convert a custom resource to the model instance
    * @param resource - the resource
+   * @param type - the model identifier, the one of the resource by default
    * @returns the model instance
    */
-  fromResource(resource: CustomResource): InstanceType<T> {
+  fromResource(resource: CustomResource, type: string | undefined = this.typeOf(resource)): InstanceType<T> {
     this.reportIgnoredFields(resource);
-    return this.deserialize(JSON.stringify(this.toRow(resource)));
+    return this.deserialize(JSON.stringify({ ...this.toRow(resource), ...(type ? { __type: type } : {}) }));
   }
 
   /**

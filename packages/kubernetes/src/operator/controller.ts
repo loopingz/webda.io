@@ -1,6 +1,12 @@
-import type { ModelClass, Repository } from "@webda/core";
+import { useModelId } from "@webda/core";
+import type { ModelClass } from "@webda/core";
 import type { KubernetesStore } from "../stores/kubernetesstore.service.js";
-import { TYPE_ANNOTATION, type KubernetesRepository } from "../stores/kubernetesrepository.js";
+import {
+  describeNames,
+  TYPE_ANNOTATION,
+  TYPE_STATUS,
+  type KubernetesRepository
+} from "../stores/kubernetesrepository.js";
 import { CustomResource, CustomResources, isApiStatus } from "../stores/resources.js";
 import { KubernetesInformer } from "../utils/informer.js";
 import { WorkQueue, WorkResult } from "./workqueue.js";
@@ -67,7 +73,32 @@ export function setCondition(
     previous && previous.status === condition.status && previous.lastTransitionTime
       ? previous.lastTransitionTime
       : new Date().toISOString();
-  return [...(conditions ?? []).filter(c => c.type !== condition.type), { ...condition, lastTransitionTime }];
+  const updated = { ...condition, lastTransitionTime };
+  return previous ? conditions!.map(c => (c === previous ? updated : c)) : [...(conditions ?? []), updated];
+}
+
+/** Condition telling whether the model a resource names is the one it was created with */
+const MODEL_CONDITION = "ModelAccepted";
+
+/**
+ * Report a problem of a resource in a condition, `True` again once it is solved and absent as long as there was none
+ * @param conditions - the current conditions
+ * @param type - the condition type
+ * @param generation - the generation of the resource
+ * @param problem - the problem, undefined when there is none
+ * @returns the new conditions
+ */
+function reportCondition(
+  conditions: ResourceCondition[] | undefined,
+  type: string,
+  generation: number,
+  problem?: Pick<ResourceCondition, "reason" | "message">
+): ResourceCondition[] {
+  if (problem) {
+    return setCondition(conditions, { type, status: "False", ...problem, observedGeneration: generation });
+  }
+  if (!conditions?.some(c => c.type === type)) return conditions ?? [];
+  return setCondition(conditions, { type, status: "True", reason: "Accepted", observedGeneration: generation });
 }
 
 /**
@@ -90,6 +121,15 @@ export interface ControllerOptions {
    * Finalizer added to the objects, to call `finalize` before they are deleted
    */
   finalizer?: string;
+  /**
+   * Whether this controller handles the resources naming a model none of the controllers of the operator reconciles, it
+   * does by default
+   */
+  handlesUnclaimed?: (type: string | undefined) => boolean;
+  /**
+   * Called when the author of an object has something to correct
+   */
+  onWarning?: (name: string, message: string) => void;
   /**
    * Attempts of a status or finalizer write on conflicts
    */
@@ -114,18 +154,20 @@ export interface ControllerOptions {
  * It watches the resources of the model, queues the objects whose spec changed (`metadata.generation`), runs their
  * `reconcile` and writes `status.observedGeneration` and a `Ready` condition. Status-only changes, its own status
  * writes included, are not reconciled again.
+ *
+ * The model of a resource is the one it named when it was first seen, recorded in the status: the annotation can be
+ * changed by whoever can write the resource, and must neither keep the object from being cleaned up nor have it handled
+ * as another model.
  */
 export class ModelController {
+  /** the model owning the resources */
+  readonly root: ModelClass;
   /**
    * Resources
    */
   protected resources: CustomResources;
   /**
-   * Repository
-   */
-  protected repository: Repository<any>;
-  /**
-   * Filter
+   * Repository converting the resources
    */
   protected filter: KubernetesRepository<any>;
   /**
@@ -154,8 +196,8 @@ export class ModelController {
     protected store: KubernetesStore,
     protected options: ControllerOptions
   ) {
-    this.resources = store.getResources(store.getRootModel(model));
-    this.repository = store.getRepository(model);
+    this.root = store.getRootModel(model);
+    this.resources = store.getResources(this.root);
     this.filter = store.createRepository(model);
   }
 
@@ -198,12 +240,43 @@ export class ModelController {
   }
 
   /**
-   * Whether a resource holds an object of the model (subclasses share the resources of their root model)
+   * Model of a resource this controller handles (subclasses share the resources of their root model): the recorded one,
+   * else the one the resource names
+   *
+   * A resource with the finalizer was handled before: when it names a model nobody reconciles, it is still an object of
+   * this model.
    * @param resource - the resource
-   * @returns true if it does
+   * @returns the model identifier, null when the resource names a model that does not exist here, undefined when it is
+   * not for this controller
    */
-  protected accepts(resource: CustomResource): boolean {
-    return this.filter.belongsToModel(resource.metadata.annotations?.[TYPE_ANNOTATION]);
+  protected modelOf(resource: CustomResource): string | null | undefined {
+    const recorded = this.filter.recordedType(resource);
+    if (recorded) return this.filter.belongsToModel(recorded) ? recorded : undefined;
+    const declared = resource.metadata.annotations?.[TYPE_ANNOTATION];
+    if (this.filter.belongsToModel(declared)) return this.filter.canonicalType(declared);
+    if (this.options.handlesUnclaimed?.(declared) === false) return undefined;
+    if (this.hasFinalizer(resource)) return useModelId(this.model);
+    return this.filter.canonicalType(declared) ? undefined : null;
+  }
+
+  /**
+   * Whether the annotation of a resource names another model than the recorded one
+   * @param resource - the resource
+   * @param model - the model of the resource
+   * @returns true when the model was changed
+   */
+  protected isModelChanged(resource: CustomResource, model = this.filter.recordedType(resource)): boolean {
+    return !!model && this.filter.canonicalType(resource.metadata.annotations?.[TYPE_ANNOTATION]) !== model;
+  }
+
+  /**
+   * Whether a resource has the finalizer of the operator
+   * @param resource - the resource
+   * @returns true when it has
+   */
+  protected hasFinalizer(resource: CustomResource): boolean {
+    const { finalizer } = this.options;
+    return !!finalizer && !!resource.metadata.finalizers?.includes(finalizer);
   }
 
   /**
@@ -211,7 +284,7 @@ export class ModelController {
    */
   resync(): void {
     for (const resource of this.informer?.list() ?? []) {
-      if (this.accepts(resource)) this.enqueue(resource.metadata.name);
+      if (this.modelOf(resource) !== undefined) this.enqueue(resource.metadata.name);
     }
   }
 
@@ -229,9 +302,13 @@ export class ModelController {
    * @param resource - the resource
    */
   protected onChange(resource: CustomResource): void {
-    if (!this.accepts(resource)) return;
+    if (this.modelOf(resource) === undefined) return;
     const { name, generation, deletionTimestamp } = resource.metadata;
-    if (!deletionTimestamp && generation !== undefined) {
+    const reported = resource.status?.conditions?.some(
+      (c: ResourceCondition) => c.type === MODEL_CONDITION && c.status === "False"
+    );
+    // Changing the annotation does not change the generation
+    if (!deletionTimestamp && generation !== undefined && this.isModelChanged(resource) === !!reported) {
       // Being or already reconciled: a failure is retried by the queue backoff
       if (this.attempted.get(name) === generation) return;
       const ready = resource.status?.conditions?.find((c: ResourceCondition) => c.type === "Ready");
@@ -255,23 +332,34 @@ export class ModelController {
       if (isApiStatus(err, 404)) return;
       throw err;
     }
-    if (!this.accepts(resource)) return;
+    const model = this.modelOf(resource);
+    if (model === undefined) return;
     if (resource.metadata.deletionTimestamp) {
-      return this.finalize(resource);
+      return this.finalize(resource, model);
     }
+    const generation = resource.metadata.generation!;
+    if (model === null) {
+      const message = `The annotation ${TYPE_ANNOTATION} names a model these resources do not hold: ${describeNames([
+        resource.metadata.annotations![TYPE_ANNOTATION]
+      ])}`;
+      const condition = { type: "Ready", status: "False", reason: "UnknownModel", message } as const;
+      if (await this.writeStatus(name, generation, condition)) this.options.onWarning?.(name, message);
+      return;
+    }
+    this.attempted.set(name, generation);
+    // Before anything is created for the object
+    await this.recordModel(resource, model);
     const { finalizer } = this.options;
-    if (finalizer && !resource.metadata.finalizers?.includes(finalizer)) {
+    if (finalizer && !this.hasFinalizer(resource)) {
       await this.update(name, current => {
         if (current.metadata.finalizers?.includes(finalizer)) return false;
         current.metadata.finalizers = [...(current.metadata.finalizers ?? []), finalizer];
         return true;
       });
     }
-    const generation = resource.metadata.generation!;
-    this.attempted.set(name, generation);
     const start = Date.now();
     try {
-      const object = (await this.repository.get(name as any)) as unknown as Reconcilable;
+      const object = this.filter.fromResource(resource, model) as unknown as Reconcilable;
       const result = await object.reconcile();
       this.options.onReconciled?.("success", Date.now() - start);
       await this.writeStatus(name, generation, { type: "Ready", status: "True", reason: "Reconciled" });
@@ -289,13 +377,52 @@ export class ModelController {
   }
 
   /**
+   * Record the model of a resource in its status, and tell when the resource names another one since
+   * @param resource - the resource
+   * @param model - its model
+   */
+  protected async recordModel(resource: CustomResource, model: string): Promise<void> {
+    const { name, generation } = resource.metadata;
+    const changed = this.isModelChanged(resource, model);
+    const problem = changed
+      ? {
+          reason: "ModelChanged",
+          message:
+            `The annotation ${TYPE_ANNOTATION} was changed: the resource stays a ${model}. ` +
+            "Delete it and create another one to change its model"
+        }
+      : undefined;
+    const written = await this.update(
+      name,
+      current => {
+        const conditions = reportCondition(current.status?.conditions, MODEL_CONDITION, generation!, problem);
+        const status = { ...current.status, [TYPE_STATUS]: model, ...(conditions.length ? { conditions } : {}) };
+        if (JSON.stringify(status) === JSON.stringify(current.status)) return false;
+        current.status = status;
+        return true;
+      },
+      true
+    );
+    if (written && problem) this.options.onWarning?.(name, problem.message);
+    if (written && written.status?.[TYPE_STATUS] !== model) {
+      const { plural, group } = this.resources.type;
+      this.options.onWarning?.(
+        name,
+        `The CustomResourceDefinition ${plural}.${group} does not keep the model of the resources in their status: ` +
+          "apply the one of `webda kubernetes crd export`"
+      );
+    }
+  }
+
+  /**
    * Call `finalize` of an object being deleted, then remove the finalizer
    * @param resource - the resource
+   * @param model - its model, always known with the finalizer
    */
-  protected async finalize(resource: CustomResource): Promise<void> {
+  protected async finalize(resource: CustomResource, model: string | null): Promise<void> {
     const { finalizer } = this.options;
-    if (!finalizer || !resource.metadata.finalizers?.includes(finalizer)) return;
-    const object = (await this.repository.get(resource.metadata.name as any)) as unknown as Reconcilable;
+    if (!finalizer || !this.hasFinalizer(resource)) return;
+    const object = this.filter.fromResource(resource, model!) as unknown as Reconcilable;
     await object.finalize?.();
     await this.update(resource.metadata.name, current => {
       if (!current.metadata.finalizers?.includes(finalizer)) return false;
@@ -309,12 +436,13 @@ export class ModelController {
    * @param name - the resource name
    * @param change - change the resource, false when there is nothing to write
    * @param status - write the status subresource instead of the resource
+   * @returns the resource as stored, undefined when nothing was written
    */
   protected async update(
     name: string,
     change: (resource: CustomResource) => boolean,
     status: boolean = false
-  ): Promise<void> {
+  ): Promise<CustomResource | undefined> {
     for (let attempt = 1; ; attempt++) {
       let current: CustomResource;
       try {
@@ -326,8 +454,7 @@ export class ModelController {
       }
       if (!change(current)) return;
       try {
-        await (status ? this.resources.replaceStatus(current) : this.resources.replace(current));
-        return;
+        return await (status ? this.resources.replaceStatus(current) : this.resources.replace(current));
       } catch (err) {
         if (isApiStatus(err, 404)) return;
         if (!isApiStatus(err, 409) || attempt >= this.options.maxRetries) throw err;
@@ -340,13 +467,14 @@ export class ModelController {
    * @param name - the resource name
    * @param generation - the generation reconciled
    * @param condition - the condition
+   * @returns whether the status changed
    */
   protected async writeStatus(
     name: string,
     generation: number,
     condition: Omit<ResourceCondition, "lastTransitionTime" | "observedGeneration">
-  ): Promise<void> {
-    await this.update(
+  ): Promise<boolean> {
+    const written = await this.update(
       name,
       current => {
         const status = {
@@ -360,5 +488,6 @@ export class ModelController {
       },
       true
     );
+    return !!written;
   }
 }

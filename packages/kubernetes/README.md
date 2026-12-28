@@ -228,6 +228,8 @@ CRD of a model with a `reconcile` method gets a status subresource with `observe
   after a failure (exponential backoff up to `maxBackoff`). Status-only changes, its own included, are not reconciled.
 - The status gets `observedGeneration` and a `Ready` condition (`Reconciled`, or `ReconcileError` with the message).
 - With `finalizer`, it is added to the objects and `finalize()` runs before the API server deletes them.
+- The model of a resource is recorded in `status.webdaModel` when it is first seen: changing its `webda.io/model`
+  annotation afterwards is reported in a condition and ignored.
 - With `leaderElection` (default), only the replica holding the `coordination.k8s.io` Lease reconciles: the service
   account needs `get`, `create` and `update` on `leases`, and `get`, `list`, `watch`, `update` on the resources and
   their status.

@@ -200,17 +200,28 @@ export class KubernetesOperator<
    * @throws Error when a model is not reconcilable
    */
   protected createControllers(): ModelController[] {
-    return this.parameters.models.map(id => {
+    const controllers: ModelController[] = [];
+    for (const id of this.parameters.models) {
       const model = useModel(id);
       if (typeof (model as any).prototype?.reconcile !== "function") {
         throw new Error(`${id} has no reconcile method`);
       }
-      return new ModelController(model, this.getStore(model), {
+      const store = this.getStore(model);
+      const root = store.getRootModel(model);
+      // The models of the operator sharing these resources
+      const siblings = this.parameters.models
+        .map(sibling => useModel(sibling))
+        .filter(sibling => store.handleModel(sibling) >= 0 && store.getRootModel(sibling) === root)
+        .map(sibling => store.createRepository(sibling));
+      const isFirst = !controllers.some(c => c.root === root);
+      const controller = new ModelController(model, store, {
         concurrency: this.parameters.concurrency!,
         resyncPeriod: this.parameters.resyncPeriod!,
         maxBackoff: this.parameters.maxBackoff!,
         finalizer: this.parameters.finalizer,
         maxRetries: this.parameters.maxRetries!,
+        handlesUnclaimed: type => isFirst && !siblings.some(sibling => sibling.belongsToModel(type)),
+        onWarning: (name, message) => this.log("WARN", `${id} ${name}: ${message}`),
         onReconciled: (result, duration) => {
           this.metrics?.reconcile_total?.inc({ model: id, result });
           this.metrics?.reconcile_duration?.observe({ model: id }, duration / 1000);
@@ -218,7 +229,9 @@ export class KubernetesOperator<
         onQueueDepth: depth => this.metrics?.queue_depth?.set({ model: id }, depth),
         onError: (name, err, delay) => this.log("WARN", `Reconcile of ${id} ${name} failed, retry in ${delay}ms`, err)
       });
-    });
+      controllers.push(controller);
+    }
+    return controllers;
   }
 
   /**

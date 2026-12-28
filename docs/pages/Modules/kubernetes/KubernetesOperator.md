@@ -30,7 +30,7 @@ export class Tenant extends UuidModel implements Reconcilable {
 }
 ```
 
-The CustomResourceDefinition of a model with a `reconcile` method gets a status subresource holding
+The CustomResourceDefinition of a model with a `reconcile` method gets a status subresource holding `webdaModel`,
 `observedGeneration` and `conditions`.
 
 ## Configuration
@@ -78,6 +78,13 @@ Run it with `webda kubernetes operator`, or set `autoStart: true` to start it wi
 - The status gets `observedGeneration` and a `Ready` condition: `True` with reason `Reconciled`, or `False` with reason
   `ReconcileError` and the error message. After a restart, objects reconciled successfully at their generation are not
   reconciled again until the next resync.
+- The model of a resource is the one its `webda.io/model` annotation names when the operator first sees it (the model of
+  the definition without annotation). It is recorded in `status.webdaModel`; changing the annotation afterwards sets the
+  condition `ModelAccepted` to `False` (`ModelChanged`) and the object is still reconciled as its first model.
+- An object that has the finalizer is always finalized, whatever its annotation says when it is deleted. Use a finalizer
+  name of its own for each operator.
+- A resource naming a model the definition does not hold is not reconciled, and says it: `Ready` is `False` with reason
+  `UnknownModel` until the annotation is corrected.
 - With leader election, a replica that cannot renew the Lease stops reconciling at once; the Lease is released on stop
   so another replica takes over without waiting for its expiry.
 - Metrics: `reconcile_total{model,result}`, `reconcile_duration_seconds{model}`, `queue_depth{model}`.

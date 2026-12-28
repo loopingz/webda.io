@@ -844,6 +844,19 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
   }
 
   @test
+  canonicalTypes() {
+    assert.strictEqual(this.sub.canonicalType(), "Test/Item");
+    assert.strictEqual(this.sub.canonicalType("Test/SubItem"), "Test/SubItem");
+    assert.strictEqual(this.sub.canonicalType("Test/Unknown"), undefined);
+    // Without table root
+    const alone = new KubernetesRepository(SubItem as any, ["uuid"], (this.sub as any).resources);
+    assert.strictEqual(alone.canonicalType(), "Test/SubItem");
+    // An ancestor of the root names the root
+    const store = this.store.createRepository(useModel("Webda/User"));
+    assert.strictEqual(store.canonicalType("Webda/CoreModel"), "Webda/User");
+  }
+
+  @test
   async concurrentStatusWrites() {
     const { store, repo } = await this.reservations({ maxRetries: 50 });
     // An operator changes the status between the creation and the write of the server fields

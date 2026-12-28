@@ -432,6 +432,14 @@ resource does not choose them. In this order:
 
 Creating an object with such a field is two writes, the resource then its status: an operator can see it in between.
 
+### Model of a reconciled resource
+
+The [`KubernetesOperator`](../Modules/kubernetes/KubernetesOperator.md) records the model of a resource in
+`status.webdaModel` the first time it sees it, and keeps it: changing the `webda.io/model` annotation afterwards has no
+effect but a `ModelAccepted: False` condition. To change the model, delete the resource and create another one. The
+definitions must be applied again for the status to keep it, else a warning says so. Two operators must not share a
+`finalizer`: a resource that has it is one of its own objects for each of them.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

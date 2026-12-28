@@ -203,7 +203,12 @@ class KubernetesOperatorTest extends WebdaApplicationTest {
   crdHasTheOperatorStatus() {
     const crd = this.store.getCrd(useModel("Test/Tenant"));
     const status = crd.spec.versions[0].schema.openAPIV3Schema.properties!.status;
-    assert.deepStrictEqual(Object.keys(status.properties!), ["ready", "observedGeneration", "conditions"]);
+    assert.deepStrictEqual(Object.keys(status.properties!), [
+      "ready",
+      "webdaModel",
+      "observedGeneration",
+      "conditions"
+    ]);
     // A model without reconcile has no status
     assert.strictEqual(
       this.store.getCrd(useModel("Test/Plain")).spec.versions[0].schema.openAPIV3Schema.properties!.status,
@@ -291,6 +296,164 @@ class KubernetesOperatorTest extends WebdaApplicationTest {
     await until(() => this.resource("acme") === undefined);
     assert.deepStrictEqual(Tenant.finalized, ["acme"]);
     assert.strictEqual(Tenant.calls.length, 1);
+  }
+
+  /**
+   * Change the model annotation of a tenant, as a user who can only write the resource
+   * @param uuid - the tenant key
+   * @param model - the annotation, removed when undefined
+   * @param metadata - other metadata to set
+   */
+  annotate(uuid: string, model: string | undefined, metadata: any = {}): void {
+    const resource = this.resource(uuid);
+    const { "webda.io/model": _previous, ...annotations } = resource.metadata.annotations ?? {};
+    resource.metadata = {
+      ...resource.metadata,
+      ...metadata,
+      annotations: { ...annotations, ...(model ? { "webda.io/model": model } : {}) },
+      resourceVersion: `${++this.api.resourceVersion}`
+    };
+    (this.api as any).notify(`${GROUP}/tenants/default`, "MODIFIED", resource);
+  }
+
+  /**
+   * @param uuid - the tenant key
+   * @returns the condition on the model of a tenant
+   */
+  accepted(uuid: string): any {
+    return this.resource(uuid)?.status?.conditions?.find((c: any) => c.type === "ModelAccepted");
+  }
+
+  @test
+  async finalizedWhateverTheAnnotationSays() {
+    for (const uuid of ["other", "unknown", "former"]) await this.tenants.create({ uuid, name: uuid });
+    await this.operator({ autoStart: true });
+    for (const uuid of ["other", "unknown", "former"]) await until(() => this.ready(uuid)?.status === "True");
+    await settle();
+    // Handled by a version that did not record the model
+    delete this.resource("former").status.webdaModel;
+    const deletionTimestamp = new Date().toISOString();
+    this.annotate("other", "Test/Plain", { deletionTimestamp });
+    this.annotate("unknown", "Nope/Nope", { deletionTimestamp });
+    this.annotate("former", "Nope/Nope", { deletionTimestamp });
+    await until(() => !["other", "unknown", "former"].some(uuid => this.resource(uuid)));
+    assert.deepStrictEqual(Tenant.finalized.sort(), ["former", "other", "unknown"]);
+  }
+
+  @test
+  async modelIsFixedAtCreation() {
+    await this.tenants.create({ uuid: "acme", name: "Acme" });
+    const operator = await this.operator({ autoStart: true });
+    await until(() => this.ready("acme")?.status === "True");
+    await settle();
+    assert.strictEqual(this.resource("acme").status.webdaModel, "Test/Tenant");
+    assert.strictEqual(this.accepted("acme"), undefined);
+    const logs: string[] = [];
+    this.stub(operator, "log").callsFake((level: any, ...args: any[]) => void logs.push([level, ...args].join(" ")));
+    this.annotate("acme", "Test/Plain");
+    await until(() => this.accepted("acme")?.status === "False");
+    assert.strictEqual(this.accepted("acme").reason, "ModelChanged");
+    assert.match(this.accepted("acme").message, /the resource stays a Test\/Tenant/);
+    await settle();
+    assert.deepStrictEqual(
+      logs.map(line => line.slice(0, 27)),
+      ["WARN Test/Tenant acme: The "]
+    );
+    // Its next specs are still reconciled, as a tenant, by the store too
+    this.resource("acme").spec = { name: "Acme 2" };
+    this.annotate("acme", "Test/Plain", { generation: 2 });
+    await until(() => Tenant.calls.includes("acme:Acme 2"));
+    assert.ok((await this.tenants.get("acme")) instanceof Tenant);
+    // Put back
+    this.annotate("acme", "Test/Tenant");
+    await until(() => this.accepted("acme")?.status === "True");
+  }
+
+  @test
+  async definitionWithoutTheModel() {
+    const operator = await this.operator({ autoStart: true });
+    const ctrl = (operator as any).controllers[0];
+    const logs: string[] = [];
+    this.stub(operator, "log").callsFake((level: any, ...args: any[]) => void logs.push([level, ...args].join(" ")));
+    const replaceStatus = ctrl.resources.replaceStatus.bind(ctrl.resources);
+    ctrl.resources.replaceStatus = async (body: any) => {
+      const { webdaModel: _pruned, ...status } = body.status;
+      return replaceStatus({ ...body, status });
+    };
+    await this.tenants.create({ uuid: "acme", name: "Acme" });
+    await until(() => this.ready("acme")?.status === "True");
+    assert.match(logs[0], /The CustomResourceDefinition tenants.test.webda.io does not keep the model/);
+  }
+
+  @test
+  async resourcesSharedByModels() {
+    class Premium extends Tenant {
+      /** @override */
+      async finalize() {
+        Tenant.finalized.push(`premium:${this.uuid}`);
+      }
+    }
+    class Basic extends Tenant {}
+    const metadata = (name: string, model: any) => ({
+      Identifier: name,
+      Plural: `${name}s`,
+      PrimaryKey: ["uuid"],
+      Ancestors: [model],
+      Subclasses: [],
+      Relations: {},
+      Schemas: {}
+    });
+    this.registerModel(Premium as any, "Test/Premium", metadata("Test/Premium", Tenant) as any);
+    this.registerModel(Basic as any, "Test/Basic", metadata("Test/Basic", Tenant) as any);
+    const root = useModel("Test/Tenant") as any;
+    this.registerModel(root, "Test/Tenant", { ...root.Metadata, Subclasses: [Premium, Basic] });
+    const store = await this.registerService(
+      new KubernetesStore(
+        "tenants",
+        new KubernetesStoreParameters().load({ config: this.config, group: GROUP, models: ["Test/Tenant"] })
+      )
+    )
+      .resolve()
+      .init();
+    const operator = await this.operator({ models: ["Test/Premium", "Test/Basic"] });
+    await operator.start();
+    const [premium, basic] = (operator as any).controllers;
+    const resource = (model: string | undefined, extra: any = {}, status?: any) => ({
+      metadata: { name: "a", annotations: model ? { "webda.io/model": model } : undefined, ...extra },
+      status
+    });
+    const finalizers = { finalizers: [`${GROUP}/finalizer`] };
+    const models = (r: any) => [premium.modelOf(r), basic.modelOf(r)];
+    assert.deepStrictEqual(models(resource("Test/Premium")), ["Test/Premium", undefined]);
+    assert.deepStrictEqual(models(resource("Test/Basic")), [undefined, "Test/Basic"]);
+    // The recorded model wins
+    assert.deepStrictEqual(models(resource("Test/Basic", {}, { webdaModel: "Test/Premium" })), [
+      "Test/Premium",
+      undefined
+    ]);
+    // One that does not exist any more does not
+    assert.deepStrictEqual(models(resource("Test/Basic", {}, { webdaModel: "Test/Gone" })), [undefined, "Test/Basic"]);
+    // The model of another operator, unless this one already handled the resource
+    assert.deepStrictEqual(models(resource("Test/Tenant")), [undefined, undefined]);
+    assert.deepStrictEqual(models(resource(undefined, finalizers)), ["Test/Premium", undefined]);
+    assert.deepStrictEqual(models(resource("Test/Tenant", finalizers, { webdaModel: "Test/Tenant" })), [
+      undefined,
+      undefined
+    ]);
+    // Told once
+    assert.deepStrictEqual(models(resource("Test/Gone")), [null, undefined]);
+
+    await store.getRepository(Premium as any).create({ uuid: "p", name: "P" } as any);
+    await until(() => this.ready("p")?.status === "True");
+    // The ones of another operator are left alone
+    await store.getRepository(root).create({ uuid: "t", name: "T" });
+    await until(() => premium.informer.get("t", "default") !== undefined);
+    premium.resync();
+    await premium.process("t");
+    assert.strictEqual(this.resource("t").status, undefined);
+    this.annotate("p", "Test/Basic", { deletionTimestamp: new Date().toISOString() });
+    await until(() => this.resource("p") === undefined);
+    assert.deepStrictEqual(Tenant.finalized, ["premium:p"]);
   }
 
   @test
@@ -396,8 +559,14 @@ class KubernetesOperatorTest extends WebdaApplicationTest {
     await ctrl.process("foreign");
     await settle();
     assert.deepStrictEqual(Tenant.calls, ["acme:Acme", "acme:Acme"]);
-    assert.strictEqual(this.resource("foreign").status, undefined);
+    // Said in its status, and reconciled as soon as it names a model of these resources
+    const { reason, message } = this.ready("foreign");
+    assert.strictEqual(reason, "UnknownModel");
+    assert.match(message, /names a model these resources do not hold: "Test\/Unknown"$/);
     assert.strictEqual(this.resource("foreign").metadata.finalizers, undefined);
+    this.annotate("foreign", "Test/Tenant");
+    await until(() => this.ready("foreign")?.status === "True");
+    assert.strictEqual(this.resource("foreign").status.webdaModel, "Test/Tenant");
   }
 
   @test
@@ -449,17 +618,17 @@ class KubernetesOperatorTest extends WebdaApplicationTest {
     await settle();
 
     // A resource without the finalizer is not finalized
-    await ctrl.finalize({ metadata: { name: "acme" } });
+    await ctrl.finalize({ metadata: { name: "acme" } }, "Test/Tenant");
     assert.deepStrictEqual(Tenant.finalized, []);
     // The finalizer was removed since the resource was read: finalized, nothing to write
     const stale = JSON.parse(JSON.stringify(this.resource("acme")));
     this.resource("acme").metadata.finalizers = [];
     this.api.requests = [];
-    await ctrl.finalize(stale);
+    await ctrl.finalize(stale, "Test/Tenant");
     assert.deepStrictEqual(Tenant.finalized, ["acme"]);
     assert.deepStrictEqual(
       this.api.requests.map(r => r.method),
-      ["GET", "GET"]
+      ["GET"]
     );
   }
 

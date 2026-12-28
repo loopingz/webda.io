@@ -156,6 +156,10 @@ key is the resource name (a lowercase DNS subdomain: a composite key needs `-` o
 stored fields its `spec`, the `statusFields` its `status`. Writes are optimistic (`resourceVersion`, retried on
 conflict); `=` and `IN` on `labelFields` are filtered by the API server, the rest of a query in memory.
 
+The `spec` is read as the input of a user: the fields a client cannot write (`@readOnly`, `@serverOnly`, behaviors,
+`getProtectedAttributes()`) are stored in the `status` and ignored, with a warning, in the `spec`. Give the right to update
+`<plural>/status` to the application only.
+
 `webda kubernetes crd export --target ./crds` writes the definitions to apply, or set `installCrds: true` to create
 them at init (needs the rights on `customresourcedefinitions`). `webda kubernetes rbac export --target ./rbac.yaml`
 writes the Roles, ClusterRole and bindings the stores and operators need.
@@ -168,6 +172,7 @@ writes the Roles, ClusterRole and bindings the stores and operators need.
 | `scope`                        | `Namespaced`                      | `Namespaced` or `Cluster`                                                                   |
 | `labelFields`                  | `{}`                              | Fields mirrored as labels, by model                                                         |
 | `statusFields`                 | `{}`                              | Fields written through the status subresource, by model                                     |
+| `serverFieldsFromSpec`         | `false`                           | Migration only: read the server fields missing in the status from the spec                  |
 | `installCrds`                  | `false`                           | Create or update the definitions at init                                                    |
 | `maxRetries`                   | `5`                               | Attempts of a read-modify-write on conflicts                                                |
 | `watch`                        | `false`                           | Emit the repository events of the changes made by others (kubectl, GitOps, another replica) |
@@ -216,6 +221,8 @@ CRD of a model with a `reconcile` method gets a status subresource with `observe
   after a failure (exponential backoff up to `maxBackoff`). Status-only changes, its own included, are not reconciled.
 - The status gets `observedGeneration` and a `Ready` condition (`Reconciled`, or `ReconcileError` with the message).
 - With `finalizer`, it is added to the objects and `finalize()` runs before the API server deletes them.
+- The model of a resource is recorded in `status.webdaModel` when it is first seen: changing its `webda.io/model`
+  annotation afterwards is reported in a condition and ignored.
 - With `leaderElection` (default), only the replica holding the `coordination.k8s.io` Lease reconciles: the service
   account needs `get`, `create` and `update` on `leases`, and `get`, `list`, `watch`, `update` on the resources and
   their status.

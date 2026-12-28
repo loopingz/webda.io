@@ -13,6 +13,7 @@ import { ICore, AbstractService, OperationDefinitionInfo } from "./icore.js";
 import { emitCoreEvent } from "../events/events.js";
 import { logOperationRules, verifyOperationRules, type OperationRule } from "./operationrules.js";
 import { matchesAnyPattern } from "./operations.js";
+import { findSlowPatterns, isValidationCounted } from "../schemas/hooks.js";
 import { getFeatureFlagRules } from "../services/featureflags.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import { useApplication, useModel, useModelId } from "../application/hooks.js";
@@ -622,6 +623,7 @@ export class Core implements ICore {
       await this.initService(service);
     }
     this.checkOperationRules();
+    this.checkInputPatterns();
     await emitCoreEvent("Webda.Init.Services", this.services);
     // A critical service that failed may register its filter once initialized: the application answers 503 meanwhile
     const { critical } = this.getFailedServices();
@@ -748,6 +750,37 @@ export class Core implements ICore {
       throw new WebdaError.FatalInitError(`Operation rules without effect:\n - ${errors.join("\n - ")}${absent}`);
     }
     this.operationRulesChecked = true;
+  }
+
+  /**
+   * Warn about what makes the clock of the validation the only protection of the server
+   * @param counted - whether the work of the validations is counted
+   */
+  protected checkInputPatterns(counted: boolean = isValidationCounted()): void {
+    if (!counted) {
+      this.log(
+        "WARN",
+        "The installed version of ajv is not known: each validation of an input has a clock, is a bit slower, and only gives the first error"
+      );
+    }
+    const application = useApplication();
+    const schemas = new Set<string>(Object.values(useInstanceStorage().operations).map(({ input }) => input));
+    // Written by other ways than the operations, like a synchronization
+    for (const model of Object.keys(application.getModels())) schemas.add(model);
+    const patterns = new Map<string, string>();
+    for (const name of schemas) {
+      const schema = application.getSchema(name);
+      for (const pattern of schema ? findSlowPatterns(schema) : []) {
+        if (!patterns.has(pattern)) patterns.set(pattern, name);
+      }
+    }
+    if (patterns.size > 0) {
+      this.log(
+        "WARN",
+        "These patterns repeat a group: check that a text can only match them in one way, or a short text can hold the server until the clock of the validation stops it:",
+        [...patterns].map(([pattern, name]) => `${pattern} (${name})`).join(", ")
+      );
+    }
   }
 
   /**

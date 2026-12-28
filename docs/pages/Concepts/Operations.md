@@ -240,7 +240,7 @@ schema already serves (`X`, `Xs`, `createX`, `updateX`, `deleteX`):
 - arguments are the input schema properties (`uuid` for an instance model action), the result a model type for a
   model output, `Boolean` for void, else the output schema;
 - errors are `NOT_FOUND`, `PERMISSION_DENIED` and `BAD_USER_INPUT` like the model fields; any other 4xx error keeps its
-  message (`OPERATION_REFUSED`), a Markdown text the server had no time to parse is `BUSY`, everything else is logged and reported as `Internal server error`
+  message (`OPERATION_REFUSED`), an input the server had no time to parse or validate is `BUSY`, everything else is logged and reported as `Internal server error`
   (`INTERNAL_SERVER_ERROR`) without its internal message;
 - leaving a subscription cancels the operation, so the generator's `finally` blocks run;
 - the `exposeOperations` parameter filters them with the transports' patterns (`["*", "!User.Delete"]`); every
@@ -400,6 +400,49 @@ An input that does not match its schema is a `400` whose `details.errors` lists 
 message ends with the number of the others (`; and 12 more`). The size of the error does not depend on the input: a path
 over 256 characters is cut in the middle (`/labels/aaaa...(1500 characters omitted)...aaaa/names/0`), a message or a
 parameter over 1,024 characters too, and fewer errors are listed when they exceed 128 KB.
+
+### Time of the validation
+
+The process answers nothing else while it validates an input against its schema. What is promised: the validations of the
+inputs of a request, on every transport and in `Sync.Push`, hold the process for `maxValidationTime` at most, 1 second by
+default. A clock stops them: the answer is a `503` with the code `BUSY` (`UNAVAILABLE` over gRPC). Each message of a streamed
+input has its own time.
+
+- Only a small input, checked by a schema that is proven to be fast, has no clock, and costs what it did. For the others the
+  clock costs less than a tenth of a millisecond.
+- The references (`$ref`) that are followed, the items, the names and the characters read are counted, and an input
+  that needs more than 10,000,000 of them is a `400` (`The input takes too much work to validate`). A recursive type
+  with a union reaches one of the two limits with 23 levels, when two branches of the union each validate the type
+  again before they fail. The first property that does not match ends a branch: declare the one that tells the
+  branches apart (`kind: "a"`) before the recursive one, or put the recursion in one branch.
+- A small input gets all its errors. A large one, above 100,000 of what is counted, or 1,000,000 divided by the size
+  of the schema when that is less, only gets the first, with the ones of each branch when it is a union: the list of
+  its errors could fill the memory. For a schema of 100 values, that is a list of thousands of objects, or a text of
+  80,000 characters. The limit is 2,000 for a schema that refers to another one. Correct the error, and the next one
+  comes.
+
+Change the time, and the 10,000,000 in proportion, with one parameter:
+
+```json
+{
+  "parameters": {
+    "maxValidationTime": 3000
+  }
+}
+```
+
+The parameters of the services have no limit. The values that a service validates itself (`validateSchema`,
+`validateModelSchema`) have the same limits: in a request, they share the time of its inputs.
+
+**Patterns.** Until the clock stops it, a `@pattern` that can match the same text in several ways holds the server with a
+text of 30 characters: `^([a-z]+)*$`, `^(\w+\s?)*$`. The start logs a warning with the patterns of the operation inputs and of the
+models that repeat a group, as these can: check that each character can only be matched in one way (`^[a-z]+(-[a-z]+)*$` is
+right), or write them so (`^[a-z]*$`, `^\w+(\s\w+)*$`). The time of a pattern like `^[^@]+@[^@]+\.[^@]+$`, or of one without
+`^`, grows with the square of the text or more: there is no warning, and the clock stops it with a text of tens of thousands of
+characters. `@maxLength` does not protect a pattern: both are checked, to answer all the errors.
+
+A pattern has no clock on a small text when it is made of characters and classes with their quantifiers, between `^` and `$`,
+with one repetition without limit: `^[a-zA-Z0-9_]+$`, `^\d{4}-\d{2}$`.
 
 ## Operation lifecycle and transactions
 

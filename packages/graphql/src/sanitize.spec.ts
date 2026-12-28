@@ -4,6 +4,7 @@ import {
   DomainService,
   MarkdownBudget,
   registerOperation,
+  registerSchema,
   RESTOperationsTransport,
   RESTOperationsTransportParameters,
   Service,
@@ -18,6 +19,7 @@ import {
 } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import { withoutMarkdownClock } from "@webda/core/lib/test/markdown.js";
+import { withValidationClock } from "@webda/core/lib/test/validation.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import * as assert from "assert";
 import {
@@ -444,6 +446,40 @@ class GraphQLSanitizeTest extends WebdaApplicationTest {
       );
     } finally {
       MarkdownBudget.prototype.parse = parseText;
+    }
+  }
+
+  @test
+  async validationTheClockStops() {
+    const { properties } = ARTICLE_SCHEMA;
+    const pattern = { type: "string", pattern: "^([a-z]+)*$" };
+    // The operation ignores the required attributes
+    const schema = { ...ARTICLE_SCHEMA, required: [] };
+    registerSchema("WebdaDemo/Article?", { ...schema, properties: { ...properties, title: pattern } }, true);
+    const create = (title: string) =>
+      this.send("POST", "/graphql", {
+        query: `mutation ($input: ArticleInput) { createArticle(Article: $input) { uuid } }`,
+        variables: { input: { title } }
+      });
+    try {
+      await withValidationClock(
+        async () => {
+          const late = await create("t");
+          assert.strictEqual(late.errors[0].extensions.code, "BUSY");
+          assert.match(late.errors[0].message, /^The inputs of the request take more than 1000 ms to validate$/);
+          await assert.rejects(
+            () => this.send("POST", "/api/articles", { title: "t" }),
+            (err: any) => err.getResponseCode() === 503 && err.getCode() === "BUSY"
+          );
+        },
+        () => 0
+      );
+      await withValidationClock(async () => {
+        assert.strictEqual((await create("t")).errors, undefined);
+        assert.strictEqual((await create("T")).errors[0].extensions.code, "BAD_USER_INPUT");
+      });
+    } finally {
+      registerSchema("WebdaDemo/Article?", schema, true);
     }
   }
 

@@ -74,9 +74,15 @@ export class Order extends UuidModel {
 `models` selects what a `DomainService` exposes: `["*"]` by default, a list of identifiers, or exclusions
 (`"!MyApp/Leaflet"`). A list of exclusions only means every other model.
 
-- An exclusion holds for every `DomainService` of the application, `GraphQLService` included: they share their
-  operations. A service that should expose the model anyway lists it by name (`["*", "MyApp/Leaflet"]`), and its
-  operations are then served by every transport. Otherwise the start logs a warning naming both services.
+- **An exclusion of a `DomainService` holds for every service of the application**, `GraphQLService` included. A service
+  that should expose the model anyway lists it by name (`["*", "MyApp/Leaflet"]`), and its operations are then served by
+  every transport. Otherwise the start logs a warning naming both services.
+- **An exclusion of a `GraphQLService` only holds for its own schema**: REST, the operations by id, MCP, gRPC and another
+  `GraphQLService` still serve the model when a `DomainService` exposes it. To close it everywhere, exclude it in the
+  `DomainService`.
+- **A list of inclusions does not hold for the others**: with `["MyApp/Diary"]` in a `DomainService` and a
+  `GraphQLService` without `models`, every model is exposed, REST included, as both register their operations. Give each
+  service its list, or exclude the models.
 - **An excluded model stays reachable through its exposed parents**: `GET /documents/{uuid}` and `PUT /documents` give the
   objects of the subclass `Leaflet` too, and `DELETE` removes them, as far as the `canAct` of both allow it. Only
   `@Restrict` closes that way, see [Objects of a restricted subclass](#objects-of-a-restricted-subclass).

@@ -14,6 +14,8 @@ import {
   checkStaticModelPermission,
   countModelWithPermissions,
   getInstanceRuleBelowStatic,
+  getInstanceRuleSkippedBySuper,
+  getPropertyRule,
   isModelActionAllowed,
   queryModelWithPermissions
 } from "../models/permissions.js";
@@ -100,9 +102,27 @@ class FilteredChild extends Filtered {
   }
 }
 
+/** The static form below an instance one: `super.canAct` is the one of Leaflet, which does not ask Flyer */
+class Vault extends Flyer {
+  static canAct(context: any, action: string, object?: any) {
+    return super.canAct(context, action, object);
+  }
+}
+/** It asks the instance form itself */
+class AskingVault extends Flyer {
+  static canAct(context: any, action: string, object?: any) {
+    return object ? object.canAct(context, action) : true;
+  }
+}
+
+/** The instance form is written as a property, which is not on the prototype */
+class Diary extends Filtered {
+  canAct: any = async () => (this.name === "open" ? true : "nobody");
+}
+
 // Not an attribute: it is not stored
 Object.defineProperty(Flyer.prototype, "lock", { value: { open: () => ({ opened: true }) } });
-[Leaflet, Flyer, Page, Report, Filtered, FilteredChild].forEach(model => model.registerSerializer());
+[Leaflet, Flyer, Page, Report, Filtered, FilteredChild, Vault, Diary].forEach(model => model.registerSerializer());
 
 /**
  * Metadata of a model of this file
@@ -175,6 +195,12 @@ class ExclusionOnlyTest extends ExposureTest {
     return { Domain: { type: "Webda/DomainService", models: ["!WebdaDemo/Leaflet"] } };
   }
 
+  async tweakApp(app: TestApplication) {
+    await super.tweakApp(app);
+    app.addModel("WebdaDemo/Vault", Vault, metadata("Vault"));
+    app.addModel("WebdaDemo/Diary", Diary, metadata("Diary"));
+  }
+
   @test
   exclusionsOnly() {
     assert.strictEqual(this.isServed("Leaflet"), false);
@@ -210,6 +236,11 @@ class ExclusionOnlyTest extends ExposureTest {
     assert.deepStrictEqual(others, []);
     assert.deepStrictEqual(warnings("WebdaDemo/Page: the instance"), []);
     assert.deepStrictEqual(warnings("WebdaDemo/Report: the instance"), []);
+    assert.strictEqual(warnings("WebdaDemo/Diary: the instance canAct of Diary seems to be a property").length, 1);
+    assert.strictEqual(
+      warnings("WebdaDemo/Vault: super.canAct in the static canAct of Vault is the one of Leaflet").length,
+      1
+    );
   }
 }
 
@@ -238,6 +269,53 @@ class SeveralDomainsTest extends ExposureTest {
     // Said once, however many times it is asked
     assert.strictEqual(useDynamicService<DomainService>("Second").isExposable(Leaflet, "WebdaDemo/Leaflet"), false);
     assert.strictEqual(warnings("WebdaDemo/Leaflet is not exposed by Second").length, 1);
+  }
+}
+
+/** A domain service bound to one transport, as GraphQLService: its exclusions choose what it shows */
+class OwnExclusions extends DomainService {
+  static ownExclusions = true;
+}
+
+/** The exclusions of a service bound to one transport do not hold for the others, in both start orders */
+abstract class OwnExclusionsTest extends ExposureTest {
+  async tweakApp(app: TestApplication) {
+    await super.tweakApp(app);
+    app.addModda("WebdaTest/OwnExclusions", OwnExclusions);
+  }
+
+  @test
+  exclusionsHaveADirection() {
+    const isExposable = (name: string, model: any) =>
+      useDynamicService<DomainService>(name).isExposable(model, `WebdaDemo/${model.name}`);
+    // Excluded by the transport only
+    assert.strictEqual(this.isServed("Leaflet"), true);
+    assert.strictEqual(isExposable("Domain", Leaflet), true);
+    assert.strictEqual(isExposable("OtherTransport", Leaflet), true);
+    assert.deepStrictEqual(warnings("WebdaDemo/Leaflet is not exposed by Domain"), []);
+    // Excluded by the DomainService
+    assert.strictEqual(this.isServed("Page"), false);
+    assert.strictEqual(isExposable("OtherTransport", Page), false);
+    // ...but listed by the transport
+    assert.strictEqual(this.isServed("Flyer"), true);
+  }
+}
+
+const DOMAIN = { type: "Webda/DomainService", models: ["!WebdaDemo/Page", "!WebdaDemo/Flyer"] };
+const TRANSPORT = { type: "WebdaTest/OwnExclusions", models: ["*", "!WebdaDemo/Leaflet", "WebdaDemo/Flyer"] };
+const OTHER_TRANSPORT = { type: "WebdaTest/OwnExclusions" };
+
+@suite
+class DomainFirstTest extends OwnExclusionsTest {
+  services() {
+    return { Domain: DOMAIN, Transport: TRANSPORT, OtherTransport: OTHER_TRANSPORT };
+  }
+}
+
+@suite
+class TransportFirstTest extends OwnExclusionsTest {
+  services() {
+    return { OtherTransport: OTHER_TRANSPORT, Transport: TRANSPORT, Domain: DOMAIN };
   }
 }
 
@@ -367,6 +445,58 @@ class InstanceRuleTest extends ExposureTest {
   }
 
   @test
+  async ruleWrittenAsAProperty() {
+    await this.store(Diary, "open", "closed");
+    const context = new OperationContext();
+    await context.init();
+    const closed = Object.assign(new Diary(), { name: "closed" });
+    assert.strictEqual(await isModelActionAllowed(closed, context, "get"), false);
+    assert.strictEqual(await isModelActionAllowed(closed, context, "get", Leaflet), false);
+    assert.strictEqual(await isModelActionAllowed(Object.assign(new Diary(), { name: "open" }), context, "get"), true);
+    // An attribute with this name is not a rule
+    assert.strictEqual(await isModelActionAllowed(Object.assign(new Page(), { canAct: "no" }), context, "get"), true);
+    // The filter of Filtered does not cover it: no total
+    const { results, total } = await queryModelWithPermissions(Diary, "", context, { count: true });
+    assert.deepStrictEqual([results.map((r: any) => r.name), total], [["open"], undefined]);
+
+    class Assigned extends Leaflet {
+      constructor() {
+        super();
+        (this as any).canAct = () => "no";
+      }
+    }
+    class Child extends Diary {}
+    class Static extends Leaflet {
+      static canAct = () => true;
+    }
+    class Reader extends Leaflet {
+      read(other: any) {
+        return this.canActed === other.canAct || other.canAct == true;
+      }
+      canActed: boolean;
+    }
+    assert.strictEqual(getPropertyRule(Assigned), Assigned);
+    assert.strictEqual(getPropertyRule(Child), Diary);
+    for (const model of [Static, Reader, Flyer, Both, Vault, undefined]) {
+      assert.strictEqual(getPropertyRule(model), undefined, model?.name);
+    }
+  }
+
+  @test
+  ruleSkippedBySuper() {
+    assert.deepStrictEqual(getInstanceRuleSkippedBySuper(Vault), { static: Vault, super: Leaflet, instance: Flyer });
+    // It does not call super, calls the base one, or has no instance form in between
+    class NoRule extends Page {
+      static canAct() {
+        return super.canAct();
+      }
+    }
+    for (const model of [AskingVault, Delegating, Report, Flyer, NoRule, UuidModel, undefined]) {
+      assert.strictEqual(getInstanceRuleSkippedBySuper(model), undefined);
+    }
+  }
+
+  @test
   async totals() {
     // No total: the rows the instance form refuses would be counted
     await this.store(FilteredChild, "open", "closed");
@@ -399,4 +529,4 @@ class InstanceRuleTest extends ExposureTest {
   }
 }
 
-export { BaseModelsTest, ExclusionOnlyTest, InstanceRuleTest, SeveralDomainsTest };
+export { BaseModelsTest, DomainFirstTest, TransportFirstTest, ExclusionOnlyTest, InstanceRuleTest, SeveralDomainsTest };

@@ -55,23 +55,77 @@ export function getInstanceRuleBelowStatic(clazz: any): { static: any; instance:
 }
 
 /**
+ * Class of a model whose static `canAct` calls `super.canAct`, when the static form this reaches is above an instance
+ * `canAct`: the instance form is not asked, while it is when `super.canAct` is the base one
+ * @param clazz - the model class
+ * @returns the class declaring the static form, the one `super.canAct` reaches and the one declaring the instance form
+ * between them, undefined otherwise
+ */
+export function getInstanceRuleSkippedBySuper(clazz: any): { static: any; super: any; instance: any } | undefined {
+  if (!hasStaticPermissionCheck(clazz)) {
+    return undefined;
+  }
+  const lower = definingClass(clazz, "canAct", false);
+  const parent = Object.getPrototypeOf(lower);
+  if (!hasStaticPermissionCheck(parent) || !/\bsuper\s*\.\s*canAct\b/.test(String(lower.canAct))) {
+    return undefined;
+  }
+  const classes = { static: lower, super: definingClass(parent, "canAct", false), instance: undefined };
+  classes.instance = definingClass(lower, "canAct", true);
+  return classes.instance?.prototype instanceof classes.super ? classes : undefined;
+}
+
+/**
+ * Classes whose source sets `canAct` on their instances, by class
+ */
+const propertyRules = new WeakMap<object, boolean>();
+
+/**
+ * Class of a model that seems to write its instance `canAct` as a property (`canAct = async () => ...`), which only
+ * exists on the objects. Without object, the source of the class is all there is to read: use it for a warning, or to
+ * be more careful, not to allow
+ * @param clazz - the model class
+ * @returns the class of the chain, undefined when none does
+ */
+export function getPropertyRule(clazz: any): any {
+  for (
+    let current = clazz;
+    typeof current === "function" && current.prototype;
+    current = Object.getPrototypeOf(current)
+  ) {
+    if (!propertyRules.has(current)) {
+      const source = Function.prototype.toString.call(current);
+      propertyRules.set(current, /(?:\bthis\.|(?<!\bstatic\s+)(?<![\w$.#]))canAct\s*=(?![=>])/.test(source));
+    }
+    if (propertyRules.get(current)) {
+      return current;
+    }
+  }
+  return undefined;
+}
+
+/**
  * The `canAct(context, action, object?)` of one model class
  *
  * When the class defines none (a plain object in a unit test, a class built without `@webda/models`), the base
  * {@link Model.canAct} semantics apply: delegate to the instance `canAct(context, action)`, otherwise deny.
  *
- * An instance form declared below the static one ({@link getInstanceRuleBelowStatic}) must allow the action too.
+ * An instance form declared below the static one ({@link getInstanceRuleBelowStatic}) must allow the action too, and so
+ * must one written as a property of the object, as nothing tells which class wrote it.
  * @param clazz - the model class
  * @returns the check, bound to its class
  */
 function canActOf(clazz: any): PermissionCheck {
-  if (getInstanceRuleBelowStatic(clazz)) {
+  if (hasStaticPermissionCheck(clazz)) {
+    const below = getInstanceRuleBelowStatic(clazz) !== undefined;
     return async (context, action, target) => {
       const allowed = await clazz.canAct(context, action, target);
       // Without object (a static action) there is no instance to ask
-      return allowed !== true || target === undefined || target === null
-        ? allowed
-        : Model.canAct(context, action, target);
+      const asked =
+        target !== undefined &&
+        target !== null &&
+        (below || (Object.prototype.hasOwnProperty.call(target, "canAct") && typeof target.canAct === "function"));
+      return allowed === true && asked ? Model.canAct(context, action, target) : allowed;
     };
   }
   if (typeof clazz?.canAct === "function") {
@@ -981,7 +1035,7 @@ function permissionQueryCoversCanAct(model: any): boolean {
   const atOrBelow = (clazz: any, ancestor: any) =>
     clazz === ancestor || (typeof clazz === "function" && clazz.prototype instanceof ancestor);
   return [model, ...subclassesOf(model)].every(clazz =>
-    [definingClass(clazz, "canAct", false), definingClass(clazz, "canAct", true)].every(
+    [definingClass(clazz, "canAct", false), definingClass(clazz, "canAct", true), getPropertyRule(clazz)].every(
       check => check === undefined || atOrBelow(declaring, check)
     )
   );

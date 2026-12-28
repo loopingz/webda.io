@@ -360,6 +360,10 @@ export class GraphQLParameters extends DomainServiceParameters {
  */
 export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> extends DomainService<T> {
   /**
+   * Its `models` chooses the content of its schema, not what the other transports serve
+   */
+  static ownExclusions = true;
+  /**
    * Schema
    */
   schema: GraphQLSchema;

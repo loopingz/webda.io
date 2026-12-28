@@ -119,19 +119,24 @@ remove access:
 
 - **`models: ["!MyApp/Leaflet"]` now excludes the model.** A list with exclusions only was ignored when the application
   started, and the model was served.
-- **An exclusion holds for the other `DomainService`s**, `GraphQLService` included, unless they list the model by name.
-  To keep on REST a model that `GraphQLService` excludes, list the models GraphQL serves instead of the excluded ones.
-  Listing it by name in a `DomainService` serves it on every transport.
+- **An exclusion of a `DomainService` holds for every other one**, `GraphQLService` included, unless they list the model by
+  name: listing it serves it on every transport. An exclusion of a `GraphQLService` still holds for its own schema only,
+  so `["*", "!MyApp/Leaflet"]` there keeps the model on REST. See
+  [The `models` parameter](../Concepts/Models/Models.md#the-models-parameter).
 - **An instance `canAct` below a static one is now asked**, and both must allow the action: it was ignored. When the
-  subclass should open what its parent closes, write its rule as `static canAct(context, action, object)`. See
+  subclass should open what its parent closes, write its rule as `static canAct(context, action, object)`. The same holds
+  for a rule written as a property (`canAct = async () => ...`), which was ignored below a static one. See
   [Instance and static together](../Modules/models/Permissions.md#instance-and-static-together).
 - **The base classes of the framework are not served** by an application without `webda.namespace`: `Model`,
   `UuidModel`, `CoreModel`, `AbstractOwnerModel`, `OwnerModel`, `RoleModel`, `RegistryEntry`, `SessionModel` and
   `AuditEntry`. List the ones you need by name in `models`.
 - **An application without `webda.namespace` whose package has a scope** (`@acme/app`) now runs with the namespace of its
   build (`Acme`) and serves its models. It looked for them under `Webda` and served none: **check their `canAct`**, and
-  prefer an explicit `webda.namespace`.
-- **An abstract class has no `create` operation** (`404`), on any transport.
+  prefer an explicit `webda.namespace`. It also stops serving the models of the framework it found there instead
+  (`/users`, `SimpleUser`, `ApiKey`...): list the ones you need by name in `models`. When GraphQL logs that it
+  cannot expose `me`, set its `userModel` to a model it serves.
+- **An abstract class has no `create` operation** (`404`), on any transport, once its module is rebuilt: the build records
+  that it is abstract.
 
 ## `_` and `__` attributes
 

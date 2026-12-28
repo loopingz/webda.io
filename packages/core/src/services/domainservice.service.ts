@@ -26,6 +26,8 @@ import {
   type ConditionedQuery,
   createModel,
   getInstanceRuleBelowStatic,
+  getInstanceRuleSkippedBySuper,
+  getPropertyRule,
   getParentRelation,
   hasModelPermissionCheck,
   hasStaticPermissionCheck,
@@ -270,7 +272,8 @@ export class DomainServiceParameters extends ServiceParameters {
    *
    * If model is prefixed with a ! it will be excluded. A list of exclusions only means every other model
    *
-   * An exclusion holds for the other DomainServices too (`GraphQLService` is one), unless they list the model by name
+   * An exclusion of a `DomainService` holds for the other ones too, `GraphQLService` included, unless they list the model
+   * by name. An exclusion of a `GraphQLService` only holds for its own schema
    *
    * What a model declares with `@Restrict` stays out, even for a model listed here
    *
@@ -356,6 +359,11 @@ export class DomainService<
    * Models left out because of the exclusion of another DomainService, already reported
    */
   private excludedElsewhere = new Set<string>();
+  /**
+   * Whether the exclusions of `models` only hold for the service itself: true for a service bound to one transport,
+   * whose list chooses what this transport shows
+   */
+  static ownExclusions = false;
   /**
    * Schemas
    */
@@ -794,7 +802,8 @@ export class DomainService<
   }
 
   /**
-   * The other DomainService excluding a model by name (`"!<identifier>"` in its `models` parameter)
+   * The other DomainService excluding a model by name (`"!<identifier>"` in its `models` parameter) for every service:
+   * the ones with {@link DomainService.ownExclusions} are not asked
    *
    * The services are resolved one after the other: the configuration tells what the ones not created yet exclude.
    * @param identifier - model identifier
@@ -809,14 +818,13 @@ export class DomainService<
         return false;
       }
       const service = services[name];
-      if (service) {
-        return service instanceof DomainService && service.parameters.isExcluded(identifier);
+      const type: any = service?.constructor ?? core["moddas"][name];
+      if ((type !== DomainService && !(type?.prototype instanceof DomainService)) || type.ownExclusions) {
+        return false;
       }
-      const modda: any = core["moddas"][name];
-      return (
-        (modda === DomainService || modda?.prototype instanceof DomainService) &&
-        configuration[name].models?.includes(`!${identifier}`)
-      );
+      return service
+        ? (service as DomainService).parameters.isExcluded(identifier)
+        : configuration[name].models?.includes(`!${identifier}`);
     });
   }
 
@@ -925,6 +933,20 @@ export class DomainService<
         this.log(
           "WARN",
           `${Metadata.Identifier}: the instance canAct of ${below.instance.name} is under the static canAct of ${below.static.name}, an action needs both to allow it. To decide alone, write the rule as static canAct(context, action, object) in ${below.instance.name}`
+        );
+      }
+      const skipped = getInstanceRuleSkippedBySuper(model);
+      if (skipped) {
+        this.log(
+          "WARN",
+          `${Metadata.Identifier}: super.canAct in the static canAct of ${skipped.static.name} is the one of ${skipped.super.name}, the instance canAct of ${skipped.instance.name} is not asked. Call object.canAct(context, action) to ask it`
+        );
+      }
+      const property = hasStaticPermissionCheck(model) && getPropertyRule(model);
+      if (property) {
+        this.log(
+          "WARN",
+          `${Metadata.Identifier}: the instance canAct of ${property.name} seems to be a property, an action needs both this one and the static canAct to allow it. Write it as a method`
         );
       }
       const shortId = Metadata.Identifier.split("/").pop();

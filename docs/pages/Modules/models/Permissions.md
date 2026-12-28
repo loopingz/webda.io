@@ -121,11 +121,16 @@ export class Report extends OwnerModel {
 
 When both forms are not in the same class, the lower one matters:
 
-- the **static form below** (or in the same class): it decides alone, and asks the instance form when it calls
-  `super.canAct(context, action, object)`;
+- the **static form below** (or in the same class): it decides alone. `super.canAct(context, action, object)` asks the
+  instance form when no other static form is above. When there is one, `super.canAct` is that one, and it does not know an
+  instance form declared between the two: call `object.canAct(context, action)` to ask it. The start logs a warning;
 - the **instance form below** the static one: **both must allow the action**, the static form first. A subclass closes
   what its parent opens this way, it never opens what its parent closes. This holds for every action on an object, for
   the rows of a query and for the subscriptions. A static action has no object: the static form decides alone.
+
+Write the instance form as a method. As a property (`canAct = async () => ...`) it only exists on the objects, so nothing
+tells which class wrote it: it must allow the action next to any static form, even one below it. The start logs a warning
+when the source of the class shows one.
 
 ```typescript
 export class Page extends UuidModel {

@@ -134,8 +134,10 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
   every transport: a generator suspended on an external `await` stays suspended until it yields again. Output waits
   while the client cannot keep up.
 - An input cut before its end (the client left, the connection was lost, a message was refused or incomplete) throws an
-  `OperationCancelledError` once the messages received are read: an input that ends without error is complete. Over a
-  WebSocket, a close with the code 1000 or without a code is the end of the input.
+  `OperationCancelledError` once the messages received are read. Over a WebSocket, a close with the code 1000 or without
+  a code is the end of the input. Over gRPC, a client on Node.js 24 or older ends its stream just before it cancels: if
+  the cancellation arrives late, the input looks complete. When a partial input must never be taken for a whole one,
+  have the client send a last message that says so.
 - `grpc: { streaming }` in `@Operation` still overrides the mode.
 
 ### gRPC

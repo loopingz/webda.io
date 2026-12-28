@@ -470,8 +470,10 @@ describe("HttpTransport", () => {
       send(data: string) {
         this.sent.push(data);
       }
-      close() {
-        this.end(true, 1000, "");
+      code?: number;
+      close(code = 1005) {
+        this.code = code;
+        this.end(true, code, "");
       }
       end(wasClean: boolean, code: number, reason: string) {
         this.readyState = 3;
@@ -523,6 +525,8 @@ describe("HttpTransport", () => {
       const abortedSocket = FakeSocket.last;
       controller.abort();
       expect(abortedSocket.readyState).toBe(3);
+      // Not a normal close: the operation must not take its input for complete
+      expect(abortedSocket.code).toBe(4499);
       await aborted.closed;
 
       // An error then a close: the pending reader and the next ones reject with the error

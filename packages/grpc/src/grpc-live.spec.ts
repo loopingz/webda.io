@@ -2,6 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { EventEmitter } from "node:events";
 import { connect, constants } from "node:http2";
+import { createConnection } from "node:net";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -438,13 +439,64 @@ class GrpcLiveTest extends WebdaApplicationTest {
     };
     const cut = ["cut after 1: OperationCancelledError"];
     assert.deepStrictEqual((await run(request => request.end())).sums, ["complete 1"]);
-    // In the middle of a message, by a reset, by the loss of the connection
+    // In the middle of a message, by the loss of the connection
     assert.deepStrictEqual(await run(request => request.end(frame.subarray(0, 7))), {
       sums: cut,
       status: String(grpc.status.INTERNAL)
     });
-    assert.deepStrictEqual((await run(request => request.close(constants.NGHTTP2_CANCEL))).sums, cut);
     assert.deepStrictEqual((await run(request => request.session.destroy())).sums, cut);
+  }
+
+  @test
+  async aResetCutsTheInputEvenAfterTheEndOfTheStream() {
+    await this.connect();
+    const { port } = (useService("HttpServer" as any) as any).server.address();
+    const definition: any = protoLoader.loadSync(protoFile, { keepCase: true });
+    const message = definition["webda.FixtureService"].Sum.requestSerialize({ value: 1 });
+    // The frames are written by hand: what a client sends when it cancels depends on its version of Node.js
+    const frame = (type: number, flags: number, payload: Buffer = Buffer.alloc(0), id = 1) => {
+      const header = Buffer.alloc(9);
+      header.writeUIntBE(payload.length, 0, 3);
+      header[3] = type;
+      header[4] = flags;
+      header.writeUInt32BE(id, 5);
+      return Buffer.concat([header, payload]);
+    };
+    const headers = Object.entries({
+      ":method": "POST",
+      ":scheme": "http",
+      ":path": "/webda.FixtureService/Sum",
+      ":authority": "localhost",
+      "content-type": "application/grpc"
+    }).flatMap(([name, value]) => [
+      Buffer.from([0, name.length]),
+      Buffer.from(name),
+      Buffer.from([value.length, ...Buffer.from(value)])
+    ]);
+    const end = frame(0, 1);
+    const reset = frame(3, 0, Buffer.from([0, 0, 0, constants.NGHTTP2_CANCEL]));
+    const run = async (last: Buffer) => {
+      fixtureState.sums = [];
+      const socket = createConnection(port, "127.0.0.1");
+      socket.on("error", () => {});
+      socket.resume();
+      socket.write(
+        Buffer.concat([
+          Buffer.from("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"),
+          frame(4, 0, undefined, 0),
+          frame(1, 4, Buffer.concat(headers)),
+          frame(0, 0, Buffer.concat([Buffer.from([0, 0, 0, 0, message.length]), message]))
+        ])
+      );
+      await new Promise(resolve => setTimeout(resolve, 200));
+      socket.write(last);
+      await until(() => fixtureState.sums.length > 0);
+      socket.destroy();
+      return fixtureState.sums;
+    };
+    assert.deepStrictEqual(await run(end), ["complete 1"]);
+    assert.deepStrictEqual(await run(reset), ["cut after 1: OperationCancelledError"]);
+    assert.deepStrictEqual(await run(Buffer.concat([end, reset])), ["cut after 1: OperationCancelledError"]);
   }
 
   @test

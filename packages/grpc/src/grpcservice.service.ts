@@ -35,6 +35,15 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Http2ServerRequest } from "node:http2";
 
 /**
+ * Turns of the event loop between the end of a streamed input and its acceptance as complete
+ *
+ * Up to Node.js 24, a client that cancels ends its stream, then resets it. Nothing tells this end from a normal one when
+ * it is read, the reset follows in the same packet or in one of the next: 2 turns see most of them, 4 all those of a
+ * local client. A reset that comes later is missed.
+ */
+const RESET_AFTER_END_TURNS = 4;
+
+/**
  * Parameters for the gRPC service
  */
 export class GrpcServiceParameters extends OperationsTransportParameters {
@@ -639,8 +648,12 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       input.push(this.cleanMessage(message), size);
       if (consumed) checkQueue();
     });
-    stream.onEnd(() => {
+    stream.onEnd(async () => {
       deadlines.received();
+      for (let turn = 0; streamed && turn < RESET_AFTER_END_TURNS; turn++) {
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      // Does nothing when a reset failed it meanwhile
       input.end();
     });
     stream.onCancel(() => {

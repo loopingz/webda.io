@@ -410,7 +410,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
         // The operation does not keep up: stop it rather than buffering without limit
         stream.sendError(GrpcStatus.RESOURCE_EXHAUSTED, bytes ? "Too many queued bytes" : "Too many queued messages");
         ctx.cancel();
-        input.end(true);
+        input.fail(new WebdaError.OperationCancelledError(), true);
       }
     };
     // Handlers first: data may arrive while the session loads
@@ -421,12 +421,13 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
     stream.onEnd(() => input.end());
     stream.onCancel(() => {
       ctx.cancel();
-      input.end();
+      // The operation must not take what it received for the whole input
+      input.fail(new WebdaError.OperationCancelledError());
     });
     // Whatever ends the response (client gone, or the stream failing on a bad frame): stop the operation
     res.on("close", () => {
       ctx.cancel();
-      input.end();
+      input.fail(new WebdaError.OperationCancelledError());
     });
     // The stream may fail itself (bad frame, ...): it then ends the response, nothing more must be written
     const finished = () => ctx.isCancelled || (res as any).writableEnded;
@@ -452,7 +453,12 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
         ctx.setMessageSource(async () => {
           req.resume?.();
           const first = await input.next();
-          return first.done ? {} : first.value;
+          if (first.done && !finished()) {
+            // Also how some clients start a reset
+            stream.sendError(GrpcStatus.UNIMPLEMENTED, "The call has no request message");
+          }
+          if (first.done) throw new WebdaError.OperationCancelledError();
+          return first.value;
         });
       }
       if (finished()) return;

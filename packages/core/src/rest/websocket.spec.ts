@@ -39,7 +39,8 @@ const state = {
   started: 0,
   gate: Promise.resolve() as Promise<void>,
   reply: undefined as any,
-  replyError: undefined as Error | undefined
+  replyError: undefined as Error | undefined,
+  end: undefined as string | undefined
 };
 
 /** A socket driven by the test instead of a client */
@@ -89,6 +90,10 @@ class WsFixtureService extends Service {
         if (f.frame === "bye") return;
         yield { frame: `echo ${f.frame}` };
       }
+      state.end = "complete";
+    } catch (err) {
+      state.end = (err as Error).name;
+      throw err;
     } finally {
       state.closed = true;
     }
@@ -508,6 +513,24 @@ class WebSocketOperationTest extends WebdaApplicationTest {
     assert.strictEqual(reasons[0], "Too many queued bytes");
     release();
     await until(() => state.closed);
+  }
+
+  @test
+  async theInputOfACutSocketFails() {
+    const run = async (leave: (ws: WebSocket) => void) => {
+      state.end = undefined;
+      const ws = new WebSocket(`ws://${await this.url()}/ws/connect`);
+      const { messages } = watch(ws);
+      ws.on("error", () => {});
+      await until(() => messages.length === 1);
+      leave(ws);
+      await until(() => state.end !== undefined);
+      return state.end;
+    };
+    assert.strictEqual(await run(ws => ws.close()), "complete");
+    assert.strictEqual(await run(ws => ws.close(1000)), "complete");
+    assert.strictEqual(await run(ws => ws.close(4000)), "OperationCancelledError");
+    assert.strictEqual(await run(ws => ws.terminate()), "OperationCancelledError");
   }
 
   @test

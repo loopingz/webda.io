@@ -373,15 +373,17 @@ export class RESTOperationsTransport<
         // The operation does not keep up: stop it rather than buffering without limit
         const bytes = input.pendingBytes > maxQueuedBytes;
         ctx.cancel();
-        input.end(true);
+        input.fail(new WebdaError.OperationCancelledError(), true);
         ws.close(4413, bytes ? "Too many queued bytes" : "Too many queued messages");
       }
     });
     ws.on("error", err => useLog("DEBUG", "WebSocket error", opId, err));
     // The client is gone: the operation's writes throw and its pending read ends so its finally blocks run
-    ws.on("close", () => {
+    ws.on("close", code => {
       ctx.cancel();
-      input.end();
+      // Only a normal closure (1000, or 1005 without a code) is the end of the messages
+      if (code === 1000 || code === 1005) input.end();
+      else input.fail(new WebdaError.OperationCancelledError());
     });
     try {
       await callOperation(ctx, opId, { prepareInput: async () => ws.resume?.() });

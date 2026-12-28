@@ -350,6 +350,26 @@ Both servers have a `requestLimit` (10 MB by default) and answer 413 above it. A
 and a request without body has none: it used to be the text `null`. `getRawBody()` applies its limit to a body given
 whole to `HttpContext.setBody()` too, 10 MB when nothing sets it.
 
+The `LambdaServer` only serves the requests in the payload format 1.0 and the ones of a load balancer. A request in the
+format 2.0 (the default of an HTTP API, the only one of a function URL) or of a WebSocket API used to be served as
+`GET /`: it answers 501, and any other unknown event fails the invocation. Set the payload format version of the
+integration to 1.0. A binary response is sent as base64 (`isBase64Encoded`).
+
+## Binary output
+
+`context.write(buffer)` keeps the bytes of a buffer that is not UTF-8 text, they used to be decoded and lost.
+`getResponseBody()` returns a `Buffer` for such a response, a string for any other one.
+
+## Interrupted streams and calls without message
+
+When the client of a client-streaming or bidirectional operation leaves before the end of its messages, or sends a part
+of one, the input of the operation throws an `OperationCancelledError` after the messages received. It used to end as
+if it was complete. A WebSocket closed with the code 1000, or without a code, still ends its input. Code that must run
+in both cases belongs in a `finally` block. See [Operations](../Concepts/Operations.md#streaming-operations).
+
+A unary or server-streaming gRPC call that ends without a message fails with `UNIMPLEMENTED`, it used to run with an
+empty input. The gRPC clients send a message even when it is empty.
+
 ## Input declared in the URL
 
 A `POST`, `PUT` or `PATCH` operation whose whole input is declared in its URL (path and query) does not read values from

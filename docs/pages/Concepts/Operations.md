@@ -130,9 +130,12 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
   also checked at its upgrade, with `probe: true`; a refusal that only comes with the call closes it with `4403`.
 - The request headers (gRPC metadata included) and the session are available through `useContext()`, also after a
   `yield`.
-- When the client goes away, the input ends and the generator is closed (`finally` blocks run) at its next write or
-  `drained()` call, on every transport: a generator suspended on an external `await` stays suspended until it yields
-  again. Output waits while the client cannot keep up.
+- When the client goes away, the generator is closed (`finally` blocks run) at its next write or `drained()` call, on
+  every transport: a generator suspended on an external `await` stays suspended until it yields again. Output waits
+  while the client cannot keep up.
+- An input cut before its end (the client left, the connection was lost, a message was refused or incomplete) throws an
+  `OperationCancelledError` once the messages received are read: an input that ends without error is complete. Over a
+  WebSocket, a close with the code 1000 or without a code is the end of the input.
 - `grpc: { streaming }` in `@Operation` still overrides the mode.
 
 ### gRPC
@@ -140,7 +143,8 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
 - Messages are the JSON-equivalent objects of the operation; a chunk that is not an object is sent as `{ value }`, and
   a model is sent as its `toDTO()`, without its `@serverOnly` attributes.
 - A compressed message ends the call with `UNIMPLEMENTED`; a message over 4 MiB (`GRPC_MAX_MESSAGE_SIZE`) with
-  `RESOURCE_EXHAUSTED`; one that cannot be decoded with `INVALID_ARGUMENT`.
+  `RESOURCE_EXHAUSTED`; one that cannot be decoded with `INVALID_ARGUMENT`; a unary call without a message with
+  `UNIMPLEMENTED`.
 - When the client cancels, the generator's `return()` is called, so its `finally` blocks run.
 - An operation that throws `OperationCancelledError` while the client is still connected ends the call with
   `CANCELLED`.

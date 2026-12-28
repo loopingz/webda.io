@@ -1,18 +1,21 @@
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
 import { HttpContext, Ident, SecretString, useService, type WebContext } from "@webda/core";
 import { AuthTest } from "@webda/auth/lib/test/authtest.js";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { OAuth2Client } from "google-auth-library";
 import { vi } from "vitest";
-import { GoogleAuthentication, GoogleParameters } from "./google-auth.service.js";
+import { GoogleAuthentication, GoogleParameters, GoogleVerifier } from "./google-auth.service.js";
 
 const WEB = "web-client.apps.googleusercontent.com";
 const IOS = "ios-client.apps.googleusercontent.com";
 const OK = "https://app.example.com/ok";
 const KO = "https://app.example.com/ko";
 const COOKIE = "webda_oauth_google";
+/** Local server standing for the endpoints of Google */
+const PORT = 21790;
 
 /**
  * @param payload - ID token payload
@@ -31,6 +34,29 @@ const payload = (sub: string, extra: any = {}) => ({
   locale: "en",
   ...extra
 });
+
+/**
+ * @param name - describes the token to the mocked verification
+ * @param claims - unverified claims to change
+ * @returns an ID token of a mocked Google
+ */
+const idt = (name: string, claims: any = {}) =>
+  `h.${Buffer.from(JSON.stringify({ iss: "accounts.google.com", aud: WEB, name, ...claims })).toString("base64url")}.s`;
+
+/**
+ * @param token - ID token of the mocked Google
+ * @returns its name
+ */
+const nameOf = (token: string): string => JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()).name;
+
+/**
+ * @param pathname - what the endpoints of Google answer with, see `localGoogle`
+ * @returns options of a client using them
+ */
+const endpoints = (pathname: string): any => {
+  const url = `http://127.0.0.1:${PORT}${pathname}`;
+  return { oauth2TokenUrl: url, oauth2FederatedSignonPemCertsUrl: url, oauth2FederatedSignonJwkCertsUrl: url };
+};
 
 @suite
 class GoogleAuthTest extends AuthTest {
@@ -67,10 +93,10 @@ class GoogleAuthTest extends AuthTest {
     this.getToken = vi.spyOn(OAuth2Client.prototype, "getToken").mockImplementation((async (opts: any) => {
       if (opts.code === "bad") throw new Error(`invalid_grant: ${opts.code}`);
       if (opts.code === "noid") return { tokens: { access_token: "at" } } as any;
-      return { tokens: { access_token: `at-${opts.code}`, id_token: `idt-${opts.code}`, refresh_token: "rt" } } as any;
+      return { tokens: { access_token: `at-${opts.code}`, id_token: idt(opts.code), refresh_token: "rt" } } as any;
     }) as any);
     this.verifyIdToken = vi.spyOn(OAuth2Client.prototype, "verifyIdToken").mockImplementation((async (opts: any) => {
-      const [, sub, variant] = /^idt-([^.]+)(?:\.(\w+))?$/.exec(opts.idToken) ?? [];
+      const [, sub, variant] = /^([^.]+)(?:\.(\w+))?$/.exec(nameOf(opts.idToken)) ?? [];
       // Like the library: the message contains the token
       if (!sub) throw new Error(`Wrong number of segments in token: ${opts.idToken}`);
       const extra: any = this.nonce ? { nonce: this.nonce } : {};
@@ -213,13 +239,13 @@ class GoogleAuthTest extends AuthTest {
       url.searchParams.get("code_challenge")
     );
     // The ID token is verified for the web client id
-    assert.deepStrictEqual(this.verifyIdToken.mock.calls[0][0], { idToken: "idt-u1", audience: WEB });
+    assert.deepStrictEqual(this.verifyIdToken.mock.calls[0][0], { idToken: idt("u1"), audience: WEB });
     const ident: any = await Ident.ref(Ident.key("u1", "google")).get();
     assert.strictEqual(ident.getUser().toString(), ctx.getSession().userId);
     assert.ok(ident.isVerified());
     assert.strictEqual(ident.email, "u1@gmail.com");
     // The Google credentials are stored encrypted and published through GoogleAuth.Tokens
-    const credentials = { access_token: "at-u1", id_token: "idt-u1", refresh_token: "rt" };
+    const credentials = { access_token: "at-u1", id_token: idt("u1"), refresh_token: "rt" };
     assert.deepStrictEqual(await ident.tokens.get(), credentials);
     assert.strictEqual(this.events.length, 1);
     assert.deepStrictEqual(this.events[0].tokens, credentials);
@@ -275,30 +301,30 @@ class GoogleAuthTest extends AuthTest {
   @test
   async tokenOperation() {
     const ctx = await this.ctx();
-    const res: any = await this.op("Auth.Google.Token", { token: "idt-u3" }, ctx);
+    const res: any = await this.op("Auth.Google.Token", { token: idt("u3") }, ctx);
     assert.strictEqual(res.status, "ok");
     assert.ok(res.accessToken);
     assert.ok(ctx.getSession().isLogged());
     // The web and the additional (mobile) client ids are accepted audiences
-    assert.deepStrictEqual(this.verifyIdToken.mock.calls[0][0], { idToken: "idt-u3", audience: [WEB, IOS] });
+    assert.deepStrictEqual(this.verifyIdToken.mock.calls[0][0], { idToken: idt("u3"), audience: [WEB, IOS] });
     assert.strictEqual(this.getToken.mock.calls.length, 0);
     assert.deepStrictEqual(
       this.events.map(e => e.tokens),
-      [{ id_token: "idt-u3" }]
+      [{ id_token: idt("u3") }]
     );
     this.google.getParameters().audiences = [];
-    await this.op("Auth.Google.Token", { token: "idt-u3" });
-    assert.deepStrictEqual(this.verifyIdToken.mock.calls[1][0], { idToken: "idt-u3", audience: WEB });
+    await this.op("Auth.Google.Token", { token: idt("u3") });
+    assert.deepStrictEqual(this.verifyIdToken.mock.calls[1][0], { idToken: idt("u3"), audience: WEB });
     // Parameters built without the defaults have no additional audience at all
     this.google.getParameters().audiences = undefined;
-    await this.op("Auth.Google.Token", { token: "idt-u3" });
-    assert.deepStrictEqual(this.verifyIdToken.mock.calls[2][0], { idToken: "idt-u3", audience: WEB });
+    await this.op("Auth.Google.Token", { token: idt("u3") });
+    assert.deepStrictEqual(this.verifyIdToken.mock.calls[2][0], { idToken: idt("u3"), audience: WEB });
   }
 
   @test
   async tokenOperationAcceptsTheV3TokensBody() {
     const credentials = {
-      id_token: "idt-u13",
+      id_token: idt("u13"),
       access_token: "at-13",
       refresh_token: "rt-13",
       expiry_date: 1700000000000,
@@ -312,7 +338,7 @@ class GoogleAuthTest extends AuthTest {
       ctx
     );
     assert.strictEqual(res.status, "ok");
-    assert.deepStrictEqual(this.verifyIdToken.mock.calls[0][0], { idToken: "idt-u13", audience: [WEB, IOS] });
+    assert.deepStrictEqual(this.verifyIdToken.mock.calls[0][0], { idToken: idt("u13"), audience: [WEB, IOS] });
     const ident: any = await Ident.ref(Ident.key("u13", "google")).get();
     assert.deepStrictEqual(await ident.tokens.get(), credentials);
     assert.deepStrictEqual(
@@ -321,7 +347,7 @@ class GoogleAuthTest extends AuthTest {
     );
     // The same checks as a bare token
     this.google.getParameters().hostedDomain = "corp.com";
-    await assert.rejects(() => this.op("Auth.Google.Token", { tokens: { id_token: "idt-u14" } }), {
+    await assert.rejects(() => this.op("Auth.Google.Token", { tokens: { id_token: idt("u14") } }), {
       code: "EMAIL_DOMAIN_NOT_ALLOWED"
     });
     for (const tokens of [{ access_token: "only-access" }, { id_token: "garbage" }, { id_token: 12 }]) {
@@ -332,16 +358,19 @@ class GoogleAuthTest extends AuthTest {
       );
     }
     // Two different ID tokens are ambiguous
-    await assert.rejects(() => this.op("Auth.Google.Token", { token: "idt-u8.corp", tokens: { id_token: "idt-u9" } }), {
-      code: "BAD_REQUEST"
-    });
+    await assert.rejects(
+      () => this.op("Auth.Google.Token", { token: idt("u8.corp"), tokens: { id_token: idt("u9") } }),
+      {
+        code: "BAD_REQUEST"
+      }
+    );
   }
 
   @test
   async verificationReusesOneClient() {
     const ctx = await this.ctx();
-    await this.op("Auth.Google.Token", { token: "idt-u15" });
-    await this.op("Auth.Google.Token", { tokens: { id_token: "idt-u16" } });
+    await this.op("Auth.Google.Token", { token: idt("u15") });
+    await this.op("Auth.Google.Token", { tokens: { id_token: idt("u16") } });
     const url = await this.start(ctx);
     await this.route(ctx, "callback", { code: "u17", state: url.searchParams.get("state") });
     assert.strictEqual(this.verifyIdToken.mock.contexts.length, 3);
@@ -354,7 +383,7 @@ class GoogleAuthTest extends AuthTest {
 
   @test
   async invalidTokens() {
-    for (const token of ["garbage-secret-token-text", "idt-u4.nosub"]) {
+    for (const token of ["garbage-secret-token-text", idt("u4.nosub")]) {
       const ctx = await this.ctx();
       const logs = await this.logsOf(() =>
         assert.rejects(() => this.op("Auth.Google.Token", { token }, ctx), { code: "TOKEN_INVALID" }, token)
@@ -364,35 +393,35 @@ class GoogleAuthTest extends AuthTest {
       assert.ok(!ctx.getSession().isLogged());
     }
     assert.strictEqual(this.events.length, 0);
-    await assert.rejects(() => (this.google as any).verifyIdToken("idt-u4", []), { code: "TOKEN_INVALID" });
+    await assert.rejects(() => (this.google as any).verifyIdToken(idt("u4"), []), { code: "TOKEN_INVALID" });
   }
 
   @test
   async unverifiedEmail() {
     const ctx = await this.ctx();
-    await this.op("Auth.Google.Token", { token: "idt-u5.unverified" }, ctx);
+    await this.op("Auth.Google.Token", { token: idt("u5.unverified") }, ctx);
     const ident: any = await Ident.ref(Ident.key("u5", "google")).get();
     assert.ok(!ident.isVerified());
     assert.ok(!(await Ident.ref(Ident.key("u5@gmail.com", "email")).exists()));
-    await this.op("Auth.Google.Token", { token: "idt-u6.stringverified" });
+    await this.op("Auth.Google.Token", { token: idt("u6.stringverified") });
     assert.ok(!(await Ident.ref(Ident.key("u6@gmail.com", "email")).exists()));
-    await this.op("Auth.Google.Token", { token: "idt-owner" });
+    await this.op("Auth.Google.Token", { token: idt("owner") });
     assert.ok(await Ident.ref(Ident.key("owner@gmail.com", "email")).exists());
     this.verifyIdToken.mockImplementationOnce(async () =>
       ticket(payload("other", { email: "owner@gmail.com", email_verified: false }))
     );
-    await assert.rejects(() => this.op("Auth.Google.Token", { token: "idt-other" }), { code: "ACCOUNT_EXISTS" });
+    await assert.rejects(() => this.op("Auth.Google.Token", { token: idt("other") }), { code: "ACCOUNT_EXISTS" });
     assert.ok(!(await Ident.ref(Ident.key("other", "google")).exists()));
   }
 
   @test
   async hostedDomain() {
     this.google.getParameters().hostedDomain = "Corp.com";
-    await assert.rejects(() => this.op("Auth.Google.Token", { token: "idt-u7" }), {
+    await assert.rejects(() => this.op("Auth.Google.Token", { token: idt("u7") }), {
       code: "EMAIL_DOMAIN_NOT_ALLOWED"
     });
     assert.ok(!(await Ident.ref(Ident.key("u7", "google")).exists()));
-    const res: any = await this.op("Auth.Google.Token", { token: "idt-u8.corp" });
+    const res: any = await this.op("Auth.Google.Token", { token: idt("u8.corp") });
     assert.strictEqual(res.status, "ok");
     const ident: any = await Ident.ref(Ident.key("u8", "google")).get();
     assert.strictEqual(ident.email, "u8@corp.com");
@@ -408,10 +437,67 @@ class GoogleAuthTest extends AuthTest {
   @test
   async emailPolicyParameters() {
     this.google.getParameters().allowedEmailDomains = ["corp.com"];
-    await assert.rejects(() => this.op("Auth.Google.Token", { token: "idt-u10" }), {
+    await assert.rejects(() => this.op("Auth.Google.Token", { token: idt("u10") }), {
       code: "EMAIL_DOMAIN_NOT_ALLOWED"
     });
-    assert.strictEqual((await this.op("Auth.Google.Token", { token: "idt-u11.corp" })).status, "ok");
+    assert.strictEqual((await this.op("Auth.Google.Token", { token: idt("u11.corp") })).status, "ok");
+  }
+
+  @test
+  async tokenForSomebodyElseIsRefusedAtOnce() {
+    for (const token of [
+      idt("u1", { iss: "https://other.example" }),
+      idt("u1", { aud: "other-client" }),
+      idt("u1", { aud: undefined }),
+      "h.bm90LWpzb24.s",
+      "h"
+    ]) {
+      await assert.rejects(() => this.op("Auth.Google.Token", { token }), { code: "TOKEN_INVALID" }, token);
+    }
+    assert.strictEqual(this.verifyIdToken.mock.calls.length, 0);
+    // Verified by the library once it is for this application
+    await this.op("Auth.Google.Token", { token: idt("u1", { aud: IOS }) });
+    assert.strictEqual(this.verifyIdToken.mock.calls.length, 1);
+  }
+
+  @test
+  async googleThatDoesNotAnswer() {
+    vi.restoreAllMocks();
+    // Both clients of the service give up
+    assert.strictEqual((this.google as any).getClient("https://x").transporter.defaults.timeout, 3000);
+    assert.strictEqual((this.google as any).verifier.transporter.defaults.timeout, 3000);
+    let requests = 0;
+    let failing = true;
+    const server = createServer((req, res) => {
+      requests++;
+      if (req.url === "/hang") return;
+      res.statusCode = failing ? 400 : 200;
+      res.setHeader("content-type", "application/json");
+      res.end("{}");
+    });
+    await new Promise<void>(resolve => server.listen(PORT, "127.0.0.1", resolve));
+    const clock = vi.spyOn(Date, "now");
+    try {
+      const hanging = new GoogleVerifier({ endpoints: endpoints("/hang"), transporterOptions: { timeout: 50 } });
+      await assert.rejects(() => hanging.getFederatedSignonCertsAsync());
+      requests = 0;
+      const verifier = new GoogleVerifier({ endpoints: endpoints("/certs") });
+      const get = () => verifier.getFederatedSignonCertsAsync();
+      const results = await Promise.allSettled([get(), get(), get()]);
+      assert.ok(results.every(r => r.status === "rejected"));
+      await assert.rejects(get);
+      assert.strictEqual(requests, 1, "one download, and its failure is remembered");
+      failing = false;
+      await assert.rejects(get);
+      const later = Date.now() + 11000;
+      clock.mockImplementation(() => later);
+      await Promise.all([get(), get()]);
+      assert.strictEqual(requests, 2);
+    } finally {
+      clock.mockRestore();
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
   }
 
   @test

@@ -509,7 +509,9 @@ written, read them with `await ident.tokens.get()`. They are not part of the `Au
 `email_verified` is `true` (so an unverified Google email never claims the email ident nor links an existing account
 under the `verified` policy); the profile keeps `name`, `picture`, `locale`, `hd`. With `hostedDomain`, an ID token
 without that `hd` claim is refused with `EMAIL_DOMAIN_NOT_ALLOWED`. ID tokens are verified by one `OAuth2Client` per
-service, so Google's certificates are fetched once and cached. After a successful login the service emits
+service, so Google's certificates are fetched once and cached; a token for another audience or issuer is refused without
+any request, a request to Google has 3 seconds to answer (three attempts at most), and a failure to get the certificates
+is remembered for 10 seconds. After a successful login the service emits
 `GoogleAuth.Tokens` with `{ tokens, context }`: the credentials of the code exchange, or the `tokens` (`{ id_token }`
 for a bare token) sent to `Auth.Google.Token`, where only the ID token is verified.
 

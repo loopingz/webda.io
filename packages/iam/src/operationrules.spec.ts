@@ -371,6 +371,50 @@ class IAMOperationRulesTest extends IAMTest {
   }
 
   @test
+  async theCommandKeepsADenyWhoseNewIdIsKnown() {
+    const deny = (...operations: string[]) => ({ effect: "deny", operations });
+    const remove = { policy: "P", from: "IAMPolicy.Query", remove: true, apply: true };
+    const { results, policies } = await this.repair([{ name: "P", statements: [deny("IAMPolicy.Query")] }], remove, {
+      ...remove,
+      apply: false
+    });
+    const refused =
+      "The deny statement 0 of the stored IAM policy P would leave IAMPolicies.Query: name it in --to, not --remove";
+    assert.deepStrictEqual(results, [refused, refused]);
+    assert.deepStrictEqual(policies, [[deny("IAMPolicy.Query")]]);
+    // Nothing is left open when the statement already names the new id, nor by an allow
+    const covered = [deny("IAMPolicy.Query", "IAMPolicies.*"), { effect: "allow", operations: ["IAMPolicy.Query"] }];
+    assert.deepStrictEqual(await this.repair([{ name: "P", statements: covered }], remove), {
+      results: [0],
+      policies: [[deny("IAMPolicies.*")]]
+    });
+  }
+
+  @test
+  async theCommandReadsThePolicyAgain() {
+    const deny = (...operations: string[]) => ({ effect: "deny", operations });
+    Seeder.policies = [{ name: "P", statements: [deny("Gone.Run")] }];
+    const logs: string[] = [];
+    const { error } = await this.launch(
+      async service => {
+        service.log = (level: string, message: string) => level === "WARN" && logs.push(message);
+        // Written by another instance since the start of the command
+        await IAMPolicy.ref("P").patch({ statements: [deny("Gone.Run"), deny("IAMPolicies.*")] } as any);
+        assert.strictEqual(await service.repairPolicies("P", "Gone.Run", undefined, true, true), 0);
+        assert.deepStrictEqual((await IAMPolicy.ref("P").get()).statements, [deny("IAMPolicies.*")]);
+      },
+      { repair: true }
+    );
+    assert.strictEqual(error, undefined);
+    // The operation may be the one of another application
+    assert.strictEqual(logs.length, 1);
+    assert.match(
+      logs[0],
+      /statement 0 of the stored IAM policy P no longer refuses Gone\.Run: .* another one that shares/
+    );
+  }
+
+  @test
   async theCommandCompletesADenyOnly() {
     const deny = (...operations: string[]) => ({ effect: "deny", operations });
     const statements = [deny("IAMPolicy.*"), { effect: "allow", operations: ["IAMPolicy.*"] }];

@@ -174,6 +174,54 @@ file, the stop included. Remove the file to start empty. When lines of the file 
 not entries (the fragments of a key holding a line feed), the store starts without them, keeps a copy of the file beside
 it (`<path>.<hash>.bak`) and says so in a `WARN`. See [Stores](../Modules/core/Stores.md).
 
+## Queries from the code are not filtered
+
+In Webda 3, a query with a context (`store.query(query, context)`, `Model.query(query, true, context)`) only returned
+what the caller could read: the store added the `getPermissionQuery(context)` of the model, then dropped the objects
+refused by `canAct(context, "get")`. The filter was added even without a context.
+
+In Webda 4, `Model.query()`, `Model.iterate()` and the methods of a repository or a relation return **every** matching
+object. The second argument is no longer a context: with a query string, it is the values of the `?` and `:name`
+placeholders; with a JSON filter, which `Model.query()` and `Model.iterate()` accept too, it is the find options
+(`orderBy`, and `limit` for a query...). Removing the context to make the code compile removes the permission check with
+it. The generated operations (REST, GraphQL...) still filter.
+
+When the result goes to a caller, use `queryModelWithPermissions()`:
+
+```typescript
+import { queryModelWithPermissions, useContext } from "@webda/core";
+import { bind } from "@webda/ql";
+
+const { results } = await queryModelWithPermissions(Task, bind("project = ?", [project]), useContext());
+```
+
+It runs the query as a client would, which differs from Webda 3:
+
+- it takes a query string without placeholder values: `bind()` them first;
+- its `LIMIT` is lowered to 1000: read the next pages with the `continuationToken`;
+- a query reading an attribute that the model does not return is a `400`
+  ([rule](../Concepts/Models/Models.md#what-a-client-query-can-read));
+- the string literals are [sanitized like the client input](../Modules/models/Defining-Models.md#queries): a text the
+  server stored itself without sanitizing it may not be found;
+- `canAct` is checked on every object, even when the permission query returns `partial: false`, and a model without
+  `canAct` returns nothing;
+- the number of objects checked depends on the `LIMIT`: when most of them are refused, a page can be empty although
+  the caller can read other objects;
+- the context is required. For a query of the application itself, without a caller, use `Model.query()`.
+
+See [Query filtering](../Modules/models/Permissions.md#query-filtering).
+
+## Unknown model in the `models` of a store
+
+The application does not start when an entry of the `models` of a store (or of the older `model` and
+`additionalModels`) names no model: a removed model, a wrong namespace, or a pattern such as `MyApp/*`, which stores have
+never supported. So does the model of a module that is not loaded: applications with different modules that share one
+configuration need their own `models`, in a deployment for example. The entry was ignored, and the objects were written in the default store. The error names the store and
+the entries: write the identifier of each model.
+
+Before you correct an entry in production, look for the objects already written in the default store: once the entry
+is right, the application reads the configured store only. Move them there first.
+
 ## Thrown HTTP statuses
 
 Webda 3 answered with the status an operation threw (`throw 404`). Webda 4 answers with the status of a
@@ -390,6 +438,30 @@ a mailer is configured and `baseUrl` is not:
 ```
 
 `url` stays the path of the routes of the provider (`/auth/email`).
+
+## Markdown that takes long to parse
+
+A text tagged `@sanitize markdown` is a `400` when it is longer than 262,144 characters, when a line is in more than 100
+block quotes and lists, or when it holds too many lists, paragraphs, or delimiters in one paragraph. The texts of a request
+also share a limit. An application that stores longer documents raises `parameters.maxMarkdownLength`. A stored text over
+a limit can still be read, and the other attributes patched, but an update that sends the whole object is a `400` until the
+text is shortened. See [Input limits](../Concepts/Operations.md#input-limits).
+
+`Sync.Push` answers such a text, and any other bad request of a mutation, with the code `VALIDATION` and its message, for
+that mutation only; it was `INTERNAL`.
+
+When a text is refused only because the other mutations of the push used the shared limit, the push stops there: this
+mutation and the next ones have no result in the answer and are not applied. `@webda/offline` sends them again at once. A
+client of a previous version keeps them too, and sends them at its next sync. The changes of its next batches can
+arrive before them, a child before its parent for example: update the clients. A client of your own must not take a missing
+result for a success.
+
+A server too slow to parse a text that respects these limits answers a `503` with the code `BUSY`: send the request again
+later. `Sync.Push` answers it for the mutation, which is not applied. `@webda/offline` keeps the change, sends the others,
+then `sync()` fails with a `ServerBusyError`; the change is sent again by the next syncs, and is in error after 5 attempts.
+A client of a previous version puts it in error at once, and sends it again when it is edited.
+
+A change edited or deleted while the server refuses it does not stay in error anymore: what it holds now is sent.
 
 ## Bodies that cannot be read
 

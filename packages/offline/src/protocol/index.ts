@@ -159,6 +159,11 @@ export interface PushRequest {
 }
 
 /**
+ * Error code of a mutation the server had no time to apply: it is not wrong, and can be sent again later
+ */
+export const BUSY = "BUSY";
+
+/**
  * Mutation result type definition
  */
 export type MutationResult =
@@ -171,7 +176,8 @@ export type MutationResult =
  */
 export interface PushResponse {
   /**
-   * Results
+   * Results, in the order of the mutations. A mutation without a result was not applied: it is to be sent again, with
+   * the same `mutationId`
    */
   results: MutationResult[];
 }

@@ -2,6 +2,7 @@ import { suite, test } from "@webda/test";
 import {
   CoreModel,
   DomainService,
+  MarkdownBudget,
   registerOperation,
   RESTOperationsTransport,
   RESTOperationsTransportParameters,
@@ -16,6 +17,7 @@ import {
   WebdaError
 } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
+import { withoutMarkdownClock } from "@webda/core/lib/test/markdown.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import * as assert from "assert";
 import {
@@ -396,6 +398,53 @@ class GraphQLSanitizeTest extends WebdaApplicationTest {
   async stored(uuid: string): Promise<any> {
     const article: any = await Article.ref(uuid).get();
     return Object.fromEntries(Object.keys(PAYLOAD).map(key => [key, article[key]]));
+  }
+
+  @test({ timeout: 60000 })
+  async markdownThatTakesTooMuch() {
+    const heavy = "a\n=\n".repeat(1000);
+    const message = "body: The Markdown texts of the request are too long to parse together";
+    // The mutations of a request share the work
+    const mutations = Array.from({ length: 9 }, (_, i) => `m${i}: createArticle(Article: $input) { uuid }`).join(" ");
+    const { data, errors } = await withoutMarkdownClock(() =>
+      this.send("POST", "/graphql", {
+        query: `mutation ($input: ArticleInput) { ${mutations} }`,
+        variables: { input: { title: "t", body: heavy } }
+      })
+    );
+    assert.ok(errors?.length > 0, JSON.stringify({ data, errors }).slice(0, 500));
+    assert.strictEqual(errors[0].message, message);
+    assert.strictEqual(errors[0].extensions.code, "BAD_USER_INPUT");
+    // The same error without the operation of the model
+    const context = await this.newContext<WebContext>();
+    await assert.rejects(
+      () => createFromInput(Article, { title: "t", body: ">".repeat(10000) }, context),
+      (err: any) => err.extensions.code === "BAD_USER_INPUT" && /^body: Markdown nests more than 100/.test(err.message)
+    );
+  }
+
+  @test
+  async markdownTheClockStops() {
+    // The client can send it again
+    const parseText = MarkdownBudget.prototype.parse;
+    MarkdownBudget.prototype.parse = function expire(this: MarkdownBudget, ...args: any[]) {
+      this["time"] = 0;
+      return parseText.apply(this, args);
+    } as typeof parseText;
+    try {
+      const late = await this.send("POST", "/graphql", {
+        query: `mutation ($input: ArticleInput) { createArticle(Article: $input) { uuid } }`,
+        variables: { input: { title: "t", body: "a" } }
+      });
+      assert.strictEqual(late.errors[0].extensions.code, "BUSY");
+      assert.match(late.errors[0].message, /^body: The Markdown texts of the request take more than/);
+      await assert.rejects(
+        () => this.send("POST", "/api/articles", { title: "t", body: "a" }),
+        (err: any) => err.getResponseCode() === 503 && err.getCode() === "BUSY"
+      );
+    } finally {
+      MarkdownBudget.prototype.parse = parseText;
+    }
   }
 
   @test

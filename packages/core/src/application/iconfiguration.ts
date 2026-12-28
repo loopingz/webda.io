@@ -174,6 +174,14 @@ export type UnpackedConfiguration = {
      */
     maxInputDepth?: number;
     /**
+     * Characters of a Markdown text (`@sanitize markdown`) of a client input: beyond it, the request is refused with
+     * a 400. The work, the memory and the time the Markdown texts of a request can take grow with it: raise it only
+     * for an application that stores long documents
+     *
+     * @default 262144
+     */
+    maxMarkdownLength?: number;
+    /**
      * Dry run configuration for operations
      */
     dryRun?: {

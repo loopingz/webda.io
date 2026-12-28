@@ -82,6 +82,8 @@ Configuration:
 }
 ```
 
+`models` lists the identifier of each model of the store; the subclasses of a model follow it, unless `strict` is `true`. Patterns (`WebdaSample/*`) are not supported. The application does not start when an entry names no model: its objects would go to the default store.
+
 Optional file persistence:
 
 ```json

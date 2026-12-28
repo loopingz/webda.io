@@ -10,7 +10,8 @@ import {
   getOperationStreaming,
   limitMessage,
   runWithContext,
-  toPublicChunk
+  toPublicChunk,
+  shareMarkdownBudget
 } from "@webda/core";
 import { operationError } from "./mutations.js";
 
@@ -159,6 +160,7 @@ export class GraphQLOperationContext extends StreamingOperationContext {
   ) {
     super(parent.getHttpContext?.() ?? new HttpContext("localhost", "POST", "/graphql"));
     shareQueryBudget(this, parent);
+    shareMarkdownBudget(this, parent);
     this.setSession(parent.getSession() ?? new Session());
     this.message = Buffer.from(input === undefined ? "" : JSON.stringify(input));
   }

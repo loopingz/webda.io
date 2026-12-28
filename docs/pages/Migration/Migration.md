@@ -263,6 +263,8 @@ variable is not escaped: put its values in [parameters](../Modules/ql/Parameters
 - `diff()`, `patch()`, `reverse()` and `merge3()` have [limits](../Modules/versioning/README.md#limits) on the size and the
   depth of what they are given. Past the limit on the work, a diff or a merge is coarser. `patch()` and `reverse()` limit
   the size only when they are given `limits` or a `budget`: give one for a delta sent by a client.
+- `reverse()` gives back the texts of several lines inside an array item that was replaced. Its delta can have a new
+  property, `textsFirst`: a former version of `patch()` ignores it, so upgrade what applies reversed deltas too.
 - `Sync.Push` rejects a delta that does not apply with the code `INVALID`. It was `INTERNAL`.
 - The `continuationToken` of `Sync.Snapshot` is sealed. A client in the middle of a snapshot during the upgrade gets a
   `400` and starts its snapshot again.

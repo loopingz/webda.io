@@ -2,6 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { EventEmitter, on } from "node:events";
 import {
+  InputTimeout,
   MarkdownTimeout,
   ModelNotFoundError,
   registerOperation,
@@ -317,6 +318,10 @@ class InvokeTest extends McpFixtureTest {
     assert.deepStrictEqual(errorToToolResult(new WebdaError.SessionUnverified()), {
       isError: true,
       content: [{ type: "text", text: "SESSION_UNVERIFIED: Session cannot be verified" }]
+    });
+    assert.deepStrictEqual(errorToToolResult(new InputTimeout("too long to validate")), {
+      isError: true,
+      content: [{ type: "text", text: "BUSY: too long to validate" }]
     });
     assert.deepStrictEqual(errorToToolResult(new CancelledError()), {
       isError: true,

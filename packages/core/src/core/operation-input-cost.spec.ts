@@ -12,9 +12,11 @@ import { useRouter } from "../rest/hooks.js";
 import { RESTOperationsTransport, RESTOperationsTransportParameters } from "../rest/restoperationstransport.service.js";
 import { Router, RouterParameters } from "../rest/router.service.js";
 import { ValidationError } from "../schemas/hooks.js";
+import { withValidationClock } from "../test/validation.js";
 import type { DomainService } from "../services/domainservice.service.js";
 import { WebdaApplicationTest } from "../test/index.js";
-import { useDynamicService } from "./hooks.js";
+import { useCore, useDynamicService } from "./hooks.js";
+import { useInstanceStorage } from "./instancestorage.js";
 import { callOperation, registerOperation, validateOperationInput } from "./operations.js";
 
 /**
@@ -69,6 +71,7 @@ class OperationInputCostTest extends WebdaApplicationTest {
             properties: { names: { type: "array", items: { type: "string" } } }
           }
         },
+        slow: { type: "string", pattern: "^([a-z]+)*$" },
         named: { type: "object", propertyNames: { maxLength: 3 } },
         closed: { type: "object", properties: { size: { type: "number" } }, additionalProperties: false }
       }
@@ -213,12 +216,63 @@ class OperationInputCostTest extends WebdaApplicationTest {
     return error;
   }
 
+  /** A validation the clock stops is a 503, and never runs the operation */
+  @test
+  async lateValidationIsRefused() {
+    this.calls = 0;
+    const late = (err: any) => err instanceof WebdaError.ServiceUnavailable && err.getCode() === "BUSY";
+    const body = JSON.stringify({ slow: "abc" });
+    await withValidationClock(
+      async () => {
+        await assert.rejects(() => this.post(body, "/c/map"), late);
+        const ctx = new SimpleOperationContext();
+        await ctx.init();
+        ctx.setInput(Buffer.from(body));
+        await assert.rejects(() => callOperation(ctx, "Map.Send"), late);
+      },
+      () => 0
+    );
+    assert.strictEqual(this.calls, 0);
+    await withValidationClock(() => this.post(body, "/c/map"));
+    assert.strictEqual(this.calls, 1);
+  }
+
+  /** The pattern is only known to be slow when the application starts */
+  @test
+  slowPatternsAreReported() {
+    const core: any = useCore();
+    const logs: any[] = [];
+    const { log } = core;
+    core.log = (...args: any[]) => logs.push(args);
+    // The same pattern in another schema is only reported once, with the first
+    const { operations } = useInstanceStorage();
+    const schemas = useApplication<Application>().getSchemas();
+    schemas["WebdaDemo/Same.input"] = { type: "string", pattern: "^([a-z]+)*$" };
+    operations["Same.Send"] = { ...operations["Map.Send"], id: "Same.Send", input: "WebdaDemo/Same.input" };
+    try {
+      core.checkInputPatterns();
+      core.checkInputPatterns(false);
+    } finally {
+      delete operations["Same.Send"];
+      delete schemas["WebdaDemo/Same.input"];
+      core.log = log;
+    }
+    assert.strictEqual(logs.length, 3);
+    assert.match(logs[1][1], /version of ajv is not known/);
+    assert.deepStrictEqual(logs[0], logs[2]);
+    assert.strictEqual(logs[0][0], "WARN");
+    assert.deepStrictEqual(
+      logs[0][2].split(", ").filter((pattern: string) => pattern.startsWith("^([a-z]+)*$ ")),
+      ["^([a-z]+)*$ (WebdaDemo/Map.input)"]
+    );
+  }
+
   /** The size of an error does not depend on the length of the names in the body */
   @test
   async longNamesAreCutInErrors() {
     this.calls = 0;
     const names = Array(150).fill(1);
-    for (const length of [2_000_000, 6_000_000]) {
+    for (const length of [20_000, 60_000]) {
       const err = await this.refusedBody(JSON.stringify({ map: { [`start${"k".repeat(length)}`]: { names } } }));
       assert.strictEqual(err.details.errors.length, 100);
       const [first] = err.details.errors;
@@ -226,16 +280,20 @@ class OperationInputCostTest extends WebdaApplicationTest {
       assert.ok(err.message.startsWith(`Map.Send InvalidInput: ${first.instancePath} must be string; /map/startk`));
       assert.ok(err.message.endsWith("/names/99 must be string; and 50 more"), err.message.slice(-60));
     }
+    // The first error only, for a large input
+    const large = await this.refusedBody(JSON.stringify({ map: { ["k".repeat(6_000_000)]: { names } } }));
+    assert.strictEqual(large.details.errors.length, 1);
+    assert.match(large.message, /k+\.\.\.\(\d+ characters omitted\)\.\.\.k+\/names\/0 must be string$/);
     // Escaped in JSON, a name can be six times longer than in memory: fewer errors are answered
     const escaped = await this.refusedBody(JSON.stringify({ map: { ["\u0001".repeat(100_000)]: { names } } }));
     const { length } = escaped.details.errors;
     assert.ok(length > 10 && length < 100, `${length} errors`);
     assert.ok(escaped.message.endsWith(`; and ${150 - length} more`), escaped.message.slice(-60));
     // The names AJV gives in the parameters of an error
-    const long = "n".repeat(1_000_000);
+    const long = "n".repeat(50_000);
     const closed = await this.refusedBody(JSON.stringify({ closed: { [long]: 1 }, named: { [long]: 1 } }));
     const reported = closed.details.errors.map((e: any) => [e.keyword, e.params, e.propertyName]);
-    const cut = `${"n".repeat(768)}...(998976 characters omitted)...${"n".repeat(256)}`;
+    const cut = `${"n".repeat(768)}...(48976 characters omitted)...${"n".repeat(256)}`;
     assert.deepStrictEqual(reported, [
       ["maxLength", { limit: 3 }, cut],
       ["propertyNames", { propertyName: cut }, undefined],

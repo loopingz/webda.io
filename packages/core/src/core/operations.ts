@@ -26,6 +26,7 @@ import { AnyMethod } from "@webda/decorators";
 import type { Service } from "../services/service.js";
 import type { Model } from "@webda/models";
 import { runWithContext, useContext } from "../contexts/execution.js";
+import { getMarkdownBudget } from "../contexts/markdownbudget.js";
 import { toOperationOutput } from "../contexts/output.js";
 import { checkStaticModelPermission, isModelActionAllowed, loadModelForAction } from "../models/permissions.js";
 import { OPERATION_RENEWAL } from "../session/live.js";
@@ -545,8 +546,8 @@ function hasText(message: unknown): boolean {
  * The streamed input of an operation, each message sanitized then validated as it is read, like the body of a request
  * ({@link readOperationBody}), whatever the transport
  *
- * A message waits when the Markdown texts of the previous ones took too much, see {@link MarkdownPace}. One without a
- * text never does. Once the client is gone, the messages with a text that are still waiting are dropped.
+ * A message waits when the Markdown texts or the validation of the previous ones took too much, see
+ * {@link MarkdownPace}. One without a text only waits for the validations. Once the client is gone, the messages with a text that are still waiting are dropped.
  * @param context - the context of the call
  * @param operation - the operation
  * @param source - the messages from the transport
@@ -561,18 +562,22 @@ async function* readStreamedInput(
   const modes = getInputSanitizeModes(operation);
   const queue = source instanceof AsyncQueue ? source : new AsyncQueue();
   const pace = new MarkdownPace(context, queue);
-  const sanitize = (item: unknown) => sanitizeInput(item, { modes }, context);
+  const read = async (item: unknown) => {
+    const message = await sanitizeInput(item, { modes }, context);
+    if (operation.input && operation.input !== "void") {
+      validateOperationInput(operation.id, operation.input, message);
+    }
+    return message;
+  };
   for await (const item of source) {
     let message: unknown;
     // The transport stops reading while the server is the one that is busy, so its client is not cut for it
     queue.hold();
     try {
-      message = await (hasText(item) ? pace.run(() => sanitize(item)) : sanitize(item));
+      const paced = hasText(item) || getMarkdownBudget(context).validation.usage > 0;
+      message = await (paced ? pace.run(() => read(item)) : read(item));
     } finally {
       queue.release();
-    }
-    if (operation.input && operation.input !== "void") {
-      validateOperationInput(operation.id, operation.input, message);
     }
     yield message;
   }

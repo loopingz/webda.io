@@ -14,7 +14,7 @@ import { useApplication, useParameters } from "../application/hooks.js";
 import { useCore, useModelMetadata } from "../core/hooks.js";
 import { runWithInstanceStorage, useInstanceStorage } from "../core/instancestorage.js";
 import { callOperation, canCallOperation, getOperationStreaming, readOperationBody } from "../core/operations.js";
-import { MarkdownTimeout } from "../contexts/markdownbudget.js";
+import { InputTimeout } from "../contexts/clock.js";
 import { DEFAULT_SANITIZE_OPTIONS } from "../contexts/sanitize.js";
 import { isOperationEnabled } from "../services/featureflags.js";
 import { runOperation } from "./streaming.js";
@@ -441,7 +441,7 @@ export class RESTOperationsTransport<
         return;
       }
       const status = WebdaError.getErrorStatus(err);
-      if ((status >= 400 && status < 500) || err instanceof MarkdownTimeout) {
+      if ((status >= 400 && status < 500) || err instanceof InputTimeout) {
         ws.close(4000 + status, truncateUtf8(String(err.message ?? "Error"), 123));
         return;
       }

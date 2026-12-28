@@ -26,6 +26,7 @@ import {
   ValidationError,
   WebContext,
   WebdaError,
+  useCluster,
   whenLeader
 } from "@webda/core";
 import type { ModelClass } from "@webda/core";
@@ -859,6 +860,11 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    */
   getCronExecutor(cron: CronDefinition) {
     return async () => {
+      // An instance that was suspended runs a waiting tick before it learns that another one leads
+      if (!useCluster().isLeader()) {
+        this.log("WARN", `Not leading the cluster anymore: skip a tick of the cron ${cron.toString()}`);
+        return;
+      }
       try {
         this.log("INFO", `Execute cron ${cron.toString()} as an AsyncOperationAction`);
         const model = this.operationModel ?? <any>useModel(this.parameters.asyncOperationModel);

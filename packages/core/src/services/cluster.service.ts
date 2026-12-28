@@ -26,7 +26,10 @@ export interface Cluster {
    */
   whenLeader(fn: LeaderCallback, deregisteredFn?: LeaderCallback): () => void;
   /**
-   * Check whether leader
+   * Check whether this instance leads now
+   *
+   * Call it before a write that only the leader may do: an instance that was suspended learns that its lease expired
+   * from this answer first, before its `deregisteredFn`s run.
    * @returns whether this instance is the leader
    */
   isLeader(): boolean;
@@ -184,6 +187,8 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
 
   /** Whether this instance holds the lease */
   protected leading = false;
+  /** Time (ms) after which the lease may have expired for the others */
+  protected leadingUntil = 0;
   /** Whether the election loop runs */
   protected running = false;
   /** Next attempt */
@@ -215,7 +220,7 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
 
   /** @override */
   isLeader(): boolean {
-    return this.leading;
+    return this.leading && Date.now() < this.leadingUntil;
   }
 
   /** @override */
@@ -295,6 +300,7 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
     clearTimeout(this.deadlineTimer);
     this.deadlineTimer = undefined;
     if (leading) {
+      this.leadingUntil = deadline;
       this.deadlineTimer = setTimeout(() => {
         this.log("WARN", "Cluster lease not renewed in time, stop leading");
         void this.setLeading(false);

@@ -497,6 +497,33 @@ class CronExecutionTest extends WebdaApplicationTest {
     }
   }
 
+  @test
+  async aTickOfASuspendedLeaderIsSkipped() {
+    vi.useFakeTimers();
+    const cluster = new FakeCluster(
+      "fakeCluster",
+      new ClusterServiceParameters().load({ leaseDuration: 3000, renewInterval: 1000, instanceId: "me" })
+    );
+    cluster.result = true;
+    try {
+      await cluster.init();
+      const service = this.run(cluster);
+      let ticks = 0;
+      service.schedule("8 * * * *", () => ticks++);
+      await vi.advanceTimersByTimeAsync(0);
+      const [task] = service.tasksOf("8 * * * *");
+      await task.cb();
+      assert.strictEqual(ticks, 1);
+      // Another instance leads since: the waiting tick runs before the task is stopped
+      vi.setSystemTime(Date.now() + 60000);
+      await task.cb();
+      assert.strictEqual(ticks, 1);
+    } finally {
+      await cluster.stop();
+      vi.useRealTimers();
+    }
+  }
+
   /**
    * Run a CronService
    * @param cluster - its cluster, the application one by default

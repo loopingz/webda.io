@@ -1,5 +1,6 @@
 import { CloudEvent } from "cloudevents";
 import { FilterImplementation } from "./abstract.js";
+import { FilterBudget } from "./budget.js";
 import type { Filter, ExactFilter, PrefixFilter, SuffixFilter } from "./types.js";
 
 export type { ExactFilter, PrefixFilter, SuffixFilter } from "./types.js";
@@ -36,6 +37,8 @@ export abstract class StringPropertyFilterImplementation<T extends Filter> exten
    * @override
    */
   match(event: CloudEvent): boolean {
+    // The comparison is bounded by the length of the condition, so by the size of the definition
+    FilterBudget.charge(1);
     const value = Object.prototype.hasOwnProperty.call(event, this.property) ? event[this.property] : undefined;
     if (!value || typeof value !== "string") {
       return false;

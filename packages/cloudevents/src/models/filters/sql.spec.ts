@@ -2,7 +2,7 @@ import { expect, test, vi } from "vitest";
 import { CloudEvent } from "cloudevents";
 import { ANTLRInputStream, CommonTokenStream } from "antlr4ts";
 import { ParseTreeWalker } from "antlr4ts/tree/index.js";
-import { FiltersHelper } from "./index.js";
+import { FilterBudget, FilterBudgetError, FiltersHelper } from "./index.js";
 import { SubscriptionMixIn } from "../subscription.js";
 import {
   SqlFilterImplementation,
@@ -1447,11 +1447,11 @@ test("LIKE matches without backtracking", () => {
   ]) {
     // Each character of the value would be compared with the whole pattern: the match is given up
     const costly = new LikePattern(pattern);
-    expect(() => costly.match(value)).toThrow(/too costly/);
-    expect(costly.steps).toBeLessThanOrEqual(LikePattern.MAX_STEPS + 1);
+    expect(() => costly.match(value)).toThrow(FilterBudgetError);
+    expect(costly.steps).toBeLessThanOrEqual(FilterBudget.MAX_STEPS + 1);
     // The same pattern on a value of an usual size is answered
     expect(costly.match("a".repeat(2000))).toBe(false);
-    expect(costly.steps).toBeLessThanOrEqual(LikePattern.MAX_STEPS);
+    expect(costly.steps).toBeLessThanOrEqual(FilterBudget.MAX_STEPS);
     // A filter that gives up matches nothing, negated or not
     for (const not of ["", "NOT "]) {
       const filter = FiltersHelper.get({ sql: `subject ${not}LIKE '${pattern}'` });
@@ -1508,4 +1508,89 @@ test("SQLFilter only knows the functions and attributes of the dialect", () => {
   expect(FiltersHelper.get({ sql: "STRING(subject) = 'plop'" }).match(event2)).toBe(true);
   expect(FiltersHelper.get({ sql: "STRING(subject) = 'plop'" }).match(event)).toBe(false);
   expect(FiltersHelper.get({ sql: "RIGHT(INT(subject), 2) = 'op'" }).match(event2)).toBe(false);
+});
+
+test("An evaluation has one budget", () => {
+  const event = new CloudEvent({ type: "t", source: "/s", subject: "a".repeat(60000) });
+  const spent = (definition: any, target: CloudEvent = event) => {
+    const filter = FiltersHelper.get(definition);
+    const budget = new FilterBudget();
+    let matched: boolean | undefined;
+    try {
+      matched = budget.run(() => filter.match(target));
+    } catch (err) {
+      expect(err).toBeInstanceOf(FilterBudgetError);
+    }
+    // At most one charge over: the work of a LIKE stops at the limit, the other ones are charged before they run
+    expect(budget.spent).toBeLessThanOrEqual(FilterBudget.MAX_STEPS + 65536 * 2);
+    // Alone, a definition over its budget does not match
+    expect(filter.match(target)).toBe(matched ?? false);
+    return { steps: budget.spent, matched };
+  };
+  // About 0.8 million comparisons, under the budget: false, so the next one is evaluated
+  const like = `subject LIKE '%${"_".repeat(12)}b'`;
+  const one = spent({ sql: like });
+  expect(one.matched).toBe(false);
+  expect(one.steps).toBeGreaterThan(500_000);
+  // The LIKE of an expression, and the filters of a definition, share it: the alternative after them is not reached
+  expect(spent({ sql: `${new Array(20).fill(like).join(" OR ")} OR TRUE` }).matched).toBe(undefined);
+  expect(spent({ any: [...new Array(50).fill({ sql: like }), { sql: "TRUE OR FALSE" }] }).matched).toBe(undefined);
+  expect(
+    spent({
+      any: [
+        { all: [{ sql: like.replace("LIKE", "NOT LIKE") }, { sql: like.replace("LIKE", "NOT LIKE") }] },
+        { sql: "TRUE" }
+      ]
+    }).matched
+  ).toBe(undefined);
+
+  // The functions, comparisons and conversions draw from it too
+  const large = (length: number) =>
+    new CloudEvent({ type: "t", source: "/s", subject: "1".repeat(length), other: "1".repeat(length - 1) + "2" });
+  for (const [expression, length] of [
+    ["LOWER(subject) = 'x'", 60000],
+    ["UPPER(subject) = 'x'", 60000],
+    ["TRIM(subject) = 'x'", 60000],
+    ["CONCAT(subject, 'b') = 'x'", 60000],
+    ["CONCAT_WS('', subject, 'b') = 'x'", 60000],
+    ["INT(subject) = 0", 60000],
+    ["ABS(subject) = 0", 60000],
+    ["BOOL(subject)", 60000],
+    ["subject > 1 AND FALSE", 60000],
+    ["subject * 2 = 1", 60000],
+    ["subject - 2 = 1", 60000],
+    ["-subject = 1", 60000],
+    ["subject = other", 500000],
+    ["subject IN (other)", 500000]
+  ] as [string, number][]) {
+    const { steps } = spent({ sql: expression }, large(length));
+    expect(steps, expression).toBeGreaterThanOrEqual(60000);
+    expect(spent({ sql: new Array(20).fill(expression).join(" OR ") }, large(length)).matched, expression).toBe(
+      undefined
+    );
+  }
+  // Each token has a cost
+  expect(spent({ sql: "subject = 'x' AND ".repeat(50) + "TRUE" }).steps).toBeGreaterThanOrEqual(2000);
+  // Reading the start, the end or the length of a large attribute costs nothing more
+  expect(spent({ sql: "LENGTH(subject) = 2000000 AND LEFT(subject, 2) = '11'" }, large(2000000)).matched).toBe(true);
+});
+
+test("A string made by an expression is bounded", () => {
+  const event = new CloudEvent({ type: "t", source: "/s", subject: "a".repeat(40000), sep: "-".repeat(30000) });
+  const matches = (sql: string) => FiltersHelper.get({ sql }).match(event);
+  expect(matches("LENGTH(CONCAT(subject, 'b')) = 40001")).toBe(true);
+  expect(matches("LENGTH(CONCAT_WS(',', subject, 'b')) = 40002")).toBe(true);
+  for (const expression of ["CONCAT(subject, subject)", "CONCAT_WS(sep, 'a', 'b', 'c')"]) {
+    expect(matches(`LENGTH(${expression}) > 0`), expression).toBe(false);
+  }
+  // The constant parts are computed when the filter is built
+  expect(() => FiltersHelper.get({ sql: `LENGTH(CONCAT_WS('${"a".repeat(3000)}'${",'b'".repeat(40)})) > 0` })).toThrow(
+    /at most 65536 characters/
+  );
+});
+
+test("An attribute that is not of a type of the dialect has no value", () => {
+  const event = new CloudEvent({ type: "t", source: "/s", data: ["a"] });
+  expect(FiltersHelper.get({ sql: "data = 'a' OR INT(data) = 1" }).match(event)).toBe(false);
+  expect(FiltersHelper.get({ sql: "EXISTS data" }).match(event)).toBe(true);
 });

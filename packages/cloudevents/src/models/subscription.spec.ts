@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { CloudEvent } from "cloudevents";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
+import { FiltersHelper } from "./filters/index.js";
 import { SubscriptionMixIn } from "./subscription.js";
 
 const PORT = 21910;
@@ -205,4 +206,59 @@ test("A redirection of the sink is not followed", async () => {
   const subscription = Object.assign(new LocalSubscription(), { sink: `http://127.0.0.1:${PORT}/redirect` });
   await subscription.emit(new CloudEvent(source));
   expect(hits.map(hit => hit.url)).toEqual(["/redirect"]);
+});
+
+test("The event loop runs between two subscriptions", async () => {
+  const event = new CloudEvent({ ...source, subject: "a".repeat(60000) });
+  let evaluated = 0;
+  let turns = 0;
+  /**
+   * Counts the evaluations
+   */
+  class Counted extends LocalSubscription {
+    /**
+     * @override
+     */
+    match(evt: CloudEvent): boolean {
+      evaluated++;
+      return super.match(evt);
+    }
+  }
+  const subscriptions = new Array(20)
+    .fill(0)
+    .map(() => Object.assign(new Counted(), { filters: [{ sql: `subject LIKE '%${"_".repeat(200)}b'` }] }));
+  // Another work of the process, that never sees two evaluations in a row
+  let most = 0;
+  let seen = 0;
+  let running = true;
+  const other = () => {
+    most = Math.max(most, evaluated - seen);
+    seen = evaluated;
+    turns++;
+    if (running) setImmediate(other);
+  };
+  setImmediate(other);
+  await Promise.all(subscriptions.map(s => s.emit(event)));
+  for (const subscription of subscriptions) await subscription.emit(event);
+  running = false;
+  expect(evaluated).toBe(40);
+  expect(most).toBe(1);
+  expect(turns).toBeGreaterThanOrEqual(40);
+  expect(hits.length).toBe(0);
+});
+
+test("A definition that is refused is built once and does not stop the others", async () => {
+  const build = vi.spyOn(FiltersHelper, "get");
+  try {
+    const refused = Object.assign(new LocalSubscription(), { filters: [{ unknown: {} } as any] });
+    const other = Object.assign(new LocalSubscription(), { sink: `http://127.0.0.1:${PORT}/other` });
+    const event = new CloudEvent(source);
+    const results = await Promise.allSettled([refused.emit(event), other.emit(event), refused.emit(event)]);
+    expect(results.map(r => r.status)).toEqual(["rejected", "fulfilled", "rejected"]);
+    expect(hits.map(hit => hit.url)).toEqual(["/other"]);
+    const definitions = build.mock.calls.filter(([definition]) => (definition as any).all?.[0]?.unknown);
+    expect(definitions.length).toBe(1);
+  } finally {
+    build.mockRestore();
+  }
 });

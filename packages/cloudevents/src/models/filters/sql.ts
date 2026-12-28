@@ -2,6 +2,7 @@ import { ANTLRInputStream, CommonTokenStream } from "antlr4ts";
 import { AbstractParseTreeVisitor } from "antlr4ts/tree/index.js";
 import { CloudEvent } from "cloudevents";
 import { FilterImplementation } from "./abstract.js";
+import { FilterBudget, FilterBudgetError } from "./budget.js";
 import { CESQLParserLexer } from "./sql/CESQLParserLexer.js";
 import {
   BinaryAdditiveExpressionContext,
@@ -177,6 +178,65 @@ const functions: { [key in FunctionName]: (...args: any[]) => any } = {
 };
 
 /**
+ * Functions reading every character of their arguments
+ */
+const LINEAR_FUNCTIONS = new Set(["ABS", "INT", "BOOL"]);
+/**
+ * Functions producing a string as long as their arguments
+ */
+const PRODUCING_FUNCTIONS = new Set(["CONCAT", "CONCAT_WS", "LOWER", "UPPER", "TRIM"]);
+/**
+ * Characters of a string a function produces, or a LIKE reads, at most
+ */
+const MAX_STRING_LENGTH = 65536;
+
+/**
+ * Length of a value when it is a string
+ * @param value - the value
+ * @returns the length, 0 for another type
+ */
+function lengthOf(value: any): number {
+  return typeof value === "string" ? value.length : 0;
+}
+
+/**
+ * Draw the cost of a function call from the budget, before it runs
+ *
+ * @param name - the function
+ * @param args - its arguments
+ * @throws Error when the string it would produce is too long
+ */
+function chargeFunction(name: string, args: any[]): void {
+  const produces = PRODUCING_FUNCTIONS.has(name);
+  if (!produces && !LINEAR_FUNCTIONS.has(name)) {
+    return;
+  }
+  let size = args.reduce((sum, arg) => sum + lengthOf(arg), 0);
+  if (name === "CONCAT_WS") {
+    size += lengthOf(args[0]) * args.length;
+  }
+  if (produces && size > MAX_STRING_LENGTH) {
+    throw new Error(`${name} produces a string of at most ${MAX_STRING_LENGTH} characters`);
+  }
+  FilterBudget.charge(size);
+}
+
+/**
+ * Draw the cost of comparing or computing two values from the budget
+ *
+ * Two strings are compared by blocks; a string is read whole to make a number of it.
+ * @param left - the left value
+ * @param right - the right value
+ * @param times - the number of comparisons
+ */
+function chargeOperands(left: any, right: any, times: number = 1): void {
+  const both = typeof left === "string" && typeof right === "string";
+  FilterBudget.charge(
+    times * (both ? Math.ceil(Math.min(left.length, right.length) / 8) : lengthOf(left) + lengthOf(right))
+  );
+}
+
+/**
  * Represent the query expression or subset
  */
 export abstract class Expression {
@@ -226,7 +286,9 @@ export class AttributeExpression extends Expression {
    * @override
    */
   eval(target: any): any {
-    return Object.prototype.hasOwnProperty.call(target, this.attribute) ? target[this.attribute] : undefined;
+    const value = Object.prototype.hasOwnProperty.call(target, this.attribute) ? target[this.attribute] : undefined;
+    // The types of the dialect: converting an object to a string or a number has no bound
+    return typeof value === "object" ? undefined : value;
   }
 
   /**
@@ -266,7 +328,9 @@ export class FunctionExpression extends Expression {
    * @override
    */
   eval(target: any) {
-    return functions[this.functionName](...this.args.map(a => a.eval(target)));
+    const args = this.args.map(a => a.eval(target));
+    chargeFunction(this.functionName, args);
+    return functions[this.functionName](...args);
   }
 
   /**
@@ -322,7 +386,9 @@ export class UnaryNumericExpression extends Expression {
    * @override
    */
   eval(target: any): number {
-    return -1 * this.child.eval(target);
+    const value = this.child.eval(target);
+    FilterBudget.charge(lengthOf(value));
+    return -1 * value;
   }
 
   /**
@@ -352,11 +418,7 @@ export class LikePattern {
   /**
    * Characters of a value a pattern is matched against at most
    */
-  static MAX_VALUE_LENGTH = 65536;
-  /**
-   * Comparisons one match makes at most: what bounds the length of the value times the one of the pattern
-   */
-  static MAX_STEPS = 1_000_000;
+  static MAX_VALUE_LENGTH = MAX_STRING_LENGTH;
   /**
    * Comparisons made by the last match
    */
@@ -403,13 +465,13 @@ export class LikePattern {
    *
    * The value is read from left to right with one place to go back to, after the last `%`: one
    * pass for the usual patterns and values. A pattern and a value that repeat each other make
-   * every character of the value compared with the whole pattern, so the comparisons are counted
-   * and the match is given up over {@link LikePattern.MAX_STEPS}.
+   * every character of the value compared with the whole pattern, so the comparisons are drawn
+   * from the {@link FilterBudget} of the evaluation.
    *
    * @param value - the value
    * @returns true when it matches
-   * @throws Error when the value is longer than {@link LikePattern.MAX_VALUE_LENGTH}, or the match
-   * too costly: it is unknown whether the value matches
+   * @throws Error when the value is longer than {@link LikePattern.MAX_VALUE_LENGTH}, or
+   * FilterBudgetError when the budget is used up: it is unknown whether the value matches
    */
   match(value: string): boolean {
     const { chars, kinds } = this;
@@ -418,14 +480,14 @@ export class LikePattern {
     if (value.length > LikePattern.MAX_VALUE_LENGTH) {
       throw new Error(`LIKE matches a value of at most ${LikePattern.MAX_VALUE_LENGTH} characters`);
     }
+    const allowed = FilterBudget.remaining();
     let v = 0;
     let p = 0;
     let any = -1;
     let resume = 0;
-    while (v < value.length) {
-      if (++this.steps > LikePattern.MAX_STEPS) {
-        throw new Error("LIKE is too costly for this pattern and this value");
-      }
+    let steps = 0;
+    while (v < value.length && steps <= allowed) {
+      steps++;
       if (p < length && kinds[p] === LIKE_ANY) {
         any = p++;
         resume = v;
@@ -436,13 +498,18 @@ export class LikePattern {
         p = any + 1;
         v = ++resume;
       } else {
-        return false;
+        break;
       }
+    }
+    this.steps = steps;
+    FilterBudget.charge(steps);
+    if (steps > allowed) {
+      throw new FilterBudgetError();
     }
     while (p < length && kinds[p] === LIKE_ANY) {
       p++;
     }
-    return p === length;
+    return v === value.length && p === length;
   }
 }
 
@@ -546,10 +613,9 @@ export class InExpression extends Expression {
    */
   eval(target: any): boolean {
     const right = this.staticContent || this.right.map(r => r.eval(target));
-    if (this.invert) {
-      return !right.includes(this.left.eval(target));
-    }
-    return right.includes(this.left.eval(target));
+    const left = this.left.eval(target);
+    chargeOperands(left, left, right.length);
+    return right.includes(left) !== this.invert;
   }
 
   /**
@@ -583,13 +649,15 @@ export class BinaryMultiplicativeExpression extends Expression {
    * @override
    */
   eval(target: any) {
+    const [left, right] = [this.left.eval(target), this.right.eval(target)];
+    FilterBudget.charge(lengthOf(left) + lengthOf(right));
     switch (this.operator) {
       case "*":
-        return this.left.eval(target) * this.right.eval(target);
+        return left * right;
       case "/":
-        return this.left.eval(target) / this.right.eval(target);
+        return left / right;
       case "%":
-        return this.left.eval(target) % this.right.eval(target);
+        return left % right;
     }
   }
 
@@ -624,7 +692,9 @@ export class BinaryAdditiveExpression extends Expression {
    * @override
    */
   eval(target: any) {
-    return this.left.eval(target) + this.right.eval(target) * (this.operator === "+" ? 1 : -1);
+    const [left, right] = [this.left.eval(target), this.right.eval(target)];
+    FilterBudget.charge(lengthOf(left) + lengthOf(right));
+    return left + right * (this.operator === "+" ? 1 : -1);
   }
 
   /**
@@ -658,19 +728,21 @@ export class BinaryComparisonExpression extends Expression {
    * @override
    */
   eval(target: any) {
+    const [left, right] = [this.left.eval(target), this.right.eval(target)];
+    chargeOperands(left, right);
     switch (this.operator) {
       case ">":
-        return this.left.eval(target) > this.right.eval(target);
+        return left > right;
       case "<":
-        return this.left.eval(target) < this.right.eval(target);
+        return left < right;
       case ">=":
-        return this.left.eval(target) >= this.right.eval(target);
+        return left >= right;
       case "<=":
-        return this.left.eval(target) <= this.right.eval(target);
+        return left <= right;
       case "!=":
-        return this.left.eval(target) != this.right.eval(target);
+        return left != right;
       case "=":
-        return this.left.eval(target) == this.right.eval(target);
+        return left == right;
     }
   }
 
@@ -967,6 +1039,10 @@ export class SqlFilterImplementation extends FilterImplementation<SqlFilter> {
    */
   static MAX_DEPTH = 32;
   /**
+   * Steps a token stands for
+   */
+  static TOKEN_STEPS = 10;
+  /**
    * Lexer
    */
   lexer: CESQLParserLexer;
@@ -974,6 +1050,10 @@ export class SqlFilterImplementation extends FilterImplementation<SqlFilter> {
    * Tree
    */
   tree: any;
+  /**
+   * Steps charged for an evaluation, on top of the ones of the strings: each token is evaluated once at most
+   */
+  cost: number;
   /**
    * Query
    */
@@ -990,6 +1070,7 @@ export class SqlFilterImplementation extends FilterImplementation<SqlFilter> {
     this.lexer = new CESQLParserLexer(new ANTLRInputStream(definition.sql));
     const tokenStream = new CommonTokenStream(this.lexer);
     SqlFilterImplementation.checkComplexity(tokenStream);
+    this.cost = tokenStream.getTokens().length * SqlFilterImplementation.TOKEN_STEPS;
     const parser = new CESQLParserParser(tokenStream);
 
     // Parse the input, where `compilationUnit` is whatever entry point you defined
@@ -1005,12 +1086,19 @@ export class SqlFilterImplementation extends FilterImplementation<SqlFilter> {
    * @returns true if the event matches
    */
   match(event: CloudEvent): boolean {
-    try {
-      return this.query.eval(event);
-    } catch {
-      // An expression failing on an event does not match it
-      return false;
-    }
+    return FilterBudget.match(this, () => {
+      try {
+        FilterBudget.charge(this.cost);
+        return this.query.eval(event);
+      } catch (err) {
+        // The whole definition does not match, not this expression only
+        if (err instanceof FilterBudgetError) {
+          throw err;
+        }
+        // An expression failing on an event does not match it
+        return false;
+      }
+    });
   }
 
   /**

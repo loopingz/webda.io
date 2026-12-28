@@ -1,7 +1,8 @@
 import { checkOutboundUrl, type OutboundPolicy, outboundRequest } from "@webda/utils";
 import { CloudEvent, EmitterFunction, emitterFor, type Message } from "cloudevents";
-import { Filter, FilterImplementation, FiltersHelper } from "./filters/index.js";
+import { Filter, FilterImplementation, FiltersHelper, serializeFilters } from "./filters/index.js";
 import { randomUUID } from "crypto";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 /**
  * For HTTP, the following settings properties SHOULD be supported by all implementations.
@@ -200,7 +201,29 @@ export default interface Subscription {
  *
  * Kept outside of the objects so they are neither stored nor serialized with them.
  */
-const compiledFilters = new WeakMap<object, { definition: string; filter: FilterImplementation<Filter> }>();
+const compiledFilters = new WeakMap<
+  object,
+  { definition: string; filter?: FilterImplementation<Filter>; error?: unknown }
+>();
+
+/**
+ * The last evaluation asked by `emit()`
+ */
+let evaluation: Promise<unknown> = Promise.resolve();
+
+/**
+ * Evaluate the filters of a subscription in its own turn of the event loop
+ *
+ * One evaluation is bounded, the number of subscriptions an event is emitted to is not: whether the application emits
+ * to them one by one or all at once, the other work of the process runs between two of them.
+ * @param match - the evaluation
+ * @returns its result
+ */
+function inTurn(match: () => boolean): Promise<boolean> {
+  const result = evaluation.then(() => nextTurn()).then(match);
+  evaluation = result.catch(() => {});
+  return result;
+}
 
 /**
  * Subscription Mixin to add default behavior to a subscription
@@ -255,6 +278,9 @@ export function SubscriptionMixIn(clazz: any) {
 
     /**
      * Verify that an event match its filters
+     *
+     * The work is bounded, see `FilterBudget`: over it the event does not match. Prefer `emit()` for many
+     * subscriptions: it leaves the event loop between two of them, a loop on `match()` does not.
      * @param event - the cloud event to check
      * @returns true if the event matches all filters
      */
@@ -263,11 +289,20 @@ export function SubscriptionMixIn(clazz: any) {
       if (this.types && !this.types.includes(event.type)) {
         return false;
       }
-      const definition = JSON.stringify(this.filters ?? []);
+      const definition = serializeFilters(this.filters ?? []);
       let compiled = compiledFilters.get(this);
       if (compiled?.definition !== definition) {
-        compiled = { definition, filter: FiltersHelper.get({ all: this.filters ?? [] }) };
+        compiled = { definition };
+        try {
+          compiled.filter = FiltersHelper.get({ all: this.filters ?? [] });
+        } catch (error) {
+          // Not built again for the next event
+          compiled.error = error;
+        }
         compiledFilters.set(this, compiled);
+      }
+      if (!compiled.filter) {
+        throw compiled.error;
       }
       return compiled.filter.match(event);
     }
@@ -280,6 +315,9 @@ export function SubscriptionMixIn(clazz: any) {
      * network: `{ protocols: ["http:", "https:"], allowedNetworks: ["10.0.0.0/8"] }`, or less, with
      * `allowedHosts`.
      *
+     * Give a constant, and call `checkOutboundPolicy()` of `@webda/utils` on it in the `init()` of the service that
+     * delivers the events: a mistake in it then stops the application instead of every delivery.
+     *
      * @returns the policy
      */
     getSinkPolicy(): OutboundPolicy {
@@ -291,6 +329,9 @@ export function SubscriptionMixIn(clazz: any) {
      *
      * Call it when the subscription is created or updated to refuse it early; the address the name
      * resolves to is checked on every delivery.
+     *
+     * An error with the code `POLICY_INVALID` is a mistake of `getSinkPolicy()`, and names the network that is wrong:
+     * do not show it to the subscriber.
      *
      * @throws OutboundError when the protocol is not supported or the policy refuses the sink
      */
@@ -345,7 +386,7 @@ export function SubscriptionMixIn(clazz: any) {
      */
     async emit(event: CloudEvent) {
       // Ensure the subscription match the event
-      if (!this.match(event) || !(await this.canReceive(event))) {
+      if (!(await inTurn(() => this.match(event))) || !(await this.canReceive(event))) {
         return;
       }
       await this.createEmitter()(event);

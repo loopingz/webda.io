@@ -1,6 +1,6 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { CloudEvent } from "cloudevents";
-import { FiltersHelper, FilterImplementation } from "./index.js";
+import { FilterBudget, FiltersHelper, FilterImplementation } from "./index.js";
 
 test("PrefixFilter", () => {
   const event = new CloudEvent({ type: "com.test", source: "unit-test", data: {} });
@@ -268,4 +268,39 @@ test("Filters bound their nesting", () => {
   expect(FiltersHelper.get(nest(4)).match(event)).toBe(true);
   expect(() => FiltersHelper.get(nest(5))).toThrow(/nest at most 8 levels/);
   expect(() => FiltersHelper.get(nest(500))).toThrow(/nest at most 8 levels/);
+});
+
+test("Filters bound the size of a definition", () => {
+  const event = new CloudEvent({ type: "com.test", source: "unit-test" });
+  const definition = (length: number) => ({ any: new Array(20).fill({ exact: { type: "x".repeat(length) } }) });
+  expect(FiltersHelper.get(definition(750)).match(event)).toBe(false);
+  expect(() => FiltersHelper.get(definition(850))).toThrow(/at most 16384 characters/);
+  expect(() => FiltersHelper.get({ prefix: { ["x".repeat(16384)]: "a" } })).toThrow(/at most 16384 characters/);
+});
+
+test("A definition over its budget is logged once", () => {
+  const event = new CloudEvent({ type: "com.test", source: "unit-test", subject: "a".repeat(60000) });
+  const costly = { sql: `subject LIKE '%${"_".repeat(200)}b'` };
+  const report = vi.spyOn(FilterBudget as any, "report");
+  try {
+    const filter = FiltersHelper.get({ any: [costly, { sql: "TRUE OR FALSE" }] });
+    expect(filter.match(event)).toBe(false);
+    expect(filter.match(event)).toBe(false);
+    expect(report).toHaveBeenCalledTimes(1);
+    // Another definition is another report
+    expect(FiltersHelper.get({ any: [costly] }).match(event)).toBe(false);
+    expect(report).toHaveBeenCalledTimes(2);
+  } finally {
+    report.mockRestore();
+  }
+  // An error of a filter is not hidden
+  const broken: any = FiltersHelper.get({ any: [{ sql: "TRUE OR FALSE" }] });
+  broken.filters = [
+    {
+      match: () => {
+        throw new Error("broken");
+      }
+    }
+  ];
+  expect(() => broken.match(event)).toThrow("broken");
 });

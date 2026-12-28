@@ -424,7 +424,8 @@ now applied. See [Subscriptions](../Modules/cloudevents/README.md#subscriptions)
 
 The filters are bounded in size, number and nesting. `LIKE` matches `_` with exactly one character and only matches a
 string, with a pattern of at most 256 characters and a value of at most 65536. A function the dialect does not define is
-refused, and an expression that fails on an event does not match it instead of throwing. See [Filters](../Modules/cloudevents/README.md#filters).
+refused, and an expression that fails on an event does not match it instead of throwing. All the filters of a definition
+share one budget of work for an event, and do not match when it runs out. See [Filters](../Modules/cloudevents/README.md#filters).
 
 ## Node.js
 

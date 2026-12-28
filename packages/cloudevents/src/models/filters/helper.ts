@@ -1,5 +1,6 @@
 import { CloudEvent } from "cloudevents";
 import { FilterImplementation } from "./abstract.js";
+import { FilterBudget } from "./budget.js";
 import type { AllFilter, AnyFilter, Filter } from "./types.js";
 import { SqlFilterImplementation } from "./sql.js";
 import { ExactFilterImplementation, PrefixFilterImplementation, SuffixFilterImplementation } from "./string.js";
@@ -24,9 +25,31 @@ const MAX_FILTER_COUNT = 100;
  */
 const MAX_FILTER_TOTAL = 1000;
 /**
+ * Characters of the names and values of a definition at most: what bounds the time to build it
+ */
+const MAX_FILTER_SIZE = 16384;
+/**
  * The definition being built: the levels of `FiltersHelper.get` in progress and the filters counted
  */
 const building = { levels: 0, filters: 0 };
+
+/**
+ * Serialize a filter definition, without reading more of it than what is accepted
+ *
+ * @param definition - the filters
+ * @returns its JSON
+ * @throws Error when the definition is too large
+ */
+export function serializeFilters(definition: unknown): string {
+  let size = 0;
+  return JSON.stringify(definition, (key, value) => {
+    size += key.length + (typeof value === "string" ? value.length : 1);
+    if (size > MAX_FILTER_SIZE) {
+      throw new Error(`A filter definition holds at most ${MAX_FILTER_SIZE} characters`);
+    }
+    return value;
+  });
+}
 
 /**
  * Build the filters nested in an `all` or `any`
@@ -69,12 +92,7 @@ export class AllFilterImplementation extends FilterImplementation<AllFilter> {
    * @override
    */
   match(event: CloudEvent): boolean {
-    for (const filter of this.filters) {
-      if (!filter.match(event)) {
-        return false;
-      }
-    }
-    return true;
+    return FilterBudget.match(this, () => this.filters.every(filter => filter.match(event)));
   }
 }
 
@@ -101,12 +119,7 @@ export class AnyFilterImplementation extends FilterImplementation<AnyFilter> {
    * @override
    */
   match(event: CloudEvent): boolean {
-    for (const filter of this.filters) {
-      if (filter.match(event)) {
-        return true;
-      }
-    }
-    return false;
+    return FilterBudget.match(this, () => this.filters.some(filter => filter.match(event)));
   }
 }
 
@@ -132,7 +145,7 @@ export class FiltersHelper {
    * @param filter - the filter definition
    * @param depth - nesting level of the filter, for the ones inside `all` and `any`
    * @returns the resolved filter implementation
-   * @throws Error when the type is unknown, or the definition holds too many filters
+   * @throws Error when the type is unknown, or the definition is too large or holds too many filters
    */
   static get<T extends Filter>(filter: T, depth: number = 0): FilterImplementation<Filter> {
     const type = filter && typeof filter === "object" ? Object.keys(filter).pop() : undefined;
@@ -140,6 +153,7 @@ export class FiltersHelper {
       throw new Error(`Unsupported filter type '${type}'`);
     }
     if (building.levels === 0) {
+      serializeFilters(filter);
       building.filters = 0;
     }
     if (++building.filters > MAX_FILTER_TOTAL) {
@@ -147,7 +161,9 @@ export class FiltersHelper {
     }
     building.levels++;
     try {
-      return <FilterImplementation<T>>new FilterImplementations[type](filter, depth).optimize();
+      const build = () => <FilterImplementation<T>>new FilterImplementations[type](filter, depth).optimize();
+      // The constant parts of the expressions are evaluated here, in one budget for the definition
+      return building.levels === 1 ? new FilterBudget().run(build) : build();
     } finally {
       building.levels--;
     }

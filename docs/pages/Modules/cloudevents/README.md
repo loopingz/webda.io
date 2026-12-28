@@ -95,14 +95,21 @@ A `PubSubService<CloudEvent>` on a Knative Eventing Broker: `sendMessage` posts 
 `exact`, `prefix`, `suffix`, `all`, `any` and `sql` (CloudEvents SQL). The filters of a subscription are written by the
 subscriber, so they are bounded: a `sql` expression holds at most 4096 characters, 512 tokens and 32 levels of
 parentheses or chained `NOT`; `all` and `any` hold at most 100 filters and nest at most 8 levels, and a definition holds
-at most 1000 filters in total. A `LIKE` pattern holds at most 256 characters, a run of `%` counting for one. A filter
-outside of these bounds, of an unknown dialect or calling an unknown function is refused when it is built: build the
-filters (`FiltersHelper.get({ all: filters })`) when a subscription is created to refuse it there.
+at most 1000 filters and 16384 characters in total. A `LIKE` pattern holds at most 256 characters, a run of `%` counting
+for one. A filter outside of these bounds, of an unknown dialect or calling an unknown function is refused when it is
+built: build the filters (`FiltersHelper.get({ all: filters })`) when a subscription is created to refuse it there.
 
 In a `LIKE` pattern, `%` is any run of characters, `_` exactly one character, `\%` and `\_` the characters themselves.
-Only a string is `LIKE` a pattern. A match makes at most one million comparisons on a value of at most 65536 characters:
-over either limit the expression fails. An expression that fails on an event (also a function called on a missing
-attribute) does not match it, whether the condition is negated or not.
+Only a string is `LIKE` a pattern. An expression that fails on an event (a function called on a missing attribute, a
+`LIKE` on a value of more than 65536 characters, a function that would produce a longer string) does not match it,
+whether the condition is negated or not. An attribute that is not a string, a number or a boolean, such as an object in
+`data`, has no value in an expression.
+
+**The work done for one event is bounded.** All the filters of a definition share a budget of one million steps
+(`FilterBudget.MAX_STEPS`), a step being about one character read or compared. `LIKE`, the functions, the comparisons
+and each token of an expression draw from it. When it runs out, the whole definition does not match the event, and a
+warning is logged once. On a recent laptop the budget is about 5 ms of processor time, and the first event of a
+subscription object also pays to build its filters, up to about 70 ms for the largest definition.
 
 ### Subscriptions
 
@@ -124,13 +131,16 @@ Override `getSinkPolicy()` to accept more or less, and call `checkSink()` when a
 refuse a sink early (the resolved address is checked again on every delivery):
 
 ```typescript
-import { type OutboundPolicy } from "@webda/utils";
+import { Service } from "@webda/core";
+import { checkOutboundPolicy, type OutboundPolicy } from "@webda/utils";
+
+// Sinks inside the cluster network, on top of the public ones
+const SINK_POLICY: OutboundPolicy = { protocols: ["http:", "https:"], allowedNetworks: ["10.0.0.0/8"] };
+// Or only the hosts of known partners: { allowedHosts: ["hooks.partner.com", "*.example.com"] }
 
 class WebhookSubscription extends SubscriptionMixIn(UuidModel) {
   getSinkPolicy(): OutboundPolicy {
-    // Sinks inside the cluster network, on top of the public ones
-    return { protocols: ["http:", "https:"], allowedNetworks: ["10.0.0.0/8"] };
-    // Or only the hosts of known partners: { allowedHosts: ["hooks.partner.com", "*.example.com"] }
+    return SINK_POLICY;
   }
 
   // The filters say what the subscriber wants, not what it may see: decide it here
@@ -139,7 +149,23 @@ class WebhookSubscription extends SubscriptionMixIn(UuidModel) {
     return (await Order.ref(event.subject).get())?.canAct(owner, "get") === true;
   }
 }
+
+// The service that delivers the events
+class WebhookService extends Service {
+  async init(): Promise<this> {
+    // A mistake in the policy stops the application here, instead of refusing every delivery
+    checkOutboundPolicy(SINK_POLICY);
+    return super.init();
+  }
+}
 ```
+
+An error of `checkSink()` with the code `POLICY_INVALID` is a mistake of your policy: do not show it to the subscriber.
+
+`emit` evaluates the filters of each subscription in its own turn of the event loop, whether you call it for one
+subscription after the other or for all of them at once, so the process keeps serving between two evaluations. A loop on
+`match(event)` does not do that. The total work of an event still grows with the number of subscriptions: limit how many
+a subscriber may create.
 
 Nothing asks the owner of a sink whether it agrees to receive events. When the subscribers are not trusted, restrict
 `allowedHosts`, or verify that the subscriber owns the sink before you store the subscription.

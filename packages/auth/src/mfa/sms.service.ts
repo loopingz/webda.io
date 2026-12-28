@@ -1,5 +1,13 @@
 import crypto from "node:crypto";
-import { type MFA, MfaNotEnabled, type SmsSender, Throttled, useApplication, useDynamicService } from "@webda/core";
+import {
+  type MFA,
+  MfaNotEnabled,
+  type SmsSender,
+  Throttled,
+  useApplication,
+  useCrypto,
+  useDynamicService
+} from "@webda/core";
 import { Duration } from "@webda/utils";
 import { InvalidPhone } from "../errors.js";
 import { SecondFactorParameters, SecondFactorService } from "./secondfactor.service.js";
@@ -28,7 +36,7 @@ export class SmsMfaParameters extends SecondFactorParameters {
 export interface SmsFactorData {
   /** Phone number in E.164 format */
   phone: string;
-  /** SHA-256 hash of the current code, cleared once used */
+  /** HMAC of the current code with a key of the `CryptoService`, cleared once used */
   hash?: string;
   /** Expiry of the current code (ms) */
   expiresAt?: number;
@@ -57,15 +65,6 @@ export function normalizePhone(phone: unknown): string | undefined {
  */
 export function maskPhone(phone: string): string {
   return `${phone.slice(0, 2)}${"*".repeat(Math.max(phone.length - 4, 0))}${phone.slice(-2)}`;
-}
-
-/**
- * Hash code
- * @param code - submitted or generated code
- * @returns the SHA-256 hash of the code
- */
-function hashCode(code: string): string {
-  return crypto.createHash("sha256").update(code).digest("hex");
 }
 
 /**
@@ -101,6 +100,19 @@ export class SmsMfaService extends SecondFactorService<SmsMfaParameters> {
       throw new Error(`${this.getName()} requires an SMS sender service named "${this.parameters.sender}"`);
     }
     return this;
+  }
+
+  /**
+   * What the digest of a code covers: a code has too few values for a plain hash, and its digest is only valid for
+   * the owner, the phone and the challenge it was sent for
+   * @param mfa - the MFA behavior
+   * @param phone - phone the code is sent to
+   * @param expiresAt - expiry of the code (ms)
+   * @param code - generated or submitted code
+   * @returns the text to authenticate with the `CryptoService`
+   */
+  protected signedCode(mfa: MFA, phone: string, expiresAt: number, code: string): string {
+    return JSON.stringify([this.method, (mfa as any).parent?.instance?.getUUID?.(), phone, expiresAt, code]);
   }
 
   /**
@@ -154,7 +166,9 @@ export class SmsMfaService extends SecondFactorService<SmsMfaParameters> {
       .padStart(digits, "0");
     const expiresIn = new Duration(this.parameters.ttl).toSeconds();
     const now = Date.now();
-    await factor!.data.set({ phone: data.phone, hash: hashCode(code), expiresAt: now + expiresIn * 1000, sentAt: now });
+    const expiresAt = now + expiresIn * 1000;
+    const hash = await useCrypto().hmac(this.signedCode(mfa, data.phone, expiresAt, code));
+    await factor!.data.set({ phone: data.phone, hash, expiresAt, sentAt: now });
     const app = this.parameters.app ?? useApplication()?.getPackageDescription()?.name ?? "Webda";
     await this.sender.send(
       data.phone,
@@ -164,7 +178,7 @@ export class SmsMfaService extends SecondFactorService<SmsMfaParameters> {
   }
 
   /**
-   * Check a code against the current one: unexpired, constant-time hash compare, single use. Confirming the
+   * Check a code against the current one: unexpired, constant-time digest compare, single use. Confirming the
    * enrollment verifies the phone: `phoneVerifiedAt` is set on owners declaring it
    * @param mfa - the MFA behavior
    * @param code - submitted code
@@ -179,9 +193,7 @@ export class SmsMfaService extends SecondFactorService<SmsMfaParameters> {
     if (!data?.hash || !data.expiresAt || Date.now() > data.expiresAt) {
       return false;
     }
-    const stored = Buffer.from(data.hash, "hex");
-    const submitted = Buffer.from(hashCode(code.trim()), "hex");
-    if (!crypto.timingSafeEqual(stored, submitted)) {
+    if (!(await useCrypto().hmacVerify(this.signedCode(mfa, data.phone, data.expiresAt, code.trim()), data.hash))) {
       return false;
     }
     await factor.data.set({ phone: data.phone, sentAt: data.sentAt });

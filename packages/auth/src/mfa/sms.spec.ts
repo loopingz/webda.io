@@ -1,5 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
+import { createHash } from "node:crypto";
 import { DebugSmsSender, MFA, runAsSystem, useApplication, useService, WebdaError } from "@webda/core";
 import { WEBDA_STORAGE } from "@webda/models";
 import type { TestApplication } from "@webda/core/lib/test/objects.js";
@@ -200,6 +201,29 @@ class SmsMfaTest extends AuthTest {
     } finally {
       this.sms.parameters.ttl = ttl;
     }
+  }
+
+  @test
+  async codesAreStoredWithAKeyedDigest() {
+    const { ctx, email, password } = await this.enrolledUser();
+    await this.op("Auth.Logout", {}, ctx);
+    await this.op("Auth.Email.Login", { email, password }, ctx);
+    await this.op("User.Mfa.Challenge", { method: "sms" }, ctx);
+    const sent = this.lastCode();
+    const user: any = await this.auth.getUserModel().ref(ctx.getSession().userId).get();
+    const factor = user.mfa.getFactor("sms");
+    const data = await factor.data.get();
+    // Hashing the possible codes does not find it
+    assert.notStrictEqual(data.hash, createHash("sha256").update(sent).digest("hex"));
+    assert.strictEqual(await this.sms.check(user.mfa, sent), true);
+    // The digest is only valid for its phone and its challenge
+    for (const change of [{ phone: "+15550100090" }, { expiresAt: data.expiresAt + 1 }]) {
+      await factor.data.set({ ...data, ...change });
+      assert.strictEqual(await this.sms.check(user.mfa, sent), false, JSON.stringify(change));
+    }
+    // A digest stored by an earlier version is refused
+    await factor.data.set({ ...data, hash: createHash("sha256").update(sent).digest("hex") });
+    assert.strictEqual(await this.sms.check(user.mfa, sent), false);
   }
 
   @test

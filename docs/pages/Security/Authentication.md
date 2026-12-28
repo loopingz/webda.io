@@ -500,8 +500,9 @@ Security notes:
   offer TOTP alongside it (`methods: ["totp", "sms"]`) and keep recovery codes.
 - The phone is never output: it is stored in the encrypted factor data (`EncryptedField`, `CryptoService`) and answered
   masked. Logs of `DebugSmsSender` contain the phone and the code: do not use it in production.
-- Codes come from `crypto.randomInt`, are stored as SHA-256 hashes inside the encrypted factor data, compared in
-  constant time, expire after `ttl` and are single use (cleared on success).
+- Codes come from `crypto.randomInt`. Only an HMAC of the code, with a key of the `CryptoService`, is stored inside the
+  encrypted factor data: it covers the user, the phone and the challenge. Codes are compared in constant time, expire
+  after `ttl` and are single use (cleared on success).
 - Wrong codes count in the same `_mfaAttempts` lock-out as TOTP; `resendDelay` limits the SMS sent per factor.
 
 ### Extending SecondFactorService

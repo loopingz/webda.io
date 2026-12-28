@@ -182,13 +182,35 @@ describe("Redactor strings", () => {
       maxStringLength: 1e6,
       patterns: { ssnBare: true, entropy: true, iban: true, email: true, phone: true }
     });
-    const start = process.hrtime.bigint();
+    /**
+     * Tell if the time of a function grows faster than what it reads
+     *
+     * The time that counts is the one of the processor, the lowest of a few runs: other programs do not change it much
+     * @param run - the function
+     * @param text - what it reads
+     * @returns true if four times the text takes more than eight times the time: sixteen is a square
+     */
+    const isQuadratic = (run: (text: string) => void, text: string) => {
+      const measure = (length: number) => {
+        const part = text.substring(0, length);
+        const times = [1, 2, 3].map(() => {
+          const start = process.threadCpuUsage();
+          run(part);
+          const { user, system } = process.threadCpuUsage(start);
+          return user + system;
+        });
+        return Math.min(...times);
+      };
+      return [1, 2, 3, 4, 5].every(() => measure(text.length) > 8 * Math.max(measure(text.length / 4), 100));
+    };
+    expect(isQuadratic(text => text.replace(/a+b/g, ""), "a".repeat(8e3))).toBe(true);
     for (const text of hostile) {
-      all.redactString(text);
+      expect(
+        isQuadratic(part => all.redactString(part), text.substring(0, 1e5)),
+        text.substring(0, 30)
+      ).toBe(false);
     }
-    // A quadratic pattern needs tens of seconds for one of these, a linear one milliseconds
-    expect(Number(process.hrtime.bigint() - start) / 1e9).toBeLessThan(15);
-  });
+  }, 120000);
 
   it("can be turned off", () => {
     const off = toRedactor(false);
@@ -228,6 +250,21 @@ describe("Redactor keys", () => {
     expect(new Redactor().getKeyKind("session")).toBe("secret");
   });
 
+  // A name of a secret, then an environment, a role or a rank
+  const SUFFIXED = [
+    "DB_PASSWORD",
+    "API_KEY",
+    "CLIENT_SECRET",
+    "ACCESS_TOKEN",
+    "PRIVATE_KEY",
+    "SESSION_COOKIE",
+    "CREDENTIALS"
+  ].flatMap(name =>
+    "PROD DEV STAGING LIVE TEST US EU PRIMARY BACKUP ADMIN READONLY CI MASTER DEFAULT ROOT A B LEGACY V2 2 OLD NEW"
+      .split(" ")
+      .map(suffix => `${name}_${suffix}`)
+  );
+
   const HIDDEN = {
     secret:
       "newPassword user_password PGPASSWORD mypassword DB-PASSWD passwordHash password_2 passwordConfirmation " +
@@ -236,50 +273,66 @@ describe("Redactor keys", () => {
       "sessionToken id_token idTokenValue X-Amz-Security-Token csrftoken tokens apiKey APIKey OPENAI_API_KEY x-api-key " +
       "private_key privateKeyPem sessionId session.id userSession x-auth registryAuth authHeader proxy-authorization " +
       "set-cookie cookieHeader cookies credentials awsCredentials x-hub-signature-256 userPin pin_code pinNumber " +
-      "smsOtp userJWT connect.sid db_pass dbPass DB_PASS adminPwd",
-    card: "card user_card_number userCardNumber cardNumber2 creditCard creditcardnumber customerPAN card_no cvv2 cardCvc",
+      "smsOtp userJWT connect.sid db_pass dbPass DB_PASS adminPwd " +
+      "clientSecretProd passwordProd PGPASSWORD_PROD dbPassProd DB_PWD_LIVE apiKeyLive jwtProd pinBackup sessionAdmin " +
+      "passwordPlaintext passwordAgain privateKeyContent secretBytes secretAnswer authorizationCode apiKeyHeader " +
+      "tokenResponse tokenA cookieJar secret_id sessionId2 accessKeyId1 refreshTokens pins otps backupCodes recovery_codes verificationCode " +
+      "smsCode mfaCode passwords secrets apiKeys session_ids tokensProd passwordNameNew",
+    card:
+      "card user_card_number userCardNumber cardNumber2 creditCard creditcardnumber customerPAN card_no cardno cvv2 " +
+      "cardCvc cvvs securityCode cardNumberFull CARD_NUMBER_TEST creditCardInfo",
     ssn:
       "ssn customerSsn customer_ssn customer-ssn userSSN userSSNs customerssn SSNNumber ssn_number ssnNo taxId " +
-      "tax_id_number employeeTIN taxpayerId socialSecurityNumber social_security_number social-security-no SocialSecurity"
+      "tax_id_number employeeTIN taxpayerId socialSecurityNumber social_security_number social-security-no " +
+      "SocialSecurity ssnRaw taxId2 tax_id_2 ssn_formatted taxIds tins socialSecurityFull"
   };
 
   const READABLE =
     "passwordPolicy password_length passwordResetUrl cardinality cardType cardHolderName discard discardNumber " +
     "dashboard postcard ssnFieldLabel ssnLast4 tokenCount token_type token_uri tokenUrl tokenTtl tokenFile " +
-    "tokenBodyFields tokenQueryParam token_lifetime_seconds tokenNumber secretVersion secretRef secretName " +
-    "cookieName cookieOptions credentialProfiles credential_source " +
-    "sessionTimeout sessionIdContext maxSessions sessionNumber authMethod authSource authenticator author " +
+    "tokenBodyFields tokenQueryParam token_lifetime_seconds secretVersion secretRef secretName password_policy_2 " +
+    "cookieName cookieOptions credentialProfiles credential_source tokenizer Tokenizer " +
+    "sessionTimeout sessionIdContext maxSessions authMethod authSource authenticator author " +
     "authorizationServers authorized_uris oauth oauth2 googleOAuth requireAuthentication rejectUnauthorized " +
     "unauthenticated www-authenticate signatureVersion apiKeyName privateKeyEncoding privateKeyEngine publicKey " +
     "publicKeys primaryKey partitionKey foreignKeys keySeparator keyId keyring siteKey eventKey kmsKeyId " +
     "pinned mapping spanId panel company expand sidebar inside routing martin syntaxId SyntaxID taxRate " +
-    "bypass compass compassPoint passed passThrough jwtOptions totpEnabledAt totpLastStep keepCardLast4";
+    "bypass compass compassPoint passed passThrough jwtOptions totpEnabledAt totpLastStep keepCardLast4 " +
+    "sortKey idempotencyKey foreignKey cacheKey statusCode countryCode zipCode errorCode objectKey routingKey hashKey " +
+    "rangeKey shardKey key keys kid passthrough pass_count passRate passwordExpiresAt tokenEndpoint tokenUsage " +
+    "tokenExpiry tokenAge passwordHint passwordRequired passwordEnabled passwordAttempts signatureAlgorithm " +
+    "maxTokens totalTokens inputTokens outputTokens prompt_tokens completion_tokens cache_read_input_tokens " +
+    "expiresIn authorId authenticated authority authType sessionCount sessionDuration sessionName cardBrand " +
+    "cardHolder scorecard wildcard span japan cookieDomain spin signed side design credentialsMode etag tokenId " +
+    "assn lessn issn print_issn taxIdType bearerFormat tokenVersion base64 hash digest total";
 
-  it("reads the words of a key: the last ones decide", () => {
+  it("finds a name anywhere in a key, unless the last word describes it", () => {
     const redactor = new Redactor();
+    expect(SUFFIXED).toHaveLength(154);
+    const tables = { ...HIDDEN, secret: `${HIDDEN.secret} ${SUFFIXED.join(" ")}` };
     for (const kind of ["secret", "card", "ssn"] as const) {
-      for (const key of HIDDEN[kind].split(" ")) {
+      for (const key of tables[kind].split(" ")) {
         expect(redactor.getKeyKind(key), key).toBe(kind);
         const marker = `[REDACTED:${kind}]`;
-        expect(redactor.redact({ [key]: "x1y2z3" }), key).toEqual({ [key]: marker });
-        if (!/(?:token|cookie)s$/.test(key)) {
-          expect(redactor.redact({ [key]: 123456789, a: 1 }), key).toEqual({ [key]: marker, a: 1 });
-          expect(redactor.redactString(JSON.stringify({ [key]: 123456789 })), key).not.toContain("6789");
-          expect(redactor.redactString(`${key}: 123456789`), key).not.toContain("6789");
+        for (const value of ["x1y2z3", 123456789, 123456789n, [123456789], ["123456789"], { a: 123456789 }]) {
+          expect(redactor.redact({ [key]: value, a: 1 }), key).toEqual({ [key]: marker, a: 1 });
+          if (typeof value !== "bigint") {
+            const json = JSON.stringify({ [key]: value });
+            expect(redactor.redactString(json), key).toBe(
+              typeof value === "string" ? `{"${key}":"${marker}"}` : `{"${key}":${marker}}`.replace('""', '"')
+            );
+          }
         }
-        expect(redactor.redact({ [key]: 123456789n }), key).toEqual({ [key]: marker });
-        expect(redactor.redactString(JSON.stringify({ [key]: "123456789" })), key).not.toContain("6789");
-        expect(redactor.redactString(`${key}=123456789`), key).not.toContain("6789");
+        for (const text of [`${key}: 123456789`, `${key}=123456789`, inspect({ [key]: [123456789, 2] })]) {
+          expect(redactor.redactString(text), key).not.toContain("6789");
+        }
       }
     }
+    expect(redactor.redactString("DB_PASSWORD_PROD: hunter")).toBe("DB_PASSWORD_PROD: [REDACTED:secret]");
     for (const key of READABLE.split(" ")) {
       expect(redactor.getKeyKind(key), key).toBeUndefined();
       const text = `${key}=x1y2 ${key}: 12 {"${key}":"x1y2"}`;
       expect(redactor.redactString(text)).toBe(text);
-    }
-    for (const key of ["maxTokens", "prompt_tokens", "tokens", "secrets"]) {
-      const usage = { [key]: 512 };
-      expect(redactor.redact(usage)).toBe(usage);
     }
   });
 
@@ -306,7 +359,7 @@ describe("Redactor keys", () => {
       user: "bob",
       password: "hunter2",
       empty: { password: "", token: null, secret: undefined, session: true },
-      nested: { list: [{ Authorization: "Bearer x", accept: "*/*" }], token: { a: 1 }, pin: 1234, tokens: 12 },
+      nested: { list: [{ Authorization: "Bearer x", accept: "*/*" }], token: { a: 1 }, pin: 1234, maxTokens: 12 },
       employeeId: 42,
       big: 12n,
       cvv: 12n
@@ -319,7 +372,7 @@ describe("Redactor keys", () => {
         list: [{ Authorization: "[REDACTED:secret]", accept: "*/*" }],
         token: "[REDACTED:secret]",
         pin: "[REDACTED:secret]",
-        tokens: 12
+        maxTokens: 12
       },
       employeeId: "[REDACTED:secret]",
       big: 12n,
@@ -872,7 +925,7 @@ describe("Redactor name and value pairs", () => {
       [{ name: "city", value: "Paris" }],
       [{ name: "password" }, { value: "x1" }],
       [{ value: "x1" }, { name: "password" }],
-      [{ name: "tokens", value: 12 }],
+      [{ name: "maxTokens", value: 12 }],
       [{ name: 5, value: "x1" }],
       [{ name: "password", other: "x1" }]
     ]) {
@@ -926,6 +979,7 @@ describe("Redactor pairs in strings", () => {
       'password="hunter22',
       '{"tokens":["hunter22", "hunter23',
       "Authorization: hunter22",
+      'tokens: ["hunter22", "hunter23',
       "0.5 password: hunter22",
       'token="a\\"hunter22"',
       "https://hunter22token1@example.com/x",
@@ -937,8 +991,8 @@ describe("Redactor pairs in strings", () => {
     }
     expect(redactor.redactString("cvv=123")).toBe("cvv=[REDACTED:card]");
     expect(redactor.redactString("pin=1234")).toBe("pin=[REDACTED:secret]");
-    expect(redactor.redactString('{"password":12345678,"cvv":123,"tokens":12}')).toBe(
-      '{"password":[REDACTED:secret],"cvv":[REDACTED:card],"tokens":12}'
+    expect(redactor.redactString('{"password":12345678,"cvv":123,"maxTokens":12}')).toBe(
+      '{"password":[REDACTED:secret],"cvv":[REDACTED:card],"maxTokens":12}'
     );
     expect(redactor.redactString("curl -H 'Cookie: a=b; c=d' https://x")).toBe(
       "curl -H 'Cookie: [REDACTED:secret]' https://x"
@@ -955,7 +1009,7 @@ describe("Redactor pairs in strings", () => {
       "Reading session: timeout.",
       "{ token: undefined, password: null, secret: '' }",
       "{ session: true, token: [Object], cookie: {} }",
-      '{"tokens":512,"secretVersion":3}',
+      '{"inputTokens":512,"secretVersion":3}',
       "if (token == null) return",
       "(token => 1)",
       "at load (/app/session/cookie.ts:160:12)",

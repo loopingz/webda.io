@@ -421,8 +421,8 @@ string, are replaced by a marker such as `[REDACTED:secret]`. What you will noti
 
 - a value you used to read in the logs is now a marker: add the key to `allowKeys`, or turn the pattern off, in the
   `redaction` parameter of a logger service — see [Redaction](../Modules/core/Logging.md#redaction);
-- the last words of a key decide: `customerSsn` or `userSession` are hidden, `tokenUrl` or `passwordPolicy` are not, and
-  `allowKeys` compares the whole key;
+- a key is hidden when the words of a sensitive name are anywhere in it, `customerSsn` or `DB_PASSWORD_PROD`, unless its
+  last word describes the secret, `tokenUrl` or `passwordPolicy`. `allowKeys` compares the whole key;
 - the `value` of a `{ name, value }` or `{ key, value }` object is hidden when the name is the one of a secret, and
   some lines of numbers are taken for a card number: the [rates](../Modules/workout/README.md#redaction-of-logged-data)
   are documented;

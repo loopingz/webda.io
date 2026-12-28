@@ -492,6 +492,25 @@ now live as long as a session can (`maxLifetime`). A logout that cannot be recor
 client that kept a session cookie after a logout to use it again gets an anonymous session. `jwt.expiresIn` of the
 session manager is no longer read: the lifetime is `cookie.maxAge`.
 
+## Fail2Ban defaults, addresses and storage
+
+- **Default rules.** `auth-bruteforce` no longer matches `POST /auth...` answered `401` or `403`: it counts the
+  authentication failures that are reported (`match.authenticationFailure`), on every transport, and its ban has
+  the `captcha` action. `404-scan` is no longer a default: add the exported `NOT_FOUND_SCAN_RULE` to `rules` to
+  keep it. A configuration with its own `rules` is not changed. See
+  [the module page](../Modules/fail2ban/README.md#default-rule-and-authentication-failures).
+- **IPv6.** Keys of IPv6 clients are networks (`ip:2001:db8:1:2::/64`), `ipv6PrefixLength` bits long. A custom
+  storage sees these keys; `ban`, `unban`, `isBanned` and `getBan` accept an address and resolve it to its network.
+- **Storage.** `CacheFail2BanStorage` now enforces `maxCacheEntries` and drops the oldest counters, and the bans that
+  expire first, over it. `banStorage: "store"` keeps the bans in the store of `Webda/Fail2BanEntry`. The `increment` of a
+  custom storage must be atomic and accept a weight of `0` (read) and `-1`.
+- **Commands.** `webda fail2ban status`, `ban` and `unban` exit with `1` when the bans are in memory: they answered as if
+  they had acted, but the server is another process. Use `banStorage: "store"`, or `operatorPermission` and the
+  `ListBans` and `Unban` operations. See [Operators](../Modules/fail2ban/README.md#operators).
+- **gRPC and MCP.** The context of an operation called through gRPC or an MCP tool has the client address, and an
+  operation run over MCP HTTP always has an `HttpContext` (host, path and address; headers still only those of
+  `forwardHeaders`), where `getHttpContext()` was `undefined` without `forwardHeaders`.
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below

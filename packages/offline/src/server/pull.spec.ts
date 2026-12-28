@@ -250,6 +250,32 @@ class PullTest extends SyncTest {
   }
 
   @test
+  async snapshotTokensAreSealed() {
+    for (const title of ["a", "b", "c"]) await Note.create({ title, status: "open" } as any);
+    this.sync.getParameters().pageSize = 1;
+    const snapshot = (scope: any, continuationToken: any, user: string) =>
+      this.op("Sync.Snapshot", { scope, continuationToken }, user);
+    const { continuationToken: token } = await snapshot(MINE[0], undefined, "alice");
+    // Not the token of the store, and not one of it
+    assert.ok(token.length > 60);
+    for (const forged of ["1", "2", `${token}x`]) {
+      await assert.rejects(() => snapshot(MINE[0], forged, "alice"), /Invalid continuation token/);
+    }
+    // Another caller, another query, another model
+    await assert.rejects(() => snapshot(MINE[0], token, "bob"), /Invalid continuation token/);
+    await assert.rejects(
+      () => snapshot({ model: "Test/Note", query: "status = 'closed'" }, token, "alice"),
+      /Invalid continuation token/
+    );
+    await assert.rejects(() => snapshot({ ...MINE[0], model: "Test/Tag" }, token, "alice"));
+    assert.strictEqual((await snapshot(MINE[0], token, "alice")).objects.length, 1);
+    await assert.rejects(
+      () => snapshot({ model: "Test/Note", query: "OFFSET '1'" }, undefined, "alice"),
+      /cannot contain LIMIT, OFFSET or ORDER BY/
+    );
+  }
+
+  @test
   async scopeQueryIsNotSanitizedItsLiteralsAre() {
     // Written by a client: `title` is stored with the default sanitization, `body` as sent (`@sanitize none`)
     const uuid = "55555555-5555-4555-8555-555555555555";

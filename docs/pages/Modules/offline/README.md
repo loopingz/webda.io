@@ -71,6 +71,10 @@ and release its watcher; keeping the stream open through proxies is the REST tra
 
 Map `Webda/SyncChange` to a store like any model. Operations: `Sync.Pull`, `Sync.Snapshot`, `Sync.Push`, `Sync.Watch`
 (`POST /sync/pull`, `/sync/snapshot`, `/sync/push`, `/sync/watch`), subject to operation permissions and IAM policies.
+
+The `continuationToken` of a snapshot is opaque: it is bound to the scope and the user and expires after an hour, like the
+one of a query. An invalid one is a `400`, and the snapshot starts again. The deltas of a `Sync.Push` share the
+[limits](../versioning/README.md#limits) of `@webda/versioning`: a mutation past them is rejected.
 The routes are relative to the REST transport `url`: with `"url": "/api/"`, they are `/api/sync/...` and the client
 `baseUrl` must end with `/api`.
 

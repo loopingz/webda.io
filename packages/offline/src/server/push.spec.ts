@@ -12,6 +12,46 @@ class PushTest extends SyncTest {
     return (await this.op("Sync.Push", { mutations }, userId)).results;
   }
 
+  @test({ timeout: 60000 })
+  async deltasAreCheckedAndTheirCostIsBoundedPerRequest() {
+    const note = await Note.create({ title: "a", body: "a\n".repeat(15000) } as any);
+    const mutation = (id: number, patch: any) => ({
+      mutationId: `bounded${id}`,
+      ref: { model: "Test/Note", key: note.uuid },
+      baseRev: 1,
+      op: "patch",
+      patch: { __versioning: 1, ...patch }
+    });
+    const status = async (patches: any[]) =>
+      (await this.push(patches.map((p, i) => mutation(i, p)))).map(r => r.status);
+    // Not a delta: refused, and the others of the request are handled
+    assert.deepStrictEqual(
+      await status([{ ops: "x" }, { ops: { title: "x" } }, { ops: 5 }]),
+      Array(3).fill("rejected")
+    );
+    // Hunks that fit nowhere: looking for their place costs one budget for the request, not one per mutation
+    const lines = [...Array(500).fill(" a"), "-b", "+c"];
+    const hunk = { oldStart: 1, oldLines: 501, newStart: 1, newLines: 501, lines };
+    const spent: number[] = [];
+    const run = this.sync["deltaBudget"].run;
+    this.sync["deltaBudget"].run = function counted(budget: any, callback: any) {
+      return run.call(this, budget, async () => {
+        await callback();
+        spent.push(budget.used);
+      });
+    } as any;
+    try {
+      const patches = Array(20).fill({ stringHunks: { "/body": { hunks: [hunk] } } });
+      assert.deepStrictEqual(await status(patches), Array(20).fill("rejected"));
+    } finally {
+      delete (this.sync["deltaBudget"] as any).run;
+    }
+    assert.strictEqual(spent.length, 1);
+    assert.ok(spent[0] > 0 && spent[0] <= 2_000_000, `${spent[0]} steps`);
+    assert.strictEqual(((await Note.ref(note.uuid).get()) as any)._rev, 1);
+    assert.deepStrictEqual(await status([{ ops: { title: ["a", "b"] } }]), ["ok"]);
+  }
+
   @test
   async createWithClientKey() {
     const uuid = "11111111-1111-4111-8111-111111111111";

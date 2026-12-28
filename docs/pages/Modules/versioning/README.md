@@ -29,6 +29,8 @@ pnpm add @webda/versioning
 |---|---|---|
 | `stringStrategy` | `Record<path, "line" \| "replace">` | Override the string diff strategy per JSON pointer path |
 | `arrayId` | `Record<path, string>` | Field name used to identify array items by identity (enables move/insert/delete detection) |
+| `limits` | `Partial<VersioningLimits>` | Limits of the work of the call, see [Limits](#limits) |
+| `budget` | `VersioningBudget` | Budget shared by several calls, used in place of `limits` |
 
 ## Usage
 
@@ -70,6 +72,35 @@ const resolved = fromGitMarkers(edited, mergeResult);
 import { CoreModelAdapter } from "@webda/versioning/coremodel";
 
 const r = CoreModelAdapter.merge3(baseModel, oursModel, theirsModel);
+```
+
+## Limits
+
+`diff`, `patch`, `reverse` and `merge3` do a bounded amount of work, so they can be given documents and deltas written by
+a client:
+
+| Limit      | Default      | Past it                                                                                    |
+| ---------- | ------------ | ------------------------------------------------------------------------------------------ |
+| `maxSize`  | `10,000,000` | a document or a delta with more characters of JSON is refused                              |
+| `maxDepth` | `256`        | a deeper document or delta is refused                                                      |
+| `maxSteps` | `2,000,000`  | comparisons stop, about a second at most: the result is coarse, or refused when it cannot be |
+
+A refusal is a `VersioningError` with the code `LIMIT_EXCEEDED`. A **coarse result** is exact but larger: a text gets one
+hunk from its first changed line to its last one, an array is replaced as a whole, a text changed on both sides of a merge
+is one conflict.
+
+`patch` checks a delta before it applies it: a form that `diff` does not produce is refused with `BAD_FORMAT`, a change
+outside the document with `STRATEGY_MISMATCH`. The result is never larger than the document and the delta together.
+
+To bound several calls together, for instance the deltas of one request, share a budget:
+
+```typescript
+import { patch, VersioningBudget } from "@webda/versioning";
+
+const budget = new VersioningBudget({ maxSteps: 1_000_000 });
+for (const delta of deltas) {
+  document = patch(document, delta, { budget });
+}
 ```
 
 ## Reference

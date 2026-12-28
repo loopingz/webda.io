@@ -1,8 +1,10 @@
 import { create as createJdp } from "jsondiffpatch";
 
+import { budgetOf, type VersioningConfig } from "../config.js";
 import type { Delta, Path } from "../types.js";
 import { lineApply } from "../strings/line-diff.js";
 import { VersioningError } from "../errors.js";
+import { checkHunkMap, checkOps } from "./check-delta.js";
 import { escapeReservedKeys, unescapeReservedKeys } from "./reserved-keys.js";
 
 /**
@@ -75,21 +77,32 @@ export function getAtPointer(root: unknown, path: Path): unknown {
 
 /**
  * Apply a `Delta` to a value, producing the patched result.
+ *
+ * The delta may come from a client: its shape, its ranges and its cost are checked against the value before it is
+ * applied. The result is never larger than the value and the delta together.
  * @param a - the base value to patch
  * @param delta - the delta produced by `diff(a, b)`
+ * @param cfg - optional versioning config, for its limits
  * @returns the patched value equivalent to the original `b`
+ * @throws VersioningError BAD_FORMAT for a delta `diff()` cannot have produced, STRATEGY_MISMATCH for one made for
+ * another value, LIMIT_EXCEEDED for a value or a delta over the limits
  */
-export function patch<T>(a: T, delta: Delta): T {
-  if (delta.__versioning !== 1) {
+export function patch<T>(a: T, delta: Delta, cfg: VersioningConfig = {}): T {
+  if (delta?.__versioning !== 1) {
     throw new VersioningError("BAD_FORMAT", `unsupported delta format version`);
   }
-  const jdp = createJdp({});
+  const budget = budgetOf(cfg);
+  budget.measure(a);
+  budget.measure(delta);
   let result: unknown = a;
-  if (delta.ops) {
+  if (delta.ops !== undefined) {
     // escapeReservedKeys returns a copy, so `a` is not mutated
-    result = unescapeReservedKeys(jdp.patch(escapeReservedKeys(a), delta.ops));
+    const target = escapeReservedKeys(a);
+    checkOps(delta.ops, budget, { value: target });
+    result = unescapeReservedKeys(createJdp({}).patch(target, delta.ops));
   }
-  if (delta.stringHunks) {
+  if (delta.stringHunks !== undefined) {
+    checkHunkMap(delta.stringHunks);
     // Clone once before the loop; subsequent per-hunk writes mutate in place.
     result = structuredClone(result);
     for (const [path, hunks] of Object.entries(delta.stringHunks)) {
@@ -97,7 +110,7 @@ export function patch<T>(a: T, delta: Delta): T {
       if (typeof base !== "string") {
         throw new VersioningError("STRATEGY_MISMATCH", `patch: expected string at ${path}, got ${typeof base}`, path);
       }
-      result = setAtPointerMut(result, path, lineApply(base, hunks));
+      result = setAtPointerMut(result, path, lineApply(base, hunks, budget, path));
     }
   }
   return result as T;

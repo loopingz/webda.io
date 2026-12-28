@@ -19,9 +19,11 @@ import {
   sanitizeModelInput,
   sanitizeModelText,
   sanitizeQueryLiterals,
+  sealContinuationToken,
+  unsealContinuationToken,
   validateModelSchema
 } from "@webda/core";
-import { patch as applyDelta } from "@webda/versioning";
+import { patch as applyDelta, VersioningBudget } from "@webda/versioning";
 import { escape, QueryValidator } from "@webda/ql";
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
@@ -173,6 +175,10 @@ export class SyncService extends Service<SyncServiceParameters> {
    * The Sync.Push write in progress: only the events it raises carry its mutationId
    */
   protected pushContext = new AsyncLocalStorage<{ id: string; mutationId: string }>();
+  /**
+   * What is left to apply the deltas of the Sync.Push in progress
+   */
+  protected deltaBudget = new AsyncLocalStorage<VersioningBudget>();
   /**
    * Instance id used in seq
    */
@@ -473,7 +479,7 @@ export class SyncService extends Service<SyncServiceParameters> {
       assertFilterOnly(validator);
       assertVisibleFields(validator, useModel(scope.model));
       const parsed: any = validator.getQuery();
-      if (parsed.limit !== undefined || parsed.offset || parsed.orderBy?.length) {
+      if (parsed.limit !== undefined || parsed.continuationToken || parsed.orderBy?.length) {
         throw new WebdaError.BadRequest("Scope query cannot contain LIMIT, OFFSET or ORDER BY");
       }
       const sanitized = await sanitizeQueryLiterals(useModel(scope.model), validator);
@@ -599,8 +605,14 @@ export class SyncService extends Service<SyncServiceParameters> {
   async snapshot(scope: SyncScope, continuationToken?: string): Promise<SnapshotResponse> {
     const [valid] = await this.validateScopes([scope]);
     let query = `${valid.query} LIMIT ${this.parameters.pageSize}`;
+    // The token of a store names or counts objects, readable or not: the client gets it sealed, for this scope and user
+    const binding = {
+      model: `Sync.Snapshot:${valid.model}`,
+      query: valid.query,
+      user: useContext<OperationContext>().getCurrentUserId() || "anonymous"
+    };
     if (continuationToken) {
-      query += escape([" OFFSET ", ""], [continuationToken]);
+      query += escape([" OFFSET ", ""], [await unsealContinuationToken(continuationToken, binding)]);
     }
     // Not queryModelWithPermissions: it drops the token when its scan budget finds no readable row
     const res = await (useModel(valid.model) as any).query(query);
@@ -610,7 +622,9 @@ export class SyncService extends Service<SyncServiceParameters> {
     }
     return {
       objects,
-      continuationToken: res.continuationToken || undefined
+      continuationToken: res.continuationToken
+        ? await sealContinuationToken(String(res.continuationToken), binding)
+        : undefined
     };
   }
 
@@ -633,9 +647,12 @@ export class SyncService extends Service<SyncServiceParameters> {
       throw new WebdaError.BadRequest(`At most ${this.parameters.maxMutations} mutations are accepted`);
     }
     const results: MutationResult[] = [];
-    for (const mutation of await this.withSentPatches(mutations)) {
-      results.push(await this.applyMutation(mutation));
-    }
+    // One budget for the deltas of the request
+    await this.deltaBudget.run(new VersioningBudget(), async () => {
+      for (const mutation of await this.withSentPatches(mutations)) {
+        results.push(await this.applyMutation(mutation));
+      }
+    });
     return { results };
   }
 
@@ -833,7 +850,11 @@ export class SyncService extends Service<SyncServiceParameters> {
           return { mutationId, status: "ok", rev: 0 };
         }
         const before = this.toSynced(modelId, current).object;
-        const after = await this.sanitizeChanges(model, before, applyDelta(before, m.patch));
+        const after = await this.sanitizeChanges(
+          model,
+          before,
+          applyDelta(before, m.patch, { budget: this.deltaBudget.getStore() })
+        );
         // Server-managed attributes keep their stored value; client-writable ones come from `after`
         const writable = sanitizeModelInput(model, after, context);
         const writableBefore = sanitizeModelInput(model, before, context);

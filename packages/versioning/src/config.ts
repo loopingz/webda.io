@@ -1,3 +1,4 @@
+import { VersioningBudget, type VersioningLimits } from "./limits.js";
 import type { Path, Strategy } from "./types.js";
 
 /**
@@ -13,7 +14,20 @@ export type VersioningConfig = {
   arrayId?: Record<Path, string>;
   /** Strings longer than this with `\n` → `"line"`. Default: any `\n` triggers `"line"`. */
   multilineThreshold?: number;
+  /** Limits of the work of each call, the default ones otherwise. */
+  limits?: Partial<VersioningLimits>;
+  /** Budget shared with other calls, used in place of `limits`. */
+  budget?: VersioningBudget;
 };
+
+/**
+ * Budget of a call
+ * @param cfg - the config of the call
+ * @returns the shared budget when the config has one, a new one otherwise
+ */
+export function budgetOf(cfg: VersioningConfig): VersioningBudget {
+  return cfg.budget ?? new VersioningBudget(cfg.limits);
+}
 
 export const DEFAULT_CONFIG: Required<Pick<VersioningConfig, "stringStrategy" | "arrayId">> = {
   stringStrategy: {},

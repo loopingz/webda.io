@@ -7,7 +7,8 @@ export type VersioningErrorCode =
   | "STRATEGY_MISMATCH"
   | "UNRESOLVED_CONFLICT"
   | "INVALID_RESOLUTION"
-  | "RESOLUTION_TYPE_MISMATCH";
+  | "RESOLUTION_TYPE_MISMATCH"
+  | "LIMIT_EXCEEDED";
 
 /**
  * Structured error class for all `@webda/versioning` failures. Carries a

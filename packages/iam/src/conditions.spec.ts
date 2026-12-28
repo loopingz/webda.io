@@ -321,12 +321,25 @@ class ConditionsTest {
     this.table("includes(r.ctx.input.a, r.ctx.input.b)", [
       [{ a: ["x", "y"], b: "x" }, true],
       [{ a: ["x", "y"], b: "z" }, false],
-      [{ a: [1], b: "1" }, false],
+      [{ a: [1], b: "1" }, undefined],
       [{ a: "xyz", b: "x" }, undefined],
       [{ a: ["x"] }, undefined],
       [{ a: [null], b: null }, undefined],
       [{ a: [["x"]], b: ["x"] }, undefined],
       [{ b: "x" }, undefined]
+    ]);
+    this.table("includes(['5', '7'], r.ctx.input.a)", [
+      [{ a: "5" }, true],
+      [{ a: "6" }, false],
+      [{ a: 5 }, undefined]
+    ]);
+    this.table("includes(r.ctx.input.a, 'x')", [
+      [{ a: [] }, false],
+      [{ a: ["y"] }, false],
+      [{ a: [1, "x"] }, true],
+      [{ a: [1, "y"] }, undefined],
+      [{ a: [null] }, undefined],
+      [{ a: [["x"]] }, undefined]
     ]);
     this.table("includes(['a', r.ctx.input.b], 'a')", [
       [{ b: "b" }, true],

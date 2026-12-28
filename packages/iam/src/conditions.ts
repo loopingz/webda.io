@@ -293,7 +293,13 @@ function logical(operator: string, node: any, ctx: unknown): unknown {
 function call(name: string, args: unknown[]): unknown {
   const [first, second] = args;
   if (name === "includes") {
-    return Array.isArray(first) && isScalar(second) ? first.includes(second) : UNKNOWN;
+    if (!Array.isArray(first) || !isScalar(second)) {
+      return UNKNOWN;
+    }
+    // An element that cannot be compared with the value may be the one looked for
+    return (
+      first.includes(second) || (first.every(item => isScalar(item) && typeof item === typeof second) ? false : UNKNOWN)
+    );
   }
   if (typeof first !== "string" || typeof second !== "string") {
     return UNKNOWN;

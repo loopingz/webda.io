@@ -9,6 +9,7 @@ import {
 } from "@webda/core";
 import {
   EmailDomainNotAllowed,
+  emailDomain,
   type OAuthAuthorizationRequest,
   type OAuthCallbackRequest,
   OAuthProvider,
@@ -270,17 +271,20 @@ export class GoogleAuthentication<T extends GoogleParameters = GoogleParameters>
   }
 
   /**
-   * Convert to identity
+   * Convert to identity: the address is verified only when Google is authoritative for it, which is for `@gmail.com` and
+   * for the domain of the Workspace account. Any other address was checked once, and may have another owner since
    * @param payload - verified ID token payload
    * @param tokens - credentials to store
    * @returns the identity
    */
   protected toIdentity(payload: TokenPayload, tokens?: Credentials): ResolvedIdentity {
+    const domain = emailDomain(payload.email ?? "");
+    const authoritative = !!domain && (domain === "gmail.com" || domain === payload.hd?.trim().toLowerCase());
     return {
       provider: this.providerName,
       providerUid: payload.sub,
       email: payload.email,
-      emailVerified: payload.email_verified === true,
+      emailVerified: payload.email_verified === true && authoritative,
       profile: { name: payload.name, picture: payload.picture, locale: payload.locale, hd: payload.hd },
       tokens,
       amr: ["oauth"]

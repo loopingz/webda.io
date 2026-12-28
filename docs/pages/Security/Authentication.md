@@ -506,8 +506,10 @@ written, read them with `await ident.tokens.get()`. They are not part of the `Au
 `Authentication.Register` events; a provider publishes them with its own event.
 
 **Google identities**: the ident is `<sub>:google`; the email is verified only when the ID token claim
-`email_verified` is `true` (so an unverified Google email never claims the email ident nor links an existing account
-under the `verified` policy); the profile keeps `name`, `picture`, `locale`, `hd`. With `hostedDomain`, an ID token
+`email_verified` is `true` **and** Google manages the address: it ends with `@gmail.com`, or its domain is the `hd` claim
+(Google Workspace). A Google account opened with any other address proved it once, and the address may have another owner
+since: it never claims the email ident nor opens an existing account (`ACCOUNT_EXISTS`: log in, then
+[link](#link-parameter)). The profile keeps `name`, `picture`, `locale`, `hd`. With `hostedDomain`, an ID token
 without that `hd` claim is refused with `EMAIL_DOMAIN_NOT_ALLOWED`. ID tokens are verified by one `OAuth2Client` per
 service, so Google's certificates are fetched once and cached; a token for another audience or issuer is refused without
 any request, a request to Google has 3 seconds to answer (three attempts at most), and a failure to get the certificates

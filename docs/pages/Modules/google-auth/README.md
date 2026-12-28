@@ -82,7 +82,9 @@ pnpm add @webda/auth @webda/google-auth
 - To add the Google identity to the logged user: `GET /auth/google?link=1`, or `"link": true` in the body of
   `Auth.Google.Token`. Without it, a login replaces the session.
 
-The Google identity is the ID token `sub`; the email is only treated as verified when `email_verified` is `true`.
+The Google identity is the ID token `sub`; the email is only treated as verified when `email_verified` is `true` and
+Google manages the address: `@gmail.com`, or the domain of the Workspace account (`hd`). With another address, an
+existing account is not opened (`ACCOUNT_EXISTS`: log in, then link), and `allowedEmailDomains` refuses the login.
 Google credentials are stored encrypted on the ident (`await ident.tokens.get()`) and published after each login:
 
 ```typescript

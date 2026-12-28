@@ -444,6 +444,44 @@ class GoogleAuthTest extends AuthTest {
   }
 
   @test
+  async addressGoogleIsAuthoritativeFor() {
+    const auth: any = useService("Authentication" as any);
+    const verified = (email: string | undefined, hd?: string, email_verified: any = true) =>
+      (this.google as any).toIdentity(payload("v", { email, hd, email_verified })).emailVerified;
+    assert.deepStrictEqual(
+      [
+        verified("a@gmail.com"),
+        verified("A@Gmail.com"),
+        verified("a@corp.com", "Corp.com"),
+        verified("a@corp.com"),
+        verified("a@corp.com", "other.com"),
+        verified("a@sub.corp.com", "corp.com"),
+        verified("a@notgmail.com"),
+        verified(undefined, "corp.com"),
+        verified("a@gmail.com", undefined, "true")
+      ],
+      [true, true, true, false, false, false, false, false, false]
+    );
+    // The account of an address Google does not manage is not opened: its owner logs in, then links
+    const owner = await auth.getUserModel().create({ email: "g1@example.org", displayName: "Owner" });
+    const email = new Ident({
+      ...Ident.key("g1@example.org", "email"),
+      email: "g1@example.org",
+      verifiedAt: new Date()
+    } as any);
+    email.setUser(owner.getUUID());
+    await Ident.getRepository().create(email);
+    this.verifyIdToken.mockImplementation(async () => ticket(payload("g1", { email: "g1@example.org" })));
+    await assert.rejects(() => this.op("Auth.Google.Token", { token: idt("g1") }), { code: "ACCOUNT_EXISTS" });
+    const ctx = await this.ctx();
+    ctx.getSession().login(owner.getUUID(), email.getUUID());
+    await this.op("Auth.Google.Token", { token: idt("g1"), link: true }, ctx);
+    const ident: any = await Ident.ref(Ident.key("g1", "google")).get();
+    assert.strictEqual(ident.getUser().toString(), owner.getUUID());
+    assert.strictEqual(ident.isVerified(), false);
+  }
+
+  @test
   async tokenForSomebodyElseIsRefusedAtOnce() {
     for (const token of [
       idt("u1", { iss: "https://other.example" }),

@@ -475,6 +475,10 @@ See [linking](../Security/Authentication.md#link-parameter). What changes for an
   which now links too. The page must be on the same site as the API. New reasons of the failure redirect:
   `LOGIN_REQUIRED` and `LINK_NOT_ALLOWED`. Custom code passes `{ link: true }` to `Authentication.complete()`; without it,
   the call logs in the user of the identity. `Auth.<Provider>.Token` no longer answers `IDENT_LINKED_ELSEWHERE` without `link`.
+- **A Google address counts as verified only for `@gmail.com`, or when the domain of the Google Workspace (`hd`) is the
+  one of the address.** With another address, a login does not open the account that has it (`ACCOUNT_EXISTS`: log in, then
+  link), `User.email` of a new user is not set and `allowedEmailDomains` refuses it. Identities already linked still log
+  in, unless `allowedEmailDomains` is set.
 - When the account has a second factor, an identity is linked after that factor is verified. `Authentication.Linked` is
   emitted then. `linkIdentity()` answers `REAUTHENTICATION_REQUIRED` to a session that did not verify it.
 - The owner of an account receives a mail for each linked identity: add the template `EMAIL_IDENTITY_LINKED`

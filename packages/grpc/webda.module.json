@@ -10,6 +10,11 @@
         "additionalProperties": false,
         "description": "Parameters for the gRPC service",
         "properties": {
+          "abandonedRunTimeout": {
+            "default": 600000,
+            "description": "Time a run that goes on after its call is counted, in milliseconds. After it a warning names its operation: the\ncode may never return",
+            "type": "number"
+          },
           "answeredStreamTimeout": {
             "default": 10000,
             "description": "Time the client of an answered call has to end its HTTP/2 stream, in milliseconds. After it the connection is\nclosed, once its other calls are answered or after three times this delay",
@@ -17,7 +22,12 @@
           },
           "maxAbandonedRuns": {
             "default": 1000,
-            "description": "Most runs of one operation that go on after their call was cancelled or expired; above it the calls of this\noperation fail with RESOURCE_EXHAUSTED until some end",
+            "description": "Runs of the operations that go on after their call was cancelled or expired above which the calls of the clients\nthat left the most fail with RESOURCE_EXHAUSTED. The clients that left none are never refused",
+            "type": "number"
+          },
+          "maxAbandonedRunsPerClient": {
+            "default": 100,
+            "description": "Most runs one client may leave behind; above it its calls fail with RESOURCE_EXHAUSTED until some end. 0 for no\nlimit",
             "type": "number"
           },
           "maxCallDuration": {
@@ -25,9 +35,19 @@
             "description": "Longest a unary call may last, in milliseconds; after it the call fails with DEADLINE_EXCEEDED. A client asking for\nless in `grpc-timeout` gets its own deadline. 0 only applies the deadline of the client",
             "type": "number"
           },
+          "maxCallsPerClient": {
+            "default": 1000,
+            "description": "Most calls of one client served at the same time, its streams included; above it its calls fail with\nRESOURCE_EXHAUSTED. A client is the authenticated user, or without one an IPv4 address or the /48 network of an\nIPv6 one. 0 for no limit",
+            "type": "number"
+          },
           "maxConcurrentCalls": {
             "default": 10000,
-            "description": "Most calls served at the same time, on all connections; above it a call fails with RESOURCE_EXHAUSTED. The\nstreams of one connection are limited by `maxConcurrentStreams` of the HttpServer",
+            "description": "Calls served at the same time, on all connections, above which the clients that hold the most are refused with\nRESOURCE_EXHAUSTED: the ones that hold an equal part of the total or more. Above twice this number every call is\nrefused. The streams of one connection are limited by `maxConcurrentStreams` of the HttpServer",
+            "type": "number"
+          },
+          "maxConnectionsPerClient": {
+            "default": 100,
+            "description": "Most connections of one address with a call at the same time; the calls of the next ones fail with\nRESOURCE_EXHAUSTED. The connections of the `trustedProxies` of the HttpServer are not limited. 0 for no limit",
             "type": "number"
           },
           "maxQueuedBytes": {
@@ -43,6 +63,11 @@
           "maxStreamDuration": {
             "default": 0,
             "description": "Longest a streaming call may last, in milliseconds; after it the call fails with DEADLINE_EXCEEDED, even when it is\nactive. 0 only applies the deadline of the client",
+            "type": "number"
+          },
+          "maxStreamsPerClient": {
+            "default": 500,
+            "description": "Most streaming calls of one client at the same time. 0 for no limit",
             "type": "number"
           },
           "operations": {

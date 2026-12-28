@@ -341,9 +341,12 @@ refused with a 400.
 A gRPC call now ends with `DEADLINE_EXCEEDED` when its request message does not arrive within a minute, when a unary call
 lasts an hour, at the `grpc-timeout` of the client, or when the client of a silent stream does not answer a ping (see
 [Deadlines and limits](../Modules/grpc/README.md#deadlines-and-limits)). An HTTP/2 connection holds at most 250
-requests in progress (`maxConcurrentStreams` of the `HttpServer`) and the service 10 000 calls (`maxConcurrentCalls`). A
-connection whose client does not end the stream of an answered call is closed after 10 seconds
-(`answeredStreamTimeout`).
+requests in progress (`maxConcurrentStreams` of the `HttpServer`). One client, the authenticated user or else the
+address, holds at most 1000 calls, 500 streams and 100 connections, and the service 10 000 calls. If your callers reach
+the service through a proxy, set the `trustedProxies` of the `HttpServer`: without it they all share the limits of the
+address of the proxy (see
+[Behind a proxy or a load balancer](../Modules/grpc/README.md#behind-a-proxy-or-a-load-balancer)). A connection whose
+client does not end the stream of an answered call is closed after 10 seconds (`answeredStreamTimeout`).
 
 The `x-forwarded-*` metadata of a call is refused (`PERMISSION_DENIED`) unless the peer is one of the `trustedProxies`
 of the `HttpServer`, as over HTTP: list the proxy that sits in front of a gRPC port. `getClientIp()` now returns the

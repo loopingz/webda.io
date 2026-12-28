@@ -52,18 +52,23 @@ describe("gRPC sessions", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     maxAnswered = 100;
-    sessions = new GrpcSessions({ grace: () => 10_000, maxAnswered: () => maxAnswered });
+    sessions = new GrpcSessions({
+      grace: () => 10_000,
+      maxAnswered: () => maxAnswered,
+      maxConnectionsPerClient: () => 2
+    });
   });
   afterEach(() => vi.useRealTimers());
 
   /**
    * Open a call
    * @param session - its connection
+   * @param client - who holds the connection, undefined for a trusted proxy
    * @returns the stream and what answers it
    */
-  const open = (session: FakeSession) => {
+  const open = (session: FakeSession, client?: string) => {
     const stream = new FakeStream(session);
-    return { stream, answer: sessions.track(stream) as () => void };
+    return { stream, answer: sessions.track(stream, client) as () => void };
   };
 
   it("leaves alone the connection of a client that ends its streams", () => {
@@ -155,6 +160,53 @@ describe("gRPC sessions", () => {
     await vi.advanceTimersByTimeAsync(0);
     assert.deepStrictEqual([small.destroyed, large.destroyed], [false, true]);
     assert.strictEqual(sessions.answeredStreams.size, 1);
+  });
+
+  it("closes a connection of the client with the most answered streams", async () => {
+    maxAnswered = 5;
+    // Three connections of one client, against the larger one of another
+    const spread = [new FakeSession(), new FakeSession()];
+    const single = new FakeSession();
+    for (let i = 0; i < 2; i++) for (const session of spread) open(session, "a").answer();
+    open(single, "b").answer();
+    open(spread[1], "a").answer();
+    await vi.advanceTimersByTimeAsync(0);
+    assert.deepStrictEqual([spread[0].destroyed, spread[1].destroyed, single.destroyed], [false, true, false]);
+    assert.strictEqual(sessions.answeredStreams.size, 3);
+    // A trusted proxy carries many clients: each of its connections counts apart
+    const proxies = [new FakeSession(), new FakeSession()];
+    maxAnswered = 100;
+    for (const proxy of proxies) open(proxy).answer();
+    assert.strictEqual(sessions.answered.held.size, 4);
+    for (const session of [...proxies, single, ...spread]) session.destroy();
+    assert.deepStrictEqual([sessions.answered.total, sessions.connections.total], [0, 0]);
+  });
+
+  it("refuses the calls of the connections above the limit of a client", () => {
+    const [first, second, third] = [new FakeSession(), new FakeSession(), new FakeSession()];
+    assert.strictEqual(sessions.isRefused(open(first, "a").stream), false);
+    assert.strictEqual(sessions.isRefused(open(second, "a").stream), false);
+    const { stream } = open(third, "a");
+    assert.strictEqual(sessions.isRefused(stream), true);
+    sessions.close(stream);
+    sessions.close(undefined);
+    assert.strictEqual(third.closed, true);
+    assert.strictEqual(sessions.isRefused(open(new FakeSession(), "b").stream), false);
+    assert.strictEqual(sessions.isRefused(undefined), false);
+    first.destroy();
+    third.destroy();
+    assert.strictEqual(sessions.isRefused(open(new FakeSession(), "a").stream), false);
+  });
+
+  it("does not take a connection the server closes for a silent client", async () => {
+    const session = new FakeSession();
+    const { stream } = open(session);
+    const pinged = sessions.isAlive(stream);
+    session.closed = true;
+    session.pings[0](new Error("closing"));
+    assert.strictEqual(await pinged, true);
+    assert.strictEqual(await sessions.isAlive(stream), true);
+    assert.strictEqual(session.pings.length, 1);
   });
 
   it("pings the client of a silent connection", async () => {

@@ -7,10 +7,18 @@ import { join } from "node:path";
 import { describe, it, vi } from "vitest";
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
-import { type WebContext, createSubnetChecker, useContext, useCoreEvents, useService } from "@webda/core";
+import {
+  type WebContext,
+  OperationContext,
+  createSubnetChecker,
+  useContext,
+  useCoreEvents,
+  useService
+} from "@webda/core";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
+import { useWorkerOutput } from "@webda/workout";
 import { GRPC_FIXTURE_SERVICES, GrpcFixtureService, fixtureState, registerGrpcFixture } from "../test/fixture.js";
 import { GrpcStatus, parseGrpcTimeout } from "./grpc-stream.js";
 import { GrpcService, GrpcServiceParameters } from "./grpcservice.service.js";
@@ -145,7 +153,7 @@ class GrpcDeadlinesTest extends WebdaApplicationTest {
     assert.deepStrictEqual([...new Set(calls.map(call => call.status))], [String(GrpcStatus.DEADLINE_EXCEEDED)]);
     assert.strictEqual(decodeURIComponent(calls[0].message!), "The request message was not received in time");
     assert.strictEqual(fixtureState.echoCalls, before, "the operation never ran");
-    assert.strictEqual((this.service as any).calls, 0);
+    assert.strictEqual((this.service as any).clients.calls.total, 0);
     // A call that sends its message is served
     const served = await this.open("Echo");
     served.end(this.frame("Echo", { text: "hi" }));
@@ -188,7 +196,7 @@ class GrpcDeadlinesTest extends WebdaApplicationTest {
     await new Promise(resolve => setTimeout(resolve, 2500));
     fixtureState.open();
     await until(() => fixtureState.ticksClosed);
-    await until(() => (this.service as any).calls === 0);
+    await until(() => (this.service as any).clients.calls.total === 0);
   }
 
   @test
@@ -229,46 +237,204 @@ class GrpcDeadlinesTest extends WebdaApplicationTest {
     }
   }
 
-  @test
-  async aCallThatIsOverGivesItsPlaceBack() {
-    const parameters = this.service.getParameters();
-    const session = await this.connect();
-    const abandoned = () => (this.service as any).abandoned.get("Fixture.Ticks") ?? 0;
-    const before = abandoned();
-    parameters.maxConcurrentCalls = 3;
-    parameters.maxAbandonedRuns = before + 6;
+  /**
+   * Run with other limits, and the clients told by their `x-forwarded-for`
+   * @param limits - the parameters to change
+   * @param run - what to run
+   */
+  async withLimits(limits: Partial<GrpcServiceParameters>, run: () => Promise<void>): Promise<void> {
+    await this.connect();
+    const parameters: any = this.service.getParameters();
+    const previous = Object.fromEntries(Object.keys(limits).map(name => [name, parameters[name]]));
+    const http = useService("HttpServer" as any) as any;
+    Object.assign(parameters, limits);
+    http.subnetChecker = createSubnetChecker(["127.0.0.1"]);
     try {
-      // Operations that never resume: cancelled by the client, then ended by their deadline
-      for (const metadata of [{}, { "grpc-timeout": "50m" }]) {
-        for (let i = 0; i < 3; i++) {
-          const req = session.request({
-            ":method": "POST",
-            ":path": "/webda.FixtureService/Ticks",
-            "content-type": "application/grpc",
-            ...metadata
-          });
-          req.on("error", () => {});
-          const received = new Promise(resolve => req.once("data", resolve));
-          req.end(this.frame("Ticks", { n: 2 }));
-          await received;
-          if (!("grpc-timeout" in metadata)) req.close();
+      await run();
+    } finally {
+      Object.assign(parameters, previous);
+      http.subnetChecker = undefined;
+    }
+  }
+
+  /**
+   * Call an operation that answers
+   * @param metadata - the metadata of the call
+   * @returns its status and message
+   */
+  async echo(metadata: Record<string, string> = {}): Promise<string> {
+    const call = await this.open("Echo", metadata);
+    call.end(this.frame("Echo", { text: "hi" }));
+    await until(() => call.closed);
+    return `${call.status} ${decodeURIComponent(call.message ?? "")}`.trim();
+  }
+
+  /**
+   * Leave runs that never resume: calls cancelled after their first message
+   * @param count - how many
+   * @param metadata - the metadata of the calls
+   */
+  async abandon(count: number, metadata: Record<string, string>): Promise<void> {
+    const session = await this.connect();
+    for (let i = 0; i < count; i++) {
+      const req = session.request({
+        ":method": "POST",
+        ":path": "/webda.FixtureService/Ticks",
+        "content-type": "application/grpc",
+        ...metadata
+      });
+      req.on("error", () => {});
+      const received = new Promise(resolve => req.once("data", resolve));
+      req.end(this.frame("Ticks", { n: 2 }));
+      await received;
+      if (!("grpc-timeout" in metadata)) req.close();
+    }
+    await until(() => (this.service as any).clients.calls.total === 0);
+  }
+
+  @test
+  async theRunsAClientAbandonsOnlyCountAgainstIt() {
+    const { abandoned } = (this.service as any).clients;
+    const first = { "x-forwarded-for": "198.51.100.1" };
+    const second = { "x-forwarded-for": "198.51.100.2" };
+    const refusal = `${GrpcStatus.RESOURCE_EXHAUSTED} Too many cancelled calls still running`;
+    await this.withLimits(
+      { maxAbandonedRunsPerClient: 6, maxAbandonedRuns: 7, abandonedRunTimeout: 3000 },
+      async () => {
+        // Cancelled by the client, then ended by their deadline
+        await this.abandon(3, first);
+        await this.abandon(3, { ...first, "grpc-timeout": "50m" });
+        assert.strictEqual(abandoned.held.get("address:198.51.100.1"), 6);
+        // Its calls are refused, to any operation, and the ones of the others are not, to the same operation neither
+        assert.strictEqual(await this.echo(first), refusal);
+        assert.strictEqual(await this.echo(second), "0");
+        await this.abandon(1, second);
+        // The total is reached: still nothing for a client that abandoned nothing
+        assert.strictEqual(await this.echo({ "x-forwarded-for": "198.51.100.3" }), "0");
+        assert.strictEqual(await this.echo(second), "0");
+        assert.strictEqual(await this.echo(first), refusal);
+        // A run that never returns is not held against its client for ever
+        const output = useWorkerOutput();
+        const logged = vi.spyOn(output, "log");
+        try {
+          await until(() => abandoned.total === 0);
+          const warnings = logged.mock.calls.filter(args => args[0] === "WARN").map(args => args.join(" "));
+          assert.ok(warnings.length > 0);
+          for (const warning of warnings) assert.match(warning, /\[gRPC Fixture.Ticks\] still running/);
+        } finally {
+          logged.mockRestore();
         }
-        await until(() => (this.service as any).calls === 0);
+        assert.strictEqual(await this.echo(first), "0");
       }
-      assert.strictEqual(abandoned(), before + 6);
-      // The operations that went on are limited apart, and only their own calls are refused
-      const refused = await this.open("Ticks");
-      refused.end(this.frame("Ticks", { n: 2 }));
+    );
+  }
+
+  @test
+  async theStreamsOfAClientLeaveRoomForTheOthers() {
+    const first = { "x-forwarded-for": "2001:db8:1::1" };
+    await this.withLimits({ maxStreamsPerClient: 3, maxCallsPerClient: 5, maxConcurrentCalls: 6 }, async () => {
+      const streams: Call[] = [];
+      // They only answer the pings; a new address of the same network is the same client
+      for (let i = 0; i < 3; i++) streams.push(await this.open("Connect", { "x-forwarded-for": `2001:db8:1:${i}::1` }));
+      await until(() => streams.every(call => call.messages === 1));
+      const refused = await this.open("Connect", first);
       await until(() => refused.closed);
       assert.strictEqual(refused.status, String(GrpcStatus.RESOURCE_EXHAUSTED));
-      assert.strictEqual(decodeURIComponent(refused.message!), "Too many cancelled calls still running");
-      const served = await this.open("Echo");
-      served.end(this.frame("Echo", { text: "hi" }));
-      await until(() => served.closed);
-      assert.strictEqual(served.status, "0");
+      assert.strictEqual(decodeURIComponent(refused.message!), "Too many streams in progress");
+      // Its other calls, and the ones of the others, are served
+      assert.strictEqual(await this.echo(first), "0");
+      const other = await this.open("Connect", { "x-forwarded-for": "2001:db8:2::1" });
+      await until(() => other.messages === 1);
+      for (const call of [...streams, other]) call.end(this.frame("Connect", { frame: "bye" }));
+      await until(() => [...streams, other].every(call => call.closed));
+      assert.strictEqual((this.service as any).clients.streams.total, 0);
+    });
+  }
+
+  @test
+  async aUserHasItsOwnShareBehindASharedAddress() {
+    const user = vi.spyOn(OperationContext.prototype, "getCurrentUserId").mockImplementation(function userOfTheCall(
+      this: any
+    ) {
+      return this.getHttpContext?.()?.getUniqueHeader("x-user");
+    });
+    try {
+      await this.withLimits({ maxCallsPerClient: 1 }, async () => {
+        const held: Call[] = [];
+        for (const metadata of [{}, { "x-user": "u1" }] as Record<string, string>[]) {
+          const call = await this.open("Connect", metadata);
+          held.push(call);
+          await until(() => call.messages === 1);
+          assert.strictEqual(await this.echo(metadata), `${GrpcStatus.RESOURCE_EXHAUSTED} Too many calls in progress`);
+        }
+        // The address and another user are full, this one is not
+        assert.strictEqual(await this.echo({ "x-user": "u2" }), "0");
+        for (const call of held) call.end(this.frame("Connect", { frame: "bye" }));
+        await until(() => held.every(call => call.closed));
+      });
     } finally {
-      parameters.maxConcurrentCalls = 10000;
-      parameters.maxAbandonedRuns = 1000;
+      user.mockRestore();
+    }
+  }
+
+  @test
+  async aCallThatEndsWhileItsSessionLoadsTakesNoPlace() {
+    const session = await this.connect();
+    const { arrivals, calls, abandoned } = (this.service as any).clients;
+    const before = fixtureState.echoCalls;
+    let load: () => void = () => {};
+    const init = vi
+      .spyOn(OperationContext.prototype, "init")
+      .mockImplementation(() => new Promise<any>(resolve => (load = () => resolve(undefined))));
+    try {
+      const req = session.request({
+        ":method": "POST",
+        ":path": "/webda.FixtureService/Echo",
+        "content-type": "application/grpc"
+      });
+      req.on("error", () => {});
+      req.end(this.frame("Echo", { text: "hi" }));
+      await until(() => arrivals.total === 1);
+      req.close();
+      await until(() => arrivals.total === 0);
+      assert.strictEqual(abandoned.total, 1);
+      load();
+      await until(() => abandoned.total === 0);
+      assert.strictEqual(calls.total, 0);
+      assert.strictEqual(fixtureState.echoCalls, before);
+    } finally {
+      init.mockRestore();
+    }
+  }
+
+  @test
+  async theConnectionsOfAClientAreLimited() {
+    const session = await this.connect();
+    const parameters = this.service.getParameters();
+    assert.strictEqual(await this.echo(), "0");
+    const port = (useService("HttpServer" as any) as any).server.address().port;
+    const pkg: any = grpc.loadPackageDefinition(this.definition).webda;
+    const failure = async () => {
+      const client = new pkg.FixtureService(`127.0.0.1:${port}`, grpc.credentials.createInsecure(), {
+        "grpc.use_local_subchannel_pool": 1
+      });
+      const err: any = await new Promise(resolve => client.Echo({ text: "hi" }, (e: any) => resolve(e)));
+      client.close();
+      return err && [err.code, err.details];
+    };
+    const { connections } = (this.service as any).sessions;
+    await until(() => connections.total === 1);
+    parameters.maxConnectionsPerClient = 1;
+    try {
+      assert.deepStrictEqual(await failure(), [grpc.status.RESOURCE_EXHAUSTED, "Too many connections"]);
+      assert.strictEqual(session.destroyed, false);
+      assert.strictEqual(await this.echo(), "0");
+      // The connections of a trusted proxy are the ones of many clients
+      (useService("HttpServer" as any) as any).subnetChecker = createSubnetChecker(["127.0.0.1"]);
+      assert.strictEqual(await failure(), null);
+    } finally {
+      (useService("HttpServer" as any) as any).subnetChecker = undefined;
+      parameters.maxConnectionsPerClient = 100;
     }
   }
 
@@ -334,6 +500,7 @@ class GrpcDeadlinesTest extends WebdaApplicationTest {
     const session = await this.connect();
     assert.strictEqual(session.remoteSettings.maxConcurrentStreams, 300);
     const parameters = this.service.getParameters();
+    // The place of the only client is the whole total
     parameters.maxConcurrentCalls = 1;
     try {
       const held = await this.open("Ticks");

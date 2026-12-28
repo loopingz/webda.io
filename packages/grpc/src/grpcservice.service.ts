@@ -3,6 +3,7 @@ import {
   BuildCommand,
   type ClientCertificate,
   createHttpContext,
+  normalizeIp,
   type HttpContext,
   OperationDefinition,
   OperationsTransport,
@@ -27,6 +28,7 @@ import { existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { GrpcOperationContext, toGrpcMessage } from "./grpc-context.js";
 import { encodeStatusMessage, GrpcStream, GrpcStatus, parseGrpcTimeout } from "./grpc-stream.js";
+import { type CallPlace, GrpcClients, addressClient } from "./grpc-clients.js";
 import { GrpcSessions } from "./grpc-sessions.js";
 import { generateProto } from "./proto-generator.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -97,20 +99,61 @@ export class GrpcServiceParameters extends OperationsTransportParameters {
   maxStreamDuration: number;
 
   /**
-   * Most calls served at the same time, on all connections; above it a call fails with RESOURCE_EXHAUSTED. The
-   * streams of one connection are limited by `maxConcurrentStreams` of the HttpServer
+   * Calls served at the same time, on all connections, above which the clients that hold the most are refused with
+   * RESOURCE_EXHAUSTED: the ones that hold an equal part of the total or more. Above twice this number every call is
+   * refused. The streams of one connection are limited by `maxConcurrentStreams` of the HttpServer
    *
    * @default 10000
    */
   maxConcurrentCalls: number;
 
   /**
-   * Most runs of one operation that go on after their call was cancelled or expired; above it the calls of this
-   * operation fail with RESOURCE_EXHAUSTED until some end
+   * Most calls of one client served at the same time, its streams included; above it its calls fail with
+   * RESOURCE_EXHAUSTED. A client is the authenticated user, or without one an IPv4 address or the /48 network of an
+   * IPv6 one. 0 for no limit
+   *
+   * @default 1000
+   */
+  maxCallsPerClient: number;
+
+  /**
+   * Most streaming calls of one client at the same time. 0 for no limit
+   *
+   * @default 500
+   */
+  maxStreamsPerClient: number;
+
+  /**
+   * Most connections of one address with a call at the same time; the calls of the next ones fail with
+   * RESOURCE_EXHAUSTED. The connections of the `trustedProxies` of the HttpServer are not limited. 0 for no limit
+   *
+   * @default 100
+   */
+  maxConnectionsPerClient: number;
+
+  /**
+   * Runs of the operations that go on after their call was cancelled or expired above which the calls of the clients
+   * that left the most fail with RESOURCE_EXHAUSTED. The clients that left none are never refused
    *
    * @default 1000
    */
   maxAbandonedRuns: number;
+
+  /**
+   * Most runs one client may leave behind; above it its calls fail with RESOURCE_EXHAUSTED until some end. 0 for no
+   * limit
+   *
+   * @default 100
+   */
+  maxAbandonedRunsPerClient: number;
+
+  /**
+   * Time a run that goes on after its call is counted, in milliseconds. After it a warning names its operation: the
+   * code may never return
+   *
+   * @default 600000
+   */
+  abandonedRunTimeout: number;
 
   /**
    * Time the client of an answered call has to end its HTTP/2 stream, in milliseconds. After it the connection is
@@ -136,7 +179,12 @@ export class GrpcServiceParameters extends OperationsTransportParameters {
     this.maxCallDuration ??= 3600000;
     this.maxStreamDuration ??= 0;
     this.maxConcurrentCalls ??= 10000;
+    this.maxCallsPerClient ??= 1000;
+    this.maxStreamsPerClient ??= 500;
+    this.maxConnectionsPerClient ??= 100;
     this.maxAbandonedRuns ??= 1000;
+    this.maxAbandonedRunsPerClient ??= 100;
+    this.abandonedRunTimeout ??= 600000;
     this.answeredStreamTimeout ??= 10000;
     return this;
   }
@@ -160,14 +208,13 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
   private rpcToOperation: Map<string, string> = new Map();
   /** Map of gRPC path → method definition */
   private rpcMethods: Map<string, protoLoader.MethodDefinition<any, any>> = new Map();
-  /** Calls being served */
-  private calls = 0;
-  /** Runs that go on after the end of their call, by operation id */
-  private abandoned: Map<string, number> = new Map();
+  /** Calls and abandoned runs of each client */
+  private clients = new GrpcClients(() => this.parameters);
   /** HTTP/2 streams and connections of the calls */
   private sessions = new GrpcSessions({
     grace: () => this.parameters.answeredStreamTimeout,
-    maxAnswered: () => this.parameters.maxConcurrentCalls
+    maxAnswered: () => this.parameters.maxConcurrentCalls,
+    maxConnectionsPerClient: () => this.parameters.maxConnectionsPerClient
   });
 
   /**
@@ -494,7 +541,12 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
     const opId = this.rpcToOperation.get(grpcPath);
     const methodDef = this.rpcMethods.get(grpcPath);
 
-    const answered = this.sessions.track((req as unknown as Http2ServerRequest).stream);
+    const { stream } = req as unknown as Http2ServerRequest;
+    const { peer } = requestConnection(req);
+    const answered = this.sessions.track(
+      stream,
+      server?.isProxyTrusted?.(peer) ? undefined : addressClient(normalizeIp(peer))
+    );
     const refuse = (status: number, message: string) => {
       setStatus(status);
       // Without writeHead(): the status must be in the only headers of the response, the ones that end it
@@ -504,6 +556,10 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       res.end();
       answered();
     };
+    if (this.sessions.isRefused(stream)) {
+      refuse(GrpcStatus.RESOURCE_EXHAUSTED, "Too many connections");
+      return this.sessions.close(stream);
+    }
     if (!opId || !methodDef) {
       return refuse(GrpcStatus.UNIMPLEMENTED, `Method not found: ${grpcPath}`);
     }
@@ -515,34 +571,21 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       // A malformed host, or a header only a proxy may set from an untrusted source
       return refuse(GrpcStatus.PERMISSION_DENIED, "Forbidden");
     }
-    if (this.calls >= this.parameters.maxConcurrentCalls) {
+    const place = this.clients.arrive(addressClient(httpContext.getClientIp()), opId);
+    if (!place) {
       return refuse(GrpcStatus.RESOURCE_EXHAUSTED, "Too many calls in progress");
     }
-    if ((this.abandoned.get(opId) ?? 0) >= this.parameters.maxAbandonedRuns) {
-      return refuse(GrpcStatus.RESOURCE_EXHAUSTED, "Too many cancelled calls still running");
-    }
-    this.calls++;
-    let over = false;
     // The place is given back when the call ends, whatever its operation still does: it may never resume
-    const leave = () => {
-      if (over) return;
-      over = true;
-      this.calls--;
-      this.abandoned.set(opId, (this.abandoned.get(opId) ?? 0) + 1);
-    };
-    res.on("close", leave);
+    res.on("close", place.leave);
     try {
-      await this.serveCall(req, res, httpContext, opId, methodDef, code => {
+      await this.serveCall(req, res, httpContext, opId, methodDef, place, code => {
         setStatus(code);
-        leave();
+        place.leave();
         // Once the response is ended
         queueMicrotask(answered);
       });
     } finally {
-      leave();
-      const running = this.abandoned.get(opId)! - 1;
-      if (running) this.abandoned.set(opId, running);
-      else this.abandoned.delete(opId);
+      place.end();
     }
   }
 
@@ -553,6 +596,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
    * @param httpContext - the request line, metadata and origin of the call
    * @param opId - the operation the method stands for
    * @param methodDef - the method definition
+   * @param place - the place of the call, given to its user once the session is loaded
    * @param setStatus - told the status of the call when it is answered
    * @returns a promise that resolves when the operation is over
    */
@@ -562,6 +606,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
     httpContext: HttpContext,
     opId: string,
     methodDef: protoLoader.MethodDefinition<any, any>,
+    place: CallPlace,
     setStatus: (code: number) => void
   ): Promise<void> {
     const stream = new GrpcStream(req, res, methodDef);
@@ -615,6 +660,16 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
 
     try {
       await ctx.init();
+      if (finished()) return;
+      const user = ctx.getCurrentUserId();
+      const refusal = place.admit(
+        user ? `user:${user}` : addressClient(httpContext.getClientIp()),
+        streaming !== "none"
+      );
+      if (refusal) {
+        stream.sendError(GrpcStatus.RESOURCE_EXHAUSTED, refusal);
+        return;
+      }
       const allowed = await runWithContext(ctx, async () => {
         try {
           emitCoreEvent("Webda.Request", { context: ctx });

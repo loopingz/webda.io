@@ -40,19 +40,24 @@ pnpm add @webda/grpc
 }
 ```
 
-| Parameter               | Type   | Default              | Required | Description                                                                                                                   |
-| ----------------------- | ------ | -------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `protoFile`             | string | `".webda/app.proto"` | No       | Path where the generated `.proto` file is written and loaded from                                                             |
-| `packageName`           | string | `"webda"`            | No       | Protobuf package name used in the generated `.proto`                                                                          |
-| `maxQueuedMessages`     | number | `1000`               | No       | Most unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED`          |
-| `maxQueuedBytes`        | number | `16777216`           | No       | Most bytes of unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED` |
-| `requestTimeout`        | number | `60000`              | No       | Milliseconds a unary or server-streaming call has to send its request message; `0` disables                                   |
-| `streamIdleTimeout`     | number | `60000`              | No       | Milliseconds without a message before the client of a stream is pinged; `0` never checks                                      |
-| `maxCallDuration`       | number | `3600000`            | No       | Longest a unary call may last, in milliseconds; a shorter `grpc-timeout` of the client applies; `0` for no limit              |
-| `maxStreamDuration`     | number | `0`                  | No       | Longest a streaming call may last, in milliseconds; `0` for no limit                                                          |
-| `maxConcurrentCalls`    | number | `10000`              | No       | Most calls served at the same time on all connections; above it a call fails with `RESOURCE_EXHAUSTED`                        |
-| `maxAbandonedRuns`      | number | `1000`               | No       | Most runs of one operation that go on after their call ended early; above it its calls fail with `RESOURCE_EXHAUSTED`         |
-| `answeredStreamTimeout` | number | `10000`              | No       | Milliseconds the client of an answered call has to end its HTTP/2 stream before its connection is closed                      |
+| Parameter                   | Type   | Default              | Required | Description                                                                                                                        |
+| --------------------------- | ------ | -------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `protoFile`                 | string | `".webda/app.proto"` | No       | Path where the generated `.proto` file is written and loaded from                                                                  |
+| `packageName`               | string | `"webda"`            | No       | Protobuf package name used in the generated `.proto`                                                                               |
+| `maxQueuedMessages`         | number | `1000`               | No       | Most unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED`               |
+| `maxQueuedBytes`            | number | `16777216`           | No       | Most bytes of unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED`      |
+| `requestTimeout`            | number | `60000`              | No       | Milliseconds a unary or server-streaming call has to send its request message; `0` disables                                        |
+| `streamIdleTimeout`         | number | `60000`              | No       | Milliseconds without a message before the client of a stream is pinged; `0` never checks                                           |
+| `maxCallDuration`           | number | `3600000`            | No       | Longest a unary call may last, in milliseconds; a shorter `grpc-timeout` of the client applies; `0` for no limit                   |
+| `maxStreamDuration`         | number | `0`                  | No       | Longest a streaming call may last, in milliseconds; `0` for no limit                                                               |
+| `maxConcurrentCalls`        | number | `10000`              | No       | Calls in progress, all clients included, above which the clients that hold the most are refused; twice this number is never passed |
+| `maxCallsPerClient`         | number | `1000`               | No       | Most calls of one client in progress, streams included; `0` for no limit                                                           |
+| `maxStreamsPerClient`       | number | `500`                | No       | Most streaming calls of one client in progress; `0` for no limit                                                                   |
+| `maxConnectionsPerClient`   | number | `100`                | No       | Most connections of one address, `trustedProxies` excepted; `0` for no limit                                                       |
+| `maxAbandonedRuns`          | number | `1000`               | No       | Runs that go on after their call, above which the clients that left the most are refused                                           |
+| `maxAbandonedRunsPerClient` | number | `100`                | No       | Most runs one client may leave behind; `0` for no limit                                                                            |
+| `abandonedRunTimeout`       | number | `600000`             | No       | Milliseconds an abandoned run is counted; after it a warning names its operation                                                   |
+| `answeredStreamTimeout`     | number | `10000`              | No       | Milliseconds the client of an answered call has to end its HTTP/2 stream before its connection is closed                           |
 
 ## Usage
 
@@ -141,19 +146,52 @@ A call ends with `DEADLINE_EXCEEDED` when:
   client of a stream. The stream goes on, silent or not, as long as the client answers; HTTP/2 clients do it by
   themselves.
 
-`maxConcurrentCalls` (10 000) bounds the calls in progress on the whole service, silent streams included; above it a call
-is refused with `RESOURCE_EXHAUSTED`. One connection may hold `maxConcurrentStreams` calls (250, a parameter of the
-`HttpServer`): a client is told the limit and queues its calls above it.
+Every limit is counted per client, so that one client only uses up its own share. A client is the authenticated user of
+the call, or without one its address: an IPv4 address, or the /48 network of an IPv6 one. The calls whose session is not
+loaded yet are counted apart, by address: an anonymous caller takes nothing from the users behind the same address.
+
+| One client may hold | Default | Then |
+| --- | --- | --- |
+| `maxCallsPerClient` calls in progress, streams included | 1000 | its calls are refused |
+| `maxStreamsPerClient` streams, silent ones included | 500 | its streams are refused |
+| `maxAbandonedRunsPerClient` abandoned runs | 100 | its calls are refused |
+| `maxConnectionsPerClient` connections with a call, by address | 100 | the calls of the next connections are refused |
+
+A refused call fails with `RESOURCE_EXHAUSTED`. `0` removes the limit of a client.
+
+`maxConcurrentCalls` (10 000) is the total for all clients. Once it is reached, the clients that hold the most are
+refused: the ones that hold an equal part of it, or more. The others are served, up to twice this number, which the memory
+of the server must hold. One connection may hold `maxConcurrentStreams` calls (250, a parameter of the `HttpServer`): a
+client is told the limit and queues its calls above it.
 
 When a call is cancelled or expires, its place is free at once and its context is cancelled: the generator's `finally`
 runs when it resumes. An operation that goes on without looking at its context, or waits for something that does not
-come, is an abandoned run. Above `maxAbandonedRuns` (1000) for one operation, the calls of this operation are refused with
-`RESOURCE_EXHAUSTED` until some of its runs end.
+come, is an abandoned run, counted against the client that left it and never against the operation. Above
+`maxAbandonedRuns` (1000) in total, the clients that left the most are refused and the ones that left none never are.
+After `abandonedRunTimeout` (10 minutes) a run is not counted anymore and a warning names its operation: the code still
+runs, so fix the operation it names to watch `context.isCancelled`.
 
 The client of an answered call has `answeredStreamTimeout` (10 seconds) to end its HTTP/2 stream, which gRPC clients do at
 once. After it the connection is closed: at once when it has no other call, otherwise when they are answered, or after
-three times this delay. When more than `maxConcurrentCalls` answered streams are open in total, the connection that has
-the most is closed immediately.
+three times this delay. When more than `maxConcurrentCalls` answered streams are open in total, the client that keeps the
+most loses its connection that has the most.
+
+### Behind a proxy or a load balancer
+
+Without `trustedProxies`, every caller behind a proxy has the address of the proxy and shares one client's limits. Give
+the addresses of the proxy to the `HttpServer`, and have it send `x-forwarded-for`:
+
+```json
+{
+  "HttpServer": { "type": "Webda/HttpServer", "h2c": true, "trustedProxies": ["10.0.0.0/8"] },
+  "Grpc": { "type": "Webda/GrpcService", "maxCallsPerClient": 2000, "maxStreamsPerClient": 1000 }
+}
+```
+
+The address is then the one of the client, and the connections of the proxy are not limited. List only the addresses of
+your proxies: a trusted peer chooses the address its calls are counted under. Many anonymous users behind one address you
+do not control (an office, a mobile operator) still share its limits: authenticate them, or raise the `PerClient`
+parameters. A proxy that forwards TCP only sends no header: raise them too, `maxConnectionsPerClient` included.
 
 ## Client address, host and scheme
 

@@ -86,6 +86,7 @@ vi.mock("@webda/core", () => {
     HttpContext: class {},
     WebdaError: { OperationCancelledError: class extends Error {} },
     getOperationStreaming: (op: any) => op?.streaming ?? op?.grpc?.streaming ?? "none",
+    normalizeIp: (ip: any) => ip,
     requestConnection: () => ({ scheme: "http" }),
     createHttpContext: () => ({}),
     SimpleOperationContext: class {

@@ -1,4 +1,5 @@
 import type { Http2Session, ServerHttp2Stream } from "node:http2";
+import { Shares } from "./grpc-clients.js";
 
 /** Time the client of a connection has to answer a ping, in milliseconds */
 const PING_TIMEOUT = 20_000;
@@ -12,6 +13,10 @@ type AnsweredStream = { session: Http2Session; since: number; written: number };
 
 /** What is known of a connection */
 type SessionState = {
+  /** The client at the other end, or a name of its own for a trusted proxy, which carries the calls of many */
+  owner: string;
+  /** Whether it is over the connections its client may have */
+  refused: boolean;
   /** Calls not answered yet */
   active: number;
   /** Answered calls whose stream is still open */
@@ -34,6 +39,12 @@ export class GrpcSessions {
   private readonly sessions = new Map<Http2Session, SessionState>();
   /** Answered calls whose stream is still open, the oldest first */
   private readonly answeredStreams = new Map<ServerHttp2Stream, AnsweredStream>();
+  /** The same streams, by owner of their connection */
+  private readonly answered = new Shares({ perClient: () => 0 });
+  /** Connections, by client */
+  private readonly connections: Shares;
+  /** Trusted proxies seen so far, to name their connections */
+  private proxies = 0;
   /** Next check of the answered streams */
   private timer?: NodeJS.Timeout;
 
@@ -42,43 +53,98 @@ export class GrpcSessions {
    * @param limits - read each time they are needed
    * @param limits.grace - milliseconds the client of an answered call has to end its stream
    * @param limits.maxAnswered - most answered calls whose stream is open, on all connections
+   * @param limits.maxConnectionsPerClient - most connections of one client, 0 for no limit
    */
-  constructor(private readonly limits: { grace: () => number; maxAnswered: () => number }) {}
+  constructor(
+    private readonly limits: {
+      grace: () => number;
+      maxAnswered: () => number;
+      maxConnectionsPerClient: () => number;
+    }
+  ) {
+    this.connections = new Shares({ perClient: limits.maxConnectionsPerClient });
+  }
 
   /**
    * Follow the stream of a call, from its start to its close
    * @param stream - the stream, undefined when the call did not come over HTTP/2
+   * @param client - the client of the connection, undefined for a trusted proxy
    * @returns the function to call once the call is answered
    */
-  track(stream: ServerHttp2Stream | undefined): () => void {
+  track(stream: ServerHttp2Stream | undefined, client?: string): () => void {
     const session = stream?.session;
     if (!stream || !session || stream.destroyed) return () => {};
     let state = this.sessions.get(session);
     if (!state) {
-      state = { active: 0, answered: new Set() };
-      this.sessions.set(session, state);
-      session.once("close", () => this.sessions.delete(session));
+      state = this.follow(session, client);
     }
-    const { answered } = state;
+    const followed = state;
     state.active++;
     let active = true;
     const end = () => {
-      if (active) state.active--;
+      if (active) followed.active--;
       active = false;
     };
     stream.once("close", () => {
       end();
-      answered.delete(stream);
-      this.answeredStreams.delete(stream);
+      this.forget(followed, stream);
     });
     return () => {
       if (!active || stream.destroyed) return;
       end();
-      answered.add(stream);
+      followed.answered.add(stream);
+      this.answered.add(followed.owner);
       this.answeredStreams.set(stream, { session, since: Date.now(), written: session.socket?.bytesWritten });
       if (this.answeredStreams.size > this.limits.maxAnswered()) this.closeLargest();
       this.schedule();
     };
+  }
+
+  /**
+   * Follow a connection until it closes
+   * @param session - the connection
+   * @param client - its client, undefined for a trusted proxy
+   * @returns its state
+   */
+  private follow(session: Http2Session, client: string | undefined): SessionState {
+    const proxy = client === undefined;
+    const owner = client ?? `proxy:${++this.proxies}`;
+    const refused = !proxy && this.connections.refuses(owner);
+    const state: SessionState = { owner, refused, active: 0, answered: new Set() };
+    this.sessions.set(session, state);
+    if (!refused) this.connections.add(owner);
+    session.once("close", () => {
+      this.sessions.delete(session);
+      if (!refused) this.connections.remove(owner);
+    });
+    return state;
+  }
+
+  /**
+   * Stop following the stream of an answered call
+   * @param state - its connection
+   * @param stream - the stream
+   */
+  private forget(state: SessionState, stream: ServerHttp2Stream): void {
+    this.answeredStreams.delete(stream);
+    if (state.answered.delete(stream)) this.answered.remove(state.owner);
+  }
+
+  /**
+   * Tell whether the connection of a call is one too many for its client
+   * @param stream - the stream of the call
+   * @returns true when its calls are to be refused
+   */
+  isRefused(stream: ServerHttp2Stream | undefined): boolean {
+    return (stream?.session && this.sessions.get(stream.session)?.refused) ?? false;
+  }
+
+  /**
+   * Tell the client of a connection to open no more calls on it: it closes once the last one ends
+   * @param stream - a stream of the connection
+   */
+  close(stream: ServerHttp2Stream | undefined): void {
+    stream?.session?.close();
   }
 
   /**
@@ -90,12 +156,14 @@ export class GrpcSessions {
     const session = stream?.session;
     const state = session && this.sessions.get(session);
     if (!state || session.destroyed) return false;
+    // The server is closing it, and it cannot be pinged anymore: that ends its calls in time
+    if (session.closed) return true;
     // The silent streams of a connection share one ping
     state.ping ??= new Promise<boolean>(resolve => {
       const timer = setTimeout(() => resolve(false), PING_TIMEOUT).unref();
       const sent = session.ping(err => {
         clearTimeout(timer);
-        resolve(!err);
+        resolve(!err || (session.closed && !session.destroyed));
       });
       if (!sent) resolve(false);
     }).finally(() => (state.ping = undefined));
@@ -150,16 +218,17 @@ export class GrpcSessions {
   }
 
   /**
-   * Close the connection that keeps the most answered streams open
+   * Close the connection that keeps the most answered streams open, of the client that keeps the most: a client with
+   * many connections does not hide behind them
    */
   private closeLargest(): void {
+    const [owner] = [...this.answered.held].reduce((most, entry) => (entry[1] > most[1] ? entry : most));
     let largest: [Http2Session, SessionState] | undefined;
     for (const entry of this.sessions) {
-      if (entry[1].answered.size > (largest?.[1].answered.size ?? 0)) largest = entry;
+      if (entry[1].owner === owner && entry[1].answered.size > (largest?.[1].answered.size ?? 0)) largest = entry;
     }
-    const [session, { answered }] = largest!;
-    for (const stream of answered) this.answeredStreams.delete(stream);
-    answered.clear();
+    const [session, state] = largest!;
+    for (const stream of [...state.answered]) this.forget(state, stream);
     // Never from a callback of the connection itself
     setImmediate(() => session.destroy());
   }

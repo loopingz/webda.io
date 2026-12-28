@@ -156,6 +156,12 @@ class McpStdioTest extends McpFixtureTest {
       users.push(user);
       return serveStdio(transport, user);
     };
+    const sessions: any[] = [];
+    const createServer = (service as any).createServer.bind(service);
+    (service as any).createServer = (session: any, ...args: any[]) => {
+      sessions.push(session());
+      return createServer(session, ...args);
+    };
     service.getParameters().stdio.user = "alice";
     try {
       const p = service.mcp();
@@ -164,9 +170,13 @@ class McpStdioTest extends McpFixtureTest {
       });
       await p;
       assert.deepStrictEqual(users, ["alice"]);
+      assert.strictEqual(sessions[0].userId, "alice");
+      // Nobody logged in
+      assert.strictEqual(sessions[0].authAt, undefined);
     } finally {
       delete service.getParameters().stdio.user;
       delete (service as any).serveStdio;
+      delete (service as any).createServer;
     }
   }
 }

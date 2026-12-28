@@ -426,7 +426,8 @@ class ConsentTest extends OAuthTest {
       identId: "u1@email",
       provider: "email",
       amr: ["pwd"],
-      mfa: "none"
+      mfa: "none",
+      authAt: b.ctx.getSession().authAt
     });
     const ttl = stored.expiresAt - Date.now();
     assert.ok(ttl > 55000 && ttl <= 60000, String(ttl));

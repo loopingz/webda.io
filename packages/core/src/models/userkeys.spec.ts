@@ -9,7 +9,7 @@ import { callOperation, listOperations } from "../core/operations.js";
 import { AuditService } from "../services/audit.model.js";
 import * as WebdaError from "../errors/errors.js";
 import { Throttled } from "../errors/mfa.js";
-import { runWithContext } from "../contexts/execution.js";
+import { runAsSystem, runWithContext } from "../contexts/execution.js";
 import { SealedFormatError } from "../errors/sealed.js";
 import {
   b64u,
@@ -209,6 +209,43 @@ class UserKeysTest extends WebdaApplicationTest {
   }
 
   @test
+  async archivedKeysAreOutOfReach() {
+    const alice = await this.newUser("alice");
+    const m = await this.material(alice);
+    await this.op(alice, alice, "Setup", m);
+    const owner: any = await User.ref(alice).get();
+    owner.keys.devices = [{ id: "d", name: "n", createdAt: 1 }];
+    const { __keyring, __escrows } = owner.keys;
+    assert.strictEqual(owner.keys.archive(), true);
+    assert.strictEqual(owner.keys.archive(), false);
+    await runAsSystem(() => owner.save());
+    const keys = await this.keysOf(alice);
+    assert.strictEqual(keys.isSetup(), false);
+    assert.strictEqual(keys.__keyring, undefined);
+    assert.strictEqual(keys.__escrows, undefined);
+    assert.deepStrictEqual(keys.devices, []);
+    assert.ok(!JSON.stringify((await User.ref(alice).get()).toDTO()).includes("rchives"));
+    await assert.rejects(() => this.op(alice, alice, "GetEscrow", { kind: "password" }), WebdaError.NotFound);
+    // New keys are set up beside them, and a key save keeps the archive
+    await this.op(alice, alice, "Setup", await this.material(alice));
+    const again = await this.keysOf(alice);
+    assert.strictEqual(again.__archives.length, 1);
+    assert.throws(() => again.restoreArchive(), WebdaError.Conflict);
+    again.archive();
+    assert.strictEqual(again.__archives.length, 2);
+    again.restoreArchive();
+    again.archive();
+    again.__archives = [again.__archives[0]];
+    again.restoreArchive();
+    assert.strictEqual(again.publicKeys[0].kid, m.pair.kid);
+    assert.deepStrictEqual(again.__keyring, __keyring);
+    assert.deepStrictEqual(again.__escrows, __escrows);
+    again.publicKeys = [];
+    assert.throws(() => again.restoreArchive(), WebdaError.NotFound);
+    assert.throws(() => new UserKeys().restoreArchive(), WebdaError.NotFound);
+  }
+
+  @test
   async replaceEscrowInMemory() {
     // For a host operation storing the escrow itself (the password change of @webda/auth): validated, not saved
     const alice = await this.newUser("alice");
@@ -281,9 +318,9 @@ class UserKeysTest extends WebdaApplicationTest {
     await assert.rejects(() => this.op(alice, alice, "GetEscrow", { kind: "password" }), Throttled);
     // Nothing resets the counter, not even a device registration (a key save keeps it)
     await this.op(alice, alice, "RegisterDevice", { name: "laptop" });
-    assert.strictEqual((await User.ref(alice).get())._escrowAttempts, 6);
+    assert.strictEqual((await User.ref(alice).get())._escrowAttempts, 5);
     await assert.rejects(() => this.op(alice, alice, "GetEscrow", { kind: "password" }), Throttled);
-    // The lockout decays: one fetch once it is over, then locked again
+    // One fetch once the delay is over, then refused again
     await User.ref(alice).setAttribute("_lastEscrowAttemptAt", Date.now() - 900001);
     assert.ok(await this.op(alice, alice, "GetEscrow", { kind: "password" }));
     await assert.rejects(() => this.op(alice, alice, "GetEscrow", { kind: "password" }), Throttled);
@@ -522,7 +559,7 @@ class UserKeysTest extends WebdaApplicationTest {
     const alice = await this.newUser("alice");
     const m = await this.material(alice);
     const stale = { authAt: Date.now() - 301000 };
-    const unauthorized = (e: any) => e.getResponseCode() === 401 && /Reauthentication required/.test(e.message);
+    const unauthorized = (e: any) => e.getResponseCode() === 401 && e.code === "REAUTHENTICATION_REQUIRED";
     await assert.rejects(() => this.op(alice, alice, "Setup", m, stale), unauthorized);
     await assert.rejects(() => this.op(alice, alice, "Setup", m, { authAt: undefined }), unauthorized);
     await this.op(alice, alice, "Setup", m);

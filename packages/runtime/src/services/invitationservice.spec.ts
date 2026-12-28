@@ -67,6 +67,17 @@ class TestAuthentication extends Service {
   getIdentModel() {
     return Ident;
   }
+
+  /** Addresses that another provider of the account vouched for */
+  vouched: string[] = [];
+
+  /**
+   * @param ident - an email ident
+   * @returns true when proven
+   */
+  async isProven(ident: Ident) {
+    return ident.isVerified() || this.vouched.includes(ident.providerUid);
+  }
 }
 
 /**
@@ -294,6 +305,37 @@ class InvitationServiceTest extends InvitationTest {
     Reflect.set(ident, "verifiedAt", undefined);
     await ident.save();
     await assert.rejects(() => this.call(invited, "PUT", company, { accept: true }), WebdaError.Gone);
+  }
+
+  @test
+  async theAuthenticationTellsWhichAddressIsProven() {
+    const [owner, invited] = [await this.user(), await this.user()];
+    const address = this.address();
+    const company = await this.company({ [owner.getUUID()]: "admin" });
+    await this.ident(invited, address, false);
+    this.authentication.vouched = [address];
+    try {
+      await this.call(owner, "POST", company, { idents: [`${address}:email`], metadata: "read" });
+      assert.strictEqual((await this.listed(invited)).length, 1);
+      this.authentication.vouched = [];
+      await assert.rejects(() => this.call(invited, "PUT", company, { accept: true }), WebdaError.Gone);
+      this.authentication.vouched = [address];
+      await this.call(invited, "PUT", company, { accept: true });
+    } finally {
+      this.authentication.vouched = [];
+    }
+    assert.strictEqual((await this.stored(company)).members[invited.getUUID()], "read");
+  }
+
+  @test
+  async aStoredEmailThatIsNotOneAddressIsNotNotified() {
+    const owner = await this.user();
+    const several = await User.create({ displayName: "Two", email: "one@webda.io, two@webda.io" } as any);
+    const company = await this.company({ [owner.getUUID()]: "admin" });
+    const before = this.notifications.sent.length;
+    await this.call(owner, "POST", company, { users: [several.getUUID()], metadata: "read" });
+    assert.strictEqual(this.notifications.sent.length, before);
+    assert.strictEqual(Object.keys((await this.stored(company)).membersPending).length, 1);
   }
 
   @test

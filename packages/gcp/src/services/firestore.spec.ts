@@ -158,6 +158,9 @@ class FireStoreTest extends WebdaApplicationTest {
     // Remove attribute
     await repo.removeAttribute("id1", "provider");
     assert.strictEqual((await repo.get("id1")).provider, undefined);
+    // An absent field is expected with undefined
+    await repo.patch("id1", { _sentAt: 1 }, "_sentAt", undefined);
+    await assert.rejects(() => repo.patch("id1", { _sentAt: 2 }, "_sentAt", undefined), UpdateConditionFailError);
     await assert.rejects(() => repo.removeAttribute("id2", "provider"), StoreNotFoundError);
     await assert.rejects(() => repo.removeAttribute("id1", "email", "_failedLogin", 12), UpdateConditionFailError);
 

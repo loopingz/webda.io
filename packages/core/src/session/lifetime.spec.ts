@@ -276,7 +276,9 @@ class SessionLifetimeTest extends WebdaApplicationTest {
     const next = await this.request(cookie);
     assert.ok(next.session.isLogged());
     assert.ok(next.session.sid);
-    assert.ok(next.session.authAt);
+    // When its user logged in is unknown: it lives from now on, but is not a recent login
+    assert.strictEqual(next.session.authAt, undefined);
+    assert.ok(Date.now() - next.session.firstSeenAt! < 60000);
     assert.ok(this.claims(next.cookie).exp);
     const old = sign({ ...legacy, iat: Math.floor((Date.now() - 8 * DAY) / 1000) });
     assert.ok(!(await this.load(old)).isLogged());

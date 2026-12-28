@@ -138,6 +138,12 @@ export class Session {
   authAt?: number;
 
   /**
+   * When the session manager first wrote a session whose login time is unknown (ms): it bounds its life like
+   * `authAt`, without proving a recent login
+   */
+  firstSeenAt?: number;
+
+  /**
    * Identifier of the authenticated session: new at each login and each second factor verification, so the session
    * manager can end the session it replaces
    */
@@ -190,6 +196,7 @@ export class Session {
     }
     this.mfaVerifications = options.mfaVerifications ?? {};
     this.authAt = Date.now();
+    delete this.firstSeenAt;
     this.sid = getUuid("base64");
   }
   /**
@@ -230,9 +237,18 @@ export class Session {
     delete this.mfaVerifications;
     delete this.refreshFamily;
     delete this.authAt;
+    delete this.firstSeenAt;
     delete this.sid;
     delete this.scopes;
     delete this.clientId;
+  }
+
+  /**
+   * Time the life of the session is counted from
+   * @returns the login, or when the session was first written when its login is unknown (ms)
+   */
+  startedAt(): number | undefined {
+    return this.authAt ?? this.firstSeenAt;
   }
 
   /**

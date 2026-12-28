@@ -310,6 +310,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
       amr: session.getPersistentAmr(),
       mfa: session.mfa ?? "none",
       mfaAt: session.mfaAt,
+      authAt: session.authAt,
       mfaVerifications: session.mfaVerifications,
       family,
       expiresAt: Date.now() + (options.refreshTtl ?? this.parameters.refreshTtl) * 1000,
@@ -324,8 +325,6 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
       lastUsedAt: options.lastUsedAt
     } as any);
     session.refreshFamily = family;
-    // A refreshed session is re-authenticated by its (unrevoked) refresh token
-    session.authAt ??= Date.now();
     const claims: AccessClaims = {
       sub: session.userId,
       ident: session.identUsed,
@@ -469,7 +468,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
         fam: session.refreshFamily,
         sub: session.userId,
         // A second factor verified after the revocation keeps the session that verified it
-        iatMs: Math.max(session.authAt ?? 0, session.mfaAt ?? 0)
+        iatMs: Math.max(session.startedAt() ?? 0, session.mfaAt ?? 0)
       } as AccessClaims,
       fresh
     );
@@ -640,6 +639,8 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
       mfaAt: stored.mfaAt,
       mfaVerifications: stored.mfaVerifications
     });
+    // Holding a refresh token is not a login
+    session.authAt = stored.authAt;
     const tokens = await this.issue(session, stored.family, {
       clientId: stored.clientId,
       scope,

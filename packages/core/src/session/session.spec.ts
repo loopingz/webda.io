@@ -408,6 +408,7 @@ class BearerSessionTest extends WebdaApplicationTest {
       assert.ok(loaded.stateless);
       assert.ok(loaded.isLogged());
       assert.strictEqual(loaded.provider, "certificate");
+      assert.strictEqual(loaded.authAt, undefined);
       assert.deepStrictEqual(loaded.amr, ["mtls"]);
       assert.deepStrictEqual(loaded.roles, ["ops"]);
       assert.strictEqual(seen[0].context, ctx);

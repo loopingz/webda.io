@@ -380,6 +380,15 @@ export class MFA {
   }
 
   /**
+   * Remove every factor and recovery code (does not save the owner): the credentials of an account whose holder
+   * never proved the identity it was created for
+   */
+  reset(): void {
+    this.factors = {};
+    this.__recoveryCodes = undefined;
+  }
+
+  /**
    * Encrypted TOTP secret field
    * @returns the encrypted TOTP field
    */
@@ -519,7 +528,8 @@ export class MFA {
     const params = methods.map(method => MFA.provider(method).throttle ?? {});
     return {
       failedBeforeDelay: Math.min(...params.map(p => p.failedBeforeDelay ?? 5)),
-      lockout: Math.max(...params.map(p => p.lockout ?? 900000))
+      lockout: Math.max(...params.map(p => p.lockout ?? 900000)),
+      delay: Math.max(...params.map(p => p.delay ?? 1000))
     };
   }
 

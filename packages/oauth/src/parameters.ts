@@ -202,6 +202,29 @@ export class OAuthServerParameters extends ServiceParameters {
    * @default 3600
    */
   clientMetadataCacheTtl: number;
+  /**
+   * Ports a Client ID Metadata Document may be served on. Add others for development or tests only: the server sends
+   * a request to the address an anonymous caller names
+   * @default [443]
+   */
+  clientMetadataPorts: number[];
+  /**
+   * How long (s) after it was read the last document of a client still answers the refreshes of its tokens while its
+   * host does not answer; 0 to refuse them. A host that answers that the document is gone ends them at once
+   * @default 86400
+   */
+  clientMetadataStaleTtl: number;
+  /** Documents of unknown clients read per client address (IPv6 /64 prefix) in the window
+   * @default 20 */
+  clientMetadataRateLimit: number;
+  /** Window of the metadata document rate limit (s)
+   * @default 600 */
+  clientMetadataRateWindow: number;
+  /**
+   * Documents of unknown clients read at the same time; one client address uses at most a quarter of them
+   * @default 20
+   */
+  clientMetadataMaxRequests: number;
   /** Application login page, receives `?redirect=` */
   loginUrl: string;
   /** Consent UI; defaults to the built-in page */
@@ -290,6 +313,11 @@ export class OAuthServerParameters extends ServiceParameters {
     this.clientMetadataHosts ??= [];
     this.clientMetadataTimeout ??= 5;
     this.clientMetadataCacheTtl ??= 3600;
+    this.clientMetadataPorts ??= [443];
+    this.clientMetadataStaleTtl ??= 86400;
+    this.clientMetadataRateLimit ??= 20;
+    this.clientMetadataRateWindow ??= 600;
+    this.clientMetadataMaxRequests ??= 20;
     this.codeTtl ??= 60;
     this.deviceCodeTtl ??= 600;
     this.devicePollInterval ??= 5;

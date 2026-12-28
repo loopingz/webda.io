@@ -109,6 +109,36 @@
             },
             "type": "array"
           },
+          "clientMetadataMaxRequests": {
+            "default": 20,
+            "description": "Documents of unknown clients read at the same time; one client address uses at most a quarter of them",
+            "type": "number"
+          },
+          "clientMetadataPorts": {
+            "default": [
+              443
+            ],
+            "description": "Ports a Client ID Metadata Document may be served on. Add others for development or tests only: the server sends\na request to the address an anonymous caller names",
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "clientMetadataRateLimit": {
+            "default": 20,
+            "description": "Documents of unknown clients read per client address (IPv6 /64 prefix) in the window",
+            "type": "number"
+          },
+          "clientMetadataRateWindow": {
+            "default": 600,
+            "description": "Window of the metadata document rate limit (s)",
+            "type": "number"
+          },
+          "clientMetadataStaleTtl": {
+            "default": 86400,
+            "description": "How long (s) after it was read the last document of a client still answers the refreshes of its tokens while its\nhost does not answer; 0 to refuse them. A host that answers that the document is gone ends them at once",
+            "type": "number"
+          },
           "clientMetadataTimeout": {
             "default": 5,
             "description": "Client metadata timeout",

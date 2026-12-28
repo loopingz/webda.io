@@ -1,5 +1,5 @@
 import { createServer } from "node:net";
-import { outboundRequest } from "@webda/utils";
+import { OutboundError, outboundRequest } from "@webda/utils";
 import { describe, it, expect, vi } from "vitest";
 import { ClientRegistry, isPrivateAddress, rateLimitKey } from "./clients.js";
 import { OAuthServerParameters, WEBDA_CLI_CLIENT } from "./parameters.js";
@@ -135,7 +135,7 @@ describe("ClientRegistry", () => {
     await reg.get("https://mcp.example.com/client.json");
     expect(fetcher).toHaveBeenCalledTimes(1); // cached
     // Redirects must not be followed
-    expect((fetcher.mock.calls[0] as any[])[1]).toMatchObject({ redirect: "error" });
+    expect((fetcher.mock.calls[0] as any[])[1]).toMatchObject({ redirect: "manual" });
   });
 
   it("fetches a metadata document with a request that connects to the checked address", async () => {
@@ -161,7 +161,7 @@ describe("ClientRegistry", () => {
     });
     await new Promise<void>(ok => server.listen(22022, "127.0.0.1", ok));
     try {
-      const rebinding = new ClientRegistry(params(), undefined, publicAddress, (target, init, policy) =>
+      const rebinding = new ClientRegistry(params({ clientMetadataPorts: [22022] }), undefined, publicAddress, (target, init, policy) =>
         outboundRequest(target, init, policy, ((_host: string, _options: any, callback: any) =>
           callback(null, [{ address: "127.0.0.1", family: 4 }])) as any)
       );
@@ -449,6 +449,150 @@ describe("ClientRegistry", () => {
     expect(new ClientRegistry(params()).matchRedirect({ id: "x", name: "x" } as any, "http://127.0.0.1/cb")).toBe(
       false
     );
+  });
+
+  it("reads the documents on port 443 only, unless others are listed", async () => {
+    const fetcher = vi.fn(async (u: string) => {
+      return new Response(JSON.stringify({ client_id: u, redirect_uris: ["https://a.example.com/cb"] }));
+    });
+    const resolver = vi.fn(async () => ["93.184.216.34"]);
+    const get = (id: string, p: any = {}) => new ClientRegistry(params(p), fetcher as any, resolver).get(id);
+    expect(await get("https://mcp.example.com:22/c")).toBeUndefined();
+    expect(await get("https://mcp.example.com:8443/c", { clientMetadataHosts: ["mcp.example.com"] })).toBeUndefined();
+    // Not even a name resolution
+    expect(resolver).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await get("https://mcp.example.com:443/c")).toBeDefined();
+    expect(await get("https://mcp.example.com:8443/c", { clientMetadataPorts: [443, 8443] })).toBeDefined();
+  });
+
+  it("limits the documents one address makes the server read, not the others", async () => {
+    const fetcher = vi.fn(async (u: string) => {
+      return new Response(JSON.stringify({ client_id: u, redirect_uris: ["https://a.example.com/cb"] }));
+    });
+    const reg = new ClientRegistry(params(), fetcher as any, async () => ["93.184.216.34"]);
+    const id = (n: number | string) => `https://mcp.example.com/${n}`;
+    vi.useFakeTimers();
+    try {
+      for (let i = 0; i < 20; i++) expect(await reg.get(id(i), "ip:192.0.2.1")).toBeDefined();
+      await expect(reg.get(id(20), "ip:192.0.2.1")).rejects.toMatchObject({ error: "slow_down", statusCode: 429 });
+      expect(fetcher).toHaveBeenCalledTimes(20);
+      // The clients already read, and the other addresses, are served
+      expect(await reg.get(id(3), "ip:192.0.2.1")).toBeDefined();
+      expect(await reg.get(id(20), "ip:192.0.2.2")).toBeDefined();
+      expect(await reg.get(id(20), "ip:192.0.2.1")).toBeDefined();
+      // A client read before is read again whatever the limit
+      vi.advanceTimersByTime(3_601_000);
+      for (let i = 100; i < 120; i++) await reg.get(id(i), "ip:192.0.2.1");
+      expect(await reg.get(id(3), "ip:192.0.2.1")).toBeDefined();
+      await expect(reg.get(id("new"), "ip:192.0.2.1")).rejects.toMatchObject({ error: "slow_down" });
+      // The window passes
+      vi.advanceTimersByTime(601_000);
+      reg.prune(Date.now());
+      expect((reg as any).requests.size).toBe(0);
+      expect(await reg.get(id("new"), "ip:192.0.2.1")).toBeDefined();
+      // The last known documents are forgotten after their time
+      vi.advanceTimersByTime(86_401_000);
+      reg.prune(Date.now());
+      expect((reg as any).lastKnown.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("limits the documents read at the same time", async () => {
+    const release: (() => void)[] = [];
+    const fetcher = vi.fn(async (u: string) => {
+      await new Promise<void>(ok => release.push(ok));
+      return new Response(JSON.stringify({ client_id: u, redirect_uris: ["https://a.example.com/cb"] }));
+    });
+    const reg = new ClientRegistry(params({ clientMetadataMaxRequests: 8 }), fetcher as any, async () => [
+      "93.184.216.34"
+    ]);
+    const id = (n: number | string) => `https://mcp.example.com/${n}`;
+    const first = [reg.get(id("a1"), "ip:a"), reg.get(id("a2"), "ip:a")];
+    // An address has a quarter of them: the others are served
+    await expect(reg.get(id("a3"), "ip:a")).rejects.toMatchObject({ error: "slow_down" });
+    for (const from of ["b", "c", "d"]) first.push(reg.get(id(`${from}1`), `ip:${from}`), reg.get(id(`${from}2`)));
+    await expect(reg.get(id("e1"), "ip:e")).rejects.toMatchObject({
+      error: "temporarily_unavailable",
+      statusCode: 503
+    });
+    // A request that is refused is not counted; one already running is joined
+    expect((reg as any).requests.get("ip:e")).toBeUndefined();
+    first.push(reg.get(id("a1"), "ip:e"));
+    await vi.waitFor(() => expect(release.length).toBe(8));
+    release.forEach(ok => ok());
+    expect((await Promise.all(first)).every(Boolean)).toBe(true);
+    expect((reg as any).running.size).toBe(0);
+    const next = reg.get(id("e1"), "ip:e");
+    await vi.waitFor(() => expect(release.length).toBe(9));
+    release[8]();
+    expect(await next).toBeDefined();
+  });
+
+  it("answers a refresh with the last document while its host does not answer, for a limited time", async () => {
+    const url = "https://mcp.example.com/client.json";
+    const document = () => new Response(JSON.stringify({ client_id: url, redirect_uris: ["https://a.example.com/cb"] }));
+    let answer: () => Response = document;
+    const reg = new ClientRegistry(params(), (async () => answer()) as any, async () => ["93.184.216.34"]);
+    const unavailable = { error: "temporarily_unavailable", statusCode: 503 };
+    vi.useFakeTimers();
+    try {
+      expect(await reg.getForRefresh(url)).toBeDefined();
+      const outages: (() => Response)[] = [
+        () => new Response("", { status: 503 }),
+        () => new Response("", { status: 429 }),
+        () => {
+          throw new TypeError("fetch failed");
+        },
+        () => {
+          throw new OutboundError("TIMEOUT", "No complete response");
+        }
+      ];
+      for (answer of outages) {
+        vi.advanceTimersByTime(3_601_000);
+        // A new authorization needs the document: its redirect URIs may have changed
+        expect(await reg.get(url)).toBeUndefined();
+        expect(await reg.getForRefresh(url)).toMatchObject({ id: url });
+      }
+      vi.advanceTimersByTime(86_400_000);
+      await expect(reg.getForRefresh(url)).rejects.toMatchObject(unavailable);
+      // Back, then withdrawn: over at once
+      const withdrawals: (() => Response)[] = [
+        () => new Response("", { status: 404 }),
+        () => new Response("<html>"),
+        () => new Response("", { status: 302, headers: { location: "https://elsewhere.example.com/" } }),
+        () => {
+          throw new OutboundError("ADDRESS_REFUSED", "Not public");
+        }
+      ];
+      for (const withdrawn of withdrawals) {
+        answer = document;
+        vi.advanceTimersByTime(61_000);
+        expect(await reg.getForRefresh(url)).toBeDefined();
+        answer = withdrawn;
+        vi.advanceTimersByTime(3_601_000);
+        expect(await reg.getForRefresh(url)).toBeUndefined();
+        answer = outages[0];
+        vi.advanceTimersByTime(61_000);
+        await expect(reg.getForRefresh(url)).rejects.toMatchObject(unavailable);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounds the last documents kept", async () => {
+    const reg = new ClientRegistry(
+      params(),
+      (async (u: string) =>
+        new Response(JSON.stringify({ client_id: u, redirect_uris: ["https://a.example.com/cb"] }))) as any,
+      async () => ["93.184.216.34"]
+    );
+    for (let i = 0; i < 1002; i++) await reg.get(`https://c${i}.example.com/c`);
+    expect((reg as any).lastKnown.size).toBe(1000);
+    expect((reg as any).lastKnown.has("https://c1.example.com/c")).toBe(false);
   });
 
   it("rejects non-2xx answers, invalid JSON and fetch errors", async () => {

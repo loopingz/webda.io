@@ -92,6 +92,9 @@ export const WEB_CALLBACK = "https://app.example.com/callback";
  * simulation going through the router
  */
 export abstract class OAuthTest extends AuthTest {
+  /** Address the requests come from */
+  clientIp: string = "127.0.0.1";
+
   /** @override */
   getTestConfiguration(): any {
     return {
@@ -131,6 +134,7 @@ export abstract class OAuthTest extends AuthTest {
   /** @override */
   async beforeEach() {
     await super.beforeEach();
+    this.clientIp = "127.0.0.1";
     // The HTTP server maps the routes before listening; requests here go straight to the router
     useRouter().remapRoutes();
     // The service outlives a test: start each one without rate limit state
@@ -170,7 +174,7 @@ export abstract class OAuthTest extends AuthTest {
     if (method !== "GET") headers["content-type"] = "application/x-www-form-urlencoded";
     const http = new HttpContext("test.webda.io", method, url, "http", 80, headers);
     if (method !== "GET") http.setBody(search);
-    http.setClientIp("127.0.0.1");
+    http.setClientIp(this.clientIp);
     const call = await this.newWebContext<WebContext>(http);
     call.setSession(browser.ctx.getSession());
     await runWithContext(call, () => useRouter().execute(call));
@@ -250,7 +254,7 @@ export abstract class OAuthTest extends AuthTest {
     if (method !== "GET") headers["content-type"] = "application/json";
     const http = new HttpContext("test.webda.io", method, path, "http", 80, headers);
     if (method !== "GET") http.setBody(JSON.stringify(input ?? {}));
-    http.setClientIp("127.0.0.1");
+    http.setClientIp(this.clientIp);
     const call = await this.newWebContext<WebContext>(http);
     call.setSession(browser.ctx.getSession());
     try {
@@ -352,7 +356,7 @@ export abstract class OAuthTest extends AuthTest {
       "content-type": json ? "application/json" : "application/x-www-form-urlencoded"
     });
     http.setBody(json ? JSON.stringify(fields) : new URLSearchParams(fields).toString());
-    http.setClientIp("127.0.0.1");
+    http.setClientIp(this.clientIp);
     const call = await this.newWebContext<WebContext>(http);
     await runWithContext(call, () => useRouter().execute(call));
     const raw = call.getResponseBody();

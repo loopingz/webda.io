@@ -620,4 +620,17 @@ class DeviceFlowTest extends OAuthTest {
     assert.strictEqual(late.body.error, "invalid_grant");
     assert.strictEqual(await useService("TokenService").verifyAccess(rotated.body.access_token), undefined);
   }
+
+  @test
+  async oneIPv6NetworkIsOneAddress() {
+    const start = () => this.form("/oauth/device_authorization", { client_id: "webda-cli", scope: "Task.*" });
+    for (let i = 1; i <= 20; i++) {
+      this.clientIp = `2001:db8:1:2::${i}`;
+      assert.strictEqual((await start()).status, 200);
+    }
+    this.clientIp = "2001:db8:1:2::21";
+    assert.strictEqual((await start()).status, 429);
+    this.clientIp = "2001:db8:1:3::1";
+    assert.strictEqual((await start()).status, 200);
+  }
 }

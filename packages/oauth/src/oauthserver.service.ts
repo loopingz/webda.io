@@ -38,6 +38,7 @@ import {
   type WebContext,
   WebdaError
 } from "@webda/core";
+import { countAttempts, recordAttempt } from "./attempts.js";
 import { OAuthError } from "./errors.js";
 import { parseRegistration } from "./registration.js";
 import { cleanLabel, ClientRegistry, rateLimitKey, REGISTERED_PREFIX, UNNAMED_CLIENT } from "./clients.js";
@@ -82,8 +83,6 @@ const LOOKUP_SESSION_FAILURES = 5;
 const LOOKUP_IP_FAILURES = 20;
 /** Device authorization requests allowed per client IP in the window: each one stores a device code */
 const DEVICE_AUTHORIZATION_IP_LIMIT = 20;
-/** Maximum number of tracked rate limit keys: the oldest are dropped beyond */
-const LOOKUP_MAX_KEYS = 10_000;
 /** Query parameters of the authorization endpoint */
 const AUTHORIZE_PARAMS = [
   "response_type",
@@ -583,6 +582,16 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
   }
 
   /**
+   * Rate limit key of the address a request comes from: IPv6 clients share the bucket of their /64, requests without
+   * a client address share one
+   * @param ctx - web context
+   * @returns the key
+   */
+  protected addressKey(ctx: WebContext): string {
+    return rateLimitKey(ctx.getHttpContext()?.getClientIp());
+  }
+
+  /**
    * Return path of the pending request cookie: the server url, below the deployment prefix
    * @param ctx - web context
    * @returns path of the pending request cookie: the server url, below the deployment prefix
@@ -672,16 +681,14 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     let status = 201;
     let payload: Record<string, unknown>;
     try {
-      const clientIp = ctx.getHttpContext()?.getClientIp();
-      const ip = clientIp ?? "unknown";
-      // IPv6 clients share the bucket of their /64; requests without a client address share `ip:unknown`
-      const key = rateLimitKey(clientIp);
+      const ip = ctx.getHttpContext()?.getClientIp() ?? "unknown";
+      const key = this.addressKey(ctx);
       const now = Date.now();
       const window = this.parameters.registrationRateWindow * 1000;
-      if (this.countAttempts(this.registrationRequests, key, now, window) >= this.parameters.registrationRateLimit) {
+      if (countAttempts(this.registrationRequests, key, now, window) >= this.parameters.registrationRateLimit) {
         throw new OAuthError("slow_down", "Too many registration requests", 429);
       }
-      this.recordAttempt(this.registrationRequests, [key], now);
+      recordAttempt(this.registrationRequests, [key], now);
       let body: unknown;
       try {
         const type = ctx.getHttpContext().getUniqueHeader("content-type", "").split(";")[0].trim().toLowerCase();
@@ -774,7 +781,12 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     };
     // Before anything is sent to a client: a server without a public origin for this request answers nothing
     if (!this.checkAddress(ctx)) return;
-    const client = await this.clients.get(p("client_id")!);
+    let client: OAuthClient | undefined;
+    try {
+      client = await this.clients.get(p("client_id")!, this.addressKey(ctx));
+    } catch (err) {
+      return this.errorPage(ctx, this.toOAuthError(err).getResponseCode(), "Too many requests: try again later");
+    }
     const redirectUri = p("redirect_uri");
     if (!client || !redirectUri || !this.clients.matchRedirect(client, redirectUri)) {
       return this.errorPage(ctx, 400, "Unknown client or redirect URI");
@@ -1025,7 +1037,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
   async consentGet(): Promise<ConsentRequest> {
     const ctx = useContext<WebContext>();
     const pending = await this.requirePending(ctx);
-    const client = await this.clients.get(pending.clientId);
+    const client = await this.clients.get(pending.clientId, this.addressKey(ctx));
     if (!client) throw new WebdaError.BadRequest("Unknown client");
     const requested = parseScope(pending.scope);
     const ops = listOperations();
@@ -1172,7 +1184,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     // A requested glob is kept only when every delegable operation it matches is selected, callable or not: a glob
     // covering operations the user never saw (a later role) would silently widen the grant
     let granted = remote ? [...new Set(selected)] : collapse(selected, requested, this.delegableOperations());
-    const client = await this.clients.get(pending.clientId);
+    const client = await this.clients.get(pending.clientId, this.addressKey(ctx));
     if (!client) throw new WebdaError.BadRequest("Unknown client");
     const identity = identityOf(ctx.getSession());
     // Step-up: the still-valid remembered grant is kept, whether or not the new decision is remembered.
@@ -1474,7 +1486,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
           payload = await this.exchangeCode(body);
           break;
         case "refresh_token":
-          payload = await this.exchangeRefresh(body);
+          payload = await this.exchangeRefresh(body, this.addressKey(ctx));
           break;
         case DEVICE_GRANT:
           payload = await this.exchangeDevice(body);
@@ -1650,14 +1662,20 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
 
   /**
    * Refresh token grant (RFC 6749 §6): rotation, reuse detection, client binding and narrowing are done by
-   * TokenService
+   * TokenService. The client is looked up once its token is found: a request without one causes none to the address
+   * it names
    * @param body - token request
+   * @param address - rate limit key of the address asking
    * @returns the tokens, with the rotated refresh token while `offline_access` is kept
    */
-  protected async exchangeRefresh(body: Record<string, string>): Promise<TokenResponse> {
+  protected async exchangeRefresh(body: Record<string, string>, address: string): Promise<TokenResponse> {
     const { refresh_token: refreshToken, client_id: clientId } = body;
     if (!refreshToken || !clientId) throw new OAuthError("invalid_request", "refresh_token and client_id are required");
-    const client = await this.clients.get(clientId);
+    // An unknown client the server registered or listed is told so whatever its token: it can register again
+    if (this.clients.isDocument(clientId) && !(await this.refreshFamily(refreshToken, clientId))) {
+      throw new TokenInvalid();
+    }
+    const client = await this.clients.getForRefresh(clientId, address);
     if (!client) throw new OAuthError("invalid_client", "Unknown client", 401);
     let requested: Scope | undefined;
     if (body.scope !== undefined) {
@@ -1829,8 +1847,9 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
   }
 
   /**
-   * Revocation endpoint (RFC 7009): a refresh or access token issued to the client revokes its whole family. Any other
-   * token, unknown, invalid or issued to another client, is ignored with the same `200` response
+   * Revocation endpoint (RFC 7009): a refresh or access token issued to the client revokes its whole family, whatever
+   * became of the client. Any other token, unknown, invalid or issued to another client, is ignored with the same `200`
+   * response
    * @param ctx - web context
    */
   async revoke(ctx: WebContext): Promise<void> {
@@ -1839,7 +1858,6 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     try {
       const { token, client_id: clientId } = await this.tokenBody(ctx);
       if (!token || !clientId) throw new OAuthError("invalid_request", "token and client_id are required");
-      if (!(await this.clients.get(clientId))) throw new OAuthError("invalid_client", "Unknown client", 401);
       // token_type_hint is only an optimization (RFC 7009 §2.1): both kinds are always tried
       const family =
         (await this.refreshFamily(token, clientId)) ?? (await this.accessFamily(token, clientId, this.issuer(ctx)));
@@ -2004,12 +2022,12 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     let payload: Record<string, string | number>;
     try {
       // Unauthenticated and storing a device code: rate limited per client IP
-      const key = `ip:${ctx.getHttpContext()?.getClientIp() ?? "unknown"}`;
+      const key = this.addressKey(ctx);
       const now = Date.now();
-      if (this.countAttempts(this.deviceRequests, key, now) >= DEVICE_AUTHORIZATION_IP_LIMIT) {
+      if (countAttempts(this.deviceRequests, key, now, LOOKUP_WINDOW) >= DEVICE_AUTHORIZATION_IP_LIMIT) {
         throw new OAuthError("slow_down", "Too many device authorization requests", 429);
       }
-      this.recordAttempt(this.deviceRequests, [key], now);
+      recordAttempt(this.deviceRequests, [key], now);
       const body = await this.tokenBody(ctx);
       const client = await this.deviceClient(body.client_id);
       if (!client) throw new OAuthError("unauthorized_client", "The client may not use the device authorization grant");
@@ -2091,7 +2109,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     if (!session?.isLogged() || session.scopes !== undefined) throw new WebdaError.Unauthorized("Login required");
     const keys = [
       `session:${session.uuid ?? `user:${session.userId}`}`,
-      `ip:${ctx.getHttpContext()?.getClientIp() ?? "unknown"}`
+      this.addressKey(ctx)
     ];
     const now = Date.now();
     if (
@@ -2136,27 +2154,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
    * @returns failed lookups of the key in the window
    */
   protected countLookupFailures(key: string, now: number): number {
-    return this.countAttempts(this.lookupFailures, key, now);
-  }
-
-  /**
-   * Count attempts
-   * @param attempts - rate limit state
-   * @param key - rate limit key
-   * @param now - current time
-   * @param window - window (ms)
-   * @returns attempts of the key in the window
-   */
-  protected countAttempts(
-    attempts: Map<string, number[]>,
-    key: string,
-    now: number,
-    window: number = LOOKUP_WINDOW
-  ): number {
-    const times = attempts.get(key)?.filter(t => t > now - window) ?? [];
-    if (times.length) attempts.set(key, times);
-    else attempts.delete(key);
-    return times.length;
+    return countAttempts(this.lookupFailures, key, now, LOOKUP_WINDOW);
   }
 
   /**
@@ -2165,26 +2163,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
    * @param now - time of the failure
    */
   protected recordLookupFailure(keys: string[], now: number): void {
-    this.recordAttempt(this.lookupFailures, keys, now);
-  }
-
-  /**
-   * Record attempt
-   * @param attempts - rate limit state
-   * @param keys - rate limit keys
-   * @param now - time of the attempt
-   */
-  protected recordAttempt(attempts: Map<string, number[]>, keys: string[], now: number): void {
-    for (const key of keys) {
-      const times = attempts.get(key) ?? [];
-      times.push(now);
-      // Re-inserted last: the map stays ordered by last attempt
-      attempts.delete(key);
-      attempts.set(key, times);
-    }
-    while (attempts.size > LOOKUP_MAX_KEYS) {
-      attempts.delete(attempts.keys().next().value!);
-    }
+    recordAttempt(this.lookupFailures, keys, now);
   }
 
   /**
@@ -2206,12 +2185,13 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
    */
   protected pruneLookupFailures(now: number): void {
     for (const attempts of [this.lookupFailures, this.deviceRequests]) {
-      for (const key of [...attempts.keys()]) this.countAttempts(attempts, key, now);
+      for (const key of [...attempts.keys()]) countAttempts(attempts, key, now, LOOKUP_WINDOW);
     }
     const window = this.parameters.registrationRateWindow * 1000;
     for (const key of [...this.registrationRequests.keys()]) {
-      this.countAttempts(this.registrationRequests, key, now, window);
+      countAttempts(this.registrationRequests, key, now, window);
     }
+    this.clients.prune(now);
   }
 
   /**

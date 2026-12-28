@@ -1,6 +1,8 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { outboundRequest } from "@webda/utils";
+import { OutboundError, outboundRequest } from "@webda/utils";
+import { countAttempts, recordAttempt } from "./attempts.js";
+import { OAuthError } from "./errors.js";
 import { CLIENT_REDIRECT_SCHEMES, type OAuthClient, type OAuthServerParameters } from "./parameters.js";
 import { OAuthRegisteredClient } from "./models.model.js";
 
@@ -211,8 +213,17 @@ function copyClient<T>(client: T): T {
 
 /** Resolve clients: static configuration, then Client ID Metadata Documents */
 export class ClientRegistry {
-  /** Metadata documents by client_id, in least recently used order */
-  protected cache = new Map<string, { client?: OAuthClient; until: number }>();
+  /**
+   * Metadata documents by client_id, in least recently used order; `unavailable` when the host of the document could
+   * not answer, and not when it answered that there is none
+   */
+  protected cache = new Map<string, { client?: OAuthClient; until: number; unavailable?: boolean }>();
+  /** Last document read for each client_id, in least recently read order: see {@link ClientRegistry.getForRefresh} */
+  protected lastKnown = new Map<string, { client: OAuthClient; until: number }>();
+  /** Times of the recent requests for documents of unknown clients, by address that caused them */
+  protected requests = new Map<string, number[]>();
+  /** Running requests for documents of unknown clients, by address that caused them */
+  protected running = new Map<string | undefined, number>();
   /** Metadata document fetches in progress */
   protected inflight = new Map<string, Promise<OAuthClient | undefined>>();
 
@@ -233,11 +244,24 @@ export class ClientRegistry {
   ) {}
 
   /**
+   * Whether a client_id is the address of a metadata document, and not one the server assigned or lists
+   * @param clientId - client_id
+   * @returns true when only a document can describe the client
+   */
+  isDocument(clientId: string): boolean {
+    return clientId.startsWith("https://") && !Object.prototype.hasOwnProperty.call(this.params.clients, clientId);
+  }
+
+  /**
    * Return the client, undefined when unknown or invalid
    * @param clientId - client_id
+   * @param address - rate limit key of the address asking, see {@link rateLimitKey}: it bounds the requests for the
+   * documents of unknown clients. Without it only their total is bounded
    * @returns the client, undefined when unknown or invalid
+   * @throws OAuthError `slow_down` when the address asked for too many unknown clients, `temporarily_unavailable` when
+   * too many documents are being read
    */
-  async get(clientId: string): Promise<OAuthClient | undefined> {
+  async get(clientId: string, address?: string): Promise<OAuthClient | undefined> {
     if (typeof clientId !== "string" || !clientId) return undefined;
     if (Object.prototype.hasOwnProperty.call(this.params.clients, clientId)) {
       const configured = this.params.clients[clientId];
@@ -245,13 +269,8 @@ export class ClientRegistry {
       return configured ? { ...copyClient(configured as Omit<OAuthClient, "id">), id: clientId } : undefined;
     }
     if (clientId.startsWith(REGISTERED_PREFIX)) return this.getRegistered(clientId);
-    if (
-      !this.params.clientMetadataDocuments ||
-      clientId.length > MAX_REDIRECT_URI ||
-      !clientId.startsWith("https://")
-    ) {
-      return undefined;
-    }
+    // Checked first: no request, no attempt counted and no cache entry for an address that cannot be a document
+    if (!this.isDocument(clientId) || !this.isDocumentUrl(clientId)) return undefined;
     const now = Date.now();
     const cached = this.cache.get(clientId);
     if (cached && cached.until > now) {
@@ -262,11 +281,107 @@ export class ClientRegistry {
     }
     let pending = this.inflight.get(clientId);
     if (!pending) {
-      pending = this.load(clientId).finally(() => this.inflight.delete(clientId));
+      const release = this.admit(clientId, address);
+      pending = this.load(clientId).finally(() => {
+        this.inflight.delete(clientId);
+        release();
+      });
       this.inflight.set(clientId, pending);
     }
     const client = await pending;
     return client && copyClient(client);
+  }
+
+  /**
+   * Return the client of a refresh token issued to it. The refresh was already bound to the client and uses nothing
+   * of its document, which only tells that the client still exists: while the host of the document does not answer,
+   * the last document read stands for it during `clientMetadataStaleTtl`
+   * @param clientId - client_id the refresh token was issued to
+   * @param address - rate limit key of the address asking
+   * @returns the client, undefined when unknown, invalid or withdrawn by its host
+   * @throws OAuthError as {@link ClientRegistry.get}, and `temporarily_unavailable` when nothing tells whether the
+   * client still exists: the refresh token is kept for later
+   */
+  async getForRefresh(clientId: string, address?: string): Promise<OAuthClient | undefined> {
+    const client = await this.get(clientId, address);
+    if (client || !this.cache.get(clientId)?.unavailable) return client;
+    const known = this.known(clientId);
+    if (known) return copyClient(known);
+    throw new OAuthError("temporarily_unavailable", "The client metadata document cannot be read now", 503);
+  }
+
+  /**
+   * Last document read for a client
+   * @param clientId - client_id
+   * @returns the client, undefined when no document was read since `clientMetadataStaleTtl`
+   */
+  protected known(clientId: string): OAuthClient | undefined {
+    const known = this.lastKnown.get(clientId);
+    return known && known.until > Date.now() ? known.client : undefined;
+  }
+
+  /**
+   * Admit a request for a document. The clients read recently are not limited: each one is read once per cache
+   * lifetime. For the others, an address has a number of requests per window and a quarter of the simultaneous ones,
+   * so it never takes the whole of what is shared with the others
+   * @param clientId - client_id
+   * @param address - rate limit key of the address asking
+   * @returns function to call once the request is over
+   * @throws OAuthError when a limit is reached
+   */
+  protected admit(clientId: string, address: string | undefined): () => void {
+    if (this.known(clientId)) return () => {};
+    const { clientMetadataRateLimit, clientMetadataRateWindow, clientMetadataMaxRequests } = this.params;
+    const now = Date.now();
+    const running = this.running.get(address) ?? 0;
+    if (
+      address !== undefined &&
+      (running >= Math.ceil(clientMetadataMaxRequests / 4) ||
+        countAttempts(this.requests, address, now, clientMetadataRateWindow * 1000) >= clientMetadataRateLimit)
+    ) {
+      throw new OAuthError("slow_down", "Too many requests for unknown clients", 429);
+    }
+    if ([...this.running.values()].reduce((sum, n) => sum + n, 0) >= clientMetadataMaxRequests) {
+      throw new OAuthError("temporarily_unavailable", "Too many client metadata documents are being read", 503);
+    }
+    if (address !== undefined) recordAttempt(this.requests, [address], now);
+    this.running.set(address, running + 1);
+    return () => {
+      const left = this.running.get(address)! - 1;
+      if (left) this.running.set(address, left);
+      else this.running.delete(address);
+    };
+  }
+
+  /**
+   * Forget what is out of its window
+   * @param now - current time
+   */
+  prune(now: number): void {
+    for (const key of [...this.requests.keys()]) {
+      countAttempts(this.requests, key, now, this.params.clientMetadataRateWindow * 1000);
+    }
+    for (const [id, entry] of this.lastKnown) {
+      if (entry.until <= now) this.lastKnown.delete(id);
+    }
+  }
+
+  /**
+   * Whether the configuration allows a document at an address, before any request, name resolution included
+   * @param clientId - client_id
+   * @returns true for an https URL on an accepted host and port
+   */
+  protected isDocumentUrl(clientId: string): boolean {
+    if (!this.params.clientMetadataDocuments || clientId.length > MAX_REDIRECT_URI) return false;
+    const target = URL.parse(clientId);
+    if (!target || target.username || target.password || target.hash) return false;
+    if (!this.params.clientMetadataPorts.includes(Number(target.port || 443))) return false;
+    // Listed hosts are trusted by configuration and bypass the private address check
+    const allowed = this.params.clientMetadataHosts.map(h => h.toLowerCase());
+    if (allowed.length) return allowed.includes(target.hostname);
+    // WHATWG URL keeps the brackets around IPv6 literals
+    const host = target.hostname.replace(/^\[(.*)\]$/, "$1");
+    return host !== "localhost" && !host.endsWith(".localhost") && !(isIP(host) && isPrivateAddress(host));
   }
 
   /**
@@ -298,7 +413,14 @@ export class ClientRegistry {
    * @returns the client
    */
   protected async load(clientId: string): Promise<OAuthClient | undefined> {
-    const client = await this.fetchDocument(clientId).catch(() => undefined);
+    let client: OAuthClient | undefined;
+    let unavailable = false;
+    try {
+      client = await this.fetchDocument(clientId);
+    } catch (err) {
+      // A document that is not JSON, too large or on a refused address is an answer; a failed request is not
+      unavailable = !(err instanceof SyntaxError || (err instanceof OutboundError && err.code !== "TIMEOUT"));
+    }
     const ttl = client
       ? this.params.clientMetadataCacheTtl
       : Math.min(NEGATIVE_CACHE_TTL, this.params.clientMetadataCacheTtl);
@@ -310,39 +432,43 @@ export class ClientRegistry {
     while (this.cache.size >= MAX_CACHE) {
       this.cache.delete(this.cache.keys().next().value!);
     }
-    this.cache.set(clientId, { client, until: now + ttl * 1000 });
+    this.cache.set(clientId, { client, until: now + ttl * 1000, unavailable });
+    if (client || !unavailable) this.lastKnown.delete(clientId);
+    if (client) {
+      if (this.lastKnown.size >= MAX_CACHE) this.lastKnown.delete(this.lastKnown.keys().next().value!);
+      this.lastKnown.set(clientId, { client, until: now + this.params.clientMetadataStaleTtl * 1000 });
+    }
     return client;
   }
 
   /**
    * Fetch document
-   * @param url - metadata document URL
-   * @returns the client
+   * @param url - metadata document URL, accepted by {@link ClientRegistry.isDocumentUrl}
+   * @returns the client, undefined when the host answers without a valid document
+   * @throws when the host cannot answer
    */
   protected async fetchDocument(url: string): Promise<OAuthClient | undefined> {
     const target = new URL(url);
-    if (target.protocol !== "https:" || target.username || target.password || target.hash) return undefined;
-    // WHATWG URL keeps the brackets around IPv6 literals
-    const host = target.hostname.replace(/^\[(.*)\]$/, "$1");
-    const allowed = this.params.clientMetadataHosts.map(h => h.toLowerCase());
-    if (allowed.length && !allowed.includes(target.hostname)) return undefined;
-    // Listed hosts are trusted by configuration and bypass the private address check
-    if (!allowed.length) {
-      if (host === "localhost" || host.endsWith(".localhost")) return undefined;
+    const listed = this.params.clientMetadataHosts.length > 0;
+    if (!listed) {
+      const host = target.hostname.replace(/^\[(.*)\]$/, "$1");
       const addresses = isIP(host) ? [host] : await this.resolver(host);
       if (!addresses.length || addresses.some(isPrivateAddress)) return undefined;
     }
     const timeout = this.params.clientMetadataTimeout * 1000;
     let text: string | undefined;
-    if (this.fetcher || allowed.length) {
+    let status: number;
+    if (this.fetcher || listed) {
       const res = await (this.fetcher ?? fetch)(url, {
-        redirect: "error",
+        // A redirection is an answer that is not a document: it is not followed
+        redirect: "manual",
         signal: AbortSignal.timeout(timeout),
         headers: { accept: "application/json" }
       });
-      if (!res.ok || res.status !== 200) return undefined;
-      if (Number(res.headers.get("content-length") ?? 0) > MAX_DOCUMENT) return undefined;
-      text = await this.readLimited(res);
+      status = res.status;
+      const oversized = Number(res.headers.get("content-length") ?? 0) > MAX_DOCUMENT;
+      if (status === 200 && !oversized) text = await this.readLimited(res);
+      else await res.body?.cancel();
     } else {
       // The name is resolved again by the request, which connects only to an address it checked: a name that
       // changes its answer between the check above and the connection reaches nothing private
@@ -351,10 +477,11 @@ export class ClientRegistry {
         { headers: { accept: "application/json" } },
         { timeout, maxResponseSize: MAX_DOCUMENT }
       );
-      if (res.status !== 200) return undefined;
+      status = res.status;
       text = res.body.toString("utf8");
     }
-    if (text === undefined) return undefined;
+    if (status === 429 || status >= 500) throw new Error(`The host of the document answered ${status}`);
+    if (status !== 200 || text === undefined) return undefined;
     const doc = JSON.parse(text);
     if (
       typeof doc !== "object" ||

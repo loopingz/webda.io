@@ -326,6 +326,21 @@ the `HttpServer` are now applied: check their values if your configuration sets 
 `context.getInput()` throws when the body cannot be read. It still ignores a body that is not JSON:
 `context.hasInvalidInput()` tells it.
 
+## HTTP server defaults
+
+The `HttpServer` now sends `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`,
+`Referrer-Policy: strict-origin-when-cross-origin` and, over HTTPS, `Strict-Transport-Security` with every response.
+An application displayed in a frame by another site must change `X-Frame-Options` in `defaultHeaders`, which is now
+applied and merged with these defaults: an empty value removes a header.
+
+A connection without a byte received or sent for 5 minutes is closed (`connectionTimeout`): send a heartbeat on the
+streams that stay silent longer, or raise the value. An HTTP/2 client can keep 100 requests open on one connection
+(`maxConcurrentStreams`).
+
+A path parameter with a malformed percent-encoding and a malformed `Host` header answer 400. A promise rejected
+without a handler is logged and no longer stops the server; an exception that nothing caught still does, unless it is
+a connection error. See [HTTP server](../Security/HttpServer.md).
+
 ## Input declared in the URL
 
 A `POST`, `PUT` or `PATCH` operation whose whole input is declared in its URL (path and query) does not read values from

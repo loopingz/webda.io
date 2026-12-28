@@ -1,7 +1,7 @@
 import { Service } from "./service.js";
 import { InsufficientScope } from "./scopeauthorizer.js";
 import { Command } from "./command.js";
-import { WebContext } from "../contexts/webcontext.js";
+import { getDefaultResponseHeaders, WebContext } from "../contexts/webcontext.js";
 import { OperationContext } from "../contexts/operationcontext.js";
 import { Context, ContextProvider, ContextProviderInfo } from "../contexts/icontext.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
@@ -25,6 +25,7 @@ import { runWithContext } from "../contexts/execution.js";
 import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { AsyncResource } from "node:async_hooks";
+import { installProcessErrorHandlers, type UnhandledRejectionPolicy } from "./processerrors.js";
 import { join } from "node:path";
 import { X509Certificate } from "node:crypto";
 import type { TLSSocket } from "node:tls";
@@ -45,6 +46,16 @@ const TLS_GATE_TIMEOUT = 30000;
  * How long a connection stays open after the response to a request whose body is not read to its end, in milliseconds
  */
 const CLOSE_DELAY = 1000;
+
+/**
+ * A host name or an IP literal, with an optional port: nothing that would change the meaning of a URL built with it
+ */
+const HOST = /^(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::(\d{1,5}))?$/i;
+
+/**
+ * Server properties set from the parameters of the same name
+ */
+const SERVER_LIMITS = ["headersTimeout", "keepAliveTimeout", "maxConnections", "maxRequestsPerSocket"] as const;
 
 /** Parameters for the HTTP server including request limits, timeouts, TLS, and proxy settings */
 export class HttpServerParameters extends ServiceParameters {
@@ -95,12 +106,66 @@ export class HttpServerParameters extends ServiceParameters {
    */
   csrfOrigins?: string[];
   /**
-   * Default headers to send to the client
+   * Headers added to every response, unless the application sets a header with the same name
    *
-   * Having a Cache-Control: private will prevent caching for API
-   * If you overwrite this parameter, you will need to add it back
+   * They are merged with the defaults: `Cache-Control: private`, `X-Content-Type-Options: nosniff`,
+   * `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin` and, over HTTPS,
+   * `Strict-Transport-Security: max-age=15552000`. A header given here replaces the default with the same name, and
+   * an empty value removes it.
    */
   defaultHeaders?: { [key: string]: string };
+  /**
+   * Milliseconds a client has to send the headers of a request (HTTP/1)
+   *
+   * @default 60000 (Node.js)
+   */
+  headersTimeout?: number;
+  /**
+   * Milliseconds an idle connection is kept open between two requests (HTTP/1)
+   *
+   * Set it above the idle timeout of the load balancer in front of the server.
+   * @default 5000 (Node.js)
+   */
+  keepAliveTimeout?: number;
+  /**
+   * Milliseconds a connection can stay without any byte received or sent before it is closed, with a request in
+   * progress or not; 0 removes the limit
+   *
+   * A stream that stays silent longer (server-sent events, a long operation) has to send a heartbeat.
+   * @default 300000
+   */
+  connectionTimeout?: number;
+  /**
+   * Milliseconds given to answer a protocol upgrade (WebSocket) before its connection is closed; 0 removes the limit
+   *
+   * @default 10000
+   */
+  upgradeTimeout?: number;
+  /**
+   * Connections accepted at the same time, the next ones are refused
+   *
+   * No limit by default: the right value depends on the instance, and a limit set too low refuses legitimate clients.
+   */
+  maxConnections?: number;
+  /**
+   * Requests served on one connection before it is closed (HTTP/1)
+   *
+   * @default 0 (no limit)
+   */
+  maxRequestsPerSocket?: number;
+  /**
+   * Streams (requests) a client can keep open at the same time on one HTTP/2 connection
+   *
+   * @default 100
+   */
+  maxConcurrentStreams?: number;
+  /**
+   * What the process does with a promise rejected without a handler: `log` it and keep serving, or `exit`
+   *
+   * The handlers are installed once per process, when the first server starts.
+   * @default "log"
+   */
+  onUnhandledRejection?: UnhandledRejectionPolicy;
   /**
    * Port to listen on
    *
@@ -212,6 +277,10 @@ export class HttpServerParameters extends ServiceParameters {
     this.clientCertHeaderFormat ??= "traefik";
     this.healthPath ??= process.env.WEBDA_HEALTH_PATH || undefined;
     this.shutdownGracePeriod ??= 10000;
+    this.connectionTimeout ??= 300000;
+    this.upgradeTimeout ??= 10000;
+    this.maxConcurrentStreams ??= 100;
+    this.onUnhandledRejection ??= "log";
     return this;
   }
 }
@@ -247,7 +316,11 @@ export class HttpServer<
     {
       getContext: (info: ContextProviderInfo) => {
         if (info.http) {
-          return new WebContext(info.http, info.stream);
+          return new WebContext(
+            info.http,
+            info.stream,
+            getDefaultResponseHeaders(info.http, this.parameters.defaultHeaders)
+          );
         }
         return new OperationContext(info.stream);
       }
@@ -388,6 +461,40 @@ export class HttpServer<
       socket.once("close", done);
     });
     this.inflight--;
+  }
+
+  /**
+   * Listener of the `request` event: nothing it does may leave a rejected promise behind
+   *
+   * @param req - the incoming message
+   * @param res - the server response
+   */
+  protected onRequest(req: IncomingMessage, res: ServerResponse): void {
+    this.handleRequest(req, res).catch(err => {
+      useLog("ERROR", "Unhandled error in HTTP request handler", err);
+      res.destroy();
+    });
+  }
+
+  /**
+   * Close the connection of a protocol upgrade that nothing answered
+   *
+   * Once upgraded a connection has no timeout left: a listener that does not serve the path leaves it open.
+   * @param socket - the connection
+   */
+  protected limitUpgrade(socket: Socket): void {
+    const timeout = this.parameters.upgradeTimeout;
+    if (!timeout) {
+      return;
+    }
+    const written = socket.bytesWritten;
+    const timer = setTimeout(() => {
+      if (socket.bytesWritten === written) {
+        socket.destroy();
+      }
+    }, timeout);
+    timer.unref();
+    socket.once("close", () => clearTimeout(timer));
   }
 
   /**
@@ -604,29 +711,7 @@ export class HttpServer<
       useLog("INFO", `Starting HTTP server on ${bind ?? "0.0.0.0"}:${listenPort}`);
       this.draining = false;
 
-      // Node.js pipeline() emits ERR_STREAM_PREMATURE_CLOSE as uncaughtException
-      // when piping to ServerResponse. Suppress this specific error.
-      if (!process.listeners("uncaughtExceptionMonitor").find((l: any) => l._webda)) {
-        /**
-         * Perform Webda monitor
-         */
-        const monitor = function _webdaMonitor() {};
-        (monitor as any)._webda = true;
-        process.on("uncaughtExceptionMonitor", monitor);
-      }
-      if (!process.listeners("uncaughtException").find((l: any) => l._webda)) {
-        /**
-         * Perform Webda handler
-         * @param err - the err
-         */
-        const handler = function _webdaHandler(err: any) {
-          if (err?.code === "ERR_STREAM_PREMATURE_CLOSE") return;
-          useLog("ERROR", "Uncaught exception", err);
-          process.exit(1);
-        };
-        (handler as any)._webda = true;
-        process.on("uncaughtException", handler);
-      }
+      installProcessErrorHandlers(params.onUnhandledRejection);
 
       if (this.server) {
         this.server.close();
@@ -641,6 +726,7 @@ export class HttpServer<
       }
 
       const { lastResponses } = this;
+      const limitUpgrade = (socket: Socket) => this.limitUpgrade(socket);
       /**
        * Whether a request can take its connection over: not before the answers that the connection has to send first, nor
        * once it is closing. It is then handled as any other request.
@@ -650,7 +736,11 @@ export class HttpServer<
       const shouldUpgradeCallback = function shouldUpgrade(this: Server, req: IncomingMessage): boolean {
         const previous = lastResponses.get(req.socket);
         const isFree = !previous || (previous.writableFinished && req.socket.writable);
-        return isFree && this.listenerCount("upgrade") > 0;
+        const upgrade = isFree && this.listenerCount("upgrade") > 0;
+        if (upgrade) {
+          limitUpgrade(req.socket);
+        }
+        return upgrade;
       };
 
       // Create server based on configuration. The same HttpServer class runs
@@ -664,6 +754,7 @@ export class HttpServer<
           cert: readFileSync(params.cert),
           allowHTTP1: true,
           shouldUpgradeCallback,
+          settings: { maxConcurrentStreams: params.maxConcurrentStreams },
           ...this.getClientAuthOptions(params)
         };
         let tlsServer: Server | Http2SecureServer;
@@ -671,13 +762,12 @@ export class HttpServer<
           this.isHttp2 = true;
           tlsServer = createSecureServer(tlsOptions, (req, res) => {
             if (req.headers[":authority"]) {
-              const [host] = (req.headers[":authority"] as string).split(":");
-              req.headers.host = host;
+              req.headers.host = req.headers[":authority"] as string;
             }
-            this.handleRequest(req as any, res as any);
+            this.onRequest(req as any, res as any);
           });
         } else {
-          tlsServer = createHttpsServer(tlsOptions, (req, res) => this.handleRequest(req, res));
+          tlsServer = createHttpsServer(tlsOptions, (req, res) => this.onRequest(req, res));
         }
         this.redirectPlainHttp(tlsServer);
         this.server = tlsServer;
@@ -686,10 +776,13 @@ export class HttpServer<
       } else if (params.h2c) {
         // Prior-knowledge HTTP/2 cleartext — for gRPC clients without TLS.
         this.isHttp2 = true;
-        this.server = createHttp2Server((req, res) => this.handleRequest(req as any, res as any));
+        this.server = createHttp2Server(
+          { settings: { maxConcurrentStreams: params.maxConcurrentStreams } },
+          (req, res) => this.onRequest(req as any, res as any)
+        );
       } else {
         // Plain HTTP/1.1
-        this.server = createServer({ shouldUpgradeCallback }, (req, res) => this.handleRequest(req, res));
+        this.server = createServer({ shouldUpgradeCallback }, (req, res) => this.onRequest(req, res));
       }
 
       // Node.js has its own limit for HTTP/1 requests, 5 minutes: it must not be shorter than the configured one
@@ -698,6 +791,13 @@ export class HttpServer<
       if (bodyTimeout === 0 || bodyTimeout > http1.requestTimeout) {
         http1.requestTimeout = bodyTimeout;
       }
+      for (const limit of SERVER_LIMITS) {
+        if (params[limit] !== undefined) {
+          http1[limit] = params[limit];
+        }
+      }
+      // Node.js applies it to the HTTP/1 connections and to the HTTP/2 sessions
+      http1.timeout = params.connectionTimeout;
 
       if (this.isHttp2) {
         this.trackSessions(this.server as Http2Server);
@@ -920,6 +1020,8 @@ export class HttpServer<
       res.writeHead(308, { Location: `https://${safeHost}${safePath}` });
       res.end();
     }));
+    // It never listens, so nothing else ends a connection that stops sending
+    redirect.timeout = TLS_GATE_TIMEOUT;
     tlsServer.removeListener("connection", handshake);
     tlsServer.on("connection", (socket: Socket) => {
       // Until the first bytes arrive, nobody else owns the socket
@@ -1012,9 +1114,15 @@ export class HttpServer<
    * @returns the context, or undefined if request should be rejected
    */
   async getContextFromRequest(req: IncomingMessage, res?: ServerResponse) {
-    let vhost: string = req.headers.host?.match(/:/g)
-      ? req.headers.host.slice(0, req.headers.host.indexOf(":"))
-      : req.headers.host || "localhost";
+    const refuse = (reason: string) => {
+      this.log("WARN", `${reason}: ${req.socket?.remoteAddress}`);
+      res?.writeHead(400);
+    };
+    const host = HOST.exec(req.headers.host || "localhost");
+    if (!host) {
+      return refuse("Malformed Host header");
+    }
+    let vhost: string = host[1];
 
     if (
       (req.headers["x-forwarded-for"] ||
@@ -1023,26 +1131,38 @@ export class HttpServer<
         req.headers["x-forwarded-port"]) &&
       !this.isProxyTrusted(req.socket?.remoteAddress)
     ) {
-      this.log("WARN", `X-Forwarded-* headers set from an unknown source: ${req.socket?.remoteAddress}`);
-      res?.writeHead(400);
-      return;
+      return refuse("X-Forwarded-* headers set from an unknown source");
+    }
+    // With several proxies each header is a list: the first value is the one the client used
+    const forwarded = (name: string): string | undefined =>
+      req.headers[name] === undefined ? undefined : String(req.headers[name]).split(",")[0].trim();
+    const forwardedHost = forwarded("x-forwarded-host");
+    const forwardedProto = forwarded("x-forwarded-proto");
+    const forwardedPort = forwarded("x-forwarded-port");
+    // What a trusted proxy forwards ends up in the URLs the application builds
+    if (
+      (forwardedHost !== undefined && !HOST.test(forwardedHost)) ||
+      !["http", "https", undefined].includes(forwardedProto) ||
+      (forwardedPort !== undefined && !(/^\d{1,5}$/.test(forwardedPort) && Number(forwardedPort) <= 65535))
+    ) {
+      return refuse("Malformed X-Forwarded-* headers");
     }
 
-    if (req.headers["x-forwarded-host"] !== undefined) {
-      vhost = <string>req.headers["x-forwarded-host"];
+    if (forwardedHost !== undefined) {
+      vhost = forwardedHost;
     }
     let protocol: "http" | "https" = this.isHttp2 ? "https" : "http";
-    if (req.headers["x-forwarded-proto"] !== undefined) {
-      protocol = <"http" | "https">req.headers["x-forwarded-proto"];
+    if (forwardedProto !== undefined) {
+      protocol = <"http" | "https">forwardedProto;
     }
 
     let port;
     if (req.socket && req.socket.address()) {
       port = (<AddressInfo>req.socket.address()).port;
     }
-    if (req.headers["x-forwarded-port"] !== undefined) {
-      port = parseInt(<string>req.headers["x-forwarded-port"]);
-    } else if (req.headers["x-forwarded-proto"] !== undefined) {
+    if (forwardedPort !== undefined) {
+      port = parseInt(forwardedPort);
+    } else if (forwardedProto !== undefined) {
       port = protocol === "http" ? 80 : 443;
     }
 

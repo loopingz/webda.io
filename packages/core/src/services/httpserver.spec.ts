@@ -32,6 +32,14 @@ import { State } from "@webda/utils";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { createTestCertificates } from "../test/certificates.js";
 import type { ClientCertificate } from "../contexts/clientcertificate.js";
+import * as net from "node:net";
+import { EventEmitter } from "node:events";
+import {
+  installProcessErrorHandlers,
+  isConnectionError,
+  onUncaughtException,
+  onUnhandledRejection
+} from "./processerrors.js";
 
 const certs = createTestCertificates();
 afterAll(() => certs.cleanup());
@@ -110,6 +118,35 @@ function httpRequest(
     }
     req.end();
   });
+}
+
+/**
+ * Send bytes on a new connection and read the answer until the server closes it
+ * @param port - the port of the server
+ * @param text - what to send
+ * @returns what the server answered
+ */
+function rawRequest(port: number, text: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let answer = "";
+    const socket = net.connect(port, "127.0.0.1", () => socket.write(text));
+    socket.on("data", chunk => (answer += chunk));
+    socket.on("error", reject);
+    socket.on("close", () => resolve(answer));
+  });
+}
+
+/**
+ * Build an HTTP/1 request that asks the server to close the connection
+ * @param line - method and target
+ * @param headers - the headers, `Host` is `test.webda.io` unless given
+ * @returns the request
+ */
+function rawGet(line: string, headers: { [key: string]: string } = {}): string {
+  const all = { Host: "test.webda.io", Connection: "close", ...headers };
+  return `${line} HTTP/1.1\r\n${Object.entries(all)
+    .map(([name, value]) => `${name}: ${value}`)
+    .join("\r\n")}\r\n\r\n`;
 }
 
 /**
@@ -2092,5 +2129,314 @@ class HttpServerTest extends WebdaApplicationTest {
       socket: { address: () => undefined }
     } as any);
     assert.strictEqual(unbound.getHttpContext().getAbsoluteUrl(), "http://api.example.com/path");
+  }
+
+  @test
+  async malformedPercentEncodingAnswers400() {
+    useRouter().addRouteToRouter("/test-param/{id}", {
+      methods: ["GET"],
+      executor: "TestRoute",
+      _method: async (ctx: WebContext) => {
+        ctx.write(ctx.getParameters().id);
+      }
+    });
+    const port = await this.startServer();
+    const memoryLogger = new MemoryLogger(useWorkerOutput());
+    try {
+      assert.match(await rawRequest(port, rawGet("GET /test-param/a%20b")), /^HTTP\/1\.1 200 [^]*\r\na b\r\n/);
+      for (const target of ["/test-param/%zz", "/test-param/%ff", "/test-param/%"]) {
+        const answer = await rawRequest(port, rawGet(`GET ${target}`));
+        assert.match(answer, target.endsWith("%") ? /^HTTP\/1\.1 404 / : /^HTTP\/1\.1 400 /, target);
+        assert.doesNotMatch(answer, /URIError|at /);
+      }
+      assert.match(await rawRequest(port, rawGet("OPTIONS /test-param/%zz")), /^HTTP\/1\.1 400 /);
+    } finally {
+      memoryLogger.close();
+    }
+    assert.ok(!memoryLogger.getLogs().some(m => m.log?.level === "ERROR"));
+    // Only the decoding of the URL is a client error
+    const failing: any = {
+      _uriTemplateParse: {
+        fromUri: () => {
+          throw new Error("template failed");
+        }
+      }
+    };
+    assert.throws(() => (useRouter() as any).parseTemplate(failing, "/x"), /template failed/);
+  }
+
+  @test
+  async responsesCarrySecurityHeaders() {
+    useRouter().addRouteToRouter("/test-headers", {
+      methods: ["GET"],
+      executor: "TestRoute",
+      _method: async (ctx: WebContext) => {
+        ctx.setHeader("cache-control", "no-store");
+        ctx.write("ok");
+      }
+    });
+    let port = await this.startServer();
+    let res = await httpRequest({ hostname: "127.0.0.1", port, path: "/nonexistent-xyz", method: "GET" });
+    assert.strictEqual(res.headers["x-content-type-options"], "nosniff");
+    assert.strictEqual(res.headers["x-frame-options"], "SAMEORIGIN");
+    assert.strictEqual(res.headers["referrer-policy"], "strict-origin-when-cross-origin");
+    assert.strictEqual(res.headers["cache-control"], "private");
+    for (const name of ["strict-transport-security", "x-powered-by", "server"]) {
+      assert.strictEqual(res.headers[name], undefined, name);
+    }
+    // The header of a route replaces the default, it is not sent twice
+    const answer = await rawRequest(port, rawGet("GET /test-headers"));
+    assert.deepStrictEqual(answer.match(/^cache-control: .*$/gim), ["cache-control: no-store"]);
+    // Behind a proxy that terminates TLS
+    res = await httpRequest({
+      hostname: "127.0.0.1",
+      port,
+      path: "/test-headers",
+      method: "GET",
+      headers: { Host: "app.example.com", "X-Forwarded-Proto": "https" }
+    });
+    assert.strictEqual(res.headers["strict-transport-security"], "max-age=15552000");
+    await this.server.stop();
+
+    this.replaceServer({ defaultHeaders: { "X-Frame-Options": "DENY", "referrer-policy": "", "X-Custom": "1" } });
+    port = await this.startServer();
+    res = await httpRequest({ hostname: "127.0.0.1", port, path: "/test-headers", method: "GET" });
+    assert.strictEqual(res.headers["x-frame-options"], "DENY");
+    assert.strictEqual(res.headers["x-custom"], "1");
+    assert.strictEqual(res.headers["referrer-policy"], undefined);
+    assert.strictEqual(res.headers["x-content-type-options"], "nosniff");
+    assert.strictEqual(res.headers["cache-control"], "no-store");
+  }
+
+  @test
+  async malformedHostAndForwardedHeadersAnswer400() {
+    useRouter().addRouteToRouter("/test-url", {
+      methods: ["GET"],
+      executor: "TestRoute",
+      _method: async (ctx: WebContext) => {
+        ctx.write(ctx.getHttpContext().getAbsoluteUrl());
+      }
+    });
+    const port = await this.startServer();
+    const get = (headers: { [key: string]: string }) => rawRequest(port, rawGet("GET /test-url", headers));
+    for (const headers of [
+      { Host: "a b" },
+      { Host: "evil.example/x?y" },
+      { Host: "user@evil.example" },
+      { Host: "[::1" },
+      { "X-Forwarded-Host": "a b" },
+      { "X-Forwarded-Proto": "javascript" },
+      { "X-Forwarded-Port": "99999" },
+      { "X-Forwarded-Port": "80a" }
+    ]) {
+      assert.match(await get(headers), /^HTTP\/1\.1 400 /, JSON.stringify(headers));
+    }
+    assert.match(await get({ Host: "[::1]:8080" }), /^HTTP\/1\.1 200 [^]*http:\/\/\[::1\]:\d+\/test-url\r\n/);
+    assert.match(await get({ Host: "My-Host_1.example:8080" }), /^HTTP\/1\.1 200 [^]*http:\/\/My-Host_1\.example:/);
+    // Through several proxies each header is a list
+    assert.match(
+      await get({
+        "X-Forwarded-Host": "app.example.com, internal.example",
+        "X-Forwarded-Proto": "https, http",
+        "X-Forwarded-Port": "8443, 80"
+      }),
+      /^HTTP\/1\.1 200 [^]*https:\/\/app\.example\.com:8443\/test-url\r\n/
+    );
+    assert.match(
+      await get({ "X-Forwarded-Host": "app.example.com", "X-Forwarded-Proto": "https" }),
+      /^HTTP\/1\.1 200 [^]*https:\/\/app\.example\.com\/test-url\r\n/
+    );
+  }
+
+  @test
+  async serverLimitsFollowTheParameters() {
+    await this.startServer();
+    let server: any = this.server.server;
+    assert.strictEqual(server.timeout, 300000);
+    assert.strictEqual(server.headersTimeout, 60000);
+    assert.strictEqual(server.keepAliveTimeout, 5000);
+    await this.server.stop();
+
+    this.replaceServer({
+      headersTimeout: 12000,
+      keepAliveTimeout: 70000,
+      maxConnections: 7,
+      maxRequestsPerSocket: 3,
+      connectionTimeout: 45000
+    });
+    await this.startServer();
+    server = this.server.server;
+    assert.strictEqual(server.headersTimeout, 12000);
+    assert.strictEqual(server.keepAliveTimeout, 70000);
+    assert.strictEqual(server.maxConnections, 7);
+    assert.strictEqual(server.maxRequestsPerSocket, 3);
+    assert.strictEqual(server.timeout, 45000);
+  }
+
+  @test
+  async anIdleConnectionIsClosed() {
+    this.replaceServer({ connectionTimeout: 50 });
+    const port = await this.startServer();
+    // Nothing is ever sent
+    assert.strictEqual(await rawRequest(port, ""), "");
+    await this.server.stop();
+
+    this.replaceServer({ h2c: true, connectionTimeout: 50, maxConcurrentStreams: 3 });
+    const h2Port = await this.startServer();
+    const client = http2.connect(`http://127.0.0.1:${h2Port}`);
+    client.on("error", () => {});
+    const settings: any = await new Promise(resolve => client.once("remoteSettings", resolve));
+    assert.strictEqual(settings.maxConcurrentStreams, 3);
+    await new Promise(resolve => client.once("close", resolve));
+    await this.server.stop();
+
+    this.replaceServer({ h2c: true, connectionTimeout: 0 });
+    const unlimitedPort = await this.startServer();
+    const unlimited = http2.connect(`http://127.0.0.1:${unlimitedPort}`);
+    unlimited.on("error", () => {});
+    const defaults: any = await new Promise(resolve => unlimited.once("remoteSettings", resolve));
+    assert.strictEqual(defaults.maxConcurrentStreams, 100);
+    unlimited.destroy();
+  }
+
+  @test
+  async anUpgradeThatNothingAnswersIsClosed() {
+    this.replaceServer({ upgradeTimeout: 50 });
+    const port = await this.startServer();
+    // A listener that only serves its own paths
+    this.server.server.on("upgrade", () => {});
+    const answer = await rawRequest(
+      port,
+      rawGet("GET /not-a-websocket", {
+        Connection: "Upgrade",
+        Upgrade: "websocket",
+        "Sec-WebSocket-Version": "13",
+        "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="
+      })
+    );
+    assert.strictEqual(answer, "");
+
+    vi.useFakeTimers();
+    try {
+      const fakeSocket = () => {
+        const socket: any = new EventEmitter();
+        socket.bytesWritten = 0;
+        socket.destroyed = false;
+        socket.destroy = () => (socket.destroyed = true);
+        return socket;
+      };
+      const silent = fakeSocket();
+      const answered = fakeSocket();
+      const closed = fakeSocket();
+      for (const socket of [silent, answered, closed]) {
+        (this.server as any).limitUpgrade(socket);
+      }
+      answered.bytesWritten = 129;
+      closed.emit("close");
+      vi.advanceTimersByTime(60);
+      assert.deepStrictEqual([silent.destroyed, answered.destroyed, closed.destroyed], [true, false, false]);
+
+      // Without limit nothing watches the connection
+      const unlimited = fakeSocket();
+      (this.replaceServer({ upgradeTimeout: 0 }) as any).limitUpgrade(unlimited);
+      assert.strictEqual(unlimited.listenerCount("close"), 0);
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  @test
+  async aFailedRequestHandlerLeavesNoRejection() {
+    this.server.handleRequest = async () => {
+      throw new Error("handler failed");
+    };
+    let destroyed = false;
+    const memoryLogger = new MemoryLogger(useWorkerOutput());
+    try {
+      (this.server as any).onRequest({}, { destroy: () => (destroyed = true) });
+      await new Promise(resolve => setImmediate(resolve));
+    } finally {
+      memoryLogger.close();
+    }
+    assert.ok(destroyed);
+    assert.ok(
+      memoryLogger
+        .getLogs()
+        .some(m => m.log?.level === "ERROR" && m.log.args[0] === "Unhandled error in HTTP request handler")
+    );
+  }
+
+  @test
+  async processErrorPolicy() {
+    const coded = (code: any) => Object.assign(new Error("failed"), { code });
+    for (const code of [
+      "ECONNRESET",
+      "EPIPE",
+      "ERR_STREAM_PREMATURE_CLOSE",
+      "ERR_STREAM_DESTROYED",
+      "ERR_HTTP2_STREAM_ERROR",
+      "ERR_HTTP2_SESSION_ERROR",
+      "ERR_SSL_WRONG_VERSION_NUMBER"
+    ]) {
+      assert.ok(isConnectionError(coded(code)), code);
+    }
+    for (const err of [
+      new Error("bug"),
+      coded("ERR_INVALID_ARG_TYPE"),
+      coded("ERR_HTTP2_HEADERS_SENT"),
+      coded(104),
+      undefined
+    ]) {
+      assert.ok(!isConnectionError(err));
+    }
+    const exits: number[] = [];
+    const exit = (code: number) => exits.push(code);
+    const memoryLogger = new MemoryLogger(useWorkerOutput());
+    try {
+      // A connection error concerns one client: the server keeps serving
+      onUncaughtException(coded("ECONNRESET"), exit);
+      assert.deepStrictEqual(exits, []);
+      // The state of the process is unknown after any other exception
+      onUncaughtException(new Error("bug"), exit);
+      assert.deepStrictEqual(exits, [1]);
+
+      await this.startServer();
+      const installed = (event: string) => process.listeners(event as any).filter((l: any) => l._webda);
+      assert.strictEqual(installed("uncaughtException").length, 1);
+      assert.strictEqual(installed("unhandledRejection").length, 1);
+      // A rejection without a handler is logged
+      (installed("unhandledRejection")[0] as any)(new Error("not awaited"));
+      (installed("uncaughtException")[0] as any)(coded("EPIPE"));
+      onUnhandledRejection(new Error("not awaited"), exit);
+      assert.deepStrictEqual(exits, [1]);
+      // ...unless the application asks to exit
+      installProcessErrorHandlers("exit");
+      onUnhandledRejection(new Error("not awaited"), exit);
+      assert.deepStrictEqual(exits, [1, 1]);
+      assert.strictEqual(installed("unhandledRejection").length, 1);
+    } finally {
+      installProcessErrorHandlers();
+      memoryLogger.close();
+    }
+    const logged = (level: string, message: string) =>
+      memoryLogger.getLogs().filter(m => m.log?.level === level && m.log.args[0] === message).length;
+    assert.strictEqual(logged("ERROR", "Unhandled rejection"), 3);
+    assert.strictEqual(logged("ERROR", "Uncaught exception"), 1);
+    assert.strictEqual(logged("WARN", "Connection error without a listener"), 2);
+  }
+
+  @test
+  async thePlainHttpGateDropsSilentConnections() {
+    const server = new HttpServer(
+      "HttpServerGate",
+      new HttpServerParameters().load({ port: 0, autoTls: true, key: certs.server.key, cert: certs.server.cert })
+    );
+    this.registerService(server);
+    try {
+      await server.start("127.0.0.1", 0);
+      assert.strictEqual((server as any).redirectServer.timeout, 30000);
+    } finally {
+      await server.stop();
+    }
   }
 }

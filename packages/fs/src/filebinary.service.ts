@@ -290,13 +290,8 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
       "x-content-type-options": "nosniff",
       "content-security-policy": "default-src 'none'; sandbox"
     });
-    const map = await this.get({ hash } as BinaryMap);
     // Fake a binary map for this case
-    return new Promise<void>(async (resolve, reject) => {
-      const stream = await ctx.getOutputStream();
-      stream.on("error", reject).on("finish", resolve);
-      map.pipe(stream);
-    });
+    return ctx.pipeline(await this.get({ hash } as BinaryMap));
   }
 
   /**

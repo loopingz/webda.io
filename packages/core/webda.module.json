@@ -1227,7 +1227,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Default headers to send to the client\n\nHaving a Cache-Control: private will prevent caching for API\nIf you overwrite this parameter, you will need to add it back",
+            "description": "Headers added to every response, unless the application sets a header with the same name\n\nThey are merged with the defaults: `Cache-Control: private`, `X-Content-Type-Options: nosniff`,\n`X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin` and, over HTTPS,\n`Strict-Transport-Security: max-age=15552000`. A header given here replaces the default with the same name, and\nan empty value removes it.",
             "type": "object"
           }
         },
@@ -1280,6 +1280,11 @@
             ],
             "type": "string"
           },
+          "connectionTimeout": {
+            "default": 300000,
+            "description": "Milliseconds a connection can stay without any byte received or sent before it is closed, with a request in\nprogress or not; 0 removes the limit\n\nA stream that stays silent longer (server-sent events, a long operation) has to send a heartbeat.",
+            "type": "number"
+          },
           "csrfOrigins": {
             "description": "Allowed origin for referer that match\nany of this regexp\n\n{@link OriginFilter }",
             "items": {
@@ -1289,12 +1294,16 @@
           },
           "defaultHeaders": {
             "$ref": "#/definitions/defaultHeaders",
-            "description": "Default headers to send to the client\n\nHaving a Cache-Control: private will prevent caching for API\nIf you overwrite this parameter, you will need to add it back"
+            "description": "Headers added to every response, unless the application sets a header with the same name\n\nThey are merged with the defaults: `Cache-Control: private`, `X-Content-Type-Options: nosniff`,\n`X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin` and, over HTTPS,\n`Strict-Transport-Security: max-age=15552000`. A header given here replaces the default with the same name, and\nan empty value removes it."
           },
           "h2c": {
             "default": false,
             "description": "Run this instance as an HTTP/2 cleartext (h2c) server rather than\nHTTP/1.1. The resulting port accepts only prior-knowledge HTTP/2\nclients (e.g. `grpcurl -plaintext`). To serve both REST (HTTP/1.1)\nand gRPC without TLS, configure a second HttpServer service with\n`h2c: true` on a separate port.",
             "type": "boolean"
+          },
+          "headersTimeout": {
+            "description": "Milliseconds a client has to send the headers of a request (HTTP/1)",
+            "type": "number"
           },
           "healthPath": {
             "description": "Path of the readiness and liveness probe, disabled when unset\n\nAnswered before the routing, without a context: `200 {\"status\":\"ok\"}` once Core is ready, `503` while\nit is starting (`{\"status\":\"starting\"}`) or the server is draining (`{\"status\":\"stopping\"}`).\nThe `WEBDA_HEALTH_PATH` environment variable enables it when not configured: the Knative deployer sets\nit for the readiness probe of its revisions.",
@@ -1304,8 +1313,34 @@
             "description": "Enable HTTP/2 (default: true when key+cert provided)\nSet to false for HTTPS without HTTP/2",
             "type": "boolean"
           },
+          "keepAliveTimeout": {
+            "description": "Milliseconds an idle connection is kept open between two requests (HTTP/1)\n\nSet it above the idle timeout of the load balancer in front of the server.",
+            "type": "number"
+          },
           "key": {
             "description": "TLS key file path — enables HTTPS or HTTP/2",
+            "type": "string"
+          },
+          "maxConcurrentStreams": {
+            "default": 100,
+            "description": "Streams (requests) a client can keep open at the same time on one HTTP/2 connection",
+            "type": "number"
+          },
+          "maxConnections": {
+            "description": "Connections accepted at the same time, the next ones are refused\n\nNo limit by default: the right value depends on the instance, and a limit set too low refuses legitimate clients.",
+            "type": "number"
+          },
+          "maxRequestsPerSocket": {
+            "description": "Requests served on one connection before it is closed (HTTP/1)",
+            "type": "number"
+          },
+          "onUnhandledRejection": {
+            "default": "log",
+            "description": "What the process does with a promise rejected without a handler: `log` it and keep serving, or `exit`\n\nThe handlers are installed once per process, when the first server starts.",
+            "enum": [
+              "log",
+              "exit"
+            ],
             "type": "string"
           },
           "port": {
@@ -1341,6 +1376,11 @@
           "type": {
             "description": "Type of the service",
             "type": "string"
+          },
+          "upgradeTimeout": {
+            "default": 10000,
+            "description": "Milliseconds given to answer a protocol upgrade (WebSocket) before its connection is closed; 0 removes the limit",
+            "type": "number"
           },
           "openapi": {
             "type": "object",

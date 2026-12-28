@@ -3,7 +3,7 @@ import * as assert from "assert";
 import { Readable } from "stream";
 import * as WebdaQL from "@webda/ql";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
-import { WebContext } from "./webcontext";
+import { getDefaultResponseHeaders, WebContext } from "./webcontext";
 import { OperationContext } from "./operationcontext";
 import { HttpContext } from "./httpcontext";
 import { Session } from "../session/session";
@@ -1012,6 +1012,94 @@ class OperationContextStreamsTest {
     ctx.resetResponse();
     assert.strictEqual(ctx._stream, stream);
     assert.strictEqual(ctx.getOutput(), undefined);
+  }
+
+  @test
+  async pipelineSettlesWhenTheClientGoesAway() {
+    const { PassThrough } = await import("node:stream");
+    const ctx = new OperationContextMock();
+    const output = new PassThrough();
+    ctx.getOutputStream = async () => output as any;
+    const source = new PassThrough();
+    const sent = ctx.pipeline(source);
+    source.write("partial");
+    // Closed without having finished: the response is not sent to its end
+    setImmediate(() => output.destroy());
+    await sent;
+    assert.ok(source.destroyed, "the source is released");
+  }
+
+  @test
+  async pipelineRejectsWhenATransformFails() {
+    const { PassThrough, Transform } = await import("node:stream");
+    const ctx = new OperationContextMock();
+    const output = new PassThrough();
+    ctx.getOutputStream = async () => output as any;
+    const source = new PassThrough();
+    const failing = new Transform({
+      transform(_chunk, _enc, cb) {
+        cb(new Error("transform failed"));
+      }
+    });
+    const sent = ctx.pipeline(source, failing);
+    source.write("data");
+    await assert.rejects(sent, /transform failed/);
+    assert.ok(source.destroyed, "the source is released");
+    // What happens to the output afterwards changes nothing
+    output.destroy();
+  }
+
+  @test
+  defaultResponseHeaders() {
+    const http = new HttpContext("test.webda.io", "GET", "/");
+    const https = new HttpContext("test.webda.io", "GET", "/", "https", 443);
+    const base = {
+      "Cache-Control": "private",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "SAMEORIGIN",
+      "Referrer-Policy": "strict-origin-when-cross-origin"
+    };
+    assert.deepStrictEqual(getDefaultResponseHeaders(http), base);
+    assert.deepStrictEqual(getDefaultResponseHeaders(), base);
+    assert.deepStrictEqual(getDefaultResponseHeaders(https), {
+      ...base,
+      "Strict-Transport-Security": "max-age=15552000"
+    });
+    // A browser would refuse plain HTTP on every port of the machine
+    for (const host of ["localhost", "app.localhost"]) {
+      assert.deepStrictEqual(getDefaultResponseHeaders(new HttpContext(host, "GET", "/", "https", 443)), base);
+    }
+    // A configured header replaces the default whatever its case, an empty one removes it
+    const configured = {
+      "x-frame-options": "DENY",
+      "Referrer-Policy": "",
+      "strict-transport-security": "max-age=60; includeSubDomains",
+      "X-Custom": "1"
+    };
+    assert.deepStrictEqual(getDefaultResponseHeaders(https, configured), {
+      "Cache-Control": "private",
+      "X-Content-Type-Options": "nosniff",
+      "x-frame-options": "DENY",
+      "strict-transport-security": "max-age=60; includeSubDomains",
+      "X-Custom": "1"
+    });
+    assert.strictEqual(getDefaultResponseHeaders(http, configured)["strict-transport-security"], undefined);
+    assert.strictEqual(
+      getDefaultResponseHeaders(https, { "Strict-Transport-Security": "" })["Strict-Transport-Security"],
+      undefined
+    );
+
+    // The context of any transport has them, and a header of the response replaces the default with its name
+    const ctx = new WebContext(https);
+    ctx.setHeader("cache-control", "no-store");
+    ctx.setHeader("X-FRAME-OPTIONS", "DENY");
+    assert.deepStrictEqual(ctx.getResponseHeaders(), {
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+      "Strict-Transport-Security": "max-age=15552000",
+      "cache-control": "no-store",
+      "X-FRAME-OPTIONS": "DENY"
+    });
   }
 
   @test

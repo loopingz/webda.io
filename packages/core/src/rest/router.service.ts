@@ -642,6 +642,24 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
   }
 
   /**
+   * Read the variables of a URL with the template of an entry
+   * @param entry - route or alias info
+   * @param target - the URL to match, from `getMatchTarget`
+   * @returns the variables, undefined when the URL does not match the template
+   * @throws WebdaError.BadRequest when a variable holds a malformed percent-encoding
+   */
+  protected parseTemplate(entry: TemplateMatchEntry, target: string): Record<string, any> | undefined {
+    try {
+      return entry._uriTemplateParse.fromUri(target, { strict: true });
+    } catch (err) {
+      if (err instanceof URIError) {
+        throw new WebdaError.BadRequest("Malformed URL");
+      }
+      throw err;
+    }
+  }
+
+  /**
    * Match a URL against an entry (route or alias)
    * @param entry - route or alias info
    * @param routeUrl - the route or alias URL template
@@ -662,7 +680,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
     if (entry._uriTemplateParse === undefined) {
       return undefined;
     }
-    const parse_result = entry._uriTemplateParse.fromUri(target, { strict: true });
+    const parse_result = this.parseTemplate(entry, target);
     if (parse_result !== undefined) {
       const parseUrl = new URL(`http://localhost${finalUrl}`);
       if (entry._queryCatchAll) {
@@ -761,7 +779,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
 
       if (
         routeUrl !== target &&
-        (map._uriTemplateParse === undefined || map._uriTemplateParse.fromUri(target, { strict: true }) === undefined)
+        (map._uriTemplateParse === undefined || this.parseTemplate(map, target) === undefined)
       ) {
         continue;
       }
@@ -787,8 +805,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
             const target = this.getMatchTarget(routeUrl, targetFinalUrl);
             if (
               routeUrl === target ||
-              (map._uriTemplateParse !== undefined &&
-                map._uriTemplateParse.fromUri(target, { strict: true }) !== undefined)
+              (map._uriTemplateParse !== undefined && this.parseTemplate(map, target) !== undefined)
             ) {
               map.methods.forEach(m => {
                 if (!aliasEntry.definition.methods || aliasEntry.definition.methods.includes(m)) {

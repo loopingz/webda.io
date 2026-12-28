@@ -156,22 +156,35 @@ export abstract class Context {
     const output = await this.getOutputStream();
     // Use pipe() instead of stream/promises.pipeline() to avoid
     // ERR_STREAM_PREMATURE_CLOSE unhandled rejections with ServerResponse
-    const allStreams: NodeJS.ReadWriteStream[] =
-      item !== undefined && !isPipelineOptions(item)
+    const sources: NodeJS.ReadableStream[] = [
+      stream1,
+      ...(item !== undefined && !isPipelineOptions(item)
         ? [...(<Array<NodeJS.ReadWriteStream>>streams), item as NodeJS.ReadWriteStream]
-        : <Array<NodeJS.ReadWriteStream>>streams;
+        : <Array<NodeJS.ReadWriteStream>>streams)
+    ];
     return new Promise<void>((resolve, reject) => {
-      let current: NodeJS.ReadableStream = stream1;
-      for (const transform of allStreams) {
-        current = (current as any).pipe(transform);
-      }
-      (current as any).pipe(output, { end: true });
-      stream1.on("error", reject);
-      output.on("error", (err: any) => {
-        if (err?.code === "ERR_STREAM_PREMATURE_CLOSE") resolve();
-        else reject(err);
-      });
-      output.on("finish", resolve);
+      let settled = false;
+      const settle = (err?: any, sent: boolean = false) => {
+        if (settled) return;
+        settled = true;
+        if (!sent) {
+          // Nothing reads the sources anymore: they would stay open, with their file or connection
+          sources.forEach(source => (source as any).destroy?.());
+        }
+        if (err && err.code !== "ERR_STREAM_PREMATURE_CLOSE") {
+          reject(err);
+        } else {
+          resolve();
+        }
+      };
+      // A stream that fails without a listener is an uncaught exception
+      sources.forEach(source => source.on("error", settle));
+      output.on("error", settle);
+      output.on("finish", () => settle(undefined, true));
+      // Closed before it finished: the client went away
+      output.on("close", () => settle());
+      sources.reduce((current, next) => (current as any).pipe(next));
+      (sources[sources.length - 1] as any).pipe(output, { end: true });
     });
   }
 

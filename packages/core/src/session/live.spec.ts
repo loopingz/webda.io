@@ -482,6 +482,32 @@ class LiveSessionTest extends WebdaApplicationTest {
   }
 
   @test
+  async aFailedCheckIsTriedAgainWithoutAnyOperation() {
+    const parameters: any = useService("SessionManager").getParameters();
+    // A session manager that does not define them
+    delete parameters.connectionCheckInterval;
+    delete parameters.connectionGrace;
+    const { headers } = await this.bearer();
+    const unset = await this.connect(headers);
+    (useService("TokenService") as any).lookupRevoked = () => Promise.reject(new Error("store is down"));
+    await checkLiveSession(unset.context);
+    this.elapse(299000);
+    await checkLiveSession(unset.context);
+    this.elapse(6000);
+    await assert.rejects(checkLiveSession(unset.context), SessionUnverified);
+
+    parameters.connectionCheckInterval = 1;
+    let tries = 0;
+    delete (useService("TokenService") as any).lookupRevoked;
+    const { errors } = await this.connect(headers);
+    (useService("TokenService") as any).lookupRevoked = async () => {
+      if (++tries === 1) throw new Error("store is down");
+    };
+    await until(() => tries > 2);
+    assert.deepStrictEqual(errors, []);
+  }
+
+  @test
   async aStoreThatHangsDoesNotHoldTheOperations() {
     const { headers } = await this.bearer();
     const { context, errors } = await this.connect(headers);

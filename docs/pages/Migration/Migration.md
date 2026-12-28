@@ -356,6 +356,20 @@ format 2.0 (the default of an HTTP API, the only one of a function URL) or of a 
 included: send it as a request (`httpMethod` and `path`), or expect it in the alarms on errors. Set the payload format
 version of the integration to 1.0. A repeated query parameter or header keeps all its values. A binary response is sent as base64 (`isBase64Encoded`).
 
+## `launch` events of a Lambda function
+
+The `LambdaServer` used to call any public method of any service for an event with `"command": "launch"`. It now refuses
+it, and the invocation fails with an error that gives the value to set, unless `allowedLaunchServices` lists the service:
+
+```json
+"LambdaServer": { "type": "Webda/LambdaServer", "allowedLaunchServices": ["Reports"] }
+```
+
+A service that is not in a list you already have fails the invocation too: it was only logged. The value
+`"unsafe-any-service"` keeps the previous behaviour. `webda aws package` sets the parameter for the jobs a `LambdaCaller`
+runs: package the function again, before the applications that call it. See
+[Requests of the LambdaServer](../Modules/aws/README.md#requests-of-the-lambdaserver).
+
 ## Binary output
 
 `context.write(buffer)` keeps the bytes of a buffer that is not UTF-8 text, they used to be decoded and lost.

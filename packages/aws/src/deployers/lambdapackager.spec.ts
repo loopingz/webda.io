@@ -119,6 +119,28 @@ class LambdaPackagerTest {
     const config = JSON.parse(entries.find(e => e.name === "webda.config.json").data.toString());
     assert.deepStrictEqual(Object.keys(config.services), ["api"]);
   }
+
+  @test
+  async packageAllowsTheJobsOfALambdaCaller() {
+    const jobs = {
+      Caller: { type: "Webda/LambdaCaller", arn: "arn" },
+      Local: { type: "Webda/LocalRunner" },
+      Jobs: { type: "Webda/AsyncJobService", runners: ["Local", "Caller"] },
+      LocalJobs: { type: "Webda/AsyncJobService", runners: ["Local", "Missing"] }
+    };
+    const allowed = async (services: any, server: string) => {
+      const { zipPath } = await createLambdaPackage(this.getApp(services));
+      const config = readZip(zipPath)
+        .find(e => e.name === "webda.config.json")
+        .data.toString();
+      return JSON.parse(config).services[server].allowedLaunchServices;
+    };
+    assert.deepStrictEqual(await allowed(jobs, "LambdaServer"), ["Jobs"]);
+    assert.deepStrictEqual(await allowed({ ...jobs, Api: { type: "LambdaServer" } }, "Api"), ["Jobs"]);
+    // Chosen by the application
+    const Api = { type: "Webda/LambdaServer", allowedLaunchServices: [] };
+    assert.deepStrictEqual(await allowed({ ...jobs, Api }, "Api"), []);
+  }
 }
 
 @suite

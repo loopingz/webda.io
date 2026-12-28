@@ -1285,11 +1285,19 @@
         "description": "LambdaServer parameters",
         "properties": {
           "allowedLaunchServices": {
-            "description": "Services a `command: \"launch\"` invocation may call\n\nWithout it, whoever may invoke the function can call any public method of any service.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "const": "unsafe-any-service",
+                "type": "string"
+              }
+            ],
+            "description": "Services a `command: \"launch\"` invocation may call, any of their public methods: none by default\n\n`\"unsafe-any-service\"` lets whoever may invoke the function call any public method of any service."
           },
           "hostHeader": {
             "description": "Header the `trustedProxies` give the public host in. The proxy must write it on every request, over what the client\nsent. Without it the host is the one of the gateway: `X-Forwarded-Host` is never read by default, as a proxy may\npass on the one of its client",

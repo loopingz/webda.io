@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/aws"
 ---
+
 # aws
 
 <!-- webda-video:webda-aws -->
+
 [![Webda AWS](https://i.ytimg.com/vi/Ch9tUM02EW4/hqdefault.jpg)](https://www.youtube.com/watch?v=Ch9tUM02EW4)
 <!-- /webda-video -->
 
@@ -65,18 +67,33 @@ pnpm add @webda/aws
 
 ## Requests of the `LambdaServer`
 
-| Parameter        | Default             | Description                                                                                                |
-| ---------------- | ------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `requestLimit`   | `"10M"`             | Largest body, once decoded from base64: a bigger one is answered 413                                       |
-| `trustedProxies` | `[]`                | Proxies in front of the gateway (addresses or CIDRs), trusted for the scheme and the address of the client |
-| `hostHeader`     | none                | Header the `trustedProxies` write the public host in                                                       |
-| `schemeHeader`   | `X-Forwarded-Proto` | Header the `trustedProxies` write the scheme of the client in                                              |
+| Parameter               | Default             | Description                                                                                                |
+| ----------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `requestLimit`          | `"10M"`             | Largest body, once decoded from base64: a bigger one is answered 413                                       |
+| `trustedProxies`        | `[]`                | Proxies in front of the gateway (addresses or CIDRs), trusted for the scheme and the address of the client |
+| `hostHeader`            | none                | Header the `trustedProxies` write the public host in                                                       |
+| `schemeHeader`          | `X-Forwarded-Proto` | Header the `trustedProxies` write the scheme of the client in                                              |
+| `allowedLaunchServices` | none                | Services a `launch` event may call, see below                                                              |
 
 It serves the requests of an API Gateway in the payload format 1.0 (always the one of a REST API) and of an Application
 Load Balancer. A request in another format, such as the 2.0 of a function URL, is answered 501: set the payload format
 version of the integration of an HTTP API to 1.0. An event that is not a request, a `launch` command or an event of a
-known source fails the invocation. Whoever may invoke the function can `launch` any public method of any service: list
-the services it is for in `allowedLaunchServices`.
+known source fails the invocation.
+
+The event `{ "command": "launch", "service": "Reports", "method": "rebuild", "args": [] }` calls a method of a service, without
+user nor permission check. It is refused, and the invocation fails, unless `allowedLaunchServices` lists the service:
+
+```json
+"LambdaServer": {
+  "type": "Webda/LambdaServer",
+  "allowedLaunchServices": ["Reports"]
+}
+```
+
+Any public method of a listed service can be called by whoever may invoke the function. `"unsafe-any-service"`, instead of
+the list, allows the public methods of every service. A `LambdaCaller` runs the jobs of an `AsyncJobService` with this
+event: `webda aws package` allows the services that have one in their `runners` when the parameter is not set. With another
+packaging, the start logs a warning with the value to set.
 
 A response that is not text is sent as base64. A REST API only decodes it for the types in its `binaryMediaTypes`:
 the `CloudFormationDeployer` sets none, add them as `BinaryMediaTypes` in its `APIGateway`. Behind

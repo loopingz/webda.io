@@ -77,7 +77,8 @@ export const LAMBDA_DEFAULT_HANDLER = "node_modules/@webda/aws/lib/deployers/lam
  *
  * The package contains the application files, its production dependencies and the
  * configuration of the current deployment. A `LambdaServer` service is added to the
- * configuration if none is defined, as the default handler relies on it.
+ * configuration if none is defined, as the default handler relies on it. Unless its `allowedLaunchServices` is set, it
+ * allows the services whose jobs a `LambdaCaller` runs.
  *
  * @param app - the application
  * @param options - the package options
@@ -99,11 +100,21 @@ export async function createLambdaPackage(
   };
   const { files, configuration } = await packageApplication(app, packageOptions);
   configuration.services ??= {};
-  const hasLambdaServer = Object.values<any>(configuration.services).some(
-    service => service?.type === LAMBDA_SERVER_TYPE || service?.type === "LambdaServer"
+  const services: Record<string, any> = configuration.services;
+  const isType = (service: any, type: string) => service?.type === `Webda/${type}` || service?.type === type;
+  if (!Object.values(services).some(service => isType(service, "LambdaServer"))) {
+    services["LambdaServer"] = { type: LAMBDA_SERVER_TYPE };
+  }
+  // A LambdaCaller runs the jobs of these services with a launch command
+  const launched = Object.keys(services).filter(
+    name =>
+      Array.isArray(services[name]?.runners) &&
+      services[name].runners.some((runner: string) => isType(services[runner], "LambdaCaller"))
   );
-  if (!hasLambdaServer) {
-    configuration.services["LambdaServer"] = { type: LAMBDA_SERVER_TYPE };
+  if (launched.length > 0) {
+    for (const server of Object.values(services).filter(service => isType(service, "LambdaServer"))) {
+      server.allowedLaunchServices ??= launched;
+    }
   }
   const entries: ZipEntry[] = files.map(file =>
     file.target === PACKAGED_CONFIGURATION

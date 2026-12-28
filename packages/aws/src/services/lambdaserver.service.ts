@@ -2,6 +2,7 @@ import {
   createGatewayHttpContext,
   createSubnetChecker,
   emitCoreEvent,
+  excerpt,
   GatewayServerParameters,
   HttpContext,
   normalizeIp,
@@ -24,7 +25,7 @@ import type {
 import { useLog } from "@webda/workout";
 import { stringifySetCookie } from "cookie";
 import { isIP } from "node:net";
-import type { LambdaCommandEvent } from "./lambdacaller.service.js";
+import { LambdaCaller, type LambdaCommandEvent } from "./lambdacaller.service.js";
 
 /**
  * Handler for AWS Events definition
@@ -74,6 +75,11 @@ export interface LambdaServerResult {
 }
 
 /**
+ * Value of `allowedLaunchServices` that lets whoever may invoke the function call any public method of any service
+ */
+export const LAUNCH_ANY_SERVICE = "unsafe-any-service";
+
+/**
  * LambdaServer parameters
  */
 export class LambdaServerParameters extends GatewayServerParameters {
@@ -87,11 +93,11 @@ export class LambdaServerParameters extends GatewayServerParameters {
    */
   waitForEmptyEventLoop?: boolean;
   /**
-   * Services a `command: "launch"` invocation may call
+   * Services a `command: "launch"` invocation may call, any of their public methods: none by default
    *
-   * Without it, whoever may invoke the function can call any public method of any service.
+   * `"unsafe-any-service"` lets whoever may invoke the function call any public method of any service.
    */
-  allowedLaunchServices?: string[];
+  allowedLaunchServices?: string[] | "unsafe-any-service";
 
   /**
    * @override
@@ -133,6 +139,50 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
     super.resolve();
     this.isProxyTrusted = createSubnetChecker(this.parameters.trustedProxies);
     return this;
+  }
+
+  /**
+   * @override
+   * @returns this
+   */
+  async init(): Promise<this> {
+    await super.init();
+    const callers = this.getLambdaCallerOrchestrators();
+    if (this.parameters.allowedLaunchServices === undefined && callers.length > 0) {
+      this.log(
+        "WARN",
+        `The jobs a LambdaCaller sends to this function are refused, set "allowedLaunchServices": ${JSON.stringify(callers)} on the service "${this.getName()}"`
+      );
+    }
+    return this;
+  }
+
+  /**
+   * Get the services of the application whose jobs run in a Lambda function, through a `launch` command
+   * @returns the names of the services that have a {@link LambdaCaller} in their `runners`
+   */
+  protected getLambdaCallerOrchestrators(): string[] {
+    const services: Record<string, any> = useCore().getServices();
+    return Object.keys(services).filter(name => {
+      const runners = services[name]?.getParameters?.()?.runners;
+      return Array.isArray(runners) && runners.some(runner => services[runner] instanceof LambdaCaller);
+    });
+  }
+
+  /**
+   * Refuse a `launch` command on a service that is not in `allowedLaunchServices`
+   * @param service - the service of the command
+   * @throws WebdaError.Forbidden with the value to set
+   */
+  protected checkLaunchService(service: unknown): void {
+    const allowed = this.parameters.allowedLaunchServices;
+    if (allowed === LAUNCH_ANY_SERVICE) return;
+    const names = Array.isArray(allowed) ? allowed : [];
+    if (names.includes(service as string)) return;
+    const name = excerpt(String(service));
+    throw new WebdaError.Forbidden(
+      `The launch of the service "${name}" is refused, to allow it set "allowedLaunchServices": ${JSON.stringify([...names, name])} on the service "${this.getName()}"`
+    );
   }
 
   /**
@@ -216,15 +266,10 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
   /**
    * Execute a `launch` command: call a method on a service
    * @param commandEvent - the command
+   * @throws WebdaError.Forbidden when its service is not in `allowedLaunchServices`: the invocation fails
    */
   protected async handleLaunch(commandEvent: LambdaCommandEvent) {
-    if (
-      this.parameters.allowedLaunchServices &&
-      !this.parameters.allowedLaunchServices.includes(commandEvent.service)
-    ) {
-      this.log("ERROR", "Service not allowed for launch", commandEvent.service);
-      return;
-    }
+    this.checkLaunchService(commandEvent.service);
     if (
       typeof commandEvent.method !== "string" ||
       commandEvent.method.startsWith("_") ||

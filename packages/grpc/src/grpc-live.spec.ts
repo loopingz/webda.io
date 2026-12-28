@@ -701,17 +701,6 @@ class GrpcLiveTest extends WebdaApplicationTest {
     assert.strictEqual((await ctx.getRawInput()).toString(), "{}");
   }
 
-  @test
-  messageCleaning() {
-    const service: any = Object.create(GrpcService.prototype);
-    // Only plain objects carry field markers to remove
-    // The marker of a proto3 optional field is dropped, an attribute named with a `_` is not
-    assert.deepStrictEqual(service.cleanMessage({ a: 1, _a: "a", _b: 2, _c: "other" }), { a: 1, _b: 2, _c: "other" });
-    assert.deepStrictEqual(service.cleanMessage([{ _a: 1 }]), [{ _a: 1 }]);
-    assert.strictEqual(service.cleanMessage(null), null);
-    assert.strictEqual(service.cleanMessage("text"), "text");
-  }
-
   /**
    * Status and message of a unary Echo call whose operation throws the given error
    * @param error - the error thrown by the operation

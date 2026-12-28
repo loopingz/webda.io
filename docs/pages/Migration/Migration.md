@@ -695,6 +695,35 @@ without a handler is logged and no longer stops the server; an exception that no
 a connection error. A response that fails once its headers are sent is cut, it used to end as a complete one. See
 [HTTP server](../Security/HttpServer.md).
 
+## gRPC fields that are not set
+
+**Generate the gRPC clients again, with the new `.proto` file, when you upgrade the server.** With a client generated
+from the former file, an `Update` or a `Patch` that sets a required field to `false`, `0` or `""` answers `OK` and changes
+nothing: the stored value stays, without an error. Such a client (Python, Go, Java...) does not send the field at all, so the
+server cannot tell. An operation of a service that requires the field refuses the call with `INVALID_ARGUMENT`. With any
+client, an `Update` or a `Patch` that leaves a list or a map empty answers `OK` and keeps the stored one, unless it names it
+in the `update_mask`.
+
+A field that a gRPC client did not send reached the operation as `""`, `0` or `false`: `Patch` emptied the attributes that
+were not sent, and `Create` without its `uuid` was refused. Such a field is now absent, as over REST, also in a nested
+object and in a streamed message. In the generated `.proto` file, the required fields are `optional` too.
+
+- The numbers and the encoding of the fields do not change. In some languages the type of the generated fields does (a
+  pointer in Go, `| undefined` in TypeScript).
+- **An empty list or map in `Update` and `Patch` keeps the stored one**: protobuf does not tell it from one that is not sent.
+  Name it in the new `update_mask` of the request to empty it, see
+  [Empty a list or a map](../Modules/grpc/README.md#empty-a-list-or-a-map). The gRPC client of `@webda/sdk` does it for you.
+- A `google.protobuf.Struct` is the JSON object it stands for. An operation used to get `{ fields: { ... } }`, and to
+  return an empty `Struct` unless it built this form: remove the conversions you wrote. Objects stored through gRPC may
+  still have the former shape.
+- An attribute whose type is a named map, list, scalar or union was an empty message, and its value was lost. It now has the
+  type of its value in the `.proto` file.
+- The gRPC client of `@webda/sdk` takes and returns maps as plain objects. It sent them empty: check the objects written
+  with it, and remove the `{ fields: { ... } }` you built by hand.
+- An `int64` is a number when the schema of the attribute is one. It was a string, which the schema refused. One
+  that no number holds exactly (above 2^53) is refused.
+- With a `.proto` file written by hand, a `oneof` no longer adds an attribute with its name to the message.
+
 ## Input declared in the URL
 
 A `POST`, `PUT` or `PATCH` operation whose whole input is declared in its URL (path and query) does not read values from

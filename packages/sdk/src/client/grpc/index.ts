@@ -6,6 +6,7 @@
 import type * as GrpcJs from "@grpc/grpc-js";
 import type * as ProtoLoader from "@grpc/proto-loader";
 import { SdkError } from "../errors.js";
+import { MessageConverter } from "./messages.js";
 import type { BidiStream, CallContext, OperationDescriptor, Transport } from "../types.js";
 
 /** Options of the gRPC transport */
@@ -242,7 +243,8 @@ export class GrpcTransport implements Transport {
     for (const [key, value] of Object.entries({ ...(await this.options.headers?.()), ...ctx.headers })) {
       metadata.set(key.toLowerCase(), value);
     }
-    return { ...loaded, method, metadata };
+    const converter = new MessageConverter(loaded.definition, this.options.package ?? "webda");
+    return { ...loaded, method: converter.convert(method), metadata };
   }
 
   /**

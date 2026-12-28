@@ -46,18 +46,12 @@ export abstract class Context {
 
   /**
    * What can be logged of this context: neither its session, its input nor its output
+   *
+   * It is not its JSON form: what stores or compares contexts would take two callers for the same one
    * @returns the kind of context
    */
   toLog(): { [key: string]: unknown } {
     return { context: this.constructor.name };
-  }
-
-  /**
-   * Serialize what can be logged of this context
-   * @returns see toLog
-   */
-  toJSON() {
-    return this.toLog();
   }
 
   /**

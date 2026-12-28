@@ -95,6 +95,17 @@ describe("Sinks", () => {
     });
     const other = new WorkerMessage("title.set", undefined, { extra: { toJSON } });
     assert.throws(() => WorkerMessage.stringify(other), /no/);
+    // What an object shows in the logs is what is written, with or without the filter, unless it has a JSON form
+    const custom = Symbol.for("nodejs.util.inspect.custom");
+    const shown = { value: "hidden", [custom]: () => ({ kind: "shown" }) };
+    const args = [shown, { list: [shown], size: 1n }, { [custom]: () => "text", toJSON: () => ({ a: 1 }) }, null];
+    assert.deepStrictEqual(
+      JSON.parse(WorkerMessage.stringify(<any>{ type: "log", log: { level: "INFO", args } })).log,
+      {
+        level: "INFO",
+        args: [{ kind: "shown" }, { list: [{ kind: "shown" }], size: "1" }, { a: 1 }, null]
+      }
+    );
   });
 
   it("keeps canaries out of the files", async () => {

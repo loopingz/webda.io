@@ -259,14 +259,6 @@ export class HttpContext {
   }
 
   /**
-   * Serialize what can be logged of this request
-   * @returns see toLog
-   */
-  toJSON() {
-    return this.toLog();
-  }
-
-  /**
    * What `util.inspect`, and so a logger, shows of this request
    * @returns see toLog
    */

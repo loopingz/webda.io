@@ -1,4 +1,4 @@
-import { useWorkerOutput, type WorkerLogLevel } from "@webda/workout";
+import { logReplacer, useWorkerOutput, type WorkerLogLevel } from "@webda/workout";
 
 /**
  * A single captured log entry.
@@ -80,7 +80,7 @@ export class LogBuffer {
       return String(arg);
     }
     try {
-      return JSON.stringify(arg);
+      return JSON.stringify(arg, logReplacer);
     } catch {
       // A value JSON cannot write must not fail the code that logs
       return Object.prototype.toString.call(arg);

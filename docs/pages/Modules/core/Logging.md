@@ -137,10 +137,10 @@ with `console.*` keeps its line feeds.
 
 ### Requests in the logs
 
-`HttpContext` and the contexts have a form made for the logs, used by `util.inspect`, `JSON.stringify` and so by every
-logger: the method, host and path, the names of the query parameters and of the cookies, and the headers without those
-that hold a credential. Log `context.getHttpContext()` rather than its headers or its URL. The framework itself logs a
-request as its method and path, without the query string.
+`HttpContext` and the contexts have a form made for the logs, `toLog()`, used by `util.inspect` and by every logger:
+the method, host and path, the names of the query parameters and of the cookies, and the headers without those that
+hold a credential. Log `context.getHttpContext()` rather than its headers, its URL or its `JSON.stringify()`, which holds
+everything. The framework itself logs a request as its method and path, without the query string.
 
 ## Memory log sink (testing)
 

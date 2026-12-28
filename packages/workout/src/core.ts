@@ -1,5 +1,5 @@
 import { EventEmitter } from "events";
-import { format } from "util";
+import { format, inspect } from "util";
 import { randomUUID } from "crypto";
 import { AsyncLocalStorage } from "async_hooks";
 import { RedactionOptions, Redactor, toRedactor, useRedactor } from "./redaction.js";
@@ -339,6 +339,23 @@ export function isWorkerLogLevel(level: string | undefined): level is WorkerLogL
 }
 
 /**
+ * Replacer of `JSON.stringify` for a log record: an object without a JSON form that chose what `util.inspect` shows is
+ * written as that, and a big integer as a string
+ * @param key - the key of the value
+ * @param value - the value, or the result of its `toJSON()`
+ * @returns the value to write
+ */
+export function logReplacer(this: any, key: string, value: any): any {
+  if (typeof value === "bigint") {
+    return value.toString();
+  }
+  const show = value?.[inspect.custom];
+  return typeof show === "function" && typeof value.toJSON !== "function"
+    ? show.call(value, 2, { ...inspect.defaultOptions, stylize: String }, inspect)
+    : value;
+}
+
+/**
  * Represents a single log line captured by WorkerOutput
  */
 export class WorkerLog {
@@ -591,7 +608,7 @@ export class WorkerMessage {
    */
   static stringify(msg: WorkerMessage): string {
     try {
-      return JSON.stringify(msg, (_key, value) => (typeof value === "bigint" ? value.toString() : value));
+      return JSON.stringify(msg, logReplacer);
     } catch (err) {
       if (!msg.log) {
         throw err;

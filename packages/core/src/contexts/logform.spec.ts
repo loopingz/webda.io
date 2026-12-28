@@ -1,10 +1,14 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { inspect } from "util";
-import { ConsoleLogger, MemoryLogger, useWorkerOutput } from "@webda/workout";
+import { ConsoleLogger, MemoryLogger, useWorkerOutput, WorkerMessage } from "@webda/workout";
 import { WebdaApplicationTest } from "../test/application.js";
 import { HttpContext } from "./httpcontext.js";
 import { WebContext } from "./webcontext.js";
+import { InstanceCache } from "../cache/cache.js";
+import { useLog } from "../loggers/hooks.js";
+import { Session } from "../session/session.js";
+import { SimpleOperationContext } from "./simplecontext.js";
 import { SecureCookie } from "../session/cookie.js";
 import { useCrypto } from "../services/cryptoservice.service.js";
 
@@ -42,8 +46,16 @@ class LogFormTest extends WebdaApplicationTest {
       }
 
       // The request and its context have a form for the logs, whoever logs them
+      ctx.newSession().login("SECRET-user", "SECRET-ident");
+      useLog("INFO", "context", ctx, { http, list: [ctx] });
+      const [record] = memory.getLogs().filter(l => l.log.args[0] === "context");
       const shown =
-        inspect(http, { depth: 5 }) + JSON.stringify(http) + inspect(ctx, { depth: 5 }) + JSON.stringify(ctx);
+        inspect(http, { depth: 5 }) +
+        inspect(ctx, { depth: 5 }) +
+        ConsoleLogger.format(record) +
+        JSON.stringify(record) +
+        // A logger without the filter
+        WorkerMessage.stringify(<any>{ type: "log", log: { level: "INFO", args: [ctx, { http, list: [ctx] }] } });
       assert.ok(!/SECRET|eyJ/.test(shown), shown);
       assert.deepStrictEqual(http.toLog(), {
         method: "POST",
@@ -77,5 +89,39 @@ class LogFormTest extends WebdaApplicationTest {
     } finally {
       memory.close();
     }
+  }
+
+  @test
+  async logFormIsNotADataForm() {
+    const contexts = ["user-1", "user-2"].map(userId => {
+      const context = new SimpleOperationContext();
+      context.setSession(new Session());
+      context.getSession().login(userId, userId);
+      return context;
+    });
+    // What copies or stores a context gets its data
+    assert.strictEqual(JSON.parse(JSON.stringify(contexts[0])).session.userId, "user-1");
+    // Two callers never share the cached result of a method that takes the context
+    class Cached {
+      @InstanceCache()
+      user(context: SimpleOperationContext) {
+        return context.getCurrentUserId();
+      }
+      @InstanceCache()
+      host(http: HttpContext) {
+        return http.getHeaders().authorization;
+      }
+    }
+    const cached = new Cached();
+    assert.deepStrictEqual(
+      contexts.map(context => cached.user(context)),
+      ["user-1", "user-2"]
+    );
+    assert.deepStrictEqual(
+      ["a", "b"].map(authorization =>
+        cached.host(new HttpContext("test.webda.io", "GET", "/", "https", 443, { authorization }))
+      ),
+      ["a", "b"]
+    );
   }
 }

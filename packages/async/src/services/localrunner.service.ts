@@ -72,6 +72,13 @@ export default class LocalRunner<T extends LocalRunnerParameters = LocalRunnerPa
   }
 
   /**
+   * @override
+   */
+  runsInWorker(): boolean {
+    return false;
+  }
+
+  /**
    * Return the process information
    * @inheritdoc
    * @param action - the action to launch
@@ -99,9 +106,14 @@ export default class LocalRunner<T extends LocalRunnerParameters = LocalRunnerPa
       env: envs,
       detached: true
     });
+    // Without a listener, the error of a command that does not exist stops the worker
+    child.on("error", err => this.log("ERROR", "Job", action.uuid, "cannot run", this.parameters.command, err));
+    if (!child.pid) {
+      throw new Error(`Cannot run ${this.parameters.command}`);
+    }
 
     // AutoStatus based on process info
-    if (this.parameters.autoStatus && child) {
+    if (this.parameters.autoStatus) {
       const repository = action.getRepository();
       // Chain the writes so concurrent output does not lose lines
       let logs: Promise<void> = Promise.resolve();
@@ -111,22 +123,32 @@ export default class LocalRunner<T extends LocalRunnerParameters = LocalRunnerPa
       };
       child.stdout?.on("data", addLog);
       child.stderr?.on("data", addLog);
-      // As this is local just and mostly used for batch auto status it
-      await repository.patch(action.uuid, { status: "RUNNING" });
+      // The process is started: throwing would launch a second one
+      const saveStatus = async (status: "RUNNING" | "SUCCESS" | "ERROR") => {
+        try {
+          await repository.patch(action.uuid, { status });
+        } catch (err) {
+          this.log("ERROR", "Job", action.uuid, `cannot save the status ${status}`, err);
+        }
+      };
+      const running = saveStatus("RUNNING");
       child.on("exit", async (code: number | null) => {
+        // A short process can end before
+        await running;
         if (code !== 0) {
           this.log("INFO", "Job", action.uuid, "errored with", code);
-          await repository.patch(action.uuid, { status: "ERROR" });
+          await saveStatus("ERROR");
         } else {
           this.log("INFO", "Job", action.uuid, "successful");
-          await repository.patch(action.uuid, { status: "SUCCESS" });
+          await saveStatus("SUCCESS");
         }
       });
+      await running;
     }
 
     return {
       agent: Runner.getAgentInfo(),
-      pid: child?.pid || -1
+      pid: child.pid
     };
   }
 }

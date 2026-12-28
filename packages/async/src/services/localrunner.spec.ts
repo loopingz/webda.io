@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { EventEmitter } from "node:events";
 import { nextTick } from "node:process";
-import { stub } from "sinon";
+import { spy, stub } from "sinon";
 import { AsyncTest } from "../../test/fixture.js";
 import { AsyncAction } from "../asyncaction.model.js";
 import { LocalRunner, LocalRunnerParameters } from "./localrunner.service.js";
@@ -74,6 +74,7 @@ class LocalRunnerTest extends AsyncTest {
     const runner = this.newRunner({ actions: ["plop"], options: { env: { OK: "test" } } });
     assert.strictEqual(runner.handleType("plop"), true);
     assert.strictEqual(runner.handleType("plop2"), false);
+    assert.strictEqual(runner.runsInWorker(), false);
     const fake = new FakeRunner("fake", new RunnerParameters().load({}));
     assert.deepStrictEqual(fake.getParameters().actions, []);
     assert.strictEqual(fake.handleType("plop"), false);
@@ -95,7 +96,7 @@ class LocalRunnerTest extends AsyncTest {
   async launchAction() {
     const runner = this.newRunner();
     // @ts-expect-error
-    const spawn = stub(runner, "spawn").returns({ pid: "fake" });
+    const spawn = stub(runner, "spawn").returns(Object.assign(new FakeChildProcess(), { pid: "fake" }));
     try {
       const action = await this.newAction();
 
@@ -107,12 +108,52 @@ class LocalRunnerTest extends AsyncTest {
       assert.strictEqual(action.status, "STARTING");
       runner.getParameters().args = ["test"];
       await runner.launchAction(action, this.getJobInfo(action));
-      // A process that could not be spawned has no pid
-      spawn.returns(<any>{});
-      assert.strictEqual((await runner.launchAction(action, this.getJobInfo(action))).pid, -1);
     } finally {
       spawn.restore();
     }
+  }
+
+  @test
+  async startedProcessIsNotLaunchedAgain() {
+    const child = new FakeChildProcess();
+    const runner = this.newRunner({ autoStatus: true });
+    // @ts-expect-error
+    stub(runner, "spawn").returns(child);
+    const log = stub(runner, "log");
+    const action = await this.newAction();
+    const patch = stub(action.getRepository(), "patch").rejects(new Error("store unavailable"));
+    try {
+      const job = await runner.launchAction(action, this.getJobInfo(action));
+      assert.strictEqual(job.pid, 666);
+      child.emit("exit", 0);
+      await this.sleep(10);
+    } finally {
+      patch.restore();
+    }
+    const errors = log.getCalls().filter(c => c.args[0] === "ERROR");
+    assert.deepStrictEqual(
+      errors.map(c => c.args[3]),
+      ["cannot save the status RUNNING", "cannot save the status SUCCESS"]
+    );
+    // The process ends before its first status is saved
+    const launched = runner.launchAction(action, this.getJobInfo(action));
+    child.emit("exit", 0);
+    await launched;
+    await this.sleep(10);
+    await action.refresh();
+    assert.strictEqual(action.status, "SUCCESS");
+  }
+
+  @test
+  async launchMissingCommand() {
+    const runner = await this.addService(LocalRunner, { command: "webda-command-that-does-not-exist" });
+    const spawn = spy(runner, <any>"spawn");
+    const action = await this.newAction();
+    await assert.rejects(() => runner.launchAction(action, this.getJobInfo(action)), /Cannot run webda-command-that/);
+    // The process reports its error later: it must have a listener
+    const child = <EventEmitter>(<any>spawn.firstCall.returnValue);
+    assert.strictEqual(child.listenerCount("error"), 1);
+    await new Promise(resolve => child.once("error", resolve));
   }
 
   @test

@@ -183,6 +183,35 @@ describe("SQLRepository", () => {
     await expect(repo.query("OFFSET 'abc'")).rejects.toThrow("Invalid continuation token");
   });
 
+  it("breaks the ties of an order by the bytes of the key, unless the query started in the former order", async () => {
+    const { repo, last } = make();
+    // Without a cheaper order, there is only one
+    expect((await repo.query("ORDER BY name ASC LIMIT 1")).continuationToken).toBe("1");
+    expect(last().q).toMatch(/ ORDER BY T\(name\) ASC, uuid LIMIT 1$/);
+    await expect(repo.query("ORDER BY name ASC LIMIT 1 OFFSET 'o1'")).rejects.toThrow("Invalid continuation token");
+
+    (repo as any).dialect.binaryText = (column: string) => `BYTES(${column})`;
+    const first = await repo.query("ORDER BY name ASC LIMIT 1");
+    expect(last().q).toMatch(/ ORDER BY T\(name\) ASC, BYTES\(uuid\) LIMIT 1$/);
+    expect(first.continuationToken).toBe("o1");
+    const second = await repo.query(`ORDER BY name ASC LIMIT 1 OFFSET '${first.continuationToken}'`);
+    expect(last().q).toMatch(/ ORDER BY T\(name\) ASC, BYTES\(uuid\) LIMIT 1 OFFSET 1$/);
+    expect(second.continuationToken).toBe("o2");
+    // A token of the former order
+    const former = await repo.query("ORDER BY name ASC LIMIT 1 OFFSET '4'");
+    expect(last().q).toMatch(/ ORDER BY T\(name\) ASC, uuid LIMIT 1 OFFSET 4$/);
+    expect(former.continuationToken).toBe("5");
+    // Without an order, the key is read in the order of its index
+    await repo.query("LIMIT 1");
+    expect(last().q).toMatch(/ ORDER BY uuid LIMIT 1$/);
+    // Only a text has another order
+    const { keys } = (repo as any).startOfPage(undefined, true, [
+      { column: "id", text: false },
+      { column: "lang", text: true }
+    ]);
+    expect(keys).toEqual(["id", "BYTES(lang)"]);
+  });
+
   it("translates comparisons through the dialect", async () => {
     const { repo, sql, last } = make();
     await repo.query("n < 2 AND s != 'x' AND tags CONTAINS 'x' AND s LIKE 'a%' AND b IS NULL");

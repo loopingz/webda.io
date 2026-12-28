@@ -91,6 +91,18 @@ describe("DynamoRepository paging", () => {
     expect((await repo.query("n = 49999 LIMIT 1")).results).toHaveLength(1);
   });
 
+  it("counts the items received when the service does not tell how many it read", async () => {
+    const { repo } = table(50);
+    const client = (repo as any).client;
+    const scan = client.scan;
+    client.scan = async (params: any) => ({ ...(await scan(params)), ScannedCount: undefined });
+    const budget = new ScanBudget({ maxItems: 20, maxTime: 600_000 });
+    const page = await runWithScanBudget(budget, () => repo.query("label LIKE 'none%' LIMIT 1"));
+    expect(budget.used).toBe(20);
+    expect(page.results).toEqual([]);
+    expect(page.continuationToken).toBeDefined();
+  });
+
   it("answers the same when nothing matches and when every row is refused", async () => {
     for (const [size, more] of [
       [500, false],

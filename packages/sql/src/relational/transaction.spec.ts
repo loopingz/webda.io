@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SQLClient } from "../dialect.js";
+import { serializedClient } from "./support.js";
 import { AsyncMutex, runTransaction } from "./transaction.js";
 
 /**
@@ -63,5 +64,31 @@ describe("AsyncMutex", () => {
     await expect(first).rejects.toThrow("first failed");
     expect(await second).toBe("ok");
     expect(order).toEqual(["first start", "first end", "second"]);
+  });
+});
+
+describe("serializedClient", () => {
+  it("keeps the statements of the others out of a group of statements", async () => {
+    const statements: string[] = [];
+    const connection: SQLClient = {
+      query: async q => {
+        statements.push(q);
+        return { rows: [{ q }], rowCount: 1 };
+      }
+    };
+    const client = serializedClient(connection, new AsyncMutex());
+    const group = client.withConnection!(async own => {
+      await own.query("first");
+      await new Promise(resolve => setImmediate(resolve));
+      await own.query("second");
+      return "done";
+    });
+    const other = client.query("other");
+    expect(await group).toBe("done");
+    expect((await other).rows).toEqual([{ q: "other" }]);
+    expect(statements).toEqual(["first", "second", "other"]);
+    // A group that fails gives its turn back
+    await expect(client.withConnection!(() => Promise.reject(new Error("lost")))).rejects.toThrow("lost");
+    expect((await client.query("after")).rowCount).toBe(1);
   });
 });

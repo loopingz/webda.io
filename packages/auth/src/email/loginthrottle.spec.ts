@@ -163,9 +163,9 @@ class LoginThrottleTest extends EmailTest {
       events = [];
       return res;
     };
-    // This address on this account
+    // This address on this account: refused before the user is looked for
     await this.logins(4, EMAIL, "198.51.100.1");
-    assert.deepStrictEqual(reported().slice(-1), [[true, true, "198.51.100.1"]]);
+    assert.deepStrictEqual(reported().slice(-1), [[true, false, "198.51.100.1"]]);
     // This address on many accounts
     await this.logins(3, "nobody%@x.com", "198.51.100.1");
     assert.deepStrictEqual(reported(), [

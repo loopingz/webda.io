@@ -400,7 +400,7 @@ export class StoreFail2BanStorage extends CacheFail2BanStorage {
   async increment(key: string, weight: number, windowMs: number, local: boolean = false): Promise<number> {
     if (!local) {
       try {
-        const strikes = await this.incrementShared(Fail2BanCounter.ownerOf(key), weight, windowMs);
+        const strikes = await this.incrementShared(await Fail2BanCounter.ownerOf(key), weight, windowMs);
         if (strikes !== undefined) {
           return strikes;
         }
@@ -463,9 +463,9 @@ export class StoreFail2BanStorage extends CacheFail2BanStorage {
     if (local) {
       return;
     }
-    const owner = Fail2BanCounter.ownerOf(key);
-    const ref = this.counterRef(owner);
     try {
+      const owner = await Fail2BanCounter.ownerOf(key);
+      const ref = this.counterRef(owner);
       const counter: Fail2BanCounter | null | undefined = await ref.getOrNull();
       if (counter?.owner === owner) {
         await Fail2BanCounter.getRepository().delete(ref.getPrimaryKey(), "period" as any, counter.period as any);

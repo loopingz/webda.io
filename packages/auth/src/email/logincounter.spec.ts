@@ -122,6 +122,65 @@ class LoginCounterTest extends EmailTest {
     assert.ok(known.slice(-5).includes("INVALID_CREDENTIALS"));
   }
 
+  /**
+   * List the calls an action makes to the stores of the accounts and of the counts
+   * @param action - the action
+   * @returns model and method of each call, in order
+   */
+  async storeCalls(action: () => Promise<unknown>): Promise<string[]> {
+    const calls: string[] = [];
+    const models = { Ident: this.auth.getIdentModel(), User: this.auth.getUserModel(), LoginAttempts };
+    const restore: (() => void)[] = [];
+    for (const [name, model] of Object.entries(models)) {
+      const repository: any = (model as any).getRepository();
+      for (const method of ["get", "exists", "query", "create", "patch", "update", "upsert", "delete"]) {
+        const original = repository[method];
+        const own = Object.prototype.hasOwnProperty.call(repository, method);
+        repository[method] = (...args: any[]) => {
+          calls.push(`${name}.${method}`);
+          return original.apply(repository, args);
+        };
+        restore.push(() => (own ? (repository[method] = original) : delete repository[method]));
+      }
+    }
+    try {
+      await action();
+    } finally {
+      restore.forEach(undo => undo());
+    }
+    return calls;
+  }
+
+  @test
+  async theStoreCallsDoNotTellWhetherAnAccountExists() {
+    const run = async (email: string) => {
+      const attempts: [string, string[]][] = [];
+      const attempt = async (ip: string) => {
+        let code = "";
+        const calls = await this.storeCalls(async () => (code = await this.login(0, email, ip)));
+        attempts.push([code, calls]);
+      };
+      // One address, then a network, then the limit of the account. No other test uses them: what one address does on all
+      // the accounts stays counted in the instance
+      for (let i = 0; i < 5; i++) await attempt("198.51.100.77");
+      for (let i = 0; i < 12; i++) await attempt(`2001:db8:77:${i}::1`);
+      for (let i = 0; i < 25; i++) await attempt(`192.0.2.${i}`);
+      return attempts;
+    };
+    for (const compatibility of [undefined, { v3: true }]) {
+      this.auth.getParameters().compatibility = compatibility as any;
+      const existing = await this.account();
+      const known = await run(existing);
+      assert.deepStrictEqual(await run(`nobody-${existing}`), known);
+      // Its own attempts are used up: refused from the count alone
+      assert.deepStrictEqual(known[4], ["THROTTLED", ["LoginAttempts.get"]]);
+      const [code, calls] = known[known.length - 1];
+      assert.strictEqual(code, "THROTTLED");
+      assert.ok(calls.includes("User.get"));
+    }
+    this.auth.getParameters().compatibility = undefined;
+  }
+
   @test
   async oneAttemptIsOneWrite() {
     const existing = await this.account();
@@ -300,13 +359,14 @@ class LoginCounterTest extends EmailTest {
         throw new Error("Store down");
       };
       await instance.init();
+      await new Promise(resolve => setImmediate(resolve));
     } finally {
       Store.storeOf = storeOf;
       await instance.stop();
       this.email.resolve();
     }
     assert.match(logs[0], /WARN Failed logins are counted per instance/);
-    assert.match(logs[1], /WARN Cannot remove the expired login counts/);
+    assert.match(logs[1], /WARN Cannot read Webda\/LoginAttempts/);
     // Defaults of the parameters
     this.limits.attempt = {};
     this.limits.account = {};

@@ -15,6 +15,7 @@ import {
 } from "@webda/core";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import * as assert from "node:assert";
+import { createHash } from "node:crypto";
 import { CaptchaService } from "../captcha/captcha.service.js";
 import { DEFAULT_FAIL2BAN_RULES, Fail2BanService, NOT_FOUND_SCAN_RULE } from "./fail2ban.service.js";
 import { Fail2BanCounter } from "./fail2bancounter.model.js";
@@ -717,6 +718,12 @@ class Fail2BanHardeningTest extends WebdaApplicationTest {
       [0, 0, 0]
     );
     assert.strictEqual(Fail2BanCounter.canAct(), "Fail2BanCounter is internal");
+    // Nobody can compute which keys share a slot without the keys of the application
+    const digest = createHash("sha256").update("ip:192.0.2.1").digest("hex");
+    const owner = await Fail2BanCounter.ownerOf("ip:192.0.2.1");
+    assert.match(owner, /^[0-9a-f]{64}$/);
+    assert.notStrictEqual(owner, digest);
+    assert.strictEqual(await Fail2BanCounter.ownerOf("ip:192.0.2.1"), owner);
   }
 
   @test

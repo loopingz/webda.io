@@ -1,4 +1,4 @@
-import { CoreModel, Restrict } from "@webda/core";
+import { CoreModel, Restrict, useCrypto } from "@webda/core";
 import { createHash } from "node:crypto";
 
 /**
@@ -32,11 +32,12 @@ export class Fail2BanCounter extends CoreModel {
   }
 
   /**
-   * Digest of a counted key
+   * Digest of a counted key, with the keys of the application: nobody else can find keys that share a slot
    * @param key - counter key
    * @returns the digest
    */
-  static ownerOf(key: string): string {
-    return createHash("sha256").update(key).digest("hex");
+  static async ownerOf(key: string): Promise<string> {
+    const secret = await useCrypto().hmac(`fail2ban-counter\n${key}`);
+    return createHash("sha256").update(secret).digest("hex");
   }
 }

@@ -58,6 +58,14 @@ interface LoginKeys {
   email: string;
 }
 
+/** Record of an email, read before anybody looks for its account */
+export interface OpenedLogin {
+  /** Record, undefined when nothing is counted */
+  record?: LoginAttempts;
+  /** The source must wait, whether it already logged in to the account or not */
+  delayed: boolean;
+}
+
 /** What {@link LoginCounter.count} wrote, to take it back */
 interface Counted {
   /** Revision written */
@@ -77,9 +85,10 @@ const ROUNDS = 50;
 /**
  * Failed logins per email, in the store of {@link LoginAttempts}: every instance of the application counts together
  *
- * An email is counted before anybody looks whether it has an account, in the same record and with the same
- * operations: no answer, at any count or after any delay, depends on the account. Each attempt that is checked is one
- * conditional write of its record; a refused one is only a read.
+ * An email is counted in the same record and with the same operations whether it has an account or not: no answer, at
+ * any count or after any delay, depends on the account. A source that used up its attempts is refused from this record
+ * alone ({@link open}). Each attempt that is checked is one conditional write of its record, and a success a second one;
+ * a refused attempt is only a read.
  */
 export class LoginCounter {
   /** What each attempt wrote */
@@ -125,28 +134,54 @@ export class LoginCounter {
   }
 
   /**
+   * Return what is still counted in a record
+   * @param record - stored record
+   * @param now - clock
+   * @returns a copy without what expired
+   */
+  protected stateOf(record: LoginAttempts | undefined, now: number): LoginState {
+    const memory = this.memory(this.limits());
+    const alive = !!record && record.lastAt + memory > now;
+    return {
+      attempts: alive ? record.attempts : 0,
+      lastAt: alive ? record.lastAt : 0,
+      entries: (record?.entries ?? [])
+        .filter(entry => entry.at + memory > now)
+        .map(({ id, count, at, share }) => ({ id, count, at, share }))
+    };
+  }
+
+  /**
+   * Read the record of an email, and tell whether the source used up its own attempts on it
+   * @param attempt - where the attempt comes from
+   * @returns the record, to give to {@link count} once the account is known
+   */
+  async open(attempt: LoginAttempt): Promise<OpenedLogin> {
+    const { ref, own } = await this.keys(attempt);
+    const record: LoginAttempts | undefined = (await runAsSystem(() => ref.getOrNull())) ?? undefined;
+    const now = Date.now();
+    const entry = this.stateOf(record, now).entries.find(({ id }) => id === own);
+    return { record, delayed: !!entry && isAttemptDelayed(entry, this.limits().attempt, now) };
+  }
+
+  /**
    * Change the record of an email with one conditional write, tried again when another attempt was written meanwhile
    * @param ref - reference of the record
    * @param change - changes the state it receives; its result is returned, and nothing is written for `write: false`
+   * @param opened - record already read
    * @returns the result of the change, undefined when the others never let it write
    */
   protected async update<R extends { write: boolean }>(
     ref: any,
-    change: (state: LoginState, now: number, record?: LoginAttempts) => R
+    change: (state: LoginState, now: number, record?: LoginAttempts) => R,
+    opened?: OpenedLogin
   ): Promise<(R & { rev: number }) | undefined> {
     return runAsSystem(async () => {
       for (let round = 0; round < ROUNDS; round++) {
-        const record: LoginAttempts | undefined = (await ref.getOrNull()) ?? undefined;
+        const record: LoginAttempts | undefined =
+          opened && round === 0 ? opened.record : ((await ref.getOrNull()) ?? undefined);
         const now = Date.now();
-        const memory = this.memory(this.limits());
-        const alive = !!record && record.lastAt + memory > now;
-        const state: LoginState = {
-          attempts: alive ? record.attempts : 0,
-          lastAt: alive ? record.lastAt : 0,
-          entries: (record?.entries ?? [])
-            .filter(entry => entry.at + memory > now)
-            .map(({ id, count, at, share }) => ({ id, count, at, share }))
-        };
+        const state = this.stateOf(record, now);
         const result = change(state, now, record);
         const rev = (record?.rev ?? 0) + 1;
         if (!result.write) {
@@ -158,7 +193,7 @@ export class LoginCounter {
           .filter(entry => entry.count > 0 || entry.share > 0)
           .sort((a, b) => a.at - b.at)
           .slice(-room);
-        const data = { ...state, rev, expiresAt: now + memory };
+        const data = { ...state, rev, expiresAt: now + this.memory(this.limits()) };
         try {
           if (record) {
             await ref.patch(data, "rev", record.rev);
@@ -199,44 +234,49 @@ export class LoginCounter {
    * One network only adds `networkShare` attempts to the count of the account. Then it is left to its own delays while
    * the account is under its limit, and refused once other networks reached it: it never keeps the account delayed.
    * @param attempt - where the attempt comes from
+   * @param opened - its record, when it was already read
    * @returns the count that refuses it, undefined when it was counted and goes on
    */
-  async count(attempt: LoginAttempt): Promise<LoginCount | undefined> {
+  async count(attempt: LoginAttempt, opened?: OpenedLogin): Promise<LoginCount | undefined> {
     const { source, network, known, device } = attempt;
     const keys = await this.keys(attempt);
     const limits = this.limits();
     const unknown = !known && !device;
     const wide = unknown && !!source && network !== source;
-    const result = await this.update(keys.ref, (state, now) => {
-      const before: LoginState = { ...state, entries: state.entries.map(entry => ({ ...entry })) };
-      const refuse = (refused: LoginCount) => ({ write: false, refused, before, account: false });
-      const own = this.entry(state, keys.own);
-      const shared = wide ? this.entry(state, keys.network) : own;
-      const onNetwork = { ...limits.attempt, failedBeforeDelay: limits.networkShare };
-      if (wide && isAttemptDelayed(shared, onNetwork, now)) return refuse("networkPair");
-      if (isAttemptDelayed(own, limits.attempt, now)) return refuse(device ? "device" : "pair");
-      let account = false;
-      if (unknown) {
-        const usedUp = !!network && shared.share >= limits.networkShare;
-        const full = state.attempts >= (limits.account.failedBeforeDelay ?? 5);
-        if (full && (usedUp || state.lastAt + attemptDelay(state.attempts, limits.account) > now))
-          return refuse("account");
-        if (!usedUp) {
-          account = true;
-          state.attempts++;
-          state.lastAt = now;
-          const added = this.entry(state, keys.email);
-          added.share++;
-          added.at = now;
-          if (network) shared.share++;
+    const result = await this.update(
+      keys.ref,
+      (state, now) => {
+        const before: LoginState = { ...state, entries: state.entries.map(entry => ({ ...entry })) };
+        const refuse = (refused: LoginCount) => ({ write: false, refused, before, account: false });
+        const own = this.entry(state, keys.own);
+        const shared = wide ? this.entry(state, keys.network) : own;
+        const onNetwork = { ...limits.attempt, failedBeforeDelay: limits.networkShare };
+        if (wide && isAttemptDelayed(shared, onNetwork, now)) return refuse("networkPair");
+        if (isAttemptDelayed(own, limits.attempt, now)) return refuse(device ? "device" : "pair");
+        let account = false;
+        if (unknown) {
+          const usedUp = !!network && shared.share >= limits.networkShare;
+          const full = state.attempts >= (limits.account.failedBeforeDelay ?? 5);
+          if (full && (usedUp || state.lastAt + attemptDelay(state.attempts, limits.account) > now))
+            return refuse("account");
+          if (!usedUp) {
+            account = true;
+            state.attempts++;
+            state.lastAt = now;
+            const added = this.entry(state, keys.email);
+            added.share++;
+            added.at = now;
+            if (network) shared.share++;
+          }
         }
-      }
-      for (const entry of new Set([own, shared])) {
-        entry.count = remainingAttempts(entry, entry === own ? limits.attempt : onNetwork, now) + 1;
-        entry.at = now;
-      }
-      return { write: true, refused: undefined, before, account };
-    });
+        for (const entry of new Set([own, shared])) {
+          entry.count = remainingAttempts(entry, entry === own ? limits.attempt : onNetwork, now) + 1;
+          entry.at = now;
+        }
+        return { write: true, refused: undefined, before, account };
+      },
+      opened
+    );
     // The attempts that were written meanwhile are the ones checked
     if (!result) return "account";
     if (!result.refused) this.counted.set(attempt, { rev: result.rev, before: result.before, account: result.account });

@@ -144,7 +144,8 @@ With several instances, or to act on the bans from the command line, keep both i
   `Webda/Fail2BanEntry` and `Webda/Fail2BanCounter` they stay in memory, and the service warns when it starts.
 - The failures and the CAPTCHA tokens of all the instances add up, with the atomic increments of the store: one write for
   each failure. The store keeps at most `maxCacheEntries` counters (the same value on every instance); a key whose place is
-  taken by another one is counted by each instance until that one expires.
+  taken by another one is counted by each instance until that one expires. The places are chosen with the keys of the
+  `CryptoService`: the instances must share them.
 - **Nothing is written for a request that did not fail.** The rules that also count those (`countAllRequests`, or
   `operations` and `paths` without `errorCodes` or `statusCodes` of 400 and more) count in the memory of each instance:
   divide their `maxAttempts` by the number of instances.

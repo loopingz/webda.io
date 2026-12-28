@@ -369,25 +369,31 @@ A failed login is counted several times:
   `accountFailedBeforeDelay` to the count of an account, until a success clears it. After that it is left to its own delays.
 - What remains is an attack from many networks: three or more reach the limit of an account together. A browser or an
   address that never logged in to this account then waits, up to `lockout`, and may lose its turn to another one. The
-  known browsers and addresses are not concerned, and a password recovery makes the address known. Ban the networks
+  known browsers and addresses are not concerned, and a password recovery is the way out: it clears the count and makes
+  the address known. Ban the networks
   upstream (`@webda/fail2ban`, a firewall).
 - **Registrations are counted too**: past `registrationsBeforeDelay` (30) from one address, or 10 times more from one
   IPv6 /48 network, `Auth.Email.Register` answers `THROTTLED`.
-- **An unknown email answers like an existing one**: it is counted in the same store, by the same operations, before
-  anybody looks for an account, and a password hash is computed too.
+- **An unknown email answers like an existing one**: it is counted in the same store, by the same operations, and a
+  password hash is computed too. An address that used up its attempts on an email is refused before anybody looks for an
+  account; the other attempts make the same reads and writes whether there is one or not.
 - **The store of the counts is bounded.** There are at most `throttle.slots` (100,000) records of `Webda/LoginAttempts`.
   An email is always counted in the same one, chosen by a keyed digest, and shares its limits with the other emails that
-  fall there, whether they have an account or not. A checked attempt is one conditional write, a refused one only a read.
+  fall there, whether they have an account or not. A failure is one conditional write, a success two, a refused attempt only
+  a read. The default suits about 300,000 failed logins a day on different emails: with more, raise `slots`, or the
+  emails that share a record start to delay each other.
   A record is removed a day or more after its last attempt. It holds no email and no address, only keyed digests.
 - An address is an IPv4 address, or the /64 network of an IPv6 address. Behind a reverse proxy, set the `trustedProxies`
   of the `HttpServer`: otherwise all the clients share the address of the proxy, and its count.
 - **With several instances**, map `Webda/LoginAttempts` to the store they share: the limits of an account are then the same
   whatever their number. In memory, which suits an application with one instance, each instance gives the attempts
   above, and a restart forgets them. The counts of one address or network **over all the accounts**, and the ones of the
-  registrations, always stay in memory, so that a failure is one write: N instances allow N times more of them. Add
-  [`@webda/fail2ban`](../Modules/fail2ban/README.md) with `banStorage: "store"` to ban an address on all of them. Feed it
-  with `Authentication.LoginFailed`, not with the 429 answers of `Auth.Email.Login`: those are also given to an address
-  that did nothing, when others filled the count of the account.
+  registrations, always stay in memory, so that a failure is one write: N instances allow N times more of them. We
+  recommend [`@webda/fail2ban`](../Modules/fail2ban/README.md) with `banStorage: "store"`, which bans an address on all of
+  them. Feed it with `Authentication.LoginFailed`, not with the 429 answers of `Auth.Email.Login`: those are also given
+  to an address that did nothing, when others filled the count of the account.
+- Synchronize the clocks of the instances (NTP): a delay started by one that is ahead lasts longer by the difference.
+- **When the store of the counts does not answer, every login by email fails**: nothing is checked without being counted.
 - A success from an address that was not known, or a successful `Auth.Password.Recover`, clears the count of the account.
 - `Authentication.LoginFailed` is emitted with `throttled: true` for an attempt refused because of the failures of the
   same address. An attempt refused because of the failures of others emits nothing: its address did nothing.
@@ -941,23 +947,23 @@ Other rules:
 
 Listen on the `Authentication` service. All payloads include `context`.
 
-| Event                            | Payload                                                                                                                                                           |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Authentication.Register`        | `user`, `data`, `identId`, `identity`                                                                                                                             |
-| `Authentication.Login`           | `userId`, `user`, `identId`, `ident`, `provider`, `identity`                                                                                                      |
-| `Authentication.LoginFailed`     | `user` (undefined for an unknown email), `throttled` (true when refused without checking the password, see [Login throttling](#login-throttling))                 |
-| `Authentication.Logout`          | `everywhere` (true for `Auth.LogoutAll`)                                                                                                                          |
-| `Authentication.GetMe`           | `user`                                                                                                                                                            |
-| `Authentication.PasswordCreate`  | `user`, `password`                                                                                                                                                |
-| `Authentication.PasswordUpdate`  | `user`, `password`                                                                                                                                                |
-| `Authentication.Linked`          | `user`, `ident`                                                                                                                                                   |
-| `Authentication.Unlinked`        | `user`, `ident` (projection: `uuid`, `provider`, `providerUid`, `email`, `verifiedAt`, `lastUsedAt`, `userId`; no provider tokens nor profile)                    |
-| `Authentication.SessionsRevoked` | `user`, `userId`, `reason` (`"recovery"`, `"verification"`: first proof of the address, `"abandon"`): everything `userId` authenticated before now must end       |
-| `Authentication.AccountReset`    | `user`, `userId`, `unlinked`, `mfaRemoved`, `keysArchived`: first proof of the address of an account that had proven nothing, see [Reset account](#reset-account) |
-| `Authentication.MfaEnabled`      | `user`, `userId`, `method`                                                                                                                                        |
-| `Authentication.MfaDisabled`     | `user`, `userId`, `method`                                                                                                                                        |
-| `Authentication.MfaVerified`     | `user`, `userId`, `method`, `stepUp` (true when a logged session verified again)                                                                                  |
-| `Authentication.MfaFailed`       | `user`, `userId`, `method`                                                                                                                                        |
+| Event                            | Payload                                                                                                                                                                                  |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Authentication.Register`        | `user`, `data`, `identId`, `identity`                                                                                                                                                    |
+| `Authentication.Login`           | `userId`, `user`, `identId`, `ident`, `provider`, `identity`                                                                                                                             |
+| `Authentication.LoginFailed`     | `user` (undefined for an unknown email, or when refused before looking for it), `throttled` (true when refused without checking the password, see [Login throttling](#login-throttling)) |
+| `Authentication.Logout`          | `everywhere` (true for `Auth.LogoutAll`)                                                                                                                                                 |
+| `Authentication.GetMe`           | `user`                                                                                                                                                                                   |
+| `Authentication.PasswordCreate`  | `user`, `password`                                                                                                                                                                       |
+| `Authentication.PasswordUpdate`  | `user`, `password`                                                                                                                                                                       |
+| `Authentication.Linked`          | `user`, `ident`                                                                                                                                                                          |
+| `Authentication.Unlinked`        | `user`, `ident` (projection: `uuid`, `provider`, `providerUid`, `email`, `verifiedAt`, `lastUsedAt`, `userId`; no provider tokens nor profile)                                           |
+| `Authentication.SessionsRevoked` | `user`, `userId`, `reason` (`"recovery"`, `"verification"`: first proof of the address, `"abandon"`): everything `userId` authenticated before now must end                              |
+| `Authentication.AccountReset`    | `user`, `userId`, `unlinked`, `mfaRemoved`, `keysArchived`: first proof of the address of an account that had proven nothing, see [Reset account](#reset-account)                        |
+| `Authentication.MfaEnabled`      | `user`, `userId`, `method`                                                                                                                                                               |
+| `Authentication.MfaDisabled`     | `user`, `userId`, `method`                                                                                                                                                               |
+| `Authentication.MfaVerified`     | `user`, `userId`, `method`, `stepUp` (true when a logged session verified again)                                                                                                         |
+| `Authentication.MfaFailed`       | `user`, `userId`, `method`                                                                                                                                                               |
 
 The `identity` of `Authentication.Register` and `Authentication.Login` never carries the provider `tokens` (see
 [OAuth providers](#oauth-providers)). `Authentication.Register` is emitted before the new user is saved: it can still

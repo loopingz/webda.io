@@ -244,10 +244,8 @@ function jsonSchemaToMessage(
   lines.push(`message ${name} {`);
 
   if (schema.properties) {
-    // JSON-Schema `required` list drives proto3 `optional` marker so that
-    // fields the caller didn't set aren't sent as empty-string defaults and
-    // trip pattern/format/minLength validations server-side.
-    const required = new Set((schema.required as string[]) || []);
+    // Every field is `optional`, required ones included: proto3 does not send a field without it when its value is
+    // "", 0 or false, so the server could not tell it from one that is not set (`Patch` takes the same message)
     let fieldNum = 1;
     for (const [propName, propSchema] of Object.entries(schema.properties)) {
       const prop = propSchema as JSONSchema7;
@@ -258,7 +256,8 @@ function jsonSchemaToMessage(
           : protoType;
       if (prop.type === "array") {
         lines.push(`  repeated ${fieldType} ${propName} = ${fieldNum};`);
-      } else if (required.has(propName)) {
+      } else if (`_${propName}` in schema.properties) {
+        // `optional` declares a hidden `_<name>`: with an attribute of that name, the file could not be loaded
         lines.push(`  ${protoType} ${propName} = ${fieldNum};`);
       } else {
         lines.push(`  optional ${protoType} ${propName} = ${fieldNum};`);

@@ -88,10 +88,10 @@ class ProtoGeneratorTest {
     // What the operations return: every output field, the link as its key
     assert.match(
       result,
-      /message Task \{\n {2}optional string _user = 1;\n {2}string createdAt = 2;\n {2}string title = 3;\n\}/
+      /message Task \{\n {2}optional string _user = 1;\n {2}optional string createdAt = 2;\n {2}optional string title = 3;\n\}/
     );
     // What they accept
-    assert.match(result, /message TaskInput \{\n {2}optional string _user = 1;\n {2}string title = 2;\n\}/);
+    assert.match(result, /message TaskInput \{\n {2}optional string _user = 1;\n {2}optional string title = 2;\n\}/);
     assert.ok(result.includes("rpc Create(TaskInput) returns (Task);"), result);
     assert.ok(result.includes("rpc Get(UuidRequest) returns (Task);"), result);
     assert.ok(result.includes("repeated Task results = 1;"), result);
@@ -863,5 +863,31 @@ class ProtoGeneratorTest {
     assert.ok(result.includes("optional PostMeta meta = 1;"), result);
     assert.ok(result.includes("fromSchema"));
     assert.ok(!result.includes("fromNested"));
+  }
+
+  @test
+  everyFieldHasPresence() {
+    const result = generateProto(
+      { "Task.Create": { input: "Task" } },
+      {
+        Task: {
+          type: "object",
+          properties: {
+            done: { type: "boolean" },
+            tags: { type: "array", items: { type: "string" } },
+            name: { type: "string" },
+            _name: { type: "string" }
+          },
+          required: ["done", "tags"]
+        }
+      }
+    );
+    // A list has none, and proto3 refuses the keyword on it. `optional` on `name` would declare a second `_name`
+    assert.ok(
+      result.includes(
+        "message Task {\n  optional bool done = 1;\n  repeated string tags = 2;\n  string name = 3;\n  optional string _name = 4;\n}"
+      ),
+      result
+    );
   }
 }

@@ -27,6 +27,7 @@ import * as protoLoader from "@grpc/proto-loader";
 import { existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { GrpcOperationContext, toGrpcMessage } from "./grpc-context.js";
+import { fromMessage, toMessage, type MessageType } from "./grpc-messages.js";
 import { encodeStatusMessage, GrpcStream, GrpcStatus, parseGrpcTimeout } from "./grpc-stream.js";
 import { type CallPlace, GrpcClients, addressClient } from "./grpc-clients.js";
 import { GrpcSessions } from "./grpc-sessions.js";
@@ -326,8 +327,9 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
         keepCase: true,
         longs: String,
         enums: String,
-        defaults: true,
-        oneofs: true
+        // A field that was not sent stays absent: its default value would replace the stored one
+        defaults: false,
+        oneofs: false
       });
       this.rpcToOperation.clear();
       this.rpcMethods.clear();
@@ -405,7 +407,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       const opId = `${serviceName}.${method}`;
       if (operations[opId]) {
         this.rpcToOperation.set(methodDef.path, opId);
-        this.rpcMethods.set(methodDef.path, methodDef);
+        this.rpcMethods.set(methodDef.path, this.withJsonMessages(methodDef, operations[opId]));
       }
     };
     for (const def of Object.values(this.definitions)) {
@@ -419,6 +421,40 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
         }
       }
     }
+  }
+
+  /**
+   * Make a method take and return the JSON objects of its operation
+   * @param methodDef - the method, as loaded from the proto file
+   * @param operation - the operation it calls
+   * @returns the method, converting its messages
+   */
+  private withJsonMessages(
+    methodDef: protoLoader.MethodDefinition<any, any>,
+    operation: OperationDefinition
+  ): protoLoader.MethodDefinition<any, any> {
+    // The messages arrive out of any context
+    const app = useApplication();
+    const packageName = methodDef.path.slice(1, Math.max(methodDef.path.lastIndexOf("."), 1));
+    const resolve = (name: string) =>
+      (this.definitions[`${packageName}.${name}`] ?? this.definitions[name])?.type as MessageType | undefined;
+    const requestType = methodDef.requestType.type as MessageType;
+    const responseType = methodDef.responseType.type as MessageType;
+    // `Update` sends the whole object: without this, no call could empty a list
+    const lists =
+      operation.method === "modelUpdate"
+        ? requestType.field.filter(field => field.label === "LABEL_REPEATED").map(field => field.name)
+        : [];
+    return {
+      ...methodDef,
+      requestDeserialize: (buffer: Buffer) => {
+        const schema = operation.input === "void" ? undefined : app.getSchema(operation.input);
+        const input = fromMessage(methodDef.requestDeserialize(buffer), requestType, resolve, schema);
+        for (const name of lists) input[name] ??= [];
+        return input;
+      },
+      responseSerialize: (output: any) => methodDef.responseSerialize(toMessage(output, responseType, resolve))
+    };
   }
 
   /**
@@ -650,7 +686,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
     stream.onMessage((message, size) => {
       deadlines.received();
       deadlines.active();
-      input.push(this.cleanMessage(message), size);
+      input.push(message, size);
       if (consumed) checkQueue();
     });
     stream.onEnd(async () => {
@@ -758,21 +794,6 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       // Drain what a refused caller sent, so the call can end
       req.resume?.();
     }
-  }
-
-  /**
-   * Proto3 `optional` fields deserialize with an extra `_field: "field"` marker (synthetic oneof tracking): drop
-   * those so the payload matches the backing JSON schema. Only the markers: an attribute whose name starts with `_`
-   * is kept
-   * @param message - decoded message
-   * @returns the message without markers
-   */
-  private cleanMessage(message: unknown): unknown {
-    return typeof message === "object" && message !== null && !Array.isArray(message)
-      ? Object.fromEntries(
-          Object.entries(message).filter(([key, value]) => !(key.startsWith("_") && value === key.substring(1)))
-        )
-      : message;
   }
 
   /**

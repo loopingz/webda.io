@@ -118,14 +118,36 @@ service TaskService {
 - A field is in a message when it is in the schema the message comes from: mark it `@readOnly` to keep it
   out of `<Model>Input`.
 - A union with a single scalar type among its members (`string | null`) is that scalar. Any other union, and
-  an object without declared properties, is a `google.protobuf.Struct`.
+  an object without declared properties, is a `google.protobuf.Struct`: the operation gets, and returns, the JSON object
+  it stands for.
+
+### Fields that are not set
+
+Every field but a list is `optional`, the required ones included: an operation tells a field that is not set from one set
+to `""`, `0` or `false`, as over REST.
+
+- `Patch` changes the fields that are set and keeps the others. Setting `""`, `0`, `false` or an empty `Struct` empties
+  the field.
+- A required field that is not set is refused with `INVALID_ARGUMENT`.
+- Nothing distinguishes an empty list from one that is not set. `Patch` keeps the stored list, and an operation or a nested
+  object that requires the list gets an empty one. `Update` takes the lists as sent: **a list left out of an `Update` is
+  emptied**, where REST keeps it. Send every list with `Update`, or use `Patch`.
+- `null` cannot be sent, except in a `Struct`.
+
+A client generated from an older `.proto` file, where the required fields were not `optional`, keeps working: the numbers
+and the encoding of the fields are the same. Most generated clients do not send such a field when its value is `""`, `0` or
+`false`, so the server takes it as not set: `Patch` and `Update` keep the stored value, and an operation that requires it
+refuses the call. Generate the client again to send these values.
+
+An attribute `name` next to an attribute `_name` is the exception: it is not `optional`, as the generated file could not be
+loaded.
 
 ## Partial query results
 
 A Query RPC takes a WebdaQL filter, or `SELECT title, status WHERE ...` to get only those fields plus the primary
 key (see [Field selection](../../docs/pages/Modules/ql/Statements.md#field-selection)). The message types do
-not change: a field that is not selected is not sent, so a required (non-`optional`) proto3 field decodes as its
-default value (`""`, `0`, `false`). Read only the fields you selected.
+not change: a field that is not selected is not set, and most clients read it as its default value (`""`, `0`, `false`).
+Read only the fields you selected.
 
 ## Streaming
 

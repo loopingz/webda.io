@@ -4,7 +4,6 @@ import type { TestApplication } from "@webda/core/lib/test/objects.js";
 import { GrpcService } from "@webda/grpc";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -141,8 +140,7 @@ class SdkGrpcE2ETest extends SampleAppTest {
   @test
   async crudOverGrpc() {
     const api = this.client();
-    // GrpcService decodes the requests with proto defaults: an absent `uuid` would arrive as "" and fail its format
-    const created = await api.Company.create({ uuid: randomUUID(), name: "Grpc Inc", permissions: ["PRODUCT_1"] });
+    const created = await api.Company.create({ name: "Grpc Inc", permissions: ["PRODUCT_1"] });
     assert.ok(created instanceof SdkModel);
     assert.ok(created.uuid);
     assert.strictEqual(created.name, "Grpc Inc");

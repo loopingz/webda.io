@@ -545,6 +545,8 @@ class GrpcServiceBuildRpcMapTest {
     (service as any).definitions = {
       "webda.PostService.Create": {
         path: "/webda.PostService/Create",
+        requestType: { type: { field: [] } },
+        responseType: { type: { field: [] } },
         requestSerialize: () => Buffer.alloc(0),
         requestDeserialize: () => ({}),
         responseSerialize: () => Buffer.alloc(0),
@@ -552,6 +554,8 @@ class GrpcServiceBuildRpcMapTest {
       },
       "webda.PostService.Get": {
         path: "/webda.PostService/Get",
+        requestType: { type: { field: [] } },
+        responseType: { type: { field: [] } },
         requestSerialize: () => Buffer.alloc(0),
         requestDeserialize: () => ({}),
         responseSerialize: () => Buffer.alloc(0),

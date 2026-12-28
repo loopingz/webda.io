@@ -387,6 +387,24 @@ The `x-forwarded-*` metadata of a call is refused (`PERMISSION_DENIED`) unless t
 of the `HttpServer`, as over HTTP: list the proxy that sits in front of a gRPC port. `getClientIp()` now returns the
 client address of a call, and the port of its context is the one the server listens on, not the one of `:authority`.
 
+## gRPC fields that are not set
+
+A field that a gRPC client did not send reached the operation as `""`, `0` or `false`: `Patch` emptied the attributes that
+were not sent, and `Create` without its `uuid` was refused. Such a field is now absent, as over REST, also in a nested
+object and in a streamed message. In the generated `.proto` file, the required fields are `optional` too.
+
+- **Generate the clients again** with the new file. The older ones keep working, as the numbers and the encoding of the
+  fields do not change, but most of them do not send a required field whose value is `""`, `0` or `false`: `Patch` and
+  `Update` now keep the stored value, and an operation that requires the field answers `INVALID_ARGUMENT`. In some languages
+  the type of the generated fields changes (a pointer in Go, `| undefined` in TypeScript).
+- `Update` keeps the attributes that are not sent, except the lists: a list left out is emptied, as before. `Patch` now
+  keeps the lists, and cannot empty one. See [Fields that are not set](../Modules/grpc/README.md#fields-that-are-not-set).
+- A `google.protobuf.Struct` is the JSON object it stands for. An operation used to get `{ fields: { ... } }`, and to
+  return an empty `Struct` unless it built this form: remove the conversions you wrote. Objects stored through gRPC may
+  still have the former shape.
+- An `int64` is a number when the schema of the attribute is one. It was a string, which the schema refused.
+- With a `.proto` file written by hand, a `oneof` no longer adds an attribute with its name to the message.
+
 ## Input declared in the URL
 
 A `POST`, `PUT` or `PATCH` operation whose whole input is declared in its URL (path and query) does not read values from

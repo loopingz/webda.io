@@ -165,8 +165,10 @@ Electron and service-to-service calls. The manifest names each rpc as `generateP
 `<Rest>`) for the operations the `GrpcService` serves; the `.proto` it generated is loaded with `@grpc/proto-loader`
 (`keepCase`, absent fields stay absent) and calls go through `@grpc/grpc-js`, both optional peer dependencies imported
 on the first call. Pass `package` when `GrpcService.packageName` is not `webda`. The call `headers` become metadata;
-gRPC statuses map to HTTP-like statuses (`NOT_FOUND` → 404, `UNAVAILABLE` → 0, i.e. offline...). `GrpcService` decodes
-requests with proto defaults: a required attribute left out arrives as `""` / `0`.
+gRPC statuses map to HTTP-like statuses (`NOT_FOUND` → 404, `UNAVAILABLE` → 0, i.e. offline...). An
+attribute left out is not set on the server either, and an empty list counts as left out (see
+[Fields that are not set](../grpc/README.md#fields-that-are-not-set)). An object without declared properties is a
+`google.protobuf.Struct`, given and returned in the form of `@grpc/proto-loader` (`{ fields: { key: { stringValue: "a" } } }`).
 
 ### Web tracing
 

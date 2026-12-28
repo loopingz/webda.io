@@ -147,8 +147,8 @@ A field that `toDTO()` hides from the caller is absent too, not an error: whethe
   `"queryMethod": "GET"`. The OpenAPI result schema still references the model: its `required` fields may be missing
   from a partial result.
 - **MCP**: the `Tasks.Query` tool takes the same `query`. A field list keeps tool results small.
-- **gRPC**: the message types do not change. A field that is not selected is not sent, so a required (non-`optional`)
-  proto3 field decodes as its default value (`""`, `0`, `false`). Read only the fields you selected.
+- **gRPC**: the message types do not change. A field that is not selected is not set, and most clients read it as its
+  default value (`""`, `0`, `false`). Read only the fields you selected.
 - **GraphQL**: a field list is refused (`BAD_USER_INPUT`), the selection set already chooses the fields.
 - **`@webda/sdk`**: `api.Task.query("SELECT title WHERE status = 'open'")` returns partial objects. They refresh the
   entities already cached and are not cached as whole ones.

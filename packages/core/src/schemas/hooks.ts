@@ -1,10 +1,14 @@
-import { Ajv, ErrorObject } from "ajv";
-import addFormats from "ajv-formats";
+import type { Ajv, ErrorObject } from "ajv";
 import { useApplication, useModelId } from "../application/hooks.js";
 import type { Model } from "@webda/models";
 import { JSONUtils } from "@webda/utils";
 import { JSONSchema7 } from "json-schema";
 import { useLog } from "@webda/workout";
+import { useContext } from "../contexts/execution.js";
+import { getMarkdownBudget } from "../contexts/markdownbudget.js";
+import { isLinearPattern, repeatsGroup } from "./patterncost.js";
+import { type CompiledSchema, validateWithin } from "./validationbudget.js";
+import { countsWork, createAjv, prepareSchema } from "./validator.js";
 
 /**
  * No schema result type definition
@@ -24,18 +28,40 @@ let ajvInstance: (Ajv & { rawSchema: Record<string, JSONSchema7> }) | null = nul
  */
 function getAjv(): Ajv & { rawSchema: Record<string, JSONSchema7> } {
   if (!ajvInstance) {
-    ajvInstance = new Ajv({ allErrors: true, strict: false, allowUnionTypes: true }) as any;
-    // When content is generated
-    ajvInstance.addKeyword("$generated");
-    addFormats.default(ajvInstance);
+    ajvInstance = createAjv() as any;
   }
   ajvInstance.rawSchema ??= {};
   return ajvInstance;
 }
+
+/**
+ * The instance that stops at the first error, for the large inputs: created by the first of them
+ */
+let firstErrorAjv: Ajv | undefined;
+
+/**
+ * Get a schema compiled to stop at the first error
+ * @param name - the name of the schema
+ * @returns the compiled schema
+ */
+function compileFirstError(name: string) {
+  firstErrorAjv ??= createAjv(undefined, false);
+  // It can refer to the others. They were checked when they were registered
+  for (const [key, schema] of Object.entries(getAjv().rawSchema)) {
+    if (!firstErrorAjv.schemas[key]) firstErrorAjv.addSchema(schema, key, false, false);
+  }
+  return firstErrorAjv.getSchema(name);
+}
+
 /**
  * Number of validation errors listed in an error: an input can hold millions of them
  */
 export const MAX_VALIDATION_ERRORS = 100;
+
+/**
+ * The schemas already used, by name: finding them in Ajv takes longer than counting the work of a small input
+ */
+const compiledSchemas = new Map<string, CompiledSchema>();
 
 /**
  * Copy from https://github.com/ajv-validator/ajv/blob/master/lib/runtime/validation_error.ts
@@ -106,6 +132,9 @@ export function validateModelSchema(
  */
 export function registerSchema(name: string, schema: object, replace: boolean = false): void {
   const ajv = getAjv();
+  // The others can refer to it
+  compiledSchemas.clear();
+  firstErrorAjv = undefined;
   if (replace) {
     ajv.removeSchema(name);
     ajv.removeSchema(name + "?");
@@ -118,10 +147,14 @@ export function registerSchema(name: string, schema: object, replace: boolean = 
 /**
  * Validate the object with schema
  *
+ * The work and the time it takes are limited, with the other validations of the same request.
  * @param schema path to use
  * @param object to validate
  * @param ignoreRequired - whether to ignore required fields
  * @returns the result
+ * @throws ValidationError when the object does not match the schema
+ * @throws ValidationTooComplex when it takes too much work
+ * @throws ValidationTimeout when it takes too much time
  */
 export function validateSchema(
   schema: string,
@@ -138,6 +171,8 @@ export function validateSchema(
     }
     schema += "?";
   }
+  const known = compiledSchemas.get(schema);
+  if (known) return validateCompiled(known, object);
   if (!ajv.rawSchema[schema]) {
     // Lazily register from the application schema registry
     const baseSchema = schema.endsWith("?") ? schema.slice(0, -1) : schema;
@@ -161,10 +196,24 @@ export function validateSchema(
   if (!ajv.rawSchema[schema]) {
     throw new Error(`Schema not found: ${schema}`);
   }
-  if (ajv.validate(schema, object)) {
-    return true;
+  const compiled = prepareSchema(ajv, ajv.getSchema(schema), () => compileFirstError(schema));
+  compiledSchemas.set(schema, compiled);
+  return validateCompiled(compiled, object);
+}
+
+/**
+ * Validate a value within the budget of the request
+ * @param compiled - the compiled schema
+ * @param object - the value
+ * @returns true
+ * @throws ValidationError when the object does not match the schema
+ */
+function validateCompiled(compiled: CompiledSchema, object: unknown): SchemaValidResult {
+  const errors = validateWithin(compiled, object, () => getMarkdownBudget(useContext()).validation);
+  if (errors) {
+    throw new ValidationError(errors);
   }
-  throw new ValidationError(ajv.errors);
+  return true;
 }
 
 /**
@@ -177,6 +226,33 @@ export function validateSchemaDefinition(schema: JSONSchema7, object: any): void
   if (!ajv.validate(schema, object)) {
     throw new ValidationError(ajv.errors);
   }
+}
+
+/**
+ * Whether the work of the validations can be counted, with the installed version of Ajv
+ * @returns false when the clock is their only limit
+ */
+export function isValidationCounted(): boolean {
+  return countsWork(getAjv());
+}
+
+/**
+ * List the patterns of a schema that repeat a group: a short text can take them seconds
+ * @param schema - the schema
+ * @returns the patterns
+ */
+export function findSlowPatterns(schema: object): string[] {
+  const patterns = new Set<string>();
+  const pending: unknown[] = [schema];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value !== "object" || value === null) continue;
+    pending.push(...Object.values(value));
+    const { pattern, patternProperties } = value as JSONSchema7;
+    if (typeof pattern === "string") patterns.add(pattern);
+    if (typeof patternProperties === "object") Object.keys(patternProperties).forEach(name => patterns.add(name));
+  }
+  return [...patterns].filter(pattern => !isLinearPattern(pattern) && repeatsGroup(pattern));
 }
 
 /**

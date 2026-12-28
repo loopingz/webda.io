@@ -1,10 +1,11 @@
-import { MarkdownBudget, runWithContext, useRepository } from "@webda/core";
+import { MarkdownBudget, registerSchema, runWithContext, useApplication, useRepository } from "@webda/core";
 import { withoutMarkdownClock } from "@webda/core/lib/test/markdown.js";
+import { withValidationClock } from "@webda/core/lib/test/validation.js";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { vi } from "vitest";
 import { diff, VersioningBudget } from "@webda/versioning";
-import { Member, Note, SyncTest, Tag, UserContext } from "../../test/fixture.js";
+import { Member, Note, NOTE_SCHEMA, SyncTest, Tag, UserContext } from "../../test/fixture.js";
 import { serializeKey } from "../protocol/index.js";
 
 @suite
@@ -939,6 +940,62 @@ class PushTest extends SyncTest {
       assert.deepStrictEqual(logs, []);
     } finally {
       this.sync.log = log;
+    }
+  }
+
+  @test
+  async pushPutsOffWhatTakesTooLongToValidate() {
+    const create = (id: number, status: string, tree?: unknown) => ({
+      mutationId: `v${id}`,
+      ref: { model: "Test/Note", key: `66666666-6666-4666-8666-${String(id).padStart(12, "0")}` },
+      baseRev: 0,
+      op: "create" as const,
+      patch: { title: "t", status, tree }
+    });
+    // Each branch of the union validates the values below again, before it looks at the kind
+    const tree = { $ref: "#/definitions/Tree" };
+    const branch = (kind: object) => ({ type: "object", properties: { a: tree, kind }, required: ["a"] });
+    const schema = {
+      ...NOTE_SCHEMA,
+      properties: { ...NOTE_SCHEMA.properties, status: { type: "string", pattern: "^([a-z]+)*$" }, tree },
+      definitions: { Tree: { anyOf: [branch({ const: 1 }), branch({}), { type: "number" }] } }
+    };
+    const deep = (levels: number) => JSON.parse('{"a":'.repeat(levels) + "1" + ',"kind":2}'.repeat(levels));
+    const summary = (results: any[]) => results.map(r => [r.mutationId, r.status, r.error?.code]);
+    registerSchema("$WEBDA_Test/Note", schema, true);
+    // Less work than by default, for the slow machines
+    const { parameters } = useApplication().getConfiguration();
+    parameters.maxValidationTime = 20;
+    try {
+      await withValidationClock(async () => {
+        const [ok, wrong, heavy] = [create(1, "open"), create(2, "OPEN"), create(3, "open", deep(40))];
+        assert.deepStrictEqual(summary(await this.push([ok, wrong])), [
+          ["v1", "ok", undefined],
+          ["v2", "rejected", "VALIDATION"]
+        ]);
+        // Alone, it has an answer. After another one, the client sends it again
+        const [refused] = await this.push([heavy]);
+        assert.deepStrictEqual(refused.error, {
+          code: "VALIDATION",
+          message: "The input takes too much work to validate"
+        });
+        assert.deepStrictEqual(summary(await this.push([create(4, "open", deep(13)), heavy, create(5, "open")])), [
+          ["v4", "ok", undefined]
+        ]);
+      });
+      // The pattern never ends on the second one: only the clock stops it
+      const endless = `${"a".repeat(60)}!`;
+      const late = (value: any) => (value.status === endless ? 50 : 1e6);
+      const mutations = [create(6, "open"), create(7, endless), create(8, "open")];
+      assert.deepStrictEqual(summary(await withValidationClock(() => this.push(mutations), late)), [
+        ["v6", "ok", undefined]
+      ]);
+      assert.deepStrictEqual(summary(await withValidationClock(() => this.push(mutations.slice(1)), late)), [
+        ["v7", "rejected", "BUSY"]
+      ]);
+    } finally {
+      delete parameters.maxValidationTime;
+      registerSchema("$WEBDA_Test/Note", NOTE_SCHEMA, true);
     }
   }
 

@@ -18,6 +18,8 @@ import { Service } from "../services/service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { useApplication } from "../application/hooks.js";
 import { registerSchema } from "../schemas/hooks.js";
+import { getMarkdownBudget } from "../contexts/markdownbudget.js";
+import { ValidationBudget } from "../schemas/validationbudget.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import {
   registerOperationAuthorizer,
@@ -327,6 +329,38 @@ class StreamingOperationTest extends WebdaApplicationTest {
         return true;
       }
     );
+  }
+
+  @test
+  async eachMessageHasItsOwnValidationBudget() {
+    this.register();
+    const list = { type: "array", items: { type: "number" } };
+    schema("Stream.Long", { type: "object", properties: { value: { type: "number" }, list }, "x-webda-stream": true });
+    registerOperation("Stream.SumLong", { service: "Stream", method: "sum", input: "Stream.Long", output: "void" });
+    // Without a text, but too long to validate without a clock
+    const long = Array(5000).fill(1);
+    const ctx = await this.context([2, 3, 4].map(value => ({ value, list: long })));
+    const seen: { budget: ValidationBudget; usage: number }[] = [];
+    const { validate } = ValidationBudget.prototype;
+    ValidationBudget.prototype.validate = function record(this: ValidationBudget, compiled, value) {
+      seen.push({ budget: this, usage: this.usage });
+      try {
+        return validate.call(this, compiled, value);
+      } finally {
+        // The stream is slowed down by what the validation of its messages takes
+        assert.ok(getMarkdownBudget(ctx).usage > 0);
+      }
+    };
+    try {
+      await callOperation(ctx, "Stream.SumLong");
+    } finally {
+      ValidationBudget.prototype.validate = validate;
+    }
+    assert.deepStrictEqual(
+      seen.map(({ usage }) => usage),
+      [0, 0, 0]
+    );
+    assert.strictEqual(new Set(seen.map(({ budget }) => budget)).size, 3);
   }
 
   @test

@@ -1,7 +1,7 @@
 import {
   callOperation,
   HttpContext,
-  MarkdownTimeout,
+  InputTimeout,
   Session,
   SimpleOperationContext,
   toPublicChunk,
@@ -400,7 +400,7 @@ export function toToolResult(
 export function toClientError(err: unknown): { code: string; message: string } | undefined {
   if (
     !WebdaError.isClientError(err) &&
-    !(err instanceof MarkdownTimeout) &&
+    !(err instanceof InputTimeout) &&
     !(err instanceof WebdaError.SessionUnverified)
   ) {
     return undefined;

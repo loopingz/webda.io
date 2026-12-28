@@ -1,10 +1,10 @@
 import {
+  InputTimeout,
   AsyncQueue,
   BuildCommand,
   type ClientCertificate,
   createHttpContext,
   normalizeIp,
-  MarkdownTimeout,
   queueFlow,
   type HttpContext,
   OperationDefinition,
@@ -812,7 +812,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       // The operation may still be waiting for a message, when its caller lost its session or its rights
       input.fail(new WebdaError.OperationCancelledError(), true);
       // The server is too busy, or cannot check the session: not an error of the operation
-      const unavailable = err instanceof MarkdownTimeout || err instanceof WebdaError.SessionUnverified;
+      const unavailable = err instanceof InputTimeout || err instanceof WebdaError.SessionUnverified;
       if (!unavailable && (WebdaError.getErrorStatus(err) ?? 500) >= 500)
         useLog("ERROR", `[gRPC ${opId}] handler threw:`, err);
       // Only client errors (4xx) and an unavailable server carry their message: anything else may leak internals
@@ -845,7 +845,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
    * @returns the corresponding gRPC status code integer
    */
   private errorToGrpcStatus(err: any): number {
-    if (err instanceof MarkdownTimeout) return GrpcStatus.UNAVAILABLE;
+    if (err instanceof InputTimeout) return GrpcStatus.UNAVAILABLE;
     const code = WebdaError.getErrorStatus(err);
     switch (code) {
       case 400:

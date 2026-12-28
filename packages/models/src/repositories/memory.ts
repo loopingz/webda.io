@@ -19,6 +19,7 @@ import {
 } from "@webda/serialize";
 import { AbstractRepository } from "./abstract.js";
 import { Repository, WEBDA_TEST } from "./repository.js";
+import { InvalidPageTokenError, keyToken, readPageToken } from "./pagetoken.js";
 import { scanBudget, ScanLimitError } from "./scanbudget.js";
 import { TypeIndexedMap } from "./typeindexedmap.js";
 
@@ -76,16 +77,6 @@ class StorageScan {
    * @param sorted - every item is needed before the first one can be returned: there is no page to continue from
    */
   constructor(private readonly sorted: boolean) {}
-
-  /**
-   * Whether an item is a result
-   * @param query - the parsed query
-   * @param item - the item
-   * @returns true when it matches, never for a blind budget
-   */
-  matches(query: Query, item: unknown): boolean {
-    return Boolean(item) && !this.budget?.blind && query.filter.eval(item);
-  }
 
   /**
    * Called before each item is read
@@ -614,17 +605,28 @@ export class MemoryRepository<
       continuationToken: undefined,
       filter: true
     };
-    const offset = all ? 0 : parseInt(query.continuationToken || "0");
+    // Duck-typed: the map may come from another copy of this module
+    const index: TypeIndexedMap | undefined =
+      typeof (this.storage as any).placeOf === "function" ? (this.storage as any) : undefined;
+    const { offset, after } = readPageToken(all ? undefined : query.continuationToken, index ? 3 : 0);
     const limit = all ? Number.MAX_SAFE_INTEGER : query.limit || DEFAULT_PAGE_SIZE;
     const scan = new StorageScan(all);
     let count = 0;
 
     const useTypeIndex = !ids || typeof (this.storage as any).keysOfTypes === "function";
-    const keys: Iterable<string> = !ids
+    let keys: Iterable<string> = !ids
       ? this.storage.keys()
       : useTypeIndex
         ? (this.storage as unknown as TypeIndexedMap).keysOfTypes(type => this.belongsToModel(type))
         : this.storage.keys();
+    if (after) {
+      const following = index!.after([...keys], after);
+      if (!following) throw new InvalidPageTokenError();
+      keys = following;
+    }
+    let last: string;
+    // Counting the entries would skip some once others are deleted
+    const token = (entries: number) => (index ? keyToken(index.placeOf(last)) : entries.toString());
 
     for (const key of keys) {
       let obj: InstanceType<T>;
@@ -634,9 +636,10 @@ export class MemoryRepository<
           continue;
         }
         if (scan.stops()) {
-          result.continuationToken = (count - 1).toString();
+          result.continuationToken = token(count - 1);
           return result;
         }
+        last = key;
         const storageKey = this.getPrimaryKey(key as any).toString();
         const raw = this.storage.get(storageKey);
         if (raw === undefined) {
@@ -666,9 +669,10 @@ export class MemoryRepository<
           continue;
         }
         if (scan.stops()) {
-          result.continuationToken = (count - 1).toString();
+          result.continuationToken = token(count - 1);
           return result;
         }
+        last = key;
         const storageKey = this.getPrimaryKey(key as any).toString();
         const itemRaw = storageKey === key ? raw : this.storage.get(storageKey);
         if (itemRaw === undefined) {
@@ -678,10 +682,10 @@ export class MemoryRepository<
           storageKey === key && isValidJson ? this.deserializeParsed(parsedRaw, itemRaw) : this.deserialize(itemRaw);
       }
 
-      if (scan.matches(query, obj)) {
+      if (obj && query.filter.eval(obj)) {
         result.results.push(obj);
         if (result.results.length >= limit) {
-          result.continuationToken = count.toString();
+          result.continuationToken = token(count);
           return result;
         }
       }
@@ -731,7 +735,7 @@ export class MemoryRepository<
    * @returns the page, with the token of the next one
    */
   private static slicePage<R>(matches: R[], query: Query): { results: R[]; continuationToken?: string } {
-    const offset = parseInt(query.continuationToken || "0");
+    const { offset } = readPageToken(query.continuationToken, 0);
     const limit = query.limit || DEFAULT_PAGE_SIZE;
     const results = matches.slice(offset, offset + limit);
     const more = matches.length > offset + limit || (query.limit && results.length >= limit);
@@ -805,7 +809,7 @@ export class MemoryRepository<
     };
     let count = 0;
     const limit = all ? Number.MAX_SAFE_INTEGER : query.limit || DEFAULT_PAGE_SIZE;
-    const offset = all ? 0 : parseInt(query.continuationToken || "0");
+    const { offset } = readPageToken(all ? undefined : query.continuationToken, 0);
     const scan = new StorageScan(all);
     // Need to transfert to Array
     for (const uuid of uuids) {
@@ -819,7 +823,7 @@ export class MemoryRepository<
         return result;
       }
       const obj = (await repository.get(uuid as any)) as InstanceType<T>;
-      if (scan.matches(query, obj)) {
+      if (obj && query.filter.eval(obj)) {
         result.results.push(obj);
         if (result.results.length >= limit) {
           result.continuationToken = count.toString();

@@ -54,8 +54,13 @@ for await (const post of Post.iterate("status = 'published'")) {
 const tags = await collect(Tag.iterate("post = ?", [post.uuid]));
 ```
 
-Objects with the same `ORDER BY` value are sorted by primary key, so that no page misses or repeats one while the data
-does not change.
+Without `ORDER BY`, the token of the SQL, MongoDB and memory stores holds the last key: a page continues after it
+without reading the ones before, and objects added or removed meanwhile do not repeat or hide others. With `ORDER BY`,
+objects with the same value are sorted by primary key and the token is a number of objects: no page misses or repeats
+one while the data does not change, but each page reads and sorts the ones before it. Read a large table without
+`ORDER BY`.
+
+A token that does not belong to the query is refused with a `400`. The ones given by a former version still work.
 
 ### Work done for a client query
 

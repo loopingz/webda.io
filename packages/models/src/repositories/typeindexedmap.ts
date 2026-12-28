@@ -32,6 +32,8 @@ type BucketKeys = {
 export class TypeIndexedMap<V = string> extends Map<string, V> {
   /** Insertion sequence of each key: the map order, to merge buckets */
   private sequence: Map<string, number>;
+  /** Tells the sequences of this map, since it was last cleared, from others */
+  private generation: string;
   /** Next insertion sequence */
   private nextSequence: number;
   /** Bucket of each indexed key */
@@ -61,6 +63,7 @@ export class TypeIndexedMap<V = string> extends Map<string, V> {
   private reset() {
     this.sequence = new Map();
     this.nextSequence = 0;
+    this.generation = Math.random().toString(36).substring(2);
     this.bucketOf = new Map();
     this.buckets = new Map();
     this.pending = new Set();
@@ -184,6 +187,34 @@ export class TypeIndexedMap<V = string> extends Map<string, V> {
       for (const key of bucket.keys) keys.push(key);
     }
     return keys.sort((a, b) => this.sequence.get(a)! - this.sequence.get(b)!);
+  }
+
+  /**
+   * Place of an entry, to continue after it even once it is deleted
+   * @param key - a key of the map
+   * @returns the place, for {@link after}
+   */
+  placeOf(key: string): [string, number, string] {
+    return [key, this.sequence.get(key)!, this.generation];
+  }
+
+  /**
+   * Keys following a place
+   * @param keys - keys of the map, in its insertion order
+   * @param place - returned by {@link placeOf}
+   * @returns the keys, undefined when the place is one of another map (a former process) and its entry is gone
+   */
+  after(keys: string[], place: any[]): string[] | undefined {
+    const sequence = place[2] === this.generation ? place[1] : this.sequence.get(place[0]);
+    if (sequence === undefined) return undefined;
+    let low = 0;
+    let high = keys.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (this.sequence.get(keys[middle])! > sequence) high = middle;
+      else low = middle + 1;
+    }
+    return keys.slice(low);
   }
 
   /**

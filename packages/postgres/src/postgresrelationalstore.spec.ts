@@ -22,6 +22,7 @@ import {
   RelCycleA,
   RelCycleB,
   RelDog,
+  RelPair,
   RelPost,
   RelTag,
   RelUser,
@@ -447,6 +448,42 @@ export class PostgresRelationalStoreTest extends WebdaApplicationTest {
       (await this.admin.query("SELECT count(*)::int AS n FROM rel_post WHERE uuid = 'after'")).rows[0].n,
       1
     );
+  }
+
+  @test({ timeout: 60000 })
+  async pagesFollowCompositeAndTypedKeys() {
+    const repo: any = useRepository(RelPair as any);
+    const pages = async () => {
+      const seen: string[] = [];
+      let token: string | undefined;
+      do {
+        const page = await repo.query(`LIMIT 7${token ? ` OFFSET '${token}'` : ""}`);
+        seen.push(...page.results.map((p: any) => p.label));
+        token = page.continuationToken;
+      } while (token);
+      return seen;
+    };
+    const labels = Array.from({ length: 100 }, (_, i) => String(i));
+    // Text, with values that the collation and the order of the bytes sort differently
+    await this.admin.query(
+      `INSERT INTO rel_pair (a, b, label) SELECT (ARRAY['a', 'B', 'é', 'Z'])[1 + i % 4], 'b' || i, i::text FROM generate_series(0, 99) AS i`
+    );
+    assert.deepStrictEqual((await pages()).sort(), labels.sort());
+    // Dates a microsecond apart, and numbers JavaScript rounds
+    await this.admin.query(`DELETE FROM rel_pair`);
+    const references = await this.admin.query(
+      `SELECT conrelid::regclass AS "table", quote_ident(conname) AS name FROM pg_constraint WHERE confrelid = 'rel_pair'::regclass`
+    );
+    for (const { table, name } of references.rows) {
+      await this.admin.query(`ALTER TABLE ${table} DROP CONSTRAINT ${name}`);
+    }
+    await this.admin.query(
+      `ALTER TABLE rel_pair ALTER COLUMN a TYPE timestamptz USING a::timestamptz, ALTER COLUMN b TYPE bigint USING b::bigint`
+    );
+    await this.admin.query(
+      `INSERT INTO rel_pair (a, b, label) SELECT '2026-01-01Z'::timestamptz + (i / 10) * interval '1 microsecond', 9007199254740993 + i, i::text FROM generate_series(0, 99) AS i`
+    );
+    assert.deepStrictEqual((await pages()).sort(), labels.sort());
   }
 
   @test({ timeout: 60000 })

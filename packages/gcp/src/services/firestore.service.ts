@@ -584,14 +584,13 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     const size = Math.max(limit, FILTERED_PAGE);
     const res = await query.limit(size).get();
     // The documents skipped by an offset are read, and billed, too
-    const budget = scanBudget();
-    budget?.take(offset + res.docs.length);
+    scanBudget()?.take(offset + res.docs.length);
     const results: InstanceType<T>[] = [];
     let read = 0;
     for (const doc of res.docs) {
       const item = this.fromFirestore(doc.data());
       read++;
-      if (!budget?.blind && filter.eval(item) && results.push(item) >= limit) {
+      if (filter.eval(item) && results.push(item) >= limit) {
         break;
       }
     }

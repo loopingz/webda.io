@@ -99,6 +99,13 @@ export interface RelationalDialect extends SQLDialect {
    */
   quote(identifier: string): string;
   /**
+   * Text of a key column that compares as its value once sent back as a parameter, on an engine whose driver converts
+   * the values (a date read as a JavaScript one loses its microseconds)
+   * @param column - the quoted column
+   * @returns the expression
+   */
+  exactValue?(column: string): string;
+  /**
    * Return the DDL type
    * @param type - a plan column type
    * @returns the DDL type

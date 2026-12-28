@@ -11,6 +11,8 @@ import {
   StoreNotFoundError,
   StoreParameters,
   UNTYPED,
+  keyToken,
+  readPageToken,
   UpdateConditionFailError,
   useModelMetadata
 } from "@webda/core";
@@ -686,10 +688,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     const parsed: any = typeof query === "string" ? WebdaQL.parse(query) : WebdaQL.normalizeQuery(query);
     // DELETE / UPDATE go to deleteMany / updateMany; a field list is not a projection here
     WebdaQL.assertFilterQuery(parsed);
-    let offset = parseInt(parsed.continuationToken);
-    if (isNaN(offset)) {
-      offset = 0;
-    }
+    const { offset, after } = readPageToken(parsed.continuationToken, parsed.orderBy?.length ? 0 : 1);
     const sort: Record<string, 1 | -1> = {};
     for (const order of parsed.orderBy ?? []) {
       sort[order.field] = order.direction === "ASC" ? 1 : -1;
@@ -697,7 +696,9 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     // The key last: a page counts the documents before it, their order must be the same each time
     sort._id ??= 1;
     const limit = parsed.limit || 1000;
-    const filter = this.buildFilter(parsed.filter);
+    const matching = this.buildFilter(parsed.filter);
+    // A seek in the index of the keys, where MongoDB would read every document before a `skip`
+    const filter = after ? { $and: [matching, { _id: { $gt: after[0] } }] } : matching;
     const collection = await this.getCollection();
     const docs = await withinScanTime(timeout =>
       collection.find(filter, timeout).sort(sort).skip(offset).limit(limit).toArray()
@@ -705,7 +706,12 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     const results = docs.map(doc => this.fromDocument(doc));
     return {
       results,
-      continuationToken: results.length >= limit ? (offset + limit).toString() : undefined
+      continuationToken:
+        results.length < limit
+          ? undefined
+          : parsed.orderBy?.length
+            ? (offset + limit).toString()
+            : keyToken([docs[docs.length - 1]._id])
     };
   }
 

@@ -400,31 +400,6 @@ export const MAX_QUERY_LIMIT = 1000;
  */
 export const MAX_QUERY_COUNT = 10_000;
 /**
- * Whether a query matching nothing ends with a token: its store spends the scan budget before its last item
- *
- * An empty page whose rows were all refused answers the same, so that its token does not tell that rows were refused.
- * The refused rows changed what was read and counted: the query is read again from its start as if nothing matched.
- * @param runPage - reads a page of the query within a budget
- * @param limit - the LIMIT of the query
- * @param offset - where the query started
- * @returns true when the budget ends first; false for a store that does not count the items it reads
- */
-async function endsPastBudget(
-  runPage: (scan: ScanBudget, count: number, from?: string) => Promise<any>,
-  limit: number,
-  offset?: string
-): Promise<boolean> {
-  const scan = new ScanBudget(undefined, true);
-  let from = offset;
-  let read: number;
-  do {
-    read = scan.used;
-    from = (await runPage(scan, limit, from)).continuationToken;
-  } while (from && !scan.exhausted && scan.used > read);
-  return Boolean(from) && scan.exhausted && scan.used > 0;
-}
-
-/**
  * Rows a permission-filtered query scans to fill one page: ten times the page LIMIT, at least
  * {@link MIN_SCANNED_ROWS}, at most {@link MAX_SCANNED_ROWS}
  */
@@ -1069,8 +1044,8 @@ export async function countModelWithPermissions(
  *   store pages;
  * - the items the store reads for these pages, matching or not, and the time it takes are bounded
  *   ({@link runWithScanBudget}): past it the page is returned as it is, even empty, with a token to continue;
- * - an empty page has a token only when the same query matching nothing has one too, so it does not tell that rows were
- *   refused;
+ * - while every row is refused it reads on, within the same limits, to where the same query matching nothing ends: both
+ *   answer the same. Past the limits the token is given: only a precise `getPermissionQuery` hides that rows match;
  * - the continuation token is sealed ({@link sealContinuationToken}): a store token counting or naming rows
  *   (Postgres/Firestore offsets, Dynamo keys, memory offsets) would otherwise reveal hidden matches. It is bound to
  *   the model, the query and the caller, expires after {@link CONTINUATION_TOKEN_TTL_MS}, and is sent back as is in
@@ -1135,17 +1110,29 @@ export async function queryModelWithPermissions<T = any>(
   let pages = 1;
   // Shared by the pages: a store reading many items for a few rows does not start again with each refill
   const scan = new ScanBudget();
-  const runPage = (within: ScanBudget, count: number, from?: string) =>
+  const runPage = (count: number, from?: string, within: ScanBudget = scan) =>
     runWithScanBudget(within, () => model.query(page(count, from)) as Promise<any>);
-  let res = await runPage(scan, limit, offset);
+  // Each row is checked with the queried class and, for a subclass row, its own class too
+  const check = (rows: any[]) =>
+    Promise.all(rows.map(row => isModelActionAllowed(row, context, "get", model, "query")));
+  let from = offset;
+  let res = await runPage(limit, from);
   let read = 0;
   let token: string | undefined;
   while (true) {
-    const rows = res.results ?? [];
+    let rows = res.results ?? [];
+    let readable = await check(rows);
+    const missing = limit - results.length;
+    if (readable.filter(Boolean).length > missing) {
+      // Asked for more than the rows missing: again, up to the one filling the page, where its token starts
+      let found = 0;
+      const last = readable.findIndex(allowed => allowed && ++found === missing);
+      res = await runPage(last + 1, from, new ScanBudget());
+      rows = res.results;
+      readable = await check(rows);
+    }
     scanned += rows.length;
-    // Each row is checked with the queried class and, for a subclass row, its own class too
-    const readable = await Promise.all(rows.map(r => isModelActionAllowed(r, context, "get", model, "query")));
-    results.push(...rows.filter((_r, i) => readable[i]));
+    results.push(...rows.filter((_r: any, i: number) => readable[i]));
     token = res.continuationToken;
     if (!token || results.length >= limit) {
       // Store exhausted, or page full
@@ -1154,15 +1141,19 @@ export async function queryModelWithPermissions<T = any>(
     // A page can be empty because the store dropped everything it read
     const progressed = rows.length > 0 || scan.used > read;
     read = scan.used;
-    if (scan.exhausted || !progressed || (scanned > 0 && (scanned >= budget || pages >= MAX_REFILL_PAGES))) {
-      // Without results, a token only when the same query matching nothing has one too
-      const unmatched = scan.used > 0 && (scanned > 0 ? await endsPastBudget(runPage, limit, offset) : scan.exhausted);
-      token = results.length || unmatched ? token : undefined;
+    // Without results it reads on to where the same query matching nothing ends, within the same budget: a token given
+    // before would tell that rows were refused
+    const most = results.length ? budget : scan.limits.maxItems;
+    if (scan.exhausted || !progressed || (scanned > 0 && (scanned >= most || pages >= MAX_REFILL_PAGES))) {
+      token = results.length || progressed ? token : undefined;
       break;
     }
-    // Refill: continue after the last scanned row, asking only for the rows still missing
+    // Refill: continue after the last scanned row, with only the rows still missing, or larger and larger pages while
+    // every row is refused
     pages++;
-    res = await runPage(scan, Math.min(limit - results.length, budget - scanned), token);
+    from = token;
+    const count = results.length ? limit - results.length : Math.min(Math.max(limit, scanned), MAX_QUERY_LIMIT);
+    res = await runPage(Math.min(count, most - scanned), from);
   }
   const total = await counting;
   const fields = client.getQuery().fields;

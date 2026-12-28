@@ -961,7 +961,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       );
       continuationToken = page.continuationToken;
       for (const [i, item] of page.results.entries()) {
-        if (budget?.blind || !page.filter.eval(item)) {
+        if (!page.filter.eval(item)) {
           continue;
         }
         results.push(item);

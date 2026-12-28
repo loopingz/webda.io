@@ -2,6 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import { UuidModel } from "../model.model.js";
 import { collect } from "./collect.js";
+import { InvalidPageTokenError, keyToken } from "./pagetoken.js";
 import { MemoryRepository } from "./memory.js";
 import {
   DEFAULT_SCAN_LIMITS,
@@ -102,7 +103,7 @@ class ScanBudgetTest {
       let { page, used } = await query("n = 150 LIMIT 1", 100);
       assert.strictEqual(used, 100);
       assert.deepStrictEqual(page.results, []);
-      assert.strictEqual(page.continuationToken, "100");
+      assert.ok(page.continuationToken);
       ({ page, used } = await query(`n = 150 LIMIT 1 OFFSET '${page.continuationToken}'`, 100));
       assert.strictEqual(used, 51);
       assert.deepStrictEqual(
@@ -165,17 +166,34 @@ class ScanBudgetTest {
   }
 
   @test
-  async aBlindBudgetReadsAndReturnsNothing() {
-    for (const Type of [MemoryRepository, RemoteRepository]) {
-      const repo: any = new Type(Row as any, ["uuid"]);
-      for (let i = 0; i < 50; i++) await repo.create({ uuid: `r${i}`, n: i });
-      const budget = new ScanBudget({ maxItems: 30, maxTime: 60000 }, true);
-      assert.deepStrictEqual(await this.within(budget, () => repo.query("n >= 0 LIMIT 5")), {
-        results: [],
-        continuationToken: "30",
-        filter: true
-      });
+  async pagesFollowTheLastEntry() {
+    for (const storage of [undefined, new Map<string, string>()]) {
+      const repo: any = new MemoryRepository(Row as any, ["uuid"], undefined, storage as any);
+      for (let i = 0; i < 300; i++) await repo.create({ uuid: `r${i}`, n: i });
+      const seen: number[] = [];
+      let first = true;
+      for await (const row of repo.iterate("LIMIT 50")) {
+        seen.push(row.n);
+        if (first) await repo.create({ uuid: "0-new", n: 300 });
+        first = false;
+        // Without places a page counts the entries before it
+        if (!storage) await repo.delete(row.uuid);
+      }
+      assert.deepStrictEqual(
+        seen,
+        Array.from({ length: 301 }, (_, i) => i)
+      );
+      // A token of a former version is a number of entries
+      await repo.create({ uuid: "a", n: 1 });
+      await repo.create({ uuid: "b", n: 2 });
+      const rest = (await repo.query("n < 3 LIMIT 10 OFFSET '1'")).results;
+      assert.strictEqual(rest.at(-1).uuid, "b");
+      for (const query of ["LIMIT 1 OFFSET 'abc'", `ORDER BY n ASC OFFSET '${keyToken(["a", 1, "x"])}'`]) {
+        await assert.rejects(() => repo.query(query), InvalidPageTokenError);
+      }
     }
+    const repo: any = new MemoryRepository(Row as any, ["uuid"]);
+    await assert.rejects(() => repo.query(`OFFSET '${keyToken(["gone", 1, "x"])}'`), InvalidPageTokenError);
   }
 
   @test

@@ -90,13 +90,8 @@ export class ScanBudget {
   /**
    * Create a new ScanBudget
    * @param limits - the limits, the ones of the process by default
-   * @param blind - the store reads as usual and returns nothing, as if no item matched the filters it evaluates by
-   * itself: it tells where the same query ends without a match
    */
-  constructor(
-    readonly limits: Readonly<ScanLimits> = scanLimits,
-    readonly blind: boolean = false
-  ) {}
+  constructor(readonly limits: Readonly<ScanLimits> = scanLimits) {}
 
   /**
    * Count items read by the store

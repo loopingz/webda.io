@@ -6,6 +6,7 @@ import {
   useApplication
 } from "@webda/core";
 import type { ModelClass } from "@webda/core";
+import { keyToken, readPageToken } from "@webda/models";
 import * as WebdaQL from "@webda/ql";
 import { KEY_COLUMN, referenceIdentifier } from "@webda/sql-schema";
 import type {
@@ -781,24 +782,39 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     WebdaQL.assertFilterQuery(parsed);
     const args: any[] = [];
     let sql = this.getFilterCondition(parsed.filter, args);
-    const offset = parseInt((parsed as any).continuationToken || "0", 10);
     // NULL is the smallest value on every engine: first ascending, last descending
     const order = (parsed.orderBy ?? []).map(
       c =>
         `${this.mapExpressionAttribute(c.field.split("."))} ${c.direction} NULLS ${c.direction === "DESC" ? "LAST" : "FIRST"}`
     );
+    const keys = this.keyColumns();
+    const { offset, after } = readPageToken((parsed as any).continuationToken, order.length ? 0 : keys.length);
+    if (after) {
+      sql += ` AND ${this.afterKey(after, args)}`;
+    }
     // The key last: a page counts the rows before it, their order must be the same each time
-    sql += ` ORDER BY ${[...order, ...this.mapping.table.primaryKey.map(c => this.q(c))].join(", ")}`;
+    sql += ` ORDER BY ${[...order, ...keys].join(", ")}`;
     const limit = parsed.limit || 1000;
     sql += ` LIMIT ${limit}`;
     if (offset) {
       sql += ` OFFSET ${offset}`;
     }
-    const res = await this.executeRead(`SELECT ${this.selectList()} FROM ${this.q(this.table)} WHERE ${sql}`, args);
+    // The keys as the engine compares them: the driver can round a date or a number
+    const exact = keys.map((key, i) => `${this.sql.exactValue?.(key) ?? key} AS ${this.q(`__key${i}`)}`);
+    const res = await this.executeRead(
+      `SELECT ${[this.selectList(), ...(order.length ? [] : exact)].join(", ")} FROM ${this.q(this.table)} WHERE ${sql}`,
+      args
+    );
     const results = await this.toInstances(res.rows);
+    const last = res.rows[res.rows.length - 1];
     return {
       results,
-      continuationToken: limit <= results.length ? (offset + limit).toString() : undefined
+      continuationToken:
+        limit > results.length
+          ? undefined
+          : order.length
+            ? (offset + limit).toString()
+            : keyToken(keys.map((_, i) => last[`__key${i}`]))
     };
   }
 

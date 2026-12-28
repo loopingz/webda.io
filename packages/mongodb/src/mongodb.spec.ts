@@ -336,6 +336,29 @@ export class MongoStoreTest extends WebdaApplicationTest {
   }
 
   @test
+  async pagesFollowTheKeys() {
+    const collection = (await this.store._connect()) as any;
+    await collection.deleteMany({});
+    for (let i = 0; i < 300; i++) await this.repo.create({ uuid: `p${(i * 7) % 300}`, count: i % 3 } as any);
+    const seen: string[] = [];
+    for await (const item of this.repo.iterate("count >= 0 LIMIT 50")) {
+      seen.push(item.uuid);
+      if (seen.length % 50 !== 1) continue;
+      await this.repo.create({ uuid: `0-${seen.length}`, count: 1 } as any);
+      await this.repo.delete(item.uuid);
+    }
+    assert.strictEqual(new Set(seen).size, 300);
+    assert.strictEqual(seen.length, 300);
+    // A token of the former version still works
+    const token = (await this.repo.query("LIMIT 10")).continuationToken;
+    const uuids = async (query: string) => (await this.repo.query(query)).results.map((r: any) => r.uuid);
+    assert.deepStrictEqual(await uuids(`LIMIT 5 OFFSET '${token}'`), await uuids("LIMIT 5 OFFSET '10'"));
+    await assert.rejects(() => this.repo.query(`ORDER BY count ASC OFFSET '${token}'`), /Invalid continuation token/);
+    await assert.rejects(() => this.repo.query("OFFSET 'abc'"), /Invalid continuation token/);
+    await collection.deleteMany({});
+  }
+
+  @test
   async aggregationConformance() {
     const collection = (await this.store._connect()) as any;
     await collection.deleteMany({});

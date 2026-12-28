@@ -1,6 +1,13 @@
 import { MemoryRepository, StoreNotFoundError, UpdateConditionFailError } from "@webda/core";
 import type { CountResult, ModelClass } from "@webda/core";
-import { ModelNotFoundError, scanBudget, ScanLimitError, WEBDA3_ROOT_IDENTIFIER } from "@webda/models";
+import {
+  keyToken,
+  ModelNotFoundError,
+  readPageToken,
+  scanBudget,
+  ScanLimitError,
+  WEBDA3_ROOT_IDENTIFIER
+} from "@webda/models";
 import * as WebdaQL from "@webda/ql";
 import type { AggregationQuery, AggregationResult } from "@webda/ql";
 import { SQLComparisonExpression } from "./comparison.js";
@@ -691,9 +698,12 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     if (classCondition) {
       sql = `(${sql}) AND ${classCondition}`;
     }
-    const offset = parseInt((parsed as any).continuationToken || "0", 10);
-    // The key last: a page counts the rows before it, their order must be the same each time
     const order = (parsed.orderBy ?? []).map(c => `${this.mapExpressionAttribute(c.field.split("."))} ${c.direction}`);
+    const { offset, after } = readPageToken((parsed as any).continuationToken, order.length ? 0 : 1);
+    if (after) {
+      sql = `(${sql}) AND ${this.afterKey(after, args)}`;
+    }
+    // The key last: a page counts the rows before it, their order must be the same each time
     sql += ` ORDER BY ${[...order, "uuid"].join(", ")}`;
     const limit = (parsed as any).limit || 1000;
     sql += ` LIMIT ${limit}`;
@@ -704,8 +714,25 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     const results = res.rows.map(r => this.fromJSON(this.dialect.decode(r.data)));
     return {
       results,
-      continuationToken: limit <= results.length ? (offset + limit).toString() : undefined
+      continuationToken:
+        limit > results.length
+          ? undefined
+          : order.length
+            ? (offset + limit).toString()
+            : keyToken([res.rows[res.rows.length - 1].uuid])
     };
+  }
+
+  /**
+   * Condition of the rows following a key: the engine seeks them in the index of the key, where it would read every row
+   * before an `OFFSET`
+   * @param key - the values of the key columns
+   * @param args - the statement parameters, the values are appended
+   * @returns the condition
+   */
+  protected afterKey(key: any[], args: any[]): string {
+    const values = key.map(value => this.dialect.placeholder(args.push(value)));
+    return `(${this.keyColumns().join(", ")}) > (${values.join(", ")})`;
   }
 
   /**

@@ -52,11 +52,6 @@ class FireStoreErrorsTest extends WebdaApplicationTest {
     );
     assert.ok(requests.length <= 10, `${requests.length} requests`);
     assert.ok(budget.used > 450);
-    // The same reads, as if nothing matched
-    const blind = new ScanBudget({ maxItems: 1000, maxTime: 600_000 }, true);
-    const page = await runWithScanBudget(blind, () => repo.find(WebdaQL.parse("name LIKE 'want%' LIMIT 1")));
-    assert.deepStrictEqual(page.results, []);
-    assert.ok(blind.used > 0);
     // Without such a filter the LIMIT is the number of documents read
     requests.length = 0;
     assert.strictEqual((await repo.find(WebdaQL.parse("LIMIT 3"))).results.length, 3);

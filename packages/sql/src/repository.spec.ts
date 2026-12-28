@@ -170,6 +170,19 @@ describe("SQLRepository", () => {
     await expect(repo.create({ uuid: "x" })).rejects.toThrow("Already exists: x");
   });
 
+  it("continues after the last key, or by number with an order", async () => {
+    const { repo, last } = make();
+    const { continuationToken } = await repo.query("name = 'x' OR name = 'y' LIMIT 1");
+    await repo.query(`name = 'x' OR name = 'y' LIMIT 1 OFFSET '${continuationToken}'`);
+    expect(last().q).toContain(") AND (uuid) > (?3) ORDER BY uuid LIMIT 1");
+    expect(last().q).toMatch(/WHERE \(.* OR .*\) AND/);
+    expect(last().values).toEqual(["x", "y", "a"]);
+    expect((await repo.query("ORDER BY name ASC LIMIT 1 OFFSET '4'")).continuationToken).toBe("5");
+    expect(last().q).toMatch(/ LIMIT 1 OFFSET 4$/);
+    expect((await repo.query("LIMIT 2")).continuationToken).toBeUndefined();
+    await expect(repo.query("OFFSET 'abc'")).rejects.toThrow("Invalid continuation token");
+  });
+
   it("translates comparisons through the dialect", async () => {
     const { repo, sql, last } = make();
     await repo.query("n < 2 AND s != 'x' AND tags CONTAINS 'x' AND s LIKE 'a%' AND b IS NULL");

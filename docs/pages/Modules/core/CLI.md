@@ -82,6 +82,15 @@ webda openapi --includeHidden --output ./openapi-full.json
 | `-o, --output <file>` | Write to file instead of stdout |
 | `--includeHidden` | Include routes marked as hidden |
 
+## `webda config modules`
+
+Lists the modules the application loads, each with the dependencies that lead to it from the `package.json` of the
+application. See [Modules loaded](../../Concepts/Application.md#modules-loaded).
+
+```bash
+webda config modules
+```
+
 ## `webda build`
 
 `build` is the command of the `@BuildCommand` services. In the blog-system, `@webda/grpc` uses it to generate protobuf definitions from model operations (for gRPC transport):

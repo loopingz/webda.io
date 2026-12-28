@@ -165,8 +165,13 @@ export function checkRestrictedBehaviors(appPath: string, mod: Record<string, an
     )
   );
   if (!restricted.length) return [];
+  // Only the modules: the conflicts of the application with them are reported when its own module is merged
   const merged = { behaviors: {} } as WebdaModule;
-  mergeDependencyModules(appPath, merged, ["behaviors"]);
+  try {
+    mergeDependencyModules(appPath, merged, ["behaviors"]);
+  } catch (err) {
+    return [(err as Error).message];
+  }
   return restricted
     .filter(
       ({ operation, attribute, behavior }) =>

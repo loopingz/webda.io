@@ -376,6 +376,34 @@ instead of `Post.*`. More generally, a rule that names an operation that does no
 What was declared on `Posts.Query` for the other transports (`permission`, `maxMfaAge`, `featureFlag`) now applies to
 GraphQL too.
 
+## Modules of the packages the application does not declare
+
+The application loaded the `webda.module.json` of every package found under `node_modules`, nested ones included,
+whoever installed it. **It now only loads the modules of the packages it declares as dependencies, and of the
+dependencies these modules declare** ([the rule](../Concepts/Application.md#modules-loaded)).
+
+What to do:
+
+- **A service type that came from a package you do not declare**: the application does not start and names the package
+  (`MODULE_NOT_DECLARED`). Add it to the `dependencies` of the `package.json` of the application. This is the case of a
+  module that is only installed because a package that is not a Webda module depends on it, and of a module declared in
+  the `package.json` of the workspace root but not in the one of the application.
+- **Models, deployers and commands of such a package** are no longer known either, without this message: run
+  `webda config modules` and compare with what you use.
+- **A module declared in `devDependencies`** is loaded when running from the sources but is not in the package written
+  by `webda package`: move it to `dependencies` if a deployed service uses it.
+- **A type declared by two packages** stops the start and the build (`MODULE_CONFLICT`): the last module found used to
+  win silently. Remove one of the packages, or, when the application itself replaces a type of a module, list the type
+  in `webda.overrides` of its `package.json`.
+- **Two versions of the same module installed** (one by the application, one by a module) are refused for the same
+  reason: align the versions.
+- **A flow of the same id in two packages** is refused for the same reason: rename one of them.
+- **A hand-written `webda.module.json`** must have the `$schema` written by the compiler and only name files of its
+  package, or `node_modules/<package>/<path>` for a dependency its `package.json` declares (`INVALID_MODULE`).
+- **In the tests**, an application folder under `node_modules` fixtures needs a `package.json` declaring the fixture
+  packages, and each of them its own `package.json`. `filterModule()` of a test application can still refuse some of the
+  declared modules.
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below

@@ -217,7 +217,15 @@ Fork(async () => {
                 if (needsCompilation && project.isApplication()) {
                     const modulePath = project.getAppPath("webda.module.json");
                     const mod = FileUtils.load(modulePath, "json");
-                    mergeDependencyModules(project.getAppPath(), mod);
+                    try {
+                        mergeDependencyModules(project.getAppPath(), mod);
+                    }
+                    catch (err) {
+                        // The application would not start either
+                        useWorkerOutput().log("ERROR", err instanceof Error ? err.message : String(err));
+                        process.exitCode = 1;
+                        return;
+                    }
                     // Generate configuration schemas
                     try {
                         const configPath = FileUtils.getConfigurationFile(project.getAppPath("webda.config"));

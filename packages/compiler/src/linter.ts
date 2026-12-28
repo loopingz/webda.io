@@ -1,5 +1,17 @@
-import { FileUtils, JSONUtils } from "@webda/utils";
-import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
+import {
+  checkModuleContent,
+  FileUtils,
+  findDeclaredModules,
+  getImportablePackages,
+  JSONUtils,
+  mergeModuleSources,
+  ModuleConflictError,
+  moduleDependsOn,
+  type ModuleSource,
+  WEBDA_MODULE_FILE,
+  WEBDA_MODULE_SCHEMA_URL
+} from "@webda/utils";
+import { existsSync, readdirSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { WebdaModule, WebdaProject } from "./definition.js";
 import { generateOperations } from "./operations.js";
@@ -69,78 +81,49 @@ export interface LintOptions {
 const MERGED_SECTIONS = ["moddas", "deployers", "schemas", "models"] as const;
 
 /**
- * Scan a single `node_modules` directory for `webda.module.json` files
- * @param dir - the `node_modules` directory path
- * @param mod - the module object to merge into
- * @param seen - set of already-visited directories
- * @param sections - the sections to merge
- */
-function scanNodeModules(
-  dir: string,
-  mod: WebdaModule,
-  seen: Set<string>,
-  sections: readonly (keyof WebdaModule)[]
-): void {
-  if (!existsSync(dir)) return;
-  const scan = (current: string, depth: number = 0) => {
-    for (const entry of readdirSync(current, { withFileTypes: true })) {
-      if (entry.name.startsWith(".")) continue;
-      const full = join(current, entry.name);
-      if (entry.name.startsWith("@") && depth === 0) {
-        scan(full, depth + 1);
-        continue;
-      }
-      let target = full;
-      if (entry.isSymbolicLink()) {
-        try {
-          target = realpathSync(full);
-          if (!lstatSync(target).isDirectory()) continue;
-        } catch {
-          continue;
-        }
-      } else if (!entry.isDirectory()) {
-        continue;
-      }
-      if (seen.has(target)) continue;
-      seen.add(target);
-      const modFile = join(target, "webda.module.json");
-      if (!existsSync(modFile)) continue;
-      try {
-        const depMod = FileUtils.load(modFile, "json") as WebdaModule;
-        for (const section of sections) {
-          if ((depMod as any)[section]) {
-            (mod as any)[section] = { ...(mod as any)[section], ...(depMod as any)[section] };
-          }
-        }
-        if (depMod.capabilities) {
-          mod.capabilities = { ...depMod.capabilities, ...mod.capabilities };
-        }
-      } catch {
-        // Skip invalid modules
-      }
-    }
-  };
-  scan(dir);
-}
-
-/**
- * Scan `node_modules` up the directory tree and merge dependency `webda.module.json` metadata
+ * Merge the modules the project declares as dependencies, see `findDeclaredModules` of `@webda/utils`
+ *
+ * Same modules and same ownership of the types as the application has when it starts: the development dependencies
+ * are admitted, and a type declared by two packages is refused.
  * @param projectPath - the project root path
  * @param mod - the module object to merge into
  * @param sections - the sections to merge
+ * @throws ModuleConflictError when two packages declare the same type
+ * @throws Error when a module names a file outside of its package and of the dependencies it declares
  */
 export function mergeDependencyModules(
   projectPath: string,
   mod: WebdaModule,
   sections: readonly (keyof WebdaModule)[] = MERGED_SECTIONS
 ): void {
-  const seen = new Set<string>();
-  let current = resolve(projectPath);
-  while (true) {
-    scanNodeModules(join(current, "node_modules"), mod, seen, sections);
-    const parent = resolve(join(current, ".."));
-    if (parent === current) break;
-    current = parent;
+  const declared = findDeclaredModules(projectPath, { dev: true });
+  const sources: ModuleSource[] = [{ name: declared.application.name, application: true, module: mod }];
+  for (const { name, folder, file } of declared.modules) {
+    let module: any;
+    try {
+      module = FileUtils.load(file, "json");
+    } catch {
+      // Skip invalid modules
+    }
+    if (module?.$schema === WEBDA_MODULE_SCHEMA_URL) {
+      sources.push({ name, folder, module });
+    }
+  }
+  for (const { name, folder, application, module } of sources) {
+    const packages = getImportablePackages(application ? declared.application.folder : folder, application);
+    const problems = checkModuleContent(module, packages);
+    if (problems.length) {
+      throw new Error(`The ${WEBDA_MODULE_FILE} of '${name}' is refused: ${problems.join("; ")}`);
+    }
+  }
+  const merged = mergeModuleSources(sources, {
+    overrides: declared.application.overrides,
+    dependsOn: (from, to) => moduleDependsOn(declared.modules, from, to)
+  });
+  for (const section of [...sections, "capabilities" as const]) {
+    if (Object.keys(merged.module[section]).length || mod[section]) {
+      (mod as any)[section] = merged.module[section];
+    }
   }
 }
 
@@ -349,7 +332,17 @@ export function lintProject(projectPath: string): LintResult {
   if (existsSync(modulePath)) {
     localMod = FileUtils.load(modulePath, "json") as WebdaModule;
     mergedMod = JSONUtils.duplicate(localMod);
-    mergeDependencyModules(root, mergedMod);
+    try {
+      mergeDependencyModules(root, mergedMod);
+    } catch (err) {
+      // The application would not start
+      issues.push({
+        rule: err instanceof ModuleConflictError ? "project/module-conflict" : "project/invalid-module",
+        severity: "error",
+        message: (err as Error).message,
+        file: "package.json"
+      });
+    }
   } else {
     issues.push({
       rule: "project/missing-module",

@@ -3,6 +3,7 @@ import type {
   CachedModule,
   Configuration,
   GitInformation,
+  LoadedModule,
   PackageDescriptor,
   ProjectInformation,
   Section,
@@ -324,8 +325,32 @@ export class Application {
   async load(): Promise<this> {
     await this.prepare();
     this.applyCurrentDeployment();
+    for (const { name, version, via, dev } of this.getLoadedModules()) {
+      this.log(
+        "DEBUG",
+        `Module ${name}@${version} loaded through ${via.join(" > ")}${dev ? " (development dependency)" : ""}`
+      );
+    }
     await this.loadModule(this.baseConfiguration.cachedModules);
     return this;
+  }
+
+  /**
+   * Modules of the application, with the dependencies that admitted each of them
+   *
+   * A packaged application lists the modules it was built with.
+   * @returns the modules, the closest to the application first
+   */
+  getLoadedModules(): LoadedModule[] {
+    return this.baseConfiguration?.cachedModules?.modules ?? [];
+  }
+
+  /**
+   * Modules to package with the application: without the ones of its development dependencies
+   * @returns the cached modules
+   */
+  getProductionModules(): CachedModule {
+    return this.baseConfiguration.cachedModules;
   }
 
   /**

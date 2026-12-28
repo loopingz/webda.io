@@ -7,6 +7,9 @@ import type { Core } from "../core/core.js";
 import { Duration } from "@webda/utils";
 import { CryptoService } from "../services/cryptoservice.service.js";
 import { useApplication } from "../application/hooks.js";
+import type { LoadedModule } from "../application/iconfiguration.js";
+import { Command } from "../services/command.js";
+import { useOutput } from "../loggers/hooks.js";
 
 /**
  * Service that can store configuration
@@ -321,6 +324,33 @@ class ConfigurationService<
     this.serializedConfiguration = JSON.stringify(configuration);
     // Encrypted values (crypt:/scrypt:) are decrypted like in the application configuration
     core.updateConfiguration(await this.decryptConfiguration(configuration, core));
+  }
+
+  /**
+   * List the modules the application loads, with the dependencies that admitted each of them
+   *
+   * A module is loaded when its package is a dependency the application declares, or a dependency declared by a
+   * module already loaded. A packaged application lists the modules it was built with.
+   *
+   * @returns the modules, the closest to the application first
+   */
+  @Command("config modules", {
+    description: "List the modules the application loads and the dependencies declaring them",
+    // No Core: the modules are known without starting the services
+    phase: "application"
+  })
+  static async listModules(): Promise<LoadedModule[]> {
+    const modules = useApplication().getLoadedModules();
+    useOutput(
+      [
+        `${modules.length} module(s) loaded:`,
+        ...modules.map(
+          ({ name, version, via, dev }) =>
+            `  ${name}@${version}: ${via.join(" > ")}${dev ? " (development dependency, not packaged)" : ""}`
+        )
+      ].join("\n")
+    );
+    return modules;
   }
 }
 

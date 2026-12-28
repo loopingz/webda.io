@@ -254,7 +254,10 @@ class ApplicationTest extends WebdaInternalTest {
       "export class DepParams { load(p) { Object.assign(this, p); return this; } }"
     );
     const moduleDir = path.join(modules, "mod");
-    write(path.join(moduleDir, "package.json"), JSON.stringify({ name: "mod", type: "module" }));
+    write(
+      path.join(moduleDir, "package.json"),
+      JSON.stringify({ name: "mod", type: "module", dependencies: { "dep-params": "*" } })
+    );
     write(path.join(moduleDir, "lib", "svc.js"), "export class Svc {}");
     const app = new TestInternalApplication(__dirname + "/../../test/config.json");
     const logs = new MemoryLogger(app.getWorkerOutput(), "ERROR");

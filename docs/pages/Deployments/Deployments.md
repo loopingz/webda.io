@@ -85,6 +85,40 @@ and the git information would be empty.
 `--config-only -o` refuses to overwrite the configuration file of the application (a source `webda.config.json`),
 which would also switch it to packaged mode: write it to another file, or add `--force`.
 
+### Files left out of a package
+
+The container, Lambda and Azure packages follow the same rules as `webda package`:
+
+- **The usual key files are not packaged**, in any folder of the application and of its workspace packages, whatever the case
+  of their name:
+  - `keys.json`, `.env*`, `*.env`, `.npmrc`, `.netrc`, `.pgpass`, `.git-credentials`, `kubeconfig`;
+  - `*.key`, `*.p8`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.ppk`, `id_rsa` and the other SSH keys, not their `.pub`;
+  - `*.pem`, `*.crt` and `*.cer` that hold more than public keys and certificates;
+  - any `.json` file with the key of a Google service account (`"type": "service_account"` and a `private_key`);
+  - the `.bak`, `.old`, `.orig`, `.save` and `~` copies of these names.
+
+  A warning names each of them. This list is not complete: a password in a file with another name is packaged. The files
+  of the published dependencies are not checked.
+
+- **A link that leaves the application is refused** (`PACKAGE_OUTSIDE_PROJECT`), as is an entry of `files` out of it: copy
+  the files in the application as a step of the build. In a workspace package, a link must stay in that package.
+- **A mode is never widened**: a file that only its owner can read stays so. The packaged configuration is as private as the
+  configuration and deployment files. In a container that runs with another `user`, make the files it reads readable by
+  everybody (`chmod go+r`) before the build. A machine with a `umask` of `077` creates only private files.
+
+Give the keys to the application at runtime, as a [secret of the platform](../Concepts/Services/CryptoService.md). To package
+a key file anyway, name the file itself, not its folder, in the `files` of the `package.json`, or in the `package.keyFiles` of
+the deployment unit. Packaging stops when an entry of `keyFiles` is not a file (`PACKAGE_KEY_FILE_NOT_FOUND`):
+
+```json
+{
+  "units": [{ "name": "image", "type": "Webda/ContainerDeployer", "package": { "keyFiles": ["certs/client.pem"] } }]
+}
+```
+
+Everything else in the folder of the application is packaged when its `package.json` has no `files`, a `data/` folder with
+local stores for example: declare `files`, or `package.ignores` in the unit.
+
 ### Registry key of a packaged application
 
 Unpacked, the default `Registry` (a `MemoryStore` persisted in `.registry`, holding the users, refresh tokens and

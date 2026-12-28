@@ -175,6 +175,13 @@
                 },
                 "type": "array"
               },
+              "keyFiles": {
+                "description": "Key files to package, as paths within the package like `certs/client.pem`\n\nThe files that hold a key or a password by their name (`keys.json`, `.env*`, `*.key`, `*.p12`, `id_rsa`, `.npmrc`…)\nor their content (a private key in a `.pem`, a Google service account) are left out, unless they are named here or\nin the `files` of the `package.json`.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "modules": {
                 "$ref": "#/definitions/package%24modules%232",
                 "description": "Dependencies to add or remove from the application production dependencies"
@@ -789,6 +796,13 @@
                 },
                 "type": "array"
               },
+              "keyFiles": {
+                "description": "Key files to package, as paths within the package like `certs/client.pem`\n\nThe files that hold a key or a password by their name (`keys.json`, `.env*`, `*.key`, `*.p12`, `id_rsa`, `.npmrc`…)\nor their content (a private key in a `.pem`, a Google service account) are left out, unless they are named here or\nin the `files` of the `package.json`.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "modules": {
                 "$ref": "#/definitions/package%24modules%232",
                 "description": "Dependencies to add or remove from the application production dependencies"
@@ -1255,6 +1269,13 @@
               },
               "ignores": {
                 "description": "Additional top-level entries of the application to skip",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "keyFiles": {
+                "description": "Key files to package, as paths within the package like `certs/client.pem`\n\nThe files that hold a key or a password by their name (`keys.json`, `.env*`, `*.key`, `*.p12`, `id_rsa`, `.npmrc`…)\nor their content (a private key in a `.pem`, a Google service account) are left out, unless they are named here or\nin the `files` of the `package.json`.",
                 "items": {
                   "type": "string"
                 },

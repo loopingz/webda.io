@@ -1,6 +1,6 @@
 /**
  * A utility class that validates strings against one or more regular expressions,
- * automatically anchoring each pattern with `^` and `$` if not already present.
+ * each of them matched against the whole string.
  */
 export class RegExpValidator {
   /**
@@ -18,19 +18,13 @@ export class RegExpValidator {
   }
 
   /**
-   * Normalize a regex pattern string by ensuring it is anchored with `^` and `$`.
+   * Compile a pattern that must match the whole value, each of its alternatives too: `a|b` accepts `a` and `b` only.
    *
-   * @param reg - The regex pattern string to normalize.
+   * @param reg - The regex pattern string, with or without its own `^` and `$`.
    * @returns A `RegExp` anchored at both start and end.
    */
   static getRegExp(reg: string): RegExp {
-    if (!reg.startsWith("^")) {
-      reg = "^" + reg;
-    }
-    if (!reg.endsWith("$")) {
-      reg += "$";
-    }
-    return new RegExp(reg);
+    return new RegExp(`^(?:${reg})$`);
   }
 
   /**

@@ -40,4 +40,18 @@ class RegExpStringValidatorTest {
     assert.ok(validator.validate("test12"));
     assert.ok(!validator.validate("atest12"));
   }
+
+  @test
+  alternatives() {
+    for (const pattern of ["https://a\\.com|https://b\\.com", "^https://a\\.com|https://b\\.com$"]) {
+      const validator = new RegExpValidator(pattern);
+      assert.ok(validator.validate("https://a.com"));
+      assert.ok(validator.validate("https://b.com"));
+      assert.ok(!validator.validate("https://a.com.example.org"));
+      assert.ok(!validator.validate("xhttps://b.com"));
+    }
+    // An escaped dollar is a character, not the end of the pattern
+    assert.ok(!new RegExpValidator("cost\\$").validate("cost$ and more"));
+    assert.ok(new RegExpValidator("cost\\$").validate("cost$"));
+  }
 }

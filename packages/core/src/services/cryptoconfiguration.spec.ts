@@ -155,6 +155,25 @@ class ConfigEncryptCommandTest extends WebdaApplicationTest {
   }
 
   @test
+  async namesOfTheObjectPrototype() {
+    // They are ordinary keys of the file
+    for (const comment of ["", "/* comment */"]) {
+      const text = value =>
+        `{${comment}"__proto__": {"polluted": "${value}"}, "constructor": {"prototype": {"polluted": "${value}"}}}`;
+      writeFileSync(JSONC_FILE, text("encrypt:b64:secret"));
+      assert.strictEqual(await useCrypto().encryptConfigurationFile(JSONC_FILE), 2);
+      const expected = JSON.parse(text(`crypt:b64:${b64("secret")}`).replace(comment, ""));
+      const content = readFileSync(JSONC_FILE, "utf-8").replace(comment, "");
+      assert.strictEqual(JSON.stringify(JSON.parse(content)), JSON.stringify(expected));
+    }
+    assert.strictEqual(({} as any).polluted, undefined);
+    // The inherited properties are not values of the configuration
+    for (const path of [["__proto__", "polluted"], ["constructor"], ["a", "__proto__"]]) {
+      assert.throws(() => CryptoService["getValue"]({ a: {} }, path), /Unknown configuration path/);
+    }
+  }
+
+  @test
   async yaml() {
     const file = YAML_FILE;
     writeFileSync(file, "# My comment\nservices:\n  db:\n    password: encrypt:b64:mypassword # inline\n");

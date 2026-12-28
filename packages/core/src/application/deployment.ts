@@ -1,8 +1,8 @@
 import { FileUtils } from "@webda/utils";
-import { deepmergeCustom } from "deepmerge-ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import * as WebdaError from "../errors/errors.js";
+import { overrideConfiguration } from "./configurationmerge.js";
 import type { Configuration } from "./iconfiguration.js";
 
 /**
@@ -55,11 +55,6 @@ export interface Deployment {
 }
 
 /**
- * Deep merge where arrays are replaced instead of concatenated
- */
-const overrideMerge = deepmergeCustom({ mergeArrays: false });
-
-/**
  * Find the file of a deployment
  *
  * @param appPath - application root path
@@ -93,7 +88,7 @@ export function loadDeployment(appPath: string, name: string): Deployment {
 /**
  * Apply the deployment parameters and services on a configuration
  *
- * Objects are deep merged and arrays replaced. Units are not applied, see {@link mergeDeploymentUnits}.
+ * Objects are deep merged and arrays replaced, from a JSON or a YAML file. Units are not applied, see {@link mergeDeploymentUnits}.
  *
  * @param configuration - the configuration to update in place
  * @param deployment - the deployment definition
@@ -101,18 +96,16 @@ export function loadDeployment(appPath: string, name: string): Deployment {
  */
 export function applyDeployment<T extends Configuration>(configuration: T, deployment: Deployment): T {
   if (deployment.parameters) {
-    configuration.parameters = overrideMerge(configuration.parameters ?? {}, deployment.parameters) as any;
+    configuration.parameters = overrideConfiguration(configuration.parameters ?? {}, deployment.parameters);
   }
   if (deployment.services) {
     configuration.services ??= {};
     for (const [name, service] of Object.entries(deployment.services)) {
-      configuration.services[name] = configuration.services[name]
-        ? overrideMerge(configuration.services[name], service)
-        : service;
+      configuration.services[name] = overrideConfiguration(configuration.services[name] ?? {}, service);
     }
   }
   if (deployment.models) {
-    configuration.models = overrideMerge(configuration.models ?? {}, deployment.models);
+    configuration.models = overrideConfiguration(configuration.models ?? {}, deployment.models);
   }
   return configuration;
 }
@@ -140,7 +133,10 @@ export function getDeploymentUnitServices(
       throw new WebdaError.CodeError("DEPLOYMENT_UNIT_INVALID", `Deployment unit '${unit.name}' is declared twice`);
     }
     const { name, type, ...parameters } = unit;
-    services[name] = { type: completeNamespace(type), ...overrideMerge(deployment.resources ?? {}, parameters) };
+    services[name] = {
+      type: completeNamespace(type),
+      ...overrideConfiguration(deployment.resources ?? {}, parameters)
+    };
   }
   return services;
 }

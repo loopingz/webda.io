@@ -707,21 +707,32 @@ function parseJsoncToTree(jsoncString: string): JSONCValue | JSONCObject | JSONC
    * @returns the parsed string value
    */
   function parseString(): JSONCValue {
-    let str = "";
+    const start = i;
     i++; // Consume '"'
     while (i < jsoncString.length && jsoncString[i] !== '"') {
-      if (jsoncString[i] === "\\") {
-        i++; // Consume '\'
-        // Handle escape sequences if needed
-      }
-      str += jsoncString[i];
-      i++;
+      // An escaped character never ends the string
+      i += jsoncString[i] === "\\" ? 2 : 1;
     }
-    if (i >= jsoncString.length || jsoncString[i] !== '"') {
-      throw new Error(`Expected '"' at position ${i}`);
+    if (i >= jsoncString.length) {
+      throw new Error(`Expected '"' at position ${jsoncString.length}`);
     }
     i++; // Consume '"'
-    return new JSONCValue(str);
+    return new JSONCValue(parseLiteral(start));
+  }
+
+  /**
+   * Read the string literal that ends at the current position
+   *
+   * @param start - position of its opening quote
+   * @returns the string, its escapes replaced
+   */
+  function parseLiteral(start: number): string {
+    try {
+      return JSON.parse(jsoncString.substring(start, i));
+    } catch {
+      // The message of JSON.parse quotes the text, which can be a secret
+      throw new Error(`Invalid string at position ${start}`);
+    }
   }
 
   /**

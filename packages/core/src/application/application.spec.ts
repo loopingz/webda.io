@@ -134,6 +134,24 @@ class ApplicationTest extends WebdaInternalTest {
   }
 
   @test
+  async yamlConfiguration() {
+    const folder = mkdtempSync(path.join(tmpdir(), "webda-yaml-"));
+    try {
+      const file = path.join(folder, "webda.config.yaml");
+      const services = "services:\n  API:\n    type: Webda/DomainService\n    operations: *ops\n";
+      writeFileSync(file, `version: 4\nshared:\n  operations: &ops [Post.*]\n${services}`);
+      const app = new Application(folder);
+      await app.loadConfiguration(file);
+      assert.deepStrictEqual([...app.getConfiguration().services.API.operations], ["Post.*"]);
+      // What cannot be resolved stops the load
+      writeFileSync(file, `version: 4\n${services}`);
+      await assert.rejects(() => new Application(folder).loadConfiguration(file), /\(Invalid YAML: the alias \*ops/);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  }
+
+  @test
   async cov() {
     assert.throws(
       () => new Application("/notexisting"),

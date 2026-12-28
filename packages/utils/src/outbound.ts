@@ -48,6 +48,7 @@ export interface OutboundPolicy {
  */
 export type OutboundErrorCode =
   | "INVALID_URL"
+  | "POLICY_INVALID"
   | "PROTOCOL_REFUSED"
   | "CREDENTIALS_REFUSED"
   | "HOST_REFUSED"
@@ -57,6 +58,8 @@ export type OutboundErrorCode =
 
 /**
  * An outbound request refused by its {@link OutboundPolicy}, or one that exceeded its limits
+ *
+ * The message can be shown to who chose the URL: it never holds what a name resolves to.
  */
 export class OutboundError extends Error {
   /**
@@ -64,10 +67,13 @@ export class OutboundError extends Error {
    *
    * @param code - the reason
    * @param message - the description
+   * @param address - the refused address a name resolved to: for the logs of the application, it
+   * tells what the name resolves to from inside its network
    */
   constructor(
     public readonly code: OutboundErrorCode,
-    message: string
+    message: string,
+    public readonly address?: string
   ) {
     super(message);
     this.name = "OutboundError";
@@ -144,9 +150,11 @@ const RESERVED_NETWORKS: [string, number, "ipv4" | "ipv6"][] = [
   ["198.51.100.0", 24, "ipv4"],
   ["203.0.113.0", 24, "ipv4"],
   ["224.0.0.0", 3, "ipv4"],
-  ["::", 127, "ipv6"],
   // An IPv4-mapped address is matched by the IPv4 networks. The other ways to carry IPv4 in IPv6
-  // (NAT64, Teredo, 6to4) are refused whole: the embedded address is not checked
+  // (IPv4-compatible, with the unspecified and loopback addresses, IPv4-translated, NAT64, Teredo,
+  // 6to4) are refused whole: the embedded address is not checked
+  ["::", 96, "ipv6"],
+  ["::ffff:0:0:0", 96, "ipv6"],
   ["64:ff9b::", 96, "ipv6"],
   ["64:ff9b:1::", 48, "ipv6"],
   ["2001::", 32, "ipv6"],
@@ -193,26 +201,64 @@ function getReserved(): BlockList {
 }
 
 /**
- * Whether a network in CIDR notation contains an address
+ * A network of `allowedNetworks`: its address, prefix length and family
+ */
+type OutboundNetwork = { network: string; bits: number; family: "ipv4" | "ipv6" };
+
+/**
+ * Read a network in CIDR notation
  *
- * @param cidr - the network, a bare address is a network of one
+ * @param cidr - the network: an address, one `/` and a prefix length in digits; a bare address is
+ * a network of one
+ * @returns the address, its prefix length and its family
+ * @throws OutboundError `POLICY_INVALID` when it is anything else: an entry that cannot be read
+ * never stands for a network
+ */
+function parseNetwork(cidr: string): OutboundNetwork {
+  const match = typeof cidr === "string" ? /^([^/]+)(?:\/(\d{1,3}))?$/.exec(cidr) : null;
+  const version = match ? isIP(match[1]) : 0;
+  const size = version === 4 ? 32 : 128;
+  const bits = match?.[2] === undefined ? size : Number(match[2]);
+  if (!version || bits > size) {
+    throw new OutboundError("POLICY_INVALID", `Invalid network '${cidr}' in allowedNetworks`);
+  }
+  return { network: match![1], bits, family: version === 4 ? "ipv4" : "ipv6" };
+}
+
+/**
+ * Check that a policy can be applied
+ *
+ * Call it when the policy is configured, so a mistake stops the application instead of the first
+ * request; {@link checkOutboundUrl} and {@link outboundRequest} call it before anything else.
+ *
+ * @param policy - the policy
+ * @throws OutboundError `POLICY_INVALID` when `allowedNetworks` is not a list of networks in CIDR
+ * notation
+ */
+export function checkOutboundPolicy(policy: OutboundPolicy = {}): void {
+  if (policy.allowedNetworks === undefined) {
+    return;
+  }
+  if (!Array.isArray(policy.allowedNetworks)) {
+    throw new OutboundError("POLICY_INVALID", `Invalid network '${policy.allowedNetworks}' in allowedNetworks`);
+  }
+  policy.allowedNetworks.forEach(parseNetwork);
+}
+
+/**
+ * Whether a network contains an address
+ *
+ * @param cidr - the network
  * @param address - the address
  * @param family - the family of the address
  * @returns true when the network is of the same family and contains the address
- * @throws OutboundError `ADDRESS_REFUSED` when the network is not valid
  */
-function networkContains(cidr: string, address: string, family: "ipv4" | "ipv6"): boolean {
-  const [network, prefix] = cidr.split("/");
-  const version = isIP(network);
-  const bits = prefix === undefined ? (version === 4 ? 32 : 128) : Number(prefix);
-  if (!version || !Number.isInteger(bits) || bits < 0 || bits > (version === 4 ? 32 : 128)) {
-    throw new OutboundError("ADDRESS_REFUSED", `Invalid network '${cidr}' in allowedNetworks`);
-  }
-  if ((version === 4 ? "ipv4" : "ipv6") !== family) {
+function networkContains(cidr: OutboundNetwork, address: string, family: "ipv4" | "ipv6"): boolean {
+  if (cidr.family !== family) {
     return false;
   }
   const list = new BlockList();
-  list.addSubnet(network, bits, family);
+  list.addSubnet(cidr.network, cidr.bits, family);
   return list.check(address, family);
 }
 
@@ -222,14 +268,16 @@ function networkContains(cidr: string, address: string, family: "ipv4" | "ipv6")
  * @param address - an IPv4 or IPv6 address
  * @param allowedNetworks - networks accepted on top of the public addresses, in CIDR notation
  * @returns true for a public address, or one inside `allowedNetworks`
+ * @throws OutboundError `POLICY_INVALID` when a network cannot be read, whatever the address
  */
 export function isOutboundAddressAllowed(address: string, allowedNetworks: string[] = []): boolean {
+  const networks = allowedNetworks.map(parseNetwork);
   const version = isIP(address);
   if (!version) {
     return false;
   }
   const family = version === 4 ? "ipv4" : "ipv6";
-  if (allowedNetworks.some(cidr => networkContains(cidr, address, family))) {
+  if (networks.some(cidr => networkContains(cidr, address, family))) {
     return true;
   }
   return !getReserved().check(address, family);
@@ -248,6 +296,7 @@ export function isOutboundAddressAllowed(address: string, allowedNetworks: strin
  * @throws OutboundError when the policy refuses the URL
  */
 export function checkOutboundUrl(url: string | URL, policy: OutboundPolicy = {}): URL {
+  checkOutboundPolicy(policy);
   let target: URL;
   try {
     target = new URL(url);
@@ -360,17 +409,18 @@ export async function outboundRequest(
         callback(err);
         return;
       }
-      let refused: string | undefined;
-      try {
-        refused = addresses.length
-          ? addresses.find(entry => !isOutboundAddressAllowed(entry.address, policy.allowedNetworks))?.address
-          : "no address";
-      } catch (error) {
-        callback(error as Error);
-        return;
-      }
+      // The networks of the policy were read before the request: this cannot throw
+      const refused = addresses.length
+        ? addresses.find(entry => !isOutboundAddressAllowed(entry.address, policy.allowedNetworks))?.address
+        : "no address";
       if (refused !== undefined) {
-        callback(new OutboundError("ADDRESS_REFUSED", `Host '${hostname}' resolves to '${refused}': not allowed`));
+        callback(
+          new OutboundError(
+            "ADDRESS_REFUSED",
+            `Host '${hostname}' resolves to an address that is not allowed`,
+            isIP(refused) ? refused : undefined
+          )
+        );
         return;
       }
       if (options.all) {

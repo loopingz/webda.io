@@ -46,8 +46,9 @@ class V3UpgradeTest extends EmailTest {
     assert.strictEqual(ident.email, "old_user@x.com");
     assert.ok(ident.isVerified());
     assert.strictEqual(ident.verifiedAt.toISOString(), "2020-01-01T00:00:00.000Z");
-    // v3 _failedLogin carried over then reset by the successful login; send throttle carried over
-    assert.strictEqual(ident._loginAttempts, 0);
+    // v3 _failedLogin and send throttle carried over; the logins are counted elsewhere
+    assert.strictEqual(ident._loginAttempts, 1);
+    assert.strictEqual(await this.attemptsOn("old_user@x.com"), 0);
     assert.strictEqual(ident._lastSentAt, 42);
     assert.strictEqual(this.storage.has("old_user@x.com_email"), false);
     for (const field of ["_failedLogin", "_validation", "_lastValidationEmail", "_type", "uuid"]) {
@@ -87,17 +88,18 @@ class V3UpgradeTest extends EmailTest {
   }
 
   @test
-  async v3LockWithoutTimestampIsExpired() {
+  async v3LockIsNotKept() {
     const userId = await seedV3(this.write, "locked@x.com", { validated: true, password: "v3password" });
-    // v3 counted failures without any timestamp of the last one: the lock is treated as expired
+    // A count on the ident only exists for an account: it would tell it from an unknown email
     seedV3Ident(this.write, "locked@x.com", "email", userId, {
       email: "locked@x.com",
       _failedLogin: 5,
+      _lastFailedLogin: Date.now(),
       _validation: "2020-01-01T00:00:00.000Z"
     });
+    this.email.getParameters().throttle.accountFailedBeforeDelay = 5;
     const res: any = await this.op("Auth.Email.Login", { email: "locked@x.com", password: "v3password" });
     assert.strictEqual(res.status, "ok");
-    assert.strictEqual((await Ident.ref(Ident.key("locked@x.com", "email")).get())._loginAttempts, 0);
   }
 
   @test
@@ -112,12 +114,7 @@ class V3UpgradeTest extends EmailTest {
     seedV3Ident(this.write, "g_2", "google", userId, { _lastFailedLogin: "2021-01-01T00:00:00.000Z" });
     const google = await upgradeIdent(await Ident.ref("g_2_google" as any).get());
     assert.strictEqual(google._lastLoginAttemptAt, Date.parse("2021-01-01T00:00:00.000Z"));
-    // A recent v3 count over the account threshold still delays
-    this.email.getParameters().throttle.accountFailedBeforeDelay = 5;
-    await assert.rejects(
-      () => this.op("Auth.Email.Login", { email: "recent@x.com", password: "v3password" }),
-      (err: any) => err.code === "THROTTLED"
-    );
+    await this.op("Auth.Email.Login", { email: "recent@x.com", password: "v3password" });
     assert.strictEqual((await Ident.ref(Ident.key("recent@x.com", "email")).get())._lastLoginAttemptAt, now);
   }
 
@@ -133,8 +130,8 @@ class V3UpgradeTest extends EmailTest {
     await seedV3(this.write, "wp@x.com", { validated: true, password: "v3password" });
     await assert.rejects(() => this.op("Auth.Email.Login", { email: "wp@x.com", password: "nope-nope" }));
     const ident = await Ident.ref(Ident.key("wp@x.com", "email")).get();
-    // v3 count (1) + this attempt
-    assert.strictEqual(ident._loginAttempts, 2);
+    assert.strictEqual(ident._loginAttempts, 1);
+    assert.strictEqual(await this.attemptsOn("wp@x.com"), 1);
   }
 
   @test

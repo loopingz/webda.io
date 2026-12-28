@@ -189,13 +189,11 @@ class EmailLoginTest extends EmailTest {
     // correct password while locked is still refused
     await rejectsWith(() => this.op("Auth.Email.Login", { email: "l@x.com", password: "longenough" }), Throttled);
     // A refused attempt is not counted; the delay passes
-    const ref = Ident.ref(Ident.key("l@x.com", "email"));
-    const ident = await ref.get();
-    assert.strictEqual(ident._loginAttempts, 3);
+    assert.strictEqual(await this.attemptsOn("l@x.com"), 3);
     this.elapse(900001);
     const ok: any = await this.op("Auth.Email.Login", { email: "l@x.com", password: "longenough" });
     assert.strictEqual(ok.status, "ok");
-    assert.strictEqual((await ref.get())._loginAttempts, 0);
+    assert.strictEqual(await this.attemptsOn("l@x.com"), 0);
   }
 
   @test
@@ -205,10 +203,9 @@ class EmailLoginTest extends EmailTest {
       () => this.op("Auth.Email.Login", { email: "r@x.com", password: "badbadbad" }),
       InvalidCredentials
     );
-    const ref = Ident.ref(Ident.key("r@x.com", "email"));
-    assert.strictEqual((await ref.get())._loginAttempts, 1);
+    assert.strictEqual(await this.attemptsOn("r@x.com"), 1);
     await this.op("Auth.Email.Login", { email: "r@x.com", password: "longenough" });
-    assert.strictEqual((await ref.get())._loginAttempts, 0);
+    assert.strictEqual(await this.attemptsOn("r@x.com"), 0);
   }
 
   @test
@@ -308,8 +305,7 @@ class EmailLoginTest extends EmailTest {
       5 - codes.filter(c => c === "INVALID_CREDENTIALS").length
     );
     // Only the attempts that were checked are counted
-    const ident = await Ident.ref(Ident.key("par@x.com", "email")).get();
-    assert.strictEqual(ident._loginAttempts, 3);
+    assert.strictEqual(await this.attemptsOn("par@x.com"), 3);
     await rejectsWith(() => this.op("Auth.Email.Login", { email: "par@x.com", password: "longenough" }), Throttled);
   }
 

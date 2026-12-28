@@ -103,8 +103,8 @@ New: `audiences`, `hostedDomain`, `allowedEmailDomains`, `trustEmailVerification
 - A session waiting for its second factor has no current user (`getCurrentUserId()` is `undefined`).
 - Account linking follows the `linking` policy (default `verified`): an unauthenticated login on an email owned by a
   verified ident gets `ACCOUNT_EXISTS` unless the provider asserts the email as verified.
-- Login failures are counted before the password check, on the `_loginAttempts` / `_lastLoginAttemptAt` ident fields
-  (v3: `_failedLogin`).
+- Login failures are counted before the password check, in the store of `Webda/LoginAttempts` (v3: `_failedLogin` of the
+  ident): map this model to a store shared by the instances.
 - Logged-out `StartVerification` and `StartRecovery` never reveal whether an email exists. They, and a `before` mode
   `Auth.Email.Register` without token, send at most one mail per `throttle.resendDelay` per address.
 - The user password is a `password` behavior (`user.password.set(...)`, `.verify(...)`), not methods of `User`.
@@ -135,7 +135,8 @@ new user, and the v3 account is orphaned. See
 
 Field map: `_failedLogin` -> `_loginAttempts`, `_lastFailedLogin` -> `_lastLoginAttemptAt`, `_lastValidationEmail` ->
 `_lastSentAt`, `_validation` -> `verifiedAt`, `__password` -> `password.__hash`. A v3 failure count without
-`_lastFailedLogin` is treated as a delay that has passed: the next login is verified normally and counting resumes.
+`_lastFailedLogin` is treated as a delay that has passed. Both are kept for the record: the logins are counted again from
+zero in `Webda/LoginAttempts`.
 
 ### Collisions and malformed keys
 

@@ -101,6 +101,7 @@ export abstract class OAuthTest extends AuthTest {
             "Webda/Ident",
             "Webda/RefreshToken",
             "Webda/RevokedAccess",
+            "Webda/LoginAttempts",
             "Webda/OAuthCode",
             "Webda/OAuthDeviceCode",
             "Webda/OAuthGrant",

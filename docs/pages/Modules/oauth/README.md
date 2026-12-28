@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/oauth"
 ---
+
 # oauth
 
 <!-- webda-video:webda-oauth -->
+
 [![Webda OAuth](https://i.ytimg.com/vi/Yj9oue04LbM/hqdefault.jpg)](https://www.youtube.com/watch?v=Yj9oue04LbM)
 <!-- /webda-video -->
 
@@ -39,6 +41,7 @@ See the full documentation in [docs/pages/Modules/oauth/README.md](https://githu
         "Webda/Ident",
         "Webda/RefreshToken",
         "Webda/RevokedAccess",
+        "Webda/LoginAttempts",
         "Webda/OAuthCode",
         "Webda/OAuthDeviceCode",
         "Webda/OAuthGrant"

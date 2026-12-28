@@ -7,6 +7,7 @@ import {
   checkCount,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
+  checkCompareAndSet,
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
@@ -128,6 +129,12 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
     await (this.store as any).__clean?.();
     res = await c.query(`SELECT count(*)::int AS n FROM smoke_idents`);
     assert.strictEqual(res.rows[0].n, 0);
+  }
+
+  @test
+  async compareAndSet() {
+    const model = useModel("Webda/OwnerModel");
+    await checkCompareAndSet(this.store!.getRepository(model), { uuid: "cas" });
   }
 
   @test

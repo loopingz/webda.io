@@ -409,6 +409,27 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
   }
 
   /** @override */
+  async compareAndSet(
+    primaryKey: any,
+    path: (string | number)[],
+    expected: string,
+    value: string
+  ): Promise<boolean | undefined> {
+    const segments = path.map(String);
+    if (segments.some(segment => segment === "" || segment.includes(".") || segment.startsWith("$"))) {
+      // Not a field name of a dotted path
+      return undefined;
+    }
+    const field = segments.join(".");
+    const res = await (
+      await this.getCollection()
+    ).updateOne(this.getFilter(this.getPrimaryKey(primaryKey).toString(), field, expected), {
+      $set: { [field]: value }
+    });
+    return res.matchedCount === 1;
+  }
+
+  /** @override */
   async incrementAttributes(primaryKey: any, info: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const $inc: Record<string, number> = {};

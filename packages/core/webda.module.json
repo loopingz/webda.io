@@ -744,7 +744,7 @@
           },
           "autoRotate": {
             "default": 30,
-            "description": "Try to rotate keys when they expire in days",
+            "description": "Number of days a key signs and encrypts before a new one replaces it, `0` to never rotate",
             "type": "number"
           },
           "jwt": {
@@ -752,16 +752,27 @@
             "description": "Default JWT options\n\n`secretOrPublicKey` can be encrypted with `webda config encrypt`"
           },
           "keyActiveLifespan": {
-            "description": "Number of hours a key should be used for encryption\n\nif auto-rotate is not set this",
+            "description": "Number of hours a key signs and encrypts before a new one replaces it\n\nTakes precedence over `autoRotate` when set, for a rotation period shorter than a day.",
             "type": "number"
           },
           "keyLifespan": {
-            "description": "Number of hours allowed to decrypt data encrypted with this key",
+            "default": 720,
+            "description": "Number of hours a key still verifies and decrypts after another key replaced it\n\nPast this delay the key verifies no token and no HMAC, and it is removed from the registry once the data\nencrypted with it has been re-encrypted (`webda crypto reencrypt`), see `retireWithoutReencryption`.\nIt must be longer than the longest lifetime of a token or a session. `0` keeps the replaced keys for ever.",
             "type": "number"
           },
           "keysFile": {
-            "description": "JSON file holding the keys, typically a mounted Kubernetes secret, instead of the registry\n\nSame shape as the registry entry: `{ \"current\": \"<id>\", \"key_<id>\": { publicKey, privateKey, symetric } }`.\nA relative path is resolved against the application path. Generate one with `webda crypto generate-keys`.\n\nWhen set, the registry is never read nor written: `autoCreate` and `autoRotate` are ignored and\n{@link CryptoService.rotate } fails. Rotate by adding a `key_<id>` to the file and switching `current`, keep\nthe previous keys as long as data encrypted with them must stay readable. The file is reloaded when it\nchanges, no restart needed.",
+            "description": "JSON file holding the keys, typically a mounted Kubernetes secret, instead of the registry\n\nSame shape as the registry entry: `{ \"current\": \"<id>\", \"key_<id>\": { publicKey, privateKey, symetric } }`.\nA relative path is resolved against the application path. Generate one with `webda crypto generate-keys`.\n\nWhen set, the registry is never read nor written and `autoCreate` is ignored. The service never writes the\nfile on its own: it warns when the current key is older than `autoRotate`, and `webda crypto rotate` adds a\nkey and switches `current` where the file can be written. Keep the previous keys as long as data encrypted\nwith them must stay readable. The file is reloaded when it changes, no restart needed.",
             "type": "string"
+          },
+          "keysRefresh": {
+            "default": 60,
+            "description": "Number of seconds between two reads of the stored keys, to learn the rotations of the other instances\n\nA removed key is still accepted by an instance for this long at most.",
+            "type": "number"
+          },
+          "retireWithoutReencryption": {
+            "default": false,
+            "description": "Remove a key past `keyLifespan` even if `webda crypto reencrypt` did not report that the data encrypted with\nit was re-encrypted\n\nOnly for an application that stores nothing encrypted with the CryptoService: a value encrypted with a\nremoved key cannot be read anymore.",
+            "type": "boolean"
           },
           "symetricCipher": {
             "default": "aes-256-ctr",
@@ -789,8 +800,6 @@
         },
         "required": [
           "asymetricType",
-          "keyActiveLifespan",
-          "keyLifespan",
           "type"
         ],
         "type": "object",
@@ -887,6 +896,49 @@
             }
           },
           "phase": "application"
+        },
+        "crypto reencrypt": {
+          "description": "Encrypt the encrypted fields of the stores again with the current key of the CryptoService",
+          "method": "reencryptCommand",
+          "args": {
+            "dryRun": {
+              "type": "boolean",
+              "default": false,
+              "description": "Only count the values to encrypt again, write nothing"
+            }
+          }
+        },
+        "crypto retire": {
+          "description": "Remove the keys of the CryptoService past their lifespan, or all but the current one with --all",
+          "method": "retireCommand",
+          "args": {
+            "all": {
+              "type": "boolean",
+              "default": false,
+              "description": "Remove every key but the current one, whatever their age"
+            },
+            "force": {
+              "type": "boolean",
+              "default": false,
+              "description": "Also remove the keys whose data was not re-encrypted: that data cannot be read anymore"
+            }
+          }
+        },
+        "crypto rotate": {
+          "description": "Replace the current key of the CryptoService, and remove the previous ones with --retire",
+          "method": "rotate",
+          "args": {
+            "retire": {
+              "type": "boolean",
+              "default": false,
+              "description": "Remove the previous keys now, once the stores are encrypted again with the new key"
+            },
+            "force": {
+              "type": "boolean",
+              "default": false,
+              "description": "With --retire, remove the previous keys without re-encrypting: their data cannot be read anymore"
+            }
+          }
         }
       },
       "operations": {}
@@ -3038,7 +3090,7 @@
             "EncryptedField<IdentTokens>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key. A value read with an old key is encrypted again with the current one, and replaced in the store\nwhen the field is an attribute of a stored model, only if it still holds the value read: a newer value is never\noverwritten. `webda crypto reencrypt` does it for the values nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "type": "object"
             },
             "IdentThrottle": {
@@ -3119,7 +3171,7 @@
             "EncryptedField<IdentTokens>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key. A value read with an old key is encrypted again with the current one, and replaced in the store\nwhen the field is an attribute of a stored model, only if it still holds the value read: a newer value is never\noverwritten. `webda crypto reencrypt` does it for the values nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "type": "object"
             },
             "IdentThrottle": {
@@ -3179,7 +3231,7 @@
             "EncryptedField<IdentTokens>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key. A value read with an old key is encrypted again with the current one, and replaced in the store\nwhen the field is an attribute of a stored model, only if it still holds the value read: a newer value is never\noverwritten. `webda crypto reencrypt` does it for the values nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "properties": {
                 "__ciphertext": {
                   "description": "Encrypted value (a JWT wrapping the AES ciphertext), never output",
@@ -4485,13 +4537,13 @@
             "EncryptedField<TotpSecret>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key. A value read with an old key is encrypted again with the current one, and replaced in the store\nwhen the field is an attribute of a stored model, only if it still holds the value read: a newer value is never\noverwritten. `webda crypto reencrypt` does it for the values nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "type": "object"
             },
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key. A value read with an old key is encrypted again with the current one, and replaced in the store\nwhen the field is an attribute of a stored model, only if it still holds the value read: a newer value is never\noverwritten. `webda crypto reencrypt` does it for the values nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "type": "object"
             },
             "EscrowBlob": {
@@ -4935,7 +4987,7 @@
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key. A value read with an old key is encrypted again with the current one, and replaced in the store\nwhen the field is an attribute of a stored model, only if it still holds the value read: a newer value is never\noverwritten. `webda crypto reencrypt` does it for the values nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "type": "object"
             },
             "EscrowBlob": {
@@ -5330,7 +5382,7 @@
             "EncryptedField<TotpSecret>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key. A value read with an old key is encrypted again with the current one, and replaced in the store\nwhen the field is an attribute of a stored model, only if it still holds the value read: a newer value is never\noverwritten. `webda crypto reencrypt` does it for the values nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "properties": {
                 "__ciphertext": {
                   "description": "Encrypted value (a JWT wrapping the AES ciphertext), never output",
@@ -5343,7 +5395,7 @@
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key. A value read with an old key is encrypted again with the current one, and replaced in the store\nwhen the field is an attribute of a stored model, only if it still holds the value read: a newer value is never\noverwritten. `webda crypto reencrypt` does it for the values nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "properties": {
                 "__ciphertext": {
                   "description": "Encrypted value (a JWT wrapping the AES ciphertext), never output",
@@ -5977,13 +6029,13 @@
             "EncryptedField<TotpSecret>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key. A value read with an old key is encrypted again with the current one, and replaced in the store\nwhen the field is an attribute of a stored model, only if it still holds the value read: a newer value is never\noverwritten. `webda crypto reencrypt` does it for the values nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "type": "object"
             },
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key. A value read with an old key is encrypted again with the current one, and replaced in the store\nwhen the field is an attribute of a stored model, only if it still holds the value read: a newer value is never\noverwritten. `webda crypto reencrypt` does it for the values nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "type": "object"
             },
             "EscrowBlob": {
@@ -6413,7 +6465,7 @@
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key. A value read with an old key is encrypted again with the current one, and replaced in the store\nwhen the field is an attribute of a stored model, only if it still holds the value read: a newer value is never\noverwritten. `webda crypto reencrypt` does it for the values nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "type": "object"
             },
             "EscrowBlob": {
@@ -6810,7 +6862,7 @@
             "EncryptedField<TotpSecret>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key. A value read with an old key is encrypted again with the current one, and replaced in the store\nwhen the field is an attribute of a stored model, only if it still holds the value read: a newer value is never\noverwritten. `webda crypto reencrypt` does it for the values nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "properties": {
                 "__ciphertext": {
                   "description": "Encrypted value (a JWT wrapping the AES ciphertext), never output",
@@ -6823,7 +6875,7 @@
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key. A value read with an old key is encrypted again with the current one, and replaced in the store\nwhen the field is an attribute of a stored model, only if it still holds the value read: a newer value is never\noverwritten. `webda crypto reencrypt` does it for the values nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "properties": {
                 "__ciphertext": {
                   "description": "Encrypted value (a JWT wrapping the AES ciphertext), never output",

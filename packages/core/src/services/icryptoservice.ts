@@ -3,21 +3,45 @@ import { ServiceParameters } from "./serviceparameters.js";
 /** Parameters for the CryptoService including key lifecycle, rotation, and algorithm settings */
 export class CryptoServiceParameters extends ServiceParameters {
   /**
-   * Number of hours a key should be used for encryption
+   * Number of hours a key signs and encrypts before a new one replaces it
    *
-   * if auto-rotate is not set this
+   * Takes precedence over `autoRotate` when set, for a rotation period shorter than a day.
    */
-  keyActiveLifespan: number;
+  keyActiveLifespan?: number;
   /**
-   * Number of hours allowed to decrypt data encrypted with this key
+   * Number of hours a key still verifies and decrypts after another key replaced it
+   *
+   * Past this delay the key verifies no token and no HMAC, and it is removed from the registry once the data
+   * encrypted with it has been re-encrypted (`webda crypto reencrypt`), see `retireWithoutReencryption`.
+   * It must be longer than the longest lifetime of a token or a session. `0` keeps the replaced keys for ever.
+   *
+   * @default 720
    */
-  keyLifespan: number;
+  keyLifespan?: number;
   /**
-   * Try to rotate keys when they expire in days
+   * Number of days a key signs and encrypts before a new one replaces it, `0` to never rotate
    *
    * @default 30
    */
   autoRotate?: number;
+  /**
+   * Number of seconds between two reads of the stored keys, to learn the rotations of the other instances
+   *
+   * A removed key is still accepted by an instance for this long at most.
+   *
+   * @default 60
+   */
+  keysRefresh?: number;
+  /**
+   * Remove a key past `keyLifespan` even if `webda crypto reencrypt` did not report that the data encrypted with
+   * it was re-encrypted
+   *
+   * Only for an application that stores nothing encrypted with the CryptoService: a value encrypted with a
+   * removed key cannot be read anymore.
+   *
+   * @default false
+   */
+  retireWithoutReencryption?: boolean;
   /**
    * Create first set of key if does not exist
    *
@@ -30,10 +54,10 @@ export class CryptoServiceParameters extends ServiceParameters {
    * Same shape as the registry entry: `{ "current": "<id>", "key_<id>": { publicKey, privateKey, symetric } }`.
    * A relative path is resolved against the application path. Generate one with `webda crypto generate-keys`.
    *
-   * When set, the registry is never read nor written: `autoCreate` and `autoRotate` are ignored and
-   * {@link CryptoService.rotate} fails. Rotate by adding a `key_<id>` to the file and switching `current`, keep
-   * the previous keys as long as data encrypted with them must stay readable. The file is reloaded when it
-   * changes, no restart needed.
+   * When set, the registry is never read nor written and `autoCreate` is ignored. The service never writes the
+   * file on its own: it warns when the current key is older than `autoRotate`, and `webda crypto rotate` adds a
+   * key and switches `current` where the file can be written. Keep the previous keys as long as data encrypted
+   * with them must stay readable. The file is reloaded when it changes, no restart needed.
    */
   keysFile?: string;
   /**
@@ -112,6 +136,9 @@ export class CryptoServiceParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
+    this.autoRotate ??= 30;
+    this.keyLifespan ??= 720;
+    this.keysRefresh ??= 60;
     this.symetricKeyLength ??= 256;
     this.symetricCipher ??= "aes-256-ctr";
     this.asymetricType ??= "rsa";
@@ -145,6 +172,10 @@ export interface KeysDefinition {
    * Symetric
    */
   symetric: string;
+  /**
+   * Creation time in seconds since the epoch, for a key whose id is not the creation time
+   */
+  created?: number;
 }
 /**
  * JWT Options

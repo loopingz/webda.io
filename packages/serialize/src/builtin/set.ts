@@ -1,5 +1,5 @@
 import type { Serializer, SerializerContext } from "../serializer";
-import { checkArray } from "./checks";
+import { checkArray } from "./checks.js";
 
 /**
  * Built-in serializer for Set objects.

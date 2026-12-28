@@ -1,5 +1,5 @@
 import type { Serializer } from "../serializer";
-import { checkBytes } from "./checks";
+import { checkBytes } from "./checks.js";
 
 /**
  * Built-in serializer for ArrayBuffer objects.

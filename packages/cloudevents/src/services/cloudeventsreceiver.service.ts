@@ -313,6 +313,24 @@ export class CloudEventsReceiver<
   /**
    * @override
    */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "allowAnonymous",
+      "allowedUsers",
+      "bearerToken",
+      "dedupe",
+      "dedupeSize",
+      "dedupeTtl",
+      "filters",
+      "requireAuthentication",
+      "strict"
+    ];
+  }
+
+  /**
+   * @override
+   */
   computeParameters(): void {
     super.computeParameters();
     const { bearerToken, requireAuthentication, allowedUsers, allowAnonymous } = this.parameters;

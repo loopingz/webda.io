@@ -238,6 +238,21 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
   protected sweepTimer?: ReturnType<typeof setInterval>;
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "accessTtl",
+      "refreshGrace",
+      "refreshReuseInterval",
+      "refreshTtl",
+      "revocationCacheTtl",
+      "revocationCheck"
+    ];
+  }
+
+  /**
    * Enforce the bearer token scope on every operation. The authorizer is never unregistered, even on stop: a scoped
    * bearer must stay restricted while the service drains or reloads (fail closed). It does nothing for sessions
    * without scopes

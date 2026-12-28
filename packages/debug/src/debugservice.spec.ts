@@ -42,7 +42,9 @@ vi.mock("@webda/core", () => ({
   Service: class {
     parameters: any = {};
     log() {}
+    computeParameters() {}
     resolve() {
+      this.computeParameters();
       return this;
     }
     init() {

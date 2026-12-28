@@ -259,6 +259,23 @@ export class SyncService extends Service<SyncServiceParameters> {
   protected bulkWarned = new Set<string>();
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "maxMutations",
+      "maxQueryLength",
+      "maxScopes",
+      "overlap",
+      "pageSize",
+      "retention",
+      "watchDebounce",
+      "watchKeepAlive"
+    ];
+  }
+
+  /**
    * Check the configured models, then hook their repositories
    * @returns this
    * @throws FatalInitError for a model that cannot be synced: its snapshots would be served

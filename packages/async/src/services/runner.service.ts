@@ -66,6 +66,13 @@ export interface NodeAgentInfo extends AgentInfo {
  */
 export abstract class Runner<T extends RunnerParameters = RunnerParameters> extends Service<T> {
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "actions"];
+  }
+
+  /**
    * Handle this type of action
    * @param type - the action type
    * @returns true if the runner handles it

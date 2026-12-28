@@ -99,6 +99,8 @@ export class CaptchaService<T extends CaptchaServiceParameters = CaptchaServiceP
 
   /** Registered providers indexed by name */
   protected providers: Map<string, CaptchaProvider> = new Map();
+  /** Provider built from the parameters, if any */
+  protected configured?: { name: string; provider: CaptchaProvider };
 
   /** @override */
   static createConfiguration(params: any): CaptchaServiceParameters {
@@ -106,42 +108,66 @@ export class CaptchaService<T extends CaptchaServiceParameters = CaptchaServiceP
   }
 
   /**
-   * Initialize built-in provider from configuration if a secret is provided
-   * @returns this
+   * @override
    */
-  resolve(): this {
-    super.resolve();
-    this.registerConfiguredProvider();
-    return this;
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "expectedAction",
+      "format",
+      "maxTokenLength",
+      "minScore",
+      "provider",
+      "secret",
+      "siteKey",
+      "timeoutMs",
+      "tokenBodyFields",
+      "tokenHeader",
+      "tokenQueryParam",
+      "verifyUrl"
+    ];
   }
 
   /**
-   * Register the provider configured in parameters when `secret` (or custom `verifyUrl`) is present
+   * Build the provider of the configuration, in place of the former one
+   * @override
    */
-  protected registerConfiguredProvider(): void {
+  computeParameters(): void {
+    super.computeParameters();
+    const provider = this.createConfiguredProvider();
+    const former = this.configured;
+    const name = this.parameters.provider;
+    this.configured = provider && { name, provider };
+    const replaced = former !== undefined && this.providers.get(former.name) !== former.provider;
+    if (former && !replaced) {
+      this.providers.delete(former.name);
+    }
+    // The application registered its own in place of the former one: it stays
+    if (provider && !(replaced && former.name === name)) {
+      this.registerProvider(name, provider);
+    }
+  }
+
+  /**
+   * Create the provider configured in parameters when `secret` (or custom `verifyUrl`) is present
+   * @returns the provider, undefined when the parameters do not define one
+   */
+  protected createConfiguredProvider(): CaptchaProvider | undefined {
     const { provider, siteKey, verifyUrl, format, minScore, timeoutMs } = this.parameters;
     if (!this.parameters.secret) {
-      return;
+      return undefined;
     }
     const secret = SecretString.from(this.parameters.secret, `${this.getName()}.secret`);
     switch (provider) {
       case "google":
-        this.registerProvider(
-          "google",
-          new GoogleRecaptchaProvider(secret, { verifyUrl, defaultMinScore: minScore, timeoutMs })
-        );
-        break;
+        return new GoogleRecaptchaProvider(secret, { verifyUrl, defaultMinScore: minScore, timeoutMs });
       case "cloudflare":
-        this.registerProvider("cloudflare", new CloudflareTurnstileProvider(secret, { verifyUrl, timeoutMs }));
-        break;
+        return new CloudflareTurnstileProvider(secret, { verifyUrl, timeoutMs });
       case "hcaptcha":
-        this.registerProvider("hcaptcha", new HCaptchaProvider(secret, { siteKey, verifyUrl, timeoutMs }));
-        break;
+        return new HCaptchaProvider(secret, { siteKey, verifyUrl, timeoutMs });
       default:
-        if (verifyUrl) {
-          this.registerProvider(
-            provider,
-            new HttpCaptchaProvider({
+        return verifyUrl
+          ? new HttpCaptchaProvider({
               name: provider,
               verifyUrl,
               secret,
@@ -150,9 +176,7 @@ export class CaptchaService<T extends CaptchaServiceParameters = CaptchaServiceP
               defaultMinScore: minScore,
               timeoutMs
             })
-          );
-        }
-        break;
+          : undefined;
     }
   }
 

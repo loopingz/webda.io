@@ -53,6 +53,13 @@ export default class AWSSecretsManager<T extends AWSSecretsManagerParameters = A
   _client: SecretsManager;
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "credentials", "endpoint", "region"];
+  }
+
+  /**
    * Create the AWS client
    * @override
    */

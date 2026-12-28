@@ -656,6 +656,13 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "slowQueryLogLevel", "slowQueryMaxLength", "slowQueryThreshold", "typeCheck"];
+  }
+
+  /**
    * Query monitor options applied to the repositories of this store
    * @returns the options for repository query monitoring
    */

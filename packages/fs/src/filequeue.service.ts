@@ -46,10 +46,12 @@ export class FileQueueParameters extends QueueParameters {
     return this;
   }
 
-  /** Set default expiration to 30 seconds and convert to milliseconds. */
-  default() {
-    this.expire = this.expire ?? 30;
-    this.expire *= 1000;
+  /**
+   * Expiration in milliseconds
+   * @returns `expire`, 30 seconds without it
+   */
+  get expireMs(): number {
+    return (this.expire ?? 30) * 1000;
   }
 }
 
@@ -65,11 +67,25 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
   protected waiters = new Set<() => void>();
 
   /**
+   * The messages are in it
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "folder"];
+  }
+
+  /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "expire", "pollInterval", "timeout"];
+  }
+
+  /**
    * Create the storage folder if does not exist
    */
   computeParameters() {
     super.computeParameters();
-    this.parameters.default?.();
     if (!fs.existsSync(this.parameters.folder)) {
       fs.mkdirSync(this.parameters.folder, { recursive: true });
     }
@@ -156,7 +172,7 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
         locks.add(entry);
       }
     }
-    const expireBefore = Date.now() - this.parameters.expire;
+    const expireBefore = Date.now() - this.parameters.expireMs;
     let oldestPath: string | undefined;
     let oldestUid: string | undefined;
     let oldestBirthtime = Infinity;

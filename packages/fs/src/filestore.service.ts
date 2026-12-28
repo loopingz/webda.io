@@ -180,6 +180,14 @@ export class FileStore<K extends FileStoreParameters = FileStoreParameters>
   static EXTENSION = ".json";
 
   /**
+   * The objects are in it
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "folder"];
+  }
+
+  /**
    * Create the storage folder, and its missing parents, if it does not exist
    */
   computeParameters() {

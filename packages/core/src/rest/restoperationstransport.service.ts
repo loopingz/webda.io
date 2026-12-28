@@ -240,6 +240,19 @@ export class RESTOperationsTransport<
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "streamKeepAliveInterval",
+      "webSocketMaxPayload",
+      "webSocketMaxQueuedBytes",
+      "webSocketMaxQueuedMessages"
+    ];
+  }
+
+  /**
    * Resolve the service - set up OpenAPI route if configured
    * @returns this for chaining
    */

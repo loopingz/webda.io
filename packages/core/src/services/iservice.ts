@@ -152,6 +152,19 @@ export abstract class AbstractService<
   }
 
   /**
+   * Names of the parameters whose new value is used as soon as the configuration service changes them: the ones that are
+   * read each time they are needed, or by {@link computeParameters}
+   *
+   * The change of a parameter that is neither here nor in {@link getStartParameters} is applied, with a warning: what the
+   * service did with the former value at its start may last until the next one. A name that is forgotten is then
+   * reported, not ignored.
+   * @returns the names, none by default
+   */
+  getLiveParameters(): string[] {
+    return [];
+  }
+
+  /**
    * All services should be able to resolve themselves
    */
   abstract resolve(): this;

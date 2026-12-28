@@ -345,6 +345,66 @@ export class Mailer<T extends MailerParameters = MailerParameters> extends Abstr
   }
 
   /**
+   * Create the transport again, and resolve the templates again, once the service started
+   * @override
+   */
+  computeParameters(): void {
+    super.computeParameters();
+    this.templatesSource = undefined;
+    if (this._transporter !== undefined) {
+      this.createTransporter();
+    }
+  }
+
+  /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "args",
+      "auth",
+      "authMethod",
+      "buffer",
+      "connectionTimeout",
+      "dkim",
+      "dnsTimeout",
+      "emailTemplateOptions",
+      "greetingTimeout",
+      "host",
+      "ignoreTLS",
+      "jsonTransport",
+      "localAddress",
+      "maxConnections",
+      "maxMessages",
+      "name",
+      "newline",
+      "opportunisticTLS",
+      "path",
+      "pool",
+      "port",
+      "proxy",
+      "rateDelta",
+      "rateLimit",
+      "requireTLS",
+      "secure",
+      "sender",
+      "sendmail",
+      "service",
+      "SES",
+      "skipEncoding",
+      "socketTimeout",
+      "streamTransport",
+      "templates",
+      "templatesEngine",
+      "templateService",
+      "tls",
+      "transport",
+      "url"
+    ];
+  }
+
+  /**
    * Initialize the nodemailer transport from the service parameters
    *
    * @returns this instance after transport creation
@@ -355,12 +415,6 @@ export class Mailer<T extends MailerParameters = MailerParameters> extends Abstr
     // juice reads `tableElements` from its module object, it cannot be set per call
     juice.tableElements = <any>["TABLE"];
     this.createTransporter();
-    this.parameters.load = (params: any = {}) => {
-      MailerParameters.prototype.load.call(this.parameters, params);
-      this.templatesSource = undefined;
-      this.createTransporter();
-      return this.parameters;
-    };
     return this;
   }
 

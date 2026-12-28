@@ -192,7 +192,7 @@ export class AuditService extends Service<AuditServiceParameters> {
   protected entries: AuditEntry[] = [];
 
   /**
-   * Parsed readPermission
+   * Parsed readPermission, undefined without it: nobody has the permission
    */
   protected readPermissionQuery?: QueryValidator;
 
@@ -224,6 +224,23 @@ export class AuditService extends Service<AuditServiceParameters> {
   async stop(): Promise<void> {
     this.unsubscribe();
     await super.stop();
+  }
+
+  /**
+   * Parse `readPermission`
+   * @override
+   */
+  computeParameters(): void {
+    super.computeParameters();
+    const { readPermission } = this.parameters;
+    this.readPermissionQuery = readPermission ? new QueryValidator(readPermission) : undefined;
+  }
+
+  /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "level", "operations", "readPermission"];
   }
 
   /**
@@ -363,11 +380,7 @@ export class AuditService extends Service<AuditServiceParameters> {
    * @returns true if the session matches readPermission
    */
   hasReadPermission(context: OperationContext): boolean {
-    if (!this.parameters.readPermission) {
-      return false;
-    }
-    this.readPermissionQuery ??= new QueryValidator(this.parameters.readPermission);
-    return this.readPermissionQuery.eval(authenticatedSession(context.getSession()));
+    return this.readPermissionQuery?.eval(authenticatedSession(context.getSession())) ?? false;
   }
 
   /**

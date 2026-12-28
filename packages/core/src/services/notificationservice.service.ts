@@ -74,6 +74,13 @@ export default class MultiNotificationService<T extends MultiNotificationParamet
   /**
    * @override
    */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "multiple"];
+  }
+
+  /**
+   * @override
+   */
   resolve(): this {
     super.resolve();
     this.senders = this.parameters.senders.map(s => {

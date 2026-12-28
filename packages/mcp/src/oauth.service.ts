@@ -92,6 +92,13 @@ export class McpOAuthAuthenticator<T extends McpOAuthAuthenticatorParameters = M
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "authorizationServers", "scopesSupported"];
+  }
+
+  /**
    * Mount the metadata routes: the base path, and the RFC 9728 path-suffixed form per resource
    * @returns this
    */

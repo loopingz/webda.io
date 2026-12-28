@@ -123,6 +123,13 @@ export class GoogleAuthentication<T extends GoogleParameters = GoogleParameters>
   /** Client verifying ID tokens: one per service so the Google certificates cache is reused */
   protected verifier?: GoogleVerifier;
 
+  /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "hostedDomain"];
+  }
+
   /** @override */
   async init(): Promise<this> {
     await super.init();

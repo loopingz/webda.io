@@ -36,7 +36,9 @@ vi.mock("@webda/core", () => ({
     log(...args: any[]) {
       logs.push(args);
     }
+    computeParameters() {}
     resolve() {
+      this.computeParameters();
       return this;
     }
     init() {
@@ -241,6 +243,10 @@ class DebugServiceRedactionTest {
         schema: { properties: { password: { type: "string" } } }
       }
     ]);
+    // A change of the redaction applies to the next answer
+    (this.service as any).parameters = {};
+    this.service.computeParameters();
+    assert.notStrictEqual(JSON.parse(await this.api("/api/services"))[0].configuration.table, "[REDACTED:secret]");
   }
 
   @test

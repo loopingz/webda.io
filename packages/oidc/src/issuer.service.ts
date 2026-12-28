@@ -132,6 +132,13 @@ export class OIDCIssuer<T extends OIDCIssuerParameters = OIDCIssuerParameters> e
   protected cryptoService: CryptoService;
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "audiences", "issuer", "name", "tokenTtl"];
+  }
+
+  /**
    * Validate the configuration
    * @override
    */

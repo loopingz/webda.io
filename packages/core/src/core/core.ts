@@ -920,7 +920,9 @@ export class Core implements ICore {
     for (const service in this.services) {
       if (delta[service]) {
         this.log("DEBUG", `Updating ${service} due to configuration change`);
-        if (!this.applyParameters(service, newConfiguration[service])) {
+        if (this.applyParameters(service, newConfiguration[service])) {
+          this.warnUndeclaredParameters(service, Object.keys(delta[service]));
+        } else {
           newConfiguration[service] = this.configuration[service];
           delete delta[service];
         }
@@ -989,6 +991,25 @@ export class Core implements ICore {
           newConfiguration[name][parameter] = former[parameter];
         }
       }
+    }
+  }
+
+  /**
+   * Warn about the parameters that changed and that their service does not declare as followed
+   * @param name - the service name
+   * @param changed - the names of its parameters that changed
+   */
+  protected warnUndeclaredParameters(name: string, changed: string[]): void {
+    const service = this.services[name];
+    if (!service || !isResolved(service)) return;
+    const live = service.getLiveParameters();
+    const undeclared = changed.filter(parameter => !live.includes(parameter));
+    if (undeclared.length > 0) {
+      this.log(
+        "WARN",
+        `${name} may only use the new value of ${undeclared.join(", ")} once the application restarts: ` +
+          "its getLiveParameters() does not name what it follows"
+      );
     }
   }
 

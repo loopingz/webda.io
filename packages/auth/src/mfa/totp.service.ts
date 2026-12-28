@@ -58,6 +58,22 @@ export class TotpService extends SecondFactorService<TotpParameters> {
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "algorithm",
+      "digits",
+      "issuer",
+      "period",
+      "recoveryCodes",
+      "throttle",
+      "window"
+    ];
+  }
+
+  /**
    * Check a submitted code against the TOTP secret, confirmed or pending
    * @param mfa - the MFA behavior
    * @param code - code submitted by user

@@ -651,6 +651,13 @@ export class MigrationStore<
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "batchSize", "leaseDuration", "statusRefreshInterval", "verify"];
+  }
+
+  /**
    * Initialize the MigrationStore, load existing migration status from the Registry,
    * and register the leader background migration runner if `autoStart` is enabled.
    * @returns this for chaining

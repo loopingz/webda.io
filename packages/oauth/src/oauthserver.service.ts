@@ -390,6 +390,42 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     return [...super.getStartParameters(), "url", "clientMetadataMaxRequests"];
   }
 
+  /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "accessTtl",
+      "clientMetadataCacheTtl",
+      "clientMetadataDocuments",
+      "clientMetadataHosts",
+      "clientMetadataPorts",
+      "clientMetadataRateLimit",
+      "clientMetadataRateWindow",
+      "clientMetadataStaleTtl",
+      "clientMetadataTimeout",
+      "clients",
+      "consentUrl",
+      "devicePollInterval",
+      "deviceUrl",
+      "issuer",
+      "loginUrl",
+      "refreshTtl",
+      "registration",
+      "registrationIdleTtl",
+      "registrationRateLimit",
+      "registrationRateWindow",
+      "registrationRedirectPatterns",
+      "registrationUnusedTtl",
+      "rememberConsent",
+      "rememberConsentTtl",
+      "resources",
+      "resultUrl",
+      "scopesSupported"
+    ];
+  }
+
   /** @override */
   resolve(): this {
     super.resolve();

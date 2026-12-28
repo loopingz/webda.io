@@ -385,6 +385,26 @@ export abstract class OAuthProvider<
     return `webda_oauth_${this.providerName}`;
   }
 
+  /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "access_type",
+      "allowedEmailDomains",
+      "audiences",
+      "auth_options",
+      "authorized_uris",
+      "client_id",
+      "client_secret",
+      "redirect_uri",
+      "redirects",
+      "scope",
+      "trustEmailVerification"
+    ];
+  }
+
   /** @override */
   resolve(): this {
     super.resolve();

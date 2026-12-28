@@ -1789,6 +1789,13 @@ export abstract class BinaryService<
   protected hookedModels: Set<string> = new Set();
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "maxBinaries", "maxFileSize", "maxUploadSize", "urlExpiry"];
+  }
+
+  /**
    * Listen to the deletion of every model owning a binary attribute that this service stores
    *
    * Exactly one service owns an attribute: the one `getBinaryStore` resolves, so several binary services never

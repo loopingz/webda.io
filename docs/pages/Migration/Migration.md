@@ -1344,9 +1344,18 @@ await runAsSystem(async () => {
 
 `reinit()` does not exist anymore. After a change, a service gets its new parameters and its `computeParameters()` is called
 again: move there what your `reinit()` computed, see
-[Configuration changes](../Modules/core/Lifecycle.md#configuration-changes). The services of Webda follow the change of a
-secret, of a limit and of a list of trusted addresses. The parameters of a connection (address and credentials of a database
-or of a message broker), of a listening server (port, certificates) and the models of a store need a restart: a warning says it.
+[Configuration changes](../Modules/core/Lifecycle.md#configuration-changes). A change that needs a restart is always
+reported:
+
+- the parameters of a connection (address and credentials of a database or of a message broker), of a listening server
+  (port, certificates), the models of a store and the `operations` of a transport (REST, gRPC, MCP) keep their former value:
+  `The new value of operations of RESTService is only used once the application restarts`;
+- any other parameter that the service does not declare as followed gets its new value, and may keep an effect of the former
+  one: `PrometheusService may only use the new value of portNumber once the application restarts`.
+
+The parameters without warning are followed: the lists of trusted addresses, the limits of the HTTP server, the client and
+CAPTCHA secrets, the permission to read the audit log. **Declare the ones of your own services** in `getLiveParameters()`: without
+it, each change of them is reported.
 
 A configuration that a service refuses does not replace its former parameters, and an error is logged.
 

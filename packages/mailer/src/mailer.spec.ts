@@ -149,8 +149,13 @@ class MailerTest extends MailerTestBase {
     assert.strictEqual(this.mailer._transporter.options.host, "127.0.0.1");
     assert.strictEqual(this.mailer._transporter.options.port, 2525);
     assert.strictEqual(this.mailer._transporter.options.secure, false);
-    this.mailer.parameters.load();
-    assert.strictEqual(this.mailer._transporter.options.host, "127.0.0.1");
+    this.mailer.parameters.load({ host: "127.0.0.2" });
+    this.mailer.computeParameters();
+    assert.strictEqual(this.mailer._transporter.options.host, "127.0.0.2");
+    // Not before the start
+    const stopped: any = new Mailer("Stopped", new MailerParameters().load({}));
+    stopped.computeParameters();
+    assert.strictEqual(stopped._transporter, undefined);
   }
 
   @test

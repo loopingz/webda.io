@@ -364,13 +364,27 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
   }
 
   /**
+   * An invalid network stops the application, or keeps the former networks
+   * @override
+   */
+  computeParameters(): void {
+    super.computeParameters();
+    this.getNetworkChecker();
+  }
+
+  /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "allowedSubnets", "partitionHistogram", "token"];
+  }
+
+  /**
    * Resolve operation
    * @returns the result
    */
   resolve() {
     super.resolve();
-    // Before the port opens: an invalid network must stop the application, not fail each scrape
-    this.getNetworkChecker();
     this.parameters.with(parameters => {
       register.setDefaultLabels(parameters.labels);
       if (!parameters.portNumber) {

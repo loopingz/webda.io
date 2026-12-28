@@ -278,6 +278,13 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "redirectUris"];
+  }
+
+  /**
    * Add the Request listeners
    * @returns this
    */

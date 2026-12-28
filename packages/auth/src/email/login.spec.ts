@@ -570,4 +570,22 @@ class EmailLoginTest extends EmailTest {
     }
     await register("policy3@x.com");
   }
+
+  @test
+  async aChangeOfTheThrottleAppliesToThePasswordChange() {
+    const provider: any = this.email;
+    const { throttle } = provider.getParameters();
+    const user = (await this.op<any>("Auth.Email.Register", { email: "limit@x.com", password: "longenough" })).user;
+    const load = () => this.auth.getUserModel().ref(user.uuid).get() as Promise<any>;
+    const change = async () => (await load()).password.change("not this one", "another-pass");
+    try {
+      provider.getParameters().throttle = { ...throttle, failedBeforeDelay: 1 };
+      provider.computeParameters();
+      await assert.rejects(change, { code: "FORBIDDEN" });
+      await assert.rejects(change, (err: any) => err.getResponseCode() === 429);
+    } finally {
+      provider.getParameters().throttle = throttle;
+      provider.computeParameters();
+    }
+  }
 }

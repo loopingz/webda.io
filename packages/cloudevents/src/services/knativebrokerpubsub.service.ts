@@ -120,6 +120,13 @@ export class KnativeBrokerPubSub<
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "brokerUrl", "headers", "timeout"];
+  }
+
+  /**
    * The emitter posting to the Broker
    *
    * @returns the emitter

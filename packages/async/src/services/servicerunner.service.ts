@@ -136,6 +136,13 @@ export class ServiceRunnerParameters extends RunnerParameters {
  */
 export default class ServiceRunner<T extends ServiceRunnerParameters = ServiceRunnerParameters> extends Runner<T> {
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "logFormat", "logSaveDelay"];
+  }
+
+  /**
    * Rebuild an operation context if the action was loaded from a store
    * @param context - the stored context
    * @param system - the action runs as the system

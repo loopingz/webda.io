@@ -303,6 +303,13 @@ export class OtelService<T extends OtelServiceParameters = OtelServiceParameters
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "trustedTraceSources"];
+  }
+
+  /**
    * Start the SDK as early as possible so instrumentations are in place
    * @returns this
    */

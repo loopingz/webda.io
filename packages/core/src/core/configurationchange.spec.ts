@@ -17,6 +17,12 @@ import { MemoryLoggerService } from "../loggers/memory.service.js";
 import { Router } from "../rest/router.service.js";
 import { MemoryStore } from "../stores/memory.service.js";
 import { CorsOriginFilter } from "../rest/originfilter.js";
+import { OperationsTransport, OperationsTransportParameters } from "../services/operationstransport.js";
+import { OperationIdTransport, OperationIdTransportParameters } from "../rest/operationstransport.service.js";
+import { AuditService, AuditServiceParameters } from "../services/audit.model.js";
+import { PrometheusParameters, PrometheusService } from "../services/prometheus.service.js";
+import { MemoryQueue, MemoryQueueParameters } from "../queues/memoryqueue.service.js";
+import { registerOperation } from "./operations.js";
 
 /** Parameters of a service that refuses a value */
 class GateParameters extends ServiceParameters {
@@ -28,6 +34,8 @@ class GateParameters extends ServiceParameters {
   key?: string | SecretString;
   /** Address it connects to */
   address?: string;
+  /** A parameter that the service forgot to declare */
+  region?: string;
 
   /** @override */
   load(params: any = {}): this {
@@ -55,11 +63,24 @@ class Gate extends Service<GateParameters> {
   getStartParameters(): string[] {
     return ["address"];
   }
+
+  /** @override */
+  getLiveParameters(): string[] {
+    return ["allowed", "enforce", "key"];
+  }
+}
+
+/** A transport that exposes its operations when it starts */
+class StartTransport extends OperationsTransport {
+  /** @override */
+  exposeOperation(): void {}
 }
 
 @suite
 class ConfigurationChangeTest extends WebdaApplicationTest {
   gate: Gate;
+  /** Names of the services of the test */
+  added: string[] = [];
 
   /** @override */
   getTestConfiguration(): any {
@@ -75,6 +96,17 @@ class ConfigurationChangeTest extends WebdaApplicationTest {
     });
   }
 
+  /** The next test does not change the services of this one */
+  async afterEach() {
+    const core: any = useCore();
+    core.configuration = { ...core.configuration };
+    for (const name of this.added.splice(0)) {
+      delete core.configuration[name];
+      delete core.services[name];
+    }
+    await super.afterEach();
+  }
+
   /**
    * Add a service and its configuration
    * @param name - the service name
@@ -85,7 +117,9 @@ class ConfigurationChangeTest extends WebdaApplicationTest {
    */
   add<T extends Service>(name: string, service: T, configuration: any, resolve: boolean = true): T {
     const core: any = useCore();
-    core.configuration = { ...core.configuration, [name]: { type: name, ...configuration } };
+    this.added.push(name);
+    const { parameters } = core.applicationConfiguration;
+    core.configuration = { ...core.configuration, [name]: { type: name, ...parameters, ...configuration } };
     this.registerService(service, name);
     if (resolve) service.resolve();
     return service;
@@ -181,6 +215,101 @@ class ConfigurationChangeTest extends WebdaApplicationTest {
   }
 
   @test
+  aParameterThatIsNotDeclaredIsReported() {
+    const warning =
+      "WARN Gate may only use the new value of region once the application restarts: " +
+      "its getLiveParameters() does not name what it follows";
+    assert.deepStrictEqual(this.change("Gate", { allowed: ["b"], key: "k1", region: "eu" }), [warning]);
+    assert.strictEqual(this.gate.getParameters().region, "eu");
+    // Said for a change, not for a value that stays
+    assert.deepStrictEqual(this.change("Gate", { allowed: ["c"], key: "k1", region: "eu" }), []);
+    // Its removal is a change, a refused one is not
+    assert.match(this.change("Gate", { allowed: ["*"], region: "us" }).join(), /^ERROR Gate refuses[^\n]*\*$/);
+    assert.deepStrictEqual(this.change("Gate", { allowed: ["c"], key: "k1" }), [warning]);
+    // Of an application service that declares nothing
+    this.add("Plain", new (class extends Service {})("Plain", new ServiceParameters().load({})), {});
+    assert.match(
+      this.change("Plain", { size: 1, color: "red" }).join(),
+      /Plain may only use the new value of size, color/
+    );
+  }
+
+  @test
+  operationsOfTheTransports() {
+    const transport = this.add(
+      "Transport",
+      new StartTransport("Transport", new OperationsTransportParameters().load({})),
+      {}
+    );
+    const messages = this.change("Transport", { operations: ["*", "!User.Delete"] });
+    assert.deepStrictEqual(messages, [
+      "WARN The new value of operations of Transport is only used once the application restarts"
+    ]);
+    // The rules and the served operations still agree
+    assert.deepStrictEqual(transport.getParameters().operations, ["*"]);
+    const byId = this.add(
+      "ById",
+      new OperationIdTransport("ById", new OperationIdTransportParameters().load({ url: "/ops" })),
+      { url: "/ops" }
+    );
+    registerOperation("Change.Test", { service: "ById", method: "list" });
+    assert.ok(byId["isServed"]("Change.Test"));
+    assert.deepStrictEqual(this.change("ById", { url: "/ops", operations: ["*", "!Change.Test"] }), []);
+    assert.ok(!byId["isServed"]("Change.Test"));
+  }
+
+  @test
+  async thePermissionToReadTheAuditFollows() {
+    const audit = this.add(
+      "Audit",
+      new AuditService("Audit", new AuditServiceParameters().load({ readPermission: "roles CONTAINS 'support'" })),
+      { readPermission: "roles CONTAINS 'support'" }
+    );
+    const can = (...roles: string[]) => {
+      const session: any = { userId: "u", roles, isLogged: () => true };
+      return audit.hasReadPermission(<any>{ getSession: () => session });
+    };
+    assert.deepStrictEqual([can("support"), can("admin")], [true, false]);
+    assert.deepStrictEqual(this.change("Audit", { readPermission: "roles CONTAINS 'admin'" }), []);
+    assert.deepStrictEqual([can("support"), can("admin")], [false, true]);
+    assert.match(this.change("Audit", { readPermission: "roles CONTAINS" }).join(), /Audit refuses/);
+    assert.deepStrictEqual([can("support"), can("admin")], [false, true]);
+    this.change("Audit", {});
+    assert.deepStrictEqual([can("support"), can("admin")], [false, false]);
+    await audit.stop();
+  }
+
+  @test
+  prometheusRefusesAnInvalidNetwork() {
+    const parameters = () =>
+      new PrometheusParameters().load({ includeNodeMetrics: false, includeRequestMetrics: false });
+    const metrics = this.add("Metrics", new PrometheusService("Metrics", parameters()), {
+      includeNodeMetrics: false,
+      includeRequestMetrics: false
+    });
+    const base = { includeNodeMetrics: false, includeRequestMetrics: false };
+    assert.deepStrictEqual(this.change("Metrics", { ...base, allowedSubnets: ["10.0.0.0/8"] }), []);
+    assert.ok(metrics.isScraperAllowed("10.1.1.1") && !metrics.isScraperAllowed("192.168.1.1"));
+    assert.match(this.change("Metrics", { ...base, allowedSubnets: ["10.0.0.0/99"] }).join(), /Metrics refuses/);
+    assert.ok(metrics.isScraperAllowed("10.1.1.1") && !metrics.isScraperAllowed("192.168.1.1"));
+    assert.match(this.change("Metrics", { ...base, portNumber: 9999, url: "/m" }).join(), /portNumber, url/);
+  }
+
+  @test
+  queuesAndLoggersFollow() {
+    const queue: any = this.add("Queue", new MemoryQueue("Queue", <any>new MemoryQueueParameters().load({})), {});
+    assert.deepStrictEqual(this.change("Queue", { workerDelayer: { type: "linear", interval: 7 } }), []);
+    assert.strictEqual(queue.delayer(1), 7);
+    const output = useWorkerOutput();
+    output.addLogProducerLine = false;
+    this.add("Lines", new LoggerService("Lines", <any>new ServiceParameters().load({})), {});
+    this.change("Lines", { addLogProducerLine: true });
+    assert.strictEqual(output.addLogProducerLine, true);
+    this.change("Lines", {});
+    assert.strictEqual(output.addLogProducerLine, false);
+  }
+
+  @test
   servicesNotStartedAndForeignParameters() {
     // Only created: it computes its parameters when it is resolved
     const created = this.add("Created", new Gate("Created", new GateParameters().load({})), {}, false);
@@ -242,6 +371,10 @@ class ConfigurationChangeTest extends WebdaApplicationTest {
     assert.strictEqual(node.maxConnections, 12);
     assert.strictEqual(node.requestTimeout, 0);
     assert.match(this.change("Web", { port: 1234 }).join(), /new value of port of Web/);
+    // Removed from the configuration, the limits of Node.js are back
+    this.change("Web", {});
+    assert.strictEqual(node.maxConnections, undefined);
+    assert.strictEqual(node.requestTimeout, 300000);
     server["server"] = undefined as any;
 
     const certificates = this.add(

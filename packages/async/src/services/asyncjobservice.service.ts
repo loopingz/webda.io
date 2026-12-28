@@ -406,6 +406,13 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "fallbackOnFirst", "logsLimit", "onlyHttpHook", "remoteHook"];
+  }
+
+  /**
    * Resolve operation
    * @inheritdoc
    * @returns this

@@ -324,6 +324,13 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "acceptUnsigned", "maxMembers", "messageWindow", "unsyncCodeAlert"];
+  }
+
+  /**
    * Subscribe to model, service, and store events for cross-instance replication
    * @returns this instance for chaining
    */

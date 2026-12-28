@@ -42,8 +42,11 @@ class OperationExclusionsTest extends WebdaApplicationTest {
   aNewConfigurationReplacesTheExclusions() {
     const services = Object.fromEntries(LISTS.map(name => [name, { operations: ["!Audit.Actor"] }]));
     (useCore() as any).updateConfiguration({ services });
-    for (const name of LISTS) {
+    for (const name of ["Operations", "Audit"]) {
       assert.strictEqual(this.isIncluded(name, "Audit.Actor"), false, name);
     }
+    // Its routes are created at the start: its list still tells what it serves
+    assert.strictEqual(this.isIncluded("REST", "Audit.Actor"), true);
+    assert.strictEqual(this.isIncluded("REST", "Audit.Query"), false);
   }
 }

@@ -320,15 +320,23 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
    */
   readonly providerName = "email";
 
-  /** @override */
-  resolve(): this {
-    super.resolve();
-    registerPasswordThrottle(this.attemptThrottle());
-    return this;
+  /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "allowedEmailDomains",
+      "deviceCookie",
+      "hashing",
+      "password",
+      "throttle",
+      "trustEmailVerification"
+    ];
   }
 
   /**
-   * Set the policy and the hashing of the passwords
+   * Set the policy, the hashing and the throttle of the passwords
    * @override
    */
   computeParameters(): void {
@@ -341,6 +349,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
         : { validate: async p => regexp.test(p) }
     );
     registerPasswordHashing(this.parameters.hashing);
+    registerPasswordThrottle(this.attemptThrottle());
   }
 
   /** @override */

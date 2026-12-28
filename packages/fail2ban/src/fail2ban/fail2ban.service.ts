@@ -286,6 +286,25 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "allowIps",
+      "allowUsers",
+      "enabled",
+      "ignoreOperations",
+      "ignorePaths",
+      "ipv6PrefixLength",
+      "maxCaptchaFailures",
+      "requireCaptchaOperations",
+      "requireCaptchaPaths",
+      "rules"
+    ];
+  }
+
+  /**
    * Register the OperationAuthorizer and subscribe to operation and HTTP result events
    * @returns this
    */

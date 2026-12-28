@@ -200,6 +200,13 @@ export class RelationIntegrity<T extends RelationIntegrityParameters = RelationI
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "concurrency", "maxDepth"];
+  }
+
+  /**
    * Listen to the repositories: the stores are initialized first, their repositories are registered
    * @returns this
    */

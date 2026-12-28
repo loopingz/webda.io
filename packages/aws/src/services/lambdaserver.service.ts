@@ -135,6 +135,21 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
   /**
    * @override
    */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "hostHeader",
+      "lambdaRequestHeader",
+      "requestLimit",
+      "schemeHeader",
+      "trustedProxies",
+      "waitForEmptyEventLoop"
+    ];
+  }
+
+  /**
+   * @override
+   */
   computeParameters(): void {
     super.computeParameters();
     this.isProxyTrusted = createSubnetChecker(this.parameters.trustedProxies);

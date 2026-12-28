@@ -99,6 +99,13 @@ export class FeatureFlagsService extends Service<FeatureFlagsServiceParameters> 
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "defaultValue", "flags", "operations"];
+  }
+
+  /**
    * Resolve service dependencies and register provider
    * @returns this
    */

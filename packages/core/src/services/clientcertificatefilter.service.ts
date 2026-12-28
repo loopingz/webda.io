@@ -46,6 +46,13 @@ export class ClientCertificateFilter<T extends ClientCertificateFilterParameters
   /** Compiled `paths` */
   protected patterns?: RegExp[];
 
+  /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "paths"];
+  }
+
   /** @override */
   computeParameters(): void {
     super.computeParameters();

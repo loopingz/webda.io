@@ -307,6 +307,26 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "allowedHosts",
+      "allowedOrigins",
+      "forwardHeaders",
+      "listOutOfScopeTools",
+      "maxAnonymousCalls",
+      "maxCallerCalls",
+      "maxOutputBytes",
+      "maxSessionCalls",
+      "maxSessions",
+      "serverName",
+      "serverVersion"
+    ];
+  }
+
+  /**
    * Build registries, mount the HTTP route and start session eviction
    * @returns this
    */

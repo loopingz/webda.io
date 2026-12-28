@@ -110,6 +110,14 @@ export abstract class OperationsTransport<
   }
 
   /**
+   * The operations are exposed when the transport starts
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "operations"];
+  }
+
+  /**
    * Initialize the transport by exposing all non-hidden operations
    * @returns this for chaining
    */

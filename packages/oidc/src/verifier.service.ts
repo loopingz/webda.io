@@ -371,6 +371,20 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
   protected verifyCounter: Counter<string>;
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "audience",
+      "clockTolerance",
+      "maxResponseSize",
+      "maxTokenAge",
+      "trustedIssuers"
+    ];
+  }
+
+  /**
    * Register as a Bearer resolver
    * @returns this
    */

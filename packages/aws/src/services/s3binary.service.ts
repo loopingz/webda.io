@@ -245,6 +245,22 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
   private sweepTimer?: ReturnType<typeof setInterval>;
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "allowedEndpoints",
+      "credentialProfiles",
+      "credentials",
+      "endpoint",
+      "forcePathStyle",
+      "prefix",
+      "region"
+    ];
+  }
+
+  /**
    * Start sweeping the stale pending uploads every `pendingTimeout / 4`
    * @override
    * @returns this
@@ -282,6 +298,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
     super.computeParameters();
     this._s3Config = getAWSClientConfig(this.parameters);
     this._s3 = new S3(this._s3Config);
+    this.contentClients.clear();
   }
 
   /**

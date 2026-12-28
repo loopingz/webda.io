@@ -59,6 +59,13 @@ export class SnsSmsSender<T extends SnsSmsSenderParameters = SnsSmsSenderParamet
   client: SNSClient;
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "credentials", "endpoint", "originationNumber", "region", "senderId"];
+  }
+
+  /**
    * Create the AWS client
    * @override
    */

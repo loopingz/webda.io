@@ -121,6 +121,20 @@ export class AzureFunctionServer extends Service<AzureFunctionServerParameters> 
   /**
    * @override
    */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "hostHeader",
+      "requestIdHeader",
+      "requestLimit",
+      "schemeHeader",
+      "trustedProxies"
+    ];
+  }
+
+  /**
+   * @override
+   */
   computeParameters(): void {
     super.computeParameters();
     this.isProxyTrusted = createSubnetChecker(this.parameters.trustedProxies);

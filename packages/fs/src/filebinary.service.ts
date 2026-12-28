@@ -206,6 +206,14 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
   }
 
   /**
+   * The files are in it
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "folder"];
+  }
+
+  /**
    * Create the storage folder if needed
    */
   computeParameters() {

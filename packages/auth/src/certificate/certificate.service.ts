@@ -210,6 +210,23 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
   /** Compiled `allowedSubjects` */
   protected subjectPatterns = new Map<string, RegExp>();
 
+  /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "allowedIssuers",
+      "allowedSubjects",
+      "authorities",
+      "autoRegister",
+      "cacheTtl",
+      "identityField",
+      "mode",
+      "roles"
+    ];
+  }
+
   /** @override */
   resolve(): this {
     super.resolve();

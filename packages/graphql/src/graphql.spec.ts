@@ -1658,7 +1658,16 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     assert.strictEqual(this.service.wss.options.maxPayload, 2048);
     this.service.getParameters().limits = limits;
     this.service.computeParameters();
-    assert.deepStrictEqual(this.service.getStartParameters(), ["url", "introspection", "exposeGraphiQL"]);
+    assert.deepStrictEqual(this.service.getStartParameters(), [
+      "models",
+      "nameTransfomer",
+      "operationNaming",
+      "operations",
+      "queryMethod",
+      "url",
+      "introspection",
+      "exposeGraphiQL"
+    ]);
     assert.strictEqual(GraphQLService.createConfiguration({ limits: { depth: 5 } }).limits.depth, 5);
     assert.strictEqual(GraphQLService.createConfiguration({}).limits.fields, 1000);
   }

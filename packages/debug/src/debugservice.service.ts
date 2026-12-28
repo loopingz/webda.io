@@ -263,6 +263,13 @@ export class DebugService extends Service<DebugServiceParameters> {
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "captureBinaryPreview", "captureBodyLimit", "captureRequests", "redaction"];
+  }
+
+  /**
    * Read what the debug server needs from the application
    *
    * Nothing is captured here: requests and logs are only kept while the debug server runs
@@ -273,6 +280,15 @@ export class DebugService extends Service<DebugServiceParameters> {
     // The HTTP handler runs outside the application's async context, so the
     // framework version is read here, where useApplication() is available.
     this.frameworkVersion = frameworkVersion();
+    return this;
+  }
+
+  /**
+   * Create the redactors
+   * @override
+   */
+  computeParameters(): void {
+    super.computeParameters();
     const redaction = this.parameters?.redaction;
     this.redactor = new Redactor(redaction);
     // A JSON text has fewer values than characters
@@ -284,7 +300,6 @@ export class DebugService extends Service<DebugServiceParameters> {
       maxDepth: 200,
       ...redaction
     });
-    return this;
   }
 
   /**

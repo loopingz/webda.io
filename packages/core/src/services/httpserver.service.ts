@@ -835,19 +835,29 @@ export class HttpServer<
   }
 
   /**
+   * Limits that Node.js gave to the server: they are back when the configuration does not set them anymore
+   */
+  private nodeLimits?: { server: Server; requestTimeout: number; limits: Record<string, number | undefined> };
+
+  /**
    * Give the limits of the parameters to the Node.js server
    * @param server - the server
    * @param params - the server parameters
    */
   private applyLimits(server: Server, params: HttpServerParameters): void {
+    if (this.nodeLimits?.server !== server) {
+      const { requestTimeout } = server;
+      const limits = Object.fromEntries(SERVER_LIMITS.map(limit => [limit, server[limit]]));
+      this.nodeLimits = { server, requestTimeout, limits };
+    }
+    const { requestTimeout, limits } = this.nodeLimits;
     // Node.js has its own limit for HTTP/1 requests, 5 minutes: it must not be shorter than the configured one
     const bodyTimeout = getBodyTimeout(params.requestTimeout);
-    if (bodyTimeout === 0 || bodyTimeout > server.requestTimeout) {
-      server.requestTimeout = bodyTimeout;
-    }
+    server.requestTimeout = bodyTimeout === 0 || bodyTimeout > requestTimeout ? bodyTimeout : requestTimeout;
     for (const limit of SERVER_LIMITS) {
-      if (params[limit] !== undefined) {
-        server[limit] = params[limit];
+      const value = params[limit] ?? limits[limit];
+      if (server[limit] !== value) {
+        server[limit] = value!;
       }
     }
     // Node.js applies it to the HTTP/1 connections and to the HTTP/2 sessions
@@ -882,6 +892,30 @@ export class HttpServer<
       "clientCrl",
       "clientAuth",
       "onUnhandledRejection"
+    ];
+  }
+
+  /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "clientCertHeader",
+      "clientCertHeaderFormat",
+      "connectionTimeout",
+      "defaultHeaders",
+      "headersTimeout",
+      "healthDetails",
+      "healthPath",
+      "keepAliveTimeout",
+      "maxConnections",
+      "maxRequestsPerSocket",
+      "requestLimit",
+      "requestTimeout",
+      "shutdownGracePeriod",
+      "trustedProxies",
+      "upgradeTimeout"
     ];
   }
 

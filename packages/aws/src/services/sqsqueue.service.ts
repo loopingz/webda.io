@@ -81,6 +81,21 @@ export default class SQSQueue<T = any, K extends SQSQueueParameters = SQSQueuePa
   sqs: SQS;
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "credentials",
+      "endpoint",
+      "MessageGroupId",
+      "queue",
+      "region",
+      "WaitTimeSeconds"
+    ];
+  }
+
+  /**
    * Create the SQS client
    * @returns this
    */

@@ -3,7 +3,7 @@ import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import { HttpContext, OperationContext, SecretString, WebdaError } from "@webda/core";
 import * as assert from "node:assert";
 import { readFileSync } from "node:fs";
-import { CaptchaService } from "./captcha.service.js";
+import { CaptchaService, CaptchaServiceParameters } from "./captcha.service.js";
 import {
   CaptchaProvider,
   CloudflareTurnstileProvider,
@@ -322,6 +322,40 @@ class CaptchaTest extends WebdaApplicationTest {
     const header = await context({ captchaToken: 5 }, { "x-captcha-token": "header" });
     assert.strictEqual((await captcha.verifyContext(header)).success, true);
     assert.deepStrictEqual(tokens, ["x".repeat(20), "header"]);
+  }
+
+  @test
+  async theProviderFollowsTheConfiguration() {
+    const service = new CaptchaService(
+      "Captcha",
+      new CaptchaServiceParameters().load({ provider: "google", secret: "former", minScore: 0.1 })
+    );
+    service.resolve();
+    const change = (params: any) => {
+      service.getParameters().unset(["secret", "minScore", "verifyUrl"]);
+      service.getParameters().load(params);
+      service.computeParameters();
+    };
+    const config = () => (service.getProvider() as any).config;
+    change({ provider: "google", secret: "new", minScore: 0.9 });
+    assert.strictEqual(config().secret, "new");
+    assert.strictEqual(config().defaultMinScore, 0.9);
+    // The provider that the configuration does not name anymore is not served
+    change({ provider: "hcaptcha", secret: "other" });
+    assert.ok(service.getProvider() instanceof HCaptchaProvider);
+    assert.ok(!service.hasProvider("google"));
+    // Without secret, nothing is accepted with the former one
+    change({ provider: "hcaptcha" });
+    assert.ok(!service.hasProvider());
+    // The one that the application registers in place of the configured one stays
+    change({ provider: "google", secret: "sec" });
+    const own: any = { verify: async () => ({ success: true, provider: "own" }) };
+    service.registerProvider("google", own);
+    change({ provider: "google", secret: "sec2" });
+    assert.strictEqual(service.getProvider(), own);
+    change({ provider: "custom", secret: "sec2" });
+    assert.ok(!service.hasProvider());
+    assert.strictEqual(service.getProvider("google"), own);
   }
 
   @test

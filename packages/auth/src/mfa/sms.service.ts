@@ -90,6 +90,22 @@ export class SmsMfaService extends SecondFactorService<SmsMfaParameters> {
   protected sender: SmsSender;
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "app",
+      "digits",
+      "message",
+      "recoveryCodes",
+      "resendDelay",
+      "throttle",
+      "ttl"
+    ];
+  }
+
+  /**
    * Resolve the SMS sender service
    * @returns this
    */

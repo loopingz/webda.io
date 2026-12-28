@@ -405,6 +405,13 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "attachments", "maxStale", "policies", "reloadDelay", "scope"];
+  }
+
+  /**
    * Register the authorizer
    * @returns this
    */

@@ -347,6 +347,29 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "abandonedRunTimeout",
+      "answeredStreamTimeout",
+      "maxAbandonedRuns",
+      "maxAbandonedRunsPerClient",
+      "maxCallDuration",
+      "maxCallsPerClient",
+      "maxConcurrentCalls",
+      "maxConnectionsPerClient",
+      "maxQueuedBytes",
+      "maxQueuedMessages",
+      "maxStreamDuration",
+      "maxStreamsPerClient",
+      "requestTimeout",
+      "streamIdleTimeout"
+    ];
+  }
+
+  /**
    * Initialize the gRPC transport: load proto, build RPC map, hook into HTTP/2.
    * @returns a promise resolving to this service instance once initialization is complete
    */

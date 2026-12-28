@@ -102,6 +102,11 @@ export class GateService extends Service<GateParameters> {
     return [...super.getStartParameters(), "address"];
   }
 
+  // Read at each use, by computeParameters(), or by the listener below
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "allowed", "keysUrl"];
+  }
+
   async init(): Promise<this> {
     await super.init();
     this.keys = await loadKeys(this.parameters.keysUrl);
@@ -120,6 +125,11 @@ export class GateService extends Service<GateParameters> {
 - A parameter that is not in the configuration anymore has its default value again.
 - `getStartParameters()` lists the parameters that are only read at the start, such as the ones of a connection: a new
   value is not applied, and a `WARN` says that it waits for the next start.
+- `getLiveParameters()` lists the ones that the service follows. A parameter that is in neither list is applied with a
+  `WARN`: the service may have read the former value at its start and still use it. A new parameter is then reported until
+  you check that it is followed.
+- A package that defines services can compare both lists with its module in a test, with `getParameterChanges()` of
+  `@webda/core/lib/test/index.js`: a name that is not a parameter fails, and so does a parameter that you did not classify.
 
 ### 5. `stop(): Promise<void>`
 

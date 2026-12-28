@@ -128,6 +128,13 @@ export class LambdaCaller<T extends LambdaCallerParameters = LambdaCallerParamet
   protected client: Lambda;
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "arn", "credentials", "endpoint", "region"];
+  }
+
+  /**
    * Create the Lambda client
    * @override
    */

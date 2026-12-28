@@ -2393,6 +2393,13 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   /**
    * @override
    */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "limits", "maxOperationsPerRequest"];
+  }
+
+  /**
+   * @override
+   */
   async init(): Promise<this> {
     await super.init();
     // If not define then fallback to debug mode

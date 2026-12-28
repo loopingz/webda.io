@@ -367,6 +367,13 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "csrfOrigins", "website"];
+  }
+
+  /**
    * Return the route for model
    * @param model - the model to use
    * @returns the result

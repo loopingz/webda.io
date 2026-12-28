@@ -200,6 +200,13 @@ export default class KubeRunner<T extends KubeRunnerParameters = KubeRunnerParam
   }
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "config", "context", "jobImage", "jobResources"];
+  }
+
+  /**
    * Create the client
    * @override
    */

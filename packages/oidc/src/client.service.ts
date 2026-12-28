@@ -95,6 +95,13 @@ export class OIDCClient<T extends OIDCClientParameters = OIDCClientParameters> e
   protected pending = new Map<string, Promise<SourcedToken>>();
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "refreshMargin"];
+  }
+
+  /**
    * Create the token source
    * @returns this
    */

@@ -416,6 +416,21 @@ export class InvitationService<
   model: any;
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "autoAccept",
+      "mapFields",
+      "maxInvitations",
+      "maxNotificationsPerAddress",
+      "maxNotificationsPerInviter",
+      "notificationWindow"
+    ];
+  }
+
+  /**
    * Register invitation routes and event listeners on the authentication service
    * @returns this instance for chaining
    */

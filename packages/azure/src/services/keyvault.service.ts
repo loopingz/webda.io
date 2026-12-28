@@ -170,6 +170,13 @@ export class AzureKeyVault extends Service<AzureKeyVaultParameters> implements C
   protected client!: SecretClient;
 
   /**
+   * @override
+   */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "clientId", "clientSecret", "endpoint", "keyId", "tenantId", "vaultUrl"];
+  }
+
+  /**
    * Perform init.
    * @override
    */

@@ -840,6 +840,26 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   /**
    * @override
    */
+  getLiveParameters(): string[] {
+    return [
+      ...super.getLiveParameters(),
+      "asymetricOptions",
+      "asymetricType",
+      "autoRotate",
+      "jwt",
+      "keyActiveLifespan",
+      "keyLifespan",
+      "legacyEncryption",
+      "legacyTokens",
+      "retireWithoutReencryption",
+      "symetricCipher",
+      "symetricKeyLength"
+    ];
+  }
+
+  /**
+   * @override
+   */
   async init(): Promise<this> {
     await super.init();
     CryptoService.encrypters["self"] = this;

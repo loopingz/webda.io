@@ -614,6 +614,7 @@ class GraphQLOperationsTest extends WebdaApplicationTest {
       assert.strictEqual(await closedByProtocol, 4400);
       const calls: string[] = [];
       const socket: any = {
+        on: () => socket,
         end: (data: string) => calls.push(`end ${data.split("\r\n")[0]}`),
         destroy: () => calls.push("destroy")
       };

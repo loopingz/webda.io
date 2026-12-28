@@ -18,7 +18,7 @@ import { traceRequest, useRequestTracer } from "./requesttracer.js";
 import { useLog } from "@webda/workout";
 import { CancelablePromise, FileSize, State } from "@webda/utils";
 import type { JSONed } from "@webda/models";
-import { Writable } from "node:stream";
+import { Writable, type Duplex } from "node:stream";
 import { useRouter } from "../rest/hooks.js";
 import { useCore } from "../core/hooks.js";
 import { runWithContext } from "../contexts/execution.js";
@@ -715,6 +715,13 @@ export class HttpServer<
       // anyone still listening via `this.on(...)`.
       this.emit("Webda.Init.Http" as any, this.server as any);
       emitCoreEvent("Webda.Init.Http" as any, this.server as any);
+      if (this.server.listenerCount("upgrade") > 0) {
+        // Node.js removes its own listener on an upgrade: without one, a client that resets the connection while the
+        // request is checked raises an uncaught exception
+        this.server.prependListener("upgrade", (_req: IncomingMessage, socket: Duplex) => {
+          socket.on("error", err => useLog("DEBUG", "Connection error during or after an upgrade", err));
+        });
+      }
     });
 
     // Set up trusted proxy checker

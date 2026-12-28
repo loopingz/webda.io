@@ -333,6 +333,7 @@ export class RESTOperationsTransport<
       maxPayload: this.parameters.webSocketMaxPayload
     });
     this.webSocketServer.handleUpgrade(req, socket, head, ws => {
+      ws.on("error", err => useLog("DEBUG", "WebSocket error", opId, err));
       runWithInstanceStorage(storage, () => {
         this.runWebSocketOperation(opId, base.getHttpContext(), ws, base.getSession()).catch(err => {
           useLog("ERROR", "WebSocket operation failed", opId, err);
@@ -377,7 +378,6 @@ export class RESTOperationsTransport<
         ws.close(4413, bytes ? "Too many queued bytes" : "Too many queued messages");
       }
     });
-    ws.on("error", err => useLog("DEBUG", "WebSocket error", opId, err));
     // The client is gone: the operation's writes throw and its pending read ends so its finally blocks run
     ws.on("close", () => {
       ctx.cancel();

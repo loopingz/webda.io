@@ -1,5 +1,6 @@
-import { Queue, Service, ServiceParameters, useDynamicService, useRepository } from "@webda/core";
+import { Context, HttpContext, Queue, Service, ServiceParameters, useDynamicService, useRepository } from "@webda/core";
 import type { ModelClass } from "@webda/core";
+import { getStoredContext } from "../asyncaction.model.js";
 
 /**
  * AsyncEvent representation
@@ -51,6 +52,9 @@ export class AsyncEvent {
    * replacing them by a #Webda:Service:${service.getName()} so it
    * can be revived
    *
+   * A context is replaced by the session of its caller, a request by its form for the logs: their credentials and
+   * the body are not sent to the queue
+   *
    * @returns the serializable event
    */
   toJSON() {
@@ -61,6 +65,12 @@ export class AsyncEvent {
         const raw = key === "" ? value : this[key];
         if (raw instanceof Service) {
           return `${AsyncEvent.ServiceTag}${raw.getName()}`;
+        }
+        if (raw instanceof Context) {
+          return { session: getStoredContext(raw).session };
+        }
+        if (raw instanceof HttpContext) {
+          return raw.toLog();
         }
         return value;
       })

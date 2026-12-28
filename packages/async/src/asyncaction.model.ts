@@ -1,5 +1,6 @@
 import {
   Action,
+  Context,
   CoreModel,
   GlobalOperationContext,
   IOperationContext,
@@ -342,7 +343,7 @@ export class AsyncOperationAction extends AsyncAction {
    */
   public operationId?: string;
   /**
-   * Context to call the operation with
+   * What the operation is called with: the session of the caller and the input, see {@link getStoredContext}
    */
   public context: any;
   /**
@@ -359,7 +360,7 @@ export class AsyncOperationAction extends AsyncAction {
   /**
    * Create a new AsyncOperationAction instance
    * @param operationId operation to call or initial data
-   * @param context context to use
+   * @param context context to use: only its session and its input are kept
    * @param logLevel log level to capture
    */
   constructor(
@@ -375,6 +376,10 @@ export class AsyncOperationAction extends AsyncAction {
       this.system = context?.isGlobalContext?.() === true;
     }
     this.logLevel ??= "INFO";
+    if (this.context instanceof Context) {
+      this.system ??= this.context.isGlobalContext();
+      this.context = getStoredContext(this.context);
+    }
   }
 
   /**
@@ -398,6 +403,47 @@ export class AsyncOperationAction extends AsyncAction {
     const { context, ...dto } = super.toDTO() as any;
     return dto;
   }
+}
+
+/**
+ * What is stored of a context: a request also holds headers and cookies, which never leave the process
+ */
+export interface StoredContext {
+  /**
+   * Data of the session of the caller
+   */
+  session?: Record<string, any>;
+  /**
+   * Input of the operation
+   */
+  input?: Buffer;
+}
+
+/**
+ * Get what a job or an event needs of a context: who the caller is, and the input of the operation
+ * @param context - the context
+ * @param input - the input, by default the one the context already holds
+ * @returns the data to store, without the request it comes from
+ */
+export function getStoredContext(
+  context: Context,
+  input: any = context instanceof WebContext
+    ? context.getHttpContext()?.body
+    : (context as SimpleOperationContext).input
+): StoredContext {
+  const stored: StoredContext = {};
+  const session = context.getSession();
+  if (session) {
+    stored.session = JSON.parse(JSON.stringify(session));
+    // Not enumerable: without it, what was verified for the request only would pass for persistent
+    if (session.transientAmr?.length) {
+      stored.session!.transientAmr = [...session.transientAmr];
+    }
+  }
+  if (Buffer.isBuffer(input)) {
+    stored.input = input;
+  }
+  return stored;
 }
 
 /**

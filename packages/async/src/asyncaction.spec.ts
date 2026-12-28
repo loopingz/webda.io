@@ -6,11 +6,13 @@ import {
   useModelMetadata,
   useParameters,
   useRouter,
+  useSystem,
   WebdaError
 } from "@webda/core";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import * as crypto from "node:crypto";
+import { Readable } from "node:stream";
 import * as sinon from "sinon";
 import { AsyncTest } from "../test/fixture.js";
 import { AsyncAction, AsyncOperationAction, AsyncWebdaAction, getActionOperationContext } from "./asyncaction.model.js";
@@ -73,7 +75,8 @@ class AsyncActionTest extends AsyncTest {
     const ctx = new OperationContext();
     const opAction = new AsyncOperationAction("My.Operation", ctx, "WARN");
     assert.strictEqual(opAction.operationId, "My.Operation");
-    assert.strictEqual(opAction.context, ctx);
+    // What the job needs is taken from the context, which is not kept
+    assert.deepStrictEqual(opAction.context, {});
     assert.strictEqual(opAction.logLevel, "WARN");
     assert.strictEqual(opAction.isInternal(), true);
     assert.strictEqual(new AsyncOperationAction(<any>{ operationId: "Other.Op" }).logLevel, "INFO");
@@ -150,11 +153,111 @@ class AsyncActionTest extends AsyncTest {
     src.setSession(session);
     src.setInput(Buffer.from(JSON.stringify({ hello: "world" })));
 
-    const restored = getActionOperationContext(JSON.parse(JSON.stringify(src)), false);
+    const stored = new AsyncOperationAction("My.Operation", src).context;
+    // A context that never left the process is used as it is
+    assert.strictEqual(getActionOperationContext(src), src);
+    const restored = getActionOperationContext(JSON.parse(JSON.stringify(stored)), false);
     assert.strictEqual(restored.getSession().userId, "user-1");
     assert.strictEqual(restored.getSession().mfa, "verified");
     assert.strictEqual(restored.getSession().mfaAt, 123456);
     assert.deepStrictEqual(restored.getSession().scopes, ["My.Operation"]);
     assert.strictEqual(restored.getSession().clientId, "oauth-client-1");
+    assert.deepStrictEqual(await restored.getInput(), { hello: "world" });
+  }
+
+  /**
+   * Save an action and read it back, as a worker does
+   * @param action - the action
+   * @returns the text of the stored context and the context the operation is called with
+   */
+  async throughStore(action: AsyncOperationAction) {
+    await action.save();
+    const loaded = await AsyncOperationAction.ref(action.uuid).get();
+    return {
+      loaded,
+      text: JSON.stringify(loaded.context),
+      restored: getActionOperationContext(loaded.context, loaded.system)
+    };
+  }
+
+  @test
+  async storesOnlyTheSessionAndTheInput() {
+    const session = new Session();
+    session.login("user-1", "ident-1");
+    session.addTransientAmr("mtls");
+    (session as any).role = "hr";
+    const body = JSON.stringify({ hello: "world" });
+
+    const simple = new SimpleOperationContext();
+    simple.setSession(session);
+    simple.setInput(Buffer.from(body));
+    simple.setExtension("other", { value: "EXTENSION-CANARY" });
+
+    const http = new HttpContext("test.webda.io", "POST", "/x?code=QUERY-CANARY", "https", 443, {
+      cookie: "sid=COOKIE-CANARY",
+      authorization: "HEADER-CANARY"
+    });
+    http.setBody(body);
+    const web = await this.newWebContext(http);
+    web.setSession(session.getProxy());
+    await web.getInput();
+
+    for (const action of [
+      new AsyncOperationAction("My.Operation", simple),
+      new AsyncOperationAction("My.Operation", web),
+      new AsyncOperationAction({ operationId: "My.Operation", context: web })
+    ]) {
+      assert.deepStrictEqual(Object.keys(action.context).sort(), ["input", "session"]);
+      const { restored, text, loaded } = await this.throughStore(action);
+      assert.ok(!text.includes("CANARY"), text);
+      assert.strictEqual(loaded.system, false);
+      assert.strictEqual(restored.getCurrentUserId(), "user-1");
+      assert.strictEqual(restored.getSession<any>().role, "hr");
+      // What was verified for the request only is still known as such
+      assert.deepStrictEqual(restored.getSession().amr, ["mtls"]);
+      assert.deepStrictEqual(restored.getSession().getPersistentAmr(), []);
+      assert.deepStrictEqual(await restored.getInput(), { hello: "world" });
+      // The context stays on the server
+      assert.strictEqual(loaded.toDTO().context, undefined);
+      assert.strictEqual(action.toDTO().context, undefined);
+    }
+
+    // The body of a request nobody read yet is not known here: callOperation() reads it
+    const unread = new HttpContext("test.webda.io", "POST", "/x", "https", 443, {});
+    unread.setBody(Readable.from([Buffer.from(body)]));
+    const empty = new AsyncOperationAction("My.Operation", await this.newWebContext(unread));
+    assert.strictEqual(empty.context.input, undefined);
+  }
+
+  @test
+  async storesTheSystemAsAFlag() {
+    for (const action of [
+      new AsyncOperationAction("My.Operation", useSystem({ full: true })),
+      new AsyncOperationAction({ operationId: "My.Operation", context: useSystem({ full: true }) })
+    ]) {
+      const { loaded, restored } = await this.throughStore(action);
+      assert.strictEqual(loaded.system, true);
+      assert.strictEqual(restored.isGlobalContext(), true);
+      assert.strictEqual(restored.getCurrentUserId(), "system");
+      assert.deepStrictEqual(await restored.getInput(), { full: true });
+    }
+  }
+
+  @test
+  async runsTheContextStoredByAnEarlierVersion() {
+    // The whole context was stored
+    const previous = {
+      session: { userId: "user-1", identUsed: "ident-1", mfa: "none", amr: [], mfaVerifications: {} },
+      input: { type: "Buffer", data: [...Buffer.from(JSON.stringify({ hello: "world" }))] },
+      extensions: { operation: "My.Operation" },
+      parameters: {},
+      responseHeaders: {},
+      flushed: false
+    };
+    const { restored } = await this.throughStore(
+      new AsyncOperationAction({ operationId: "My.Operation", system: false, context: previous })
+    );
+    assert.strictEqual(restored.getCurrentUserId(), "user-1");
+    assert.deepStrictEqual(await restored.getInput(), { hello: "world" });
   }
 }

@@ -403,15 +403,6 @@ the command. Run your scripts once, and check the ones that pass a file as posit
 `-d <name>` selects the deployment before and after the command: `webda serve -d production` applies it, where the first
 versions of Webda 4 ignored it.
 
-## Exclusions of the operations lists
-
-The `!` exclusions of the `operations` of a transport or of the `AuditService` were ignored once the application was
-started, and the REST actions of the models ignored the whole list. They now apply: an excluded operation leaves the
-transport. Review these lists before the upgrade.
-
-The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
-posts, its subscriptions and the relations to them.
-
 ## Logs
 
 **Credentials and personal data are removed from the logs.** Every log record is filtered before a logger reads it:
@@ -442,14 +433,30 @@ a person with `useOutput` or `console`, or one line per `useLog` call.
 `"mode": "640"` on the `FileLogger`. Existing files keep their permissions.
 
 **A request is logged as its method and path.** The line of a refused session cookie no longer holds the cookie and
-the request, the lines of the HTTP errors no longer hold the query string, and `HttpContext` and the contexts print
-and serialise as a summary without credentials (`toLog()`): code that relied on `JSON.stringify(httpContext)` to copy
-a request must read its properties.
+the request, the lines of the HTTP errors no longer hold the query string, and `HttpContext` and the contexts are
+logged, and shown by `util.inspect`, as a summary without credentials (`toLog()`). `JSON.stringify()` still writes their
+data, credentials included: do not log its result, and read the properties you need to store.
+
+**An async job stores the session and the input only.** The `context` of an `AsyncOperationAction` is now
+`{ session, input }`, as soon as the action is created: it was the whole context, with the headers and the cookies of the
+request when it came from one. Code that read something else from `action.context` must pass it in the input, and
+`getActionOperationContext(action.context, action.system)` gives a context back. The jobs already stored still run. In
+the payload of an event sent to a queue by `AsyncEvents`, a context is now `{ session }` and an `HttpContext` its
+`toLog()` form.
 
 **The debug service only works during `webda debug`.** It no longer captures requests in an application that merely
 declares it, what it captures and the configuration it serves are filtered like the logs, and it refuses to start
 with `NODE_ENV=production` unless `allowInProduction` is set on the service. See
 [@webda/debug](../Modules/debug/README.md).
+
+## Exclusions of the operations lists
+
+The `!` exclusions of the `operations` of a transport or of the `AuditService` were ignored once the application was
+started, and the REST actions of the models ignored the whole list. They now apply: an excluded operation leaves the
+transport. Review these lists before the upgrade.
+
+The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
+posts, its subscriptions and the relations to them.
 
 ## Node.js
 

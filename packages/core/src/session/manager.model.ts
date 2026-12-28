@@ -3,7 +3,7 @@ import { JWTOptions } from "../services/icryptoservice.js";
 import { Inject, Service } from "../services/service.js";
 
 import { createHash } from "node:crypto";
-import { CookieOptions, SecureCookie } from "./cookie.js";
+import { CookieOptions, cookiePurpose, SecureCookie } from "./cookie.js";
 import { Context, isWebContext } from "../contexts/icontext.js";
 import { Duration, getUuid } from "@webda/utils";
 import { ServiceParameters } from "../services/serviceparameters.js";
@@ -623,7 +623,8 @@ export class CookieSessionManager<
       SecretString.unwrap({
         ...this.parameters.jwt,
         ...(this.sessionModel ? { subject: session.uuid.toString() } : {}),
-        expiresIn: ttl
+        expiresIn: ttl,
+        purpose: cookiePurpose(this.parameters.cookie.name)
       })
     );
     // Checked last: nothing is awaited between this and the cookie of the response

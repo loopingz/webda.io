@@ -590,10 +590,6 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
         verifiedAt: identity.emailVerified ? new Date() : undefined
       } as any);
       ident.setUser(userId);
-      // Provider tokens are only stored encrypted
-      if (identity.tokens) {
-        await ident.tokens.set(identity.tokens);
-      }
       try {
         await ident.getRepository().create(ident);
       } catch (err) {
@@ -863,14 +859,22 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
   }
 
   /**
-   * Patch storing new provider tokens encrypted; also drops plaintext tokens left by an earlier v4 beta (`__tokens`)
+   * Patch storing new provider tokens encrypted; also drops plaintext tokens left by an earlier v4 beta (`__tokens`).
+   * A login does not depend on it: tokens that cannot be encrypted are not stored, and the next login stores them
    * @param ident - the ident
    * @param tokens - tokens from the provider, if any
    * @returns the attributes to patch
    */
   protected async tokensUpdate(ident: Ident, tokens: any): Promise<any> {
     if (!tokens) return {};
-    await ident.tokens.set(tokens);
+    try {
+      await ident.tokens.set(tokens);
+    } catch (err) {
+      // The message of another error may contain a part of the tokens
+      const reason = err instanceof WebdaError.ServiceUnavailable ? err.message : (err as Error)?.name;
+      this.log("WARN", `Provider tokens not stored, the next login will store them: ${reason}`);
+      return {};
+    }
     return {
       tokens: { __ciphertext: ident.tokens.__ciphertext },
       ...((ident as any).__tokens !== undefined ? { __tokens: null } : {})

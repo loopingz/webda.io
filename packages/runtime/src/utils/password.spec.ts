@@ -54,6 +54,25 @@ class PasswordEncrypterTest {
       new Uint8Array(cipher.update(new Uint8Array(Buffer.from("legacy")))),
       new Uint8Array(cipher.final())
     ]).toString("base64");
-    assert.strictEqual(await this.encrypter.decrypt(legacy, "mypassword"), "legacy");
+    // It is not authenticated: refused, unless allowed or to upgrade it
+    assert.strictEqual(this.encrypter.needsUpgrade(legacy), true);
+    assert.strictEqual(this.encrypter.needsUpgrade(await this.encrypter.encrypt("test", "mypassword")), false);
+    await assert.rejects(
+      () => this.encrypter.decrypt(legacy, "mypassword"),
+      /legacy format, which is not authenticated/
+    );
+    this.encrypter.configure({}, { appPath: ".", mode: "decrypt" });
+    await assert.rejects(
+      () => this.encrypter.decrypt(legacy, "mypassword"),
+      /legacy format, which is not authenticated/
+    );
+    try {
+      this.encrypter.configure({ allowLegacy: true }, { appPath: ".", mode: "decrypt" });
+      assert.strictEqual(await this.encrypter.decrypt(legacy, "mypassword"), "legacy");
+      this.encrypter.configure({}, { appPath: ".", mode: "encrypt" });
+      assert.strictEqual(await this.encrypter.decrypt(legacy, "mypassword"), "legacy");
+    } finally {
+      this.encrypter.configure(undefined, { appPath: ".", mode: "decrypt" });
+    }
   }
 }

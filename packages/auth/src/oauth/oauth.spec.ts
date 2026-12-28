@@ -1,7 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { createHash } from "node:crypto";
-import { HttpContext, Ident, useRouter, useService, type WebContext } from "@webda/core";
+import { HttpContext, Ident, useCrypto, useRouter, useService, type WebContext } from "@webda/core";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { AuthTest } from "../test/authtest.js";
@@ -387,6 +387,24 @@ class OAuthProviderTest extends AuthTest {
     browser.jar[COOKIE] = `${h}.${p.substring(0, p.length - 4)}AAAA.${s}`;
     assert.strictEqual(
       (await this.route(browser, "callback", { code, state: t.state })).location,
+      `${KO}?reason=STATE_MISMATCH`
+    );
+    // A login starts while the stored keys cannot be read
+    const crypto: any = useCrypto();
+    const { keysRead } = crypto;
+    crypto.keysRead = Date.now() - 600_000;
+    try {
+      await assert.rejects(() => crypto.encrypt("stored"), /Cannot encrypt/);
+      assert.ok((await this.start(browser)).state);
+    } finally {
+      crypto.keysRead = keysRead;
+    }
+    // The same content encrypted for something else
+    const e = await this.start(browser);
+    const context = (this.fake as any).getPendingContext();
+    browser.jar[COOKIE] = await useCrypto().encrypt(await useCrypto().decrypt(browser.jar[COOKIE], context));
+    assert.strictEqual(
+      (await this.route(browser, "callback", { code, state: e.state })).location,
       `${KO}?reason=STATE_MISMATCH`
     );
     // State of another browser

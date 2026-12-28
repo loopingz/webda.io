@@ -6,6 +6,8 @@ export const PENDING_TTL = 600;
 const MAX_COOKIE = 4096;
 /** Room kept for the Set-Cookie attributes besides the name and the path (Max-Age, HttpOnly, Secure, SameSite) */
 const COOKIE_ATTRIBUTES = 128;
+/** What the encrypted cookie is bound to: no other encrypted value of the application is accepted in its place */
+export const PENDING_CONTEXT = "oauth-pending-request";
 
 /** Validated authorization request waiting for login and consent, kept in an encrypted cookie */
 export interface PendingRequest {
@@ -97,7 +99,7 @@ export async function writePending(
     ctx.cookie(cookieName, "", options);
     return true;
   }
-  const value = await useCrypto().encrypt(pending);
+  const value = await useCrypto().encrypt(pending, PENDING_CONTEXT, { shortLived: true });
   if (value.length + cookieName.length + options.path!.length + COOKIE_ATTRIBUTES > MAX_COOKIE) return false;
   SecureCookie.sendCookie(ctx, cookieName, value, options);
   return true;
@@ -114,7 +116,7 @@ export async function readPending(ctx: WebContext, cookieName: string): Promise<
   if (typeof raw !== "string" || !raw) return undefined;
   let pending: unknown;
   try {
-    pending = await useCrypto().decrypt(raw);
+    pending = await useCrypto().decrypt(raw, PENDING_CONTEXT);
   } catch {
     return undefined;
   }

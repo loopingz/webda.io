@@ -2225,8 +2225,12 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     const expired = await sealContinuationToken("3", binding, -1);
     await assert.rejects(() => unsealContinuationToken(expired, binding), WebdaError.BadRequest);
     // Any other ciphertext of the application is refused, even with the same fields
-    const untagged = await useCrypto().encrypt({ t: "3", m: binding.model, q: binding.query, u: binding.user });
+    const fields = { t: "3", m: binding.model, q: binding.query, u: binding.user };
+    const untagged = await useCrypto().encrypt(fields, "webda-query-token");
     await assert.rejects(() => unsealContinuationToken(untagged, binding), WebdaError.BadRequest);
+    const content = await useCrypto().decrypt(fresh, "webda-query-token");
+    const elsewhere = await useCrypto().encrypt(content);
+    await assert.rejects(() => unsealContinuationToken(elsewhere, binding), WebdaError.BadRequest);
   }
 
   @test

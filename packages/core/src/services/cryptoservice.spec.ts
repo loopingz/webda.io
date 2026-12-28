@@ -53,7 +53,7 @@ class CryptoServiceTest extends WebdaApplicationTest {
     crypto.getParameters().jwt = { ...jwt, algorithm: "RS256" };
     try {
       const encrypted = await crypto.encrypt({ test: "plop" });
-      assert.strictEqual(crypto.getJWTHeader(encrypted).alg, "HS256");
+      assert.ok(encrypted.startsWith(`v2.${crypto.current}.`));
       assert.strictEqual((await crypto.decrypt(encrypted)).test, "plop");
     } finally {
       crypto.getParameters().jwt = jwt;
@@ -216,7 +216,7 @@ class CryptoServiceTest extends WebdaApplicationTest {
       delete crypto.keys[crypto.current];
       crypto.current = oldKey;
       crypto.age = parseInt(oldKey, 36);
-      await assert.rejects(() => useCrypto().decrypt(encrypted), /err/);
+      await assert.rejects(() => useCrypto().decrypt(encrypted), /Unknown key/);
     } finally {
       await useRegistry().setAttribute("keys", `key_${currentId}`, currentKey);
       crypto.keys[currentId] = currentKey;
@@ -229,7 +229,10 @@ class CryptoServiceTest extends WebdaApplicationTest {
     const crypto = useCrypto();
     console.log(crypto.keys, crypto.current, await useRegistry().get("keys"));
     let token = await crypto.jwtSign("plop", { algorithm: "PS256" });
-    assert.strictEqual(await crypto.jwtVerify(token), "plop");
+    assert.strictEqual(await crypto.jwtVerify(token, { algorithm: "PS256" }), "plop");
+    // A token is verified with the algorithm it is expected to be signed with
+    await assert.rejects(() => crypto.jwtVerify(token), /invalid algorithm/);
+    await assert.rejects(() => crypto.jwtVerify(token, { algorithm: "RS256" }), /invalid algorithm/);
     token = await crypto.jwtSign("plop");
     assert.strictEqual(await crypto.jwtVerify(token), "plop");
     token = await crypto.jwtSign("plop", { algorithm: "HS256" });
@@ -430,7 +433,7 @@ class CryptoServiceKeysFileTest extends WebdaApplicationTest {
     this.writeKeys({ current: "k2", key_k1: old, key_k2: current }, 2000);
     const encrypted = await crypto.encrypt({ test: "plop" });
     assert.strictEqual(crypto.current, "k2");
-    assert.strictEqual(crypto.getJWTHeader(encrypted).kid, "Sk2");
+    assert.strictEqual(encrypted.split(".")[1], "k2");
     assert.strictEqual((await crypto.decrypt(encrypted)).test, "plop");
     assert.strictEqual((await crypto.decrypt(oldEncrypted)).test, "old");
     // HMAC
@@ -442,9 +445,9 @@ class CryptoServiceKeysFileTest extends WebdaApplicationTest {
     // JWT symmetric and asymmetric
     for (const algorithm of ["HS256", "RS256", "PS256"] as const) {
       const token = await crypto.jwtSign({ sub: algorithm }, { algorithm });
-      assert.strictEqual((await crypto.jwtVerify(token)).sub, algorithm);
+      assert.strictEqual((await crypto.jwtVerify(token, { algorithm })).sub, algorithm);
     }
-    assert.strictEqual((await crypto.jwtVerify(oldToken)).sub, "old");
+    assert.strictEqual((await crypto.jwtVerify(oldToken, { algorithm: "RS256" })).sub, "old");
     // Both public keys are published
     assert.deepStrictEqual(
       crypto
@@ -455,7 +458,7 @@ class CryptoServiceKeysFileTest extends WebdaApplicationTest {
     );
     // Removing a key from the file makes its data unreadable
     this.writeKeys({ current: "k2", key_k2: current }, 3000);
-    await assert.rejects(() => crypto.jwtVerify(oldToken), /Unknown key/);
+    await assert.rejects(() => crypto.jwtVerify(oldToken, { algorithm: "RS256" }), /Unknown key/);
   }
 
   @test
@@ -544,12 +547,16 @@ class CryptoServiceKeysFileTest extends WebdaApplicationTest {
     const content = JSON.parse(readFileSync(out, "utf-8"));
     assert.ok(content.current);
     assert.deepStrictEqual(Object.keys(content), ["current", `key_${content.current}`]);
+    assert.strictEqual(content[`key_${content.current}`].v, 2);
     // Never overwrite an existing secret
     await assert.rejects(() => CryptoService.cryptoGenerateKeys(out), /already exists/);
     // The generated file is usable as is
     const crypto = await this.newService({ keysFile: out });
     assert.strictEqual((await crypto.decrypt(await crypto.encrypt({ test: "plop" }))).test, "plop");
-    assert.strictEqual(await crypto.jwtVerify(await crypto.jwtSign("plop", { algorithm: "RS256" })), "plop");
+    assert.strictEqual(
+      await crypto.jwtVerify(await crypto.jwtSign("plop", { algorithm: "RS256" }), { algorithm: "RS256" }),
+      "plop"
+    );
     assert.ok(existsSync(out));
 
     // Non-string kid in JWT header is rejected cleanly without throwing synchronously
@@ -769,7 +776,18 @@ class CryptoConfigurationTest {
       new Uint8Array(cipher.update(new Uint8Array(Buffer.from("legacy")))),
       new Uint8Array(cipher.final())
     ]).toString("base64");
-    assert.strictEqual(await local.decrypt(legacy), "legacy");
+    // It is not authenticated: refused, unless allowed
+    await assert.rejects(() => local.decrypt(legacy), /legacy format, which is not authenticated/);
+    await assert.rejects(
+      () => CryptoService.decryptConfiguration({ secret: `crypt:local:${legacy}` }),
+      /Cannot decrypt the value at secret with encrypter 'local': the value has the legacy format/
+    );
+    const allowed = await CryptoService.decryptConfiguration({ secret: `crypt:local:${legacy}` }, [], {
+      settings: { encrypters: { local: { allowLegacy: true } } }
+    });
+    assert.strictEqual(allowed.secret.getValue(), "legacy");
+    assert.strictEqual(local.needsUpgrade(legacy), true);
+    assert.strictEqual(local.needsUpgrade(encrypted), false);
     // Upgrade re-encrypts it in the new format
     const data = { secret: `crypt:local:${legacy}`, other: "crypt:test:" + Buffer.from("t").toString("base64") };
     await CryptoService.encryptConfiguration(data, { migrate: true });

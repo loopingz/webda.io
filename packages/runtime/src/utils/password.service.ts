@@ -78,12 +78,23 @@ async function getPassword(password?: string): Promise<string> {
 const SALT_LENGTH = 16;
 
 /**
+ * Whether the legacy format is decrypted
+ */
+let allowLegacy = false;
+
+/**
  * Encrypter with a password
  *
  * Current format: `v2:base64(salt(16) | AES-256-GCM output)` with a scrypt key derived from the password.
- * The legacy format (AES-256-CTR, fixed salt, unauthenticated) is still decrypted.
+ * The legacy format (AES-256-CTR, fixed salt) is not authenticated: it is only decrypted by
+ * `webda config encrypt`, to upgrade it, or with
+ * `parameters.configurationEncryption.encrypters.password.allowLegacy`.
  */
 const encrypter: StringEncrypter = {
+  configure: (options: { allowLegacy?: boolean }, context: { mode: "encrypt" | "decrypt" }) => {
+    allowLegacy = options?.allowLegacy === true || context.mode === "encrypt";
+  },
+  needsUpgrade: (data: string) => !data.startsWith(ENCRYPTION_FORMAT_V2),
   encrypt: async (data: string, password?: string): Promise<string> => {
     password = await getPassword(password);
     const salt = new Uint8Array(randomBytes(SALT_LENGTH));
@@ -101,7 +112,12 @@ const encrypter: StringEncrypter = {
         throw new Error("Wrong password or altered data");
       }
     }
-    // Legacy format: re-encrypt with 'webda config encrypt --upgrade'
+    if (!allowLegacy) {
+      throw new Error(
+        "the value has the legacy format, which is not authenticated: upgrade it with 'webda config encrypt --upgrade' " +
+          "or set parameters.configurationEncryption.encrypters.password.allowLegacy"
+      );
+    }
     const input = Buffer.from(data, "base64");
     const iv = new Uint8Array(input.subarray(0, 16));
     const decipher = createDecipheriv("aes-256-ctr", getLegacyKey(password), iv);

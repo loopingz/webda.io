@@ -49,6 +49,39 @@ export class CryptoServiceParameters extends ServiceParameters {
    */
   autoCreate?: boolean;
   /**
+   * Name of the configuration encrypter that wraps the private and symmetric keys stored in the registry
+   *
+   * Any registered encrypter that holds a secret outside of the store: `pki`, or the one of a key management
+   * service, not `self`, `local` nor `none`. Without it, the keys are wrapped with the environment variable
+   * `WEBDA_KEYS_SECRET` when it is set, and stored in clear otherwise. With a wrapper, the keys stored in clear are
+   * ignored, unless `keysMigration` is on.
+   */
+  keysEncrypter?: string;
+  /**
+   * Accept the keys stored in clear, or wrapped by another encrypter, and wrap them at start
+   *
+   * For the one start that enables or changes `keysEncrypter`: turn it off after. `true` accepts the keys found by the
+   * first start only, and records them. A key added later is ignored, unless its id is given here: `"<id>,<id>"`.
+   * The environment variable `WEBDA_KEYS_MIGRATION` takes the same values.
+   */
+  keysMigration?: boolean | string;
+  /**
+   * Accept the tokens and HMACs in the format of the previous versions, for the keys created by them
+   *
+   * They are accepted until those keys end their lifespan. `false` refuses them now.
+   *
+   * @default true
+   */
+  legacyTokens?: boolean;
+  /**
+   * Decrypt the values in the format of the previous versions, which are bound to no record
+   *
+   * Set it to `false` once no instance of a previous version runs and `webda crypto reencrypt` completed.
+   *
+   * @default true
+   */
+  legacyEncryption?: boolean;
+  /**
    * JSON file holding the keys, typically a mounted Kubernetes secret, instead of the registry
    *
    * Same shape as the registry entry: `{ "current": "<id>", "key_<id>": { publicKey, privateKey, symetric } }`.
@@ -118,8 +151,11 @@ export class CryptoServiceParameters extends ServiceParameters {
    */
   symetricKeyLength?: number;
   /**
-   * Symetric cipher
+   * Cipher of the values encrypted by the previous versions, only used to read them
+   *
+   * Values are encrypted with AES-256-GCM.
    * @default "aes-256-ctr"
+   * @deprecated
    */
   symetricCipher?: string;
   /**
@@ -140,6 +176,9 @@ export class CryptoServiceParameters extends ServiceParameters {
     this.keyLifespan ??= 720;
     this.keysRefresh ??= 60;
     this.symetricKeyLength ??= 256;
+    if (!(this.symetricKeyLength >= 128)) {
+      throw new Error("symetricKeyLength must be 128 bits at least");
+    }
     this.symetricCipher ??= "aes-256-ctr";
     this.asymetricType ??= "rsa";
     this.asymetricOptions ??= {};
@@ -176,6 +215,10 @@ export interface KeysDefinition {
    * Creation time in seconds since the epoch, for a key whose id is not the creation time
    */
   created?: number;
+  /**
+   * Format of what the key signs and encrypts: 2 for a key that never produced the formats of the previous versions
+   */
+  v?: number;
 }
 /**
  * JWT Options
@@ -230,6 +273,13 @@ export interface JWTOptions {
    * Keyid
    */
   keyid?: any;
+  /**
+   * What the token is for, set by the code: not a configuration
+   *
+   * A token signed for a purpose is only verified by a caller asking for the same purpose.
+   * @SchemaIgnore
+   */
+  purpose?: string;
   /**
    * Extra protected header parameters (`typ`, ...), set by the code: not a configuration
    * @SchemaIgnore

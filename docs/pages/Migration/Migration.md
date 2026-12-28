@@ -743,6 +743,41 @@ applied, see [key rotation](../Concepts/Services/CryptoService.md#rotation):
 - reading an `EncryptedField` can write to the store, as the system, to encrypt the value with the current key: see
   [what it writes](../Concepts/Services/CryptoService.md#rotation) for audits and read-only replicas. A store of your
   own must implement `compareAndSet`, otherwise its values are only encrypted again when they are written
+- `encrypt()` fails when the stored keys could not be read for two `keysRefresh` (2 minutes by default): the key it would
+  use may have been removed. Signing, verifying and decrypting go on. Pass `{ shortLived: true }` as third argument for a
+  value that is not stored, as a cookie
+
+## Tokens, HMACs and encrypted values of the CryptoService
+
+One symmetric key signed every token, computed every HMAC and encrypted every value, and nothing told their uses
+apart. Each use now has its own derived key, see [Tokens](../Concepts/Services/CryptoService.md#tokens):
+
+- what the previous version issued (sessions, tokens, HMACs) is still accepted for the keys created before the upgrade,
+  until they end their lifespan (30 days after the upgrade with the defaults). The first start replaces the current key
+- the `EncryptedField` values it wrote stay readable with every stored key. `webda crypto reencrypt` moves them to the new
+  format: then set `legacyEncryption: false`, as the previous format is bound to no record
+- **stop every instance of the previous version before you start the new one**, and back up the `keys` entry of the
+  Registry with the encrypted data before: the previous version reads neither the sessions nor the values of the new one,
+  see
+  [Upgrade and rollback](../Concepts/Services/CryptoService.md#upgrade-and-rollback)
+- a key that is not usable is ignored, with an `ERROR` in the logs, and the application does not start when none is left.
+  A key is not usable with: a symmetric key that is not the base64 of 16 bytes at least, a
+  public key that is not the one of the private key, or a current key whose id has other characters than letters,
+  digits, `-` and `_`
+- `jwtVerify(token)` only accepts the algorithm, audience and issuer the service is configured with: pass
+  `{ algorithm }` to verify a token signed with another algorithm, and `{ audience }` for a token that has one
+- a token signed for the session cookie or for a binary link is no longer accepted by a plain `jwtVerify(token)`, nor
+  the reverse. Sign your own single-use tokens with `{ purpose }`
+- `encrypt()` returns `v2.<key id>.<value>` (AES-256-GCM) instead of a JWT, and `symetricCipher` is only used to read
+  the previous values. `symetricKeyLength` under 128 is refused
+- an `EncryptedField` value is bound to its model, record and attribute: copying a ciphertext to another record no longer
+  works, set the value again. A renamed model needs a `@WebdaAlias`, see
+  [Encryption](../Concepts/Services/CryptoService.md#encryption)
+- the CSRF value of `@webda/hawk` changes once for the sessions opened before the upgrade
+- the Registry keys can be wrapped at rest, and a warning is logged at start when they are not, see
+  [Keys at rest](../Concepts/Services/CryptoService.md#keys-at-rest)
+- the `local` and `password` configuration encrypters refuse their unauthenticated legacy format: run
+  `webda config encrypt --upgrade`, or set `allowLegacy` on the encrypter meanwhile
 
 ## Exclusions of the operations lists
 

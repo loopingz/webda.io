@@ -415,6 +415,9 @@ applied, see [key rotation](../Concepts/Services/CryptoService.md#rotation):
   once per rotation period, or set `retireWithoutReencryption` if the application stores no `EncryptedField`
 - `CryptoService.rotate()` no longer fails with `keysFile`: it writes the new key in the file
 - `hmac(data, keyId)` throws `Unknown key` for a key that is unknown or past its lifespan
+- reading an `EncryptedField` can write to the store, as the system, to encrypt the value with the current key: see
+  [what it writes](../Concepts/Services/CryptoService.md#rotation) for audits and read-only replicas. A store of your
+  own must implement `compareAndSet`, otherwise its values are only encrypted again when they are written
 
 ## Exclusions of the operations lists
 

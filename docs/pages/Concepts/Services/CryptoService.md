@@ -12,7 +12,9 @@ By default the keys are stored in the Registry: `autoCreate` creates the first s
 current key when it is old, see [Rotation](#rotation).
 
 `autoCreate` defaults to `true`, also when you declare the `CryptoService` yourself (for its JWKS `url` or its
-`jwt.algorithm` for example): a first deployment on an empty Registry creates its keys. Set `"autoCreate": false` to
+`jwt.algorithm` for example): a first deployment on an empty Registry creates its keys. When several instances start
+together, the store accepts the keys of one and the others load them (a `FileStore` only protects the instances of
+one process: start a single one first). Set `"autoCreate": false` to
 manage the keys yourself; signing and encrypting then fail with `No keys` until the Registry holds a set.
 
 ### Keys file
@@ -85,14 +87,21 @@ never removed from the Registry before `webda crypto reencrypt` reported that no
 
 **Rotation.** Before it signs, encrypts or verifies, and once per `keysRefresh` at most, an instance reads the keys of
 the Registry; if the current key is older than `autoRotate` it creates a new one. No cron and no leader are needed, so
-it also works for an application that only runs on demand. The Registry takes the new key only if its current key is
+it also works for an application that only runs on demand. An instance that only serves the JWKS reads them too, when
+it serves it. The Registry takes the new key only if its current key is
 still the one the instance read: when several instances (or several cold starts) rotate at the same time, one key
-wins and the others load it. If the Registry cannot be reached, the instance keeps signing and verifying with the
-keys it has, and tries again at the next read.
+wins and the others load it. If the Registry cannot be reached, the instance logs a warning, keeps signing and verifying with the
+keys it has, and tries again at the next read: every delay given in `keysRefresh` below holds while the Registry
+answers.
+
+A new key encrypts and signs `HS*` tokens at once. The `RS*`/`PS*`/`ES*` tokens are verified by others, with the JWKS:
+the new key is published at once, and the previous one keeps signing until each instance had the time to read the new
+key (`keysRefresh`) and each cached JWKS expired (its `max-age`, 10 minutes by default).
 
 The other instances learn the new key at their next read, or earlier from the first token signed with it: a token
 with an unknown key id makes an instance read the Registry, only when that id can be a key created since its last
-read (a key id is its creation time), and once per 5 seconds at most whatever the number of such tokens. Clocks can
+read (a key id is its creation time), and once per 5 seconds at most whatever the number of such tokens. The valid
+tokens received during that read wait for it. Clocks can
 differ by up to one hour between instances for this; beyond, the key is learnt at the next periodic read.
 
 **End of the lifespan.** `keyLifespan` hours after a key was replaced, it verifies no token and no HMAC and is not
@@ -105,11 +114,38 @@ newer key:
 
 - a value is encrypted with the current key every time it is written, and when it is read with another key (see
   [Encrypted fields](../../Security/Authentication.md#encrypted-fields))
-- `webda crypto reencrypt` reads the records of every model that holds a behavior and does it for the values nobody
-  reads (`--dry-run` only counts, `--all` reads every model). When every value it found uses the current key, it
-  records it with the keys. It is safe to run again and while the application runs
+- `webda crypto reencrypt` reads the records of every model, at any depth, and does it for the values nobody reads
+  (`--dry-run` only counts). It is safe to run again and while the application runs
 - at its next read of the keys, an instance removes from the Registry the keys past their lifespan that are older
   than that record. A key that is past its lifespan and not covered is kept, with a warning
+
+Both replace a value only if the store still holds the one that was read, in one atomic operation (see
+[Replacing one stored string](../Stores/Repositories.md#replacing-one-stored-string)): a newer value is never
+overwritten, a deleted one does not come back, and the rest of the record is not written. Where the store cannot do it,
+a read changes nothing and the command reports the value.
+
+A read can therefore write to the store:
+
+- it writes as the system, without the permissions of the user who reads, and without event nor `@updatedAt`: expect
+  these writes in the audit log of your database
+- with a read-only replica or account the write fails: the value is still returned, and only the command, run with an
+  account that can write, encrypts it again
+
+The command reads the stores until a pass finds nothing left to change, `keysRefresh` seconds apart for the requests
+that read a record before it was changed. It then records with the keys that their data is encrypted again, which
+allows the removal of the older ones, only if **every** record was read, and every value found was understood and uses
+the current key. Anything else is counted in `failed` and listed in `failures` (model, key of the record, path and
+reason, never the value), the command exits with `1` and the older keys are kept. That includes the stored rows whose
+type is not a model of the application anymore, in the stores with a raw access (see `webda migrate`). The report also
+gives the number of values per key id, as `keys`.
+
+A request that holds a record longer than that and then saves it all writes back the value it read, encrypted with
+the previous key. That key is still there during the lifespan, and the next run finds the value: prefer
+`webda crypto reencrypt` and the normal end of the lifespan to `rotate --retire` when nothing leaked.
+
+With a `keysFile`, the running instances learn a new key when the file is published: run `webda crypto rotate`,
+publish the file, wait until every instance has it, run `webda crypto reencrypt` with that file, then
+`webda crypto retire --all` and publish the file again. Do not use `rotate --retire` there.
 
 Schedule `webda crypto reencrypt` once per rotation period (monthly with the defaults). It only knows the
 `EncryptedField` values of the stores: if your application stores the result of `encrypt()` elsewhere, re-encrypt it
@@ -123,15 +159,17 @@ webda crypto rotate --retire
 ```
 
 It creates a new current key, waits `keysRefresh` seconds for the other instances to encrypt with it, encrypts the
-stores again, then removes every previous key from the storage. The tokens, sessions and HMACs signed with the
+stores again (another pass follows `keysRefresh` seconds later), then removes every previous key from the storage. The tokens, sessions and HMACs signed with the
 removed keys stop working at once: users log in again. The other instances drop the removed keys at their next read,
-`keysRefresh` seconds later at most; restart them to make it immediate. If a value cannot be re-encrypted the
+`keysRefresh` seconds later at most; restart them to make it immediate. A service that cached the JWKS accepts the
+tokens of a removed key until its copy expires. If a value cannot be re-encrypted the
 previous keys are kept and the command fails; `webda crypto rotate --retire --force` removes them without waiting
-and without re-encrypting, whatever becomes unreadable.
+and without re-encrypting: it first logs how many stored values become unreadable, for ever.
 
 `webda crypto rotate` alone only replaces the current key. `webda crypto retire` removes the keys past their
 lifespan (`--all`: every key but the current one), and refuses the keys whose data was not reported re-encrypted
-unless `--force` is given.
+unless `--force` is given (it logs the number of values that become unreadable). It fails, and removes nothing, when
+the stored keys cannot be read.
 
 ## Configuration encryption
 

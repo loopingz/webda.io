@@ -213,11 +213,11 @@ Slow query detection is configured per-store in `webda.config`:
 }
 ```
 
-| Parameter            | Default  | Description                                                                              |
-| -------------------- | -------- | ---------------------------------------------------------------------------------------- |
+| Parameter            | Default  | Description                                                                             |
+| -------------------- | -------- | --------------------------------------------------------------------------------------- |
 | `slowQueryThreshold` | `30000`  | Duration in ms above which a query is considered slow. Set to `0` to disable detection. |
 | `slowQueryLogLevel`  | `"WARN"` | Log level used when logging slow queries (`"ERROR"`, `"WARN"`, `"INFO"`, `"DEBUG"`).    |
-| `slowQueryMaxLength` | `1024`   | Maximum length of the query string written to logs / events (longer queries truncated).   |
+| `slowQueryMaxLength` | `1024`   | Maximum length of the query string written to logs / events (longer queries truncated). |
 
 ### Log format
 
@@ -228,6 +228,7 @@ Slow query on store default (MyModel, query) took 5120ms [42 results]: name = 'A
 ```
 
 Brackets include execution details when available:
+
 - Result count: `[10 results]`
 - Pagination: `[paginated]`
 - Execution errors: `[error: Connection timeout]`

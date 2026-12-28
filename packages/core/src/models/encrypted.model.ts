@@ -25,8 +25,9 @@ function crypto(): {
  * Only the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is
  * JSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with
  * that key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService
- * keeps the old key. A value read with an old key is encrypted again with the current one, and saved when the field
- * is an attribute of a stored model; `webda crypto reencrypt` does it for the values nobody reads.
+ * keeps the old key. A value read with an old key is encrypted again with the current one, and replaced in the store
+ * when the field is an attribute of a stored model, only if it still holds the value read: a newer value is never
+ * overwritten. `webda crypto reencrypt` does it for the values nobody reads.
  *
  * ```typescript
  * class MyModel extends UuidModel {
@@ -75,29 +76,42 @@ export class EncryptedField<T = any> {
       return undefined;
     }
     const service = crypto();
-    const value = await service.decrypt(this.__ciphertext);
-    if (service.needsReencryption(this.__ciphertext)) {
-      await this.reencrypt(value);
+    const read = this.__ciphertext;
+    const value = await service.decrypt(read);
+    if (service.needsReencryption(read)) {
+      await this.reencrypt(read, value);
     }
     return value;
   }
 
   /**
-   * Encrypt the value again with the current key, and save this attribute when the field belongs to a stored model
+   * Encrypt the value read again with the current key, and replace it in the store when the field belongs to a model
    *
-   * The value was read: a failure to save it is logged, `webda crypto reencrypt` will find it.
+   * Nothing changes, in the store or here, when the value is not the one read anymore or when the store cannot
+   * replace it atomically. The value was read: a failure is only logged, `webda crypto reencrypt` will find it.
+   * @param read - the encrypted value read
    * @param value - the decrypted value
    */
-  protected async reencrypt(value: T): Promise<void> {
-    this.__ciphertext = await crypto().encrypt(value);
+  protected async reencrypt(read: string, value: T): Promise<void> {
     const parent = (this as any).parent;
-    if (!parent?.instance || !parent.attribute) {
-      return;
-    }
     try {
-      await runAsSystem(() => parent.instance.ref().patch({ [parent.attribute]: { __ciphertext: this.__ciphertext } }));
+      const encrypted = await crypto().encrypt(value);
+      if (parent?.instance && parent.attribute) {
+        const { instance, attribute } = parent;
+        const replaced = await runAsSystem(() =>
+          instance
+            .getRepository()
+            .compareAndSet?.(instance.getPrimaryKey(), [attribute, "__ciphertext"], read, encrypted)
+        );
+        if (!replaced) {
+          return;
+        }
+      }
+      if (this.__ciphertext === read) {
+        this.__ciphertext = encrypted;
+      }
     } catch (err) {
-      useLog("DEBUG", `Encrypted field ${parent.attribute} re-encrypted but not saved: ${err?.message}`);
+      useLog("DEBUG", `Encrypted field not re-encrypted: ${err?.message}`);
     }
   }
 

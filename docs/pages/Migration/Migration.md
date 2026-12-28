@@ -1217,6 +1217,17 @@ of the second factors works the same way. See [Login throttling](../Security/Aut
 - `User.Password.Change` is throttled: it can answer 429. A model of yours that holds a `Password` without extending `User`
   must declare `_passwordAttempts: number = 0` and `_lastPasswordAttemptAt?: number`.
 
+## Status reports of the async jobs
+
+The signature a job sends with its status reports (`X-Job-Hash`) now covers the job, the body and the time of the
+request, and is accepted once. A job built on an earlier version is refused: deploy the runners with the orchestrator.
+A job that is not a Webda process must sign as described in
+[Status hook](../Modules/async/AsyncActions.md#status-hook), and send its reports one after the other.
+
+The answer of the hook has no `__secretKey` anymore, and the `context` of an operation only in the answer to the report
+that starts the job. An unknown job answers 403 like a wrong signature, where it answered 404. `AsyncJobService.HMAC_ALGO`
+is removed, and `getHeaders(jobInfo, body)` takes the body it signs.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

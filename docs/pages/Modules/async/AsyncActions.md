@@ -65,6 +65,30 @@ webda async run
 
 It will pick up automatically the job info from the `JOB_*` environment variables (`JOB_ORCHESTRATOR` names the AsyncJobService instance), run the target operation and post its status
 
+### Status hook
+
+A job reports to `JOB_HOOK` (`{apiUrl}<url>/status`) with a `POST` of a JSON report (`status`, `logs`, `results`,
+`errorMessage`, `statusDetails`) and three headers:
+
+| Header       | Value                                                                         |
+| ------------ | ----------------------------------------------------------------------------- |
+| `X-Job-Id`   | `JOB_ID`                                                                      |
+| `X-Job-Time` | The time of the request, in milliseconds since the epoch (13 digits)          |
+| `X-Job-Hash` | Hex HMAC-SHA256, keyed by `JOB_SECRET_KEY`, of the five lines described below |
+
+The signed text is `webda-job-v2`, the job id, the purpose (`status`), the `X-Job-Time` and the hex SHA-256 of the body
+exactly as it is sent, joined by a line feed. The signature is therefore valid for one job, one body and one time:
+
+- the time must be within two minutes of the clock of the orchestrator;
+- it must be later than the time of the last request accepted for the job: a request is accepted once, and the reports
+  of a job are sent one after the other, each with a later time;
+- a wrong signature and an unknown job answer the same `403`.
+
+The answer is the action without its secret. The report with `"status": "RUNNING"` starts the job: its answer carries
+what the job runs with (for an operation, the stored context: the session and the input of the user who launched it).
+The answers of the following reports do not. Send the hook over `https`: the reports and that first answer are not
+encrypted otherwise.
+
 ### Python
 
 You can interact with the AsyncJobService API with this primitives.
@@ -80,18 +104,26 @@ def check_job():
         raise Exception("JOB_ID, JOB_SECRET_KEY and JOB_HOOK are required")
 
 
-def job_headers():
-    ts = str(round(time.time() * 1000))
+last_time = 0
+
+
+def job_headers(body: bytes, purpose="status"):
+    # Each request of the job has a later time than the previous one
+    global last_time
+    last_time = max(round(time.time() * 1000), last_time + 1)
+    ts = str(last_time)
+    signed = "\n".join(
+        ["webda-job-v2", environ.get("JOB_ID"), purpose, ts, hashlib.sha256(body).hexdigest()]
+    )
     return {
         "X-Job-Id": environ.get("JOB_ID"),
         "X-Job-Time": ts,
         "X-Job-Hash": hmac.new(
-            bytes(environ.get("JOB_SECRET_KEY"), "latin-1"),
-            msg=bytes(ts, "latin-1"),
+            bytes(environ.get("JOB_SECRET_KEY"), "utf-8"),
+            msg=bytes(signed, "utf-8"),
             digestmod=hashlib.sha256,
-        )
-        .hexdigest()
-        .lower(),
+        ).hexdigest(),
+        "Content-Type": "application/json",
     }
 
 
@@ -99,9 +131,9 @@ def send_status(data=None):
     """
     Send Job Status
     """
-    ts = str(round(time.time() * 1000))
-    # https://docs.python.org/3/library/http.client.html
+    # The signature covers the body: serialize it once and send these bytes
+    body = json.dumps(data or {}).encode("utf-8")
     # JOB_HOOK is the full status hook url ({apiUrl}/async/status)
-    r = requests.post(environ.get("JOB_HOOK"), json=data, headers=job_headers())
+    r = requests.post(environ.get("JOB_HOOK"), data=body, headers=job_headers(body))
     return r.json()
 ```

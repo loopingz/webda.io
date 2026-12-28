@@ -1,14 +1,20 @@
 import {
   Counter,
   Gauge,
+  emitCoreEvent,
   Histogram,
   HttpContext,
   Route,
+  runWithContext,
+  runWithInstanceStorage,
   SecretString,
   Service,
   ServiceParameters,
   useCore,
   useCoreEvents,
+  useDynamicService,
+  useInstanceStorage,
+  useRouter,
   WebContext,
   WebdaError
 } from "@webda/core";
@@ -63,6 +69,21 @@ export const HOP_BY_HOP_HEADERS = [
 ];
 
 /**
+ * The headers that only concern one connection of a message: the hop-by-hop ones and those it lists in `Connection`
+ * @param headers - headers of the message, keys lowercased
+ * @returns the names, lowercased
+ */
+export function getConnectionHeaders(headers: { [key: string]: any }): string[] {
+  const connection = headers["connection"];
+  return [
+    ...HOP_BY_HOP_HEADERS,
+    ...(Array.isArray(connection) ? connection.join(",") : (connection ?? ""))
+      .split(",")
+      .map((h: string) => h.trim().toLowerCase())
+  ];
+}
+
+/**
  * Client credentials, only forwarded when `forwardCredentials` is set
  */
 export const CREDENTIAL_HEADERS = ["authorization", "cookie"];
@@ -84,6 +105,20 @@ export function lowercaseHeaders(headers: { [key: string]: any } = {}): { [key: 
  * How many times a path is percent-decoded to look for a dot segment
  */
 const MAX_ENCODING_DEPTH = 4;
+
+/**
+ * How much a client may send before the backend accepted its WebSocket upgrade
+ */
+const MAX_EARLY_BYTES = 65536;
+
+/**
+ * Close a socket once what it still has to send is sent, without waiting for its peer to close its side
+ * @param socket - the socket
+ * @param data - last data to send
+ */
+function closeSoon(socket: Duplex, data?: string): void {
+  socket.end(data, () => socket.destroy());
+}
 
 /**
  * Build the backend URL of a request: the path and query of the request under the configured backend
@@ -158,6 +193,12 @@ export class ProxyParameters extends ServiceParameters {
    * @default false
    */
   forwardCredentials: boolean;
+  /**
+   * Time the backend has to answer, in milliseconds: to send its response headers, or to accept a WebSocket upgrade
+   *
+   * @default 30000
+   */
+  timeout: number;
 
   /**
    * Create the parameters
@@ -183,6 +224,7 @@ export class ProxyParameters extends ServiceParameters {
     }
     this.proxyHeaders ??= true;
     this.forwardCredentials ??= false;
+    this.timeout ??= 30000;
     return this;
   }
 }
@@ -231,17 +273,56 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
   }
 
   /**
-   * Register an HTTP upgrade listener for WebSocket proxying
+   * Stops listening for the HTTP servers, set once the service listens for them
+   */
+  protected upgradeEvents?: () => void;
+
+  /**
+   * HTTP servers whose upgrades this service already serves
+   */
+  protected upgradeServers = new WeakSet<object>();
+
+  /**
+   * Serve the WebSocket upgrades of every HTTP server once it listens
    * @returns this instance for chaining
    */
   resolve() {
-    // Register the proxy on the 'upgrade' event of http socket
-    useCoreEvents("Webda.Init.Http" as any, (evt: any) => {
-      evt.on("upgrade", (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
-        this.proxyWS(req, socket, head);
+    if (!this.upgradeEvents) {
+      const storage = useInstanceStorage();
+      this.upgradeEvents = useCoreEvents("Webda.Init.Http" as any, (server: any) =>
+        this.attachUpgrade(server, storage)
+      );
+    }
+    return super.resolve();
+  }
+
+  /**
+   * @override
+   */
+  async stop(): Promise<void> {
+    this.upgradeEvents?.();
+    this.upgradeEvents = undefined;
+    await super.stop();
+  }
+
+  /**
+   * Serve the WebSocket upgrades of an HTTP server (once per server)
+   * @param server - the server emitted by Webda.Init.Http
+   * @param storage - the instance storage to run the upgrades in
+   */
+  protected attachUpgrade(server: http.Server, storage: ReturnType<typeof useInstanceStorage>): void {
+    if (this.upgradeServers.has(server)) {
+      return;
+    }
+    this.upgradeServers.add(server);
+    server.on("upgrade", (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
+      runWithInstanceStorage(storage, () => {
+        this.proxyWS(req, socket, head, server).catch(err => {
+          this.onError(err);
+          socket.destroy();
+        });
       });
     });
-    return super.resolve();
   }
 
   /**
@@ -277,19 +358,37 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
   }
 
   /**
-   * Filter backend headers to send to the client (strips CORS headers by default)
+   * Whether a `Set-Cookie` header of the backend writes the session cookie of this application
+   * @param setCookie - value of the header
+   * @returns true for the session cookie or one of its numbered parts
+   */
+  protected isSessionCookie(setCookie: string): boolean {
+    const session: string | undefined = useDynamicService<any>("SessionManager")?.getParameters().cookie?.name;
+    const name = setCookie.split("=")[0].trim();
+    return session !== undefined && name.startsWith(session) && /^\d*$/.test(name.substring(session.length));
+  }
+
+  /**
+   * Filter backend headers to send to the client
    *
+   * Dropped: the CORS headers (this application decides them), the headers of the backend connection
+   * (hop-by-hop, listed in `Connection`, `Transfer-Encoding`: the body is framed again), and the `Set-Cookie`
+   * of the session cookie of this application unless `forwardCredentials` trusts the backend with it
    * @param responseHeaders - headers from the backend response
    * @returns filtered headers safe to forward to the client
    */
   filterHeaders(responseHeaders: http.IncomingHttpHeaders = {}): http.OutgoingHttpHeaders {
+    const dropped = [...getConnectionHeaders(responseHeaders), "transfer-encoding", ""];
     const headers: http.OutgoingHttpHeaders = {};
     Object.keys(responseHeaders)
-      // Filter all CORS by default
-      .filter(k => !k.startsWith("access") && k !== "")
+      .filter(k => !k.startsWith("access") && !dropped.includes(k))
       .forEach(k => {
         headers[k] = responseHeaders[k];
       });
+    const cookies = responseHeaders["set-cookie"];
+    if (cookies && !this.parameters.forwardCredentials) {
+      headers["set-cookie"] = cookies.filter(cookie => !this.isSessionCookie(cookie));
+    }
     return headers;
   }
 
@@ -301,8 +400,13 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
    * @param context - WebContext to write the proxied response to
    */
   async forwardResponse(response: http.IncomingMessage, context: WebContext) {
-    // statusCode is always set on a client response; fallback to Bad Gateway otherwise
-    context.writeHead(response.statusCode ?? 502, this.filterHeaders(response.headers));
+    // Always set on the response of a client request
+    const status = response.statusCode as number;
+    // Checked before anything is written, so the client gets a 502 and not a half-written response
+    if (!(status >= 200 && status <= 999)) {
+      throw new WebdaError.HttpError(`Backend answered with status ${status}`, 502);
+    }
+    context.writeHead(status, this.filterHeaders(response.headers));
     response.pipe(await context.getOutputStream());
   }
 
@@ -316,14 +420,9 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
    */
   getRequestHeaders(context: HttpContext) {
     const headers: { [key: string]: any } = lowercaseHeaders(context.getHeaders());
-    const connection = headers["connection"];
     const stripped = [
-      ...HOP_BY_HOP_HEADERS,
-      ...(this.parameters.forwardCredentials ? [] : CREDENTIAL_HEADERS),
-      // Headers the client declared as hop-by-hop
-      ...(Array.isArray(connection) ? connection.join(",") : (connection ?? ""))
-        .split(",")
-        .map((h: string) => h.trim().toLowerCase())
+      ...getConnectionHeaders(headers),
+      ...(this.parameters.forwardCredentials ? [] : CREDENTIAL_HEADERS)
     ];
     for (const name of stripped) {
       delete headers[name];
@@ -331,8 +430,9 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
     if (this.parameters.proxyHeaders) {
       const existing = context.getHeader("x-forwarded-for");
       const previous = Array.isArray(existing) ? existing.join(", ") : existing;
-      // Append the client to the chain built by upstream proxies, or start the chain
-      const xff = previous ? `${previous}, ${context.getClientIp()}` : context.getClientIp();
+      // Append the client to the chain built by upstream proxies, or start the chain. The address of a client
+      // that already left is unknown
+      const xff = [previous, context.getClientIp()].filter(hop => hop).join(", ");
       const protocol = context.getProtocol();
       const forwarded: Record<string, string | string[]> = {
         "X-Rewrite-URL": context.getRelativeUri(),
@@ -340,7 +440,7 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
         "X-Forwarded-Host": context.getHeader("x-forwarded-host", `${context.getHost()}`),
         "X-Forwarded-Proto": context.getHeader("x-forwarded-proto", protocol.substring(0, protocol.length - 1)),
         "X-Forwarded-Port": context.getHeader("x-forwarded-port", `${context.getPortNumber()}`),
-        "X-Forwarded-For": xff
+        ...(xff ? { "X-Forwarded-For": xff } : {})
       };
       Object.assign(headers, lowercaseHeaders(forwarded));
     }
@@ -368,39 +468,102 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
   }
 
   /**
-   * Handle an HTTP upgrade request and proxy it as a WebSocket connection
-   * @param req - raw HTTP incoming message from the upgrade event
-   * @param socket - duplex socket from the upgrade event
-   * @param head - first packet of the upgraded stream
-   * @returns promise resolving when the WebSocket proxy is set up
+   * URL prefix of this proxy a request is made under: the router serves its URL with and without the route
+   * prefix of the application
+   * @param uri - path and query of the request
+   * @returns the prefix, undefined for a request this proxy does not serve
    */
-  async proxyWS(req: http.IncomingMessage, socket: Duplex, head: Buffer) {
-    const prefix = this.parameters.url;
-    if (prefix === undefined || !req.url?.startsWith(prefix)) {
-      return;
+  protected getPrefix(uri: string): string | undefined {
+    const url = this.parameters.url;
+    if (url === undefined) {
+      return undefined;
     }
-    const rest = req.url.substring(prefix.length);
-    if (!prefix.endsWith("/") && rest.length > 0 && !rest.startsWith("/") && !rest.startsWith("?")) {
-      return;
-    }
-    if (req.method !== "GET" || !req.headers.upgrade) {
-      socket.destroy();
-      return;
-    }
+    return [useRouter().getFinalUrl(url), url].find(prefix => {
+      const rest = uri.substring(prefix.length);
+      return uri.startsWith(prefix) && (prefix.endsWith("/") || rest === "" || /^[/?]/.test(rest));
+    });
+  }
 
-    if (req.headers.upgrade.toLowerCase() !== "websocket") {
-      socket.destroy();
+  /**
+   * Check that the caller may use the proxy, for an HTTP request and for a WebSocket upgrade alike.
+   * Override to add controls
+   * @param ctx - context of the request
+   * @throws Unauthorized when authentication is required and the caller has none
+   */
+  async authorize(ctx: WebContext): Promise<void> {
+    if (this.parameters.requireAuthentication && !ctx.getCurrentUserId()) {
+      throw new WebdaError.Unauthorized("You need to be authenticated to access this route");
+    }
+  }
+
+  /**
+   * Answer an upgrade request with an HTTP error and close its connection
+   * @param socket - socket of the upgrade request
+   * @param status - HTTP status
+   */
+  protected refuseUpgrade(socket: Duplex, status: number): void {
+    closeSoon(
+      socket,
+      `HTTP/1.1 ${status} ${http.STATUS_CODES[status] || "Refused"}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`
+    );
+  }
+
+  /**
+   * Proxy a WebSocket upgrade request made under the URL of this proxy
+   *
+   * The request goes through what an HTTP request does (`Webda.Request`, the request filters of the router with
+   * their origin check, {@link authorize}, the path checks) and is answered with the same status when refused.
+   * A request for another URL is left to the other upgrade listeners
+   * @param req - upgrade request
+   * @param socket - its socket
+   * @param head - first packet of the upgraded stream
+   * @param server - HTTP server that received the request
+   * @returns once the upgrade is refused or requested from the backend
+   */
+  async proxyWS(req: http.IncomingMessage, socket: Duplex, head: Buffer, server?: object): Promise<void> {
+    const url = req.url ?? "";
+    const prefix = this.getPrefix(url);
+    if (prefix === undefined) {
       return;
     }
-    // Proxy WS Only works with a WebdaServer from @webda/shell for now
-    const webdaContext = await (<any>useCore()).getContextFromRequest(req);
-    await webdaContext.init();
-    if (this.parameters.requireAuthentication && !webdaContext.getCurrentUserId()) {
-      socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
-      socket.destroy();
-      return;
+    const rest = url.substring(prefix.length);
+    // Node.js removes its error listener from an upgraded socket: without one, a connection reset is an
+    // uncaught exception
+    socket.on("error", () => socket.destroy());
+    if (req.method !== "GET" || req.headers.upgrade?.toLowerCase() !== "websocket") {
+      return this.refuseUpgrade(socket, 400);
     }
-    return this.rawProxyWS(webdaContext, resolveBackendUrl(this.getBackend(webdaContext), rest).href, socket);
+    const httpServer: any = Object.values(useCore().getServices()).find(
+      (s: any) => s?.server === server && typeof s.getContextFromRequest === "function"
+    );
+    const context: WebContext | undefined = httpServer && (await httpServer.getContextFromRequest(req));
+    if (!context) {
+      return this.refuseUpgrade(socket, 400);
+    }
+    await context.init();
+    const target = await runWithContext(context, async () => {
+      try {
+        emitCoreEvent("Webda.Request", { context });
+      } catch {
+        // listener error
+      }
+      if (!(await useRouter().checkRequest(context))) {
+        return 403;
+      }
+      try {
+        await this.authorize(context);
+        return resolveBackendUrl(this.getBackend(context), rest);
+      } catch (err) {
+        if (err instanceof WebdaError.HttpError) {
+          return err.getResponseCode();
+        }
+        throw err;
+      }
+    });
+    if (typeof target === "number") {
+      return this.refuseUpgrade(socket, target);
+    }
+    return this.rawProxyWS(context, target.href, socket, head);
   }
 
   /**
@@ -410,75 +573,115 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
    * @returns an outgoing HTTP client request configured for WS upgrade
    */
   createWSRequest(url: string, context: WebContext): http.ClientRequest {
-    const Url = new URL(url);
-    return (Url.protocol === "http:" ? http : https).request({
-      path: Url.pathname + Url.search,
+    const target = new URL(url);
+    return (target.protocol === "http:" ? http : https).request(target, {
       method: "GET",
       // The upgrade headers are hop-by-hop: set them again for the backend connection
       headers: {
         ...this.getRequestHeaders(context.getHttpContext()),
-        host: Url.host,
+        host: target.host,
         connection: "Upgrade",
         upgrade: "websocket"
       },
-      host: Url.hostname,
-      port: Url.port
+      timeout: this.parameters.timeout
     });
   }
 
   /**
-   * Low-level WebSocket proxy: pipes the client socket to the backend socket
+   * Low-level WebSocket proxy: requests the upgrade from the backend, then pipes both sockets to each other
+   *
+   * A backend that refuses the upgrade has its answer relayed, one that fails or does not answer in time gets
+   * the client a 502 or a 504. Once upgraded, each socket closes with the other
    * @param context - web context for header forwarding
    * @param url - full backend WebSocket URL
    * @param socket - client-side duplex socket from the HTTP upgrade
+   * @param head - first packet of the upgraded stream, received with the upgrade request
    */
-  async rawProxyWS(context: WebContext, url: string, socket: any) {
-    this.log("DEBUG", "Proxying upgrade request", url.split("?")[0].replace(/\/\/[^/@]*@/, "//"));
+  async rawProxyWS(context: WebContext, url: string, socket: Duplex, head?: Buffer) {
+    const target = new URL(url);
+    this.log("DEBUG", "Proxying upgrade request", `${target.origin}${target.pathname}`);
     const proxyReq = this.createWSRequest(url, context);
-    proxyReq.on("response", res => {
-      // @ts-ignore
-      if (!res.upgrade) {
-        socket.write(
-          createHttpHeader("HTTP/" + res.httpVersion + " " + res.statusCode + " " + res.statusMessage, res.headers)
-        );
-        res.pipe(socket);
+    let backend: Duplex | undefined;
+    let answered = false;
+    let timedOut = false;
+    // The client socket is read while the backend answers, to know when the client leaves: what it sends
+    // meanwhile is kept for the backend
+    const early: Buffer[] = head?.length ? [head] : [];
+    let earlySize = 0;
+    /**
+     * Keep what the client sends before the backend accepted the upgrade
+     * @param chunk - data from the client
+     */
+    const onEarlyData = (chunk: Buffer) => {
+      early.push(chunk);
+      earlySize += chunk.length;
+      if (earlySize > MAX_EARLY_BYTES) {
+        socket.destroy();
+      }
+    };
+    /**
+     * A client that ends its side before the upgrade has left
+     */
+    const onEarlyEnd = () => {
+      socket.destroy();
+    };
+    socket.on("data", onEarlyData).on("end", onEarlyEnd);
+    socket.once("close", () => {
+      proxyReq.destroy();
+      if (backend) {
+        closeSoon(backend);
       }
     });
-
-    const onError = (err: Error) => {
-      this.log("ERROR", err);
-      socket.end();
-    };
-
-    proxyReq.on("error", onError);
-
+    proxyReq.on("timeout", () => {
+      timedOut = true;
+      proxyReq.destroy();
+    });
+    proxyReq.on("error", err => {
+      // The client left first: the request was only cancelled
+      if (socket.destroyed) {
+        return;
+      }
+      this.onError(err);
+      if (answered) {
+        socket.destroy();
+      } else {
+        this.refuseUpgrade(socket, timedOut ? 504 : 502);
+      }
+    });
+    proxyReq.on("response", res => {
+      answered = true;
+      socket.off("data", onEarlyData).off("end", onEarlyEnd);
+      socket.write(
+        createHttpHeader(`HTTP/1.1 ${res.statusCode} ${res.statusMessage}`, {
+          ...this.filterHeaders(res.headers),
+          connection: "close"
+        })
+      );
+      res.on("error", () => socket.destroy());
+      res.on("end", () => closeSoon(socket));
+      res.pipe(socket, { end: false });
+    });
     proxyReq.on("upgrade", (proxyRes, proxySocket, proxyHead) => {
-      proxySocket.on("error", onError);
-
-      // Allow us to listen when the websocket has completed
-      proxySocket.on("end", () => {
-        socket.end();
-      });
-
-      // The pipe below will end proxySocket if socket closes cleanly, but not
-      // if it errors (eg, vanishes from the net and starts returning
-      // EHOSTUNREACH). We need to do that explicitly.
-      socket.on("error", () => {
-        /* c8 ignore next 2 */
-        proxySocket.end();
-      });
-
+      backend = proxySocket;
+      answered = true;
+      proxySocket.on("error", () => socket.destroy());
+      proxySocket.on("close", () => closeSoon(socket));
+      // The handshake timeout does not apply to an established connection
       proxySocket.setTimeout(0);
       proxySocket.setNoDelay(true);
       proxySocket.setKeepAlive(true, 0);
-
-      if (proxyHead && proxyHead.length) proxySocket.unshift(proxyHead);
-
-      //
-      // Remark: Handle writing the headers to the socket when switching protocols
-      // Also handles when a header is an array
-      //
-      socket.write(createHttpHeader("HTTP/1.1 101 Switching Protocols", proxyRes.headers));
+      if (proxyHead.length) {
+        proxySocket.unshift(proxyHead);
+      }
+      socket.off("data", onEarlyData).off("end", onEarlyEnd);
+      early.forEach(chunk => proxySocket.write(chunk));
+      socket.write(
+        createHttpHeader("HTTP/1.1 101 Switching Protocols", {
+          ...this.filterHeaders(proxyRes.headers),
+          connection: "Upgrade",
+          upgrade: "websocket"
+        })
+      );
       proxySocket.pipe(socket).pipe(proxySocket);
     });
     proxyReq.end();
@@ -503,27 +706,79 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
 
   /**
    * Low-level HTTP proxy: pipes request body to backend and streams the response back
+   *
+   * Resolves once the response is forwarded or the request is over for another reason: a backend that fails
+   * (502) or does not send its response headers in time (504), reported to {@link onError}, or a client that
+   * left, whose backend request is cancelled. A failure after the response started closes the client connection
    * @param ctx - incoming web context
    * @param host - backend base URL
    * @param url - path to append to the host
    * @param headers - extra headers to merge into the forwarded request
+   * @throws BadRequest when the path cannot be mapped under the backend one
    */
   async rawProxy(ctx: WebContext, host: string, url: string = "/", headers: any = {}) {
-    const target = resolveBackendUrl(host, url);
+    let target: URL;
+    try {
+      target = resolveBackendUrl(host, url);
+    } catch (err) {
+      if (err instanceof WebdaError.HttpError) {
+        throw err;
+      }
+      this.onError(err);
+      ctx.writeHead(502);
+      return;
+    }
     const labels = this.getMetricLabels(ctx, target);
     this.log("DEBUG", "Proxying to", `${labels.method} ${target.origin}${target.pathname}`);
     this.metrics.http_request_in_flight.inc();
-    await new Promise<void>((resolve, reject) => {
-      const onError = (e: unknown) => {
+    await new Promise<void>(resolve => {
+      const output = ctx._stream;
+      let req: http.ClientRequest | undefined;
+      let timedOut = false;
+      let settled = false;
+      /**
+       * End the proxying of this request, once
+       * @returns false when it was over already
+       */
+      const settle = (): boolean => {
+        if (settled) {
+          return false;
+        }
+        settled = true;
+        output?.off("close", onClientClose);
         this.metrics.http_request_in_flight.dec();
+        resolve();
+        return true;
+      };
+      /**
+       * The client connection is closed: nobody reads the response anymore
+       */
+      const onClientClose = () => {
+        req?.destroy();
+        settle();
+      };
+      /**
+       * The backend failed: answer for it, or cut a response that already started
+       * @param e - the failure
+       */
+      const onError = (e: unknown) => {
+        req?.destroy();
+        if (!settle()) {
+          return;
+        }
         this.metrics.http_errors.inc({ ...labels, statuscode: -1 });
         this.onError(e);
-        resolve();
+        if (ctx.hasFlushedHeaders()) {
+          output.destroy();
+        } else {
+          ctx.writeHead(timedOut ? 504 : 502);
+        }
       };
+      output?.once("close", onClientClose);
       try {
-        const req = this.createRequest(
+        const request: http.ClientRequest = this.createRequest(
           target.href,
-          ctx.getHttpContext().getMethod(),
+          labels.method,
           {
             ...this.getRequestHeaders(ctx.getHttpContext()),
             host: target.host,
@@ -531,11 +786,10 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
             ...lowercaseHeaders(headers)
           },
           res => {
-            res.on("end", () => {
-              this.metrics.http_request_in_flight.dec();
-              resolve();
-            });
+            // The timeout is for the response headers: a stream can stay idle longer
+            request.setTimeout(0);
             res.on("error", onError);
+            res.on("close", settle);
             this.metrics.http_request_total.inc({
               ...labels,
               statuscode: res.statusCode
@@ -543,11 +797,18 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
             if (res.statusCode !== undefined && res.statusCode >= 400) {
               this.metrics.http_errors.inc(labels);
             }
-            this.forwardResponse(res, ctx);
-          }
+            (async () => this.forwardResponse(res, ctx))().catch(onError);
+          },
+          { timeout: this.parameters.timeout }
         );
-        req.on("error", onError);
-        ctx.getHttpContext().getRawStream().pipe(req);
+        req = request;
+        request.on("error", onError);
+        request.on("timeout", () => {
+          timedOut = true;
+          request.destroy(new Error(`No answer from the backend in ${this.parameters.timeout}ms`));
+        });
+        // An interrupted request body is a client that left
+        ctx.getHttpContext().getRawStream().on("error", onClientClose).pipe(request);
       } catch (e) {
         onError(e);
       }
@@ -565,16 +826,13 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
   }
 
   /**
-   * Main proxy route handler — enforces authentication if configured, then proxies
+   * Main proxy route handler: checks the caller with {@link authorize}, then proxies
    * @param ctx - incoming web context
    */
   @Route("./{+path}", ["GET", "POST", "DELETE", "PUT", "PATCH"])
   @Route(".", ["GET", "POST", "DELETE", "PUT", "PATCH"])
   async proxyRoute(ctx: WebContext) {
-    if (this.parameters.requireAuthentication && !ctx.getCurrentUserId()) {
-      throw new WebdaError.Unauthorized("You need to be authenticated to access this route");
-    }
-    // Add any additional controls here
-    await this.proxy(ctx, this.getBackend(ctx), this.parameters.url ?? "");
+    await this.authorize(ctx);
+    await this.proxy(ctx, this.getBackend(ctx), this.getPrefix(ctx.getHttpContext().getRelativeUri()) ?? "");
   }
 }

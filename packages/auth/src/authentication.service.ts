@@ -877,12 +877,16 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       throw new WebdaError.Unauthorized("Login required");
     }
     const family = session.refreshFamily;
-    if (family) {
-      await runAsSystem(() => useService("TokenService").revokeFamily(family));
+    try {
+      if (family) {
+        await runAsSystem(() => useService("TokenService").revokeFamily(family));
+      }
+      await this.emit("Authentication.Logout", { context: ctx } as any);
+      this.metrics?.logout?.inc();
+    } finally {
+      // The browser forgets the session even when the caller gets an error
+      ctx.newSession();
     }
-    await this.emit("Authentication.Logout", { context: ctx } as any);
-    this.metrics?.logout?.inc();
-    ctx.newSession();
   }
 
   /**
@@ -892,10 +896,13 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
   async logoutAll(): Promise<void> {
     const ctx = useContext<any>();
     const userId = this.requireUser();
-    await runAsSystem(() => useService("TokenService").revokeUser(userId));
-    await this.emit("Authentication.Logout", { context: ctx, everywhere: true } as any);
-    this.metrics?.logout?.inc();
-    ctx.newSession();
+    try {
+      await runAsSystem(() => useService("TokenService").revokeUser(userId));
+      await this.emit("Authentication.Logout", { context: ctx, everywhere: true } as any);
+      this.metrics?.logout?.inc();
+    } finally {
+      ctx.newSession();
+    }
   }
 
   /**

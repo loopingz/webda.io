@@ -9,6 +9,7 @@ import { useCrypto } from "../services/cryptoservice.service.js";
 import { HttpContext } from "../contexts/httpcontext.js";
 import { WebContext } from "../contexts/webcontext.js";
 import { RevokedAccess } from "../models/revokedaccess.model.js";
+import { runWithContext } from "../contexts/execution.js";
 
 const DAY = 86400000;
 
@@ -57,12 +58,14 @@ class SessionLifetimeTest extends WebdaApplicationTest {
   sessions?: MemorySessions;
 
   configured: CookieOptions;
+  renewAfter: number;
 
   /** @override */
   async beforeEach() {
     await super.beforeEach();
     this.configured = this.manager().getParameters().cookie;
     this.manager().getParameters().cookie = new CookieOptions({});
+    this.renewAfter = this.manager().getParameters().renewAfter;
   }
 
   /** @override */
@@ -71,6 +74,7 @@ class SessionLifetimeTest extends WebdaApplicationTest {
     this.restoreClock = undefined;
     this.manager().sessionModel = undefined;
     this.manager().getParameters().cookie = this.configured;
+    this.manager().getParameters().renewAfter = this.renewAfter;
     useService("TokenService").getParameters().revocationCheck = true;
     await super.afterEach();
   }
@@ -109,13 +113,14 @@ class SessionLifetimeTest extends WebdaApplicationTest {
    * @param cookie - session cookie value of the browser
    * @param use - what the request does with the session; may return another session (`newSession`)
    * @param protocol - request protocol
-   * @returns the saved session, the cookie value to send next and its Set-Cookie header
+   * @returns the saved session, the cookie value to send next (the one the browser had when the response sets none)
+   * and its Set-Cookie header
    */
   async request(
     cookie?: string,
     use: (session: Session) => Session | void = () => {},
     protocol: "http" | "https" = "http"
-  ): Promise<{ session: Session; cookie: string; header: string }> {
+  ): Promise<{ session: Session; cookie: string; header?: string }> {
     const ctx = new WebContext(new HttpContext("test.webda.io", "GET", "/", protocol));
     if (cookie) {
       ctx.getHttpContext().cookies = { webda: cookie };
@@ -125,7 +130,7 @@ class SessionLifetimeTest extends WebdaApplicationTest {
     await this.manager().save(ctx, session);
     return {
       session,
-      cookie: ctx.getResponseCookies().webda.value,
+      cookie: ctx.getResponseCookies()?.["webda"]?.value ?? cookie,
       header: ctx.getSetCookieHeaders().find(h => h.startsWith("webda="))
     };
   }
@@ -166,7 +171,9 @@ class SessionLifetimeTest extends WebdaApplicationTest {
       "Secure"
     ]);
     // An anonymous session expires too
-    const anonymous = await this.request();
+    const anonymous = await this.request(undefined, s => {
+      s["cart"] = 1;
+    });
     assert.ok(anonymous.header.includes("Max-Age=604800"));
     const claims = this.claims(anonymous.cookie);
     assert.strictEqual(claims.exp - claims.iat, 604800);
@@ -181,7 +188,10 @@ class SessionLifetimeTest extends WebdaApplicationTest {
       "SameSite=Strict",
       "Secure"
     ]);
-    assert.strictEqual(this.manager().getSessionTtl(), 3600);
+    // Longer than any cookie that could carry a revoked session
+    assert.strictEqual(this.manager().getSessionTtl(), 30 * 86400);
+    this.manager().getParameters().cookie = new CookieOptions({ maxAge: "60d" });
+    assert.strictEqual(this.manager().getSessionTtl(), 60 * 86400);
   }
 
   @test
@@ -204,6 +214,11 @@ class SessionLifetimeTest extends WebdaApplicationTest {
     assert.strictEqual(new CookieSessionParameters().load({}).maxLifetime, 30 * 86400);
     assert.strictEqual(new CookieSessionParameters().load({ maxLifetime: "12h" }).maxLifetime, 43200);
     assert.strictEqual(new CookieSessionParameters().load({ maxLifetime: 600 }).maxLifetime, 600);
+    // A tenth of the idle lifetime unless configured
+    assert.strictEqual(new CookieSessionParameters().load({}).renewAfter, 60480);
+    assert.strictEqual(new CookieSessionParameters().load({ cookie: { maxAge: "1h" } }).renewAfter, 360);
+    assert.strictEqual(new CookieSessionParameters().load({ renewAfter: "1d" }).renewAfter, 86400);
+    assert.strictEqual(new CookieSessionParameters().load({ renewAfter: 0 }).renewAfter, 0);
     // A manager that keeps no session asks nothing of the denylist
     assert.strictEqual(SessionManager.prototype.getSessionTtl.call({}), 0);
   }
@@ -224,7 +239,8 @@ class SessionLifetimeTest extends WebdaApplicationTest {
     // A session never outlives its longest lifetime, even with an idle lifetime that would allow it
     this.manager().getParameters().cookie = new CookieOptions({ maxAge: "60d" });
     const long = await this.request(undefined, s => s.login("u1", "a@b.c:email"));
-    assert.ok(long.header.includes("Max-Age=2592000"));
+    const longest = Number(/Max-Age=(\d+)/.exec(long.header)[1]);
+    assert.ok(longest > 2591900 && longest <= 2592000, long.header);
     this.elapse(29 * DAY);
     const late = await this.request(long.cookie);
     assert.ok(late.session.isLogged());
@@ -274,7 +290,7 @@ class SessionLifetimeTest extends WebdaApplicationTest {
     assert.ok(!(await this.load(login.cookie)).isLogged());
     assert.ok((await this.load(stepUp.cookie)).isLogged());
     const entry = await RevokedAccess.ref({ key: `sid:${login.session.sid}` } as any).get();
-    assert.ok(entry.expiresAt >= Date.now() + 7 * DAY - 5000);
+    assert.ok(entry.expiresAt >= Date.now() + 30 * DAY - 5000);
 
     // Logout through a new session
     const out = await this.request(stepUp.cookie, () => new Session());
@@ -289,6 +305,273 @@ class SessionLifetimeTest extends WebdaApplicationTest {
     assert.ok((await this.load(other.cookie)).isLogged());
   }
 
+  /**
+   * Start a request and keep it in flight
+   * @param cookie - session cookie value of the browser
+   * @returns its session, and what answers it
+   */
+  async start(
+    cookie?: string
+  ): Promise<{ session: Session; ctx: WebContext; answer: () => Promise<string | undefined> }> {
+    const ctx = new WebContext(new HttpContext("test.webda.io", "GET", "/", "http"));
+    if (cookie) {
+      ctx.getHttpContext().cookies = { webda: cookie };
+    }
+    ctx.setSession(await this.manager().load(ctx));
+    return {
+      session: ctx.getSession(),
+      ctx,
+      answer: async () => {
+        await this.manager().save(ctx, ctx.getSession());
+        return ctx.getResponseCookies()?.["webda"]?.value;
+      }
+    };
+  }
+
+  /**
+   * What another instance knows of the revocations: nothing before it reads the store
+   */
+  forgetRevocations() {
+    const tokens: any = useService("TokenService");
+    tokens.revocationHits.clear();
+    tokens.revocationMisses.clear();
+  }
+
+  @test
+  async renewedOnlyWhenPartOfTheLifetimePassed() {
+    assert.strictEqual((await this.request()).header, undefined);
+    const login = await this.request(undefined, s => s.login("u1", "a@b.c:email"));
+    assert.strictEqual((await this.request(login.cookie)).header, undefined);
+    // A change is written at once, once
+    const changed = await this.start(login.cookie);
+    changed.session["cart"] = 1;
+    const cookie = await changed.answer();
+    assert.strictEqual(this.claims(cookie).cart, 1);
+    assert.strictEqual(await changed.answer(), cookie);
+    this.elapse(16 * 3600000);
+    assert.strictEqual((await this.request(login.cookie)).header, undefined);
+    this.elapse(3600000);
+    assert.ok((await this.request(login.cookie)).header.includes("Max-Age=604800"));
+    this.manager().getParameters().renewAfter = 0;
+    const now = await this.request(undefined, s => s.login("u1", "a@b.c:email"));
+    assert.ok((await this.request(now.cookie)).header);
+  }
+
+  @test
+  async lateAnswerNeverWritesAnEndedSession() {
+    const tokens = useService("TokenService");
+    const events: [string, (cookie: string) => Promise<any>][] = [
+      ["login", c => this.request(c, s => s.login("late1", "a@b.c:email"))],
+      ["second factor", c => this.request(c, s => s.markMfaVerified(["totp"]))],
+      ["logout", c => this.request(c, () => new Session())],
+      ["user", () => tokens.revokeUser("late1")],
+      ["family", () => tokens.revokeFamily(family)]
+    ];
+    let family: string;
+    for (const model of [false, true]) {
+      family = `late-${model}`;
+      const records = model ? this.useSessionModel().records : undefined;
+      for (const [name, end] of events) {
+        const login = await this.request(undefined, s => {
+          s.login("late1", "a@b.c:email");
+          s.refreshFamily = name === "family" ? family : undefined;
+        });
+        this.elapse(DAY);
+        // Due for a renewal, changed by the request, or going on with a second factor
+        const late = [await this.start(login.cookie), await this.start(login.cookie), await this.start(login.cookie)];
+        // Another instance answered them: it cached that the session was not revoked
+        const misses = new Map((<any>tokens).revocationMisses);
+        await end(login.cookie);
+        this.forgetRevocations();
+        for (const [key, until] of misses) (<any>tokens).revocationMisses.set(key, until);
+        late[1].session["cart"] = 1;
+        if (name !== "user") late[2].session.markMfaVerified(["totp"]);
+        const before = records && [...records.keys()].filter(k => k !== login.session.uuid);
+        for (const request of name === "family" || name === "user" ? late.slice(0, 2) : late) {
+          assert.strictEqual(await request.answer(), undefined, `${name}, session model: ${model}`);
+        }
+        if (records)
+          assert.deepStrictEqual(
+            [...records.keys()].filter(k => k !== login.session.uuid),
+            before
+          );
+        // The late requests did not extend it either
+        this.forgetRevocations();
+        assert.ok(!(await this.load(login.cookie)).isLogged(), name);
+      }
+    }
+  }
+
+  @test
+  async sessionEndedWhileItsCookieIsSigned() {
+    const crypto = useCrypto();
+    const sign = crypto.jwtSign;
+    for (const model of [false, true]) {
+      const records = model ? this.useSessionModel().records : undefined;
+      const login = await this.request(undefined, s => s.login("late2", "a@b.c:email"));
+      const late = await this.start(login.cookie);
+      late.session["cart"] = 1;
+      crypto.jwtSign = async (...args) => {
+        crypto.jwtSign = sign;
+        await this.request(login.cookie, s => s.logout());
+        return sign.apply(crypto, args);
+      };
+      try {
+        assert.strictEqual(await late.answer(), undefined);
+      } finally {
+        crypto.jwtSign = sign;
+      }
+      assert.ok(!records?.has(login.session.uuid));
+      assert.ok(!(await this.load(login.cookie)).isLogged());
+    }
+  }
+
+  @test
+  async anonymousSessionKeepsItsRecord() {
+    const sessions = this.useSessionModel();
+    const visit = await this.start();
+    // A new anonymous session has no record name: it takes the one of the request
+    visit.ctx.newSession()["cart"] = 1;
+    const cookie = await visit.answer();
+    assert.deepStrictEqual([...sessions.records.keys()], [this.claims(cookie).sub]);
+    // Saved for a context the manager did not load
+    const ctx = await this.newContext<WebContext>();
+    const session = new Session();
+    session["cart"] = 2;
+    await this.manager().save(ctx, session);
+    assert.strictEqual(sessions.records.get(session.uuid).session.cart, 2);
+  }
+
+  @test
+  async lateAnonymousAnswerDoesNotReplaceTheLogin() {
+    const visit = await this.request(undefined, s => {
+      s["cart"] = 1;
+    });
+    const late = await this.start(visit.cookie);
+    const other = await this.start(visit.cookie);
+    late.session["cart"] = 2;
+    const login = await this.request(visit.cookie, s => s.login("u1", "a@b.c:email"));
+    assert.strictEqual(await late.answer(), undefined);
+    assert.strictEqual(await other.answer(), undefined);
+    // A cookie that arrives after its session was replaced is answered as anonymous, and sets nothing
+    const out = await this.request(login.cookie, s => s.markMfaVerified(["totp"]));
+    const arrived = await this.start(login.cookie);
+    assert.ok(!arrived.session.isLogged());
+    assert.strictEqual(await arrived.answer(), undefined);
+    assert.ok((await this.load(out.cookie)).isLogged());
+    // Kept as long as a request can last: this session gives no access
+    const entry = await RevokedAccess.ref({ key: `sid:${this.claims(visit.cookie).sid}` } as any).get();
+    assert.ok(entry.expiresAt <= Date.now() + DAY);
+  }
+
+  @test
+  async endedSessionStaysEndedUntilItsLongestLifetime() {
+    const login = await this.request(undefined, s => s.login("u1", "a@b.c:email"));
+    this.manager().getParameters().renewAfter = 0;
+    let cookie = login.cookie;
+    for (const days of [6, 6]) {
+      this.elapse(days * DAY);
+      cookie = (await this.request(cookie)).cookie;
+    }
+    // Copies used until the revocation, then presented on each day a cookie of this session may still be valid
+    await this.request(cookie, s => s.logout());
+    for (let day = 0; day < 20; day++) {
+      this.forgetRevocations();
+      await useService("TokenService").sweepRevoked();
+      const answer = await this.request(cookie);
+      assert.ok(!answer.session.isLogged(), `day ${day}`);
+      assert.strictEqual(answer.header, undefined);
+      const { iat: _iat, exp: _exp, ...claims } = this.claims(cookie);
+      // Whatever its expiry is
+      assert.ok(!(await this.load(await useCrypto().jwtSign(claims))).isLogged(), `day ${day}`);
+      this.elapse(DAY);
+    }
+  }
+
+  @test
+  async cookieOfAnEarlierVersionCanBeEnded() {
+    const cookie = await useCrypto().jwtSign({ userId: "u1", identUsed: "a@b.c:email", mfa: "none", amr: ["pwd"] });
+    const late = await this.start(cookie);
+    await this.request(cookie, () => new Session());
+    assert.ok(!(await this.load(cookie)).isLogged());
+    assert.strictEqual(await late.answer(), undefined);
+  }
+
+  /**
+   * Answer a request while the denylist cannot be written
+   * @param cookie - session cookie value of the browser
+   * @param use - what the request does with its session
+   * @returns the ended context
+   */
+  async withoutDenylist(cookie: string, use: (ctx: WebContext) => void): Promise<WebContext> {
+    const { ctx } = await this.start(cookie);
+    ctx.setExtension("http", ctx.getHttpContext());
+    const create = RevokedAccess.create;
+    (RevokedAccess as any).create = async () => {
+      throw new Error("store down");
+    };
+    try {
+      await runWithContext(ctx, async () => {
+        use(ctx);
+        ctx.write("done");
+        await ctx.end();
+      });
+    } finally {
+      (RevokedAccess as any).create = create;
+    }
+    return ctx;
+  }
+
+  @test
+  async revocationThatCannotBeRecorded() {
+    const login = await this.request(undefined, s => s.login("u1", "a@b.c:email"));
+    // Logout: the browser forgets the session, the answer tells that a copy of the cookie is still valid
+    const out = await this.withoutDenylist(login.cookie, ctx => ctx.newSession());
+    assert.strictEqual(out.getResponseCode(), 503);
+    assert.strictEqual(JSON.parse(<string>out.getResponseBody()).error.code, "SESSION_NOT_ENDED");
+    assert.strictEqual(this.claims(out.getResponseCookies()["webda"].value).userId, undefined);
+    // Login: the new session is not refused because the previous one could not be ended
+    const again = await this.withoutDenylist(login.cookie, ctx => ctx.getSession().login("u2", "b@b.c:email"));
+    assert.strictEqual(again.getResponseCode(), 200);
+    assert.strictEqual(this.claims(again.getResponseCookies()["webda"].value).userId, "u2");
+    // Second factor: it goes on with a session that may have been ended
+    const stepUp = await this.withoutDenylist(login.cookie, ctx => ctx.getSession().markMfaVerified(["totp"]));
+    assert.strictEqual(stepUp.getResponseCode(), 503);
+    assert.strictEqual(stepUp.getResponseCookies(), undefined);
+    assert.ok((await this.load(login.cookie)).isLogged());
+
+    // Session model: the record that cannot be deleted
+    const sessions = this.useSessionModel();
+    const stored = await this.request(undefined, s => s.login("u1", "a@b.c:email"));
+    sessions.delete = async () => {
+      throw new Error("store down");
+    };
+    const { ctx } = await this.start(stored.cookie);
+    ctx.setExtension("http", ctx.getHttpContext());
+    ctx.newSession();
+    await ctx.end();
+    assert.strictEqual(ctx.getResponseCode(), 503);
+    assert.ok(ctx.getResponseCookies()["webda"]);
+  }
+
+  @test
+  async sessionThatCannotBeSaved() {
+    const { ctx } = await this.start();
+    ctx.setExtension("http", ctx.getHttpContext());
+    ctx.getSession().login("u1", "a@b.c:email");
+    const sign = useCrypto().jwtSign;
+    useCrypto().jwtSign = async () => {
+      throw new Error("no key");
+    };
+    try {
+      await ctx.end();
+    } finally {
+      useCrypto().jwtSign = sign;
+    }
+    assert.strictEqual(ctx.getResponseCookies(), undefined);
+    assert.strictEqual(ctx.getResponseCode(), 204);
+  }
+
   @test
   async userRevocation() {
     const tokens = useService("TokenService");
@@ -299,7 +582,7 @@ class SessionLifetimeTest extends WebdaApplicationTest {
     await tokens.revokeUser("r1");
     // The entry outlives every cookie that could still be presented
     const entry = await RevokedAccess.ref({ key: "user:r1" } as any).get();
-    assert.ok(entry.expiresAt >= Date.now() + 7 * DAY - 5000);
+    assert.ok(entry.expiresAt >= Date.now() + 30 * DAY - 5000);
     // A session that proves its second factor after the revocation goes on
     this.elapse(10);
     const kept = new Session();

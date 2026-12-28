@@ -1,6 +1,7 @@
 # Authentication
 
 <!-- webda-video:webda-auth -->
+
 [![Webda Auth](https://i.ytimg.com/vi/JCDOtp-yYhE/hqdefault.jpg)](https://www.youtube.com/watch?v=JCDOtp-yYhE)
 <!-- /webda-video -->
 
@@ -357,7 +358,7 @@ change is refused with 412 without it, and the escrow is stored with the new pas
 whose keys have no password escrow may send one to create it; `escrow` without keys is a 400.
 
 `session.login()` stamps `authAt`, so a session logged by custom code is checked too. Sessions without `authAt`
-(created before this check existed) get it the next time they are saved.
+(created before this check existed) get it with the next response.
 
 ### Lifetime and end of a cookie session
 
@@ -367,7 +368,11 @@ most 30 days after the login (`maxLifetime`). It ends before that, on every inst
 - the user logs out (`Auth.Logout`), or logs in again or verifies a second factor in the same browser: the session
   continues under a new identifier and the previous cookie is refused;
 - the user logs out everywhere (`Auth.LogoutAll`), changes or recovers the password, or confirms a second factor:
-  every other session of the user ends. The session that confirmed the factor, or changed the password, goes on.
+  every other session of the user ends. The session that confirmed the factor, or changed the password with
+  `Auth.Password.Change`, goes on; after the `User.Password.Change` action of the model, the caller logs in again too.
+
+A logout that cannot be recorded clears the cookie of the browser but answers a 5xx error: the caller knows that the
+session may still be valid on the server, and can try again with `Auth.LogoutAll` after a new login.
 
 See [Cookies](./CookieConfiguration.md) for the parameters, what a check costs and how it behaves across instances.
 

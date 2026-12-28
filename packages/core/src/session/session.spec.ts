@@ -470,6 +470,10 @@ class BearerSessionTest extends WebdaApplicationTest {
       assert.deepStrictEqual(loaded.amr, ["pwd", "mtls"]);
       assert.deepStrictEqual(loaded.getPersistentAmr(), ["pwd"]);
 
+      // The factor of the request is not a change of the session
+      await manager.save(ctx, loaded);
+      assert.strictEqual(ctx.getResponseCookies(), undefined);
+      loaded["seen"] = true;
       await manager.save(ctx, loaded);
       const next = await this.withCookies(ctx);
       assert.deepStrictEqual((await manager.load(next)).amr, ["pwd"]);

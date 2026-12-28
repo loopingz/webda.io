@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { hotp, totpStep, useRouter, useService } from "@webda/core";
+import { hotp, RevokedAccess, totpStep, useRouter, useService } from "@webda/core";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
 import { AuthTest } from "./test/authtest.js";
 
@@ -13,6 +13,8 @@ let port = 21700;
 @suite
 class SessionLifetimeTest extends AuthTest {
   base: string;
+  received = 0;
+  restoreReads?: () => void;
 
   /** @override */
   getTestConfiguration(): any {
@@ -65,6 +67,7 @@ class SessionLifetimeTest extends AuthTest {
 
   /** @override */
   async afterEach() {
+    this.restoreReads?.();
     await (useService("HttpServer" as any) as any).stop?.();
     await super.afterEach();
   }
@@ -75,7 +78,8 @@ class SessionLifetimeTest extends AuthTest {
    * @param cookie - Cookie header
    * @param body - JSON body, makes the request a POST
    * @param method - HTTP method
-   * @returns status, parsed body, Set-Cookie headers and the Cookie header to send them back
+   * @returns status, parsed body, Set-Cookie headers, the Cookie header to send them back (the one sent when the answer
+   * sets none) and the rank of the answer among the ones received
    */
   async req(path: string, cookie?: string, body?: any, method: string = body ? "POST" : "GET") {
     const res = await fetch(this.base + path, {
@@ -87,13 +91,15 @@ class SessionLifetimeTest extends AuthTest {
       },
       body: body ? JSON.stringify(body) : undefined
     });
+    const rank = ++this.received;
     const text = await res.text();
     const setCookies = res.headers.getSetCookie();
     return {
       status: res.status,
       body: text.startsWith("{") ? JSON.parse(text) : text,
       setCookies,
-      cookie: setCookies.map(c => c.split(";")[0]).join("; ")
+      cookie: setCookies.length ? setCookies.map(c => c.split(";")[0]).join("; ") : (cookie ?? ""),
+      rank
     };
   }
 
@@ -198,6 +204,106 @@ class SessionLifetimeTest extends AuthTest {
     assert.strictEqual(await this.logged(out.cookie), false);
     // Another login of the same user is not affected
     assert.ok(await this.logged(other.cookie));
+  }
+
+  /**
+   * Cookie a browser holds after answers it received in any order
+   * @param cookie - Cookie header before the requests
+   * @param answers - the answers
+   * @returns the Cookie header it sends next
+   */
+  after(cookie: string, answers: { rank: number; setCookies: string[]; cookie: string }[]): string {
+    return answers
+      .filter(a => a.setCookies.length)
+      .sort((a, b) => a.rank - b.rank)
+      .reduce((_, a) => a.cookie, cookie);
+  }
+
+  /**
+   * Make each read of Auth.Me take a random time before and after its session is saved
+   */
+  slowReads() {
+    const manager: any = useService("SessionManager");
+    const { save } = manager;
+    manager.save = async (ctx: any, session: any) => {
+      if (ctx.getHttpContext().getRelativeUri().startsWith("/auth/me")) {
+        await new Promise(r => setTimeout(r, Math.random() * 12));
+      }
+      return save.call(manager, ctx, session);
+    };
+    this.restoreReads = () => {
+      manager.save = save;
+    };
+  }
+
+  @test({ timeout: 240000 })
+  async readsInFlightNeverPutTheReplacedSessionBack() {
+    this.slowReads();
+    const reg = await this.register("race@x.com");
+    const uid = reg.body.user.uuid;
+    /**
+     * Send an action among reads that started just before or after it
+     * @param cookie - Cookie header of the browser
+     * @param action - what replaces or ends the session
+     * @returns the answer of the action and the Cookie header the browser is left with
+     */
+    const among = async (cookie: string, action: () => ReturnType<typeof this.req>) => {
+      const read = async () => {
+        await new Promise(r => setTimeout(r, Math.random() * 6));
+        return this.req("/auth/me", cookie);
+      };
+      const [answer, ...reads] = await Promise.all([action(), read(), read(), read()]);
+      return { answer, cookie: this.after(cookie, [answer, ...reads]) };
+    };
+    const enroll = await this.req(`/users/${uid}/mfa.enroll`, reg.cookie, { method: "totp" });
+    const totp = () => ({ method: "totp", code: hotp(enroll.body.secret, totpStep(Date.now(), 30)) });
+    const confirm = await among(enroll.cookie, () => this.req(`/users/${uid}/mfa.confirm`, enroll.cookie, totp()));
+    assert.strictEqual(confirm.answer.status, 200);
+    assert.ok(await this.logged(confirm.cookie), "confirm");
+    let { cookie } = confirm;
+    for (let round = 0; round < 100; round++) {
+      // Every other round the session is due for a renewal: each read may write it
+      const due = round % 2 === 1;
+      this.elapse(due ? DAY : 31000);
+      const stepUp = await among(cookie, () => this.req(`/users/${uid}/mfa.verify`, cookie, totp()));
+      assert.strictEqual(stepUp.answer.status, 200, `step-up ${round}`);
+      assert.ok(await this.logged(stepUp.cookie), `step-up ${round}, due: ${due}`);
+      assert.strictEqual(await this.logged(cookie), false);
+
+      if (due) this.elapse(DAY);
+      const out = await among(stepUp.cookie, () => this.req("/auth/logout", stepUp.cookie, undefined, "POST"));
+      assert.strictEqual(out.answer.status, 204, `logout ${round}`);
+      assert.strictEqual(await this.logged(out.cookie), false, `logout ${round}`);
+      assert.strictEqual(await this.logged(stepUp.cookie), false, `logout ${round}`);
+
+      this.elapse(31000);
+      const login = await among(out.cookie, () => this.login("race@x.com", out.cookie));
+      assert.strictEqual(login.answer.body.status, "mfa_required", `login ${round}`);
+      assert.strictEqual(this.claims(login.cookie).userId, uid, `login ${round}`);
+      const second = await among(login.cookie, () => this.req(`/users/${uid}/mfa.verify`, login.cookie, totp()));
+      assert.strictEqual(second.answer.status, 200, `second factor ${round}`);
+      assert.ok(await this.logged(second.cookie), `second factor ${round}`);
+      cookie = second.cookie;
+    }
+  }
+
+  @test
+  async logoutThatCannotBeRecorded() {
+    const reg = await this.register("i@x.com");
+    const create = RevokedAccess.create;
+    for (const path of ["/auth/logout", "/auth/logout/all"]) {
+      (RevokedAccess as any).create = async () => {
+        throw new Error("store down");
+      };
+      try {
+        const out = await this.req(path, reg.cookie, undefined, "POST");
+        assert.ok(out.status >= 500, `${path}: ${out.status}`);
+        assert.strictEqual(out.setCookies.length, 1, path);
+        assert.strictEqual(this.claims(out.cookie).userId, undefined, path);
+      } finally {
+        (RevokedAccess as any).create = create;
+      }
+    }
   }
 
   @test

@@ -206,6 +206,52 @@ export function findGoFunctionFileOffset(buf: Buffer, funcName: string): number 
   throw new Error(`Could not find Go function '${funcName}' in pclntab`);
 }
 
+/** Errors of a rename over a file that is in use on Windows: a running `tsc.exe`, or an antivirus reading it. */
+const IN_USE_CODES = ["EPERM", "EACCES", "EBUSY"];
+
+/** Renames tried on Windows, {@link RENAME_DELAY} apart: 5 seconds. */
+const RENAME_ATTEMPTS = 26;
+
+/** Milliseconds between two renames. */
+const RENAME_DELAY = 200;
+
+/**
+ * Replace the `tsc` binary by its patched copy
+ *
+ * Windows refuses to replace an executable in use: the rename is tried again for a few seconds.
+ * @param tmpPath - The patched copy
+ * @param binaryPath - The binary
+ * @param patched - Content of the patched copy
+ * @param platform - Target platform
+ * @returns False if another process installed the same patch meanwhile
+ * @throws Error if the binary is still in use, or if the rename fails for another reason
+ */
+function replaceBinary(tmpPath: string, binaryPath: string, patched: Buffer, platform: string): boolean {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      renameSync(tmpPath, binaryPath);
+      return true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code ?? "";
+      if (platform !== "win32" || !IN_USE_CODES.includes(code)) {
+        throw err;
+      }
+      if (readFileSync(binaryPath).equals(patched)) {
+        return false;
+      }
+      if (attempt === RENAME_ATTEMPTS) {
+        throw new Error(
+          `Cannot patch ${binaryPath}: it is in use (${code}). Stop the programs that run it (a build in watch ` +
+            `mode, the TypeScript server of an editor), then try again`,
+          { cause: err }
+        );
+      }
+      // The callers are synchronous
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_DELAY);
+    }
+  }
+}
+
 /**
  * Patch the native `tsc` binary so `.model.ts` and `.service.ts` content mappers are allowed.
  * @param options - Optional binary path and target architecture/platform overrides
@@ -252,20 +298,21 @@ export function patchTsc(options: PatchTscOptions = {}): PatchTscResult {
   // vnode instead of invalidating the cached code-signature pages of the existing inode.
   const mode = statSync(binaryPath).mode;
   const tmpPath = `${binaryPath}.webda-patch-${process.pid}`;
+  let patched: boolean;
   try {
     writeFileSync(tmpPath, buf, { mode });
     if (platform === "darwin") {
       execFileSync("codesign", ["-s", "-", "-f", tmpPath], { stdio: "pipe" });
     }
-    renameSync(tmpPath, binaryPath);
+    patched = replaceBinary(tmpPath, binaryPath, buf, platform);
   } finally {
     rmSync(tmpPath, { force: true });
   }
 
   return {
     binaryPath,
-    patched: true,
-    alreadyPatched: false,
+    patched,
+    alreadyPatched: !patched,
     offsets
   };
 }

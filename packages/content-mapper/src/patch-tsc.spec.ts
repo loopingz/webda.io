@@ -1,5 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,6 +42,8 @@ vi.mock("node:module", async original => {
   const mod = await original<typeof import("node:module")>();
   return { ...mod, createRequire: vi.fn(mod.createRequire) };
 });
+
+const { renameSync: realRename } = await vi.importActual<typeof import("node:fs")>("node:fs");
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -199,6 +210,87 @@ describe("patchTsc", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  describe("when the binary is in use", () => {
+    /**
+     * Patch a binary, each failing rename being given by a callback
+     * @param platform - the platform
+     * @param code - the error of the rename
+     * @param failures - the number of renames that fail
+     * @param onWait - what happens while waiting
+     * @returns the result or the error, the waits, and the files left
+     */
+    const patch = (platform: string, code: string, failures: number, onWait = (_path: string) => {}) => {
+      const dir = mkdtempSync(join(tmpdir(), "webda-patch-"));
+      const binaryPath = join(dir, "tsc.exe");
+      const wait = vi.spyOn(Atomics, "wait").mockImplementation(() => {
+        onWait(binaryPath);
+        return "timed-out";
+      });
+      try {
+        writeFileSync(binaryPath, executable());
+        vi.mocked(renameSync).mockClear();
+        for (let i = 0; i < failures; i++) {
+          vi.mocked(renameSync).mockImplementationOnce(() => {
+            throw Object.assign(new Error(`${code}: operation not permitted`), { code });
+          });
+        }
+        let result: any;
+        let error: any;
+        try {
+          result = patchTsc({ binaryPath, platform, arch: "x64" });
+        } catch (err) {
+          error = err;
+        }
+        const waited = wait.mock.calls.reduce((total, call) => total + Number(call[3]), 0);
+        return {
+          result,
+          error,
+          waited,
+          original: readFileSync(binaryPath).equals(executable()),
+          files: readdirSync(dir)
+        };
+      } finally {
+        vi.mocked(renameSync).mockReset().mockImplementation(realRename);
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+
+    it.each(["EPERM", "EACCES", "EBUSY"])("tries again on Windows after %s", code => {
+      const { result, error, waited, original, files } = patch("win32", code, 3);
+      expect(error).toBeUndefined();
+      expect(result).toMatchObject({ patched: true, alreadyPatched: false });
+      expect({ waited, original, files }).toEqual({ waited: 600, original: false, files: ["tsc.exe"] });
+    });
+
+    it("fails after a few seconds with what to do", () => {
+      const { error, waited, original, files } = patch("win32", "EPERM", 100);
+      expect(error.message).toMatch(/^Cannot patch .*tsc\.exe: it is in use \(EPERM\)\. Stop the programs that run it/);
+      expect(error.cause.code).toBe("EPERM");
+      expect({ waited, original, files }).toEqual({ waited: 5000, original: true, files: ["tsc.exe"] });
+    });
+
+    it("accepts the patch another process installed meanwhile", () => {
+      const { result, error, files } = patch("win32", "EPERM", 100, path => {
+        const binary = executable();
+        Buffer.from([49, 192, 195]).copy(binary, 528);
+        Buffer.from([184, 1, 0, 0, 0, 195]).copy(binary, 544);
+        writeFileSync(path, binary);
+      });
+      expect(error).toBeUndefined();
+      expect(result).toMatchObject({ patched: false, alreadyPatched: true });
+      expect(files).toEqual(["tsc.exe"]);
+    });
+
+    it.each([
+      ["linux", "EPERM"],
+      ["win32", "ENOSPC"]
+    ])("does not wait on %s after %s", (platform, code) => {
+      const { error, waited, original } = patch(platform, code, 1);
+      expect(error.code).toBe(code);
+      expect({ waited, original }).toEqual({ waited: 0, original: true });
+    });
   });
 
   it("rejects unsupported architectures before writing", () => {

@@ -90,7 +90,7 @@ The connection is made to the addresses that were checked. When Node uses the pr
 through it, like the registry. The proxy resolves the name, so only the scheme, `allowedRegistryHosts` and a host written
 as an address are checked here: refusing the names that resolve to a private address is left to the proxy. Set
 `allowedRegistryHosts` if it does not. `localhost` and the hosts of `NO_PROXY` are never sent to the proxy, their
-addresses are checked. An entry of `allowedRegistryNetworks` that is not an address or a CIDR network stops the
+addresses are checked. Case, a trailing dot and the Unicode form of a name do not matter in these lists. An entry of `allowedRegistryNetworks` that is not an address or a CIDR network stops the
 command before anything is built.
 
 ## Registry credentials

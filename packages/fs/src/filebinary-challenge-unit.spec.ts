@@ -5,6 +5,7 @@ import * as assert from "assert";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { Readable } from "stream";
 import {
   Binaries,
   Binary,
@@ -395,6 +396,90 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
       stub.mockRestore();
       syncBuiltinESMExports();
     }
+  }
+
+  /**
+   * The last usage of a content is removed while another object is attaching it: an attached object has its data
+   */
+  @test
+  async contentRemovedDuringTheAttachmentStays() {
+    const content = "content attached twice";
+    const { hash, challenge } = await this.hashes(content);
+    const data = this.binary._getPath(hash, "data");
+    const other = await ImageUser.create({ displayName: "other" } as any);
+    let removed = 0;
+    const removeOther = async () => {
+      await this.binary.store(other, "images", new MemoryBinaryFile(Buffer.from(content), { name: "o.txt" }));
+      await this.binary._cleanUsage(hash, other.getUUID(), "images", "WebdaDemo/ImageUser");
+      removed++;
+    };
+    // An upload, while the object of its token is loaded
+    const uploader = await ImageUser.create({ displayName: "uploader" } as any);
+    const info: any = { hash, challenge, size: content.length, name: "c.txt", mimetype: "text/plain" };
+    const res = await this.binary.putRedirectUrl(uploader, "images", info, await this.newContext());
+    const upload = await this.newContext(content);
+    upload.setParameters({ hash, token: res!.url.split("token=")[1] });
+    const ref = ImageUser.ref.bind(ImageUser) as any;
+    const refs = vi.spyOn(ImageUser as any, "ref").mockImplementationOnce((uuid: any) => ({
+      get: async () => {
+        await removeOther();
+        return ref(uuid).get();
+      }
+    }));
+    try {
+      await this.binary.storeBinary(upload);
+    } finally {
+      refs.mockRestore();
+    }
+    assert.strictEqual(removed, 1);
+    assert.strictEqual((await this.images(uploader.getUUID()))[0].hash, hash);
+    assert.strictEqual(fs.readFileSync(data, "utf8"), content);
+    assert.strictEqual(await this.binary.getUsageCount(hash), 1);
+    await this.binary._cleanUsage(hash, uploader.getUUID(), "images", "WebdaDemo/ImageUser");
+    assert.ok(!fs.existsSync(data));
+
+    // A file of the server, while it is written
+    const holder = await ImageUser.create({ displayName: "holder" } as any);
+    const file = new MemoryBinaryFile(Buffer.from(content), { name: "h.txt" });
+    await file.getHashes();
+    file.get = async () =>
+      Readable.from(
+        (async function* read() {
+          yield Buffer.from(content);
+          // Read a first time for its hash, before the folder exists
+          if (!fs.existsSync(path.dirname(data))) return;
+          while (!fs.existsSync(data)) await new Promise(resolve => setImmediate(resolve));
+          await removeOther();
+        })()
+      );
+    await this.binary.store(holder, "images", file);
+    assert.strictEqual(removed, 2);
+    assert.strictEqual((await this.images(holder.getUUID()))[0].hash, hash);
+    assert.strictEqual(fs.readFileSync(data, "utf8"), content);
+    assert.strictEqual(await this.binary.getUsageCount(hash), 1);
+  }
+
+  /**
+   * A file that cannot be written is used by no object
+   */
+  @test
+  async failedWriteLeavesNoUsage() {
+    const content = "content that cannot be read";
+    const { hash } = await this.hashes(content);
+    const user = await ImageUser.create({ displayName: "holder" } as any);
+    const file = new MemoryBinaryFile(Buffer.from(content), { name: "h.txt" });
+    await file.getHashes();
+    const hashes = vi.spyOn(this.binary as any, "verifiedHashes").mockResolvedValue(await this.hashes(content));
+    file.get = async () => {
+      throw new Error("unreadable");
+    };
+    try {
+      await assert.rejects(() => this.binary.store(user, "images", file), /unreadable/);
+    } finally {
+      hashes.mockRestore();
+    }
+    assert.strictEqual(await this.binary.getUsageCount(hash), 0);
+    assert.deepStrictEqual(await this.images(user.getUUID()), []);
   }
 
   /**

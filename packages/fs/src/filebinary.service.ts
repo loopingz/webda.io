@@ -538,14 +538,17 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     if (!fs.existsSync(this._getPath(result.hash))) {
       throw new WebdaError.PreconditionFailed("No folder for hash " + result.hash);
     }
-    const path = this._getPath(result.hash, "data");
-    try {
-      // Exclusive creation cannot follow a symlink or overwrite a concurrent upload.
-      fs.writeFileSync(path, body as any, { flag: "wx" });
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-    }
-    this._touch(this._getPath(result.hash, this.proofMarker(result.challenge)));
+    const write = () => {
+      fs.mkdirSync(this._getPath(result.hash), { recursive: true });
+      try {
+        // Exclusive creation cannot follow a symlink or overwrite a concurrent upload.
+        fs.writeFileSync(this._getPath(result.hash, "data"), body as any, { flag: "wx" });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      }
+      this._touch(this._getPath(result.hash, this.proofMarker(result.challenge)));
+    };
+    write();
     if (dt.target) {
       // The content is stored and matches the announced hash: attach it to the object the challenge was made for
       let object: any;
@@ -555,6 +558,9 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
         // Gone since the challenge
       }
       if (object && !object.isDeleted?.()) {
+        // The last usage of the content may have been removed while the object was loading. Nothing runs between this
+        // and the usage marker, written before anything asynchronous
+        write();
         await this.attach(object, dt.target, result);
       }
     }
@@ -697,16 +703,22 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     if (!model) throw new WebdaError.BadRequest("Missing model identifier");
     // The folder may exist already: created by a challenge waiting for its upload
     fs.mkdirSync(this._getPath(hash), { recursive: true });
-    const map = await file.get();
-    await new Promise((resolve, reject) => {
-      map
-        .pipe(fs.createWriteStream(this._getPath(hash, "data")))
-        .on("error", reject)
-        .on("finish", resolve);
-    });
-
+    // Written first: the content is not removed with the usage of another object while it is written
+    const marker = this._getPath(hash, this.usageMarker({ model, attribute, uuid }));
+    this._touch(marker);
+    try {
+      const map = await file.get();
+      await new Promise((resolve, reject) => {
+        map
+          .pipe(fs.createWriteStream(this._getPath(hash, "data")))
+          .on("error", reject)
+          .on("finish", resolve);
+      });
+    } catch (err) {
+      fs.rmSync(marker, { force: true });
+      throw err;
+    }
     this._touch(this._getPath(hash, this.proofMarker(challenge)));
-    this._touch(this._getPath(hash, this.usageMarker({ model, attribute, uuid })));
   }
 
   /**

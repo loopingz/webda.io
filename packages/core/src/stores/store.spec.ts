@@ -7,6 +7,7 @@ import { WebdaApplicationTest } from "../test/application.js";
 import { StoreNotFoundError, StoreParameters, UpdateConditionFailError } from "./store.js";
 import { UuidModel, registerRepository, useRepository } from "@webda/models";
 import { checkAggregation, checkCount } from "../test/index.js";
+import { FatalInitError } from "../errors/errors.js";
 import { useCore } from "../core/hooks.js";
 import { queryModelWithPermissions } from "../models/permissions.js";
 import { useApplication, useModelId, useParameters } from "../application/hooks.js";
@@ -187,13 +188,24 @@ class StoreFieldsMigrationTest extends WebdaApplicationTest {
   }
 
   @test
-  async ignoresUnknownModelId() {
-    // A models[] entry that resolves to no model class is skipped (TRACE) and
-    // leaves the store claiming nothing — it should not throw at resolve().
-    const store = new MemoryStore("unknown", { models: ["DoesNot/Exist"] });
-    store.resolve();
-    assert.strictEqual(store.getModels().length, 0);
-    assert.deepStrictEqual((store as any)._modelsHierarchy, {});
+  async refusesUnknownModelId() {
+    // Its objects would go to the default store
+    for (const models of [["DoesNot/Exist"], ["Webda/*"], ["*"], ["Webda/User", "DoesNot/Exist", "Webda/*"]]) {
+      const store = new MemoryStore("unknown", { models });
+      const wrong = models.filter(id => id !== "Webda/User").map(id => `"${id}"`);
+      assert.throws(
+        () => store.resolve(),
+        (err: any) =>
+          err instanceof FatalInitError &&
+          err.message.startsWith(
+            `Store unknown: \`models\` names no model of the application with ${wrong.join(", ")}:`
+          )
+      );
+    }
+    const legacy = (additionalModels: string[]) =>
+      new MemoryStore("legacy", new StoreParameters().load({ model: "Webda/User", additionalModels }) as any).resolve();
+    assert.strictEqual(legacy(["Webda/Ident"]).getModels().length, 2);
+    assert.throws(() => legacy(["Gone/Model"]), /"Gone\/Model"/);
   }
 
   @test
@@ -663,7 +675,7 @@ class StoreSlowQueryTest extends WebdaApplicationTest {
 
   @test
   async slowQueryLogIncludesSingleResultPaginationAndError() {
-    const store = new MemoryStore("detailsStore", { models: ["WebdaTest/AggregationRow"] } as any);
+    const store = new MemoryStore("detailsStore", { models: [] } as any);
     store.resolve();
     await store.init();
     const events: any[] = [];
@@ -710,7 +722,7 @@ class StoreSlowQueryTest extends WebdaApplicationTest {
   @test
   async slowQueryThresholdZeroDoesNotEmitEventOrLog() {
     const store = new MemoryStore("zeroThreshold", {
-      models: ["WebdaTest/AggregationRow"],
+      models: [],
       slowQueryThreshold: 0
     } as any);
     store.resolve();
@@ -751,7 +763,7 @@ class StoreSlowQueryTest extends WebdaApplicationTest {
   @test
   async thresholdBehaviorEmitsEventLogsAndIncrementsCounter() {
     const store = new MemoryStore("thresholdStore", {
-      models: ["WebdaTest/AggregationRow"],
+      models: [],
       slowQueryThreshold: 50
     } as any);
     store.resolve();
@@ -819,7 +831,7 @@ class StoreSlowQueryTest extends WebdaApplicationTest {
   @test
   async truncatesLongQueriesInLogAndEvent() {
     const store = new MemoryStore("truncStore", {
-      models: ["WebdaTest/AggregationRow"],
+      models: [],
       slowQueryThreshold: 10,
       slowQueryMaxLength: 20
     } as any);

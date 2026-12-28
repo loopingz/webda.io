@@ -153,6 +153,16 @@ Where a missing object is an expected case (create on first use, optional parent
 `null` instead of throwing. Where the object must exist, drop the check: the `404` is already the answer. See
 [Missing keys](../Concepts/Stores/Repositories.md#missing-keys).
 
+## Unknown model in the `models` of a store
+
+The application does not start when an entry of the `models` of a store (or of the older `model` and
+`additionalModels`) names no model: a removed model, a wrong namespace, or a pattern such as `MyApp/*`, which stores have
+never supported. The entry was ignored, and the objects were written in the default store. The error names the store and
+the entries: write the identifier of each model.
+
+Before you correct an entry in production, look for the objects already written in the default store: once the entry
+is right, the application reads the configured store only. Move them there first.
+
 ## Thrown HTTP statuses
 
 Webda 3 answered with the status an operation threw (`throw 404`). Webda 4 answers with the status of a

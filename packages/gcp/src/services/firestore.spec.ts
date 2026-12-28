@@ -11,6 +11,7 @@ import {
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
   checkSecondKeys,
+  checkStoredTypes,
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
@@ -257,6 +258,20 @@ class FireStoreTest extends WebdaApplicationTest {
     const other = this.sharedRepository("Test/Other");
     await checkModelIsolation(owner, other, { data: index => ({ uuid: `iso${index}` }) });
     await checkSecondKeys(owner, other, { data: index => ({ uuid: `second${index}` }) });
+    await checkStoredTypes(
+      owner,
+      {
+        seed: (key, data) => owner.getDocumentRef(key).set(data),
+        type: async key => (await owner.getDocumentRef(key).get()).data()!.__type
+      },
+      { data: index => ({ uuid: `type${index}` }) }
+    );
+    await owner.getDocumentRef("free").set({ uuid: "free" });
+    await owner.discardRow("free", "Test/Owner");
+    assert.strictEqual(await owner.storedTypeAt("free"), null);
+    await owner.discardRow("free", null);
+    await owner.discardRow("free", null);
+    assert.strictEqual(await owner.storedTypeAt("free"), undefined);
     // The pages are filled with the documents of the model, whatever the other ones in between
     for (let i = 0; i < 6; i++) {
       await (i % 2 ? owner : other).create({ uuid: `page${i}`, note: "page", order: i });

@@ -57,8 +57,8 @@ export interface RawTable {
    */
   root?: ModelClass;
   /**
-   * Models keeping their rows in the table, for a store whose earlier versions wrote no type: with several of them,
-   * nothing tells which one wrote an untyped row. It is reported, never given to the root.
+   * Models keeping their rows in the table, subclasses and models falling back to the store included: with several of
+   * them, nothing tells which one wrote an untyped row. It is reported, never given to the root.
    */
   models?: ModelClass[];
 }
@@ -187,7 +187,8 @@ export interface MigrationOptions {
    */
   dryRun?: boolean;
   /**
-   * Model to give to the untyped rows of a table shared by several models, for the `types` migration
+   * Model to give to the untyped rows of a table shared by several models, for the `types` migration: only the rows
+   * recognized as one of its objects get it
    */
   untypedModel?: string;
   /**
@@ -412,7 +413,10 @@ export function formatMigrationReport(
       lines.push(`    ${change}: ${n}`);
     }
     for (const [type, n] of sortedEntries(tableReport.unknown)) {
-      lines.push(`    ${resolver.resolve(type).status === "ambiguous" ? "ambiguous" : "unknown"} ${type}: ${n}`);
+      const { status } = resolver.resolve(type);
+      // A type that is known, or absent, but tells none of the models of the table
+      const unowned = type === UNTYPED || status === "current" || status === "legacy";
+      lines.push(`    ${unowned ? "model not known" : status} ${type}: ${n}`);
     }
   }
   return lines.join("\n");
@@ -484,17 +488,15 @@ export interface TypeCheckSummary {
  * Classify the stored `__type` of a row of a table
  *
  * In a table shared by several models (see {@link RawTable.models}), a row whose type is absent, or is an ancestor of
- * them that is not one of them, tells no model: it is `unowned` unless a model is named.
+ * them that is not one of them, tells no model: it is `unowned`.
  * @param stored - the stored value
  * @param table - the table
- * @param untypedModel - the model named for these rows
  * @param resolver - the resolver
  * @returns the classification
  */
 export function classifyRow(
   stored: unknown,
   table: RawTable | undefined,
-  untypedModel?: ModelClass,
   resolver: ModelTypeResolver = getTypeResolver()
 ): Omit<StoredTypeClassification, "kind"> & { kind: StoredTypeClassification["kind"] | "unowned" } {
   const models = table?.models ?? [];
@@ -509,9 +511,7 @@ export function classifyRow(
   ) {
     return type;
   }
-  return untypedModel && models.includes(untypedModel)
-    ? classifyStoredType(stored, untypedModel, resolver)
-    : { kind: "unowned", from: type.from };
+  return { kind: "unowned", from: type.from };
 }
 
 /**
@@ -539,7 +539,6 @@ export function summarizeStoredTypes(
       const kind = classifyRow(
         type === UNTYPED ? undefined : type,
         tables.find(({ name }) => name === table),
-        undefined,
         resolver
       );
       if (kind.kind === "unowned") {
@@ -568,8 +567,9 @@ export function summarizeStoredTypes(
       `${counts.truncated ? ` — at least: the check stopped after ${maxRows} rows` : ""}. ` +
       "Run `webda migrate` to rewrite them." +
       (unowned
-        ? " Several models share the collection of the rows whose model is not known: name it with " +
-          "`webda migrate --untyped-model <model>` when a single model wrote them, or save each one with its model."
+        ? " Several models share the storage of the rows whose model is not known: they stay as they are, readable by " +
+          "key. Preview the ones recognized as a model with `webda migrate --untyped-model <model>`: nothing is written " +
+          "without --confirm-untyped, and a wrong model cannot be undone."
         : "");
   }
   return summary;

@@ -1,8 +1,8 @@
 import { PK, PrimaryKeyType, ModelClass, WEBDA_PRIMARY_KEY } from "../storable.js";
 import type { JSONed, Helpers, PropertyPaths, NumericPropertyPaths, PropertyPathType } from "../types.js";
 import { AbstractRepository } from "./abstract.js";
-import { ReservedKeyError } from "../errors.js";
-import { isAlreadyExists, SECOND_KEY_PREFIX } from "./secondkey.js";
+import { ReservedKeyError, UnknownStoredTypeError } from "../errors.js";
+import { isAlreadyExists, isReservedKey } from "./secondkey.js";
 import { ArrayElement } from "@webda/utils";
 import type { Query as WebdaQLQuery, QueryParameters, AggregationResult } from "@webda/ql";
 import type {
@@ -60,6 +60,69 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
    */
   private secondRepository?: AbstractRepository<T>;
 
+  /** @override */
+  async storedTypeAt(primaryKey: any): Promise<string | null | undefined> {
+    return this.repository.storedTypeAt(primaryKey);
+  }
+
+  /**
+   * Tell what is stored under the key, or the second key, of a record
+   * @param repository - the wrapped repository, or its second key view
+   * @param primaryKey - the key, or an object holding the key fields
+   * @returns undefined for nothing, else whether it is a record of this model, the stored type, and the error of a
+   *   type the application does not know
+   */
+  protected async rowAt(
+    repository: AbstractRepository<T>,
+    primaryKey: any
+  ): Promise<{ record: boolean; type: string | null; unknown?: UnknownStoredTypeError } | undefined> {
+    const type = await repository.storedTypeAt(primaryKey);
+    if (type === undefined) {
+      return undefined;
+    }
+    // Only this version writes the second keys, always with their type: an untyped row is not a record there
+    const record =
+      repository === this.secondRepository ? repository.namesModel(type) : repository.reachesRow(type ?? undefined);
+    return { record, type, unknown: record ? undefined : repository.unknownTypeError(type, primaryKey) };
+  }
+
+  /**
+   * Find the repository holding a record: the wrapped one, or its second key view
+   * @param primaryKey - the key, or an object holding the key fields
+   * @returns the repository, undefined when the record does not exist
+   * @throws UnknownStoredTypeError when a row of a type the application does not know may be the record
+   */
+  protected async findRecord(primaryKey: any): Promise<AbstractRepository<T> | undefined> {
+    const first = await this.rowAt(this.repository, primaryKey);
+    if (first?.record) {
+      return this.repository;
+    }
+    const second = this.secondRepository && (await this.rowAt(this.secondRepository, primaryKey));
+    if (second?.record) {
+      return this.secondRepository;
+    }
+    const unknown = first?.unknown ?? second?.unknown;
+    if (unknown) {
+      throw unknown;
+    }
+    return undefined;
+  }
+
+  /**
+   * Look at the storage after an operation failed
+   * @param err - the error of the operation
+   * @param read - the read
+   * @returns its result
+   * @throws the error of the operation when the storage does not answer: a failed statement ends a transaction
+   */
+  private async lookAfter<R>(err: unknown, read: () => Promise<R>): Promise<R> {
+    try {
+      return await read();
+    } catch (failure) {
+      throw failure instanceof UnknownStoredTypeError ? failure : err;
+    }
+  }
+
   /**
    * Run an operation on an existing record, under its key, else under its second key (see `secondKeyView`)
    * @param primaryKey - the key, or an object holding the key fields
@@ -73,17 +136,20 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     try {
       return await operation(this.repository);
     } catch (err) {
-      const second = this.secondRepository;
+      const holder = await this.lookAfter(err, () => this.findRecord(primaryKey));
       // The record under the first key is the one that refused
-      if (!second || !(await second.exists(primaryKey)) || (await this.repository.exists(primaryKey))) {
+      if (!holder || holder === this.repository) {
         throw err;
       }
-      return operation(second);
+      return operation(holder);
     }
   }
 
   /**
    * Create a record, under its second key when a record of another model holds the first one
+   *
+   * Only a record of this model, or one of a type the application does not know, stops it there: the row of another
+   * model, or an untyped one, is replaced and reported.
    * @param item - the record
    * @param save - false to only build it
    * @returns the record
@@ -91,21 +157,38 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
   protected async createRecord(item: Helpers<InstanceType<T>>, save?: boolean): Promise<InstanceType<T>> {
     const second = this.secondRepository;
     const key = String(this.getPrimaryKey(item));
-    if (key.startsWith(SECOND_KEY_PREFIX)) {
+    if (isReservedKey(key)) {
       throw new ReservedKeyError();
     }
-    if (!second || save === false) {
+    if (save === false) {
       return this.repository.create(item, save);
     }
-    if (await second.exists(item as any)) {
+    const planted = second && (await this.rowAt(second, item));
+    if (planted?.record) {
       throw new Error(`Already exists: ${key}`);
     }
+    if (planted?.unknown) {
+      throw planted.unknown;
+    }
     try {
-      return await this.repository.create(item);
+      return await this.repository.create(item, save);
     } catch (err: any) {
-      if (!isAlreadyExists(err) || (await this.repository.exists(item as any))) {
+      const holder = isAlreadyExists(err)
+        ? await this.lookAfter(err, () => this.rowAt(this.repository, item))
+        : undefined;
+      if (holder?.unknown) {
+        throw holder.unknown;
+      }
+      if (!second || !isAlreadyExists(err) || holder?.record) {
         throw err;
       }
+    }
+    if (planted) {
+      const name = (this.model as any).Metadata.Identifier;
+      this.monitorOptions.warn?.(
+        `The key kept for the ${name} '${key}' held a row of type '${planted.type ?? "(untyped)"}': replaced by the ${name}`
+      );
+      await second.discardRow(item, planted.type);
     }
     const created = await second.create(item);
     // The first key was freed and taken by this very record meanwhile: one of them only
@@ -534,23 +617,22 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     condition?: PropertyPathType<InstanceType<T>, K> | JSONed<PropertyPathType<InstanceType<T>, K>>
   ): Promise<void> {
     await this.emit("Delete", { object_id: uuid } as any);
-    // Deleting a missing record may succeed: the second key is looked at first
-    const second = (await this.secondRepository?.exists(uuid)) ? this.secondRepository : undefined;
-    if (!second) {
-      await this.repository.delete(uuid, conditionField, condition);
-    } else if (await this.repository.exists(uuid)) {
-      // Both exist when an earlier version, which knows the first key only, wrote it again
-      await this.repository.delete(uuid, conditionField, condition);
-      await second.delete(uuid);
-    } else {
-      await second.delete(uuid, conditionField, condition);
+    // Deleting a missing record may succeed: the record is looked for first
+    const holder = (await this.findRecord(uuid)) ?? this.repository;
+    await holder.delete(uuid, conditionField, condition);
+    // Both exist when an earlier version, which knows the first key only, wrote it again
+    if (
+      holder === this.repository &&
+      this.secondRepository &&
+      (await this.rowAt(this.secondRepository, uuid))?.record
+    ) {
+      await this.secondRepository.delete(uuid);
     }
     await this.emit("Deleted", { object_id: uuid } as any);
   }
   /** @override */
   async exists(uuid: PrimaryKeyType<InstanceType<T>>): Promise<boolean> {
-    const res = (await this.repository.exists(uuid)) || ((await this.secondRepository?.exists(uuid)) ?? false);
-    return res;
+    return (await this.findRecord(uuid)) !== undefined;
   }
 
   /** Test utilities - clears events and delegates to underlying repository */

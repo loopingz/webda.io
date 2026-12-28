@@ -7,6 +7,7 @@ import {
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
   checkSecondKeys,
+  checkStoredTypes,
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
@@ -192,6 +193,21 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
     await checkSecondKeys(this.repo(AggA) as any, this.repo(AggB) as any, {
       data: index => ({ uuid: `second${index}` })
     });
+  }
+
+  @test
+  async storedTypes() {
+    await checkStoredTypes(
+      this.repo(AggA) as any,
+      {
+        seed: (key, data) =>
+          this.client().query(`INSERT INTO smoke_idents(uuid, data) VALUES(?1, ?2)`, [key, JSON.stringify(data)]),
+        type: async key =>
+          JSON.parse((await this.client().query(`SELECT data FROM smoke_idents WHERE uuid = ?1`, [key])).rows[0].data)
+            .__type
+      },
+      { data: index => ({ uuid: `type${index}` }) }
+    );
   }
 
   @test

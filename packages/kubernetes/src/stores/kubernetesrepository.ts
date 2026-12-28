@@ -66,7 +66,7 @@ class PlainMemoryRepository<T extends ModelClass> extends MemoryRepository<T> {
     const item: any = this.getSync(primaryKey);
     if (typeof item.load === "function") item.load(data);
     else Object.assign(item, data);
-    this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serialize(item));
+    this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serializeOver(item));
   }
 }
 
@@ -158,7 +158,8 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
     const name = this.toName(this.getPrimaryKey(item).toString());
     const spec = JSON.parse(JSON.stringify(item));
     delete spec.__type;
-    const type = this.declaredType(item) ?? current?.metadata.annotations?.[TYPE_ANNOTATION];
+    const declared = this.declaredType(item);
+    const type = current ? this.writtenType(this.typeOf(current), declared) : declared;
     for (const field of this.pks) delete spec[field];
     // The status keys the model does not own (e.g. the operator's conditions) are kept
     const status: Record<string, any> = { ...current?.status };
@@ -351,6 +352,16 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
   /** @override */
   async get(primaryKey: any): Promise<any> {
     return this.fromResource(await this.read(this.getPrimaryKey(primaryKey).toString()));
+  }
+
+  /** @override */
+  async storedTypeAt(primaryKey: any): Promise<string | null | undefined> {
+    try {
+      return this.typeOf(await this.resources.get(this.toName(this.getPrimaryKey(primaryKey).toString()))) ?? null;
+    } catch (err) {
+      if (isApiStatus(err, 404)) return undefined;
+      throw err;
+    }
   }
 
   /** @override */

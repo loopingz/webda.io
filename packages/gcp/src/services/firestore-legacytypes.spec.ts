@@ -121,9 +121,9 @@ class FireStoreLegacyTypesTest extends WebdaApplicationTest {
     await assert.rejects(() => store.rawPatch(table, "missing", { __type: "X" }), /not found/);
     await assert.rejects(() => store.rawPatch(table, "k1", {}));
     await assert.rejects(() => store.rawPages("other", 2), /Unknown table/);
-    // A document written before the types were stamped gets the one of the only model of the collection
+    // A document written before the types were stamped stays without, even in the collection of a single model
     await store.getRepositories()[0].patch("k2", { name: "patched" });
-    assert.strictEqual((await collection.doc("k2").get()).data()!.__type, "Webda/V3Plant");
+    assert.strictEqual((await collection.doc("k2").get()).data()!.__type, undefined);
   }
 
   @test
@@ -171,7 +171,7 @@ class FireStoreLegacyTypesTest extends WebdaApplicationTest {
       assert.strictEqual(await store.migrate(false, 500, true), 0);
       assert.deepStrictEqual([await typeOf("one"), await typeOf("two")], [undefined, undefined]);
 
-      // Each model reaches them by key and leaves them as they are, unless it saves the whole object
+      // Each model reaches them by key and leaves them as they are
       const [owner, writer] = [models[0], other].map(id => store.getRepository(useModel(id)) as any);
       for (const repository of [owner, writer]) {
         await repository.patch("one", { name: "patched" });
@@ -179,7 +179,7 @@ class FireStoreLegacyTypesTest extends WebdaApplicationTest {
         assert.strictEqual(await typeOf("one"), undefined);
       }
       await writer.update(await writer.get("one"));
-      assert.strictEqual(await typeOf("one"), other);
+      assert.strictEqual(await typeOf("one"), undefined);
 
       // The operator names a model of the collection
       await assert.rejects(
@@ -187,9 +187,48 @@ class FireStoreLegacyTypesTest extends WebdaApplicationTest {
         (err: any) => err.code === "UNKNOWN_UNTYPED_MODEL"
       );
       assert.strictEqual(await store.migrate(false, 500, false, other), 0);
+      assert.deepStrictEqual([await typeOf("one"), await typeOf("two")], [undefined, undefined], "printed only");
+      assert.strictEqual(await store.migrate(false, 500, false, other, true), 0);
       assert.deepStrictEqual([await typeOf("one"), await typeOf("two")], [other, other]);
       delete (store as any).log;
     }
+  }
+
+  /**
+   * The store named `Registry` keeps the models no store lists: the one it lists does not own their documents
+   */
+  @test
+  async untypedDocumentsOfTheFallbackModels() {
+    const store = (await this.harness.createStore("LegacyTypesFallback", ["Webda/V3Plant"])) as FireStore;
+    store._fallbackModels = ["Webda/RegistryEntry", "Webda/User", "Webda/Ident", "Webda/RefreshToken"].map(
+      id => useModel(id) as any
+    );
+    const idents: any = store.getRepository(useModel("Webda/Ident"));
+    const users: any = store.getRepository(useModel("Webda/User"));
+    const key = idents.getPrimaryKey({ providerUid: "a@b.c", provider: "email" }).toString();
+    const documents: Record<string, any> = {
+      user: { uuid: "user", displayName: "User" },
+      [key]: { providerUid: "a@b.c", provider: "email", _user: "user", tokens: {} },
+      token: { hash: "token", family: "f", identId: key, userId: "user", expiresAt: 1 }
+    };
+    const collection = store.firestore.collection(store.getParameters().collection);
+    for (const [id, document] of Object.entries(documents)) await collection.doc(id).set(document);
+    const types = async () =>
+      Promise.all(Object.keys(documents).map(async id => (await collection.doc(id).get()).data()!.__type));
+    const none = [undefined, undefined, undefined];
+
+    await idents.patch(key, { _lastUsed: new Date() });
+    await users.update(await users.get("user"));
+    assert.strictEqual((await idents.get(key))._user.toString(), "user");
+    assert.deepStrictEqual(await types(), none);
+    assert.match((await store.checkStoredTypes())!.message!, /untyped, model not known: 3/);
+    await store.migrate(false, 500, true);
+    await store.migrate(false, 500, true, "Webda/V3Plant", true);
+    assert.deepStrictEqual(await types(), none);
+    // Recognized one by one
+    await store.migrate(false, 500, true, "Webda/Ident", true);
+    assert.deepStrictEqual(await types(), [undefined, "Webda/Ident", undefined]);
+    assert.strictEqual((await idents.get(key)).provider, "email");
   }
 
   @test

@@ -5,6 +5,7 @@ import {
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
   checkSecondKeys,
+  checkStoredTypes,
   checkTimestamps
 } from "@webda/core/lib/test/index.js";
 import * as QL from "@webda/ql";
@@ -161,6 +162,39 @@ class CosmosTest extends AzureTest {
         skip: ["updateMany"]
       });
       await checkSecondKeys(owner, other, { data: index => ({ uuid: `second${index}`, name: "second" }) });
+      const id = (key: string) => Buffer.from(key).toString("base64url");
+      await checkStoredTypes(
+        owner,
+        {
+          seed: async (key, { __type, ...value }) =>
+            sdk.documents.set(id(key), {
+              ...JSON.parse(owner.serialize(Object.assign(new (useModel("WebdaTest/Task") as any)(), value))),
+              ...(__type === undefined ? { __type: undefined } : { __type }),
+              id: id(key),
+              _etag: "seed"
+            }),
+          type: async key => sdk.documents.get(id(key)).__type
+        },
+        { data: index => ({ uuid: `type${index}`, name: "typed" }) }
+      );
+      // A document written meanwhile is left alone, another error is not a missing document
+      await owner.create({ uuid: "race", name: "race" } as any);
+      sdk.failWrite = true;
+      await owner.discardRow("race", "WebdaTest/Task");
+      expect(await owner.storedTypeAt("race")).toBe("WebdaTest/Task");
+      await owner.discardRow("race", null);
+      expect(await owner.storedTypeAt("race")).toBe("WebdaTest/Task");
+      sdk.documents.get(id("race")).__type = undefined;
+      await owner.discardRow("race", null);
+      expect(await owner.storedTypeAt("race")).toBe(undefined);
+      await owner.discardRow("race", null);
+      const read = async () => {
+        throw new Error("Unavailable");
+      };
+      const container: any = { item: () => ({ read }) };
+      const failing = new CosmosRepository(useModel("WebdaTest/Task"), ["uuid"], () => container);
+      await expect(failing.storedTypeAt("race")).rejects.toThrow("Unavailable");
+      await expect(failing.discardRow("race", null)).rejects.toThrow("Unavailable");
     } finally {
       sdk.filter = undefined;
       sdk.documents.clear();

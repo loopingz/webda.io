@@ -194,11 +194,15 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
   /**
    * Serialize a model into a typed Cosmos document.
    * @param item - Collection item or model instance
+   * @param stored - Document it replaces, which keeps a type that tells no model
    * @returns The document result
    */
-  protected document(item: InstanceType<T>): CosmosDocument {
+  protected document(item: InstanceType<T>, stored?: CosmosDocument): CosmosDocument {
+    const { __type, ...envelope } = JSON.parse(this.serialize(item));
+    const type = stored ? this.writtenType(stored.__type, __type) : __type;
     return {
-      ...JSON.parse(this.serialize(item)),
+      ...envelope,
+      ...(type === undefined ? {} : { __type: type }),
       id: this.key(item),
       ...(this.partitionKey === "/id" ? {} : { [this.partitionKey.slice(1)]: this.partition(item) })
     };
@@ -261,6 +265,37 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
       throw error;
     }
   }
+  /**
+   * Read the type stored under a key, whatever the model of the document.
+   * @override
+   */
+  async storedTypeAt(primaryKey: any): Promise<string | null | undefined> {
+    try {
+      const { resource } = await this.item(primaryKey).read<CosmosDocument>();
+      return resource && (resource.__type ?? null);
+    } catch (error) {
+      if ((error as { code?: number }).code === 404) return undefined;
+      throw error;
+    }
+  }
+
+  /**
+   * Remove the document of a key if it still has the type.
+   * @override
+   */
+  async discardRow(primaryKey: any, type: string | null): Promise<void> {
+    const item = this.item(primaryKey);
+    try {
+      const { resource } = await item.read<CosmosDocument>();
+      if (resource && (resource.__type ?? null) === type) {
+        await item.delete({ accessCondition: { type: "IfMatch", condition: resource._etag! } });
+      }
+    } catch (error) {
+      // Another document took its place meanwhile
+      if (![404, 412].includes((error as { code?: number }).code!)) throw error;
+    }
+  }
+
   /**
    * Perform exists.
    * @override
@@ -374,7 +409,7 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     const existing = this.fromDocument(original);
     const clazz = (data instanceof this.model ? data.constructor : existing.constructor) as T;
     const memory = new MemoryRepository(clazz, this.pks, this.separator);
-    const replacement = this.document((await memory.create(data, false)) as InstanceType<T>);
+    const replacement = this.document((await memory.create(data, false)) as InstanceType<T>, original);
     if (replacement.id !== original.id) throw new WebdaError.BadRequest("Cannot change a Cosmos primary key");
     try {
       await this.item(data).replace(replacement, { accessCondition: { type: "IfMatch", condition: original._etag! } });

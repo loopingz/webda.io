@@ -4,9 +4,10 @@ import { WebdaApplicationTest } from "../test/application.js";
 import { useApplication, useModel } from "../application/hooks.js";
 import { MemoryStore } from "./memory.service.js";
 import { sleep } from "@webda/utils";
-import { useCore } from "../core/hooks.js";
+import { useCore, useService } from "../core/hooks.js";
 import { useRegistry } from "../models/registry.model.js";
 import { Store } from "./store.js";
+import { classifyRow } from "./migration.js";
 import {
   DEFAULT_MIGRATION_BATCH,
   DEFAULT_TYPE_CHECK_ROWS,
@@ -99,7 +100,7 @@ class MemoryRawAccessTest extends WebdaApplicationTest {
   async rawTablesUseTheStoreName() {
     const store = new MemoryStore("raw", { models: ["Webda/RegistryEntry"] } as any).resolve();
     const RegistryEntry = useModel("Webda/RegistryEntry");
-    assert.deepStrictEqual(store.getRawTables(), [{ name: "raw", root: RegistryEntry }]);
+    assert.deepStrictEqual(store.getRawTables(), [{ name: "raw", root: RegistryEntry, models: [] }]);
     assert.strictEqual((store.getRepository(RegistryEntry as any) as any).getTableRoot(), RegistryEntry);
   }
 
@@ -107,7 +108,7 @@ class MemoryRawAccessTest extends WebdaApplicationTest {
   unknownModelLeavesTheTableWithoutRoot() {
     // A model removed from the application: its untyped rows have no owner to be typed with
     const store = new MemoryStore("raw", { models: ["Gone/Model"] } as any);
-    assert.deepStrictEqual(store.getRawTables(), [{ name: "raw", root: undefined }]);
+    assert.deepStrictEqual(store.getRawTables(), [{ name: "raw", root: undefined, models: [] }]);
   }
 }
 
@@ -677,8 +678,8 @@ class TypesMigrationTest extends WebdaApplicationTest {
       a1: "Webda/V3Animal",
       a2: "Webda/V3Animal",
       a3: "Webda/V3Animal",
-      a4: "Webda/V3Animal",
-      a5: "Webda/V3Animal",
+      a4: undefined,
+      a5: "UuidModel",
       d1: "Webda/V3Dog",
       p1: "Webda/V3Puppy",
       p2: "Webda/V3Puppy",
@@ -697,16 +698,16 @@ class TypesMigrationTest extends WebdaApplicationTest {
       formatMigrationReport(report),
       [
         "Store typesFormat: migration types (dry run)",
-        "  typesFormat: 12 scanned, 8 to update",
-        "    (untyped) → Webda/V3Animal: 1",
+        "  typesFormat: 12 scanned, 6 to update",
         "    Flora → Webda/V3Plant: 1",
-        "    UuidModel → Webda/V3Animal: 1",
         "    V3Animal → Webda/V3Animal: 1",
         "    WEBDA/V3PUPPY → Webda/V3Puppy: 1",
         "    Webda/Flora → Webda/V3Plant: 1",
         "    v3dog → Webda/V3Dog: 1",
         "    webda/v3animal → Webda/V3Animal: 1",
-        "    unknown Gone/Model: 1"
+        "    model not known (untyped): 1",
+        "    unknown Gone/Model: 1",
+        "    model not known UuidModel: 1"
       ].join("\n")
     );
   }
@@ -718,7 +719,7 @@ class TypesMigrationTest extends WebdaApplicationTest {
     store.storage.set("zz-broken", "{not json");
     const report = await store.migrateTypes({ batchSize: 4 });
     assert.strictEqual(report.tables.typesUnreadable.unknown["(unreadable)"], 1);
-    assert.strictEqual(report.tables.typesUnreadable.updated, 8);
+    assert.strictEqual(report.tables.typesUnreadable.updated, 6);
     assert.strictEqual(store.storage.get("zz-broken"), "{not json");
   }
 
@@ -752,12 +753,19 @@ class TypesMigrationTest extends WebdaApplicationTest {
     assert.strictEqual(await store.migrateCommand(), 1);
     assert.match(errors[0], /--untyped-model/);
 
-    // Named by the operator
+    // Named by the operator: printed first, written with the explicit option only
+    const before = types();
     await assert.rejects(
       () => store.migrateTypes({ untypedModel: "Webda/User" }),
       (err: any) => err.code === "UNKNOWN_UNTYPED_MODEL"
     );
+    // Its fields do not give the key it is stored under
+    store.storage.set("moved", JSON.stringify({ uuid: "other" }));
     assert.strictEqual(await store.migrateCommand(false, 500, true, "Webda/V3Plant"), 0);
+    assert.strictEqual(await store.migrateCommand(true, 500, true, "Webda/V3Plant", true), 0);
+    assert.deepStrictEqual(types(), before);
+    assert.strictEqual(await store.migrateCommand(false, 500, true, "Webda/V3Plant", true), 0);
+    assert.strictEqual(JSON.parse(store.storage.get("moved")!).__type, undefined);
     assert.deepStrictEqual(types(), [
       "Webda/V3Plant",
       "Webda/V3Plant",
@@ -765,6 +773,67 @@ class TypesMigrationTest extends WebdaApplicationTest {
       "Webda/V3Plant",
       "Gone/Model"
     ]);
+  }
+
+  @test
+  async untypedRowsOfTheFallbackStoreAreRecognized() {
+    const registry = useService("Registry" as any) as unknown as MemoryStore;
+    const [{ models }] = registry.getRawTables();
+    registry._modelsHierarchy["Gone/Model"] = 0;
+    try {
+      assert.deepStrictEqual(registry.getServedModels(), models, "a model of the configuration may be gone");
+    } finally {
+      delete registry._modelsHierarchy["Gone/Model"];
+    }
+    assert.ok(models!.includes(useModel("Webda/User") as any), "a model no store lists is kept by the Registry");
+    const token = { hash: "h1", family: "f", identId: "i", userId: "u", expiresAt: 1 };
+    const rows: Record<string, any> = {
+      h1: token,
+      // Not the key of the token, a token without its family, a user any model with a uuid could have written
+      h2: token,
+      h3: { ...token, hash: "h3", family: undefined },
+      u1: { uuid: "u1", displayName: "User" },
+      // In the envelope of the serializer
+      h4: { value: { ...token, hash: "h4" }, $serializer: { type: "Webda/RefreshToken" } }
+    };
+    for (const [key, row] of Object.entries(rows)) registry.storage.set(key, JSON.stringify(row));
+    const types = () => Object.keys(rows).map(key => JSON.parse(registry.storage.get(key)!).__type);
+    const none = Object.keys(rows).map(() => undefined);
+    const messages: string[] = [];
+    (registry as any).log = (...args: any[]) => messages.push(args.join(" "));
+    try {
+      await registry.migrateCommand(false, 500, true);
+      assert.deepStrictEqual(types(), none);
+      await registry.migrateCommand(false, 500, true, "Webda/RefreshToken");
+      assert.deepStrictEqual(types(), none);
+      assert.ok(messages.some(message => message.startsWith("WARN Nothing was written")));
+      await registry.migrateCommand(false, 500, true, "Webda/User", true);
+      assert.deepStrictEqual(types(), none);
+      await registry.migrateCommand(false, 500, true, "Webda/RefreshToken", true);
+      const type = "Webda/RefreshToken";
+      assert.deepStrictEqual(types(), [type, undefined, undefined, undefined, type]);
+    } finally {
+      delete (registry as any).log;
+      for (const key of Object.keys(rows)) registry.storage.delete(key);
+    }
+  }
+
+  @test
+  storeNotResolvedYet() {
+    // Asked for its tables by a subclass before its fields are set
+    assert.deepStrictEqual(Object.create(MemoryStore.prototype).getServedModels(), []);
+    assert.strictEqual(classifyRow("Gone/Model", undefined).kind, "unknown");
+    assert.strictEqual(classifyRow("Webda/User", { name: "t" }).kind, "current");
+  }
+
+  @test
+  async unknownTypesOfASingleModelTable() {
+    const store: MemoryStore = await this.addService(MemoryStore, { models: ["Webda/Ident"] } as any, "typesSingle");
+    store.storage.set("k", JSON.stringify({ __type: "Gone/Model" }));
+    const errors: string[] = [];
+    (store as any).log = (level: string, ...args: any[]) => level === "ERROR" && errors.push(args.join(" "));
+    assert.strictEqual(await store.migrateCommand(), 1);
+    assert.ok(!errors[0].includes("--untyped-model"), errors[0]);
   }
 
   @test
@@ -819,9 +888,9 @@ class TypeCheckTest extends WebdaApplicationTest {
     for (const part of [
       "Store checkStartup",
       "'V3Animal' → Webda/V3Animal: 1",
-      "untyped → Webda/V3Animal: 1",
+      "untyped, model not known: 1",
       "'Flora' → Webda/V3Plant: 1",
-      "'UuidModel' → Webda/V3Animal: 1",
+      "'UuidModel', model not known: 1",
       "unknown 'Gone/Model': 1",
       "webda migrate"
     ]) {
@@ -831,7 +900,7 @@ class TypeCheckTest extends WebdaApplicationTest {
     const summary = (await store.checkStoredTypes())!;
     assert.deepStrictEqual(
       { legacy: summary.legacy, untyped: summary.untyped, unknown: summary.unknown, truncated: summary.truncated },
-      { legacy: 7, untyped: 1, unknown: 1, truncated: false }
+      { legacy: 6, untyped: 2, unknown: 1, truncated: false }
     );
   }
 
@@ -963,7 +1032,13 @@ class MigrateCommandTest extends WebdaApplicationTest {
   @test
   moduleDeclaresTheComposableCommand() {
     const memory: any = useApplication().getModules().moddas["Webda/MemoryStore"];
-    assert.deepStrictEqual(Object.keys(memory.commands.migrate.args), ["dryRun", "batch", "allowUnknown"]);
+    assert.deepStrictEqual(Object.keys(memory.commands.migrate.args), [
+      "dryRun",
+      "batch",
+      "allowUnknown",
+      "untypedModel",
+      "confirmUntyped"
+    ]);
     assert.strictEqual(memory.commands.migrate.args.batch.default, 500);
     assert.strictEqual(memory.commands.migrate.phase, "initialized");
     assert.ok(memory.capabilities.includes("store"));

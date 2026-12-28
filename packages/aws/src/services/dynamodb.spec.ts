@@ -12,6 +12,7 @@ import {
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
   checkSecondKeys,
+  checkStoredTypes,
   checkTimestamps
 } from "@webda/core/lib/test/index.js";
 import * as WebdaQL from "@webda/ql";
@@ -201,6 +202,25 @@ class DynamoDBTest extends WebdaAwsTest {
     await checkSecondKeys(this.sharedRepository("Test/Owner"), this.sharedRepository("Test/Other"), {
       data: index => ({ uuid: `second${index}` })
     });
+    const client = (<any>this.store)._client;
+    const TableName = "webda-test-users";
+    await checkStoredTypes(
+      this.sharedRepository("Test/Typed"),
+      {
+        seed: (_key, Item) => client.put({ TableName, Item }),
+        type: async uuid => (await client.get({ TableName, Key: { uuid } })).Item.__type
+      },
+      { data: index => ({ uuid: `type${index}` }) }
+    );
+    // Another error of the database is not a refused write
+    const failing: any = this.sharedRepository("Test/Failing");
+    failing.client = {
+      delete: async () => {
+        throw new Error("Unavailable");
+      }
+    };
+    await assert.rejects(() => failing.delete("x"), /Unavailable/);
+    await assert.rejects(() => failing.discardRow("x", null), /Unavailable/);
     // Many subclasses: a condition takes 100 types at most
     const wide = this.sharedRepository("Test/Wide");
     const Wide = wide.getRootModel();

@@ -168,7 +168,12 @@
             },
             "untypedModel": {
               "type": "string",
-              "description": "Model of the documents without type, in a collection shared by several models"
+              "description": "Model of the documents without type, in a collection shared by several models: only print what it would do"
+            },
+            "confirmUntyped": {
+              "type": "boolean",
+              "default": false,
+              "description": "Write the model given by --untyped-model on the documents it recognizes"
             }
           },
           "phase": "initialized"

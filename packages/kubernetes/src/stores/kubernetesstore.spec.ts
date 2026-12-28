@@ -11,6 +11,7 @@ import {
   checkCount,
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
+  checkStoredTypes,
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
@@ -244,6 +245,31 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     await checkModelIsolation(this.repo as any, this.repository(Other) as any, {
       data: index => ({ uuid: `iso${index}` })
     });
+    await checkStoredTypes(
+      this.repo as any,
+      {
+        seed: async (name, { uuid, __type, ...spec }) => {
+          await this.repo.create({ uuid });
+          const resource = this.stored(name);
+          Object.assign(resource, { spec });
+          resource.metadata.labels = {};
+          resource.metadata.annotations = __type === undefined ? {} : { "webda.io/model": __type };
+        },
+        type: async name => this.stored(name).metadata.annotations["webda.io/model"]
+      },
+      { data: index => ({ uuid: `type${index}` }) }
+    );
+  }
+
+  @test
+  async storedTypeOfAFailingServer() {
+    const repository: any = this.repository(Item);
+    repository.resources = {
+      get: async () => {
+        throw new Error("Unavailable");
+      }
+    };
+    await assert.rejects(() => repository.storedTypeAt("x"), /Unavailable/);
   }
 
   @test

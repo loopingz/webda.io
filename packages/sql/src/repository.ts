@@ -283,22 +283,29 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
 
   /**
    * Stored types to rewrite when a row of this model family is written: each legacy form (short, lower-case, alias)
-   * to its current identifier, and the ancestor types of the table model to the table model
-   * @returns the current identifier by lower-cased stored type
+   * to its current identifier, and the ancestor types of the table model to the table model. A type which tells no
+   * model is not in the map: the row keeps it.
+   * @param declared - the type of the object written, which replaces the stored one
+   * @returns the type to store by lower-cased stored type
    */
-  protected legacyTypeMap(): Record<string, string> {
+  protected legacyTypeMap(declared?: string): Record<string, string> {
     if (!(this.model as any)?.Metadata?.Identifier) {
       return {};
     }
     const resolver = this.typeResolver();
-    const map: Record<string, string> = { ...this.rootAncestorTypes() };
+    const map: Record<string, string> = {};
+    for (const [name, current] of Object.entries(this.rootAncestorTypes())) {
+      if (!resolver.isUndetermined(name)) {
+        map[name] = declared ?? current;
+      }
+    }
     for (const name of this.acceptedTypes()) {
       const resolved = resolver.resolveStoredType(name);
       const current = resolved
         ? (resolver.getIdentifier(resolved) ?? (resolved as any).Metadata?.Identifier)
         : undefined;
       if (current) {
-        map[name.toLowerCase()] = current;
+        map[name.toLowerCase()] = declared ?? current;
       }
     }
     return map;
@@ -478,16 +485,15 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   /** @override */
   async update(data: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getPrimaryKey(data).toString();
-    const args: any[] = [this.toStoredJSON(data)];
+    const { __type, ...fields } = JSON.parse(this.toStoredJSON(data));
+    const args: any[] = [JSON.stringify(fields)];
     const d = this.dialect;
     const row = this.rowCondition(key, args);
-    // Plain data keeps the stored type: a write through a parent repository never re-types a subclass row; a legacy
-    // form of it is written as the current identifier
-    let q = `UPDATE ${this.table} SET data=${d.placeholder(1)} WHERE ${row}`;
-    if (!this.declaredType(data)) {
-      args.push(JSON.stringify(this.legacyTypeMap()));
-      q = `UPDATE ${this.table} SET data = CASE WHEN ${d.hasStoredType()} THEN ${d.withStoredType(d.jsonParam(1), this.keptTypeExpression(3))} ELSE ${d.jsonParam(1)} END WHERE ${row}`;
-    }
+    // An object gives its type to a row of the model. Plain data keeps the stored one: a write through a parent
+    // repository never re-types a subclass row; a legacy form of it is written as the current identifier. A row whose
+    // type tells no model keeps it, whatever is written
+    args.push(JSON.stringify(this.legacyTypeMap(__type)));
+    let q = `UPDATE ${this.table} SET data = CASE WHEN ${d.hasStoredType()} THEN ${d.withStoredType(d.jsonParam(1), this.keptTypeExpression(3))} ELSE ${d.jsonParam(1)} END WHERE ${row}`;
     if (conditionField) {
       q += this.getQueryCondition(condition, conditionField as string, args);
     }
@@ -530,6 +536,24 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     } else {
       await this.execute(q, args);
     }
+  }
+
+  /** @override */
+  async storedTypeAt(primaryKey: any): Promise<string | null | undefined> {
+    const key = this.getPrimaryKey(primaryKey).toString();
+    const res = await this.execute(
+      `SELECT ${this.typeText()} AS type FROM ${this.table} WHERE uuid=${this.dialect.placeholder(1)}`,
+      [key]
+    );
+    return res.rowCount === 0 ? undefined : (res.rows[0].type ?? null);
+  }
+
+  /** @override */
+  async discardRow(primaryKey: any, type: string | null): Promise<void> {
+    const args: any[] = [this.getPrimaryKey(primaryKey).toString(), ...(type === null ? [] : [type])];
+    const p = (i: number) => this.dialect.placeholder(i);
+    const typed = type === null ? "IS NULL" : `= ${p(2)}`;
+    await this.execute(`DELETE FROM ${this.table} WHERE uuid=${p(1)} AND ${this.typeText()} ${typed}`, args);
   }
 
   /** @override */

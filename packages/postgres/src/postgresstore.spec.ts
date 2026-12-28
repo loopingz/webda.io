@@ -10,6 +10,7 @@ import {
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
   checkSecondKeys,
+  checkStoredTypes,
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
@@ -169,6 +170,17 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
       data: index => ({ uuid: `iso${index}` })
     });
     await checkSecondKeys(a as any, b as any, { data: index => ({ uuid: `second${index}` }) });
+    const client = this.store!.getClient();
+    await checkStoredTypes(
+      a as any,
+      {
+        seed: (key, data) =>
+          client.query(`INSERT INTO smoke_idents(uuid, data) VALUES($1, $2)`, [key, JSON.stringify(data)]),
+        type: async key =>
+          (await client.query(`SELECT data FROM smoke_idents WHERE uuid = $1`, [key])).rows[0].data.__type
+      },
+      { data: index => ({ uuid: `type${index}` }) }
+    );
   }
 
   @test
@@ -956,7 +968,7 @@ export class PostgresStoreResolveTableTest extends WebdaApplicationTest {
     );
     await repo.exists("x");
     assert.strictEqual(statements.length, 1);
-    assert.match(statements[0], /^SELECT uuid FROM idents WHERE uuid=\$1 AND \(lower\(data->>'__type'\) IN/);
+    assert.match(statements[0], /^SELECT data->>'__type' AS type FROM idents WHERE uuid=\$1$/);
   }
 
   @test

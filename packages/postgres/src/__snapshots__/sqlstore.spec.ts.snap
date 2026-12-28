@@ -34,10 +34,11 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     ],
   },
   {
-    "q": "UPDATE animals SET data=$1 WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel')) AND data->>'n'=$3",
+    "q": "UPDATE animals SET data = CASE WHEN data ? '__type' THEN $1::jsonb || jsonb_build_object('__type', COALESCE($3::jsonb -> lower(data->>'__type'), data->'__type')) ELSE $1::jsonb END WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel')) AND data->>'n'=$4",
     "values": [
-      "{"uuid":"a","n":2,"__type":"Test/Dog"}",
+      "{"uuid":"a","n":2}",
       "a",
+      "{"test/animal":"Test/Dog","test/dog":"Test/Dog"}",
       1,
     ],
   },

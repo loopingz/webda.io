@@ -1,10 +1,12 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { UuidModel } from "../model.model.js";
-import { checkConditionalWrites, checkModelIsolation, checkSecondKeys } from "./conformance.js";
+import { checkConditionalWrites, checkModelIsolation, checkSecondKeys, checkStoredTypes } from "./conformance.js";
+import { AbstractRepository } from "./abstract.js";
 import { EventRepository } from "./event.js";
 import { MemoryRepository } from "./memory.js";
 import { TypeIndexedMap } from "./typeindexedmap.js";
+import { ModelTypeResolver, setTypeResolver } from "../types-resolver.js";
 
 /** Model with the attributes of the checks */
 class Note extends UuidModel {
@@ -177,7 +179,128 @@ class ModelIsolationTest {
     await memos.patch("old", { note: "patched" });
     assert.strictEqual(((await memos.get("old")) as any).note, "patched");
     assert.strictEqual(await memos.exists("s"), false);
+    // Without application, a type which is not known may be the one of any neighbour
     assert.strictEqual(await memos.exists("gone"), false);
+  }
+
+  @test
+  async storedTypesAreKeptOrReported() {
+    setTypeResolver(new ModelTypeResolver([Note, Memo, Secret] as any));
+    try {
+      for (const namespace of [undefined, "Types"]) {
+        (Note as any).StorageNamespace = namespace;
+        const storage = new TypeIndexedMap();
+        const raw = {
+          seed: async (key: string, data: any) => storage.set(key, JSON.stringify(data)),
+          type: async (key: string) => JSON.parse(storage.get(key)!).__type
+        };
+        // Whatever the model owning the storage
+        for (const root of [Note, Secret, undefined]) {
+          storage.clear();
+          const repository = this.repo(Note, storage).setTableRoot(root as any);
+          await checkStoredTypes(repository, raw);
+          await checkStoredTypes((repository as any).repository, raw, { data: i => ({ uuid: `r${i}` }) });
+          storage.clear();
+          await checkStoredTypes(repository, raw, { data: i => ({ uuid: `t${i}` }), skip: ["update", "get"] });
+          // In bulk
+          storage.set("u", JSON.stringify({ uuid: "u", note: "a" }));
+          await repository.updateMany("UPDATE SET note = 'b' WHERE note = 'a'");
+          assert.strictEqual(await raw.type("u"), undefined);
+        }
+      }
+    } finally {
+      delete (Note as any).StorageNamespace;
+      setTypeResolver(undefined as any);
+    }
+  }
+
+  @test
+  async rowsOfARemovedClass() {
+    (Secret as any).StorageNamespace = "Gone";
+    setTypeResolver(new ModelTypeResolver([Note, Memo, Secret] as any));
+    try {
+      const storage = new Map<string, string>();
+      const repo = this.repo(Secret, storage);
+      const gone = JSON.stringify({ uuid: "k", __type: "Iso/Gone" });
+      // Under the second key alone: it may be the record, so nothing replaces it
+      storage.set("$Webda.Gone$k", gone);
+      for (const operation of [() => repo.get("k"), () => repo.create({ uuid: "k" }), () => repo.delete("k")]) {
+        await assert.rejects(operation, (err: any) => {
+          assert.deepStrictEqual([err.getCode(), err.getResponseCode()], ["UNKNOWN_STORED_TYPE", 500]);
+          return true;
+        });
+      }
+      assert.deepStrictEqual([...storage.entries()], [["$Webda.Gone$k", gone]]);
+      // The record under its second key is still found when the class of the row holding its key is removed
+      storage.set("k", JSON.stringify({ uuid: "k", __type: "Iso/Note" }));
+      storage.delete("$Webda.Gone$k");
+      await repo.create({ uuid: "k", note: "mine" });
+      storage.set("k", gone);
+      assert.strictEqual(((await repo.get("k")) as any).note, "mine");
+      await repo.delete("k");
+      assert.deepStrictEqual([...storage.entries()], [["k", gone]]);
+      // An unreadable row is not a type
+      storage.set("$Webda.Gone$bad", "{not json");
+      storage.set("bad", JSON.stringify({ uuid: "bad", __type: "Iso/Note" }));
+      const warnings: string[] = [];
+      repo.configureMonitoring({ warn: message => warnings.push(message) });
+      await repo.create({ uuid: "bad" });
+      assert.match(warnings.join(), /^The key kept for the Iso\/Secret 'bad' held a row of type '\(untyped\)'/);
+      assert.strictEqual(await repo.storedTypeAt("bad"), "Iso/Note");
+      assert.strictEqual(JSON.parse(storage.get("$Webda.Gone$bad")!).__type, "Iso/Secret");
+      // The error of the storage wins over the one of the check
+      const failing = this.repo(Secret, new Map());
+      (failing as any).repository.get = async () => {
+        throw new Error("First");
+      };
+      (failing as any).repository.storedTypeAt = async () => {
+        throw new Error("Second");
+      };
+      await assert.rejects(() => failing.get("k"), /First/);
+    } finally {
+      delete (Secret as any).StorageNamespace;
+      setTypeResolver(undefined as any);
+    }
+  }
+
+  @test
+  async typeMatchingTwoModels() {
+    const metadata = [Note, Secret].map(model => (model as any).Metadata);
+    metadata.forEach(meta => (meta.Aliases = ["Iso/Old"]));
+    setTypeResolver(new ModelTypeResolver([Note, Memo, Secret] as any));
+    try {
+      const storage = new Map([["k", JSON.stringify({ uuid: "k", __type: "Iso/Old" })]]);
+      await assert.rejects(
+        () => this.repo(Note, storage).get("k"),
+        /matches several models \(Iso\/Note, Iso\/Secret\)/
+      );
+    } finally {
+      metadata.forEach(meta => delete meta.Aliases);
+      setTypeResolver(undefined as any);
+    }
+  }
+
+  @test
+  async storeWithoutRawAccess() {
+    const metadata = (Note as any).Metadata;
+    const backend = new MemoryRepository<any>(Note, ["uuid"]);
+    backend.storedTypeAt = AbstractRepository.prototype.storedTypeAt;
+    backend.discardRow = AbstractRepository.prototype.discardRow;
+    const repo = new EventRepository<any>(Note, ["uuid"], backend);
+    await repo.create({ uuid: "k", note: "a" });
+    assert.strictEqual(await repo.exists("k"), true);
+    await backend.discardRow("k", null);
+    await new MemoryRepository<any>(Note, ["uuid"]).discardRow("missing", "Iso/Note");
+    assert.strictEqual(((await repo.create({ uuid: "built" }, false)) as any).uuid, "built");
+    assert.strictEqual(await repo.exists("built"), false);
+    delete (Note as any).Metadata;
+    try {
+      assert.strictEqual(await backend.storedTypeAt("k"), null);
+    } finally {
+      (Note as any).Metadata = metadata;
+    }
+    await repo.delete("k");
+    assert.strictEqual(await repo.exists("k"), false);
   }
 
   @test

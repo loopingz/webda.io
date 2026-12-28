@@ -31,4 +31,6 @@ export interface QueryExecutionInfo {
 export interface QueryMonitorOptions {
   /** Called after every monitored operation, success or failure */
   onQuery?: (info: QueryExecutionInfo) => void;
+  /** Reports a record replaced by the repository */
+  warn?: (message: string) => void;
 }

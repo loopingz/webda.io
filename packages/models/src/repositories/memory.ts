@@ -22,7 +22,7 @@ import { Repository, WEBDA_TEST } from "./repository.js";
 import { TypeIndexedMap } from "./typeindexedmap.js";
 
 import { ModelNotFoundError, ReservedKeyError } from "../errors.js";
-import { SECOND_KEY, SECOND_KEY_PREFIX } from "./secondkey.js";
+import { isReservedKey, SECOND_KEY } from "./secondkey.js";
 export { TypeIndexedMap } from "./typeindexedmap.js";
 
 /**
@@ -126,13 +126,59 @@ export class MemoryRepository<
    */
   protected checkFree(primaryKey: any): string {
     const key = primaryKey.toString();
-    if (key.startsWith(SECOND_KEY_PREFIX) && !primaryKey[SECOND_KEY]) {
+    if (isReservedKey(key) && !primaryKey[SECOND_KEY]) {
       throw new ReservedKeyError();
     }
     if (this.storage.has(key)) {
       throw new Error(`Already exists: ${key}`);
     }
     return key;
+  }
+
+  /** @override */
+  async storedTypeAt(primaryKey: any): Promise<string | null | undefined> {
+    const raw = this.storage.get(this.getPrimaryKey(primaryKey).toString());
+    if (!raw) return undefined;
+    try {
+      const type = JSON.parse(raw)?.__type;
+      return typeof type === "string" ? type : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** @override */
+  async discardRow(primaryKey: any, type: string | null): Promise<void> {
+    const key = this.getPrimaryKey(primaryKey).toString();
+    // Compared and deleted without yielding
+    let stored: any;
+    try {
+      stored = JSON.parse(this.storage.get(key) ?? "{}")?.__type;
+    } catch {
+      // Unreadable: untyped
+    }
+    if ((typeof stored === "string" ? stored : null) === type) {
+      this.storage.delete(key);
+    }
+  }
+
+  /**
+   * Stored types of the loaded objects whose type tells no model: they are written back with it
+   */
+  private readonly undetermined = new WeakMap<object, { type?: string }>();
+
+  /**
+   * Serialize an object written over a stored one, see {@link writtenType}
+   * @param item - the object to write
+   * @param current - the object read, the same one when it was changed in place
+   * @returns the serialized object
+   */
+  protected serializeOver(item: InstanceType<T>, current: InstanceType<T> = item): string {
+    const serialized = this.serialize(item);
+    const kept = this.undetermined.get(current);
+    if (!kept) return serialized;
+    const { __type, ...row } = JSON.parse(serialized);
+    return JSON.stringify(kept.type === undefined ? row : { ...row, __type: kept.type });
   }
 
   /** @override */
@@ -169,7 +215,7 @@ export class MemoryRepository<
         Object.assign(next, fields);
       }
     }
-    this.storage.set(this.getPrimaryKey(data).toString(), this.serialize(next));
+    this.storage.set(this.getPrimaryKey(data).toString(), this.serializeOver(next, item));
   }
 
   /**
@@ -205,7 +251,7 @@ export class MemoryRepository<
       // Another key in the data writes another record: checked as a creation
       key = this.checkFree(this.getPrimaryKey(item));
     }
-    this.storage.set(key, this.serialize(item));
+    this.storage.set(key, this.serializeOver(item));
   }
 
   /**
@@ -522,6 +568,9 @@ export class MemoryRepository<
     const instance = (
       this.isPlainRow(raw) ? this.hydratePlainRow(raw) : this.deserializeEnvelope(item, raw, typeFromEnvelope)
     ) as InstanceType<T>;
+    if (this.typeResolver().isUndetermined(typeFromEnvelope)) {
+      this.undetermined.set(instance, { type: typeFromEnvelope });
+    }
     const stamped = this.currentTypeOf(instance, typeFromEnvelope);
     if (stamped) {
       Object.defineProperty(instance, "__type", {
@@ -845,7 +894,7 @@ export class MemoryRepository<
     const parsed = await this.parseStatement("UPDATE", statement, params);
     const matches = this.matchStorage(parsed);
     for (const { key, item } of matches) {
-      this.storage.set(key, this.serialize(this.applyAssignments(item, parsed.assignments!)));
+      this.storage.set(key, this.serializeOver(this.applyAssignments(item, parsed.assignments!)));
     }
     return matches.length;
   }
@@ -933,7 +982,7 @@ export class MemoryRepository<
       });
       updated[prop] = holder[key];
     }
-    this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serialize(this.stampUpdate(item)));
+    this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serializeOver(this.stampUpdate(item)));
     return updated;
   }
 
@@ -983,7 +1032,7 @@ export class MemoryRepository<
     } else {
       arr.push(item);
     }
-    this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serialize(this.stampUpdate(obj)));
+    this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serializeOver(this.stampUpdate(obj)));
   }
 
   /** @override */
@@ -1008,7 +1057,7 @@ export class MemoryRepository<
     );
     if (Array.isArray(arr) && index >= 0 && index < arr.length) {
       arr.splice(index, 1);
-      this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serialize(this.stampUpdate(obj)));
+      this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serializeOver(this.stampUpdate(obj)));
     }
   }
 
@@ -1023,7 +1072,7 @@ export class MemoryRepository<
     const obj = this.getSync(primaryKey);
     this.checkCondition(obj, conditionField, condition);
     delete (obj as any)[attribute as string];
-    this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serialize(this.stampUpdate(obj)));
+    this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serializeOver(this.stampUpdate(obj)));
   }
 
   /** Test utilities - clears all stored data */

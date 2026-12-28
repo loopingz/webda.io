@@ -18,7 +18,6 @@ import {
   StoreParameters,
   WebdaError,
   UpdateConditionFailError,
-  useModel,
   useModelMetadata
 } from "@webda/core";
 import type { MigratableStore, ModelClass, RawPage, RawPatch, RawTable, Repository } from "@webda/core";
@@ -288,17 +287,13 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
   }
 
   /**
-   * The type a written document keeps: the stored one, or its current identifier when it is a legacy form. A
-   * document without type gets the one of the model owning the collection, unless several models share it.
+   * The type stored in a document as it is written over, see `writtenType`: a document without type stays without
    * @param data - the stored document
+   * @param declared - the type of the object written, undefined for plain data
    * @returns the type, undefined when it is not known
    */
-  protected keptType(data: any): string | undefined {
-    const type = storedType(data);
-    if (type) {
-      return this.legacyTypeRewrites()[type.toLowerCase()] ?? type;
-    }
-    return this.isShared() ? undefined : (this.getTableRoot() as any)?.Metadata?.Identifier;
+  protected keptType(data: any, declared?: string): string | undefined {
+    return this.writtenType(storedType(data), declared);
   }
 
   /**
@@ -439,6 +434,23 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
   }
 
   /** @override */
+  async storedTypeAt(primaryKey: any): Promise<string | null | undefined> {
+    const doc = (await this.getDocumentRef(primaryKey).get()).data();
+    return doc && (storedType(doc) ?? null);
+  }
+
+  /** @override */
+  async discardRow(primaryKey: any, type: string | null): Promise<void> {
+    const ref = this.getDocumentRef(primaryKey);
+    await this.firestore.runTransaction(async t => {
+      const doc = (await t.get(ref)).data();
+      if (doc && (storedType(doc) ?? null) === type) {
+        t.delete(ref);
+      }
+    });
+  }
+
+  /** @override */
   async exists(primaryKey: any): Promise<boolean> {
     const doc = (await this.getDocumentRef(primaryKey).get()).data();
     return doc !== undefined && this.reachesRow(storedType(doc));
@@ -464,7 +476,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
   /** @override */
   async update(data: any, conditionField?: any, condition?: any): Promise<void> {
     await this.writeDocument(data, conditionField, condition, (t, ref, stored) => {
-      t.set(ref, this.toDocument(data, this.declaredType(data) ?? this.keptType(stored)));
+      t.set(ref, this.toDocument(data, this.keptType(stored, this.declaredType(data))));
     });
   }
 
@@ -988,27 +1000,13 @@ export default class FireStore<K extends FireStoreParameters = FireStoreParamete
   }
 
   /**
-   * Models of the store kept in a collection, subclasses included: the versions before `__type` wrote the documents of
+   * Models kept in a collection, subclasses and models falling back to the store included: the versions before `__type` wrote the documents of
    * all of them the same way
    * @param collection - the collection
    * @returns the models
    */
   protected getCollectionModels(collection: string): ModelClass[] {
-    return this.getStoredModels().filter(model => this.resolveCollection(model) === collection);
-  }
-
-  /**
-   * Models handled by the store, subclasses included
-   * @returns the models known to the application
-   */
-  protected getStoredModels(): ModelClass[] {
-    return Object.keys(this._modelsHierarchy ?? {}).flatMap(id => {
-      try {
-        return [useModel(id) as unknown as ModelClass];
-      } catch {
-        return [];
-      }
-    });
+    return this.getServedModels().filter(model => this.resolveCollection(model) === collection);
   }
 
   /**
@@ -1077,6 +1075,7 @@ export default class FireStore<K extends FireStoreParameters = FireStoreParamete
    * @param batch - documents per page
    * @param allowUnknown - exit with 0 even when documents keep an unknown or ambiguous type
    * @param untypedModel - model of the untyped documents of the shared collections
+   * @param confirmUntyped - write this model on the documents it recognizes, only print them otherwise
    * @returns the exit code
    */
   @Command("migrate", {
@@ -1090,10 +1089,12 @@ export default class FireStore<K extends FireStoreParameters = FireStoreParamete
     batch: number = 500,
     /** @description Exit with 0 even when rows keep an unknown or ambiguous type */
     allowUnknown: boolean = false,
-    /** @description Model of the documents without type, in a collection shared by several models */
-    untypedModel?: string
+    /** @description Model of the documents without type, in a collection shared by several models: only print what it would do */
+    untypedModel?: string,
+    /** @description Write the model given by --untyped-model on the documents it recognizes */
+    confirmUntyped: boolean = false
   ): Promise<number> {
-    return this.migrateCommand(dryRun, batch, allowUnknown, untypedModel);
+    return this.migrateCommand(dryRun, batch, allowUnknown, untypedModel, confirmUntyped);
   }
 
   /**
@@ -1101,7 +1102,7 @@ export default class FireStore<K extends FireStoreParameters = FireStoreParamete
    * @returns the per-model FireStoreRepository instances
    */
   getRepositories(): FireStoreRepository<any>[] {
-    return this.getStoredModels().map(model => {
+    return this.getServedModels().map(model => {
       const repo: any = this.getRepository(model);
       return (repo.repository ?? repo) as FireStoreRepository<any>;
     });

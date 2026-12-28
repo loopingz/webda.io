@@ -1,6 +1,16 @@
 /** Start of every second key: no model creates a record under a key starting with it */
 export const SECOND_KEY_PREFIX = "$Webda.";
 
+/**
+ * Whether a key is in the part of the storage reserved to the second keys, compared without case: some file systems
+ * do not tell the case of a name
+ * @param key - the storage key
+ * @returns true for a reserved key
+ */
+export function isReservedKey(key: string): boolean {
+  return key.slice(0, SECOND_KEY_PREFIX.length).toLowerCase() === SECOND_KEY_PREFIX.toLowerCase();
+}
+
 /** Marks a key object that already addresses the second key of a record */
 export const SECOND_KEY = Symbol("webda.secondKey");
 

@@ -24,6 +24,7 @@ import type {
 } from "../aggregation.js";
 import { ModelTypeResolver, useTypeResolver, WEBDA3_ROOT_IDENTIFIER } from "../types-resolver.js";
 import { SECOND_KEY, secondKeyPrefix } from "./secondkey.js";
+import { UnknownStoredTypeError } from "../errors.js";
 import { isServerOnlyPath, serverOnlySchemas } from "../visibility.js";
 import { getTimestamps } from "../timestamps.js";
 import type { QueryExecutionInfo, QueryMonitorOptions, QueryOperation } from "./monitoring.js";
@@ -173,6 +174,65 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
    */
   reachesRow(stored?: string): boolean {
     return this.belongsToModel(stored) || this.typeResolver().isUndetermined(stored);
+  }
+
+  /**
+   * The type stored under a key, whatever the model of the row
+   *
+   * A store which does not override it only tells the rows it reaches from the missing ones.
+   * @param primaryKey - the key, or an object holding the key fields
+   * @returns the stored type, null for an untyped row, undefined when nothing is stored under the key
+   */
+  async storedTypeAt(primaryKey: any): Promise<string | null | undefined> {
+    return (await this.exists(primaryKey)) ? ((this.model as any)?.Metadata?.Identifier ?? null) : undefined;
+  }
+
+  /**
+   * Remove the row of a key if it still has the given type, whatever its model: only for a second key, which nothing
+   * but the framework uses
+   * @param _primaryKey - the key
+   * @param _type - the type found, null for an untyped row
+   */
+  async discardRow(_primaryKey: any, _type: string | null): Promise<void> {}
+
+  /**
+   * Whether a stored type names this model for sure: an untyped row, or one typed as the Webda 3 base model, does not
+   * @param stored - the stored `__type`
+   * @returns true when the type is one of this model
+   */
+  namesModel(stored: string | null): boolean {
+    const resolver = this.typeResolver();
+    return !resolver.isUndetermined(stored) && resolver.belongsToModel(this.model, stored);
+  }
+
+  /**
+   * The error to answer when the application does not know the type of a row, which is then not a missing one
+   * @param stored - the stored type
+   * @param primaryKey - the key of the row
+   * @returns the error, undefined when the type is absent or the one of a model
+   */
+  unknownTypeError(stored: string | null, primaryKey: any): UnknownStoredTypeError | undefined {
+    const resolver = this.typeResolver();
+    // Without application, the resolver only knows this model: another type is the one of a neighbour
+    if (resolver.exactOnly || resolver.isUndetermined(stored)) {
+      return undefined;
+    }
+    const { model, candidates } = resolver.resolve(stored!);
+    return model ? undefined : new UnknownStoredTypeError(String(this.getPrimaryKey(primaryKey)), stored!, candidates);
+  }
+
+  /**
+   * The type a row keeps when it is written over: a row whose type tells no model stays as it is, as nothing proves
+   * it is one of this model
+   * @param stored - the stored type, null or undefined for an untyped row
+   * @param declared - the type of the object written, undefined for plain data
+   * @returns the type to store, undefined for none
+   */
+  protected writtenType(stored: string | null | undefined, declared?: string): string | undefined {
+    if (this.typeResolver().isUndetermined(stored)) {
+      return stored ?? undefined;
+    }
+    return declared ?? this.legacyTypeRewrites()[stored!.toLowerCase()] ?? stored!;
   }
 
   /**
@@ -349,7 +409,8 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
       ? (resolver.getIdentifier(this.tableRoot) ?? (this.tableRoot as any).Metadata?.Identifier)
       : undefined;
     if (rootIdentifier) {
-      for (const name of this.tableRootAncestorTypes()) {
+      // A type which tells no model is kept: nothing proves the row is one of the table root
+      for (const name of this.tableRootAncestorTypes().filter(type => !resolver.isUndetermined(type))) {
         rewrites[name.toLowerCase()] = rootIdentifier;
       }
     }

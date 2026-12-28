@@ -500,15 +500,24 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
    * @returns the condition selecting the row
    */
   protected pkCondition(primaryKey: any, args: unknown[]): string {
+    // A relational model always carries metadata
+    return `${this.keyCondition(primaryKey, args)} AND ${this.getClassCondition(true)}`;
+  }
+
+  /**
+   * Return the condition selecting the row of a key, whatever its model
+   * @param primaryKey - a primary key, an object or the model instance
+   * @param args - the statement parameters, extended with the key values
+   * @returns the condition
+   */
+  protected keyCondition(primaryKey: any, args: unknown[]): string {
     const values: Record<string, unknown> = this.getPrimaryKey(primaryKey, true) as any;
-    return [
-      ...this.mapping.primaryKey.map(column => {
+    return this.mapping.primaryKey
+      .map(column => {
         args.push(values[this.fieldOf(column)]);
         return `${this.q(column)} = ${this.dialect.placeholder(args.length)}`;
-      }),
-      // A relational model always carries metadata
-      this.getClassCondition(true)
-    ].join(" AND ");
+      })
+      .join(" AND ");
   }
 
   /**
@@ -776,6 +785,17 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
   }
 
   /** @override */
+  async storedTypeAt(primaryKey: any): Promise<string | null | undefined> {
+    const args: unknown[] = [];
+    const condition = this.keyCondition(primaryKey, args);
+    const res = await this.execute(
+      `SELECT ${this.typeText()} AS type FROM ${this.q(this.table)} WHERE ${condition}`,
+      args
+    );
+    return res.rowCount === 0 ? undefined : (res.rows[0].type ?? null);
+  }
+
+  /** @override */
   async exists(primaryKey: any): Promise<boolean> {
     const args: unknown[] = [];
     const condition = this.pkCondition(primaryKey, args);
@@ -972,22 +992,23 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
         // toRow serialized the extra object for an INSERT; the UPDATE merges it
         sets.push(`${this.q(column)} = ${this.sql.columnJsonMerge(column, JSON.parse(value as string), args)}`);
       } else if (column === this.mapping.typeColumn) {
-        typed = true;
-        args.push(value ?? this.modelIdentifier());
-        // Plain data keeps the stored type: a write through a parent repository never re-types a subclass row
-        sets.push(
-          value === null || value === undefined
-            ? `${this.q(column)} = COALESCE(${this.q(column)}, ${this.dialect.placeholder(args.length)})`
-            : `${this.q(column)} = ${this.dialect.placeholder(args.length)}`
-        );
+        // Plain data keeps the stored type: a write through a parent repository never re-types a subclass row. A row
+        // without type stays without: nothing tells which model of the table it is
+        if (value !== null && value !== undefined) {
+          typed = true;
+          args.push(value);
+          sets.push(
+            `${this.q(column)} = CASE WHEN COALESCE(${this.q(column)}, '') = '' THEN ${this.q(column)} ELSE ${this.dialect.placeholder(args.length)} END`
+          );
+        }
       } else {
         args.push(value);
         sets.push(`${this.q(column)} = ${this.dialect.placeholder(args.length)}`);
       }
     });
     if (!typed) {
-      args.push(this.modelIdentifier());
-      sets.push(`${this.typeText()} = COALESCE(${this.typeText()}, ${this.dialect.placeholder(args.length)})`);
+      // Also the assignment of a write without any field
+      sets.push(`${this.typeText()} = ${this.typeText()}`);
     }
     return sets;
   }

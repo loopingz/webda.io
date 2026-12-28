@@ -233,10 +233,16 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
 
   /**
    * Aggregation expression of the `__type` a written document keeps: its stored type, rewritten to the current
-   * identifier when it is a legacy form of this model family (see `legacyTypeRewrites`)
+   * identifier when it is a legacy form of this model family (see `legacyTypeRewrites`), or the type of the object
+   * written. A type which tells no model is kept.
+   * @param declared - the type of the object written, undefined for plain data
    * @returns the expression, `"$__type"` when nothing is rewritten
    */
-  protected keptTypeExpression(): any {
+  protected keptTypeExpression(declared?: string): any {
+    if (declared) {
+      const stored = { $toLower: { $ifNull: ["$__type", ""] } };
+      return { $cond: [{ $in: [stored, this.undeterminedTypes()] }, "$__type", { $literal: declared }] };
+    }
     const rewrites = Object.entries(this.legacyTypeRewrites());
     if (!rewrites.length) {
       return "$__type";
@@ -343,22 +349,13 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
   async update(data: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getPrimaryKey(data).toString();
     const collection = await this.getCollection();
-    const filter = this.getFilter(key, conditionField, condition);
-    let res;
-    if (this.declaredType(data)) {
-      res = await collection.replaceOne(filter, this.toDocument(data, key));
-    } else {
-      // Plain data (ModelRef.update) keeps the stored type, in one atomic write: a write through a parent
-      // repository never re-types a subclass document, a legacy type is rewritten to its current identifier.
-      // `$literal` keeps `$`-prefixed values as data.
-      res = await collection.updateOne(filter, [
-        {
-          $replaceWith: {
-            $mergeObjects: [{ $literal: this.toDocument(data, key, null) }, { __type: this.keptTypeExpression() }]
-          }
-        }
-      ]);
-    }
+    const { __type, ...document } = this.toDocument(data, key, null);
+    // In one atomic write, the type depends on the stored one. Plain data (ModelRef.update) keeps it: a write through a
+    // parent repository never re-types a subclass document, a legacy type is rewritten to its current identifier.
+    // `$literal` keeps `$`-prefixed values as data.
+    const res = await collection.updateOne(this.getFilter(key, conditionField, condition), [
+      { $replaceWith: { $mergeObjects: [{ $literal: document }, { __type: this.keptTypeExpression(__type) }] } }
+    ]);
     if (res.matchedCount === 0) {
       throw new UpdateConditionFailError(key as any, conditionField as string, condition);
     }
@@ -390,6 +387,22 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     if (conditionField && res.deletedCount === 0) {
       throw new UpdateConditionFailError(key as any, conditionField as string, condition);
     }
+  }
+
+  /** @override */
+  async storedTypeAt(primaryKey: any): Promise<string | null | undefined> {
+    const _id: any = this.getPrimaryKey(primaryKey).toString();
+    const doc = await (await this.getCollection()).findOne({ _id }, { projection: { __type: 1 } });
+    if (doc === null) {
+      return undefined;
+    }
+    return typeof doc.__type === "string" ? doc.__type : null;
+  }
+
+  /** @override */
+  async discardRow(primaryKey: any, type: string | null): Promise<void> {
+    const _id: any = this.getPrimaryKey(primaryKey).toString();
+    await (await this.getCollection()).deleteOne({ _id, __type: type });
   }
 
   /** @override */
@@ -853,7 +866,7 @@ export class MongoStore<K extends MongoParameters = MongoParameters> extends Sto
    * @override
    */
   getRawTables(): RawTable[] {
-    return [{ name: this.parameters.collection, root: this.getTableRoot() }];
+    return [{ name: this.parameters.collection, root: this.getTableRoot(), models: this.getServedModels() }];
   }
 
   /**
@@ -936,6 +949,8 @@ export class MongoStore<K extends MongoParameters = MongoParameters> extends Sto
    * @param dryRun - only count the rows to migrate, write nothing
    * @param batch - rows per page
    * @param allowUnknown - exit with 0 even when rows keep an unknown or ambiguous type
+   * @param untypedModel - model of the untyped rows of a storage shared by several models
+   * @param confirmUntyped - write this model on the rows it recognizes, only print them otherwise
    * @returns the exit code
    */
   @Command("migrate", {
@@ -948,9 +963,13 @@ export class MongoStore<K extends MongoParameters = MongoParameters> extends Sto
     /** @description Rows per page */
     batch: number = 500,
     /** @description Exit with 0 even when rows keep an unknown or ambiguous type */
-    allowUnknown: boolean = false
+    allowUnknown: boolean = false,
+    /** @description Model of the rows without type, in a storage shared by several models: only print what it would do */
+    untypedModel?: string,
+    /** @description Write the model given by --untyped-model on the rows it recognizes */
+    confirmUntyped: boolean = false
   ): Promise<number> {
-    return this.migrateCommand(dryRun, batch, allowUnknown);
+    return this.migrateCommand(dryRun, batch, allowUnknown, untypedModel, confirmUntyped);
   }
 
   /**

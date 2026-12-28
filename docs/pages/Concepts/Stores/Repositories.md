@@ -86,8 +86,11 @@ key (`patch`, `incrementAttributes`, ...) throws `StoreNotFoundError`, as before
 
 A repository only reaches the records of its model and of its subclasses, by key as well as in queries. The record of
 another model in the same table or collection is a missing key. The stored type comes from the class of the object,
-never from its data. A record without type tells no model: every model reaches it by key, and queries list it for the
-first model of the table.
+never from its data. A record without type tells no model: every model reaches it by key, queries list it for the
+first model of the table, and it stays without type when it is written.
+
+A record whose type the application does not know, after its class was removed or renamed, is not a missing one: every
+operation on its key throws an `UnknownStoredTypeError`, which names the `@WebdaAlias` to declare.
 
 ### Conditional writes
 
@@ -108,8 +111,8 @@ await Task.ref(uuid).patch({ status: "running" }, "status", "queued");
 - On Kubernetes, a write changing both `spec` and `status` sends two requests: the condition covers the `spec`, then
   the `status` follows.
 
-A new store checks this contract with `checkConditionalWrites`, `checkModelIsolation` and `checkSecondKeys` of
-`@webda/core/lib/test`.
+A new store checks this contract with `checkConditionalWrites`, `checkModelIsolation`, `checkSecondKeys` and
+`checkStoredTypes` of `@webda/core/lib/test`. It implements `storedTypeAt` and `discardRow` for the last two.
 
 ### Bulk statements
 
@@ -225,11 +228,11 @@ Slow query detection is configured per-store in `webda.config`:
 }
 ```
 
-| Parameter            | Default  | Description                                                                              |
-| -------------------- | -------- | ---------------------------------------------------------------------------------------- |
+| Parameter            | Default  | Description                                                                             |
+| -------------------- | -------- | --------------------------------------------------------------------------------------- |
 | `slowQueryThreshold` | `30000`  | Duration in ms above which a query is considered slow. Set to `0` to disable detection. |
 | `slowQueryLogLevel`  | `"WARN"` | Log level used when logging slow queries (`"ERROR"`, `"WARN"`, `"INFO"`, `"DEBUG"`).    |
-| `slowQueryMaxLength` | `1024`   | Maximum length of the query string written to logs / events (longer queries truncated).   |
+| `slowQueryMaxLength` | `1024`   | Maximum length of the query string written to logs / events (longer queries truncated). |
 
 ### Log format
 
@@ -240,6 +243,7 @@ Slow query on store default (MyModel, query) took 5120ms [42 results]: name = 'A
 ```
 
 Brackets include execution details when available:
+
 - Result count: `[10 results]`
 - Pagination: `[paginated]`
 - Execution errors: `[error: Connection timeout]`

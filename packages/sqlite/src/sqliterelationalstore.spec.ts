@@ -155,6 +155,33 @@ export class SQLiteRelationalStoreTest extends WebdaApplicationTest {
   }
 
   @test
+  async storedTypes() {
+    const animals = useRepository(RelAnimal as any);
+    const client = this.store.getClient()!;
+    const type = async (value?: string | null) => {
+      if (value !== undefined) await client.query(`UPDATE rel_animal SET "__type" = ?1 WHERE uuid = 'd1'`, [value]);
+      return (await client.query(`SELECT "__type" AS type FROM rel_animal WHERE uuid = 'd1'`)).rows[0].type;
+    };
+    await useRepository(RelDog as any).create({ uuid: "d1", kind: "dog", bark: true } as any);
+    // Nothing tells which model of the table an untyped row is
+    await type(null);
+    assert.strictEqual(await animals.exists("d1" as any), true);
+    await animals.patch("d1" as any, { kind: "cat" } as any);
+    await animals.patch("d1" as any, {} as any);
+    await animals.update(new (RelAnimal as any)({ uuid: "d1", kind: "cat" }));
+    assert.strictEqual(await type(), null);
+    // An object gives its type to a typed row, and a type which is not known is reported
+    await type("Rel/Dog");
+    await animals.update(Object.assign(new (RelAnimal as any)(), { uuid: "d1", kind: "cat" }));
+    assert.strictEqual(await type(), "Rel/Animal");
+    await type("Rel/Gone");
+    await assert.rejects(
+      () => animals.get("d1" as any),
+      (err: any) => err.code === "UNKNOWN_STORED_TYPE"
+    );
+  }
+
+  @test
   async subclassesShareTheRootTable() {
     const animals = useRepository(RelAnimal as any);
     const dogs = useRepository(RelDog as any);

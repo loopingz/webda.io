@@ -137,6 +137,24 @@ class MemoryStoreModelsTest extends WebdaApplicationTest {
       await tokens.denylist("user:mallory", Date.now());
       tokens.revocationHits.clear();
       assert.strictEqual(await tokens.isRevoked(claims), true);
+      // Both keys taken before this version reserved the second one: the revocation replaces the row, and says it
+      const occupant = JSON.parse(store.storage.get("user:mallory"));
+      const second = "$Webda.RevokedAccess$user:mallory";
+      for (const row of [occupant, { ...occupant, __type: undefined }]) {
+        store.storage.set(second, JSON.stringify(row));
+        tokens.revocationHits.clear();
+        assert.strictEqual(await tokens.isRevoked(claims), false);
+        const warnings: string[] = [];
+        store.log = (level: string, message: string) => warnings.push(`${level} ${message}`);
+        store.getRepository(RevokedAccess).configureMonitoring(store.getQueryMonitorOptions());
+        tokens.revocationMisses.clear();
+        await tokens.denylist("user:mallory", Date.now());
+        delete store.log;
+        assert.match(warnings.join(), /^WARN The key kept for the Webda\/RevokedAccess 'user:mallory' held a row/);
+        tokens.revocationHits.clear();
+        assert.strictEqual(await tokens.isRevoked(claims), true);
+        assert.strictEqual(JSON.parse(store.storage.get(second)).__type, "Webda/RevokedAccess");
+      }
       await Ident.create({ ...Ident.key("victim@x.com", "email"), email: "victim@x.com" } as any);
       assert.strictEqual((await Ident.ref(Ident.key("victim@x.com", "email")).get()).email, "victim@x.com");
       assert.strictEqual((await User.ref("user:mallory").get()).uuid, "user:mallory");

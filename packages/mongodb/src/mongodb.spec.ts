@@ -11,6 +11,7 @@ import {
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
   checkSecondKeys,
+  checkStoredTypes,
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
@@ -334,6 +335,15 @@ export class MongoStoreTest extends WebdaApplicationTest {
     const other = new MongoRepository(Other as any, ["uuid"], () => this.store._connect());
     await checkModelIsolation(this.repo as any, other as any, { data: index => ({ uuid: `iso${index}` }) });
     await checkSecondKeys(this.repo as any, other as any, { data: index => ({ uuid: `second${index}` }) });
+    const collection = (await this.store._connect()) as any;
+    await checkStoredTypes(
+      other as any,
+      {
+        seed: (_id, data) => collection.insertOne({ _id, ...data }),
+        type: async _id => (await collection.findOne({ _id })).__type
+      },
+      { data: index => ({ uuid: `type${index}` }) }
+    );
   }
 
   @test

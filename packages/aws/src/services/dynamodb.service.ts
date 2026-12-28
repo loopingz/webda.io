@@ -249,16 +249,18 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   /**
    * Convert a model or plain object to a DynamoDB item
    * @param data - the object to convert
-   * @param fallbackType - the type to stamp when the object declares none
+   * @param type - the type to stamp, null for none: by default the one of the object, else of the model
    * @returns the item
    */
-  toItem(data: any, fallbackType: string | undefined = (this.model as any).Metadata?.Identifier): any {
+  toItem(
+    data: any,
+    type: string | null | undefined = this.declaredType(data) ?? (this.model as any).Metadata?.Identifier
+  ): any {
     const item = cleanObject(data);
     item[KEY_ATTRIBUTE] = this.getKey(data);
     // A type found in the data is never trusted
     delete item[TYPE_ATTRIBUTE];
-    const type = this.declaredType(data) ?? fallbackType;
-    if (type) {
+    if (typeof type === "string") {
       item[TYPE_ATTRIBUTE] = type;
     }
     return item;
@@ -368,45 +370,49 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
 
   /**
    * Stored types of the items of this model that a condition expression can name
+   * @param undetermined - whether to include the types which tell no model, null for an untyped item among them
    * @returns the types, undefined for a model without metadata
    */
-  protected conditionTypes(): string[] | undefined {
+  protected conditionTypes(undetermined: boolean = true): (string | null)[] | undefined {
     const ids = this.buildClassFilterIdentifiers();
     if (!ids) {
       return undefined;
     }
-    return [
-      ...new Set([...ids, ...this.acceptedTypes(), ...this.undeterminedTypes(), ...this.tableRootAncestorTypes()])
-    ];
+    const types = [...new Set([...ids, ...this.acceptedTypes(), ...this.tableRootAncestorTypes()])];
+    return undetermined
+      ? [...new Set([...types, ...this.undeterminedTypes(), null])]
+      : types.filter(type => !this.typeResolver().isUndetermined(type));
   }
 
   /**
    * Restrict a write to an item of this model: the item of another model sharing the table is not found
    * @param params - the DynamoDB parameters
-   * @param stored - the stored type to accept, null for an untyped item, undefined for every type of the model
+   * @param types - the stored types to accept, null for an untyped item, undefined for a model without metadata
    * @returns the parameters with the condition
    */
-  protected withClassCondition(params: any, stored?: string | null): any {
-    const types = stored === undefined ? this.conditionTypes() : stored === null ? [] : [stored];
+  protected withClassCondition(params: any, types: (string | null)[] | undefined): any {
     if (!types) {
       return params;
     }
     const conditions: string[] = [];
     const values: Record<string, string> = {};
-    types.forEach((type, i) => (values[`:type${i}`] = type));
+    types.filter(type => type !== null).forEach((type, i) => (values[`:type${i}`] = type));
     // IN takes 100 operands
     const names = Object.keys(values);
     for (let i = 0; i < names.length; i += 100) {
       conditions.push(`#type IN (${names.slice(i, i + 100).join(", ")})`);
     }
-    if (stored === null || stored === undefined) {
+    if (types.includes(null)) {
       conditions.push("attribute_not_exists(#type)");
     }
     return {
       ...params,
       ConditionExpression: `${params.ConditionExpression} AND (${conditions.join(" OR ")})`,
       ExpressionAttributeNames: { ...params.ExpressionAttributeNames, "#type": TYPE_ATTRIBUTE },
-      ExpressionAttributeValues: { ...params.ExpressionAttributeValues, ...values }
+      // An empty map is refused
+      ...(params.ExpressionAttributeValues || names.length
+        ? { ExpressionAttributeValues: { ...params.ExpressionAttributeValues, ...values } }
+        : {})
     };
   }
 
@@ -419,30 +425,31 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
    * @param build - the parameters, `ConditionExpression` included, for a stored type (undefined when not known)
    * @param refused - the error of a refused write
    * @param stored - the stored type when known, null for an untyped item
+   * @param undetermined - false for a write giving its type to the item: the first request then refuses an item whose
+   *   type tells no model, for `build` to keep it
    * @returns the DynamoDB response
    */
   protected async writeItem(
     operation: "put" | "update" | "delete",
     build: (stored?: string | null) => any,
     refused: () => Error,
-    stored?: string | null
+    stored?: string | null,
+    undetermined: boolean = true
   ): Promise<any> {
+    const types = stored === undefined ? this.conditionTypes(undetermined) : [stored];
     const params = {
-      ...this.withClassCondition(build(stored), stored),
+      ...this.withClassCondition(build(stored), types),
       ReturnValuesOnConditionCheckFailure: "ALL_OLD"
     };
-    if (params.ExpressionAttributeValues && !Object.keys(params.ExpressionAttributeValues).length) {
-      delete params.ExpressionAttributeValues;
-    }
     try {
       return await (this.client as any)[operation](params);
     } catch (err) {
       if (!(err instanceof ConditionalCheckFailedException)) {
         throw err;
       }
-      const found = rawType((err as any).Item);
-      const tried = stored === undefined ? (this.conditionTypes() ?? [found]).includes(found!) : stored === found;
-      if (typeof found === "string" && !tried && this.reachesRow(found)) {
+      const item = (err as any).Item;
+      const found = rawType(item) ?? null;
+      if (item && types && !types.includes(found) && this.reachesRow(found ?? undefined)) {
         return this.writeItem(operation, build, refused, found);
       }
       throw refused();
@@ -501,6 +508,30 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     return item !== undefined && this.reachesRow(storedType(item));
   }
 
+  /** @override */
+  async storedTypeAt(primaryKey: any): Promise<string | null | undefined> {
+    const item = await this.readType(this.getKey(primaryKey), true);
+    return item ? (rawType(item) ?? null) : undefined;
+  }
+
+  /** @override */
+  async discardRow(primaryKey: any, type: string | null): Promise<void> {
+    const params = {
+      TableName: this.table,
+      Key: { [KEY_ATTRIBUTE]: this.getKey(primaryKey) },
+      ConditionExpression: "attribute_exists(#k)",
+      ExpressionAttributeNames: { "#k": KEY_ATTRIBUTE }
+    };
+    try {
+      await this.client.delete(this.withClassCondition(params, [type]));
+    } catch (err) {
+      // Another item took its place meanwhile
+      if (!(err instanceof ConditionalCheckFailedException)) {
+        throw err;
+      }
+    }
+  }
+
   /**
    * Read the key and the type of an item
    * @param key - the item key
@@ -547,10 +578,12 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   async update(data: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getKey(data);
     const refused = () => this.refusedWrite(key, Boolean(conditionField), conditionField, condition);
+    const declared = this.declaredType(data);
     const build = (stored?: string | null) => {
       const params: any = {
         TableName: this.table,
-        Item: this.toItem(data, stored ? (this.legacyTypeRewrites()[stored.toLowerCase()] ?? stored) : undefined),
+        // Undefined: an item of the model gets the type of the object
+        Item: this.toItem(data, stored === undefined ? undefined : (this.writtenType(stored, declared) ?? null)),
         ConditionExpression: "attribute_exists(#k)",
         ExpressionAttributeNames: { "#k": KEY_ATTRIBUTE }
       };
@@ -560,7 +593,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       return params;
     };
     let stored: string | null | undefined;
-    if (!this.declaredType(data) && this.conditionTypes()) {
+    if (!declared && this.conditionTypes()) {
       // Plain data (ModelRef.update) keeps the stored type: a write through a parent repository never re-types a
       // subclass item. A put replaces the whole item, so the type is read first and the write conditioned on it.
       const item = await this.readType(key, true);
@@ -569,7 +602,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       }
       stored = rawType(item) ?? null;
     }
-    await this.writeItem("put", build, refused, stored);
+    await this.writeItem("put", build, refused, stored, false);
   }
 
   /** @override */
@@ -1277,7 +1310,11 @@ export class DynamoStore<K extends DynamoStoreParameters = DynamoStoreParameters
     for (const repo of this.getRepositories()) {
       names.add(repo.getTable());
     }
-    return [...names].map(name => ({ name, root: this.tableRootOf(name) }));
+    return [...names].map(name => ({
+      name,
+      root: this.tableRootOf(name),
+      models: this.getServedModels().filter(model => this.resolveTable(model) === name)
+    }));
   }
 
   /**
@@ -1349,6 +1386,8 @@ export class DynamoStore<K extends DynamoStoreParameters = DynamoStoreParameters
    * @param dryRun - only count the rows to migrate, write nothing
    * @param batch - rows per page
    * @param allowUnknown - exit with 0 even when rows keep an unknown or ambiguous type
+   * @param untypedModel - model of the untyped rows of a storage shared by several models
+   * @param confirmUntyped - write this model on the rows it recognizes, only print them otherwise
    * @returns the exit code
    */
   @Command("migrate", {
@@ -1361,9 +1400,13 @@ export class DynamoStore<K extends DynamoStoreParameters = DynamoStoreParameters
     /** @description Rows per page */
     batch: number = 500,
     /** @description Exit with 0 even when rows keep an unknown or ambiguous type */
-    allowUnknown: boolean = false
+    allowUnknown: boolean = false,
+    /** @description Model of the rows without type, in a storage shared by several models: only print what it would do */
+    untypedModel?: string,
+    /** @description Write the model given by --untyped-model on the rows it recognizes */
+    confirmUntyped: boolean = false
   ): Promise<number> {
-    return this.migrateCommand(dryRun, batch, allowUnknown);
+    return this.migrateCommand(dryRun, batch, allowUnknown, untypedModel, confirmUntyped);
   }
 
   /**

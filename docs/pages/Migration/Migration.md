@@ -163,9 +163,13 @@ parent model to reach both.
 - The `__type` of a record comes from its class. A `__type` in the data given to `create`, `update` or `patch` is
   dropped.
 - A record that tells no model (no type, or the Webda 3 `CoreModel`) stays reachable by its key from every model of its
-  table. Queries list it for the first model of the store only.
-- A record whose stored type no model resolves is not found by its key either. Declare a `@WebdaAlias` on the model
-  that replaces it, see [Stores](./Stores-v3-to-v4.md).
+  table. Queries list it for the first model of the store only. No write gives it a type.
+- `webda migrate` no longer gives the first model of the store to these records when several models share the table. It
+  reports them, and `--untyped-model <model>` with `--confirm-untyped` types the ones it recognizes, see
+  [Stores](./Stores-v3-to-v4.md#rows-whose-model-is-not-known).
+- An operation on the key of a record whose stored type no model resolves, such as the one of a removed class, fails with
+  an `UnknownStoredTypeError` (code `UNKNOWN_STORED_TYPE`, status 500): `get`, `exists` and `create` included. Declare the
+  `@WebdaAlias` it names on the model that replaces the class.
 - A subclass does not reach the records typed as its parent. The exception is a model used in place of a framework
   one: the model named by a parameter such as `identModel` or `userModel`, or `MyApp/User` extending `Webda/User`. It
   reaches the records of the model it replaces, so existing accounts keep working. For your own models, list the
@@ -178,7 +182,8 @@ parent model to reach both.
 
 The records of the framework models (registry, idents, sessions, tokens) keep their keys. When an application record
 already has the key of a framework record, the framework record is written under a second key, starting with `$Webda.`
-and naming its model. No model can create a key with this prefix. An earlier Webda 4 version does not find by key the
+and naming its model. No model can create a key with this prefix. A record of another model found under a second key,
+created before the prefix was reserved, is replaced, and the store logs a warning. An earlier Webda 4 version does not find by key the
 records written under a second key; every other record is where it expects it, so going back to it needs no migration.
 
 ## Thrown HTTP statuses

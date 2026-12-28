@@ -120,7 +120,13 @@ class FileStoreLegacyTypesTest extends WebdaApplicationTest {
   @test
   moduleDeclaresTheComposableCommand() {
     const file: any = useApplication().getModules().moddas["Webda/FileStore"];
-    assert.deepStrictEqual(Object.keys(file.commands.migrate.args), ["dryRun", "batch", "allowUnknown"]);
+    assert.deepStrictEqual(Object.keys(file.commands.migrate.args), [
+      "dryRun",
+      "batch",
+      "allowUnknown",
+      "untypedModel",
+      "confirmUntyped"
+    ]);
     assert.ok(file.capabilities.includes("store"));
   }
 }

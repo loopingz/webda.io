@@ -229,7 +229,7 @@ class DynamoStoreLegacyTypesTest extends WebdaAwsTest {
     const TableName = store.getRawTables()[0].name;
     const animals: any = store.getRepository(useModel("Webda/V3Animal"));
     const read = async (uuid: string) => (await store._client.get({ TableName, Key: { uuid } })).Item;
-    // A condition expression compares the exact type: any other case is found from the refused write
+    // An item without type stays without, a condition expression compares the exact type: any other case is found from the refused write
     for (const [uuid, __type] of [
       ["w1", "wEbDa/V3aNiMaL"],
       ["w2", undefined]
@@ -240,7 +240,7 @@ class DynamoStoreLegacyTypesTest extends WebdaAwsTest {
       await animals.update({ uuid, name: "new" });
       const item = await read(uuid!);
       assert.strictEqual(item.name, "new");
-      assert.strictEqual(item.__type, "Webda/V3Animal");
+      assert.strictEqual(item.__type, __type && "Webda/V3Animal");
       await store._client.put({ TableName, Item: { uuid, ...(__type ? { __type } : {}) } });
       await animals.delete(uuid);
       assert.strictEqual(await read(uuid!), undefined);

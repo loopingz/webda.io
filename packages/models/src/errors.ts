@@ -68,3 +68,51 @@ export class ModelNotFoundError extends Error {
     return 404;
   }
 }
+
+/**
+ * A record exists under the key, stored with a type the application does not know: its class was removed or renamed
+ *
+ * It is never answered as a missing record: the caller would create another one in its place. Declaring the type on the
+ * class that takes over, with `@WebdaAlias`, makes the record readable again.
+ */
+export class UnknownStoredTypeError extends Error {
+  /** Error code, as a Webda `CodeError` */
+  readonly code = "UNKNOWN_STORED_TYPE";
+
+  /**
+   * Create the error of a record of an unknown type
+   * @param key - the primary key, as stored
+   * @param type - the stored type
+   * @param candidates - the models an ambiguous type matches, none for an unknown one
+   */
+  constructor(
+    readonly key: string,
+    readonly type: string,
+    candidates: string[] = []
+  ) {
+    super(
+      candidates.length
+        ? `The record '${key}' is stored with the type '${type}', which matches several models (${candidates.join(", ")}): ` +
+            `keep @WebdaAlias("${type}") on one of them only`
+        : `The record '${key}' is stored with the type '${type}', which the application does not know: ` +
+            `declare @WebdaAlias("${type}") on the model that replaces it`
+    );
+    this.name = "UnknownStoredTypeError";
+  }
+
+  /**
+   * Return the error code, as a Webda `CodeError`
+   * @returns the error code
+   */
+  getCode(): string {
+    return this.code;
+  }
+
+  /**
+   * HTTP status of a request failing on it
+   * @returns 500: the application has to be fixed, not the request
+   */
+  getResponseCode(): number {
+    return 500;
+  }
+}

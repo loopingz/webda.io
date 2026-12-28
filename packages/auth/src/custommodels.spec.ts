@@ -1,7 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { Ident, MemoryStore, User, useApplication, useService } from "@webda/core";
-import { registerRepository } from "@webda/models";
+import { ModelTypeResolver, registerRepository, setTypeResolver } from "@webda/models";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import { AuthTest } from "./test/authtest.js";
 import { addStubProviders, stubProvidersConfig } from "./test/stubprovider.js";
@@ -75,6 +75,60 @@ class CustomModelsTest extends AuthTest {
     });
     clazz.registerSerializer(true, id);
     registerRepository(clazz, store.getRepository(clazz) as any);
+  }
+
+  /**
+   * Run with the models of the application, then forget them
+   * @param run - the test
+   */
+  async withOwnModels(run: (shared: MemoryStore, forget: () => void) => Promise<void>) {
+    const shared: MemoryStore = useService("AuthStore" as any);
+    const parameters = this.auth.getParameters();
+    const previous = [Ident, User].map(model => (model as any).getRepository());
+    const own = ["OwnIdent", "OwnUser", "OtherIdent"].map(name => `WebdaTest/${name}`);
+    const forget = () => {
+      parameters.identModel = "Webda/Ident";
+      parameters.userModel = "Webda/User";
+      [Ident, User].forEach((model, i) => registerRepository(model as any, previous[i]));
+      const app: any = useApplication();
+      for (const id of own) delete app.getModels()[id];
+      setTypeResolver(new ModelTypeResolver(app.getModels(), { namespace: "WebdaTest" }));
+    };
+    try {
+      this.use(OwnIdent, Ident, shared);
+      this.use(OwnUser, User, shared);
+      parameters.identModel = "WebdaTest/OwnIdent";
+      parameters.userModel = "WebdaTest/OwnUser";
+      await run(shared, forget);
+    } finally {
+      forget();
+    }
+  }
+
+  @test
+  async ownModelsRemoved() {
+    await this.withOwnModels(async (shared, forget) => {
+      const user = await this.login("removed");
+      const before = [...shared.storage.entries()];
+      forget();
+      const metadata = [Ident, User].map(model => (model as any).Metadata);
+      try {
+        // The account exists, its class does not: no second one is created
+        for (const [i, model] of [Ident, User].entries()) {
+          const type = `WebdaTest/Own${model.name}`;
+          await assert.rejects(
+            () => this.login("removed"),
+            (err: any) => err.code === "UNKNOWN_STORED_TYPE" && err.message.includes(`@WebdaAlias("${type}")`)
+          );
+          assert.strictEqual(shared.storage.size, before.length);
+          (model as any).Metadata = { ...metadata[i], Aliases: [...(metadata[i].Aliases ?? []), type] };
+          setTypeResolver(new ModelTypeResolver(useApplication().getModels() as any, { namespace: "WebdaTest" }));
+        }
+        assert.strictEqual(await this.login("removed"), user);
+      } finally {
+        [Ident, User].forEach((model, i) => ((model as any).Metadata = metadata[i]));
+      }
+    });
   }
 
   @test

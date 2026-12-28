@@ -303,8 +303,8 @@ describe("SQLRepository", () => {
       const condition = (repo as any).getClassCondition();
       expect(condition).toContain("'coremodel'");
       expect(condition).toContain("'webda/coremodel'");
-      // Written back as the table model
-      expect((repo as any).legacyTypeMap()["coremodel"]).toBe("Webda/RegistryEntry");
+      // Kept by a write: nothing proves the row is one of the table model
+      expect((repo as any).legacyTypeMap()["coremodel"]).toBeUndefined();
 
       // A subclass of V3CoreModel is in acceptedTypes(V3CoreModel) without resolving to V3CoreModel
       class V3SubModel extends V3CoreModel {
@@ -317,7 +317,8 @@ describe("SQLRepository", () => {
         )
       );
       const subMap = (repo as any).legacyTypeMap();
-      expect(subMap["webda/coremodel"]).toBe("Webda/RegistryEntry");
+      expect(subMap["webda/registryentry"]).toBe("Webda/RegistryEntry");
+      expect(subMap["webda/coremodel"]).toBeUndefined();
       expect(subMap["webda/v3sub"]).toBeUndefined();
     } finally {
       setTypeResolver(previous);

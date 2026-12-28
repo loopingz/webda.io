@@ -1,6 +1,7 @@
 import * as assert from "node:assert";
 import type { Repository } from "./repository.js";
 import { EventRepository } from "./event.js";
+import { ModelTypeResolver, setTypeResolver, useTypeResolver } from "../types-resolver.js";
 import { SECOND_KEY_PREFIX } from "./secondkey.js";
 
 /**
@@ -1013,6 +1014,32 @@ export async function checkSecondKeys(
     await records.delete(key);
     assert.strictEqual(await records.exists(key), false);
 
+    // A row under the second key which is not a record of the model: neither read, nor in the way of a creation
+    const second = backend.secondKeyView();
+    const fieldsOf = { ...(records as any).getPrimaryKey(key, true) };
+    const occupant = Object.assign(new (application.getRootModel() as any)(), data("occupant"), fieldsOf);
+    const view = (application as any).repository ?? application;
+    const occupantView = Object.assign(Object.create(view), { getPrimaryKey: second.getPrimaryKey });
+    const warnings: string[] = [];
+    records.configureMonitoring({ warn: message => warnings.push(message) });
+    await application.create(data("application"));
+    await occupantView.create(occupant);
+    assert.strictEqual(await records.exists(key), false);
+    await assert.rejects(() => records.get(key), /Not found/);
+    await records.create(data("framework"));
+    assert.strictEqual(warnings.length, 1, "the replaced row is reported");
+    assert.strictEqual(await note(records, key), "framework");
+    assert.strictEqual(await note(application, key), "application");
+    await records.delete(key);
+    await application.delete(key);
+    // Written meanwhile by the framework: not the row found, so left alone
+    await second.create(data("kept"));
+    await second.discardRow(key, (application.getRootModel() as any).Metadata.Identifier);
+    await second.discardRow(key, null);
+    assert.strictEqual(await second.exists(key), true, "only the row found is removed");
+    await second.delete(key);
+    assert.strictEqual(await second.storedTypeAt(key), undefined);
+
     // Nobody takes a second key
     const fields = Object.keys((records as any).getPrimaryKey(key, true));
     const taken = Object.fromEntries(fields.map(field => [field, `${SECOND_KEY_PREFIX}Check$${key}`]));
@@ -1021,4 +1048,115 @@ export async function checkSecondKeys(
   } finally {
     delete model.StorageNamespace;
   }
+}
+
+/**
+ * Check a write never gives a type to a row whose type is not known, and a row of a type the application does not know
+ * is reported by the operations by key instead of being answered as a missing one
+ *
+ * The model is the only one of the application for the duration of the check.
+ *
+ * @param store - the repository of the model
+ * @param raw - access to the stored rows, by storage key
+ * @param raw.seed - write a row as an earlier version did: its fields, and its `__type` when it has one
+ * @param raw.type - the stored `__type`, undefined when absent
+ * @param options - the attributes to write
+ */
+export async function checkStoredTypes(
+  store: Repository<any>,
+  raw: { seed: (key: string, data: any) => Promise<unknown>; type: (key: string) => Promise<unknown> },
+  options: WriteCheckOptions = {}
+): Promise<void> {
+  const model: any = store.getRootModel();
+  const backend = (store as any).repository ?? store;
+  const repository = new EventRepository<any>(model, backend.pks, backend);
+  const previous = useTypeResolver();
+  setTypeResolver(new ModelTypeResolver([model]));
+  try {
+    await storedTypeChecks(repository, raw, options);
+  } finally {
+    setTypeResolver(previous);
+  }
+}
+
+/**
+ * The checks of {@link checkStoredTypes}
+ * @param repository - the repository of the model
+ * @param raw - access to the stored rows
+ * @param options - the attributes to write
+ */
+async function storedTypeChecks(
+  repository: EventRepository<any>,
+  raw: Parameters<typeof checkStoredTypes>[1],
+  options: WriteCheckOptions
+): Promise<void> {
+  const attribute: any = options.attribute ?? "note";
+  const removable: any = options.removable ?? "extra";
+  const counter: any = options.counter ?? "counter";
+  const collection: any = options.collection ?? "items";
+  const model: any = repository.getRootModel();
+  let index = 2000;
+  const seed = async (type?: string) => {
+    const data = {
+      ...options.data?.(index++),
+      [attribute]: "stored",
+      [removable]: "here",
+      [counter]: 1,
+      [collection]: [{ name: "a" }]
+    };
+    const item = Object.assign(new model(), data);
+    const key = repository.getPrimaryKey(item);
+    const row = { ...JSON.parse(JSON.stringify(item)), ...(type === undefined ? {} : { __type: type }) };
+    await raw.seed(key.toString(), row);
+    return key;
+  };
+  const operations: Record<string, (target: any) => Promise<unknown>> = {
+    patch: target => repository.patch(target, { [attribute]: "changed" }),
+    "conditional patch": target => repository.patch(target, { [attribute]: "changed" }, attribute, "stored" as never),
+    update: async target =>
+      repository.update({
+        ...JSON.parse(JSON.stringify(Object.assign(new model(), { [attribute]: "changed" }))),
+        ...(repository as any).getPrimaryKey(target, true)
+      }),
+    "update of an instance": async target =>
+      repository.update(
+        Object.assign(new model(), { [attribute]: "changed" }, (repository as any).getPrimaryKey(target, true))
+      ),
+    incrementAttributes: target => repository.incrementAttributes(target, [counter]),
+    removeAttribute: target => repository.removeAttribute(target, removable),
+    upsertItemToCollection: target => repository.upsertItemToCollection(target, collection, { name: "b" } as never),
+    deleteItemFromCollection: target => repository.deleteItemFromCollection(target, collection, 0)
+  };
+  for (const [name, operation] of Object.entries(operations)) {
+    if (options.skip?.includes(name)) continue;
+    for (const type of [undefined, "CoreModel"]) {
+      const key = await seed(type);
+      await operation(key);
+      assert.strictEqual(await raw.type(key.toString()), type, `${name} should keep the type of a row: ${type}`);
+      await repository.delete(key);
+    }
+  }
+
+  const removed = "Gone/Removed";
+  const key = await seed(removed);
+  const refused = (error: any) => {
+    assert.strictEqual(error?.code, "UNKNOWN_STORED_TYPE", String(error));
+    assert.ok(error.message.includes(`@WebdaAlias("${removed}")`), error.message);
+    return true;
+  };
+  const instance = () =>
+    Object.assign(new model(), { [attribute]: "new" }, (repository as any).getPrimaryKey(key, true));
+  Object.assign(operations, {
+    get: (target: any) => repository.get(target),
+    exists: (target: any) => repository.exists(target),
+    delete: (target: any) => repository.delete(target),
+    "conditional delete": (target: any) => repository.delete(target, attribute, "stored" as never),
+    create: () => repository.create(instance()),
+    upsert: () => repository.upsert(instance())
+  });
+  for (const [name, operation] of Object.entries(operations)) {
+    if (options.skip?.includes(name)) continue;
+    await assert.rejects(() => operation(key), refused, `${name} should name the unknown type`);
+  }
+  assert.strictEqual(await raw.type(key.toString()), removed, "the row of an unknown type should be left as it was");
 }

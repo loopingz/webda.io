@@ -337,12 +337,18 @@ class MemoryRepositoryLegacyTypesTest {
     assert.deepStrictEqual((await plants.query("")).results.map((item: any) => item.uuid).sort(), ["keys", "tiny-url"]);
     // A row of another Webda 4 model is still refused
     await assert.rejects(() => plants.get("other"), /Not found: other/);
-    // The document stores filter on these types, and a write stamps the root
+    // The document stores filter on these types, and a write keeps them: nothing proves the row is one of the root
     assert.ok(plants.tableRootAncestorTypes().includes("Webda/CoreModel"));
     assert.ok(plants.tableRootAncestorTypes().includes("CoreModel"));
-    assert.strictEqual(plants.legacyTypeRewrites()["coremodel"], "Zoo/Plant");
+    assert.strictEqual(plants.legacyTypeRewrites()["coremodel"], undefined);
     await plants.patch("keys", { name: "patched" } as any);
-    assert.strictEqual(JSON.parse(shared.get("keys")!).__type, "Zoo/Plant");
+    assert.strictEqual(JSON.parse(shared.get("keys")!).__type, "CoreModel");
+    assert.deepStrictEqual(
+      ["CoreModel", "", null, undefined, "plant", "Zoo/Gone"].map(type => plants.writtenType(type)),
+      ["CoreModel", "", undefined, undefined, "Zoo/Plant", "Zoo/Gone"]
+    );
+    assert.strictEqual(plants.writtenType("plant", "Zoo/Tree"), "Zoo/Tree");
+    assert.strictEqual(plants.writtenType("CoreModel", "Zoo/Tree"), "CoreModel");
     // A root that extends the base model already owns its rows through the class hierarchy
     assert.strictEqual(
       new ModelTypeResolver({ "Webda/CoreModel": V3CoreModel } as any).isTableRootAncestor(V3CoreModel, V3CoreModel),

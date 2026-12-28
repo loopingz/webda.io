@@ -114,7 +114,10 @@ name LIKE "a\_%"            -- starts with "a_"
 
 A pattern is at most 512 characters long.
 
-Every store answers the same. Where the filter is evaluated in the process (MemoryStore, FileStore, the filters
+Every store answers the same for a text without a NUL character. `LIKE` is made for texts: on a number, a boolean, an
+array or an object, or on a text holding a NUL, the answer depends on the store.
+
+Where the filter is evaluated in the process (MemoryStore, FileStore, the filters
 DynamoDB and Firestore cannot run, permission queries, GraphQL filters), `WebdaQL.likeMatch` places each `%` once,
 from left to right: the cost of a match grows with the length of the value, not with the number of wildcards. SQLite,
 which runs in the process too, calls the same matcher for any pattern but a prefix (`"abc%"`). The matches of a query

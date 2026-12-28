@@ -2358,8 +2358,10 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
 
     // Opening a subscription, then each of its events, is a request of its own: it gets the whole budget
     const resetCounter = (_req: unknown, _id: string, _payload: unknown, args: { contextValue?: unknown }) => {
-      const operation = (args.contextValue as Partial<WebContext>).getExtension?.<GraphQLContextExtension>("graphql");
+      const context = args.contextValue as Partial<WebContext>;
+      const operation = context.getExtension?.<GraphQLContextExtension>("graphql");
       if (operation) operation.count = 0;
+      renewQueryBudget(context);
     };
     // Define the mechanism to handle the websocket
     this.wsHandler = makeServer({

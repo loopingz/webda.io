@@ -6,6 +6,7 @@ import {
   type ClientCertificate,
   Ident,
   registerCertificateResolver,
+  runWithInstanceStorage,
   toClientCertificate,
   useCertificateResolver,
   useService
@@ -68,6 +69,21 @@ class CertificateProviderTest extends AuthTest {
     (this.provider as any).cache.clear();
     this.alice = cert(certs.client.pem);
     this.bob = cert(certs.bob.pem);
+  }
+
+  @test
+  async anInvalidPatternStopsTheApplication() {
+    const configuration = this.getTestConfiguration.bind(this);
+    this.getTestConfiguration = () => {
+      const config = configuration();
+      Object.assign(config.services.CertificateProvider, { allowedSubjects: ["CN=(alice"] });
+      return config;
+    };
+    await runWithInstanceStorage({}, async () => {
+      const core = await this.buildWebda();
+      await assert.rejects(() => core.init(), /is not a regular expression/);
+      await core.stop();
+    });
   }
 
   /**

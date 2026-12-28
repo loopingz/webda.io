@@ -189,8 +189,9 @@ local access token: `userId` is `sub`, with the `ident`, `provider`, `amr`, MFA 
 | `authenticated-app`   | Any verified application                  |
 
 An `app:` principal attached to a policy must start with the namespace of a trusted issuer. The application does not
-start when the configuration attaches a `deny` to another name; for a stored attachment, an ERROR is logged and its
-`deny` statements still apply to the applications that had this name before, never its `allow` ones. A service of your
+start when the configuration attaches a `deny` to another name. For a stored attachment, an ERROR is logged and its
+`deny` statements, never its `allow` ones, only apply to an application whose subject, or name in its namespace, is this
+name. An application that had it from another `principal` template is not denied: rename the attachment. A service of your
 own that authenticates applications declares its namespaces with a `getApplicationNamespaces()` method.
 
 Users keep `user:<id>`, `group:<name>`, `authenticated`; neither side gets the other's principals. Conditions can read

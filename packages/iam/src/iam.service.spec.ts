@@ -273,7 +273,10 @@ class IAMServiceTest extends IAMTest {
       await this.call(this.namespacedContext("internal/100%", "app:x"), "Tasks.Public");
       await this.call(this.appContext("custom"), "Tasks.Public");
       const logs = JSON.stringify(logger.getLogs());
-      assert.match(logs, /attachment of app:orders to NoPublic has no known namespace: its deny/);
+      assert.match(
+        logs,
+        /attachment of app:orders to NoPublic has no known namespace: its deny.*principal.* template is NOT denied/
+      );
       assert.match(logs, /attachment of app:billing to PublicApps has no known namespace: it gives nothing/);
       assert.doesNotMatch(logs, /attachment of app:internal\/blocked/);
     } finally {
@@ -304,7 +307,10 @@ class IAMServiceTest extends IAMTest {
       }
     };
     try {
-      await assert.rejects(() => start({ "app:orders": ["TaskEditor"] }), /app:orders to TaskEditor denies/);
+      await assert.rejects(
+        () => start({ "app:orders": ["TaskEditor"] }),
+        (err: Error) => err instanceof WebdaError.FatalInitError && /app:orders to TaskEditor denies/.test(err.message)
+      );
       await assert.rejects(() => start({ "app:acme/orders": ["TaskEditor"] }), /app:acme\/orders to TaskEditor/);
       await start({ "app:internal/orders": ["TaskEditor"], "app:orders": ["Public"] });
     } finally {

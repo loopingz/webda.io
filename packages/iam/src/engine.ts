@@ -1,5 +1,5 @@
 import { Enforcer, newEnforcer, newModelFromString } from "casbin";
-import { AttachmentRow, PolicyRow } from "./compiler.js";
+import { FORMER_APP, AttachmentRow, PolicyRow } from "./compiler.js";
 import { iamGlobMatch } from "./glob.js";
 
 /**
@@ -73,8 +73,12 @@ export class PolicyEngine {
   /**
    * Create a new PolicyEngine instance
    * @param enforcer - the Casbin enforcer
+   * @param hasFormerApps - true when it needs the former names of the applications among the principals
    */
-  private constructor(protected enforcer: Enforcer) {}
+  private constructor(
+    protected enforcer: Enforcer,
+    readonly hasFormerApps: boolean
+  ) {}
 
   /**
    * Build an engine from compiled rows
@@ -115,7 +119,10 @@ export class PolicyEngine {
     if (attachments.length) {
       await enforcer.addGroupingPolicies(attachments);
     }
-    return new PolicyEngine(enforcer);
+    return new PolicyEngine(
+      enforcer,
+      attachments.some(([principal]) => principal.startsWith(FORMER_APP))
+    );
   }
 
   /**

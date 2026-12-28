@@ -109,6 +109,10 @@
             "description": "Queue to post execution to",
             "type": "string"
           },
+          "remoteHook": {
+            "description": "Status hook of another application whose jobs this one runs when it is called with them, as a Lambda function is:\n`https://api.example.com/async/status`\n\nThe jobs that report to the store or to the hook of this service do not need it, any other hook is refused",
+            "type": "string"
+          },
           "runners": {
             "description": "Runners to use",
             "items": {

@@ -206,7 +206,7 @@ class RecoveryTest extends EmailTest {
     const ident = Ident.ref(Ident.key("taken@x.com", "email"));
     assert.notStrictEqual((await ident.get()).getUser().toString(), ctx.getCurrentUserId());
     // Proven by its holder: refused
-    await runAsSystem(() => ident.patch({ verifiedAt: new Date(), _throttle: {} } as any));
+    await runAsSystem(() => ident.patch({ verifiedAt: new Date(), _lastSentAt: 0, _lastVerifySentAt: 0 } as any));
     await rejectsWith(
       () => this.op("Auth.Email.StartVerification", { email: "taken@x.com" }, ctx),
       "IDENT_LINKED_ELSEWHERE"
@@ -469,6 +469,70 @@ class RecoveryTest extends EmailTest {
   }
 
   @test
+  async simultaneousRequestsSendOneMail() {
+    const provider: any = this.email;
+    provider.getParameters().verification = "after";
+    const ctx = await this.ctx();
+    await this.op("Auth.Email.Register", { email: "asker@x.com", password: "longenough" }, ctx);
+    await this.op("Auth.Email.Register", { email: "held@x.com", password: "longenough" });
+    await this.flush();
+    this.mailer.sent = [];
+    // Every request reads the ident before any of them writes it
+    const getIdent = provider.getIdent.bind(provider);
+    provider.getIdent = async (address: string) => {
+      const ident = await getIdent(address);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      return ident;
+    };
+    const send = this.mailer.send;
+    const burst = async (operation: string, email: string, caller?: any) => {
+      const results = await Promise.allSettled(Array.from({ length: 12 }, () => this.op(operation, { email }, caller)));
+      await this.flush();
+      return {
+        mails: this.mailer.sent.splice(0).length,
+        refused: results.filter(r => r.status === "rejected").map((r: any) => r.reason.code)
+      };
+    };
+    const throttled = (length: number) => Array.from({ length }, () => "THROTTLED");
+    try {
+      for (const [operation, email, caller] of [
+        // An address nobody has, then the one of an account, for a stranger and for a logged user
+        ["Auth.Email.StartVerification", "new@x.com"],
+        ["Auth.Email.StartVerification", "held@x.com"],
+        ["Auth.Email.StartVerification", "added@x.com", ctx],
+        ["Auth.Email.StartVerification", "asker@x.com", ctx],
+        ["Auth.Password.StartRecovery", "held@x.com"]
+      ] as [string, string, any?][]) {
+        const label = `${operation} ${email}`;
+        // The mail does not leave: the next request sends it
+        let failures = 0;
+        this.mailer.send = async () => {
+          failures++;
+          await new Promise(resolve => setTimeout(resolve, 100));
+          throw new Error("smtp down");
+        };
+        const failed = await burst(operation, email, caller);
+        assert.strictEqual(failures, 1, label);
+        assert.strictEqual(failed.refused.length, caller ? 12 : 0, label);
+        this.mailer.send = send;
+        assert.deepStrictEqual(
+          await burst(operation, email, caller),
+          { mails: 1, refused: caller ? throttled(11) : [] },
+          label
+        );
+        assert.deepStrictEqual(
+          await burst(operation, email, caller),
+          { mails: 0, refused: caller ? throttled(12) : [] },
+          label
+        );
+      }
+    } finally {
+      this.mailer.send = send;
+      delete provider.getIdent;
+    }
+  }
+
+  @test
   async closedRegistrationMailsNoRegisterLink() {
     const parameters = this.auth.getParameters();
     const start = () => this.op("Auth.Email.StartVerification", { email: "closed@x.com" });
@@ -576,7 +640,10 @@ class RecoveryTest extends EmailTest {
         resolveMail = () => reject(Object.assign(new Error("mail boom"), { code: "SMTP_ERR" }));
       });
     try {
-      (this.email as any).sendMailDetached("EMAIL_REGISTER", "err@x.com", "https://app/verify", "tok");
+      (this.email as any).detachMail(
+        "EMAIL_REGISTER",
+        (this.email as any).sendMail("EMAIL_REGISTER", "err@x.com", "https://app/verify", "tok")
+      );
       const flushPromise = this.email.flushMails();
       resolveMail();
       await flushPromise;

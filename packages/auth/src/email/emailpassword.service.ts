@@ -50,9 +50,9 @@ import {
   canSend,
   countAttempt,
   isConditionFailure,
-  markSent,
   NetworkShares,
   PhantomAttempts,
+  type SendSlot,
   uncountAttempt
 } from "../throttle.js";
 
@@ -1048,8 +1048,8 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     // An address more is a way more to log in
     if (!own) useAuthentication().requireRecentLogin(ctx);
     // Only a logged-out request is ignored silently
-    const { token, ...notes } = (await runAsSystem(() => this.prepareLink(normalized, userId)))!;
-    await this.sendMail("EMAIL_REGISTER", normalized, this.buildLink("/verify", token), token, notes);
+    const { url, token, release, ...notes } = (await runAsSystem(() => this.prepareLink(normalized, userId)))!;
+    await this.sendOrRelease("EMAIL_REGISTER", normalized, url, token, release, notes);
   }
 
   /**
@@ -1062,9 +1062,64 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     if (!useAuthentication().getParameters().registration) return;
     const link = await runAsSystem(() => this.prepareLink(normalized, undefined));
     if (!link) return;
-    const { token, ...notes } = link;
-    // Not awaited: the answer must not depend on whether a mail was sent. The link is built in the request context
-    this.sendMailDetached("EMAIL_REGISTER", normalized, this.buildLink("/verify", token), token, notes);
+    const { url, token, release, ...notes } = link;
+    // Not awaited: the answer must not depend on whether a mail was sent
+    this.detachMail("EMAIL_REGISTER", this.sendOrRelease("EMAIL_REGISTER", normalized, url, token, release, notes));
+  }
+
+  /**
+   * Take the right to send a mail: of concurrent requests, only one gets it
+   * @param ident - ident of the address, as it was read to check the delay
+   * @param slot - which send timestamp
+   * @returns what gives the right back when the mail does not leave, undefined when another request took it
+   */
+  protected async takeSendSlot(ident: Ident, slot: SendSlot): Promise<(() => Promise<void>) | undefined> {
+    const last = ident[slot];
+    const now = Date.now();
+    try {
+      await ident.ref().patch({ [slot]: now } as any, slot as any, last as any);
+    } catch (err) {
+      if (isConditionFailure(err)) return undefined;
+      throw err;
+    }
+    return this.releaseOf(ident, slot, now, last);
+  }
+
+  /**
+   * Return what gives back the right to send a mail
+   * @param ident - ident of the address
+   * @param slot - which send timestamp
+   * @param taken - the timestamp written to take it
+   * @param last - the timestamp before
+   * @returns the function to call when the mail did not leave
+   */
+  protected releaseOf(ident: Ident, slot: SendSlot, taken: number, last: number = 0): () => Promise<void> {
+    return () => runAsSystem(() => ident.ref().patch({ [slot]: last } as any, slot as any, taken as any));
+  }
+
+  /**
+   * Send a link; when the mail does not leave, the next request can send it
+   * @param template - mail template
+   * @param to - address
+   * @param url - link
+   * @param token - token of the link
+   * @param release - gives back the right to send
+   * @param notes - what to say of another account with the address
+   */
+  protected async sendOrRelease(
+    template: "EMAIL_REGISTER" | "EMAIL_RECOVERY",
+    to: string,
+    url: string,
+    token: string,
+    release: () => Promise<void>,
+    notes?: LinkNotes
+  ): Promise<void> {
+    try {
+      await this.sendMail(template, to, url, token, notes);
+    } catch (err) {
+      await release();
+      throw err;
+    }
   }
 
   /**
@@ -1078,7 +1133,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   protected async prepareLink(
     normalized: string,
     userId: string | undefined
-  ): Promise<({ token: string } & LinkNotes) | undefined> {
+  ): Promise<({ url: string; token: string; release: () => Promise<void> } & LinkNotes) | undefined> {
     const { resendDelay } = this.parameters.throttle;
     const auth = useAuthentication();
     let ident = await this.getIdent(normalized);
@@ -1094,27 +1149,34 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       throw new WebdaError.PreconditionFailed("Email already verified");
     }
     // Counted apart: the mails a logged user asks for never delay the registration link of the address owner
-    const slot = userId ? "lastVerifySentAt" : "lastSentAt";
-    if (ident && !canSend(ident._throttle, resendDelay, undefined, slot)) {
-      if (userId) throw new Throttled();
-      return undefined;
-    }
+    const slot = userId ? "_lastVerifySentAt" : "_lastSentAt";
+    // Nothing that can fail comes between the slot and the mail
+    const token = await signEmailToken(userId ? "verify" : "register", { email: normalized, sub: userId });
+    const url = this.buildLink("/verify", token);
+    const notes = ident && owner && owner !== userId ? await this.notesOf(ident) : {};
+    let release: (() => Promise<void>) | undefined;
     if (!ident) {
       // Unowned: only tracks the send throttle
       ident = new (auth.getIdentModel())({ ...Ident.key(normalized, "email"), email: normalized } as any);
-      ident._throttle = markSent(undefined, undefined, slot);
+      const now = Date.now();
+      ident[slot] = now;
       try {
         await ident.getRepository().create(ident);
       } catch (err) {
-        // A concurrent request just created it, and sends the mail: stay silent when logged out
+        // A concurrent request just created it: its own mail may be of the other kind
+        if (await this.getIdent(normalized)) return this.prepareLink(normalized, userId);
         if (userId) throw err;
         return undefined;
       }
-    } else {
-      await ident.ref().patch({ _throttle: markSent(ident._throttle, undefined, slot) } as any);
+      release = this.releaseOf(ident, slot, now);
+    } else if (canSend(ident, resendDelay, undefined, slot)) {
+      release = await this.takeSendSlot(ident, slot);
     }
-    const token = await signEmailToken(userId ? "verify" : "register", { email: normalized, sub: userId });
-    return { token, ...(owner && owner !== userId ? await this.notesOf(ident) : {}) };
+    if (!release) {
+      if (userId) throw new Throttled();
+      return undefined;
+    }
+    return { url, token, release, ...notes };
   }
 
   /**
@@ -1142,24 +1204,6 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       "EMAIL_ADDRESS_REMOVED",
       mailer.send({ to, template: "EMAIL_ADDRESS_REMOVED", replacements: { to, email } })
     );
-  }
-
-  /**
-   * Send a mail without awaiting it; failures are logged without any secret
-   * @param template - mail template
-   * @param to - recipient
-   * @param url - link
-   * @param token - token
-   * @param notes - what to say of another account with the address
-   */
-  protected sendMailDetached(
-    template: "EMAIL_REGISTER" | "EMAIL_RECOVERY",
-    to: string,
-    url: string,
-    token: string,
-    notes?: LinkNotes
-  ) {
-    this.detachMail(template, this.sendMail(template, to, url, token, notes));
   }
 
   /**
@@ -1312,29 +1356,23 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       const ident = await this.getIdent(normalized);
       // A dead link never holds the next one back
       const resendDelay = Math.min(this.parameters.throttle.resendDelay, EMAIL_TOKEN_TTL.recover * 1000);
-      const now = Date.now();
       // Counted apart: anybody can have a registration link sent, it must not hold the recovery back
-      const last = ident?._lastRecoverySentAt;
-      if (!ident?.getUser() || (last && last + resendDelay >= now)) return;
+      if (!ident?.getUser() || !canSend(ident, resendDelay, undefined, "_lastRecoverySentAt")) return;
       const user: User | undefined = await useAuthentication()
         .getUserModel()
         .ref(ident.getUser().toString())
         .get()
         .catch(() => undefined);
       if (!user || !(user as any)?.password?.hasPassword()) return;
-      try {
-        await ident.ref().patch({ _lastRecoverySentAt: now } as any, "_lastRecoverySentAt" as any, last as any);
-      } catch (err) {
-        // A concurrent request sends the mail
-        if (isConditionFailure(err)) return;
-        throw err;
-      }
       const t = await signEmailToken("recover", {
         email: normalized,
         sub: user.getUUID(),
         pwdAt: (user as any).password.changedAt
       });
-      this.sendMailDetached("EMAIL_RECOVERY", normalized, this.buildLink("/recover", t), t);
+      const url = this.buildLink("/recover", t);
+      const release = await this.takeSendSlot(ident, "_lastRecoverySentAt");
+      if (!release) return;
+      this.detachMail("EMAIL_RECOVERY", this.sendOrRelease("EMAIL_RECOVERY", normalized, url, t, release));
     });
   }
 

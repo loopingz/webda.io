@@ -3006,8 +3006,11 @@
         "lastUsedAt": {
           "type": "Date"
         },
-        "_throttle": {
-          "type": "IdentThrottle"
+        "_lastSentAt": {
+          "type": "number"
+        },
+        "_lastVerifySentAt": {
+          "type": "number"
         },
         "_lastRecoverySentAt": {
           "type": "number"
@@ -3039,21 +3042,6 @@
               "additionalProperties": false,
               "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "type": "object"
-            },
-            "IdentThrottle": {
-              "additionalProperties": false,
-              "description": "Email sending throttle state of an ident (login failures are top-level `Ident` attributes)",
-              "properties": {
-                "lastSentAt": {
-                  "description": "Timestamp of the last email sent on a request anyone can make (registration, recovery)",
-                  "type": "number"
-                },
-                "lastVerifySentAt": {
-                  "description": "Timestamp of the last verification email sent on the request of a logged user",
-                  "type": "number"
-                }
-              },
-              "type": "object"
             }
           },
           "description": "An identity linked to a user: `<providerUid>:<provider>`",
@@ -3064,7 +3052,17 @@
               "type": "number"
             },
             "_lastRecoverySentAt": {
-              "description": "Timestamp (ms) of the last recovery link sent: a registration link never delays it\n\nTop-level so that a write can be conditioned on it: of concurrent requests, only one sends a mail",
+              "description": "Timestamp (ms) of the last recovery link sent: a registration link never delays it",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_lastSentAt": {
+              "description": "Timestamp (ms) of the last email sent on a request anyone can make for the registration\n\nTop-level, like the two others, so that a write can be conditioned on it: of concurrent requests, only one sends a\nmail",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_lastVerifySentAt": {
+              "description": "Timestamp (ms) of the last verification email sent on the request of a logged user",
               "readOnly": true,
               "type": "number"
             },
@@ -3072,11 +3070,6 @@
               "description": "Login attempts counted since the last successful login\n\nTop-level so stores can increment it atomically (nested-path atomic operations are not portable)",
               "readOnly": true,
               "type": "number"
-            },
-            "_throttle": {
-              "$ref": "#/definitions/IdentThrottle",
-              "description": "Email sending throttle state",
-              "readOnly": true
             },
             "_user": {
               "description": "Owner",
@@ -3128,21 +3121,6 @@
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
               "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
-              "type": "object"
-            },
-            "IdentThrottle": {
-              "additionalProperties": false,
-              "description": "Email sending throttle state of an ident (login failures are top-level `Ident` attributes)",
-              "properties": {
-                "lastSentAt": {
-                  "description": "Timestamp of the last email sent on a request anyone can make (registration, recovery)",
-                  "type": "number"
-                },
-                "lastVerifySentAt": {
-                  "description": "Timestamp of the last verification email sent on the request of a logged user",
-                  "type": "number"
-                }
-              },
               "type": "object"
             }
           },
@@ -3200,21 +3178,6 @@
                 }
               },
               "type": "object"
-            },
-            "IdentThrottle": {
-              "additionalProperties": false,
-              "description": "Email sending throttle state of an ident (login failures are top-level `Ident` attributes)",
-              "properties": {
-                "lastSentAt": {
-                  "description": "Timestamp of the last email sent on a request anyone can make (registration, recovery)",
-                  "type": "number"
-                },
-                "lastVerifySentAt": {
-                  "description": "Timestamp of the last verification email sent on the request of a logged user",
-                  "type": "number"
-                }
-              },
-              "type": "object"
             }
           },
           "description": "An identity linked to a user: `<providerUid>:<provider>`",
@@ -3229,7 +3192,17 @@
               "type": "number"
             },
             "_lastRecoverySentAt": {
-              "description": "Timestamp (ms) of the last recovery link sent: a registration link never delays it\n\nTop-level so that a write can be conditioned on it: of concurrent requests, only one sends a mail",
+              "description": "Timestamp (ms) of the last recovery link sent: a registration link never delays it",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_lastSentAt": {
+              "description": "Timestamp (ms) of the last email sent on a request anyone can make for the registration\n\nTop-level, like the two others, so that a write can be conditioned on it: of concurrent requests, only one sends a\nmail",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_lastVerifySentAt": {
+              "description": "Timestamp (ms) of the last verification email sent on the request of a logged user",
               "readOnly": true,
               "type": "number"
             },
@@ -3237,11 +3210,6 @@
               "description": "Login attempts counted since the last successful login\n\nTop-level so stores can increment it atomically (nested-path atomic operations are not portable)",
               "readOnly": true,
               "type": "number"
-            },
-            "_throttle": {
-              "$ref": "#/definitions/IdentThrottle",
-              "description": "Email sending throttle state",
-              "readOnly": true
             },
             "_user": {
               "description": "Owner",

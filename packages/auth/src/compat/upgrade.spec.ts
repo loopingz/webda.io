@@ -48,7 +48,7 @@ class V3UpgradeTest extends EmailTest {
     assert.strictEqual(ident.verifiedAt.toISOString(), "2020-01-01T00:00:00.000Z");
     // v3 _failedLogin carried over then reset by the successful login; send throttle carried over
     assert.strictEqual(ident._loginAttempts, 0);
-    assert.strictEqual(ident._throttle.lastSentAt, 42);
+    assert.strictEqual(ident._lastSentAt, 42);
     assert.strictEqual(this.storage.has("old_user@x.com_email"), false);
     for (const field of ["_failedLogin", "_validation", "_lastValidationEmail", "_type", "uuid"]) {
       assert.strictEqual((ident as any)[field], undefined, field);
@@ -78,7 +78,7 @@ class V3UpgradeTest extends EmailTest {
     assert.strictEqual(((await Ident.ref(Ident.key("g_1", "google")).get()) as any).__tokens, undefined);
     assert.strictEqual(ident.lastUsedAt.toISOString(), "2021-02-03T00:00:00.000Z");
     assert.strictEqual(ident._loginAttempts, 2);
-    assert.strictEqual(ident._throttle.lastSentAt, Date.parse("2021-01-01T00:00:00.000Z"));
+    assert.strictEqual(ident._lastSentAt, Date.parse("2021-01-01T00:00:00.000Z"));
     assert.ok(!ident.isVerified());
     // persisted as such
     const stored = await Ident.ref(Ident.key("g_1", "google")).get();
@@ -245,7 +245,7 @@ class V3UpgradeTest extends EmailTest {
     // Validated at an unknown date: now
     assert.ok(ident.verifiedAt.getTime() >= before);
     assert.strictEqual(ident.lastUsedAt, undefined);
-    assert.strictEqual(ident._throttle.lastSentAt, undefined);
+    assert.strictEqual(ident._lastSentAt, undefined);
     assert.strictEqual(ident._lastLoginAttemptAt, Date.parse("2021-01-01T00:00:00.000Z"));
     assert.strictEqual(this.storage.has("odd_1_github"), false);
   }

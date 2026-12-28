@@ -4,7 +4,6 @@ import {
   canSend,
   countAttempt,
   isLocked,
-  markSent,
   NetworkShares,
   PhantomAttempts,
   recordFailure,
@@ -30,7 +29,7 @@ class ThrottleTest {
   sending() {
     const t = {};
     assert.ok(canSend(t, 1000, 5000));
-    const sent = markSent(t, 5000);
+    const sent = { _lastSentAt: 5000 };
     assert.ok(!canSend(sent, 1000, 5500));
     assert.ok(canSend(sent, 1000, 6001));
   }
@@ -43,12 +42,10 @@ class ThrottleTest {
     assert.ok(!isLocked({ _loginAttempts: 3 }, 3, 1000));
     assert.ok(canSend(undefined as any, 1000));
     assert.strictEqual(recordFailure(undefined as any, 1)._loginAttempts, 1);
-    assert.deepStrictEqual(markSent(undefined as any, 2), { lastSentAt: 2 });
     // The mails a logged user asks for are counted apart
-    const verify = markSent({ lastSentAt: 1 }, 5000, "lastVerifySentAt");
-    assert.deepStrictEqual(verify, { lastSentAt: 1, lastVerifySentAt: 5000 });
+    const verify = { _lastSentAt: 1, _lastVerifySentAt: 5000 };
     assert.ok(canSend(verify, 1000, 5500));
-    assert.ok(!canSend(verify, 1000, 5500, "lastVerifySentAt"));
+    assert.ok(!canSend(verify, 1000, 5500, "_lastVerifySentAt"));
   }
 
   @test

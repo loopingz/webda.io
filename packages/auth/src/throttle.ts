@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Ident, IdentThrottle } from "@webda/core";
+import type { Ident } from "@webda/core";
 // Generic attempt counting lives in core, shared with the MFA behavior
 export { countAttempt, isConditionFailure, uncountAttempt, type ThrottleParameters } from "@webda/core";
 
@@ -36,39 +36,24 @@ export function resetFailures(): LoginAttempts {
   return { _loginAttempts: 0, _lastLoginAttemptAt: undefined };
 }
 
-/** Send timestamp of an ident throttle: one per kind of request, so one kind never delays the other */
-export type SendSlot = keyof IdentThrottle;
+/** Send timestamp of an ident: one per kind of request, so one kind never delays the other */
+export type SendSlot = "_lastSentAt" | "_lastVerifySentAt" | "_lastRecoverySentAt";
 
 /**
  * Check if a message can be sent based on throttle delay
- * @param t - throttle state
+ * @param ident - ident of the address
  * @param delayMs - minimal delay between two emails
  * @param now - clock
  * @param slot - which send timestamp
  * @returns true when an email may be sent
  */
 export function canSend(
-  t: IdentThrottle | undefined,
+  ident: Pick<Ident, SendSlot> | undefined,
   delayMs: number,
   now: number = Date.now(),
-  slot: SendSlot = "lastSentAt"
+  slot: SendSlot = "_lastSentAt"
 ): boolean {
-  return !t?.[slot] || t[slot] + delayMs < now;
-}
-
-/**
- * Mark that a message was sent
- * @param t - throttle state
- * @param now - clock
- * @param slot - which send timestamp
- * @returns state with the send timestamp set
- */
-export function markSent(
-  t: IdentThrottle | undefined,
-  now: number = Date.now(),
-  slot: SendSlot = "lastSentAt"
-): IdentThrottle {
-  return { ...(t ?? {}), [slot]: now };
+  return !ident?.[slot] || ident[slot] + delayMs < now;
 }
 
 /**

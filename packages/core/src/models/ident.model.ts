@@ -14,14 +14,6 @@ export interface IdentTokens {
   [key: string]: any;
 }
 
-/** Email sending throttle state of an ident (login failures are top-level `Ident` attributes) */
-export interface IdentThrottle {
-  /** Timestamp of the last email sent on a request anyone can make (registration, recovery) */
-  lastSentAt?: number;
-  /** Timestamp of the last verification email sent on the request of a logged user */
-  lastVerifySentAt?: number;
-}
-
 /** Raised for malformed ident keys (400 INVALID_IDENT) */
 export class InvalidIdent extends WebdaError.HttpError {
   /**
@@ -63,14 +55,20 @@ export class Ident extends Model {
   /** Last login with this ident */
   lastUsedAt?: Date;
   /**
-   * Email sending throttle state
+   * Timestamp (ms) of the last email sent on a request anyone can make for the registration
+   *
+   * Top-level, like the two others, so that a write can be conditioned on it: of concurrent requests, only one sends a
+   * mail
    * @readOnly
    */
-  _throttle: IdentThrottle = {};
+  _lastSentAt?: number;
+  /**
+   * Timestamp (ms) of the last verification email sent on the request of a logged user
+   * @readOnly
+   */
+  _lastVerifySentAt?: number;
   /**
    * Timestamp (ms) of the last recovery link sent: a registration link never delays it
-   *
-   * Top-level so that a write can be conditioned on it: of concurrent requests, only one sends a mail
    * @readOnly
    */
   _lastRecoverySentAt?: number;

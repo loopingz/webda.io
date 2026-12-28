@@ -356,6 +356,8 @@ An email address belongs to an account only once proven (a link received by mail
 - `Auth.Email.StartVerification` by a logged user is accepted for an address another account holds unverified; the
   logged-out one sends a register link for it. `Auth.Email.Verify` then answers `ACCOUNT_UNVERIFIED`.
 - `registration: false` also closes `Auth.Email.Register` (`REGISTRATION_DISABLED`).
+- `Ident._throttle` is replaced by `_lastSentAt`, `_lastVerifySentAt` and `_lastRecoverySentAt`; the stored values are
+  ignored, so an address may get one more mail after the upgrade.
 - New events `Authentication.SessionsRevoked` and `Authentication.AccountReset`; `Authentication.Unlinked` is also emitted
   for the idents removed by the first proof of an address, and for an address that somebody else proved. Delete on `Authentication.AccountReset` the Hawk `ApiKey` and the remembered
   `OAuthGrant` of the user, which are not removed for you.

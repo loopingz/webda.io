@@ -221,12 +221,12 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   }
 
   /**
-   * SQL text of a top-level field, for write conditions: the JSON key here, a column in a relational table
-   * @param field - the field name
+   * SQL text of a field, for write conditions: the JSON key here, a column in a relational table
+   * @param field - the field name, dotted for a nested one
    * @returns the SQL expression
    */
   protected fieldText(field: string): string {
-    return this.dialect.keyText(field);
+    return field.includes(".") ? this.dialect.jsonText(field.split(".")) : this.dialect.keyText(field);
   }
 
   /**
@@ -386,12 +386,15 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
    *
    * An `undefined` or `null` expected value means the field is absent: it is matched with `IS NULL`, as `= NULL` is
    * never true in SQL (a missing key and a JSON null both read as NULL)
-   * @param writeCondition - the expected value
-   * @param writeConditionField - the field to check
+   * @param writeCondition - the expected value, or the list of them for a list of fields
+   * @param writeConditionField - the field to check, dotted for a nested one, or a list of them
    * @param params - the existing params array (will be extended in place)
    * @returns the SQL AND clause
    */
-  getQueryCondition(writeCondition: any, writeConditionField: string, params: any[]): string {
+  getQueryCondition(writeCondition: any, writeConditionField: string | string[], params: any[]): string {
+    if (Array.isArray(writeConditionField)) {
+      return writeConditionField.map((name, i) => this.getQueryCondition(writeCondition[i], name, params)).join("");
+    }
     if (writeCondition === undefined || writeCondition === null) {
       return ` AND ${this.fieldText(writeConditionField)} IS NULL`;
     }

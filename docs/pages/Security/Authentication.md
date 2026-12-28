@@ -642,7 +642,9 @@ and can be tried again with the same token.
 A user with [end-to-end encryption keys](../Concepts/Models/SealedFields.md) and a password escrow must send the
 escrow of the new password as `escrow` (built by `KeyVault.createPasswordEscrow` of `@webda/sealed-client`): the
 change is refused with 412 without it, and the escrow is stored with the new password hash in the same write. A user
-whose keys have no password escrow may send one to create it; `escrow` without keys is a 400.
+whose keys have no password escrow may send one to create it; `escrow` without keys is a 400. When another request
+changes the keys at the same moment, a revoked device or a new keyring for example, the change is refused with 409 and
+nothing is written.
 
 `session.login()` stamps `authAt`, so a session logged by custom code is checked too. A session whose login time is unknown
 (created before this check existed) is checked from its next response (`firstSeenAt`), and is not a recent login.
@@ -729,6 +731,8 @@ Configure each attribute under `models.<Model>.behaviors.<attribute>`, independe
 - **Recovery codes**: Generated in human-friendly `xxxxx-xxxxx` format. Plaintext codes are displayed to the user only once
   upon enrollment confirmation (or regeneration). They are stored hashed with SHA-256 in `user.mfa.__recoveryCodes`. Verification
   uses constant-time comparison (`crypto.timingSafeEqual`) and deletes the code immediately upon use.
+- **A code is used once**: of several requests sending the same code at the same moment, one succeeds and the others are
+  refused like for a wrong code. Enrolling, or asking for a new code, while another request changes the factors answers 409.
 - **Recovery codes cover every factor**: they are issued with the first enabled factor. Confirming another factor keeps
   them and answers `recoveryCodes: []`; disabling the last factor drops them.
 - **Brute-force protection**: Failed attempts are atomically counted in `_mfaAttempts` and `_lastMfaAttemptAt` on the

@@ -192,8 +192,8 @@ export class SQLiteDialect implements SQLDialect {
    */
   shallowMerge(json: string, patch: Record<string, any>, args: any[]): string {
     const pairs: string[] = [];
-    for (const [key, value] of Object.entries(patch ?? {})) {
-      if (value === undefined) continue;
+    // What the model stores, not its own properties: its `toJSON()` seals values, and gives the dates
+    for (const [key, value] of Object.entries(JSON.parse(JSON.stringify(patch ?? {})))) {
       this.checkKey(key);
       args.push(JSON.stringify(value));
       pairs.push(`'$.${key}', json(?${args.length})`);

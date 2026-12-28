@@ -1790,6 +1790,38 @@ Opening a connection to PostgreSQL, for a store, a queue or a pub/sub, fails aft
 server. Set `connectionTimeoutMillis` in `postgresqlServer` for another limit, `0` for none. Set on a pool, it also limits
 the wait for a connection in use.
 
+## Protected attributes
+
+`save()`, a `PUT` and a GraphQL update still write the whole object, except the attributes that the model lists in
+`static WriteProtectedAttributes` and that did not change since the object was read: what another request wrote there
+meanwhile stays. A model without a list writes what it wrote before. See
+[Protecting attributes from an older copy](../Concepts/Stores/Repositories.md#protecting-attributes-from-an-older-copy).
+
+`User`, `SimpleUser` and `Ident` have a list, and the invitation service adds its attributes to the ones of its model:
+
+- a class of yours that extends them and has its own balance, right or counter should add it to the list;
+- a correction that your `load()` makes on a listed attribute, such as an email put in lower case, is no longer stored by
+  the next save: a query keeps missing the record until the attribute changes. To store it, or any listed attribute that
+  did not change, call `markChanged(object, ["email"])` before `save()`.
+
+Writes on an account are refused when another request made them obsolete:
+
+- the second factors and the encryption keys of a user have a server-only `__revision`, changed by each write. A second
+  factor code or a recovery code sent twice at the same moment is accepted once;
+- `User.Mfa.Enroll`, `User.Mfa.Challenge`, the writes of `User.Keys` and `User.Password.Change` can answer 409: read the
+  user again and retry;
+- a password change (`Auth.Password.Change`) also answers 409, and changes nothing, when the encryption keys of the user
+  were changed by another request meanwhile;
+- a recovery link is refused (`TOKEN_INVALID`) when the password was set since it was sent, even at the same moment;
+- code that changes `user.mfa` or `user.keys` itself and saves the user must also set a new `__revision`, or a request
+  that read the previous value can write over it. `mfa.reset()`, `keys.archive()` and `keys.restoreArchive()` do it.
+
+## Saving an object in SQLite
+
+The save of an existing object writes what its `toJSON()` gives, like the creation and the other databases. It wrote the
+attributes as they are: a value that `toJSON()` seals was stored in clear, and a changed date was not stored. Save again
+the objects of such a model.
+
 ## Password checks
 
 Passwords are hashed with scrypt instead of bcrypt. The stored bcrypt hashes are still verified and are replaced at the next

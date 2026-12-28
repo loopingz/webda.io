@@ -1,6 +1,13 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { runAsSystem, SealedFormatError, WebdaError, type EscrowBlob } from "@webda/core";
+import {
+  runAsSystem,
+  SealedFormatError,
+  WebdaError,
+  type EscrowBlob,
+  registerUserResolver,
+  useUserResolver
+} from "@webda/core";
 import type { WebContext } from "@webda/core";
 import { EmailTest } from "../test/emailtest.js";
 
@@ -134,6 +141,61 @@ class PasswordEscrowTest extends EmailTest {
   }
 
   @test
+  async keysChangedMeanwhile() {
+    const ctx = await this.enrolled("race@x.com", { password: escrow(), recovery: escrow("recovery") });
+    const users: any = this.auth.getUserModel();
+    const read = (): Promise<any> => runAsSystem(() => users.ref(ctx.getCurrentUserId()).get());
+    const repo = users.getRepository();
+    const patch = repo.patch.bind(repo);
+    const change = (next: string, blob?: EscrowBlob) =>
+      this.op("Auth.Password.Change", { current: "longenough", next, escrow: blob }, ctx);
+    // Between the read and the write of the change, the keys are written by another request
+    const meanwhile = (other: (user: any) => Promise<void>) => {
+      repo.patch = async (...args: any[]) => {
+        if (!("password" in args[1])) return patch(...args);
+        delete repo.patch;
+        await runAsSystem(async () => other(await read()));
+        return patch(...args);
+      };
+    };
+
+    const user = await read();
+    user.keys.devices = [{ id: "lost", name: "Lost phone", createdAt: 1 }];
+    await runAsSystem(() => user.save());
+    const rotated = { v: 1, kid: "k1", iv: rnd(12), ct: rnd(64) };
+    meanwhile(async other => {
+      other.keys.devices = [];
+      other.keys.__keyring = rotated;
+      other.keys.__revision = "rotated";
+      await other.save();
+    });
+    await assert.rejects(() => change("brandnewpass", escrow()), WebdaError.Conflict);
+    let stored = await read();
+    assert.deepStrictEqual([stored.keys.devices, { ...stored.keys.__keyring }], [[], rotated]);
+    assert.strictEqual(stored.keys.__revision, "rotated");
+    assert.ok(await this.logsIn("race@x.com", "longenough"), "the password should not change alone");
+
+    // An escrow of the password created while the password changes without one
+    await runAsSystem(async () => (await read()).ref().patch({ keys: { ...stored.keys, __escrows: {} } }));
+    const created = escrow();
+    meanwhile(async other => {
+      other.keys.__escrows = { password: created };
+      other.keys.__revision = "escrowed";
+      await other.save();
+    });
+    await assert.rejects(() => change("brandnewpass"), WebdaError.Conflict);
+    stored = await read();
+    assert.deepStrictEqual(await this.escrowsOf(ctx), { password: created });
+    assert.ok(await this.logsIn("race@x.com", "longenough"));
+
+    // Alone, it changes both
+    const next = escrow();
+    await change("brandnewpass", next);
+    assert.deepStrictEqual(await this.escrowsOf(ctx), { password: next });
+    assert.ok(await this.logsIn("race@x.com", "brandnewpass"));
+  }
+
+  @test
   async recoveryOnlyKeys() {
     // Without a password escrow the password changes alone, and an escrow given creates one
     const ctx = await this.enrolled("recovery@x.com", { recovery: escrow("recovery") });
@@ -157,5 +219,31 @@ class PasswordEscrowTest extends EmailTest {
     // Without keys the change needs no escrow
     await this.op("Auth.Password.Change", { current: "longenough", next: "brandnewpass" }, ctx);
     assert.ok(await this.logsIn("nokeys@x.com", "brandnewpass"));
+  }
+
+  @test
+  async userModelWithoutKeys() {
+    const ctx = await this.ctx();
+    await this.op("Auth.Email.Register", { email: "nomodel@x.com", password: "longenough" }, ctx);
+    const resolver = useUserResolver();
+    registerUserResolver({
+      resolve: async (id: string) => {
+        const user: any = await resolver.resolve(id);
+        // What a model of the application without this attribute gives
+        delete user.keys;
+        return user;
+      }
+    });
+    try {
+      await assert.rejects(
+        () => this.op("Auth.Password.Change", { current: "longenough", next: "brandnewpass", escrow: escrow() }, ctx),
+        (err: any) => err instanceof WebdaError.BadRequest && /keys/.test(err.message)
+      );
+      await this.op("Auth.Password.Change", { current: "longenough", next: "brandnewpass" }, ctx);
+    } finally {
+      registerUserResolver(resolver);
+    }
+    assert.ok(await this.logsIn("nomodel@x.com", "brandnewpass"));
+    assert.strictEqual(await this.logsIn("nomodel@x.com", "longenough"), false);
   }
 }

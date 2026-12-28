@@ -211,6 +211,30 @@ class UserKeysTest extends WebdaApplicationTest {
   }
 
   @test
+  async simultaneousWritesDoNotUndoEachOther() {
+    const alice = await this.newUser("alice");
+    await this.op(alice, alice, "Setup", await this.material(alice));
+    const { id } = await this.op(alice, alice, "RegisterDevice", { name: "lost" });
+    const read = async () => User.ref(alice).get();
+    const [first, second, third] = [await read(), await read(), await read()];
+    await runAsSystem(async () => {
+      const ctx = await this.newContext();
+      await ctx.init();
+      await this.session(ctx, alice);
+      await runWithContext(ctx, async () => {
+        await first.keys!.revokeDevice(id);
+        // Read before the device was revoked: refused instead of bringing it back
+        await assert.rejects(() => second.keys!.registerDevice("new"), WebdaError.Conflict);
+        await third.patch({ displayName: "renamed" } as any);
+      });
+    });
+    const stored = await read();
+    assert.deepStrictEqual([stored.keys!.devices, stored.displayName], [[], "renamed"]);
+    assert.ok(!JSON.stringify(toPublicChunk(stored)).includes("__revision"));
+    assert.strictEqual((await this.op(alice, alice, "RegisterDevice", { name: "new" })).id.length > 0, true);
+  }
+
+  @test
   async archivedKeysAreOutOfReach() {
     const alice = await this.newUser("alice");
     const m = await this.material(alice);

@@ -362,8 +362,8 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
    * Return the filter of the document of a key when it belongs to this model (neither the one of another model sharing
    * the collection, nor the one of another key stored under the same former string form), with its write condition
    * @param located - the key given by `writeAt()`
-   * @param conditionField - field to check
-   * @param condition - expected value
+   * @param conditionField - field to check, or a list of them
+   * @param condition - expected value, or the list of them for a list of fields
    * @returns the filter
    */
   protected getFilter(located: any, conditionField?: any, condition?: any): any {
@@ -378,13 +378,14 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     if (conditions.length) {
       filter.$and = conditions;
     }
-    if (conditionField) {
-      const field = String(conditionField);
+    const several = Array.isArray(conditionField);
+    (several ? conditionField : conditionField ? [conditionField] : []).map(String).forEach((field, index) => {
       if (/^(_id|\$)/.test(field)) {
         throw new Error("Invalid condition field");
       }
-      filter[field] = { $eq: condition instanceof Date ? condition.toISOString() : (condition ?? null) };
-    }
+      const value = several ? condition[index] : condition;
+      filter[field] = { $eq: value instanceof Date ? value.toISOString() : (value ?? null) };
+    });
     return filter;
   }
 

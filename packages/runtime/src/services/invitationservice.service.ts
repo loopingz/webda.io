@@ -7,6 +7,7 @@ import {
   getServerOnlyAttributes,
   Ident,
   Inject,
+  markWritten,
   parseEmailAddress,
   runAsSystem,
   Service,
@@ -454,6 +455,14 @@ export class InvitationService<
         throw new Error(`Attribute '${written}' of ${name} can be set by a client: make it @readOnly or @serverOnly`);
       }
     }
+    // The save of an object that was read before does not bring back an invitation or a right removed since
+    const protect = (model: any, attributes: string[]) => {
+      model.WriteProtectedAttributes = [...new Set([...(model.WriteProtectedAttributes ?? []), ...attributes])];
+      // One with its own list copied the one of its parent before
+      useModelMetadata(model)?.Subclasses?.forEach(subclass => protect(subclass, attributes));
+    };
+    protect(this.model, [attribute, pendingAttribute!, revisionAttribute!]);
+    protect(userModel, [mapAttribute]);
     const url = this.getParameters().url || `/${Metadata.Plural}`;
     // Register routes
     this.addRoute(`${url}/{uuid}/invitations`, ["GET", "POST", "PUT", "DELETE"], this.invite, {
@@ -816,6 +825,7 @@ export class InvitationService<
       try {
         await repository.patch(key, values, revisionAttribute, revision);
         model.load(values);
+        markWritten(model, Object.keys(values));
         return result;
       } catch (err) {
         // Only a concurrent change is tried again

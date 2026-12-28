@@ -7,6 +7,7 @@ import {
   type AbstractMailer,
   isWebContext,
   MemoryStore,
+  markChanged,
   networkPrefix,
   Operation,
   parseEmailAddress,
@@ -19,6 +20,7 @@ import {
   registerPasswordPolicy,
   registerPasswordThrottle,
   runAsSystem,
+  saveWhen,
   SecureCookie,
   Store,
   Service,
@@ -1443,11 +1445,19 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       if (!useDynamicService<any>("TokenService")) {
         throw new Error("Password recovery requires the TokenService to revoke sessions");
       }
+      const changedAt = user.__credentialChangedAt;
       await (user as any).password.set(password, { network, known: true });
+      // Receiving the mail proves the owner: what was counted against the previous password no longer delays them
+      user._passwordAttempts = 0;
+      markChanged(user, ["_passwordAttempts"]);
+      try {
+        // A link is used once, and never replaces a password set since it was sent
+        await saveWhen(user, "__credentialChangedAt", changedAt);
+      } catch (err) {
+        if (isConditionFailure(err)) throw new TokenInvalid();
+        throw err;
+      }
       if (proven) {
-        // Receiving the mail proves the owner: what was counted against the previous password no longer delays them
-        user._passwordAttempts = 0;
-        await user.save();
         await auth.revokeSessions(user, "recovery", useContext());
       } else {
         // Receiving the mail is the first proof of the account: nothing added before it is kept
@@ -1494,17 +1504,21 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     const user: User | undefined = await ctx.getCurrentUser();
     const auth = useAuthentication();
     const keys: UserKeys | undefined = (user as any).keys;
+    // Another request may revoke a device or replace the keyring: the keys are only written over the ones read here, and
+    // the need of an escrow is only decided from them
+    const unchanged = keys ? { "keys.__revision": keys.__revision } : {};
     if (escrow) {
       if (!keys?.isSetup()) {
         throw new WebdaError.BadRequest("No encryption keys to escrow");
       }
       // Validated now, stored with the new password hash by the change below
       keys.replaceEscrow("password", escrow);
+      keys.__revision = getUuid();
     } else if (keys?.isSetup() && keys.hasEscrow("password")) {
       throw new WebdaError.PreconditionFailed("The password escrow of the new password is required");
     }
     // Counts the check of the current password on the user before comparing it (see Password.change)
-    await runAsSystem(() => (user as any).password.changeFrom(this.networkOf(ctx), current, next));
+    await runAsSystem(() => (user as any).password.changeFrom(this.networkOf(ctx), current, next, unchanged));
     // The device cookies set with the previous password are no longer recognized
     await this.rememberDevice(ctx, user as User);
     // Every session authenticated before the change ends, except this one (a Bearer caller logs in again)

@@ -401,18 +401,21 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
 
   /**
    * Whether a write condition holds, for stores checking it in memory. An `undefined` or `null` expected value means
-   * the field is absent; a date matches its stored form.
+   * the field is absent; a date or a link matches its stored form.
    * @param item - the stored object
-   * @param field - the field to check, dotted for a nested one
-   * @param expected - the expected value
+   * @param field - the field to check, dotted for a nested one, or a list of them
+   * @param expected - the expected value, or the list of them for a list of fields
    * @returns true when the condition holds
    */
-  protected matchesCondition(item: any, field: string, expected: any): boolean {
+  protected matchesCondition(item: any, field: string | string[], expected: any): boolean {
+    if (Array.isArray(field)) {
+      return field.every((name, index) => this.matchesCondition(item, name, expected[index]));
+    }
     let value = item;
     for (const segment of field.split(".")) {
       value = value === undefined || value === null ? undefined : value[segment];
     }
-    const plain = (v: any) => (v instanceof Date ? v.toISOString() : (v ?? undefined));
+    const plain = (v: any) => (typeof v?.toJSON === "function" ? v.toJSON() : v) ?? undefined;
     return plain(value) === plain(expected);
   }
 

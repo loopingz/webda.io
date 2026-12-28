@@ -114,6 +114,51 @@ await Task.ref(uuid).patch({ status: "running" }, "status", "queued");
 A new store checks this contract with `checkConditionalWrites`, `checkModelIsolation`, `checkSecondKeys` and
 `checkStoredTypes` of `@webda/core/lib/test`. It implements `storedTypeAt` and `discardRow` for the last two.
 
+### Protecting attributes from an older copy
+
+`save()`, a `PUT` and a GraphQL update write the whole object: when two requests changed the same record, the last one
+writes over the other, even in the attributes it did not change. A model lists the attributes for which this must not
+happen, like a balance, a right or a counter:
+
+```typescript
+class Account extends User {
+  static WriteProtectedAttributes = [...User.WriteProtectedAttributes, "_balance"];
+}
+```
+
+A listed attribute is left out of the write of the whole object while it holds the value that was read, or last written
+by this object. When the object changes it, it is written.
+
+- The list is inherited. `User`, `SimpleUser` and `Ident` protect their credentials, second factors, keys, counts of
+  attempts, roles, groups, emails and proofs: start from the list of the parent, as above.
+- **Nothing is protected without a list**: the last whole write wins, for every attribute. This stays true for the
+  attributes that are not in the list.
+- A list or an object is one attribute. Two objects that both change the same listed attribute still replace each other:
+  use `saveWhen` below, or an atomic update such as `incrementAttributes`.
+- `patch()` writes the attributes it is given and `Repository.update()` replaces the whole record: both write the listed
+  ones too. A record that was deleted is created again, whole.
+- List the attributes that the code sets, with their name in the class. One for which `toJSON()` gives another value,
+  because it computes, seals or masks it, is written by every save: it is not protected.
+- A default value or a correction made by `load()`, such as an email put in lower case, is not a change: the record keeps
+  the former value until the code sets another one, and a query on the corrected value does not find it. Store such a
+  correction with `markChanged`. Do not list an attribute with a random default, set it when the object is created.
+- The File store has no lock between processes: use another store when several of them write the same records.
+
+`markChanged(object, names)` makes the next save write listed attributes that hold the value that was read, for a value
+that must be stored whatever happened meanwhile, such as a counter to clear.
+
+`saveWhen(object, field, expected)` saves only if the stored record still holds a value, in one atomic write, and throws
+like a conditional write otherwise. The field may be nested (`"address.city"`) and `undefined` means that it is absent.
+Give a list of fields and the list of their values to check several at once: `patch()` takes the same conditions.
+
+```typescript
+import { saveWhen } from "@webda/core";
+
+const order = await Order.ref(uuid).get();
+order.status = "shipped";
+await saveWhen(order, "status", "paid");
+```
+
 ### Replacing one stored string
 
 `compareAndSet(key, path, expected, value)` replaces one string of a stored object, at any depth, only if the object

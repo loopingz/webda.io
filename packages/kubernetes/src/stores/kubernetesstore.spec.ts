@@ -8,6 +8,7 @@ import * as WebdaQL from "@webda/ql";
 import {
   checkAggregation,
   checkConditionalWrites,
+  checkProtectedWrites,
   checkCount,
   checkCreateWithoutPrimaryKey,
   checkCompareAndSet,
@@ -263,6 +264,14 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
   @test
   async aggregationConformance() {
     await checkAggregation(this.repository(Item) as any, { native: false });
+  }
+
+  @test
+  async protectedWrites() {
+    for (const options of [{}, { statusFields: ["_balance", "_rights"], labelFields: ["note"] }]) {
+      await checkProtectedWrites(model => this.repository(model, options) as any);
+      this.api.resources.clear();
+    }
   }
 
   @test({ timeout: 30000 })

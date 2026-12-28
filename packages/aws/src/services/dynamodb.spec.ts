@@ -6,7 +6,15 @@ import {
   DynamoDBClient,
   ScanCommand
 } from "@aws-sdk/client-dynamodb";
-import { ModelNotFoundError, StoreNotFoundError, UpdateConditionFailError, User, useRepository } from "@webda/core";
+import {
+  ModelNotFoundError,
+  StoreNotFoundError,
+  UpdateConditionFailError,
+  User,
+  useRepository,
+  Ident,
+  SimpleUser
+} from "@webda/core";
 import {
   checkCompareAndSet,
   checkConditionalWrites,
@@ -17,7 +25,9 @@ import {
   checkSharedFormerKeys,
   JoinedKeyRecord,
   checkStoredTypes,
-  checkTimestamps
+  checkTimestamps,
+  checkAccountWrites,
+  checkProtectedWrites
 } from "@webda/core/lib/test/index.js";
 import * as WebdaQL from "@webda/ql";
 import { suite, test } from "@webda/test";
@@ -188,6 +198,22 @@ class DynamoDBTest extends WebdaAwsTest {
       write: (uuid, record) => client.put({ TableName, Item: { ...record, uuid } }),
       has: async uuid => (await client.get({ TableName, Key: { uuid } })).Item !== undefined
     });
+  }
+
+  @test({ timeout: 120000 })
+  async accountWrites() {
+    await checkAccountWrites(
+      { User, SimpleUser, Ident },
+      (model, primaryKey) =>
+        new DynamoRepository(model, primaryKey, (<any>this.store)._client, "webda-test-users") as any
+    );
+  }
+
+  @test
+  async protectedWrites() {
+    await checkProtectedWrites(
+      model => new DynamoRepository(model, ["uuid"], (<any>this.store)._client, "webda-test-users") as any
+    );
   }
 
   @test

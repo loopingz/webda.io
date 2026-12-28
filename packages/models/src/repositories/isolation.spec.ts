@@ -1,7 +1,13 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { UuidModel } from "../model.model.js";
-import { checkConditionalWrites, checkModelIsolation, checkSecondKeys, checkStoredTypes } from "./conformance.js";
+import {
+  checkConditionalWrites,
+  checkModelIsolation,
+  checkProtectedWrites,
+  checkSecondKeys,
+  checkStoredTypes
+} from "./conformance.js";
 import { AbstractRepository } from "./abstract.js";
 import { EventRepository } from "./event.js";
 import { MemoryRepository } from "./memory.js";
@@ -54,6 +60,11 @@ class ModelIsolationTest {
       skip: ["incrementAttributes", "upsertItemToCollection", "absent"],
       concurrency: 2
     });
+  }
+
+  @test
+  async protectedWrites() {
+    await checkProtectedWrites(model => new MemoryRepository(model, ["uuid"]));
   }
 
   @test

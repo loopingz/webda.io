@@ -327,8 +327,9 @@ export interface Updatable<T extends ModelClass = ModelClass> {
    * Partially update object (only specified fields)
    * @param uid - Primary key of object to update
    * @param data - Partial object data (only fields to update)
-   * @param conditionField - Field to check for optimistic locking (null = no check)
-   * @param condition - Expected value for condition field
+   * @param conditionField - Field to check for optimistic locking (null = no check), or a list of fields that must all
+   *   hold their value
+   * @param condition - Expected value for condition field, the list of them for a list of fields
    */
   patch<K extends PropertyPaths<InstanceType<T>>>(
     uid: PrimaryKeyType<InstanceType<T>> | string,

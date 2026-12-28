@@ -37,6 +37,21 @@ export class Ident extends Model {
    * Storage namespace: an application record holding the key of one of these does not prevent its creation
    */
   static StorageNamespace = "Ident";
+  /**
+   * What the save of an identity must not undo: its user, the proof of its address, the tokens of the provider, and
+   * when the links were sent and the failed logins counted
+   */
+  static WriteProtectedAttributes: readonly string[] = [
+    "_user",
+    "email",
+    "verifiedAt",
+    "tokens",
+    "_lastSentAt",
+    "_lastVerifySentAt",
+    "_lastRecoverySentAt",
+    "_loginAttempts",
+    "_lastLoginAttemptAt"
+  ];
   /** Composite primary key */
   [WEBDA_PRIMARY_KEY] = ["providerUid", "provider"] as const;
   // Must stay a string literal: the content mapper reads it textually

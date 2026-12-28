@@ -54,6 +54,11 @@ class Company extends UuidModel {
   }
 }
 
+/** A company with its own list of protected attributes, a copy of the one of its parent */
+class Branch extends Company {
+  static WriteProtectedAttributes = [...Company.WriteProtectedAttributes, "_balance"];
+}
+
 /**
  * The part of the authentication that the invitations use
  */
@@ -152,12 +157,19 @@ abstract class InvitationTest extends WebdaApplicationTest {
     app.addModda("Webda/InvitationService", InvitationService);
     app.addModda("Test/Authentication", TestAuthentication);
     app.addModda("Test/Notifications", TestNotifications);
+    app.addModel("Test/Branch", Branch, {
+      Identifier: "Test/Branch",
+      Plural: "Branches",
+      PrimaryKey: ["uuid"],
+      Subclasses: [],
+      Ancestors: []
+    } as any);
     app.addModel("Test/Company", Company, {
       ...app.getModel("Webda/User").Metadata,
       Identifier: "Test/Company",
       Plural: "Companies",
       Ancestors: [],
-      Subclasses: [],
+      Subclasses: [Branch],
       Relations: {},
       Schemas: {
         ServerOnly: {
@@ -743,6 +755,35 @@ class InvitationServiceTest extends InvitationTest {
     assert.strictEqual(
       Object.keys((await this.stored(company)).members).includes(twice.getUUID()),
       answers[0].status === "fulfilled"
+    );
+  }
+
+  @test
+  async aSaveKeepsWhatTheInvitationsWrote() {
+    assert.deepStrictEqual(Branch.WriteProtectedAttributes, [
+      "_balance",
+      "members",
+      "membersPending",
+      "membersPendingRevision"
+    ]);
+    const [owner, member, invited] = await Promise.all([this.user(), this.user(), this.user()]);
+    const company = await this.company({ [owner.getUUID()]: "admin", [member.getUUID()]: "read" });
+    const [stale, staleUser]: any[] = [await this.stored(company), await User.ref(invited.getUUID()).get()];
+    await this.call(owner, "DELETE", company, { users: [member.getUUID()] });
+    await this.call(owner, "POST", company, { users: [invited.getUUID()], metadata: "read" });
+    await this.call(invited, "PUT", company, { accept: true });
+    // Read before all of it
+    await Object.assign(stale, { name: "renamed" }).save();
+    await Object.assign(staleUser, { displayName: "renamed" }).save();
+    const stored = await this.stored(company);
+    assert.strictEqual(stored.name, "renamed");
+    assert.deepStrictEqual(stored.members, { [owner.getUUID()]: "admin", [invited.getUUID()]: "read" });
+    assert.deepStrictEqual(stored.membersPending, {});
+    const { displayName, companies }: any = await User.ref(invited.getUUID()).get();
+    assert.strictEqual(displayName, "renamed");
+    assert.deepStrictEqual(
+      companies.map(({ model }: any) => model),
+      [company.uuid]
     );
   }
 

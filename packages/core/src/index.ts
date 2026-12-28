@@ -39,6 +39,10 @@ export * from "./core/hooks.js";
 export * from "./cache/cache.js";
 export * from "./stores/memory.service.js";
 export {
+  markChanged,
+  markWritten,
+  saveWhen,
+  withStoredAttributes,
   UuidModel,
   MemoryRepository,
   EventRepository,

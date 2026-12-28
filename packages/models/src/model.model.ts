@@ -16,6 +16,7 @@ import type { Repository } from "./repositories/repository.js";
 import { ObjectSerializer, registerSerializer, type SerializerContext } from "@webda/serialize";
 import { LoadParameters } from "./types.js";
 import { RepositoryStorageClassMixIn } from "./repositories/hooks.js";
+import { isStored, protectedPatch, rememberProtected, writeConditionOf } from "./protectedwrites.js";
 import { convertToPublicForm, setDefaultDTO, toJSONData } from "./dto.js";
 
 /**
@@ -176,6 +177,15 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
    * Populated automatically when getter/setter pairs are generated at build time.
    */
   protected [WEBDA_STORAGE]: Record<string, any> = {};
+
+  /**
+   * Attributes that the write of a whole object (`save()`, `PUT`) leaves out when their value did not change since the
+   * object was read: what another request wrote there meanwhile stays
+   *
+   * Inherited. A model adds its own to the ones of its parent:
+   * `static WriteProtectedAttributes = [...User.WriteProtectedAttributes, "_balance"]`
+   */
+  static WriteProtectedAttributes: readonly string[] = [];
   /**
    * Properties that are dirty and need to be saved
    * @private
@@ -333,22 +343,28 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
     const repo = this.getRepository();
     const data = await repo.get(this.getPrimaryKey());
     Object.assign(this, data);
-    return this;
+    return rememberProtected(this);
   }
 
   /**
-   * Save the model to the repository
+   * Save the model to the repository, without the {@link Model.WriteProtectedAttributes} that did not change since it
+   * was read. See {@link saveWhen} for a condition.
    * @returns the saved model instance
    */
   async save(): Promise<this> {
     const repo = this.getRepository();
     const concreteThis: this & Storable & { dirty?: DirtyState } = this as any;
-    if (!concreteThis["dirty"]?.valueOf()) {
-      await repo.upsert(concreteThis as Helpers<this>);
-    } else {
+    const { field, expected } = writeConditionOf(this) ?? {};
+    if (concreteThis["dirty"]?.valueOf()) {
       const patch = concreteThis["dirty"].getPatch() as Partial<this>;
-      await repo.patch(this.getPrimaryKey(), patch);
+      const written = protectedPatch(this);
+      await repo.patch(this.getPrimaryKey(), patch, field as never, expected as never);
+      written(patch);
       concreteThis["dirty"].clear();
+    } else if (field && (isStored(this) || (await repo.exists(this.getPrimaryKey())))) {
+      await repo.patch(this.getPrimaryKey(), this, field as never, expected as never);
+    } else {
+      await repo.upsert(concreteThis as Helpers<this>);
     }
     return this;
   }
@@ -456,13 +472,13 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
   async patch(data: ModelPatch<this>): Promise<this> {
     this.load(data as any);
     const repo = this.getRepository();
-    await repo.patch(
-      this.getPrimaryKey(),
-      Object.keys(data).reduce((acc, key) => {
-        (acc as any)[key] = (this as any)[key];
-        return acc;
-      }, {} as Partial<this>)
-    );
+    const written = protectedPatch(this);
+    const patch = Object.keys(data).reduce((acc, key) => {
+      (acc as any)[key] = (this as any)[key];
+      return acc;
+    }, {} as Partial<this>);
+    await repo.patch(this.getPrimaryKey(), patch);
+    written(patch);
     return this;
   }
 }

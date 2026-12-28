@@ -80,6 +80,21 @@ class MigrateTest extends EmailTest {
   }
 
   @test
+  async passwordChangedDuringTheMigration() {
+    const uuid = await seedV3(this.write, "during@x.com", { validated: true, password: "v3password" });
+    const repo: any = this.auth.getUserModel().getRepository();
+    const patch = repo.patch.bind(repo);
+    repo.patch = async (...args: any[]) => {
+      delete repo.patch;
+      await patch(uuid, { password: { __hash: "new", changedAt: 5 }, __credentialChangedAt: 5 });
+      return patch(...args);
+    };
+    const run = await this.auth.migrate(false);
+    assert.deepStrictEqual(run.users, { migrated: 1, skipped: 0, failed: [] });
+    assert.strictEqual(storedHash(JSON.parse(this.storage.get(uuid)!)), "new");
+  }
+
+  @test
   async resumesAfterFailure() {
     await seedV3(this.write, "f1@x.com", { validated: true, password: "v3password" });
     // v3 did not normalise emails: "Dup@x.com" upgrades to "dup@x.com", already held by another user

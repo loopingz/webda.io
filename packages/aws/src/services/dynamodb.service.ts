@@ -359,27 +359,32 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   /**
    * Add a write condition to the DynamoDB parameters
    * @param params - the DynamoDB parameters
-   * @param writeCondition - the expected value
-   * @param field - the field to check
+   * @param writeCondition - the expected value, or the list of them for a list of fields
+   * @param field - the field to check, or a list of them
+   * @param prefix - prefix of the placeholders
    */
-  setWriteCondition(params: any, writeCondition: any, field: string): void {
+  setWriteCondition(params: any, writeCondition: any, field: string | string[], prefix: string = "cf"): void {
+    if (Array.isArray(field)) {
+      field.forEach((name, index) => this.setWriteCondition(params, writeCondition[index], name, `cf${index}x`));
+      return;
+    }
     params.ExpressionAttributeNames ??= {};
     params.ExpressionAttributeValues ??= {};
-    let path = "#cf";
+    let path = `#${prefix}`;
     if (field.includes(".")) {
-      path = this.attributePath(field, params.ExpressionAttributeNames, "cf");
+      path = this.attributePath(field, params.ExpressionAttributeNames, prefix);
     } else {
-      params.ExpressionAttributeNames["#cf"] = field;
+      params.ExpressionAttributeNames[path] = field;
     }
     if (writeCondition instanceof Date) {
       writeCondition = serializeDate(writeCondition);
     }
-    params.ExpressionAttributeValues[":cf"] = writeCondition ?? null;
+    params.ExpressionAttributeValues[`:${prefix}`] = writeCondition ?? null;
     // No expected value: the attribute is absent, or null
     const condition =
       writeCondition === undefined || writeCondition === null
-        ? `(attribute_not_exists(${path}) OR ${path} = :cf)`
-        : `${path} = :cf`;
+        ? `(attribute_not_exists(${path}) OR ${path} = :${prefix})`
+        : `${path} = :${prefix}`;
     params.ConditionExpression = params.ConditionExpression
       ? `${params.ConditionExpression} AND ${condition}`
       : condition;
@@ -733,7 +738,8 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
         // Nothing to write: the condition is still checked
         ...(sets.length ? { UpdateExpression: "SET " + sets.join(", ") } : {}),
         ConditionExpression: "attribute_exists(#k)",
-        ExpressionAttributeValues,
+        // An empty one is refused
+        ...(sets.length ? { ExpressionAttributeValues } : {}),
         ExpressionAttributeNames,
         // The stored type, to rewrite a legacy one
         ReturnValues: "ALL_NEW"

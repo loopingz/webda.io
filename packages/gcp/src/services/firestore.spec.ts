@@ -4,11 +4,16 @@ import {
   ModelNotFoundError,
   StoreNotFoundError,
   UpdateConditionFailError,
-  useModel
+  useModel,
+  User,
+  Ident,
+  SimpleUser
 } from "@webda/core";
 import {
+  checkAccountWrites,
   checkCompareAndSet,
   checkConditionalWrites,
+  checkProtectedWrites,
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
   checkFormerKeys,
@@ -237,6 +242,21 @@ class FireStoreTest extends WebdaApplicationTest {
       }
     }
     return new FireStoreRepository(Shared as any, ["uuid"], this.store.firestore, this.collection);
+  }
+
+  @test({ timeout: 120000 })
+  async accountWrites() {
+    await checkAccountWrites(
+      { User, SimpleUser, Ident },
+      (model, primaryKey) => new FireStoreRepository(model, primaryKey, this.store.firestore, this.collection) as any
+    );
+  }
+
+  @test
+  async protectedWrites() {
+    await checkProtectedWrites(
+      model => new FireStoreRepository(model, ["uuid"], this.store.firestore, this.collection) as any
+    );
   }
 
   @test

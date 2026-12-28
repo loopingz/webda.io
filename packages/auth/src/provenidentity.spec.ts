@@ -291,6 +291,38 @@ class ProvenIdentityTest extends EmailTest {
   }
 
   @test
+  async recoveryOfAnUnprovenAddressStoredBeforeTheRule() {
+    // The account has a proven identity: the mail for its unproven address has a register link
+    for (const [email, recipients] of [
+      ["former@x.com", ["former@x.com"]],
+      ["eve@y.io, m@x.com", []]
+    ] as [string, string[]][]) {
+      const uuid = await runAsSystem(async () => {
+        const user: any = await User.create({ email } as any, false);
+        await user.password.set("longenough");
+        await user.save();
+        for (const ident of [
+          new Ident({ ...Ident.key(email, "email"), email } as any),
+          new Ident({ ...Ident.key(`sub-${email}`, "google"), verifiedAt: new Date() } as any)
+        ]) {
+          ident.setUser(user.getUUID());
+          await ident.getRepository().create(ident);
+        }
+        return user.getUUID();
+      });
+      assert.strictEqual(await runAsSystem(async () => this.auth.isStale((await this.ident(email))!)), true);
+      this.mailer.sent = [];
+      await this.op("Auth.Password.StartRecovery", { email });
+      await this.email.flushMails();
+      assert.deepStrictEqual(
+        this.mailer.sent.map((mail: any) => mail.to),
+        recipients
+      );
+      assert.ok(await (await this.user(uuid)).password.verify("longenough"));
+    }
+  }
+
+  @test
   async recoveryTokenOfAnAddressTheAccountLost() {
     this.email.getParameters().verification = "none";
     const a: any = await this.op("Auth.Email.Register", { email: "lost-a@x.com", password: "longenough" });

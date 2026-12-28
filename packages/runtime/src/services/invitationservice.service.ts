@@ -1,37 +1,95 @@
+import { createHash } from "node:crypto";
 import {
-  isModelActionAllowed,
   loadModelForAction,
   EventWithContext,
   WebdaError,
   CoreModel,
   Ident,
   Inject,
+  runAsSystem,
   Service,
   ServiceParameters,
   useModel,
   useModelMetadata,
-  WebContext,
-  OperationContext
+  useRegistry,
+  WebContext
 } from "@webda/core";
-import type { User } from "@webda/core";
-import type { IAuthenticationService, EventAuthenticationRegister } from "@webda/core";
+import type { IAuthenticationService, NotificationService, Store, User } from "@webda/core";
 
 /**
  * Authentication service as used by the invitation service
- *
- * The legacy helpers are kept loosely typed until this package is ported to the new authentication
  */
 type InvitationAuthentication = IAuthenticationService & {
   getUserModel(): any;
   getIdentModel(): any;
+  isProven?(ident: Ident): Promise<boolean>;
   on(event: string, listener: (evt: any) => any): any;
 };
-import type { NotificationService } from "@webda/core";
+
+/** Writes tried again when another one changed the object in between */
+const MAX_ATTEMPTS = 50;
+
+/** Pending invitations listed on a user: anybody can add to this list */
+const MAX_LISTED = 100;
+
+/** Longest text of a notification */
+const MAX_TEXT = 200;
+
+/** One address: a separator or a line break would add recipients */
+const EMAIL = /^[^\s@,;:<>"()]+@[^\s@,;:<>"()]+$/;
 
 /**
- * Invitation metadata stored on a model attribute, keyed by user uuid or by `user_`/`ident_` prefixed ids
+ * Whether an object has a key of its own: keys come from clients
+ * @param object - the object
+ * @param key - the key
+ * @returns true when it is there
  */
-type InvitationMap = Record<string, unknown>;
+function hasOwn(object: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(object, key);
+}
+
+/**
+ * Key of an ident
+ */
+interface IdentKey {
+  /**
+   * Identifier on the provider
+   */
+  providerUid: string;
+  /**
+   * Provider name
+   */
+  provider: string;
+}
+
+/**
+ * Invitation answer body interface
+ */
+interface InvitationAnswerBody {
+  /**
+   * Whether accept is enabled
+   */
+  accept: boolean;
+}
+
+/**
+ * Invitations or rights stored on an attribute of the model
+ */
+type InvitationMap = Record<string, any>;
+
+/**
+ * Pending invitation, stored on the model by `user_<uuid>` or `ident_<providerUid>:<provider>`
+ */
+interface PendingInvitation {
+  /**
+   * What the invited user receives
+   */
+  metadata: any;
+  /**
+   * Who invited: must still be allowed to give the metadata when the invitation is accepted
+   */
+  inviter: string;
+}
 
 /**
  * Invitation entry stored on the user's map attribute
@@ -56,17 +114,58 @@ interface UserInvitation {
 }
 
 /**
- * Invitation answer body interface
+ * Authentication event telling that a user used an ident
  */
-interface InvitationAnswerBody {
+interface IdentEvent {
   /**
-   * Whether accept is enabled
+   * The user
    */
-  accept: boolean;
+  user?: User;
+  /**
+   * Uuid of the user, when the event has it
+   */
+  userId?: string;
+  /**
+   * The ident
+   */
+  ident?: Ident;
 }
 
 /**
- * Invitation interface
+ * Who an invitation is for
+ */
+interface InvitationTarget {
+  /**
+   * Key of the pending invitation
+   */
+  key: string;
+  /**
+   * Key of the invited ident, undefined for an invited user
+   */
+  ident?: IdentKey;
+  /**
+   * The invited user, or the one who proved the invited ident
+   */
+  user?: User;
+}
+
+/**
+ * What a model must implement to be used with the InvitationService
+ */
+export interface Invitable {
+  /**
+   * Whether a user can give this metadata. Called when the invitation is sent, and again when it is accepted: the
+   * inviter may have lost their rights in between.
+   * @param inviter - the user who invites
+   * @param metadata - what the invited user would receive
+   * @param current - what the invited user already has, when `autoAccept` would replace it
+   * @returns true when allowed, false or a reason otherwise
+   */
+  canInvite(inviter: User, metadata: any, current?: any): Promise<boolean | string> | boolean | string;
+}
+
+/**
+ * Body of a request to invite or remove
  */
 interface Invitation {
   /**
@@ -74,7 +173,7 @@ interface Invitation {
    */
   users: string[];
   /**
-   * Ident uuid to target
+   * Idents to target, as `<providerUid>:<provider>`
    */
   idents: string[];
   /**
@@ -82,7 +181,7 @@ interface Invitation {
    */
   metadata: any;
   /**
-   * Notification info to pass to the notification service
+   * Values for the notification, limited to `notificationFields`
    */
   notification?: any;
 }
@@ -170,34 +269,37 @@ export class InvitationParameters extends ServiceParameters {
    */
   model: string;
   /**
-   * Used to store pending invitation
+   * Store used to find the invitations of an address once it is proven, and to count the notifications
    */
   invitationStore: string;
   /**
-   * Fields to duplicate
+   * Fields of the model copied on the invited user and in the notification
    */
-  mapFields: string[];
+  mapFields: string[] = [];
   /**
-   * Attribute to use for the mapping
+   * Attribute of the user listing their invitations
    */
   mapAttribute: string;
   /**
-   * Attribute where to store once the invitation is accepted
-   *
-   * If attribute is __acls, the multiple will be ignored and the storage
-   * will be compatible with AclModel
-   *
-   * Where to store within the model User
+   * Attribute of the model where the metadata of the accepted invitations are stored, by user uuid
    */
   attribute: string;
   /**
-   * Attribute where to store once the invitation is created and pending
+   * Attribute of the model where the pending invitations are stored
    *
-   * Where to store within the model Ident and User
+   * `<attribute>Pending` when unset
    */
-  pendingAttribute: string;
+  pendingAttribute?: string;
+  /**
+   * Numeric attribute of the model incremented by each change of the invitations, so concurrent ones are all kept
+   *
+   * `<pendingAttribute>Revision` when unset
+   */
+  revisionAttribute?: string;
   /**
    * Define if several invitation can be accepted or just one
+   *
+   * @default true
    */
   multiple: boolean = true;
   /**
@@ -209,24 +311,61 @@ export class InvitationParameters extends ServiceParameters {
    */
   notification?: string;
   /**
+   * Fields of the `notification` sent by the inviter that are passed to the template, as short texts
+   *
+   * @default []
+   */
+  notificationFields?: string[];
+  /**
+   * Maximum number of users and idents in one request
+   *
+   * @default 50
+   */
+  maxInvitations?: number;
+  /**
+   * Maximum number of notifications sent to one address during `notificationWindow`
+   *
+   * @default 5
+   */
+  maxNotificationsPerAddress?: number;
+  /**
+   * Maximum number of notifications sent for one inviter during `notificationWindow`
+   *
+   * @default 100
+   */
+  maxNotificationsPerInviter?: number;
+  /**
+   * Duration in seconds on which the notifications are counted
+   *
+   * @default 86400
+   */
+  notificationWindow?: number;
+  /**
    * URL
    */
   url?: string;
 
   /**
-   * Apply defaults and validate attribute naming constraints
+   * Apply the defaults and check the parameters
+   * @override
    */
-  default() {
+  load(params: any = {}): this {
+    super.load(params);
     this.authenticationService ??= "Authentication";
     if (typeof this.mapFields === "string") {
       this.mapFields = (<string>this.mapFields).split(",");
     }
-    this.mapFields ??= [];
-    this.multiple ??= true;
     this.pendingAttribute ??= `${this.attribute}Pending`;
+    this.revisionAttribute ??= `${this.pendingAttribute}Revision`;
+    this.notificationFields ??= [];
+    this.maxInvitations ??= 50;
+    this.maxNotificationsPerAddress ??= 5;
+    this.maxNotificationsPerInviter ??= 100;
+    this.notificationWindow ??= 86400;
     if (this.autoAccept && !this.multiple) {
       throw new Error(`You cannot have multiple=false with autoAccept=true`);
     }
+    return this;
   }
 }
 
@@ -239,10 +378,10 @@ export type InvitationServiceEvents = {
   "Invitation.Sent": EventInvitationSent;
 };
 /**
- * Allow to use invitation on AclModel
+ * Invite users on an object, by uuid or by ident (an email address for example)
  *
- * Once you add a new ACE with a user, it will invite
- * and act as Mapper
+ * An invitation to an ident belongs to the user who proved it when the invitation is answered. The model implements
+ * {@link Invitable}, checked when an invitation is sent and when it is accepted.
  *
  * @WebdaModda
  */
@@ -268,7 +407,7 @@ export class InvitationService<
    * Invitation store
    */
   @Inject("params:invitationStore")
-  invitationStore: any;
+  invitationStore: Store;
   /**
    * CoreModel to manage invitation on
    */
@@ -280,18 +419,26 @@ export class InvitationService<
    */
   resolve(): this {
     super.resolve();
-    // Register
-    this.authenticationService.on("Authentication.Register", (evt: EventAuthenticationRegister) =>
-      this.registrationListener(evt)
-    );
+    for (const event of ["Authentication.Login", "Authentication.Linked"]) {
+      this.authenticationService.on(event, evt => this.identListener(evt));
+    }
     this.model = useModel(this.parameters.model);
     const Metadata = useModelMetadata(this.model as any);
+    if (typeof this.model.prototype.canInvite !== "function") {
+      throw new Error(
+        `${this.parameters.model} must implement canInvite(inviter, metadata) to be used with invitations`
+      );
+    }
     // The invitations are written by this service only: a client must not be able to send them
-    for (const attribute of [this.parameters.attribute, this.parameters.pendingAttribute]) {
-      if (Object.keys(Metadata.Schemas?.Input?.properties ?? {}).includes(attribute)) {
-        throw new Error(
-          `Attribute '${attribute}' of ${this.parameters.model} can be set by a client: make it @readOnly or @serverOnly`
-        );
+    const { attribute, pendingAttribute, revisionAttribute, mapAttribute } = this.parameters;
+    const userModel = this.authenticationService.getUserModel();
+    for (const [name, metadata, attributes] of [
+      [this.parameters.model, Metadata, [attribute, pendingAttribute, revisionAttribute]],
+      ["the user model", useModelMetadata(userModel), [mapAttribute]]
+    ] as [string, any, string[]][]) {
+      const writable = Object.keys(metadata?.Schemas?.Input?.properties ?? {});
+      for (const written of attributes.filter(a => writable.includes(a))) {
+        throw new Error(`Attribute '${written}' of ${name} can be set by a client: make it @readOnly or @serverOnly`);
       }
     }
     const url = this.getParameters().url || `/${Metadata.Plural}`;
@@ -346,7 +493,7 @@ export class InvitationService<
         }
       },
       delete: {
-        summary: "Remove invitation",
+        summary: "Remove invitations and the users who accepted them",
         requestBody: {
           content: {
             "application/json": {
@@ -445,165 +592,183 @@ export class InvitationService<
   }
 
   /**
-   * Accept or refuse an invitation on behalf of the current user
-   * @param ctx - web context containing the accept/refuse body
-   * @param model - target model the invitation is for (may be undefined if deleted)
+   * Digest an identifier
+   * @param value - any identifier
+   * @returns a digest usable as key and attribute name in every store
    */
-  async answerInvitation(ctx: WebContext<InvitationAnswerBody>, model: CoreModel) {
-    const body = await ctx.getInput();
-    // Invitation on the model is gone
-    if (model === undefined) {
-      await this.removeInvitationFromUser(ctx.getCurrentUserId(), ctx.getParameters().uuid);
-      throw new WebdaError.Gone("Invitation is gone");
-    }
-    const user = await ctx.getCurrentUser<User>();
-    const pendings = this.getInvitationMap(model, this.parameters.pendingAttribute);
-    let metadata: unknown = undefined;
-    ((user as any).getIdents?.() || []).forEach((i: any) => {
-      if (pendings[`ident_${i.uuid}`]) {
-        metadata = pendings[`ident_${i.uuid}`];
-        delete pendings[`ident_${i.uuid}`];
-      }
-    });
-    if (pendings[`user_${user.getUUID()}`]) {
-      metadata = pendings[`user_${user.getUUID()}`];
-      delete pendings[`user_${user.getUUID()}`];
-    }
-    if (metadata && body.accept) {
-      this.getInvitationMap(model, this.parameters.attribute)[user.getUUID()] = metadata;
-    }
-    await this.updateModel(model);
-    this.emit("Invitation.Accepted", <EventInvitationAnswered>{
-      metadata,
-      model,
-      context: ctx,
-      accept: body.accept
-    });
+  protected digest(value: string): string {
+    return createHash("sha256").update(value).digest("hex");
   }
 
   /**
-   * Persist the model's invitation and pending-invitation attributes
-   *
-   * @param model - the model instance to patch
+   * Read an ident as sent by a client
+   * @param ident - `<providerUid>:<provider>`
+   * @returns the key of the ident, with a normalised email
+   * @throws WebdaError.BadRequest when it is not an ident
    */
-  protected async updateModel(model: CoreModel) {
-    const attributes = model as unknown as Record<string, InvitationMap | undefined>;
-    await model.patch({
-      [this.parameters.attribute]: attributes[this.parameters.attribute],
-      [this.parameters.pendingAttribute]: attributes[this.parameters.pendingAttribute]
-    });
+  protected parseIdent(ident: string): IdentKey {
+    const parts = ident.split(":");
+    if (parts.length !== 2 || !parts[0] || !parts[1] || ident.length > 320) {
+      throw new WebdaError.BadRequest("An ident is '<providerUid>:<provider>'");
+    }
+    const [providerUid, provider] = parts;
+    if (provider !== "email") {
+      return Ident.key(providerUid, provider);
+    }
+    const email = Ident.normalizeEmail(providerUid);
+    if (!EMAIL.test(email)) {
+      throw new WebdaError.BadRequest("Invalid email");
+    }
+    return Ident.key(email, provider);
   }
 
   /**
-   * Get an invitation map attribute of the model, initializing it if missing
-   *
-   * @param model - the model holding the invitations
-   * @param attribute - name of the attribute (accepted or pending invitations)
-   * @returns the invitation map stored on the model
+   * Key of the pending invitation of an ident
+   * @param ident - key of an ident
+   * @returns the key of its pending invitation
    */
-  protected getInvitationMap(model: CoreModel, attribute: string): InvitationMap {
-    const attributes = model as unknown as Record<string, InvitationMap | undefined>;
-    return (attributes[attribute] ??= {});
+  protected identKey(ident: IdentKey): string {
+    return `ident_${ident.providerUid}:${ident.provider}`;
   }
 
   /**
-   * Remove existing invitations for specified users and idents
-   * @param ctx - operation context containing the uninvite payload
-   * @param model - target model to remove invitations from
+   * Whether the owner of an ident proved it. Registering with an address does not prove it, the other providers only
+   * create the ident once the user logged in with them.
+   * @param ident - the stored ident
+   * @returns true when proven
    */
-  async uninvite(ctx: OperationContext<Invitation>, model: CoreModel) {
-    const body: Invitation = await ctx.getInput();
-    body.users ??= [];
-    body.idents ??= [];
-    const promises = [];
-    const invitedIdents: string[] = [];
-    const invitedUsers: string[] = [];
-    const pendings = this.getInvitationMap(model, this.parameters.pendingAttribute);
-    const accepted = this.getInvitationMap(model, this.parameters.attribute);
-    for (const ident of body.idents) {
-      if (pendings[`ident_${ident}`]) {
-        // Remove from pending on the object
-        delete pendings[`ident_${ident}`];
-        // Remove from pending from the invitation store
-        promises.push(
-          this.invitationStore.removeAttribute(
-            `${ident}_${this.getName()}`,
-            <any>this.getInvitationAttribute(model.getUUID())
-          )
-        );
-        invitedIdents.push(ident);
-      } else {
-        // Remove user
-        promises.push(
-          (async () => {
-            const id: any = await this.authenticationService.getIdentModel().get(ident);
-            if (id && id.getUser()) {
-              delete accepted[id.getUser()];
-              await this.removeInvitationFromUser(id.getUser().toString(), model.getUUID());
-              invitedUsers.push(id.getUser().toString());
-            }
-          })()
-        );
-      }
+  protected async isProven(ident: Ident): Promise<boolean> {
+    if (ident.provider !== "email" || ident.isVerified()) {
+      return true;
     }
-    for (const user of body.users) {
-      if (pendings[`user_${user}`]) {
-        delete pendings[`user_${user}`];
-      } else if (accepted[user]) {
-        delete accepted[user];
-      }
-      promises.push(this.removeInvitationFromUser(user, model.getUUID()));
-      invitedUsers.push(user);
-    }
-    await Promise.all(promises);
-    //
-    await this.updateModel(model);
-    this.emit("Invitation.Removed", <EventInvitationRemoved>{
-      metadata: body.metadata,
-      users: invitedUsers,
-      idents: invitedIdents,
-      model,
-      context: ctx
-    });
+    return (await this.authenticationService.isProven?.(ident)) === true;
   }
 
   /**
-   * Remove a model invitation from a user's invitation list
-   * @param user - UUID of the user to remove the invitation from
-   * @param model - UUID of the model whose invitation should be removed
+   * Find who proved an ident
+   * @param key - key of an ident
+   * @returns the user who proved this ident, undefined when nobody did
    */
-  protected async removeInvitationFromUser(user: string, model: string): Promise<void> {
-    const userModel = await this.authenticationService.getUserModel().get(user);
-    let index = 0;
-    for (const invit of userModel[this.parameters.mapAttribute] || []) {
-      if (invit.model === model) {
-        await this.authenticationService
-          .getUserModel()
-          .ref(user)
-          // @ts-ignore
-          .deleteItemFromCollection(this.parameters.mapAttribute, index, "model", model);
-        return;
-      }
-      index++;
-    }
-  }
-
-  /**
-   * Whether the current user (or one of its idents) has a pending invitation on the model
-   * @param ctx - the caller context
-   * @param model - the model
-   * @returns true when invited
-   */
-  protected async hasPendingInvitation(ctx: WebContext, model: any): Promise<boolean> {
-    const pendings = model?.[this.parameters.pendingAttribute] ?? {};
-    const user: any = await ctx.getCurrentUser<User>();
-    if (!user) {
-      return false;
-    }
-    return (
-      pendings[`user_${user.getUUID()}`] !== undefined ||
-      (user.getIdents?.() || []).some((i: any) => pendings[`ident_${i.uuid}`] !== undefined)
+  protected async getProvenOwner(key: IdentKey): Promise<User | undefined> {
+    const ident = await runAsSystem<Promise<Ident>>(() =>
+      this.authenticationService.getIdentModel().ref(key).getOrNull()
     );
+    if (!ident?.getUser() || !(await this.isProven(ident))) {
+      return undefined;
+    }
+    return this.getUser(ident.getUser().toString());
+  }
+
+  /**
+   * Load a user
+   * @param uuid - uuid of a user
+   * @returns the user, undefined when missing
+   */
+  protected async getUser(uuid: string): Promise<User | undefined> {
+    return (
+      (await runAsSystem<Promise<User>>(() => this.authenticationService.getUserModel().ref(uuid).getOrNull())) ??
+      undefined
+    );
+  }
+
+  /**
+   * Keys of the pending invitations a user can answer now: theirs, and the ones of the idents they proved
+   * @param userId - the user
+   * @returns the keys
+   */
+  protected async getInvitationKeys(userId: string): Promise<string[]> {
+    const idents: Ident[] = (
+      await runAsSystem<Promise<any>>(() => this.authenticationService.getIdentModel().query("_user = ?", [userId]))
+    ).results;
+    const proven = await Promise.all(idents.map(async ident => !!ident.provider && (await this.isProven(ident))));
+    return [`user_${userId}`, ...idents.filter((_, i) => proven[i]).map(ident => this.identKey(ident))];
+  }
+
+  /**
+   * Load the model of an invitation
+   * @param uuid - uuid of the model
+   * @returns the model, undefined when it does not exist
+   */
+  protected async getTarget(uuid: string): Promise<any> {
+    const target = await this.model.ref(uuid).getOrNull();
+    return target && !target.isDeleted?.() ? target : undefined;
+  }
+
+  /**
+   * Whether an inviter can give a metadata now
+   * @param model - the model
+   * @param inviter - uuid of the inviter
+   * @param metadata - what the invited user would receive
+   * @param current - what the invited user already has
+   * @returns true when the inviter can give this metadata now
+   */
+  protected async isAllowed(model: Invitable, inviter: string, metadata: any, current?: any): Promise<boolean> {
+    const user = await this.getUser(inviter);
+    return !!user && (await model.canInvite(user, metadata, current)) === true;
+  }
+
+  /**
+   * Read a pending invitation
+   * @param pendings - the pending invitations of a model
+   * @param key - the key of the invitation
+   * @returns the invitation, undefined when there is none or when it does not tell who invited
+   */
+  protected getPending(pendings: InvitationMap, key: string): PendingInvitation | undefined {
+    const pending = hasOwn(pendings, key) ? pendings[key] : undefined;
+    return typeof pending?.inviter === "string" && pending.metadata !== undefined ? pending : undefined;
+  }
+
+  /**
+   * Change the invitations of a model: the change is computed again when another one was written in between, so an
+   * answer, an invitation and a removal running together are all kept
+   * @param load - load the model, and check that it can be changed. Nothing is done when it returns undefined
+   * @param update - change the copies of the accepted and pending invitations, return undefined to write nothing
+   * @returns what `update` returned
+   */
+  protected async change<R>(
+    load: () => Promise<any>,
+    update: (model: any, accepted: InvitationMap, pendings: InvitationMap) => Promise<R>
+  ): Promise<R | undefined> {
+    const { attribute } = this.parameters;
+    const [pendingAttribute, revisionAttribute] = [
+      this.parameters.pendingAttribute!,
+      this.parameters.revisionAttribute!
+    ];
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const model = await load();
+      if (!model) {
+        return undefined;
+      }
+      const repository = model.getRepository();
+      const key = model.getPrimaryKey();
+      const revision = model[revisionAttribute];
+      if (typeof revision !== "number") {
+        await repository.incrementAttribute(key, revisionAttribute);
+        continue;
+      }
+      if (Array.isArray(model[attribute])) {
+        throw new Error(`Attribute '${attribute}' of ${this.parameters.model} must be a map by user uuid`);
+      }
+      const accepted = { ...model[attribute] };
+      const pendings = { ...model[pendingAttribute] };
+      const result = await update(model, accepted, pendings);
+      if (result === undefined) {
+        return undefined;
+      }
+      const values = { [attribute]: accepted, [pendingAttribute]: pendings, [revisionAttribute]: revision + 1 };
+      try {
+        await repository.patch(key, values, revisionAttribute, revision);
+        model.load(values);
+        return result;
+      } catch (err) {
+        // Only a concurrent change is tried again
+        const current = await this.getTarget(model.getUUID());
+        if (current && current[revisionAttribute] === revision) {
+          throw err;
+        }
+      }
+    }
+    throw new WebdaError.Conflict("The invitations are being changed, try again");
   }
 
   /**
@@ -615,247 +780,526 @@ export class InvitationService<
   async invite(ctx: WebContext) {
     const method = ctx.getHttpContext().getMethod();
     if (method === "PUT") {
-      // The invited user may not read the model yet: a model that is missing, or that the caller can neither read
-      // nor has a pending invitation on, answers the same "gone" invitation
-      let target: any;
-      try {
-        target = await this.model.ref(ctx.getParameters().uuid).get();
-      } catch {
-        // Repositories throw when the object does not exist
-      }
-      if (
-        target &&
-        !(await this.hasPendingInvitation(ctx, target)) &&
-        !(await isModelActionAllowed(target, ctx, "get", this.model))
-      ) {
-        target = undefined;
-      }
-      return this.answerInvitation(ctx, target);
+      return this.answerInvitation(ctx);
     }
-    // A missing model and a model the caller cannot read answer the same NotFound
-    const model = <any>(
-      await loadModelForAction(this.model, ctx.getParameters().uuid, ctx, method === "DELETE" ? "uninvite" : "invite")
-    );
-    const inviter = await ctx.getCurrentUser<User>();
-    model[this.parameters.attribute] ??= {};
-    model[this.parameters.pendingAttribute] ??= {};
-    if (method === "DELETE") {
-      return this.uninvite(ctx, model);
-    }
-    // Retrieve invitation useful when invitation are hidden with a __
-    if (ctx.getHttpContext().getMethod() === "GET") {
-      ctx.write(model[this.parameters.pendingAttribute] || {});
+    const load = () =>
+      loadModelForAction(this.model, ctx.getParameters().uuid, ctx, method === "DELETE" ? "uninvite" : "invite");
+    // A missing model and a model the caller cannot read answer the same NotFound, before anything else is checked
+    const model: any = await load();
+    if (method === "GET") {
+      const pendings = model[this.parameters.pendingAttribute!] ?? {};
+      ctx.write(
+        Object.fromEntries(
+          Object.keys(pendings).map(key => [key, this.getPending(pendings, key)?.metadata ?? pendings[key]])
+        )
+      );
       return;
     }
-    const body: Invitation = await ctx.getRequestBody();
-    // For each ident
-    const identsStore = this.authenticationService.getIdentModel();
-    // Load all idents with orignal
-    const invitations: { invitation: string; ident: any }[] = await Promise.all(
-      (body.idents || []).map(async i => ({
-        ident: await identsStore.get(i),
-        invitation: i
-      }))
-    );
-
-    const invitedIdents: string[] = [];
-    const invitedUsers: any[] = [];
-    const promises = [];
-    const metadata: Record<string, unknown> = {};
-    this.parameters.mapFields.forEach(f => (metadata[f] = model[f]));
-
-    for (const invitation of invitations) {
-      // User is known
-      if (invitation.ident) {
-        if (this.parameters.autoAccept) {
-          model[this.parameters.attribute][invitation.ident.getUser().toString()] = body.metadata;
-        } else if (!model[this.parameters.attribute][invitation.ident.getUser().toString()]) {
-          // Add to the user
-          model[this.parameters.pendingAttribute][`user_${invitation.ident.getUser().toString()}`] = body.metadata;
-        }
-        promises.push(
-          (async () => {
-            const user = await this.authenticationService.getUserModel().get(invitation.ident.getUser().toString());
-            invitedUsers.push(user);
-            await this.addInvitationToUser(model, user, inviter, metadata, body.notification);
-          })()
-        );
-        continue;
-      }
-      // User is unknown to the platform
-      invitedIdents.push(invitation.invitation);
-      const invitUuid = `${invitation.invitation}_${this.getName()}`;
-      model[this.parameters.pendingAttribute] ??= {};
-      model[this.parameters.pendingAttribute][`ident_${invitation.invitation}`] = body.metadata;
-      const invitInfo = {
-        inviter: inviter.toPublicEntry(),
-        metadata: body.metadata
-      };
-      if (await this.invitationStore.exists(invitUuid)) {
-        promises.push(
-          this.invitationStore.setAttribute(invitUuid, <any>this.getInvitationAttribute(model.getUUID()), invitInfo)
-        );
-      } else {
-        promises.push(
-          this.invitationStore.create(invitUuid, {
-            uuid: invitUuid,
-            [this.getInvitationAttribute(model.getUUID())]: invitInfo
-          })
-        );
-      }
-      // Notify ident
-      const ident = invitation.invitation.split("_");
-      await this.sendNotification(
-        new Ident({ provider: ident.pop(), providerUid: ident.join("_"), email: ident.join("_") } as any),
-        {
-          model,
-          metadata,
-          notification: body.notification,
-          inviter: inviter.toPublicEntry(),
-          pending: !this.parameters.autoAccept,
-          registered: true
-        }
-      );
+    const userId = ctx.getCurrentUserId();
+    const inviter = userId ? await this.getUser(userId) : undefined;
+    if (!inviter) {
+      throw new WebdaError.Unauthorized("Login required");
     }
-    // Check user direct invite
-    body.users ??= [];
-    promises.push(
-      ...body.users.map(async u => {
-        const user = await this.authenticationService.getUserModel().get(u);
-        if (!user) {
-          return;
-        }
-        if (this.parameters.autoAccept) {
-          model[this.parameters.attribute][u] = body.metadata;
-        } else if (!model[this.parameters.attribute][u]) {
-          model[this.parameters.pendingAttribute][`user_${u}`] = body.metadata;
-        }
-        invitedUsers.push(user);
-        await this.addInvitationToUser(model, user, inviter, metadata, body.notification);
-      })
-    );
+    const body = this.checkInvitation(await ctx.getRequestBody());
+    return method === "DELETE" ? this.uninvite(ctx, body, load) : this.sendInvitations(ctx, body, load, inviter);
+  }
 
-    await Promise.all(promises);
-    // Update model now
-    await this.updateModel(model);
-    this.emit("Invitation.Sent", <EventInvitationSent>{
+  /**
+   * Check the body of a request
+   * @param body - as sent by the client
+   * @returns the body, with its lists
+   * @throws WebdaError.BadRequest when a list is not one of strings, or when there are too many invitations
+   */
+  protected checkInvitation(body: any): Invitation {
+    const lists = [body?.users ?? [], body?.idents ?? []];
+    if (!lists.every(list => Array.isArray(list) && list.every(i => typeof i === "string" && i.length > 0))) {
+      throw new WebdaError.BadRequest("users and idents must be lists of strings");
+    }
+    if (lists[0].length + lists[1].length > this.parameters.maxInvitations!) {
+      throw new WebdaError.BadRequest(`No more than ${this.parameters.maxInvitations} invitations at once`);
+    }
+    const [users, idents] = lists.map(list => [...new Set<string>(list)]);
+    return { ...body, users, idents };
+  }
+
+  /**
+   * Accept or refuse an invitation on behalf of the current user
+   *
+   * A missing model, a model without invitation for this user and one already answered are all "gone"
+   * @param ctx - web context containing the accept/refuse body
+   */
+  async answerInvitation(ctx: WebContext<InvitationAnswerBody>) {
+    const userId = ctx.getCurrentUserId();
+    if (!userId) {
+      throw new WebdaError.Unauthorized("Login required");
+    }
+    const accept = (await ctx.getInput())?.accept;
+    if (typeof accept !== "boolean") {
+      throw new WebdaError.BadRequest("accept must be true or false");
+    }
+    const uuid: string = ctx.getParameters().uuid;
+    const load = async () => {
+      const target = await this.getTarget(uuid);
+      if (!target) {
+        await this.removeInvitationFromUser(userId, uuid);
+        throw new WebdaError.Gone("Invitation is gone");
+      }
+      return target;
+    };
+    const answer = await this.change(load, async (model, accepted, pendings) => {
+      const keys = (await this.getInvitationKeys(userId)).filter(key => this.getPending(pendings, key));
+      let granted: PendingInvitation | undefined;
+      for (const key of keys) {
+        const pending = this.getPending(pendings, key)!;
+        delete pendings[key];
+        if (!granted && (!accept || (await this.isAllowed(model, pending.inviter, pending.metadata)))) {
+          granted = pending;
+        }
+      }
+      if (!keys.length) {
+        return undefined;
+      }
+      // Somebody who is already in keeps what they have
+      if (accept && granted && !hasOwn(accepted, userId)) {
+        accepted[userId] = granted.metadata;
+      }
+      return { model, keys, granted };
+    });
+    if (answer) {
+      await this.forgetIdents(answer.keys, uuid);
+    }
+    if (accept && answer?.granted) {
+      await this.setAccepted(userId, uuid);
+    } else {
+      await this.removeInvitationFromUser(userId, uuid, true);
+    }
+    if (!answer?.granted) {
+      throw new WebdaError.Gone("Invitation is gone");
+    }
+    await this.emit("Invitation.Accepted", <EventInvitationAnswered>{
+      metadata: answer.granted.metadata,
+      model: answer.model,
+      context: ctx,
+      accept
+    });
+  }
+
+  /**
+   * Remove users and idents from a model: their invitations, and what they received when they accepted one
+   * @param ctx - the caller context
+   * @param body - who to remove
+   * @param load - load the model with the rights of the caller
+   */
+  protected async uninvite(ctx: WebContext, body: Invitation, load: () => Promise<any>) {
+    const keys = new Set<string>();
+    const users = new Set<string>(body.users);
+    for (const ident of body.idents) {
+      // As listed by GET, for an invitation stored before idents were checked
+      keys.add(`ident_${ident}`);
+      if (ident.includes(":")) {
+        const key = this.parseIdent(ident);
+        keys.add(this.identKey(key));
+        const owner = await this.getProvenOwner(key);
+        if (owner) {
+          users.add(owner.getUUID());
+        }
+      }
+    }
+    // Somebody who is removed must not come back with an invitation sent to one of their addresses
+    for (const user of users) {
+      (await this.getInvitationKeys(user)).forEach(key => keys.add(key));
+    }
+    const { model, idents } = (await this.change(load, async (model, accepted, pendings) => {
+      const removed = [...keys].filter(key => hasOwn(pendings, key));
+      removed.forEach(key => delete pendings[key]);
+      users.forEach(user => delete accepted[user]);
+      return { model, idents: removed.filter(key => key.startsWith("ident_")) };
+    }))!;
+    await this.forgetIdents(idents, model.getUUID());
+    await Promise.all([...users].map(user => this.removeInvitationFromUser(user, model.getUUID())));
+    await this.emit("Invitation.Removed", <EventInvitationRemoved>{
       metadata: body.metadata,
-      notification: body.notification,
-      users: invitedUsers,
-      idents: invitedIdents,
+      users: [...users],
+      idents: idents.map(key => key.substring(6)),
       model,
       context: ctx
     });
   }
 
   /**
-   * Record an invitation on the user's profile and send a notification
-   * @param model - target model the user is being invited to
-   * @param user - the user receiving the invitation
-   * @param inviter - the user who sent the invitation
-   * @param metadata - mapped fields copied from the model
-   * @param notification - notification payload to pass to the notification service
+   * Invite users and idents
+   *
+   * Every ident gets the same pending invitation, whether it has an account or not
+   * @param ctx - the caller context
+   * @param body - who to invite, and what they receive
+   * @param load - load the model with the rights of the caller
+   * @param inviter - the caller
    */
-  async addInvitationToUser(model: CoreModel, user: any, inviter: any, metadata: any, notification: any = {}) {
-    if ((user[this.parameters.mapAttribute] || []).filter((p: UserInvitation) => p.model === model.getUUID()).length) {
-      return;
+  protected async sendInvitations(ctx: WebContext, body: Invitation, load: () => Promise<any>, inviter: User) {
+    if (body.metadata === undefined || body.metadata === null) {
+      throw new WebdaError.BadRequest("metadata is required");
     }
-    await (this.authenticationService.getUserModel().ref(user.getUUID()) as any).upsertItemToCollection(
-      this.parameters.mapAttribute,
-      {
-        model: model.getUUID(),
-        metadata,
-        inviter: inviter.toPublicEntry(),
-        pending: !this.parameters.autoAccept
+    const { autoAccept } = this.parameters;
+    const targets = new Map<string, InvitationTarget>();
+    for (const ident of body.idents.map(i => this.parseIdent(i))) {
+      const key = this.identKey(ident);
+      targets.set(key, { key, ident, user: await this.getProvenOwner(ident) });
+    }
+    for (const uuid of body.users) {
+      const user = await this.getUser(uuid);
+      if (user) {
+        targets.set(`user_${uuid}`, { key: `user_${uuid}`, user });
       }
-    );
-    // Notify user
-    await this.sendNotification(user, {
+    }
+    const model = await this.change(load, async (model, accepted, pendings) => {
+      if (!(await this.isAllowed(model, inviter.getUUID(), body.metadata))) {
+        throw new WebdaError.Forbidden("You cannot give this metadata");
+      }
+      for (const { key, ident, user } of targets.values()) {
+        const uuid = user?.getUUID();
+        const current = uuid && hasOwn(accepted, uuid) ? accepted[uuid] : undefined;
+        if (autoAccept && uuid) {
+          if (current !== undefined && !(await this.isAllowed(model, inviter.getUUID(), body.metadata, current))) {
+            throw new WebdaError.Forbidden("You cannot replace what a user already has");
+          }
+          accepted[uuid] = body.metadata;
+          delete pendings[key];
+        } else if (ident || current === undefined) {
+          pendings[key] = { metadata: body.metadata, inviter: inviter.getUUID() } satisfies PendingInvitation;
+        }
+      }
+      return model;
+    });
+    const metadata = this.getMapFields(model);
+    const publicInviter = this.getPublicInviter(inviter);
+    for (const { ident, user } of targets.values()) {
+      if (user) {
+        await this.addInvitationToUser(user.getUUID(), model.getUUID(), metadata, publicInviter, !autoAccept);
+      } else {
+        await this.rememberIdent(this.identKey(ident!), model.getUUID());
+      }
+      await this.notify(user, ident, inviter, {
+        model,
+        metadata: this.getTexts(metadata, this.parameters.mapFields),
+        notification: this.getTexts(body.notification, this.parameters.notificationFields!),
+        inviter: { ...publicInviter, displayName: this.getText(publicInviter.displayName) },
+        pending: !autoAccept || !user,
+        registered: !!user
+      });
+    }
+    await this.emit("Invitation.Sent", <EventInvitationSent>{
+      metadata: body.metadata,
+      notification: body.notification,
+      users: [...targets.values()].filter(t => t.user).map(t => t.user),
+      idents: [...targets.values()].filter(t => !t.user).map(t => t.key.substring(6)),
       model,
-      metadata,
-      notification,
-      inviter: inviter.toPublicEntry(),
-      pending: !this.parameters.autoAccept,
-      registered: true
+      context: ctx
     });
   }
 
   /**
-   * Send a notification to a user or ident if a notification template is configured
-   * @param user - the user or ident to notify
-   * @param replacements - template variables for the notification
+   * Read the mapped fields of a model
+   * @param model - the model
+   * @returns its fields shown to the invited users
    */
-  async sendNotification(user: User | Ident, replacements: any) {
-    if (!this.parameters.notification) {
-      return;
-    }
-    await this.notificationService.sendNotification(user, this.parameters.notification, replacements);
+  protected getMapFields(model: any): Record<string, unknown> {
+    return Object.fromEntries(this.parameters.mapFields.map(field => [field, model[field]]));
   }
 
   /**
-   * Return which attribute would be used to store the invitation on ident invitation object
-   * @param uuid - model UUID the invitation targets
-   * @returns attribute key prefixed with "invit_"
+   * What the invited users see of the inviter: not their email
+   * @param inviter - the inviter
+   * @returns the public entry
    */
-  getInvitationAttribute(uuid: string) {
-    return `invit_${uuid}`;
+  protected getPublicInviter(inviter: User): any {
+    const { uuid, displayName, avatar } = inviter.toPublicEntry();
+    return { uuid, displayName, avatar };
   }
 
   /**
-   * When a user registers with an invited ident, resolve all pending invitations for that ident
-   *
-   * @param evt - authentication registration event containing the new user and ident
+   * Prepare a value for a notification
+   * @param value - a value written by a user
+   * @returns a short text on one line, or the value when it is not a text
    */
-  async registrationListener(evt: EventAuthenticationRegister) {
-    const uuid = `${evt.identId}_${this.getName()}`;
-    const invitations = await this.invitationStore.get(uuid);
-    if (!invitations) {
+  protected getText(value: unknown): unknown {
+    return typeof value === "string"
+      ? value
+          .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
+          .trim()
+          .substring(0, MAX_TEXT)
+      : value;
+  }
+
+  /**
+   * Prepare fields for a notification
+   * @param source - an object
+   * @param fields - the fields to keep
+   * @returns the fields that are texts, numbers or booleans
+   */
+  protected getTexts(source: any, fields: string[]): Record<string, unknown> {
+    return Object.fromEntries(
+      fields
+        .filter(f => source && hasOwn(source, f) && ["string", "number", "boolean"].includes(typeof source[f]))
+        .map(f => [f, this.getText(source[f])])
+    );
+  }
+
+  /**
+   * Add an invitation to the list of a user
+   * @param userId - the invited user
+   * @param uuid - uuid of the model
+   * @param metadata - mapped fields copied from the model
+   * @param inviter - public entry of the inviter
+   * @param pending - whether the user has to answer
+   * @returns when it is listed
+   */
+  protected async addInvitationToUser(userId: string, uuid: string, metadata: any, inviter: any, pending: boolean) {
+    const invitations = await this.getUserInvitations(userId);
+    if (invitations.some(i => i.model === uuid)) {
+      return pending ? undefined : this.setAccepted(userId, uuid);
+    }
+    if (pending && invitations.filter(i => i.pending).length >= MAX_LISTED) {
+      this.log("WARN", `User ${userId} has too many pending invitations: not listed`);
       return;
     }
-    this.log("DEBUG", `Resolving invitation for ident ${evt.identId}`);
-    // Load all models invited too
-    const infos = await Promise.all(
-      Object.keys(invitations)
-        .filter(k => k.startsWith("invit_"))
-        .map(async k => ({
-          ...invitations[k],
-          model: await this.model.ref(k.substring(6)).get()
-        }))
-    );
+    await this.authenticationService
+      .getUserModel()
+      .getRepository()
+      .upsertItemToCollection(userId, this.parameters.mapAttribute, {
+        model: uuid,
+        metadata,
+        inviter,
+        pending
+      });
+  }
 
-    // autoAccept is on so move to __acls
-    const promises = [];
+  /**
+   * Load the list of a user
+   * @param userId - the user
+   * @returns their invitations
+   */
+  protected async getUserInvitations(userId: string): Promise<UserInvitation[]> {
+    return ((await this.getUser(userId)) as any)?.[this.parameters.mapAttribute] ?? [];
+  }
 
-    // If autoAccept is false, just copy the pending invitation in the user
-    const userAttributes = evt.user as unknown as Record<string, UserInvitation[] | undefined>;
-    (userAttributes[this.parameters.mapAttribute] ??= []).push(
-      ...infos
-        .filter(m => m.model !== undefined)
-        .map((m): UserInvitation => {
-          const metadata: Record<string, unknown> = {};
-          this.parameters.mapFields.forEach(f => (metadata[f] = m.model[f]));
-          return {
-            model: m.model.getUUID(),
-            metadata,
-            inviter: m.inviter,
-            pending: !this.parameters.autoAccept
-          };
-        })
-    );
-    if (this.parameters.autoAccept) {
-      for (const info of infos) {
-        if (!info.model) {
-          continue;
-        }
-        // Set the metadata
-        info.model[this.parameters.attribute][evt.user.getUUID()] = info.metadata;
-        // Remove pending
-        delete info.model[this.parameters.pendingAttribute][`ident_${evt.identId}`];
-        promises.push(this.updateModel(info.model));
+  /**
+   * Find an invitation in the list of a user
+   * @param userId - the user
+   * @param uuid - uuid of the model
+   * @returns the entry and its index, undefined when it is not listed
+   */
+  protected async findUserInvitation(userId: string, uuid: string) {
+    const invitations = await this.getUserInvitations(userId);
+    const index = invitations.findIndex(i => i.model === uuid);
+    return index < 0 ? undefined : { index, entry: invitations[index] };
+  }
+
+  /**
+   * Mark an invitation as accepted in the list of a user
+   * @param userId - the user
+   * @param uuid - uuid of the model
+   */
+  protected async setAccepted(userId: string, uuid: string): Promise<void> {
+    const found = await this.findUserInvitation(userId, uuid);
+    if (found?.entry.pending) {
+      await this.authenticationService
+        .getUserModel()
+        .getRepository()
+        .upsertItemToCollection(
+          userId,
+          this.parameters.mapAttribute,
+          { ...found.entry, pending: false },
+          found.index,
+          "model",
+          uuid
+        );
+    }
+  }
+
+  /**
+   * Remove a model invitation from a user's invitation list
+   * @param userId - UUID of the user to remove the invitation from
+   * @param uuid - UUID of the model whose invitation should be removed
+   * @param pendingOnly - keep an accepted invitation
+   */
+  protected async removeInvitationFromUser(userId: string, uuid: string, pendingOnly: boolean = false): Promise<void> {
+    const found = await this.findUserInvitation(userId, uuid);
+    if (found && (!pendingOnly || found.entry.pending)) {
+      await this.authenticationService
+        .getUserModel()
+        .getRepository()
+        .deleteItemFromCollection(userId, this.parameters.mapAttribute, found.index, "model", uuid);
+    }
+  }
+
+  /**
+   * Load an entry of the invitation store
+   * @param kind - what the entry is about
+   * @param id - its identifier, stored as a digest only
+   * @param defaults - attributes of a new entry
+   * @returns the reference and the content of an entry of the invitation store, created if needed
+   */
+  protected async getEntry(kind: string, id: string, defaults: any = {}) {
+    const repository: any = this.invitationStore.getRepository(useRegistry() as any);
+    const uuid = `invitation-${this.getName()}-${kind}-${this.digest(id)}`;
+    if (!(await repository.exists(uuid))) {
+      try {
+        await repository.create({ uuid, ...defaults });
+      } catch (err) {
+        if (!(await repository.exists(uuid))) throw err;
       }
     }
+    return { repository, uuid, entry: await repository.get(uuid) };
+  }
 
-    promises.push(invitations.delete());
-    await Promise.all(promises);
+  /**
+   * Remember that an ident nobody proved is invited, to tell its owner once they prove it
+   * @param key - key of the pending invitation
+   * @param model - uuid of the model
+   */
+  protected async rememberIdent(key: string, model: string): Promise<void> {
+    const { repository, uuid } = await this.getEntry("ident", key);
+    await repository.setAttribute(uuid, `model_${this.digest(model)}`, model);
+  }
+
+  /**
+   * Forget the invitations of idents to a model
+   * @param keys - keys of the pending invitations
+   * @param model - uuid of the model
+   */
+  protected async forgetIdents(keys: string[], model: string): Promise<void> {
+    const attribute = `model_${this.digest(model)}`;
+    for (const key of keys.filter(k => k.startsWith("ident_"))) {
+      const { repository, uuid, entry } = await this.getEntry("ident", key);
+      if (entry[attribute]) {
+        await repository.removeAttribute(uuid, attribute);
+      }
+    }
+  }
+
+  /**
+   * Count a notification
+   * @param kind - what is limited
+   * @param id - its identifier
+   * @param limit - notifications allowed in the window
+   * @returns false when the limit is reached
+   */
+  protected async countNotification(kind: string, id: string, limit: number): Promise<boolean> {
+    const now = Date.now();
+    const { repository, uuid, entry } = await this.getEntry(kind, id, { count: 0, windowAt: now });
+    if (entry.windowAt + this.parameters.notificationWindow! * 1000 <= now) {
+      try {
+        await repository.patch(uuid, { count: 0, windowAt: now }, "windowAt", entry.windowAt);
+      } catch {
+        // Another request opened the new window
+      }
+    }
+    await repository.incrementAttribute(uuid, "count");
+    return (await repository.get(uuid)).count <= limit;
+  }
+
+  /**
+   * Notify an invited user or address, if a notification template is configured
+   *
+   * What prevents a notification is logged and not told to the inviter, who would learn about the address
+   * @param user - the invited user, when known
+   * @param ident - the invited ident
+   * @param inviter - who invited
+   * @param replacements - template variables for the notification
+   */
+  protected async notify(user: User | undefined, ident: InvitationTarget["ident"], inviter: User, replacements: any) {
+    const email = ident?.provider === "email" ? ident.providerUid : user?.getEmail();
+    if (!this.parameters.notification || (!user && !email)) {
+      return;
+    }
+    const address = email ? Ident.normalizeEmail(email) : `user_${user!.getUUID()}`;
+    const { maxNotificationsPerAddress, maxNotificationsPerInviter } = this.parameters;
+    try {
+      if (
+        !(await this.countNotification("inviter", inviter.getUUID(), maxNotificationsPerInviter!)) ||
+        !(await this.countNotification("address", address, maxNotificationsPerAddress!))
+      ) {
+        this.log("WARN", `Too many invitations by ${inviter.getUUID()} or to the same address: not notified`);
+        return;
+      }
+      await this.notificationService.sendNotification(
+        user ?? new Ident({ ...ident, email } as any),
+        this.parameters.notification,
+        replacements
+      );
+    } catch (err) {
+      this.log("ERROR", "Cannot notify an invitation", err);
+    }
+  }
+
+  /**
+   * When a user logs in or links an ident, give them the invitations sent to it before they proved it
+   *
+   * @param evt - authentication event
+   */
+  protected async identListener(evt: IdentEvent): Promise<void> {
+    const userId = evt.userId ?? evt.user?.getUUID();
+    if (!evt.ident?.provider || !userId) {
+      return;
+    }
+    const { providerUid, provider, email } = evt.ident;
+    try {
+      const idents = [{ providerUid, provider }];
+      if (email && provider !== "email") {
+        idents.push({ providerUid: Ident.normalizeEmail(email), provider: "email" });
+      }
+      for (const ident of idents) {
+        await this.claimInvitations(userId, ident);
+      }
+    } catch (err) {
+      // An invitation must not prevent a login
+      this.log("ERROR", "Cannot give the invitations of an ident", err);
+    }
+  }
+
+  /**
+   * Give to a user the invitations sent to an ident, if they proved it
+   * @param userId - the user
+   * @param ident - key of the ident
+   */
+  protected async claimInvitations(userId: string, ident: IdentKey): Promise<void> {
+    const key = this.identKey(ident);
+    const { entry } = await this.getEntry("ident", key);
+    const uuids: string[] = Object.keys(entry)
+      .filter(k => k.startsWith("model_"))
+      .map(k => entry[k]);
+    if (!uuids.length || (await this.getProvenOwner(ident))?.getUUID() !== userId) {
+      return;
+    }
+    for (const uuid of uuids) {
+      const pending = this.parameters.autoAccept
+        ? await this.change(
+            () => this.getTarget(uuid),
+            async (model, accepted, pendings) => {
+              const invitation = this.getPending(pendings, key);
+              if (!invitation || !(await this.isAllowed(model, invitation.inviter, invitation.metadata))) {
+                return undefined;
+              }
+              delete pendings[key];
+              if (!hasOwn(accepted, userId)) {
+                accepted[userId] = invitation.metadata;
+              }
+              return invitation;
+            }
+          )
+        : this.getPending((await this.getTarget(uuid))?.[this.parameters.pendingAttribute!] ?? {}, key);
+      const inviter = pending && (await this.getUser(pending.inviter));
+      const target = pending && (await this.getTarget(uuid));
+      if (inviter && target) {
+        await this.addInvitationToUser(
+          userId,
+          uuid,
+          this.getMapFields(target),
+          this.getPublicInviter(inviter),
+          !this.parameters.autoAccept
+        );
+      }
+      await this.forgetIdents([key], uuid);
+    }
   }
 }

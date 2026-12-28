@@ -134,8 +134,8 @@ What changes with it:
 - `stripPrivateFields()` and the fourth argument of `JSONUtils.stringify()` are removed;
 - gRPC messages keep their `_name` attributes;
 - an attribute named `__name` is exposed as `_name` in GraphQL, where `__` names are reserved;
-- `InvitationService` refuses to start when its `attribute` or `pendingAttribute` can be set by a client: annotate
-  them on the model.
+- `InvitationService` refuses to start when its `attribute`, `pendingAttribute` or `revisionAttribute`, or its
+  `mapAttribute` on the user, can be set by a client: annotate them on the models.
 
 ## `ref.get()` on a missing object
 
@@ -411,6 +411,30 @@ transport. Review these lists before the upgrade.
 
 The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
 posts, its subscriptions and the relations to them.
+
+## Invitations
+
+The [`InvitationService`](../Modules/runtime/InvitationService.md) changes:
+
+- An invitation to an address belongs to the user who **verified** this address, at the time of the answer. Webda 3 gave
+  it to whoever registered with it. Users who did not verify their address do so before they accept.
+- The model must implement `canInvite(inviter, metadata, current?)`, or the service does not start. It is called when the
+  invitation is sent and when it is accepted: return `true` only when the inviter can give this `metadata`.
+- An ident is `<providerUid>:<provider>` (`jane@example.com:email`), no longer `jane@example.com_email`. Others are
+  answered `400`.
+- **Pending invitations of Webda 3 cannot be accepted**, as they do not tell who invited: send them again. They are
+  still listed, and removed with `DELETE`.
+- An ident is always pending as `ident_<ident>`, also when it has an account: it was `user_<uuid>`, which told the
+  inviter about the account. A pending invitation is stored with its inviter; the `GET` route still returns the metadata.
+- `metadata` is required to invite. An answer without invitation, or a second one, is a `410`: it was a `204` for a user
+  who could read the object.
+- `attribute` must be a map by user uuid: the ACL of a model is now a list, it cannot be used.
+- The model gets a third attribute, `revisionAttribute` (`<pendingAttribute>Revision`): declare it as a `@serverOnly`
+  number.
+- The template no longer receives the email of the inviter, and the `notification` of the request is limited to the
+  `notificationFields` parameter. `registered` is `false` when the address has no proven account.
+- Notifications are limited per address and per inviter, and a request to 50 invitations: see the `max...` parameters.
+- `Invitation.Sent` and `Invitation.Removed` list in `idents` what was not matched with a user, in the new form.
 
 ## Node.js
 

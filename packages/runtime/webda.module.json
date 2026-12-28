@@ -93,7 +93,7 @@
         "description": "Configuration for the InvitationService — model, storage, and behavior settings",
         "properties": {
           "attribute": {
-            "description": "Attribute where to store once the invitation is accepted\n\nIf attribute is __acls, the multiple will be ignored and the storage\nwill be compatible with AclModel\n\nWhere to store within the model User",
+            "description": "Attribute of the model where the metadata of the accepted invitations are stored, by user uuid",
             "type": "string"
           },
           "authenticationService": {
@@ -106,19 +106,34 @@
             "type": "boolean"
           },
           "invitationStore": {
-            "description": "Used to store pending invitation",
+            "description": "Store used to find the invitations of an address once it is proven, and to count the notifications",
             "type": "string"
           },
           "mapAttribute": {
-            "description": "Attribute to use for the mapping",
+            "description": "Attribute of the user listing their invitations",
             "type": "string"
           },
           "mapFields": {
-            "description": "Fields to duplicate",
+            "description": "Fields of the model copied on the invited user and in the notification",
             "items": {
               "type": "string"
             },
             "type": "array"
+          },
+          "maxInvitations": {
+            "default": 50,
+            "description": "Maximum number of users and idents in one request",
+            "type": "number"
+          },
+          "maxNotificationsPerAddress": {
+            "default": 5,
+            "description": "Maximum number of notifications sent to one address during `notificationWindow`",
+            "type": "number"
+          },
+          "maxNotificationsPerInviter": {
+            "default": 100,
+            "description": "Maximum number of notifications sent for one inviter during `notificationWindow`",
+            "type": "number"
           },
           "model": {
             "description": "Model to use",
@@ -133,13 +148,30 @@
             "description": "Email template to send to the user",
             "type": "string"
           },
+          "notificationFields": {
+            "default": [],
+            "description": "Fields of the `notification` sent by the inviter that are passed to the template, as short texts",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "notificationService": {
             "default": "Mailer",
             "description": "Notification service",
             "type": "string"
           },
+          "notificationWindow": {
+            "default": 86400,
+            "description": "Duration in seconds on which the notifications are counted",
+            "type": "number"
+          },
           "pendingAttribute": {
-            "description": "Attribute where to store once the invitation is created and pending\n\nWhere to store within the model Ident and User",
+            "description": "Attribute of the model where the pending invitations are stored\n\n`<attribute>Pending` when unset",
+            "type": "string"
+          },
+          "revisionAttribute": {
+            "description": "Numeric attribute of the model incremented by each change of the invitations, so concurrent ones are all kept\n\n`<pendingAttribute>Revision` when unset",
             "type": "string"
           },
           "type": {
@@ -159,9 +191,7 @@
           "attribute",
           "invitationStore",
           "mapAttribute",
-          "mapFields",
           "model",
-          "pendingAttribute",
           "type"
         ],
         "type": "object",

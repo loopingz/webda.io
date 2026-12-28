@@ -21,7 +21,7 @@ This module is part of Webda Application Framework that allows you to quickly de
 - You need a cluster-coordination service (`ClusterService`) to synchronize multiple Webda instances via pub/sub.
 - You want a built-in `VersionService` endpoint (`GET /version`) that returns the current application version.
 - You need an HTTP reverse proxy (`ProxyService`) to forward matching requests to an upstream service.
-- You need an invitation/join-code workflow (`InvitationService`) for user onboarding.
+- You need an invitation workflow (`InvitationService`) for user onboarding.
 
 ## Install
 
@@ -35,7 +35,7 @@ pnpm add @webda/runtime
 
 - `ClusterService` — Coordinates multiple Webda instances via a pub/sub channel; broadcasts invalidation events ([source](./src/services/cluster.service.ts))
 - `EchoService` — Serves a static result on a fixed route ([source](./src/services/echo.service.ts))
-- `InvitationService` — Token-based invitation/join-code system for model membership ([source](./src/services/invitationservice.service.ts))
+- `InvitationService` — Invite users on an object, by uuid or by an address they have to prove ([source](./src/services/invitationservice.service.ts))
 - `ProxyService` — HTTP reverse proxy that forwards requests matching a URL prefix to an upstream host ([source](./src/services/proxy.service.ts))
 - `VersionService` — Exposes a `/version` endpoint returning the application version as `text/plain` ([source](./src/services/version.service.ts))
 

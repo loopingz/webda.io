@@ -17,7 +17,7 @@
     "pretest": "npm run build",
     "lint": "eslint",
     "lint:fix": "eslint --fix",
-    "test": "echo 'Tests disabled — spec files need migration from @testdeck/mocha to @webda/test'",
+    "test": "vitest run",
     "format": "prettier --check src/**/*",
     "format:fix": "prettier --write src/**/*",
     "deps:graph": "skott --showCircularDependencies --no-trackTypeOnlyDependencies --displayMode=raw -e .ts",

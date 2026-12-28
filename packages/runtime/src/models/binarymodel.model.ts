@@ -1,14 +1,17 @@
 import { Binary, CoreModel, MemoryBinaryFile } from "@webda/core";
 
-/**
- * Mark a property as non-enumerable (compile-time hint for schema generation)
- * @param _target - the property being decorated
- * @param _context - decorator context
- */
-function NotEnumerable(_target: any, _context: any) {
-  // No-op at runtime — used by the compiler for schema generation
-}
 import { gunzipSync, gzipSync } from "zlib";
+
+/**
+ * Keep a property out of the stored object and of the JSON of the model
+ * @param _target - undefined for a field
+ * @param context - decorator context
+ */
+function NotEnumerable(_target: undefined, context: ClassFieldDecoratorContext) {
+  context.addInitializer(function hideProperty(this: any) {
+    Object.defineProperty(this, context.name, { enumerable: false, configurable: true, writable: true });
+  });
+}
 
 /**
  * Object wrapped by the data proxy
@@ -38,6 +41,15 @@ export class BinaryModel<T = any> extends CoreModel {
    */
   @NotEnumerable
   __dataUpdated: boolean = false;
+
+  /**
+   * Create a model, with its binary ready to receive the data
+   * @param data - initial data
+   */
+  constructor(data?: any) {
+    super(data);
+    this.load(data ?? {});
+  }
 
   /**
    * Proxied accessor that marks the model as dirty on any mutation

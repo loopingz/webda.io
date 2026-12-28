@@ -4,14 +4,7 @@ import { defineConfig } from "vite";
 import { configDefaults } from "vitest/config";
 
 // Still written for @testdeck/mocha and Webda 3: remove a spec from this list when it is migrated to @webda/test
-const NOT_MIGRATED = [
-  "src/models/binarymodel.spec.ts",
-  "src/services/cluster.spec.ts",
-  "src/services/echo.spec.ts",
-  "src/services/proxy.spec.ts",
-  "src/services/version.spec.ts",
-  "src/utils/iterators.spec.ts"
-];
+const NOT_MIGRATED = ["src/services/proxy.spec.ts"];
 
 export default defineConfig({
   clearScreen: false,

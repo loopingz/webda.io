@@ -135,6 +135,9 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    * Models defined in the app
    */
   models: {
+    /**
+     * A model forwards the events of its static `getClientEvents()`, none without this method
+     */
     [key: string]: any;
   };
   /**
@@ -159,6 +162,14 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    * Sent the welcome message
    */
   _ready: boolean = false;
+  /**
+   * Timer of the keep alive
+   */
+  protected keepAliveTimer?: ReturnType<typeof setInterval>;
+  /**
+   * Subscription to the pub/sub
+   */
+  protected consumer?: ReturnType<PubSubService["consume"]>;
   /**
    * Node data to send to other nodes
    */
@@ -190,10 +201,11 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
 
     this.models = useApplication().getModels();
     for (const i in this.models) {
-      for (const event of this.models[i].getClientEvents()) {
-        this.models[i].on(<any>event, (data: unknown) => {
+      // Only the models that ask for it: an event emitted again runs the listeners of every instance
+      for (const event of this.models[i].getClientEvents?.() ?? []) {
+        this.models[i].getRepository().on(<any>event, (data: unknown) => {
           this.sendMessage({
-            event: typeof event === "string" ? event : event.name,
+            event,
             data,
             type: "model",
             emitter: i
@@ -203,7 +215,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
     }
     this.services = useCore().getServices();
     for (const i in this.services) {
-      for (const event of this.services[i].getClientEvents()) {
+      for (const event of this.services[i]?.getClientEvents() ?? []) {
         if (storeEvents.includes(event)) {
           continue;
         }
@@ -236,14 +248,34 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
     }
     // Once all services are initialized start using the pub/sub
     useCoreEvents("Webda.Init.Services", async () => {
-      this.pubSub.consume(this.handleMessage.bind(this));
+      this.subscribe();
       await this.updateCluster();
-      setInterval(() => {
+      this.keepAliveTimer = setInterval(() => {
         this.updateCluster();
       }, this.parameters.keepAlive);
       this._ready = true;
     });
     return this;
+  }
+
+  /**
+   * Receive the messages of the other members
+   */
+  protected subscribe(): void {
+    this.consumer = this.pubSub.consume(this.handleMessage.bind(this));
+    this.consumer.catch(err => {
+      if (err !== "Cancelled") this.log("ERROR", "Cannot receive the messages of the cluster", err);
+    });
+  }
+
+  /**
+   * Leave the pub/sub and stop the keep alive
+   */
+  async stop(): Promise<void> {
+    this._ready = false;
+    clearInterval(this.keepAliveTimer);
+    await this.consumer?.cancel();
+    await super.stop();
   }
 
   /**
@@ -331,8 +363,8 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
       return;
     }
     message.data ??= {};
-    // Skip if it's a forwarded event
-    if (message.data.emitterId) {
+    // Skip if it's a forwarded event: a cluster message has the id of the member it is about
+    if (message.type !== "cluster" && message.data.emitterId) {
       this.log("DEBUG", "Skip emitted message");
       return;
     }
@@ -411,7 +443,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
         }
         return;
       }
-      model.emit(<any>message.event, data);
+      await model.getRepository().emit(<any>message.event, data);
     } else if (message.type === "store") {
       const store = this.stores[message.emitter];
       if (!store) {

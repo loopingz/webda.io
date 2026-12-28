@@ -33,7 +33,7 @@ pnpm add @webda/runtime
 
 ### Services
 
-- `ClusterService` — Coordinates multiple Webda instances via a pub/sub channel; broadcasts invalidation events ([source](./src/services/cluster.service.ts))
+- `ClusterService` — Coordinates multiple Webda instances via a pub/sub channel; forwards the events that services and models list in `getClientEvents()` (static on a model) ([source](./src/services/cluster.service.ts))
 - `EchoService` — Serves a static result on a fixed route ([source](./src/services/echo.service.ts))
 - `InvitationService` — Invite users on an object, by uuid or by an address they have to prove ([source](./src/services/invitationservice.service.ts))
 - `ProxyService` — HTTP reverse proxy that forwards requests matching a URL prefix to an upstream host ([source](./src/services/proxy.service.ts))

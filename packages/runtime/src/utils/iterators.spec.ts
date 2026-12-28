@@ -1,123 +1,159 @@
-import { suite, test } from "@testdeck/mocha";
-import * as assert from "assert";
-import { EventEmitter } from "events";
-import { EventIterator, MergedIterator } from "./iterators";
+import { suite, test } from "@webda/test";
+import * as assert from "node:assert";
+import { EventEmitter } from "node:events";
+import { EventIterator, MergedIterator } from "./iterators.js";
 
 @suite
 class IteratorsTest {
   @test
-  async maxListeners() {
+  async everyIteratorReceivesTheEvents() {
     const emitter = new EventEmitter();
-    const it1 = new EventIterator(emitter, "test").iterate();
-    const it2 = new EventIterator(emitter, "test").iterate();
-    const it3 = new EventIterator(emitter, "test").iterate();
-    const it4 = new EventIterator(emitter, "test2").iterate();
-    let p: any = Promise.all([it1.next(), it2.next(), it3.next()]);
-    emitter.emit("test", "test");
-    let v = await p;
-    assert.deepStrictEqual(v, [
-      { done: false, value: "test" },
-      { done: false, value: "test" },
-      { done: false, value: "test" }
-    ]);
-    p = it4.next();
-    emitter.emit("test2", "test2");
-    v = await p;
-    assert.deepStrictEqual(v, { done: false, value: "test2" });
+    const max = emitter.getMaxListeners();
+    const iterators = [1, 2, 3].map(() => new EventIterator(emitter, "test").iterate());
+    const other = new EventIterator(emitter, "test2").iterate();
+    const next = Promise.all(iterators.map(i => i.next()));
+    const nextOther = other.next();
+    assert.strictEqual(emitter.getMaxListeners(), max + 4);
+    emitter.emit("test", "one");
+    assert.deepStrictEqual(await next, Array(3).fill({ done: false, value: "one" }));
+    emitter.emit("test2", "two");
+    assert.deepStrictEqual(await nextOther, { done: false, value: "two" });
+
+    // Events sent together are all kept, in order
+    emitter.emit("test", "three");
+    emitter.emit("test", "four");
+    assert.strictEqual((await iterators[0].next()).value, "three");
+    assert.strictEqual((await iterators[0].next()).value, "four");
+
+    // Nothing is left on the emitter
+    for (const iterator of [...iterators, other]) await iterator.return(undefined);
+    assert.strictEqual(emitter.listenerCount("test") + emitter.listenerCount("test2"), 0);
+    assert.strictEqual(emitter.getMaxListeners(), max);
   }
 
   @test
-  async cov() {
+  async eventsAreTransformedAndPrefixed() {
     const emitter = new EventEmitter();
-    let callCount = 0;
-    let it = new EventIterator(
+    const iterator = new EventIterator(
       emitter,
-      {
-        test: true,
-        test2: () => {
-          return callCount++ < 1 ? "plop" : undefined;
-        }
-      },
-      "test",
-      (async () => ({ test: "test" }))()
+      { raw: true, mapped: async evt => (evt.skip ? undefined : `mapped ${evt.id}`) },
+      "prefix",
+      Promise.resolve("initial")
     ).iterate();
-    setInterval(() => {
-      emitter.emit("test", { evt: 1, test: "test" });
-      emitter.emit("test2", { evt: 2, test: "test" });
-    }, 10);
-    for await (const evt of it) {
-      if (evt.evt === 1) {
-        assert.deepStrictEqual(evt, { evt: 1, test: "test" });
-      } else if (evt.evt === 2 && callCount === 1) {
-        assert.deepStrictEqual(evt, "plop");
-      }
-      if (callCount > 1) {
-        break;
-      }
-    }
-    it = new EventIterator(
-      emitter,
-      {
-        test: true,
-        test2: () => {
-          return callCount++ < 1 ? "plop" : undefined;
-        }
-      },
-      undefined,
-      { test: "test" }
-    ).iterate();
-    for await (const evt of it) {
-      break;
-    }
+    assert.deepStrictEqual((await iterator.next()).value, { prefix: "initial" });
+    let next = iterator.next();
+    emitter.emit("raw", { id: 1 });
+    assert.deepStrictEqual((await next).value, { prefix: { id: 1 } });
+    // An event transformed to undefined is not sent
+    next = iterator.next();
+    emitter.emit("mapped", { id: 2, skip: true });
+    emitter.emit("mapped", { id: 3 });
+    assert.deepStrictEqual((await next).value, { prefix: "mapped 3" });
+    await iterator.return(undefined);
+    assert.strictEqual(emitter.listenerCount("raw"), 0);
+
+    const plain = new EventIterator(emitter, "raw", undefined, { id: 0 }).iterate();
+    assert.deepStrictEqual((await plain.next()).value, { id: 0 });
+    // Not listening yet
+    await plain.return(undefined);
+    assert.strictEqual(emitter.listenerCount("raw"), 0);
   }
 
   @test
-  async mergeIterator() {
+  async stopEndsTheIteration() {
     const emitter = new EventEmitter();
+    const events = new EventIterator(emitter, "test");
+    const iterator = events.iterate();
+    const next = iterator.next();
+    events.stop();
+    assert.deepStrictEqual(await next, { done: true, value: undefined });
+    assert.strictEqual(emitter.listenerCount("test"), 0);
+  }
 
-    const eventIterator = new EventIterator(emitter, "test");
-    const objectIterator = new EventIterator(emitter, {
-      test2: evt => {
-        return "test" + evt.evt;
-      }
-    });
-    const it = MergedIterator.iterate(
+  @test
+  async mergedSourcesUpdateOneObject() {
+    const emitter = new EventEmitter();
+    const events = new EventIterator(emitter, "test");
+    const objects = new EventIterator(emitter, { test2: evt => `test${evt.evt}` });
+    const iterator = MergedIterator.iterate(
       {
-        event: eventIterator.iterate(),
+        event: events.iterate(),
         static: "static",
-        object: objectIterator.iterate(),
-        promise: (async () => {
-          return "promise";
-        })()
+        object: objects.iterate(),
+        promise: Promise.resolve("promise")
       },
       true
     );
-    let i = 0;
-    for await (const evt of it) {
-      i++;
-
-      switch (i) {
-        case 1:
-          assert.deepStrictEqual(evt, { static: "static", promise: "promise" });
-          emitter.emit("test2", { evt: i, test: "test" });
-          break;
-        case 2:
-          assert.deepStrictEqual(evt, { static: "static", promise: "promise", object: "test1" });
-          emitter.emit("test", { full: true });
-          break;
-        case 3:
-          assert.deepStrictEqual(evt, { static: "static", promise: "promise", object: "test1", event: { full: true } });
-          emitter.emit("test2", { evt: i, test: "test" });
-          break;
-        case 4:
-          assert.deepStrictEqual(evt, { static: "static", promise: "promise", object: "test3", event: { full: true } });
-          eventIterator.stop();
-          break;
-        case 5:
-          assert.deepStrictEqual(evt, { static: "static", promise: "promise", object: "test3", event: { full: true } });
-          objectIterator.stop();
-          break;
-      }
+    const actions = [
+      () => {},
+      () => emitter.emit("test2", { evt: 1 }),
+      () => emitter.emit("test", { full: true }),
+      () => emitter.emit("test2", { evt: 3 }),
+      () => events.stop(),
+      () => objects.stop()
+    ];
+    const seen: any[] = [];
+    for await (const value of iterator) {
+      seen.push(structuredClone(value));
+      actions.shift()?.();
     }
+    const base = { static: "static", promise: "promise" };
+    assert.deepStrictEqual(seen.slice(1, 5), [
+      base,
+      { ...base, object: "test1" },
+      { ...base, object: "test1", event: { full: true } },
+      { ...base, object: "test3", event: { full: true } }
+    ]);
+    // A source that ends keeps its last value
+    assert.deepStrictEqual(seen.at(-1), { ...base, object: "test3", event: { full: true } });
+    assert.strictEqual(actions.length, 0);
+    assert.strictEqual(emitter.listenerCount("test") + emitter.listenerCount("test2"), 0);
+  }
+
+  @test
+  async theLastValueIsSent() {
+    const seen: any[] = [];
+    const iterator = MergedIterator.iterate({ late: new Promise(resolve => setImmediate(() => resolve("value"))) });
+    for await (const value of iterator) seen.push({ ...value });
+    assert.deepStrictEqual(seen, [{}, { late: "value" }]);
+  }
+
+  @test
+  async sourcesEndingWhileTheConsumerRuns() {
+    const source = async function* source() {
+      yield 1;
+      yield 2;
+    };
+    const seen: any[] = [];
+    for await (const value of MergedIterator.iterate({ source: source() }, true)) {
+      seen.push(value.source);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.strictEqual(seen.at(-1), 2);
+  }
+
+  @test
+  async mergedValuesAreTransformed() {
+    let ended: () => void;
+    const end = new Promise<void>(resolve => (ended = resolve));
+    const short = async function* short() {
+      yield 1;
+      yield 2;
+      ended();
+    };
+    const long = async function* long() {
+      await end;
+      yield 3;
+    };
+    const seen: any[] = [];
+    const transform = (n?: number) => (n === undefined ? "end" : n * 10);
+    for await (const value of MergedIterator.iterate({ short: short(), long: long() }, false, transform)) {
+      seen.push({ ...value });
+    }
+    assert.ok(seen.some(value => value.short === 20 && value.long === undefined));
+    // Without `ignoreUndefined`, the end of a source is a value too
+    assert.deepStrictEqual(seen.at(-1), { short: "end", long: "end" });
   }
 }
+
+export { IteratorsTest };

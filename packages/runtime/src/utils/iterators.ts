@@ -191,6 +191,7 @@ export class MergedIterator {
           attr,
           value: (async () => {
             res[i] = await data[i];
+            available = true;
             delete asyncs[i];
           })(),
           type: "promise"
@@ -200,13 +201,14 @@ export class MergedIterator {
       }
     }
     yield res;
-    while (Object.keys(asyncs).length) {
+    while (available || Object.keys(asyncs).length) {
       if (available) {
-        yield res;
+        // Before the yield: a source can send a value, or end, while the consumer runs
         available = false;
+        yield res;
+        continue;
       }
-      const p = Object.keys(asyncs).map(i => asyncs[i].value);
-      await Promise.race(p);
+      await Promise.race(Object.keys(asyncs).map(i => asyncs[i].value));
     }
   }
 }

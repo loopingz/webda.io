@@ -1,186 +1,376 @@
-import { suite, test } from "@testdeck/mocha";
-import { Service } from "@webda/core";
-import { WebdaSimpleTest } from "@webda/core/lib/test";
-import * as assert from "assert";
-import Sinon from "sinon";
-import { ClusterService } from "./cluster.service.js";
+import { suite, test } from "@webda/test";
+import * as assert from "node:assert";
+import {
+  CoreModel,
+  installConfigurationFactories,
+  PubSubService,
+  Service,
+  ServiceParameters,
+  useRouter,
+  useService
+} from "@webda/core";
+import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
+import { ClusterMessage, ClusterService, ClusterServiceParameters } from "./cluster.service.js";
 
-class FakePubSub extends Service {
-  consume() {}
-  sendMessage() {}
+/**
+ * Delivers every message to every subscriber, serialized as a real one does
+ */
+class MemoryPubSub extends PubSubService<ClusterMessage> {
+  sent: ClusterMessage[] = [];
+  subscribers: Set<(event: ClusterMessage) => Promise<void>> = new Set();
+  rejects: ((reason: any) => void)[] = [];
 
+  /** @override */
+  async sendMessage(event: ClusterMessage): Promise<void> {
+    const message = JSON.stringify(event);
+    this.sent.push(JSON.parse(message));
+    for (const subscriber of this.subscribers) await subscriber(JSON.parse(message));
+  }
+
+  /** @override */
+  async size(): Promise<number> {
+    return 0;
+  }
+
+  /** @override */
+  consume(callback: (event: ClusterMessage) => Promise<void>): any {
+    this.subscribers.add(callback);
+    let cancel: any;
+    const subscription = new Promise((_, reject) => {
+      this.rejects.push(reject);
+      cancel = async () => {
+        this.subscribers.delete(callback);
+        reject("Cancelled");
+      };
+    });
+    return Object.assign(subscription, { cancel });
+  }
+}
+
+/**
+ * A service sharing its events
+ */
+class Forwarding extends Service {
+  /** @override */
   getClientEvents(): string[] {
-    return ["plop", "Store.PartialUpdated"];
+    return ["shared", "Store.PartialUpdated"];
+  }
+}
+
+/**
+ * Another member of the cluster, in the same process
+ */
+class OtherMember extends ClusterService {
+  /** @override */
+  resolve(): this {
+    super.resolve();
+    this.emitterId = "other";
+    return this;
+  }
+}
+
+/**
+ * A model sharing its events
+ */
+class SharedModel extends CoreModel {
+  /** @returns the events sent to the other members */
+  static getClientEvents(): string[] {
+    return ["Shared"];
+  }
+}
+
+/**
+ * @param check - condition to wait for
+ */
+async function until(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 1000 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(check(), "timed out");
+}
+
+/** An application with one or two members on the same pub/sub */
+abstract class ClusterTest extends WebdaApplicationTest {
+  /** @returns the cluster services */
+  abstract members(): any;
+
+  getTestConfiguration(): any {
+    return {
+      parameters: {},
+      services: {
+        PubSub: { type: "Test/PubSub" },
+        Forwarding: { type: "Test/Forwarding" },
+        Models: { type: "Webda/MemoryStore" },
+        ...this.members()
+      }
+    };
+  }
+
+  async tweakApp(app: any): Promise<void> {
+    await super.tweakApp(app);
+    installConfigurationFactories(ClusterService, ClusterServiceParameters);
+    installConfigurationFactories(OtherMember, ClusterServiceParameters);
+    installConfigurationFactories(MemoryPubSub, ServiceParameters);
+    installConfigurationFactories(Forwarding, ServiceParameters);
+    app.addModda("Webda/ClusterService", ClusterService);
+    app.addModda("Test/OtherMember", OtherMember);
+    app.addModda("Test/PubSub", MemoryPubSub);
+    app.addModda("Test/Forwarding", Forwarding);
+    app.addModel("Test/SharedModel", SharedModel, {
+      ...app.getModel("Webda/User").Metadata,
+      Identifier: "Test/SharedModel",
+      Plural: "SharedModels",
+      Subclasses: [],
+      Relations: {},
+      Schemas: {},
+      Actions: {}
+    });
+    (SharedModel as any).registerSerializer(true, "Test/SharedModel");
+  }
+
+  async beforeAll(): Promise<void> {
+    process.env.CLUSTER_ZONE = "a";
+    try {
+      await super.beforeAll();
+    } finally {
+      delete process.env.CLUSTER_ZONE;
+    }
+    useRouter().remapRoutes();
+  }
+
+  get pubSub(): MemoryPubSub {
+    return useService("PubSub" as any) as any;
+  }
+  get cluster(): any {
+    return useService("Cluster" as any);
+  }
+  get other(): any {
+    return useService("Other" as any);
+  }
+
+  /**
+   * @param message - what a member called "remote" sends
+   */
+  async receive(message: Partial<ClusterMessage>): Promise<void> {
+    await this.cluster.handleMessage({ emitterId: "remote", emitter: "", time: Date.now(), data: {}, ...message });
   }
 }
 
 @suite
-class ClusterServiceTest extends WebdaSimpleTest {
-  service: ClusterService;
-  pubsub: FakePubSub;
+class ClusterServiceTest extends ClusterTest {
+  members() {
+    return {
+      Cluster: { type: "Webda/ClusterService", keepAlive: 100000, url: "/ready" },
+      Other: { type: "Test/OtherMember", keepAlive: 100000 }
+    };
+  }
 
   @test
-  async test() {
-    process.env["CLUSTER_SERVICE"] = "Cluster";
-    const CoreModel = this.webda.getModels()["Webda/CoreModel"];
-    CoreModel.getClientEvents = () => ["test"];
-    this.pubsub = this.registerService(await new FakePubSub(this.webda, "PubSub", {}).resolve().init());
-    this.service = this.registerService(
-      await new ClusterService(this.webda, "Cluster", { keepAlive: 10 }).resolve().init()
+  async membersKnowEachOther() {
+    const { emitterId } = this.cluster;
+    await this.cluster.updateCluster();
+    await this.other.updateCluster();
+    assert.deepStrictEqual(Object.keys(this.cluster.getMembers()).sort(), [emitterId, "other"].sort());
+    assert.strictEqual(this.other.members[emitterId].ZONE, "a");
+    assert.strictEqual(this.other.members[emitterId].id, emitterId);
+
+    this.cluster.setMemberInfo({ plop: true });
+    assert.strictEqual(this.cluster.nodeData.ZONE, "a");
+    await this.cluster.updateCluster();
+    assert.strictEqual(this.other.members[emitterId].plop, true);
+    this.cluster.setMemberInfo({ only: true }, true);
+    await this.cluster.updateCluster();
+    const { lastSeen, ...info } = this.other.members[emitterId];
+    assert.deepStrictEqual(info, { only: true });
+    assert.ok(lastSeen > 0);
+    this.cluster.setMemberInfo();
+    assert.deepStrictEqual(this.cluster.nodeData, { only: true });
+  }
+
+  @test
+  async aLostMemberComesBackWhenItIsAlive() {
+    const { emitterId } = this.cluster;
+    await this.other.updateCluster();
+    await this.cluster.updateCluster();
+    const gauge = async () => (await this.cluster.metrics.members.get()).values[0].value;
+    const count = await gauge();
+    this.cluster.members.lost = { lastSeen: 1 };
+    this.pubSub.sent.length = 0;
+    await this.cluster.updateCluster();
+    assert.strictEqual(this.cluster.members.lost, undefined);
+    assert.ok(this.cluster.members.other);
+    assert.strictEqual(await gauge(), count - 1);
+    assert.deepStrictEqual(
+      this.pubSub.sent.filter(m => m.event === "ClusterService.MemberRemoved").map(m => [m.emitterId, m.data]),
+      [[emitterId, { emitterId: "lost" }]]
     );
-    assert.strictEqual(this.service.nodeData["SERVICE"], "Cluster");
-    this.service.setMemberInfo({ plop: true });
-    assert.strictEqual(this.service.nodeData["SERVICE"], "Cluster");
-    assert.strictEqual(this.service.nodeData["plop"], true);
-    this.service.setMemberInfo({ plop: true }, true);
-    assert.strictEqual(this.service.nodeData["SERVICE"], undefined);
-    assert.strictEqual(this.service.nodeData["plop"], true);
-    await this.service["handleMessage"]({
-      emitterId: "testor",
-      type: "cluster",
-      event: "ClusterService.MemberKeepAlive",
-      emitter: "",
-      time: Date.now(),
-      data: {
-        emitterId: "testor",
-        customData: true
-      }
-    });
-    assert.strictEqual(this.service.members["testor"]?.customData, true);
-    delete this.service.members["testor"];
-    assert.strictEqual(this.service.ready(), false);
-    let ctx = await this.newContext();
-    await this.service.readyEndpoint(ctx);
-    assert.strictEqual(ctx.statusCode, 503);
 
-    // Test update cluster
-    this.service.members["test"] = { lastSeen: 10 };
-    this.service.members["test2"] = { lastSeen: Date.now() };
-    await this.service.updateCluster();
-    assert.strictEqual(Object.keys(this.service.getMembers()).length, 2);
+    // A member that is told lost answers
+    this.other.members[emitterId].lastSeen = 1;
+    this.pubSub.sent.length = 0;
+    await this.other.updateCluster();
+    await until(() => this.other.members[emitterId] !== undefined);
+    assert.ok(
+      this.pubSub.sent.some(m => m.emitterId === emitterId && m.event === "ClusterService.MemberKeepAlive"),
+      "keep alive sent again"
+    );
+  }
 
-    this.webda.emit("Webda.Init.Services");
-
-    await this.webda.getRegistry().save({
-      test: "ok",
-      uuid: "plop"
-    });
-
-    await this.sleep(20);
-    await this.nextTick();
-    ctx = await this.newContext();
-    await this.service.readyEndpoint(ctx);
-    assert.strictEqual(ctx.statusCode, 200);
-
-    // Emit
-    CoreModel.emit(<any>"test", undefined);
-    this.pubsub.emit("plop", {});
-    // Hit the force one
-    this.service.members = {};
-    this.service.sendMessage({});
-
-    // Handle message
-
-    const stub = Sinon.stub(this.service, "updateCluster").callsFake(async () => {});
-    await this.service["handleMessage"]({
-      emitterId: "testor",
-      type: "cluster",
-      event: "ClusterService.MemberRemoved",
-      emitter: "",
-      time: Date.now(),
-      data: {
-        emitterId: this.service.emitterId
-      }
-    });
-
-    await this.service["handleMessage"]({
-      emitterId: this.service.emitterId,
-      type: "cluster",
-      event: "ClusterService.MemberRemoved",
-      emitter: "",
-      time: Date.now(),
-      data: {
-        emitterId: this.service.emitterId
-      }
-    });
-    assert.strictEqual(stub.callCount, 1);
-    stub.restore();
-    const logStub = Sinon.stub(this.service, "log").callsFake(() => {});
-    this.service.models["fake"] = <any>{
-      emit: Sinon.stub().callsFake(() => {})
-    };
-    this.service.services["fake"] = <any>{
-      emit: Sinon.stub().callsFake(() => {})
-    };
-    this.service.stores["fake"] = <any>{
-      emitStoreEvent: Sinon.stub().callsFake(() => {})
-    };
-
-    // Test the out of sync
-    for (const type of ["Model", "Store", "Service"]) {
-      this.service.hasCodeSyncAlert = false;
-      await this.service["handleMessage"]({
-        emitterId: "testor",
-        type: <any>type.toLowerCase(),
-        event: "",
-        emitter: "unknown",
-        time: Date.now(),
-        data: {}
-      });
-      assert.deepStrictEqual(logStub.args[0], ["WARN", `${type} not found unknown - code is probably out of sync`]);
-      if (type !== "Store") {
-        await this.service["handleMessage"]({
-          emitterId: "testor",
-          type: <any>type.toLowerCase(),
-          event: "Test",
-          emitter: "fake",
-          time: Date.now(),
-          data: { plop: true }
-        });
-        assert.deepStrictEqual(this.service[type.toLowerCase() + "s"]["fake"].emit.args[0], [
-          "Test",
-          { emitterId: "testor", plop: true }
-        ]);
-      }
-      logStub.resetHistory();
+  @test
+  async eventsReachTheOtherMembersOnce() {
+    await this.other.updateCluster();
+    await this.cluster.updateCluster();
+    const received: any[] = [];
+    const service: any = useService("Forwarding" as any);
+    const store: any = useService("Models" as any);
+    const repository: any = (SharedModel as any).getRepository();
+    service.on("shared", (data: any) => received.push(["service", data]));
+    store.on("Store.Updated", (data: any) => received.push(["store", data]));
+    repository.on("Shared", (data: any) => received.push(["model", data]));
+    for (const [type, emitter, event] of [
+      ["service", service, "shared"],
+      ["store", store, "Store.Updated"],
+      ["model", repository, "Shared"]
+    ] as [string, any, string][]) {
+      received.length = 0;
+      this.pubSub.sent.length = 0;
+      await emitter.emit(event, { id: 1 });
+      // Each member forwards what was emitted here, and gives what the other one sent: never forwarded again
+      await until(() => received.length === 3);
+      assert.deepStrictEqual(
+        received.filter(([, data]) => !data.emitterId),
+        [[type, { id: 1 }]]
+      );
+      assert.deepStrictEqual(
+        received
+          .map(([, data]) => data.emitterId)
+          .filter(Boolean)
+          .sort(),
+        [this.cluster.emitterId, "other"].sort()
+      );
+      assert.deepStrictEqual(
+        this.pubSub.sent.map(m => [m.type, m.event]),
+        Array(2).fill([type, event])
+      );
     }
-    await this.service["handleMessage"]({
-      emitterId: "testor",
-      type: "store",
-      event: "Test",
-      emitter: "fake",
-      time: Date.now(),
-      data: { plop: true }
-    });
+    // The events of the stores are not forwarded a second time as those of a service
+    this.pubSub.sent.length = 0;
+    await service.emit("Store.PartialUpdated", { id: 2 });
+    assert.deepStrictEqual(this.pubSub.sent, []);
 
-    // @ts-ignore
-    assert.deepStrictEqual(this.service.stores["fake"].emitStoreEvent.args[0], [
-      "Test",
-      { emitterId: "testor", plop: true }
-    ]);
+    // Nobody to tell
+    const { members } = this.cluster;
+    this.cluster.members = {};
+    await this.cluster.sendMessage({ type: "service", event: "shared", data: {} });
+    assert.deepStrictEqual(this.pubSub.sent, []);
+    await this.cluster.sendMessage({ type: "service", event: "shared" }, true);
+    assert.deepStrictEqual(this.pubSub.sent[0].data, {});
+    this.cluster.members = members;
+  }
 
-    // Subsequent unknown model/service events with hasCodeSyncAlert=true or unsyncCodeAlert=false must not throw
-    this.service["hasCodeSyncAlert"] = true;
-    for (const type of ["model", "store", "service"] as const) {
-      await this.service["handleMessage"]({
-        emitterId: "testor",
-        type,
-        event: "",
-        emitter: "unknown",
-        time: Date.now(),
-        data: {}
-      });
-    }
-    this.service.getParameters().unsyncCodeAlert = false;
-    for (const type of ["model", "store", "service"] as const) {
-      await this.service["handleMessage"]({
-        emitterId: "testor",
-        type,
-        event: "",
-        emitter: "unknown",
-        time: Date.now(),
-        data: {}
-      });
+  @test
+  async aMessageOfAnotherVersionOnlyShowsTheMember() {
+    this.pubSub.sent.length = 0;
+    await this.receive({ emitterId: "newer", type: "unknown" as any, event: "a" });
+    assert.ok(this.cluster.getMembers().newer.lastSeen > 0);
+    assert.deepStrictEqual(
+      this.pubSub.sent.map(m => m.event),
+      ["ClusterService.MemberAdded"]
+    );
+    delete this.cluster.members.newer;
+  }
+
+  @test
+  async anUnknownEmitterIsReported() {
+    const { log } = this.cluster;
+    const warnings: string[] = [];
+    this.cluster.log = (level: string, message: string) => level === "WARN" && warnings.push(message);
+    try {
+      for (const type of ["Model", "Store", "Service"]) {
+        const message = { type: type.toLowerCase() as any, emitter: "Unknown", event: "a" };
+        const warning = `${type} not found Unknown - code is probably out of sync`;
+        for (const [alert, expected] of [
+          [undefined, [warning]],
+          [true, [warning, warning]],
+          [false, []]
+        ] as [boolean | undefined, string[]][]) {
+          warnings.length = 0;
+          this.cluster.hasCodeSyncAlert = false;
+          this.cluster.getParameters().unsyncCodeAlert = alert;
+          await this.receive(message);
+          await this.receive(message);
+          assert.deepStrictEqual(warnings, expected, `${type} ${alert}`);
+        }
+      }
+    } finally {
+      this.cluster.log = log;
+      this.cluster.getParameters().unsyncCodeAlert = undefined;
     }
   }
+
+  @test
+  async theEndpointTellsWhenItIsReady() {
+    const context: any = await this.newContext();
+    assert.deepStrictEqual(await this.http({ url: "/ready", context }), { ready: true });
+    assert.strictEqual(this.cluster.ready(), true);
+    this.cluster._ready = false;
+    await this.http({ url: "/ready", context });
+    assert.strictEqual(context.statusCode, 503);
+    this.cluster._ready = true;
+  }
+
+  @test
+  parameters() {
+    const params = new ClusterServiceParameters().load();
+    assert.deepStrictEqual([params.keepAlive, params.ttl, params.pubsub], [30000, 60000, "PubSub"]);
+    assert.strictEqual(new ClusterServiceParameters().load({ keepAlive: 10 }).ttl, 20);
+  }
 }
+
+@suite
+class ClusterServiceStopTest extends ClusterTest {
+  members() {
+    return { Cluster: { type: "Webda/ClusterService", keepAlive: 10 } };
+  }
+
+  @test
+  async nothingRunsAfterStop() {
+    const keepAlives = () => this.pubSub.sent.filter(m => m.event === "ClusterService.MemberKeepAlive").length;
+    await until(() => keepAlives() > 3);
+    await this.cluster.stop();
+    assert.strictEqual(this.pubSub.subscribers.size, 0);
+    assert.strictEqual(this.cluster.ready(), false);
+    const count = keepAlives();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.strictEqual(keepAlives(), count);
+  }
+
+  @test
+  async aServiceThatDidNotStartIsSkipped() {
+    const core: any = this.webda;
+    const { getServices } = core;
+    core.getServices = () => ({ Missing: undefined });
+    const service = new ClusterService("Second", new ClusterServiceParameters().load());
+    try {
+      await service.init();
+    } finally {
+      core.getServices = getServices;
+    }
+    assert.deepStrictEqual([service.services, service.stores], [{ Missing: undefined }, {}]);
+    assert.strictEqual(service.ready(), false);
+  }
+
+  @test
+  async aBrokenSubscriptionIsLogged() {
+    const errors: any[] = [];
+    const service: any = new ClusterService("Failing", new ClusterServiceParameters().load({ keepAlive: 10 }));
+    assert.strictEqual(await service.stop(), undefined, "stopped before it started");
+    const { log } = this.cluster;
+    this.cluster.log = (...args: any[]) => errors.push(args);
+    this.cluster.subscribe();
+    this.pubSub.rejects.at(-1)!(new Error("Connection lost"));
+    await until(() => errors.some(([level]) => level === "ERROR"));
+    this.cluster.log = log;
+    await this.cluster.stop();
+  }
+}
+
+export { ClusterServiceStopTest, ClusterServiceTest };

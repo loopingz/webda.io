@@ -18,7 +18,14 @@ import { addStubProviders, stubProvidersConfig } from "../test/stubprovider.js";
 import { Authentication } from "../authentication.service.js";
 import { EmailPasswordProvider } from "../email/emailpassword.service.js";
 import { signEmailToken } from "../email/tokens.js";
-import { InvalidMfaCode, MfaAlreadyEnabled, MfaNotEnabled, MfaNotPending, Throttled } from "../errors.js";
+import {
+  InvalidMfaCode,
+  MfaAlreadyEnabled,
+  MfaNotEnabled,
+  MfaNotPending,
+  ReauthenticationRequired,
+  Throttled
+} from "../errors.js";
 import { TotpService } from "./totp.service.js";
 import { SecondFactorService } from "./secondfactor.service.js";
 
@@ -510,7 +517,7 @@ class TotpTest extends AuthTest {
 
     const { ctx } = await this.registerUser();
     ctx.getSession().authAt = Date.now() - 400000;
-    await assert.rejects(() => this.op("User.Mfa.Enroll", { method: "totp" }, ctx), WebdaError.Unauthorized);
+    await rejectsWith(() => this.op("User.Mfa.Enroll", { method: "totp" }, ctx), ReauthenticationRequired);
   }
 
   @test

@@ -140,7 +140,9 @@ class SessionLifetimeTest extends AuthTest {
    * @returns true when Auth.Me answers the user
    */
   async logged(cookie: string): Promise<boolean> {
-    return (await this.req("/auth/me", cookie)).status === 200;
+    const { status } = await this.req("/auth/me", cookie);
+    assert.ok(status < 500, `${status}`);
+    return status === 200;
   }
 
   @test
@@ -353,6 +355,26 @@ class SessionLifetimeTest extends AuthTest {
           }
         }
       }
+    } finally {
+      manager.sessionModel = undefined;
+    }
+  }
+
+  @test
+  async cookieOfARemovedRecordIsAnonymous() {
+    const manager: any = useService("SessionManager" as any);
+    manager.sessionModel = SessionModel.getRepository();
+    try {
+      const reg = await this.register("gone@x.com");
+      assert.ok(await this.logged(reg.cookie));
+      await manager.sessionModel.delete(this.claims(reg.cookie).sub);
+      assert.strictEqual(await this.logged(reg.cookie), false);
+      assert.strictEqual((await this.req("/auth/providers", reg.cookie)).status, 200);
+      const again = await this.login("gone@x.com", reg.cookie);
+      assert.strictEqual(again.status, 200);
+      assert.notStrictEqual(this.claims(again.cookie).sub, this.claims(reg.cookie).sub);
+      assert.ok(await this.logged(again.cookie));
+      assert.strictEqual(await this.logged(reg.cookie), false);
     } finally {
       manager.sessionModel = undefined;
     }

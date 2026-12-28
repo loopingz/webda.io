@@ -245,8 +245,7 @@ follow, whatever the configuration:
 
 <a id="account-access"></a>**Show what the account has when the address is verified.** `Auth.Email.Verify` answers with its
 `identities` (`provider`, `providerUid`, `email`, `verifiedAt`) and `secondFactors`. `redirects.verified` only receives
-how many there are (`&identities=2&secondFactors=1`), since the address of a page ends up in histories and logs: the page
-reads them with `Auth.Idents`. Ask the user to remove what they did not add (`Auth.Unlink`, `User.Mfa.Disable`) and, if
+how many there are (`&identities=2&secondFactors=1`), since the address of a page ends up in histories and logs: the page reads the identities with `Auth.Idents`. Only the answer of `Auth.Email.Verify` lists the second factors. Ask the user to remove what they did not add (`Auth.Unlink`, `User.Mfa.Disable`) and, if
 there is something, to choose a new password and to end the other sessions (`Auth.LogoutAll`): somebody else opened or
 used the account.
 
@@ -580,8 +579,7 @@ they come from, a second factor changes `mfaAt` only, and a client certificate, 
 MCP server have none. What needs a recent login (`reauthMaxAge`: linking an identity, enrolling a second factor, managing
 the encryption keys) therefore asks a mobile or single page client to log in again after a while, refreshed or not.
 Refresh tokens issued before the upgrade have no login time: they still refresh, and count as an old login. Code that
-rebuilds a session from a stored credential sets `session.authAt` to the time of the real login after `session.login()`,
-or deletes it.
+rebuilds a session from a stored credential sets `session.authAt` to the time of the real login after `session.login()`, or deletes it. An OAuth client cannot ask for a new login: the authorization endpoint knows neither `prompt=login` nor `max_age`, the user logs out of the browser session first.
 
 ### Lifetime and end of a cookie session
 
@@ -669,7 +667,7 @@ Configure each attribute under `models.<Model>.behaviors.<attribute>`, independe
 ### Authentication Flow
 
 1. **Enrollment**:
-   - `POST users/{uuid}/mfa.enroll` with `{ method: "totp" }` requires an active logged-in session (and requires reauthentication if the session is older than `reauthMaxAge`).
+   - `POST users/{uuid}/mfa.enroll` with `{ method: "totp" }` requires an active logged-in session (`REAUTHENTICATION_REQUIRED` if the login is older than `reauthMaxAge`).
    - Returns `{ secret, uri }` where `uri` is a standard `otpauth://totp/...` URI ready for QR code rendering.
 2. **Confirmation**:
    - `POST users/{uuid}/mfa.confirm` with `{ method: "totp", code: "123456" }`.
@@ -957,32 +955,32 @@ end the sessions of `userId` created before the event.
 
 ## Errors
 
-| Code                        | HTTP | Meaning                                                                                                       |
-| --------------------------- | ---- | ------------------------------------------------------------------------------------------------------------- |
-| `ACCOUNT_EXISTS`            | 409  | An account owns this email, log in to link                                                                    |
-| `ACCOUNT_UNVERIFIED`        | 409  | An account that never verified this email exists, recover its password                                        |
-| `REAUTHENTICATION_REQUIRED` | 401  | The login of the session is too old to add an identity or an address, or to abandon the account: log in again |
-| `IDENT_LINKED_ELSEWHERE`    | 409  | The ident belongs to another user                                                                             |
-| `IDENT_CONFLICT`            | 409  | A v3 ident upgrades onto a key another user holds                                                             |
-| `LAST_LOGIN_METHOD`         | 409  | The last login method cannot be removed                                                                       |
-| `INVALID_CREDENTIALS`       | 403  | Wrong email or password                                                                                       |
-| `REGISTRATION_DISABLED`     | 403  | Automatic registration is off                                                                                 |
-| `EMAIL_DOMAIN_NOT_ALLOWED`  | 403  | The provider policy refuses this email (domain, or not verified)                                              |
-| `TOKEN_INVALID`             | 403  | Malformed, wrong purpose, revoked or reused token                                                             |
-| `TOKEN_EXPIRED`             | 410  | Expired emailed token                                                                                         |
-| `THROTTLED`                 | 429  | Too many attempts, or a mail was sent too recently                                                            |
-| `PASSWORD_BUSY`             | 503  | Too many password hashes are waiting, retry later                                                             |
-| `INVALID_MFA_CODE`          | 401  | Invalid, replayed, or unrecognised MFA verification or recovery code                                          |
-| `MFA_NOT_ENABLED`           | 400  | MFA (or specific method) is not enabled for the user                                                          |
-| `MFA_ALREADY_ENABLED`       | 409  | Factor method is already enabled for the user                                                                 |
-| `MFA_NOT_PENDING`           | 401  | Session is neither logged in nor pending second factor verification                                           |
-| `MFA_REQUIRED`              | 403  | The operation has `maxMfaAge` and the user has no second factor                                               |
-| `MFA_STEP_UP_REQUIRED`      | 401  | Second factor older than `maxMfaAge`, `details.maxAge` in seconds                                             |
-| `INVALID_PHONE`             | 400  | The SMS enrollment phone is not an E.164 number (`+` country code)                                            |
-| `PASSWORD_POLICY`           | 400  | The password does not satisfy the policy                                                                      |
-| `INVALID_IDENT`             | 400  | Malformed ident                                                                                               |
-| `UNSUPPORTED_MEDIA_TYPE`    | 415  | `Auth.<Provider>.Token` called without a JSON body                                                            |
-| `BAD_REQUEST`               | 400  | `complete()` called for a provider name that is not registered                                                |
+| Code                        | HTTP | Meaning                                                                                                                                                                             |
+| --------------------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ACCOUNT_EXISTS`            | 409  | An account owns this email, log in to link                                                                                                                                          |
+| `ACCOUNT_UNVERIFIED`        | 409  | An account that never verified this email exists, recover its password                                                                                                              |
+| `REAUTHENTICATION_REQUIRED` | 401  | The login of the session is too old to add an identity or an address, enroll a second factor, use the encryption keys or abandon the account: log in again, a refresh is not enough |
+| `IDENT_LINKED_ELSEWHERE`    | 409  | The ident belongs to another user                                                                                                                                                   |
+| `IDENT_CONFLICT`            | 409  | A v3 ident upgrades onto a key another user holds                                                                                                                                   |
+| `LAST_LOGIN_METHOD`         | 409  | The last login method cannot be removed                                                                                                                                             |
+| `INVALID_CREDENTIALS`       | 403  | Wrong email or password                                                                                                                                                             |
+| `REGISTRATION_DISABLED`     | 403  | Automatic registration is off                                                                                                                                                       |
+| `EMAIL_DOMAIN_NOT_ALLOWED`  | 403  | The provider policy refuses this email (domain, or not verified)                                                                                                                    |
+| `TOKEN_INVALID`             | 403  | Malformed, wrong purpose, revoked or reused token                                                                                                                                   |
+| `TOKEN_EXPIRED`             | 410  | Expired emailed token                                                                                                                                                               |
+| `THROTTLED`                 | 429  | Too many attempts, or a mail was sent too recently                                                                                                                                  |
+| `PASSWORD_BUSY`             | 503  | Too many password hashes are waiting, retry later                                                                                                                                   |
+| `INVALID_MFA_CODE`          | 401  | Invalid, replayed, or unrecognised MFA verification or recovery code                                                                                                                |
+| `MFA_NOT_ENABLED`           | 400  | MFA (or specific method) is not enabled for the user                                                                                                                                |
+| `MFA_ALREADY_ENABLED`       | 409  | Factor method is already enabled for the user                                                                                                                                       |
+| `MFA_NOT_PENDING`           | 401  | Session is neither logged in nor pending second factor verification                                                                                                                 |
+| `MFA_REQUIRED`              | 403  | The operation has `maxMfaAge` and the user has no second factor                                                                                                                     |
+| `MFA_STEP_UP_REQUIRED`      | 401  | Second factor older than `maxMfaAge`, `details.maxAge` in seconds                                                                                                                   |
+| `INVALID_PHONE`             | 400  | The SMS enrollment phone is not an E.164 number (`+` country code)                                                                                                                  |
+| `PASSWORD_POLICY`           | 400  | The password does not satisfy the policy                                                                                                                                            |
+| `INVALID_IDENT`             | 400  | Malformed ident                                                                                                                                                                     |
+| `UNSUPPORTED_MEDIA_TYPE`    | 415  | `Auth.<Provider>.Token` called without a JSON body                                                                                                                                  |
+| `BAD_REQUEST`               | 400  | `complete()` called for a provider name that is not registered                                                                                                                      |
 
 Importable from `@webda/auth` (`AccountExists`, `Throttled`, `InvalidMfaCode`, `MfaNotEnabled`, ...).
 

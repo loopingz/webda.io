@@ -8,6 +8,7 @@ export {
   MfaRequired,
   MfaStepUpRequired,
   PasswordPolicyError,
+  ReauthenticationRequired,
   Throttled,
   TokenInvalid
 } from "@webda/core";
@@ -53,17 +54,6 @@ export class IdentConflict extends WebdaError.HttpError {
    */
   constructor(message: string = "Upgraded ident key already belongs to another user") {
     super(message, 409);
-  }
-}
-
-/** The login of the session is too old for this change (401) */
-export class ReauthenticationRequired extends WebdaError.HttpError {
-  /**
-   * Create a new ReauthenticationRequired instance
-   * @param message - error message
-   */
-  constructor(message: string = "Reauthentication required") {
-    super(message, 401);
   }
 }
 

@@ -3,7 +3,7 @@ import { Parameters } from "../application/parameters.js";
 import { useBehaviorParameters } from "../application/modelconfiguration.js";
 import { runAsSystem, useContext } from "../contexts/execution.js";
 import * as WebdaError from "../errors/errors.js";
-import { Throttled } from "../errors/mfa.js";
+import { Throttled, ReauthenticationRequired } from "../errors/mfa.js";
 import { SealedFormatError } from "../errors/sealed.js";
 import { b64u, fingerprint, type EscrowBlob, type KeyringBlob, type PublicKeyEntry } from "../sealed/index.js";
 import type { JsonWebKey } from "../sealed/encoding.js";
@@ -444,7 +444,7 @@ export class UserKeys {
     const session = useContext().getSession();
     const { reauthMaxAge } = this.getParameters();
     if (reauthMaxAge && (!session?.authAt || Date.now() - session.authAt > reauthMaxAge * 1000)) {
-      throw new WebdaError.Unauthorized("Reauthentication required");
+      throw new ReauthenticationRequired();
     }
     if (owner.mfa?.isEnabled?.() && session.mfa !== "verified") {
       throw new WebdaError.Unauthorized("Verified MFA login required");

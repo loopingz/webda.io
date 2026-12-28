@@ -340,8 +340,7 @@ An email address belongs to an account only once proven (a link received by mail
   failure redirect) when the session logged in more than `reauthMaxAge` seconds ago (parameter of `Authentication`, default
   300; 0 restores the earlier behaviour) or has no `authAt`. **`Auth.Refresh` no longer counts as a login**: a
   Bearer client logs in again for these operations, for the enrolment of a second factor and for the encryption keys,
-  and a refresh token issued before the upgrade counts as an old login. Same thing for a token obtained with an OAuth
-  code. Send the user to the login, then to the link again. A
+  and a refresh token issued before the upgrade counts as an old login. Same thing for a token obtained with an OAuth code. `User.Mfa.Enroll` and the encryption keys now answer `REAUTHENTICATION_REQUIRED` too, instead of `UNAUTHORIZED`. Send the user to the login, then to the link again. A
   verification link opened with an older session redirects to `redirects.confirm` with that reason and its token.
 - An address never proven, on an account that has a proven identity, still logs in with its password but does not recover
   the account any more, see [Existing unverified accounts](#existing-unverified-accounts).

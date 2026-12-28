@@ -559,7 +559,7 @@ class UserKeysTest extends WebdaApplicationTest {
     const alice = await this.newUser("alice");
     const m = await this.material(alice);
     const stale = { authAt: Date.now() - 301000 };
-    const unauthorized = (e: any) => e.getResponseCode() === 401 && /Reauthentication required/.test(e.message);
+    const unauthorized = (e: any) => e.getResponseCode() === 401 && e.code === "REAUTHENTICATION_REQUIRED";
     await assert.rejects(() => this.op(alice, alice, "Setup", m, stale), unauthorized);
     await assert.rejects(() => this.op(alice, alice, "Setup", m, { authAt: undefined }), unauthorized);
     await this.op(alice, alice, "Setup", m);

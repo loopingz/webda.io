@@ -1054,7 +1054,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       mfa.getParameters().reauthMaxAge &&
       (!session.authAt || Date.now() - session.authAt > mfa.getParameters().reauthMaxAge * 1000)
     ) {
-      throw new WebdaError.Unauthorized("Reauthentication required");
+      throw new ReauthenticationRequired();
     }
     let result: any;
     try {

@@ -267,11 +267,13 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
     this.resourceRegistry = this.parameters.resources
       ? new ResourceRegistry(this.parameters.resources.models)
       : undefined;
+    await this.sessions?.closeAll();
     this.sessions = new McpSessionManager(this.parameters.sessionTimeout * 1000);
     this.refreshRegistries();
     if (this.parameters.url !== false) {
       this.addRoute(this.parameters.url, ["GET", "POST", "DELETE"], this.handleHttp, { hidden: true } as any);
     }
+    clearInterval(this.evictTimer);
     this.evictTimer = setInterval(() => void this.sessions.evictIdle(), 60_000);
     this.evictTimer.unref();
     return this;

@@ -74,6 +74,12 @@ export class Order extends UuidModel {
 `models` selects what a `DomainService` exposes: `["*"]` by default, a list of identifiers, or exclusions
 (`"!MyApp/Leaflet"`). A list of exclusions only means every other model.
 
+- **A name without namespace is the model of the application, else the one of the framework**: `User` is `MyApp/User` when
+  it exists, `Webda/User` otherwise. The same holds for the exclusions (`"!User"`).
+- **A model of the framework is only served by name** in an application with its own namespace: `["*", "User"]` serves
+  `Webda/User` too. When the application has its own `User`, it is the one served, and `Webda/User` cannot be.
+- **A name that has no effect logs a warning at the start**: it matches no model, or the one that the application
+  replaced. Correct an exclusion first: the model it was meant for is still served. A pattern, `*` apart, matches nothing.
 - **An exclusion of a `DomainService` holds for every service of the application**, `GraphQLService` included. A service
   that should expose the model anyway lists it by name (`["*", "MyApp/Leaflet"]`), and its operations are then served by
   every transport. Otherwise the start logs a warning naming both services.

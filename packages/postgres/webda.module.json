@@ -2486,6 +2486,9 @@
         "title": "PostgresRelationalStore"
       },
       "Configuration": "lib/postgresrelationalstore.service:PostgresRelationalParameters",
+      "capabilities": [
+        "store"
+      ],
       "commands": {
         "postgres import": {
           "description": "Import the rows of models from a JSONB PostgresStore into the relational tables",

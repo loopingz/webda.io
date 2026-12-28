@@ -391,23 +391,28 @@ export abstract class OAuthProvider<
     const name = `${this.constructor.name} '${this.getName()}'`;
     const params = this.parameters;
     if (!params.client_id) {
-      throw new Error(`${name} requires the 'client_id' parameter`);
+      throw new WebdaError.FatalInitError(`${name} requires the 'client_id' parameter`);
     }
     if (this.requiresClientSecret() && !params.client_secret) {
-      throw new Error(`${name} requires the 'client_secret' parameter`);
+      throw new WebdaError.FatalInitError(`${name} requires the 'client_secret' parameter`);
     }
     if (!params.redirects?.failure) {
-      throw new Error(`${name} requires the 'redirects.failure' parameter`);
+      throw new WebdaError.FatalInitError(`${name} requires the 'redirects.failure' parameter`);
     }
     if (!useDynamicService("Authentication")) {
-      throw new Error(`${name} requires the Authentication service`);
+      throw new WebdaError.FatalInitError(`${name} requires the Authentication service`);
     }
     if (!params.redirect_uri) {
-      this.log("WARN", `${name}: 'redirect_uri' is not set, only the logins on a loopback host are started`);
+      this.log(
+        "WARN",
+        `The parameter 'redirect_uri' of ${name} is not set, only the logins on a loopback host are started`
+      );
     }
     for (const uri of params.authorized_uris ?? []) {
       if (!parseHttpUrl(uri)) {
-        throw new Error(`${name}: authorized_uris entries must be absolute http(s) urls, got '${uri}'`);
+        throw new WebdaError.FatalInitError(
+          `${name}: authorized_uris entries must be absolute http(s) urls, got '${uri}'`
+        );
       }
     }
     return this;

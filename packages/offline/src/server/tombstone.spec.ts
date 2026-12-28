@@ -565,6 +565,7 @@ class TombstoneTest extends SyncTest {
     } finally {
       parameters.resyncInterval = "1d";
       hook.mockRestore();
+      await this.sync.init();
     }
   }
 

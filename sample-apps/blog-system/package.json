@@ -11,7 +11,8 @@
   "author": "Webda Team",
   "repository": "git://github.com/loopingz/webda.io.git",
   "files": [
-    "lib"
+    "lib",
+    "webui"
   ],
   "scripts": {
     "build": "webdac build",

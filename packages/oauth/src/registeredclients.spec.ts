@@ -147,4 +147,13 @@ class RegisteredClientsTest extends OAuthTest {
     assert.strictEqual(res.status, 401);
     assert.strictEqual(res.body.error, "invalid_client");
   }
+
+  @test
+  async anotherInitReplacesTheTimer() {
+    const service: any = useService<any>("OAuthServer");
+    const { sweepTimer: first } = service;
+    await service.init();
+    assert.notStrictEqual(service.sweepTimer, first);
+    assert.strictEqual(first._destroyed, true);
+  }
 }

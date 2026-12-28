@@ -427,6 +427,7 @@ class CertificateProviderTest extends AuthTest {
       (this.webda as any).getService = getService;
     }
     await this.provider.init();
+    await this.provider.init();
     assert.strictEqual((this.provider as any).unsubscribers.length, 1);
     // A resolver registered since is left in place
     const other: any = { resolveCertificate: async () => undefined };

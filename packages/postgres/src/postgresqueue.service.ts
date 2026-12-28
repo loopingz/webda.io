@@ -318,8 +318,7 @@ export default class PostgresQueueService<
   /**
    * Open the LISTEN connection if not already done
    *
-   * It stays open until {@link stop}. If it cannot be opened, the consumers keep polling and the next
-   * {@link consume} tries again.
+   * It stays open until {@link stop}. If it cannot be opened, the consumers keep polling while it reconnects.
    */
   protected listen(): void {
     if (this.listening) return;
@@ -337,10 +336,6 @@ export default class PostgresQueueService<
     this.listener = listener;
     this.listening = listener.connect().catch(err => {
       useLog("WARN", `PostgresQueue cannot LISTEN, falling back to polling: ${(err as Error).message}`);
-      if (this.listener === listener) {
-        this.listener = undefined;
-        this.listening = undefined;
-      }
     });
   }
 
@@ -443,17 +438,18 @@ export default class PostgresQueueService<
   }
 
   /**
+   * Release what a failed `init()` opened, the consumers stay
    * @override
    */
-  async stop(): Promise<void> {
-    this.consumers = 0;
-    this.wakeUp(false);
-    if (this.listener) {
-      const listener = this.listener;
-      this.listener = undefined;
-      this.listening = undefined;
-      await listener.stop();
-    }
+  async retryInit(): Promise<this> {
+    await this.releaseClient();
+    return this.init();
+  }
+
+  /**
+   * Release the connection, or the shared pool
+   */
+  protected async releaseClient(): Promise<void> {
     if (this.client) {
       const client = this.client;
       const owned = this.ownsPool;
@@ -467,6 +463,21 @@ export default class PostgresQueueService<
         });
       }
     }
+  }
+
+  /**
+   * @override
+   */
+  async stop(): Promise<void> {
+    this.consumers = 0;
+    this.wakeUp(false);
+    if (this.listener) {
+      const listener = this.listener;
+      this.listener = undefined;
+      this.listening = undefined;
+      await listener.stop();
+    }
+    await this.releaseClient();
     await super.stop();
   }
 }

@@ -457,4 +457,24 @@ class StoredTest extends WorkflowTestBase {
     assert.strictEqual((await this.instance(startedUuid)).error.code, "Forbidden");
     assert.strictEqual(this.ops.calls.whoAmI, 1);
   }
+
+  @test
+  async listensOnceWhenInitializedAgain() {
+    const service: any = this.service;
+    const prepare = vi.spyOn(service, "prepareStored");
+    try {
+      const reload = service.reloadStored;
+      service.reloadStored = async () => {
+        throw new Error("store down");
+      };
+      await assert.rejects(() => service.init(), /store down/);
+      service.reloadStored = reload;
+      await service.retryInit();
+      prepare.mockClear();
+      await this.save();
+      assert.strictEqual(prepare.mock.calls.length, 1);
+    } finally {
+      prepare.mockRestore();
+    }
+  }
 }

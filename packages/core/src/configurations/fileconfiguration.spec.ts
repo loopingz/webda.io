@@ -194,19 +194,19 @@ class FileConfigurationMissingFileNoDefaultTest extends FileConfigurationAbstrac
     return cfg;
   }
 
-  async beforeEach() {
+  async beforeAll() {
+    // The start is the one of the test
+  }
+
+  @test
+  async stopsTheStart() {
     const filename = __dirname + "/../../test/my-missing-file.json";
     if (existsSync(filename)) {
       unlinkSync(filename);
     }
-    await super.beforeEach();
-  }
-
-  @test
-  async initialLoad() {
-    const auth = useDynamicService<any>("SampleService");
-    //
-    assert.strictEqual(auth.getParameters().email?.text, "Test");
+    const core = await this.buildWebda();
+    await assert.rejects(() => core.init(), /Configuration file not found: .*my-missing-file\.json/);
+    assert.ok(!existsSync(filename));
   }
 }
 

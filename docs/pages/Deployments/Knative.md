@@ -70,9 +70,13 @@ Nothing specific is needed in the application:
 - **Port**: Knative and Cloud Run inject the `PORT` environment variable; the `HttpServer` listens on it when
   its `port` parameter is not set (the configuration always wins over the environment).
 - **Readiness**: the deployer sets `WEBDA_HEALTH_PATH` in the container to `healthPath` (`/healthz`), which
-  enables the probe route of the `HttpServer`. It answers `200 {"status":"ok"}` once `Core` finished `init()`,
-  `503 {"status":"starting"}` before, and `503 {"status":"stopping"}` while the server drains. The route is
-  answered before the routing and needs no authentication. Set `healthPath` to `""` for a TCP probe instead.
+  enables the probe route of the `HttpServer`. It answers `200 {"status":"ok"}` once the application is ready,
+  `503 {"status":"starting"}` before, `503 {"status":"unavailable"}` while a store or a service that protects the
+  application [has failed to start](../Modules/core/Lifecycle.md#when-a-service-does-not-start), and
+  `503 {"status":"stopping"}` while the server drains. Another service that failed keeps `200`. The route is
+  answered before the routing and needs no authentication: the names of the failed services are only in the log, and in
+  `failed` with `webda debug` or `healthDetails: true` (for a path that cannot be reached from outside). Set `healthPath`
+  to `""` for a TCP probe instead: it does not see a service that failed.
 - **Graceful shutdown**: on `SIGTERM`, the CLI stops the `HttpServer`: it refuses new connections, answers
   `503` on the health path and waits for the requests in the web pipeline up to `shutdownGracePeriod` (10s),
   then closes every connection (idle keep-alive, streams kept open after their handler, gRPC streams) and
@@ -92,35 +96,35 @@ Nothing specific is needed in the application:
 Every string accepts the deployment templates (`${package.version}`, `${git.short}`, `${deployment}`,
 `${deployer.name}`, `${env.MY_VAR}`, ...).
 
-| Parameter              | Type                                                  | Default                                        | Description                                                                                                                           |
-| ---------------------- | ----------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `config` / `context`   | string \| object / string                             | default kubeconfig                             | Cluster access, see [Kubernetes](./Kubernetes/Kubernetes.md); `config` can be encrypted with `webda config encrypt`                   |
-| `timeout`              | number                                                | —                                              | Milliseconds before a Kubernetes API request is aborted                                                                               |
-| `platform`             | `"knative"` \| `"cloudrun"`                           | `"knative"`                                    | Adjusts the manifest for Cloud Run, see below                                                                                         |
-| `namespace`            | string                                                | `"default"`                                    | Namespace of the Service (the project on Cloud Run)                                                                                   |
-| `name`                 | string                                                | `"${package.name}"`                            | Name of the Service, sanitized to a DNS-1123 label (`@acme/api` gives `acme-api`)                                                     |
-| `image`                | string                                                | —                                              | Image to deploy, required unless `containerDeployer` provides it; `knative manifest` always needs it                                  |
-| `containerDeployer`    | string                                                | —                                              | Name of a `Webda/ContainerDeployer` unit: `deploy` pushes with it and deploys the digest                                              |
-| `env`                  | object                                                | `{}`                                           | Environment variables, `WEBDA_HEALTH_PATH` is added from `healthPath`                                                                 |
-| `envFrom`              | `{ secretRef?, configMapRef?, prefix? }[]`            | `[]`                                           | Secrets and ConfigMaps loaded as environment variables                                                                                |
-| `minScale`             | number                                                | `0`                                            | `autoscaling.knative.dev/min-scale`: `0` scales to zero when idle                                                                     |
-| `maxScale`             | number                                                | —                                              | `autoscaling.knative.dev/max-scale`                                                                                                   |
-| `target`               | number                                                | —                                              | `autoscaling.knative.dev/target`: concurrent requests per replica the autoscaler aims for                                             |
-| `containerConcurrency` | number                                                | `0`                                            | Hard limit of concurrent requests per replica, `0` for unlimited (Node handles concurrency, do not use `1`)                           |
-| `timeoutSeconds`       | number                                                | `300`                                          | Request timeout of the revision                                                                                                       |
-| `resources`            | `{ limits?, requests? }`                              | —                                              | Compute resources of the container                                                                                                    |
-| `port`                 | number                                                | `8080`                                         | `containerPort`, injected as `PORT`                                                                                                   |
-| `healthPath`           | string                                                | `"/healthz"`                                   | Readiness probe path, `""` for a TCP probe                                                                                            |
+| Parameter                | Type                                                  | Default                                        | Description                                                                                                                           |
+| ------------------------ | ----------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `config` / `context`     | string \| object / string                             | default kubeconfig                             | Cluster access, see [Kubernetes](./Kubernetes/Kubernetes.md); `config` can be encrypted with `webda config encrypt`                   |
+| `timeout`                | number                                                | —                                              | Milliseconds before a Kubernetes API request is aborted                                                                               |
+| `platform`               | `"knative"` \| `"cloudrun"`                           | `"knative"`                                    | Adjusts the manifest for Cloud Run, see below                                                                                         |
+| `namespace`              | string                                                | `"default"`                                    | Namespace of the Service (the project on Cloud Run)                                                                                   |
+| `name`                   | string                                                | `"${package.name}"`                            | Name of the Service, sanitized to a DNS-1123 label (`@acme/api` gives `acme-api`)                                                     |
+| `image`                  | string                                                | —                                              | Image to deploy, required unless `containerDeployer` provides it; `knative manifest` always needs it                                  |
+| `containerDeployer`      | string                                                | —                                              | Name of a `Webda/ContainerDeployer` unit: `deploy` pushes with it and deploys the digest                                              |
+| `env`                    | object                                                | `{}`                                           | Environment variables, `WEBDA_HEALTH_PATH` is added from `healthPath`                                                                 |
+| `envFrom`                | `{ secretRef?, configMapRef?, prefix? }[]`            | `[]`                                           | Secrets and ConfigMaps loaded as environment variables                                                                                |
+| `minScale`               | number                                                | `0`                                            | `autoscaling.knative.dev/min-scale`: `0` scales to zero when idle                                                                     |
+| `maxScale`               | number                                                | —                                              | `autoscaling.knative.dev/max-scale`                                                                                                   |
+| `target`                 | number                                                | —                                              | `autoscaling.knative.dev/target`: concurrent requests per replica the autoscaler aims for                                             |
+| `containerConcurrency`   | number                                                | `0`                                            | Hard limit of concurrent requests per replica, `0` for unlimited (Node handles concurrency, do not use `1`)                           |
+| `timeoutSeconds`         | number                                                | `300`                                          | Request timeout of the revision                                                                                                       |
+| `resources`              | `{ limits?, requests? }`                              | —                                              | Compute resources of the container                                                                                                    |
+| `port`                   | number                                                | `8080`                                         | `containerPort`, injected as `PORT`                                                                                                   |
+| `healthPath`             | string                                                | `"/healthz"`                                   | Readiness probe path, `""` for a TCP probe (on Cloud Run, see below)                                                                  |
 | `cloudRunReadinessProbe` | boolean                                               | `false`                                        | Cloud Run only: also emit a readiness probe on `healthPath` (Preview, see below)                                                      |
-| `traffic`              | `{ revisionName?, latestRevision?, percent, tag? }[]` | `[{ "latestRevision": true, "percent": 100 }]` | Traffic split, a `tag` gives the target its own URL                                                                                   |
-| `revisionSuffix`       | string                                                | `"${git.short}"`                               | Revision name `<name>-<suffix>`, `""` to let Knative generate it                                                                      |
-| `serviceAccountName`   | string                                                | —                                              | Service account of the pods                                                                                                           |
-| `visibility`           | `"public"` \| `"cluster-local"`                       | `"public"`                                     | `cluster-local` keeps the Service off the external ingress                                                                            |
-| `annotations`          | object                                                | `{}`                                           | Annotations of the revision template, added to the autoscaling ones (set `autoscaling.knative.dev/class` here for the HPA autoscaler) |
-| `labels`               | object                                                | `{}`                                           | Labels of the revision template                                                                                                       |
-| `template`             | object \| string                                      | —                                              | Overrides deep-merged on the generated Service: an object or the path of a YAML/JSON file; arrays replace                             |
-| `output`               | string                                                | —                                              | File the manifest is written to: `knative manifest` writes it instead of printing, `deploy` writes it before applying                 |
-| `readyTimeout`         | number                                                | `300`                                          | Seconds `deploy` waits for the Service to be Ready                                                                                    |
+| `traffic`                | `{ revisionName?, latestRevision?, percent, tag? }[]` | `[{ "latestRevision": true, "percent": 100 }]` | Traffic split, a `tag` gives the target its own URL                                                                                   |
+| `revisionSuffix`         | string                                                | `"${git.short}"`                               | Revision name `<name>-<suffix>`, `""` to let Knative generate it                                                                      |
+| `serviceAccountName`     | string                                                | —                                              | Service account of the pods                                                                                                           |
+| `visibility`             | `"public"` \| `"cluster-local"`                       | `"public"`                                     | `cluster-local` keeps the Service off the external ingress                                                                            |
+| `annotations`            | object                                                | `{}`                                           | Annotations of the revision template, added to the autoscaling ones (set `autoscaling.knative.dev/class` here for the HPA autoscaler) |
+| `labels`                 | object                                                | `{}`                                           | Labels of the revision template                                                                                                       |
+| `template`               | object \| string                                      | —                                              | Overrides deep-merged on the generated Service: an object or the path of a YAML/JSON file; arrays replace                             |
+| `output`                 | string                                                | —                                              | File the manifest is written to: `knative manifest` writes it instead of printing, `deploy` writes it before applying                 |
+| `readyTimeout`           | number                                                | `300`                                          | Seconds `deploy` waits for the Service to be Ready                                                                                    |
 
 ### Revisions
 
@@ -165,11 +169,11 @@ Differences with the Knative manifest, logged as warnings when a parameter is dr
 - `containerConcurrency` is capped to 1000, and `0` is left out (the Cloud Run default is 80);
   `timeoutSeconds` is capped to 3600.
 - `envFrom` is not supported: reference secrets with `template` (`valueFrom.secretKeyRef`) or mount them.
-- The deployer emits the health check as a `startupProbe` instead of a `readinessProbe`. It gates the first
-  requests of a new instance, but unlike a readiness probe it never takes a running instance out of rotation.
-  Cloud Run readiness probes are in Preview: set `cloudRunReadinessProbe: true` to also emit a
-  `readinessProbe` on `healthPath`, with the `run.googleapis.com/launch-stage: BETA` annotation on the Service.
-  The project needs access to the Preview.
+- The deployer emits a TCP `startupProbe` on `port`: a new instance starts, and the deployment succeeds, while a database is
+  down. A probe on `healthPath` would restart it in a loop.
+- `healthPath` is not probed by default, as the Cloud Run readiness probes are in Preview: until a store answers, the
+  instance receives requests, that fail or that a protection such as `Fail2BanService` does not check yet. Set `cloudRunReadinessProbe: true` to emit a `readinessProbe` on `healthPath`,
+  with the `run.googleapis.com/launch-stage: BETA` annotation on the Service. The project needs access to the Preview.
 - `visibility: "cluster-local"` becomes the `run.googleapis.com/ingress: internal` annotation.
 
 ## Scaling and cold starts

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { TypeIndexedMap } from "@webda/models";
 import { MemoryStore, useModel } from "../index.js";
 import { WebdaApplicationTest } from "../test/application.js";
+import { FatalInitError } from "../errors/errors.js";
 
 /**
  * MemoryStore storage type index (#922): a query only reads the documents of its model, across persistence
@@ -75,7 +76,8 @@ class MemoryStoreTypeIndexTest extends WebdaApplicationTest {
       // A packaged Registry reads its key from the environment: no key, no start
       await assert.rejects(
         () => this.store("keyEnvMissing", path, { keyEnv: env }),
-        (err: any) => err.code === "PERSISTENCE_KEY_MISSING" && err.message.includes(env)
+        (err: any) =>
+          err instanceof FatalInitError && err.code === "PERSISTENCE_KEY_MISSING" && err.message.includes(env)
       );
       process.env[env] = "environment-secret";
       // keyEnv wins over a configured key

@@ -625,6 +625,16 @@ export class Application {
   }
 
   /**
+   * Get the model of the application that has the short name of another one, and hides it from the transports
+   * @param model - the fully-qualified model identifier (e.g. "Webda/User")
+   * @returns its identifier (e.g. "WebdaSample/User"), undefined when no other model has the name
+   */
+  getReplacingModel(model: string): string | undefined {
+    const resolved = this.completeNamespace(model.split("/").pop());
+    return resolved !== model && this.models[resolved] ? resolved : undefined;
+  }
+
+  /**
    * Get the Webda object
    * @param section - the section name
    * @param name - the name to use
@@ -992,6 +1002,8 @@ export class Application {
               "ERROR",
               `Cannot load configuration for ${section.substring(0, section.length - 1)} ${key} from ${configurationPath}`
             );
+            // Without its parameters, the service would run with none of their defaults nor their checks
+            delete this[section][key];
             continue;
           }
           installConfigurationFactories(this[section][key], configurationClass, info[section][key].Schema);

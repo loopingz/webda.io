@@ -112,30 +112,29 @@ export async function acquireDatabase(params: SQLiteConnectionParameters, servic
     existing.refCount++;
     return existing;
   }
-  let db: DatabaseSync;
-  if (path) {
-    mkdirSync(dirname(path), { recursive: true });
-    db = new DatabaseSync(path, { readOnly });
-    if (!readOnly) {
+  if (path) mkdirSync(dirname(path), { recursive: true });
+  const db: DatabaseSync = path ? new DatabaseSync(path, { readOnly }) : new DatabaseSync(":memory:");
+  try {
+    if (path && !readOnly) {
       const wal = params.persistence!.wal !== false;
       const synchronous = params.persistence!.synchronous ?? (wal ? "NORMAL" : "FULL");
       if (!SYNCHRONOUS.includes(synchronous)) {
-        db.close();
         throw new WebdaError.CodeError("SQLITE_INVALID_PARAMETER", `Invalid synchronous mode ${synchronous}`);
       }
       if (wal) db.exec("PRAGMA journal_mode = WAL");
       db.exec(`PRAGMA synchronous = ${synchronous}`);
     }
-  } else {
-    db = new DatabaseSync(":memory:");
-  }
-  db.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.floor(Number(params.busyTimeout ?? 5000)))}`);
-  for (const [name, value] of Object.entries(params.pragmas ?? {})) {
-    if (!PRAGMA_NAME.test(name) || !PRAGMA_VALUE.test(String(value))) {
-      db.close();
-      throw new WebdaError.CodeError("SQLITE_INVALID_PARAMETER", `Invalid pragma ${name}=${value}`);
+    db.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.floor(Number(params.busyTimeout ?? 5000)))}`);
+    for (const [name, value] of Object.entries(params.pragmas ?? {})) {
+      if (!PRAGMA_NAME.test(name) || !PRAGMA_VALUE.test(String(value))) {
+        throw new WebdaError.CodeError("SQLITE_INVALID_PARAMETER", `Invalid pragma ${name}=${value}`);
+      }
+      db.exec(`PRAGMA ${name} = ${value}`);
     }
-    db.exec(`PRAGMA ${name} = ${value}`);
+  } catch (err) {
+    // A locked or damaged file: each attempt would leave the file open
+    db.close();
+    throw err;
   }
   const handle: SQLiteHandle = {
     key,

@@ -4,6 +4,24 @@ import { useApplication } from "@webda/core";
 import type { TestApplication } from "@webda/core/lib/test/objects.js";
 import { SampleAppTest } from "../test/sample-app.js";
 
+/** A model of the framework listed by name, in an application with its own namespace */
+@suite
+class SdkListedModelTest extends SampleAppTest {
+  async tweakApp(app: TestApplication): Promise<void> {
+    await super.tweakApp(app);
+    app.getCurrentConfiguration().services.DomainService.models = ["*", "AuditEntry"];
+  }
+
+  @test
+  async describesTheListedModelOfTheFramework() {
+    const manifest = this.generator.manifest();
+    assert.strictEqual(manifest.operations["AuditEntry.Get"]?.model, "Webda/AuditEntry");
+    assert.ok(manifest.operations["AuditEntry.Get"].rest);
+    assert.ok(manifest.models["Webda/AuditEntry"]);
+    assert.strictEqual(manifest.models["Webda/User"], undefined);
+  }
+}
+
 /** `@Restrict` in the manifest the SDK is generated from */
 @suite
 class SdkRestrictTest extends SampleAppTest {

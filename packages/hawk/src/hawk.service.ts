@@ -268,12 +268,22 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
    */
   async init(): Promise<this> {
     await super.init();
-    this.model = this.parameters.keyModel ? <any>useModelInPlaceOf(this.parameters.keyModel, ApiKey) : undefined;
-    if (!this.model && !this.parameters.dynamicSessionKey) {
-      throw new Error("Model must exists or dynamic session key must be defined");
+    this.unsubscribers.splice(0).forEach(unsubscribe => unsubscribe());
+    clearInterval(this.sweepTimer);
+    try {
+      this.model = this.parameters.keyModel ? <any>useModelInPlaceOf(this.parameters.keyModel, ApiKey) : undefined;
+      this.nonceModel = this.parameters.nonceModel
+        ? useModelInPlaceOf(this.parameters.nonceModel, HawkNonce)
+        : undefined;
+    } catch (err) {
+      throw new WebdaError.FatalInitError(`${this.getName()}: ${(err as Error).message}`, { cause: err });
     }
-    if (this.parameters.nonceModel) {
-      this.nonceModel = useModelInPlaceOf(this.parameters.nonceModel, HawkNonce);
+    if (!this.model && !this.parameters.dynamicSessionKey) {
+      throw new WebdaError.FatalInitError(
+        `${this.getName()}: Model must exists or dynamic session key must be defined`
+      );
+    }
+    if (this.nonceModel) {
       const sweep = () => this.sweepNonces().catch(err => this.log("WARN", "Hawk nonce sweep failed", err));
       await sweep();
       this.sweepTimer = setInterval(sweep, this.parameters.timestampSkewSec! * 3000);

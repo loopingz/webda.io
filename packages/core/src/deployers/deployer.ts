@@ -18,8 +18,7 @@ export const DEPLOYER_CAPABILITY = "deployer";
  * selected deployment (`webda -d <deployment> <command>`) as services only when one of
  * their commands runs, and never injects a deployer by default.
  *
- * Every deployer class declares `implements Deployer` itself, the compiler only reads the
- * capability from the class own heritage clauses.
+ * The classes extending a deployer inherit the capability.
  *
  * @example
  * ```typescript

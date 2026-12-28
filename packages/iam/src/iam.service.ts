@@ -124,19 +124,6 @@ export class IAMServiceParameters extends ServiceParameters {
 }
 
 /**
- * Return its repository, or undefined when no store holds it
- * @param model - a model class
- * @returns its repository, or undefined when no store holds it
- */
-function tryRepository(model: any): any {
-  try {
-    return useRepository(model);
-  } catch {
-    return undefined;
-  }
-}
-
-/**
  * Return a deep-frozen plain clone
  * @param value - a value
  * @returns a deep-frozen plain clone
@@ -269,11 +256,48 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
   }
 
   /**
+   * @override
+   */
+  isCritical(): boolean {
+    return true;
+  }
+
+  /**
+   * Drop the listeners and the timers of the failed `init()` before it runs again, unless a rebuild succeeded meanwhile
+   * @override
+   */
+  async retryInit(): Promise<this> {
+    if (this.engine) {
+      return this;
+    }
+    await this.stop();
+    return this.init();
+  }
+
+  /**
+   * Return the repository of the policies or of their attachments
+   * @param model - the model class
+   * @returns its repository
+   * @throws FatalInitError when no store holds the model: an empty list of policies would allow what a `deny` refuses
+   */
+  protected getPolicyRepository<T extends typeof IAMPolicy | typeof IAMPolicyAttachment>(model: T) {
+    try {
+      return useRepository(model);
+    } catch (err) {
+      throw new WebdaError.FatalInitError(
+        `${this.getName()}: no store holds the model ${model.name}, its content cannot be read`,
+        { cause: err }
+      );
+    }
+  }
+
+  /**
    * Watch for changes, then load the stored policies and build the engine
    *
    * Listeners and the periodic rebuild start first: when the first build fails, init() throws but a later
    * successful rebuild (after the stored policy is fixed) still recovers; until then in-scope calls are refused
    * @returns this
+   * @throws FatalInitError when no store holds the policies or the attachments
    * @throws PolicyCompileError when the first build fails
    * @throws FatalInitError when the configuration denies something to an application named without the namespace of
    * its issuer: the application does not start
@@ -286,10 +310,7 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
       this.unsubscribers.push(useCoreEvents(event, clearAllowedOperation));
     }
     for (const model of [IAMPolicy, IAMPolicyAttachment]) {
-      const repository = tryRepository(model);
-      if (!repository) {
-        continue;
-      }
+      const repository: any = this.getPolicyRepository(model);
       for (const event of RELOAD_EVENTS) {
         const listener = () => this.scheduleReload();
         repository.on(event, listener);
@@ -784,38 +805,32 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
     const policies: PolicyDocument[] = [];
     const faults: Error[] = [];
     const attachments: PolicyAttachment[] = attachmentsFromConfig(this.parameters.attachments);
-    const policyRepository = tryRepository(IAMPolicy);
-    if (policyRepository) {
-      for await (const policy of policyRepository.iterate("")) {
-        const { name, description, statements } = policy;
-        let rows: PolicyRow[];
-        try {
-          if (this.configNames.has(name)) {
-            throw new PolicyCompileError(`Policy ${name} shadows a configuration policy`);
-          }
-          rows = compilePolicies([{ name, description, statements }]);
-        } catch (err) {
-          faults.push(err as Error);
-          policies.push(...this.storedPolicies.filter(previous => previous.name === name));
-          continue;
+    for await (const policy of this.getPolicyRepository(IAMPolicy).iterate("")) {
+      const { name, description, statements } = policy;
+      let rows: PolicyRow[];
+      try {
+        if (this.configNames.has(name)) {
+          throw new PolicyCompileError(`Policy ${name} shadows a configuration policy`);
         }
-        policies.push({ name, description, statements });
-        try {
-          this.checkConfiguredDenies(rows);
-        } catch (err) {
-          // The policy is valid: it applies to its other principals
-          faults.push(err as Error);
-        }
+        rows = compilePolicies([{ name, description, statements }]);
+      } catch (err) {
+        faults.push(err as Error);
+        policies.push(...this.storedPolicies.filter(previous => previous.name === name));
+        continue;
+      }
+      policies.push({ name, description, statements });
+      try {
+        this.checkConfiguredDenies(rows);
+      } catch (err) {
+        // The policy is valid: it applies to its other principals
+        faults.push(err as Error);
       }
     }
     if (faults.length && !partial) {
       throw faults.find(err => err instanceof WebdaError.FatalInitError) ?? faults[0];
     }
-    const attachmentRepository = tryRepository(IAMPolicyAttachment);
-    if (attachmentRepository) {
-      for await (const attachment of attachmentRepository.iterate("")) {
-        attachments.push({ principal: attachment.principal, policy: attachment.policy });
-      }
+    for await (const attachment of this.getPolicyRepository(IAMPolicyAttachment).iterate("")) {
+      attachments.push({ principal: attachment.principal, policy: attachment.policy });
     }
     const rows = [...this.configRows, ...compilePolicies(policies)];
     const known = new Set([...this.configNames, ...policies.map(policy => policy.name)]);

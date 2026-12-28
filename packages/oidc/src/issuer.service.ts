@@ -167,12 +167,12 @@ export class OIDCIssuer<T extends OIDCIssuerParameters = OIDCIssuerParameters> e
   async init(): Promise<this> {
     await super.init();
     if (!this.cryptoService.getJWKSUrl()) {
-      throw new OIDCConfigurationError(`${this.getName()}: the CryptoService must have an url to publish its JWKS`);
+      throw new WebdaError.FatalInitError(`${this.getName()}: the CryptoService must have an url to publish its JWKS`);
     }
     const defaultAlgorithm = this.cryptoService.getParameters().jwt?.algorithm;
     // The JWKS advertises the CryptoService asymmetric default algorithm: a different one would not verify
     if (defaultAlgorithm && !defaultAlgorithm.startsWith("HS") && defaultAlgorithm !== this.parameters.algorithm) {
-      throw new OIDCConfigurationError(
+      throw new WebdaError.FatalInitError(
         `${this.getName()}: algorithm ${this.parameters.algorithm} differs from the CryptoService jwt.algorithm ${defaultAlgorithm}`
       );
     }

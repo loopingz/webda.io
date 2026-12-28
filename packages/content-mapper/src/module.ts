@@ -1797,32 +1797,125 @@ export function buildOperations(ctx: AnalysisContext, cls: ClassDeclaration): Re
   );
 }
 
+/** Capability of the services whose `checkRequest()` accepts or refuses the requests */
+const REQUEST_FILTER = "request-filter";
+/** Capability of the services whose `checkRequest()` accepts the origins */
+const CORS_FILTER = "cors-filter";
+
+/** Capabilities of a class or of an interface */
+interface DeclaredCapabilities {
+  /** Those it has */
+  names: Set<string>;
+  /** Filters its own `checkRequest()` no longer is, and that its author may expect it to be */
+  dropped: string[];
+}
+
 /**
- * A service's `capabilities`, as `CapabilitiesMetadata`: the
- * `@WebdaCapability` of every type named in the class's own heritage clauses.
+ * Capabilities of a class or of an interface: the `@WebdaCapability` of the types it names, and those of its parents.
+ *
+ * Request and CORS filters share `checkRequest()`: a class that redefines it can answer for one only, and accepting the
+ * requests is not accepting their origin. The inherited filters are then the ones it declares again, and
+ * `request-filter`, never `cors-filter` along with it, when it declares none.
+ * @param ctx - analysis context
+ * @param declaration - the class or the interface
+ * @returns the capabilities
+ */
+function capabilitiesOf(ctx: AnalysisContext, declaration: Node): DeclaredCapabilities {
+  const declared = new Set<string>();
+  const inherited = new Set<string>();
+  for (const clause of (declaration as any).heritageClauses ?? []) {
+    for (const expression of clause.types) {
+      for (const target of declarationsOf(ctx, ctx.checker.getTypeAtLocation(expression)?.getSymbol())) {
+        const parent = is.isClassDeclaration(target) || is.isClassExpression(target);
+        const names = parent && clause.token === SyntaxKind.ExtendsKeyword ? inherited : declared;
+        const tag = findTag(target, "WebdaCapability");
+        const name = tag && (getTextOfJSDocComment(tag.comment) ?? "").trim().split(" ").shift();
+        if (name) names.add(name);
+        capabilitiesOf(ctx, target).names.forEach(capability => names.add(capability));
+      }
+    }
+  }
+  const dropped: string[] = [];
+  /* v8 ignore next */
+  const members: any[] = (declaration as any).members ?? [];
+  if (members.some(member => member.name?.text === "checkRequest")) {
+    if (declared.has(CORS_FILTER)) {
+      if (!declared.has(REQUEST_FILTER) && inherited.delete(REQUEST_FILTER)) dropped.push(REQUEST_FILTER);
+    } else if (declared.has(REQUEST_FILTER)) {
+      inherited.delete(CORS_FILTER);
+    } else if (inherited.has(REQUEST_FILTER) && inherited.delete(CORS_FILTER)) {
+      dropped.push(CORS_FILTER);
+    }
+  }
+  return { names: new Set([...declared, ...inherited]), dropped };
+}
+
+/**
+ * A service's `capabilities`, as `CapabilitiesMetadata`: the `@WebdaCapability` of every type its class and its parent
+ * classes implement, whatever the package of the parents.
  * @param ctx - analysis context
  * @param cls - the service class
  * @returns sorted capability names
  */
 export function buildCapabilities(ctx: AnalysisContext, cls: ClassDeclaration): string[] {
-  const capabilities: string[] = [];
-  const type = declaredTypeOf(ctx, cls);
-  const declarations = declarationsOf(ctx, type?.getSymbol());
-  for (const declaration of declarations) {
-    if (!is.isClassDeclaration(declaration)) continue;
-    for (const clause of (declaration as any).heritageClauses ?? []) {
-      for (const expression of clause.types) {
-        const target = ctx.checker.getTypeAtLocation(expression);
-        for (const targetDeclaration of declarationsOf(ctx, target?.getSymbol())) {
-          const tag = findTag(targetDeclaration, "WebdaCapability");
-          if (!tag) continue;
-          const name = (getTextOfJSDocComment(tag.comment) ?? "").trim().split(" ").shift() || undefined;
-          if (name && !capabilities.includes(name)) capabilities.push(name);
-        }
-      }
-    }
+  return [...capabilitiesOf(ctx, cls).names].sort();
+}
+
+/**
+ * Whether a class, or a parent class whose source is known, registers itself as a filter.
+ * @param ctx - analysis context
+ * @param declaration - the class
+ * @returns true if it does
+ */
+function registersItself(ctx: AnalysisContext, declaration: Node): boolean {
+  if (/\.register(Request|CORS)Filter\(\s*this\b/.test(text(ctx, declaration))) return true;
+  return ((declaration as any).heritageClauses ?? [])
+    .filter((clause: any) => clause.token === SyntaxKind.ExtendsKeyword)
+    .flatMap((clause: any) => declarationsOf(ctx, ctx.checker.getTypeAtLocation(clause.types[0])?.getSymbol()))
+    .some((parent: Node) => registersItself(ctx, parent));
+}
+
+/**
+ * Check that the `checkRequest()` of a service is registered as its author expects.
+ * @param ctx - analysis context
+ * @param cls - the service class
+ * @param fileName - its file
+ * @returns the errors, that fail the build, and the warnings
+ */
+function filterProblems(
+  ctx: AnalysisContext,
+  cls: ClassDeclaration,
+  fileName: string
+): { errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const { names, dropped } = capabilitiesOf(ctx, cls);
+  const members = new Set(propertiesOf(ctx, cls).map(property => property.name));
+  const redefines = `${fileName}: ${cls.name?.text} redefines checkRequest()`;
+  if (dropped.includes(REQUEST_FILTER)) {
+    errors.push(
+      `${redefines} and only declares CORSFilter, its parent also filters the requests: ` +
+        `declare \`implements RequestFilter, CORSFilter\` and answer for the \`type\` it receives`
+    );
+  } else if (dropped.includes(CORS_FILTER)) {
+    warnings.push(
+      `${redefines}: it filters the requests and no longer accepts the origins its parent accepts. ` +
+        `Declare \`implements RequestFilter, CORSFilter\` if it answers for both, \`implements RequestFilter\` otherwise`
+    );
+  } else if (
+    // The router has a checkRequest() of its own: it runs the filters
+    members.has("checkRequest") &&
+    !members.has("registerRequestFilter") &&
+    !names.has(REQUEST_FILTER) &&
+    !names.has(CORS_FILTER) &&
+    !registersItself(ctx, cls)
+  ) {
+    warnings.push(
+      `${fileName}: ${cls.name?.text} has a checkRequest() that is never called, the application will not start: ` +
+        `add \`implements RequestFilter\` to filter the requests, \`implements CORSFilter\` to accept origins`
+    );
   }
-  return capabilities.sort();
+  return { errors, warnings };
 }
 
 /**
@@ -2671,6 +2764,9 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     if (object.section !== "moddas" && object.section !== "beans") continue;
     const capabilities = buildCapabilities(ctx, declaration);
     if (capabilities.length > 0) module[object.section][object.name].capabilities = capabilities;
+    const problems = filterProblems(ctx, declaration, object.fileName);
+    errors.push(...problems.errors);
+    warnings.push(...problems.warnings);
   }
   for (const { object, declaration } of discovered) {
     if (object.section !== "moddas" && object.section !== "beans") continue;

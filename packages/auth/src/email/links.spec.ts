@@ -105,7 +105,10 @@ class EmailLinksTest extends EmailTest {
   async startupRequiresAPublicAddressToSendMails() {
     const params = this.email.getParameters();
     delete params.baseUrl;
-    await assert.rejects(() => this.email.init(), /requires the 'baseUrl' parameter/);
+    await assert.rejects(() => this.email.init(), {
+      name: "FatalInitError",
+      message: /requires the 'baseUrl' parameter/
+    });
     // No mailer, no mail: nothing to require
     params.verification = "none";
     params.mailer = "Missing";

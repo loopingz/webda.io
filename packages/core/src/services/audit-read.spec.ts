@@ -10,6 +10,7 @@ import { ServiceParameters } from "./serviceparameters.js";
 import { useApplication, useModel } from "../application/hooks.js";
 import { callOperation, registerOperation } from "../core/operations.js";
 import * as WebdaError from "../errors/errors.js";
+import { registerUserResolver } from "../core/hooks.js";
 import { useInstanceStorage } from "../core/instancestorage.js";
 import { runWithContext } from "../contexts/execution.js";
 import { emitCoreEvent } from "../events/events.js";
@@ -186,13 +187,17 @@ class AuditReadTest extends WebdaApplicationTest {
       const ctx = new JsonOpContext({ model: "Webda/User", key: "pending" });
       const session = ctx.newSession();
       session.login("root", "test", { mfa });
-      session.roles = ["admin"];
       await callOperation(ctx, "Audit.Subject");
       return JSON.parse(ctx.getOutput()).results.length;
     };
-    assert.strictEqual(await read(), 1);
-    // A session waiting for its second factor reads like an anonymous one
-    assert.strictEqual(await read("pending").catch(err => err.constructor.name), await this.anonymousRead());
+    registerUserResolver({ resolve: async () => ({ getUUID: () => "root", getRoles: () => ["admin"] }) as any });
+    try {
+      assert.strictEqual(await read(), 1);
+      // A session waiting for its second factor reads like an anonymous one
+      assert.strictEqual(await read("pending").catch(err => err.constructor.name), await this.anonymousRead());
+    } finally {
+      registerUserResolver(undefined);
+    }
   }
 
   /**

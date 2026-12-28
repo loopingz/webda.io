@@ -412,6 +412,13 @@ transport. Review these lists before the upgrade.
 The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
 posts, its subscriptions and the relations to them.
 
+## Addresses named by a registry
+
+`webda container` followed any redirection of a registry. It still follows the redirections to a public host over https,
+but refuses a redirection, a token service or an upload location on a loopback, link-local or private address, unless
+it is the registry itself. A registry whose blobs or token service live on a private network needs
+`allowedRegistryNetworks`, see [Addresses named by a registry](../Modules/oci/README.md#addresses-named-by-a-registry).
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

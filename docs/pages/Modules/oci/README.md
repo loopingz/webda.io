@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/oci"
 ---
+
 # oci
 
 <!-- webda-video:webda-oci -->
+
 [![Webda OCI](https://i.ytimg.com/vi/s33Zm-EqgkY/hqdefault.jpg)](https://www.youtube.com/watch?v=s33Zm-EqgkY)
 <!-- /webda-video -->
 
@@ -49,23 +51,38 @@ webda -d production deploy            # same as container push, as part of the d
 Every string accepts the deployment templates: `${package.version}`, `${git.commit}`, `${deployment}`,
 `${deployer.name}`, `${env.MY_VAR}`, ...
 
-| Parameter            | Default                                                         | Description                                                     |
-| -------------------- | --------------------------------------------------------------- | --------------------------------------------------------------- |
-| `baseImage`          | `node:26-slim`                                                  | Base image, `scratch` for none                                  |
-| `image`              |                                                                 | Repository to push to, without tag; required to push            |
-| `tags`               | `["${git.version}"]`                                            | Tags of the image, invalid characters are replaced by `-`       |
-| `workdir`            | `/app`                                                          | Folder of the application in the image                          |
-| `entrypoint`         | `["node", "<workdir>/node_modules/@webda/core/lib/bin/cli.js"]` | Entrypoint of the image                                         |
-| `cmd`                | `["serve", "--bind", "0.0.0.0"]`                                | Arguments of the entrypoint                                     |
-| `env`                | `{ "NODE_ENV": "production" }`                                  | Environment variables                                           |
-| `labels`             |                                                                 | Labels added to the default OCI ones                            |
-| `user`               | the base image one                                              | User the container runs as                                      |
-| `exposedPorts`       | `["18080/tcp"]`                                                 | Exposed ports                                                   |
-| `platforms`          | `["linux/amd64"]`                                               | Platforms to build, several produce a multi-platform index      |
-| `output`             | `.webda/oci/${deployer.name}`                                   | OCI layout folder, or a tar archive when ending with `.tar`     |
-| `mtime`              | `SOURCE_DATE_EPOCH`, or `0`                                     | Modification time of the files and creation time of the image   |
-| `credentials`        |                                                                 | Credentials per registry host, override `~/.docker/config.json` |
-| `insecureRegistries` |                                                                 | Registries reached over plain http (`localhost` always is)      |
+| Parameter                 | Default                                                         | Description                                                                               |
+| ------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `baseImage`               | `node:26-slim`                                                  | Base image, `scratch` for none                                                            |
+| `image`                   |                                                                 | Repository to push to, without tag; required to push                                      |
+| `tags`                    | `["${git.version}"]`                                            | Tags of the image, invalid characters are replaced by `-`                                 |
+| `workdir`                 | `/app`                                                          | Folder of the application in the image                                                    |
+| `entrypoint`              | `["node", "<workdir>/node_modules/@webda/core/lib/bin/cli.js"]` | Entrypoint of the image                                                                   |
+| `cmd`                     | `["serve", "--bind", "0.0.0.0"]`                                | Arguments of the entrypoint                                                               |
+| `env`                     | `{ "NODE_ENV": "production" }`                                  | Environment variables                                                                     |
+| `labels`                  |                                                                 | Labels added to the default OCI ones                                                      |
+| `user`                    | the base image one                                              | User the container runs as                                                                |
+| `exposedPorts`            | `["18080/tcp"]`                                                 | Exposed ports                                                                             |
+| `platforms`               | `["linux/amd64"]`                                               | Platforms to build, several produce a multi-platform index                                |
+| `output`                  | `.webda/oci/${deployer.name}`                                   | OCI layout folder, or a tar archive when ending with `.tar`                               |
+| `mtime`                   | `SOURCE_DATE_EPOCH`, or `0`                                     | Modification time of the files and creation time of the image                             |
+| `credentials`             |                                                                 | Credentials per registry host, override `~/.docker/config.json`                           |
+| `insecureRegistries`      |                                                                 | Registries reached over plain http (`localhost` always is)                                |
+| `allowedRegistryHosts`    |                                                                 | Hosts a registry may redirect to or name as its token service, any public host when unset |
+| `allowedRegistryNetworks` |                                                                 | Networks those hosts may be in on top of the public addresses (`10.0.0.0/8`)              |
+
+### Addresses named by a registry
+
+A registry is contacted where the configuration says, private network included. The addresses it names in its answers are
+not trusted the same way: the target of a redirection (a blob served by a CDN), the token service of its authentication
+challenge and an upload location on another host must use https (http when the registry itself is reached over http),
+and resolve only to public addresses. A registry that hands its blobs to a storage service of a private network needs
+`allowedRegistryNetworks`; `allowedRegistryHosts` narrows the accepted hosts to a list. At most 5 redirections are
+followed, only for `GET` and `HEAD`, and the credentials of the registry are never sent to another origin.
+
+The connection is made to the addresses that were checked, directly: the proxy settings of the process are not used for
+the hosts a registry names. An entry of `allowedRegistryNetworks` that is not an address or a CIDR network stops the
+command before anything is built.
 
 ## Registry credentials
 

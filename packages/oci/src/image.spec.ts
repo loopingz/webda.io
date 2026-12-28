@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer } from "node:http";
 import { gunzipSync } from "node:zlib";
 import { FakeRegistry } from "../test/registry.js";
 import {
@@ -18,8 +19,11 @@ import {
 } from "./image.js";
 import { MediaTypes, parsePlatform, platformMatches, sha256, toOciMediaType } from "./oci.js";
 import { parseImageReference } from "./reference.js";
-import { RegistryClient } from "./registry.js";
+import { RegistryClient, RegistryError } from "./registry.js";
 import type { TarEntry } from "./tar.js";
+
+/** Resolver answering a public address for any name */
+const publicLookup = async () => ["93.184.216.34"];
 
 const ENTRIES: TarEntry[] = [
   { path: "app/package.json", type: "file", mode: 0o644, content: Buffer.from('{"name":"app"}') },
@@ -447,6 +451,233 @@ class ImageTest {
   }
 
   @test
+  async redirectionToAnotherLocalServiceIsRefused() {
+    const hits: string[] = [];
+    const registry = createServer((req, res) => {
+      hits.push(`registry ${req.method} ${req.url}`);
+      res.writeHead(307, { location: `http://${req.url?.includes("byname") ? "localhost" : "127.0.0.1"}:22021/blob` });
+      res.end();
+    });
+    const other = createServer((req, res) => {
+      hits.push(`other ${req.method} ${req.url}`);
+      res.end("internal");
+    });
+    await new Promise<void>(ok => registry.listen(22020, "127.0.0.1", ok));
+    await new Promise<void>(ok => other.listen(22021, "127.0.0.1", ok));
+    try {
+      const client = new RegistryClient("127.0.0.1:22020");
+      await assert.rejects(
+        () => client.getBlob("library/app", "sha256:0000"),
+        (err: any) =>
+          err instanceof RegistryError && err.status === 502 && /redirection that is refused/.test(err.message)
+      );
+      assert.deepStrictEqual(hits, ["registry GET /v2/library/app/blobs/sha256:0000"]);
+      // A name is resolved before it is contacted
+      await assert.rejects(
+        () => client.getBlob("library/byname", "sha256:0000"),
+        (err: any) =>
+          err instanceof RegistryError &&
+          /Host 'localhost' resolves to an address that is not allowed/.test(err.message)
+      );
+      assert.strictEqual(hits.length, 2);
+      // The operator can allow the network of a service of its own
+      hits.length = 0;
+      const allowed = new RegistryClient("127.0.0.1:22020", { allowedNetworks: ["127.0.0.0/8"] });
+      assert.strictEqual(await (await allowed.getBlob("library/app", "sha256:0000")).text(), "internal");
+      assert.deepStrictEqual(hits, ["registry GET /v2/library/app/blobs/sha256:0000", "other GET /blob"]);
+    } finally {
+      await new Promise(ok => registry.close(ok));
+      await new Promise(ok => other.close(ok));
+    }
+  }
+
+  @test
+  async namedAddressesAreChecked() {
+    const calls: { url: string; method: string; authorization?: string; accept?: string }[] = [];
+    /**
+     * @param routes - response per URL
+     * @param options - client options
+     * @param registry - registry host
+     * @returns a client answering from the routes
+     */
+    const client = (routes: Record<string, () => Response>, options: any = {}, registry = "registry.example.com") => {
+      calls.length = 0;
+      return new RegistryClient(registry, {
+        credentials: { token: "secret" },
+        lookup: async (host: string) =>
+          host.startsWith("internal")
+            ? ["93.184.216.34", "10.0.0.7"]
+            : host.startsWith("nowhere")
+              ? []
+              : ["93.184.216.34"],
+        ...options,
+        fetch: (async (url: any, init: any = {}) => {
+          calls.push({
+            url: `${url}`,
+            method: init.method,
+            authorization: init.headers?.authorization,
+            accept: init.headers?.accept
+          });
+          assert.strictEqual(init.redirect, "manual");
+          return (routes[`${url}`] ?? (() => new Response("missing", { status: 404 })))();
+        }) as any
+      });
+    };
+    const to =
+      (location: string, status = 307) =>
+      () =>
+        new Response(null, { status, headers: { location } });
+    const refused = (pattern: RegExp) => (err: any) =>
+      err instanceof RegistryError && err.status === 502 && pattern.test(err.message);
+    const start = "https://registry.example.com/v2/a/blobs/sha256:1";
+    const get = (c: RegistryClient) => c.request("GET", "/v2/a/blobs/sha256:1", [], { headers: { accept: "x/y" } });
+
+    // A redirection to a public host is followed without the credentials of the registry, a relative one with them
+    let c = client({
+      [start]: to("/v2/a/blobs/moved", 302),
+      "https://registry.example.com/v2/a/blobs/moved": to("https://cdn.example.net/blob?sig=1", 301),
+      "https://cdn.example.net/blob?sig=1": to("https://[2606:4700::1]/blob", 308),
+      "https://[2606:4700::1]/blob": () => new Response("content")
+    });
+    assert.strictEqual(await (await get(c)).text(), "content");
+    assert.deepStrictEqual(
+      calls.map(call => [call.url.replace("https://", ""), call.authorization, call.accept]),
+      [
+        ["registry.example.com/v2/a/blobs/sha256:1", "Bearer secret", "x/y"],
+        ["registry.example.com/v2/a/blobs/moved", "Bearer secret", "x/y"],
+        ["cdn.example.net/blob?sig=1", undefined, "x/y"],
+        ["[2606:4700::1]/blob", undefined, "x/y"]
+      ]
+    );
+
+    // Refused targets are never contacted
+    const targets: [string, RegExp, any?][] = [
+      ["https://internal.example.net/blob", /resolves to an address that is not allowed$/],
+      ["https://nowhere.example.net/blob", /resolves to an address that is not allowed$/],
+      ["https://169.254.169.254/latest/meta-data", /Address '169\.254\.169\.254' is not allowed/],
+      ["https://[::1]/blob", /Address '::1' is not allowed/],
+      ["http://cdn.example.net/blob", /Scheme 'http:' is not allowed/],
+      ["file:///etc/passwd", /Scheme 'file:' is not allowed/],
+      ["https://user:pass@cdn.example.net/blob", /Credentials in the URL/],
+      ["https://registry.example.com:8443/blob", /resolves|not allowed/, { lookup: async () => ["127.0.0.1"] }],
+      [
+        "https://cdn.example.net/blob",
+        /Host 'cdn\.example\.net' is not allowed/,
+        { allowedHosts: ["*.cdn.example.org"] }
+      ]
+    ];
+    for (const [location, pattern, options] of targets) {
+      c = client({ [start]: to(location) }, options);
+      await assert.rejects(() => get(c), refused(pattern), location);
+      assert.strictEqual(calls.length, 1, location);
+    }
+    c = client({ [start]: to("http://[") });
+    await assert.rejects(() => get(c), refused(/invalid redirection/));
+
+    // The lists of the operator open a host or a network
+    c = client(
+      {
+        [start]: to("https://internal.cdn.example.org/blob"),
+        "https://internal.cdn.example.org/blob": () => new Response("ok")
+      },
+      { allowedHosts: ["*.cdn.example.org"], allowedNetworks: ["10.0.0.0/8"] }
+    );
+    assert.strictEqual(await (await get(c)).text(), "ok");
+    // A registry reached over http may name an http address, still a public one
+    c = client(
+      {
+        "http://registry.local:5000/v2/a/blobs/sha256:1": to("http://cdn.example.net/blob"),
+        "http://cdn.example.net/blob": () => new Response("ok")
+      },
+      { insecure: true },
+      "registry.local:5000"
+    );
+    assert.strictEqual(await (await get(c)).text(), "ok");
+
+    // No endless redirection
+    c = client({ [start]: to(start) });
+    await assert.rejects(() => get(c), refused(/redirects more than 5 times/));
+    assert.strictEqual(calls.length, 6);
+
+    // A redirection of a request with a body, or without a location, is the answer
+    c = client({ "https://registry.example.com/v2/a/blobs/uploads/": to("https://cdn.example.net/upload") });
+    assert.strictEqual((await c.request("POST", "/v2/a/blobs/uploads/", [])).status, 307);
+    c = client({ [start]: () => new Response(null, { status: 302 }) });
+    assert.strictEqual((await get(c)).status, 302);
+    assert.strictEqual(calls.length, 1);
+
+    // An upload location on another host is checked, and gets no credentials
+    c = client({
+      "https://registry.example.com/v2/a/blobs/uploads/": () =>
+        new Response(null, { status: 202, headers: { location: "https://internal.example.net/upload" } })
+    });
+    await assert.rejects(
+      () => c.uploadBlob("a", "sha256:1", 1, () => Buffer.from("x")),
+      refused(/location that is refused/)
+    );
+    assert.strictEqual(calls.length, 1);
+
+    // The token service named by a challenge is checked before the credentials are sent to it
+    for (const [realm, pattern] of [
+      ["http://169.254.169.254/token", /token service that is refused/],
+      ["https://internal.example.net/token", /token service that is refused/]
+    ] as [string, RegExp][]) {
+      c = client(
+        {
+          "https://registry.example.com/v2/": () =>
+            new Response("", { status: 401, headers: { "www-authenticate": `Bearer realm="${realm}"` } })
+        },
+        { credentials: { username: "u", password: "p" } }
+      );
+      await assert.rejects(() => c.request("GET", "/v2/", []), refused(pattern), realm);
+      assert.strictEqual(calls.length, 1, realm);
+    }
+    c = client(
+      {
+        "https://registry.example.com/v2/": () =>
+          new Response("", { status: 401, headers: { "www-authenticate": 'Bearer realm="not a url"' } })
+      },
+      { credentials: { username: "u", password: "p" } }
+    );
+    await assert.rejects(() => c.request("GET", "/v2/", []), /invalid realm/);
+
+    // A redirection of the token service is checked too, and followed without the credentials
+    const realm = (location: string, service?: () => Response) => ({
+      "https://registry.example.com/v2/": () =>
+        new Response("", { status: 401, headers: { "www-authenticate": 'Bearer realm="https://auth.example.net/t"' } }),
+      "https://auth.example.net/t": to(location),
+      ...(service ? { [location]: service } : {})
+    });
+    const user = { credentials: { username: "u", password: "p" } };
+    c = client(realm("https://internal.example.net/t"), user);
+    await assert.rejects(() => c.request("GET", "/v2/", []), refused(/redirection that is refused/));
+    assert.strictEqual(calls.length, 2);
+    c = client(
+      realm("https://auth2.example.net/t", () => new Response("{}")),
+      user
+    );
+    await assert.rejects(() => c.request("GET", "/v2/", []), /returned no token/);
+    assert.match(`${calls[1].authorization}`, /^Basic /);
+    assert.strictEqual(calls[2].authorization, undefined);
+
+    // The challenge of another host is not answered
+    c = client(
+      {
+        [start]: to("https://cdn.example.net/blob"),
+        "https://cdn.example.net/blob": () =>
+          new Response("", { status: 401, headers: { "www-authenticate": 'Bearer realm="https://cdn.example.net/t"' } })
+      },
+      user
+    );
+    assert.strictEqual((await get(c)).status, 401);
+    assert.strictEqual((await get(c)).status, 401);
+    assert.ok(!calls.some(call => call.url === "https://cdn.example.net/t" || call.authorization));
+
+    // A network that cannot be read is found before any request
+    assert.throws(() => client({}, { allowedNetworks: ["10.0.0.0/"] }), /Invalid network/);
+  }
+
+  @test
   async tokenVariants() {
     const calls: { url: string; init: any }[] = [];
     const fakeFetch: any = async (url: any, init: any = {}) => {
@@ -467,7 +698,8 @@ class ImageTest {
     };
     const identity = new RegistryClient("registry.example.com", {
       credentials: { identityToken: "refresh" },
-      fetch: fakeFetch
+      fetch: fakeFetch,
+      lookup: publicLookup
     });
     assert.strictEqual((await identity.request("GET", "/v2/", ["repository:a:pull"])).status, 200);
     const tokenCall = calls.find(call => call.url.startsWith("https://auth.example.com"));
@@ -523,7 +755,8 @@ class ImageTest {
     };
     const bearerUser = new RegistryClient("registry.example.com", {
       credentials: { username: "u" },
-      fetch: bareRealmFetch
+      fetch: bareRealmFetch,
+      lookup: publicLookup
     });
     assert.strictEqual((await bearerUser.request("GET", "/v2/", ["repository:a:pull"])).status, 200);
     let token = calls.find(call => call.url.startsWith("https://auth.example.com"));
@@ -533,7 +766,8 @@ class ImageTest {
     calls.length = 0;
     const bareIdentity = new RegistryClient("registry.example.com", {
       credentials: { identityToken: "refresh" },
-      fetch: bareRealmFetch
+      fetch: bareRealmFetch,
+      lookup: publicLookup
     });
     assert.strictEqual((await bareIdentity.request("GET", "/v2/", [])).status, 200);
     token = calls.find(call => call.url.startsWith("https://auth.example.com"));
@@ -578,6 +812,7 @@ class ImageTest {
     await assert.rejects(() => noRealm.request("GET", "/v2/", ["s"]), /without realm/);
 
     const noToken = new RegistryClient("registry.example.com", {
+      lookup: publicLookup,
       fetch: (async (url: any) =>
         `${url}`.startsWith("https://auth.example.com")
           ? new Response("{}", { status: 200 })

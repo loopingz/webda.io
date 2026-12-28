@@ -178,6 +178,14 @@ export {
   ContentStorageNotFoundError
 } from "@webda/utils";
 export type { ContentBody, ContentPutOptions, ContentGetOptions, ContentInfo, ContentStorage } from "@webda/utils";
+export {
+  checkOutboundPolicy,
+  checkOutboundUrl,
+  isOutboundAddressAllowed,
+  outboundRequest,
+  OutboundError
+} from "@webda/utils";
+export type { OutboundPolicy, OutboundRequestInit, OutboundResponse, OutboundErrorCode } from "@webda/utils";
 // Sealed fields: only types and errors are re-exported from the root. The WebCrypto helpers live in
 // `src/sealed/index.ts` (generic names such as `concat`/`utf8` stay out of the root namespace).
 // The root `SealedFormatError` is the HTTP one (400, `errors/sealed.ts`); the isomorphic error of the same name stays

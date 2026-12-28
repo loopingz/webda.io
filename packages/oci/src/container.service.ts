@@ -1,4 +1,5 @@
 import {
+  checkOutboundPolicy,
   Command,
   type Deployer,
   getDeploymentVariables,
@@ -119,6 +120,20 @@ export class ContainerDeployerParameters extends ServiceParameters {
    * @default []
    */
   insecureRegistries: string[];
+  /**
+   * Hosts, other than a registry, that it may redirect to or name as its token service: an exact name, or
+   * `*.example.com` for the sub-domains of a name
+   *
+   * Any host with a public address is accepted when it is not set
+   */
+  allowedRegistryHosts?: string[];
+  /**
+   * Networks those hosts may be in on top of the public addresses, in CIDR notation: `10.0.0.0/8`
+   *
+   * A registry is reached wherever it is; a host it names is refused on a loopback, link-local or private address
+   * unless a network listed here contains it
+   */
+  allowedRegistryNetworks?: string[];
 
   /**
    * @override
@@ -196,6 +211,7 @@ export class ContainerDeployer<T extends ContainerDeployerParameters = Container
         resolved.labels[key] = value;
       }
     }
+    checkOutboundPolicy({ allowedNetworks: resolved.allowedRegistryNetworks });
     resolved.tags = resolved.tags.map(tag => toTag(tag));
     resolved.mtime ??= process.env.SOURCE_DATE_EPOCH ? parseInt(process.env.SOURCE_DATE_EPOCH) : 0;
     return resolved;
@@ -258,7 +274,9 @@ export class ContainerDeployer<T extends ContainerDeployerParameters = Container
       includeBaseLayers,
       tags: parameters.tags,
       credentials: parameters.credentials,
-      insecureRegistries: parameters.insecureRegistries
+      insecureRegistries: parameters.insecureRegistries,
+      allowedRegistryHosts: parameters.allowedRegistryHosts,
+      allowedRegistryNetworks: parameters.allowedRegistryNetworks
     });
   }
 
@@ -315,7 +333,9 @@ export class ContainerDeployer<T extends ContainerDeployerParameters = Container
     const image = await this.buildImage(parameters, this.resolveOutput(parameters.output), false);
     const digest = await pushImage(image, target, parameters.tags, {
       credentials: parameters.credentials,
-      insecureRegistries: parameters.insecureRegistries
+      insecureRegistries: parameters.insecureRegistries,
+      allowedRegistryHosts: parameters.allowedRegistryHosts,
+      allowedRegistryNetworks: parameters.allowedRegistryNetworks
     });
     this.log("INFO", `Pushed ${formatImageReference({ ...target, tag: undefined, digest })}`);
     return digest;

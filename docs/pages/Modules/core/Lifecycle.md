@@ -104,6 +104,7 @@ A protection that is configured never disappears in silence: the application ref
 | ------------------------------------------------------------------ | ------------------------------------------------------- |
 | Unknown `type`, module that does not load, constructor that throws | the start stops, one error names every faulty service   |
 | `resolve()` throws                                                 | the start stops                                         |
+| `checkRequest()` that nothing calls                                | the start stops, see [filters](../../Security/CORS.md)  |
 | `init()` throws a `WebdaError.FatalInitError`                      | the start stops                                         |
 | `init()` of a **critical** service throws another error            | logged, health `503`, `init()` is attempted again       |
 | `init()` of any other service throws another error                 | logged, the application serves without it, health `200` |

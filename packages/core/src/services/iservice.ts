@@ -92,6 +92,14 @@ export abstract class AbstractService<
   }
 
   /**
+   * Return the capabilities the module of this service declares, those {@link getCapabilities} removes included
+   * @returns the capability names
+   */
+  getDeclaredCapabilities(): string[] {
+    return Object.keys({ ...this._compiledCapabilities, ...this.getCapabilities() });
+  }
+
+  /**
    * Initialize the service
    */
   abstract init(): Promise<this>;

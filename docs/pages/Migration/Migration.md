@@ -435,6 +435,19 @@ answers `503` on its health check, see
 - **Your own protections**: override `isCritical()` in a service that protects without filtering the requests, and throw a
   `WebdaError.FatalInitError` from `init()` for a configuration mistake.
 
+## Request filters
+
+A service filters the requests when its class, **or a class it extends**, implements `RequestFilter`, and accepts origins with
+`CORSFilter`. See [Redefining `checkRequest()`](../Security/CORS.md#redefining-checkrequest). Check before the upgrade:
+
+- **A class extending `HawkService`, `ClientCertificateFilter`, `AsyncJobService` or another filter** now filters: it was
+  ignored without a message by the first Webda 4 versions, unless it declared the interface again. Requests that passed are
+  refused with a `403` when no filter accepts them. Build the application again, then try its public routes.
+- **A `checkRequest()` that redefines the one of such a class** no longer accepts origins unless the class declares
+  `implements RequestFilter, CORSFilter`.
+- **A service with a `checkRequest()` and neither interface** stops the start: add `implements RequestFilter`, or rename the
+  method if it is something else.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

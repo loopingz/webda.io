@@ -11,6 +11,7 @@ import { runWithInstanceStorage, useInstanceStorage } from "./instancestorage.js
 import { bootCoreForCommand } from "../bin/cli-phase.js";
 import { MemoryStore } from "../stores/memory.service.js";
 import { useDynamicService } from "./hooks.js";
+import { useRouter } from "../rest/hooks.js";
 import { Service } from "../services/service.js";
 import { FatalInitError } from "../errors/errors.js";
 import { registerOperation, callOperation } from "./operations.js";
@@ -108,6 +109,38 @@ class Protection extends Service {
   }
 }
 
+/** A service whose filter its module does not declare */
+class UndeclaredFilter extends Service {
+  /** @returns true if the service registers itself */
+  get registering(): boolean {
+    return (this.parameters as any).registering;
+  }
+
+  /** @override */
+  async init(): Promise<this> {
+    if (this.registering) {
+      useRouter().registerRequestFilter(this);
+      useRouter().registerCORSFilter(this);
+      useRouter().registerRequestFilter(this);
+      useRouter().registerCORSFilter(this);
+    }
+    return super.init();
+  }
+
+  /** @returns false */
+  async checkRequest(): Promise<boolean> {
+    return false;
+  }
+}
+
+/** A filter disabled by its configuration */
+class DisabledFilter extends UndeclaredFilter {
+  /** @override */
+  getCapabilities(): Record<string, any> {
+    return {};
+  }
+}
+
 /** What an application does with a service that cannot start */
 @suite
 class StartupTest extends WebdaApplicationTest {
@@ -129,6 +162,9 @@ class StartupTest extends WebdaApplicationTest {
     app.addModda("WebdaTest/Dependent", Dependent as any);
     app.addModda("WebdaTest/Accessory", Accessory as any);
     app.addModda("WebdaTest/Protection", Protection as any);
+    app.addModda("WebdaTest/UndeclaredFilter", UndeclaredFilter as any);
+    app.addModda("WebdaTest/DisabledFilter", DisabledFilter as any);
+    (app.getModules().moddas as any)["WebdaTest/DisabledFilter"] = { capabilities: ["request-filter"] };
     // Declared by its module, whose code did not load
     (app.getModules().moddas as any)["WebdaTest/NotLoaded"] = { Import: "lib/notloaded:NotLoaded" };
   }
@@ -276,6 +312,39 @@ class StartupTest extends WebdaApplicationTest {
     } finally {
       logs.close();
     }
+  }
+
+  @test
+  async aFilterThatNothingCallsStopsTheStart() {
+    const undeclared = { type: "WebdaTest/UndeclaredFilter" };
+    await this.startWith({ Quota: undeclared, Office: undeclared }, core =>
+      assert.rejects(
+        () => core.init(),
+        (err: Error) => {
+          assert.ok(err instanceof FatalInitError);
+          assert.match(err.message, /never called:\n - Quota \(WebdaTest\/UndeclaredFilter\)\n - Office \(/);
+          assert.match(err.message, /Add `implements RequestFilter`/);
+          return true;
+        }
+      )
+    );
+    const logs = new MemoryLogger(useWorkerOutput(), "ERROR");
+    try {
+      await this.startWith({ Quota: undeclared }, core => core.init(), { repair: true });
+      assert.ok(logs.getLogs().some(entry => /never called:\n - Quota/.test(entry.log?.args.join(" ") ?? "")));
+    } finally {
+      logs.close();
+    }
+    await this.startWith({ Quota: { ...undeclared, registering: true } }, async core => {
+      await core.init();
+      const { _requestFilters: requests, _requestCORSFilters: origins } = useRouter() as any;
+      assert.strictEqual(requests.length, 1);
+      assert.strictEqual(origins.filter((filter: any) => filter === requests[0]).length, 1);
+    });
+    await this.startWith({ Quota: { type: "WebdaTest/DisabledFilter" } }, async core => {
+      await core.init();
+      assert.strictEqual((useRouter() as any)._requestFilters.length, 0);
+    });
   }
 
   @test

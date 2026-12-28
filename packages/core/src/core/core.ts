@@ -18,6 +18,7 @@ import { useInstanceStorage } from "./instancestorage.js";
 import { useApplication, useModel, useModelId } from "../application/hooks.js";
 import { checkModelRestrictions, warnUnbuiltReplacements } from "../models/restrict.js";
 import { Modda } from "../services/iservice.js";
+import type { Service } from "../services/service.js";
 import { InstanceCache } from "../cache/cache.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as jsondiffpatch from "jsondiffpatch";
@@ -616,6 +617,7 @@ export class Core implements ICore {
     }
     this.checkOperationRules();
     await emitCoreEvent("Webda.Init.Services", this.services);
+    this.checkFilters();
     this.scheduleRetry();
   }
 
@@ -663,6 +665,24 @@ export class Core implements ICore {
       `Configured services are missing:\n - ${missing.join("\n - ")}\nRemove the entry of a service that is not used${consequence}`,
       { cause }
     );
+  }
+
+  /**
+   * Refuse to start with a service whose `checkRequest()` is never called: its author expects it to protect the
+   * application
+   * @throws FatalInitError with every such service, unless a command corrects the application
+   */
+  protected checkFilters(): void {
+    const ignored = useInstanceStorage()
+      .router?.getIgnoredFilters(Object.values(this.services) as unknown as Service[])
+      .map(service => `${service.getName()} (${this.configuration[service.getName()]?.type})`);
+    if (!ignored?.length) return;
+    const message =
+      `The checkRequest() of these services is never called:\n - ${ignored.join("\n - ")}\n` +
+      "Add `implements RequestFilter` to their class to filter the requests, or `implements CORSFilter` to accept " +
+      "origins, then build again. Rename the method if it is something else";
+    if (!this.#repair) throw new WebdaError.FatalInitError(message);
+    this.log("ERROR", message);
   }
 
   /**

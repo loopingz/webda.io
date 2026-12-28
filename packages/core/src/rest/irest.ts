@@ -5,6 +5,7 @@ import { createMethodDecorator } from "@webda/decorators";
 import { DeepPartial } from "@webda/utils";
 import { IWebContext } from "../contexts/icontext.js";
 import type { Repository } from "@webda/models";
+import type { Service } from "../services/service.js";
 import type { RouteAliasDefinition, RouteAliasMode } from "./router.service.js";
 
 /**
@@ -269,6 +270,10 @@ export interface IRouter {
    * Auto-discover services with request-filter and cors-filter capabilities
    */
   discoverFilters(services: Iterable<{ getCapabilities(): Record<string, any> }>): void;
+  /**
+   * Services with a `checkRequest()` that nothing calls
+   */
+  getIgnoredFilters(services: Iterable<Service>): Service[];
   /**
    * Auto-discover routes declared via `@Route` on each service and register them
    */

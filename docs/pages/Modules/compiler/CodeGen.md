@@ -63,7 +63,8 @@ default imports are left alone.
 
 Removes `registerRequestFilter(this)` and `registerCORSFilter(this)` calls. Services that implement
 the request-filter or CORS-filter interfaces are now registered automatically from the
-`capabilities` section of `webda.module.json`.
+`capabilities` section of `webda.module.json`. A service with a `checkRequest()` that declares neither, itself or through
+a parent class, stops the start: add `implements RequestFilter` or `implements CORSFilter`.
 
 ### `visibility`
 

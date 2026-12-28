@@ -6,9 +6,8 @@ export const STORE_CAPABILITY = "store";
 /**
  * A store running the composable `migrate` command
  *
- * The CLI never adds an unconfigured store to run a command. Every store class declares `implements
- * MigratableStore` itself: the compiler reads the capability from the class own heritage clauses, and the
- * `@Command("migrate")` from its own methods.
+ * The CLI never adds an unconfigured store to run a command. The classes extending a store inherit the capability,
+ * while the compiler reads the `@Command("migrate")` from the methods of the class itself.
  *
  * @WebdaCapability store
  */

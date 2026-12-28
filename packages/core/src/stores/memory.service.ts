@@ -512,8 +512,10 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
     const { path } = this.parameters.persistence;
     const content = new Uint8Array(await readFile(path));
     const copy = `${path}.${crypto.createHash("sha256").update(content).digest("hex").substring(0, 12)}.bak`;
-    if (!existsSync(copy)) {
-      await writeFile(copy, content, { mode: 0o600 });
+    try {
+      await writeFile(copy, content, { mode: 0o600, flag: "wx" });
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
     }
     return copy;
   }

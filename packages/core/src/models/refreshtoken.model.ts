@@ -28,6 +28,8 @@ export class RefreshToken extends Model {
   authAt?: number;
   /** Scoped MFA verifications; refreshing does not advance their timestamps. */
   mfaVerifications?: Record<string, MfaVerification>;
+  /** Whether the user had an object when the token was issued: it then ends with its user, see `Session.hadUser` */
+  hadUser?: boolean;
   /** Rotation family */
   family: string;
   /** Expiry, ms since epoch */

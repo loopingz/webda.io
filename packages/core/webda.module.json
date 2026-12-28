@@ -3477,6 +3477,9 @@
             "MfaVerification"
           ]
         },
+        "hadUser": {
+          "type": "boolean"
+        },
         "family": {
           "type": "string"
         },
@@ -3596,6 +3599,11 @@
             "family": {
               "description": "Rotation family",
               "type": "string"
+            },
+            "hadUser": {
+              "default": false,
+              "description": "Whether the user had an object when the token was issued: it then ends with its user, see `Session.hadUser`",
+              "type": "boolean"
             },
             "hash": {
               "description": "SHA-256 hex of the token",
@@ -3755,6 +3763,11 @@
               "description": "Rotation family",
               "type": "string"
             },
+            "hadUser": {
+              "default": false,
+              "description": "Whether the user had an object when the token was issued: it then ends with its user, see `Session.hadUser`",
+              "type": "boolean"
+            },
             "hash": {
               "description": "SHA-256 hex of the token",
               "type": "string"
@@ -3912,6 +3925,11 @@
             "family": {
               "description": "Rotation family",
               "type": "string"
+            },
+            "hadUser": {
+              "default": false,
+              "description": "Whether the user had an object when the token was issued: it then ends with its user, see `Session.hadUser`",
+              "type": "boolean"
             },
             "hash": {
               "description": "SHA-256 hex of the token",

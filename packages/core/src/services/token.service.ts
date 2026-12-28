@@ -4,15 +4,15 @@ import * as WebdaError from "../errors/errors.js";
 import { Service } from "./service.js";
 import { ServiceParameters } from "./serviceparameters.js";
 import { useCrypto } from "./cryptoservice.service.js";
-import { useService } from "../core/hooks.js";
+import { runAsSystem } from "../contexts/execution.js";
+import { useService, useUserResolver } from "../core/hooks.js";
 import { RefreshToken } from "../models/refreshtoken.model.js";
 import { RevokedAccess } from "../models/revokedaccess.model.js";
 import { covers, formatScope, InvalidScope, parseScope, type Scope } from "../session/scope.js";
-import { useUserResolver } from "../core/hooks.js";
 import { registerOperationAuthorizer } from "../core/operations.js";
-import { runAsSystem } from "../contexts/execution.js";
 import { scopeAuthorizer } from "./scopeauthorizer.js";
 import { MfaState, type MfaVerification, Session } from "../session/session.js";
+import { rememberUser } from "../session/user.js";
 
 /** Audience of the access tokens that are not bound to a resource */
 export const ACCESS_AUDIENCE = "webda-access";
@@ -152,6 +152,8 @@ export interface AccessClaims {
   authAt?: number;
   /** When the user logged in, seconds, in the tokens issued to an OAuth client (RFC 9068 §2.2.1) */
   auth_time?: number;
+  /** Whether the user has an object: the token ends with it, see {@link Session.hadUser} */
+  usr?: boolean;
   /** Audience: the bound resource, or {@link ACCESS_AUDIENCE} */
   aud?: string | string[];
   /** Granted scope (space-separated operation globs) */
@@ -307,6 +309,8 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
     const resources = options.resources?.length ? [...new Set(options.resources)] : undefined;
     const audience = this.audienceOf(options.resource, resources, options.audience);
     const refreshToken = options.refreshToken ?? this.newRefreshToken();
+    // A refresh just read the user
+    if (!options.refreshToken) await rememberUser(session);
     const now = Date.now();
     await RefreshToken.create({
       hash: this.hash(refreshToken),
@@ -317,6 +321,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
       mfa: session.mfa ?? "none",
       mfaAt: session.mfaAt,
       authAt: session.authAt,
+      hadUser: session.hadUser,
       mfaVerifications: session.mfaVerifications,
       family,
       expiresAt: Date.now() + (options.refreshTtl ?? this.parameters.refreshTtl) * 1000,
@@ -343,6 +348,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
       mfaVerifications: session.mfaVerifications,
       authAt: session.authAt,
       iatMs: Date.now(),
+      ...(session.hadUser ? { usr: true } : {}),
       ...(scope !== undefined ? { scope } : {}),
       ...(options.clientId ? { client_id: options.clientId } : {}),
       ...(options.clientId && session.authAt !== undefined ? { auth_time: Math.floor(session.authAt / 1000) } : {})
@@ -617,6 +623,8 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
       await this.revokeFamily(stored.family);
       throw new TokenInvalid("Refresh token family expired");
     }
+    // Checked before the compare-and-set: a user store that is down does not burn the refresh token
+    const hadUser = await this.checkUser(stored);
     // Checked before the compare-and-set so an invalid resource does not burn the refresh token
     this.audienceOf(stored.resource, stored.resources, options.resource);
     /** replay within the grace: the unused token it was exchanged for, to retire (undefined when never stored) */
@@ -678,6 +686,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
     });
     // Holding a refresh token is not a login
     session.authAt = stored.authAt;
+    session.hadUser = hadUser;
     const tokens = await this.issue(session, stored.family, {
       clientId: stored.clientId,
       scope,
@@ -701,6 +710,29 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
       throw new TokenInvalid("Refresh token revoked");
     }
     return { ...tokens, session, scope };
+  }
+
+  /**
+   * Refuse the refresh token of a deleted user, and end its family. Without any user object since the login, the
+   * application keeps none: the token goes on
+   * @param stored - refresh token
+   * @returns whether the user was seen, now or before
+   * @throws TokenInvalid when the user existed and is gone
+   */
+  protected async checkUser(stored: RefreshToken): Promise<boolean | undefined> {
+    let user: unknown;
+    try {
+      user = await runAsSystem(() => useUserResolver().resolve(stored.userId));
+    } catch (err) {
+      if (stored.hadUser) throw err;
+      return undefined;
+    }
+    if (user) return true;
+    if (stored.hadUser) {
+      await this.revokeFamily(stored.family);
+      throw new TokenInvalid("The user does not exist anymore");
+    }
+    return undefined;
   }
 
   /**

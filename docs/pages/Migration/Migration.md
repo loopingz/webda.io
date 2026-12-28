@@ -466,6 +466,54 @@ instead of `Post.*`. More generally, a rule that names an operation that does no
 What was declared on `Posts.Query` for the other transports (`permission`, `maxMfaAge`, `featureFlag`) now applies to
 GraphQL too.
 
+## Linking an identity and Google addresses
+
+See [linking](../Security/Authentication.md#link-parameter). What changes for an application:
+
+- **A login with a provider while logged in no longer links the identity: it replaces the session.** The page that links
+  adds `link=1` to the login url (`GET /auth/google?link=1`) or `"link": true` to the body of `Auth.<Provider>.Token`,
+  which now links too. The page must be on the same site as the API. New reasons of the failure redirect:
+  `LOGIN_REQUIRED` and `LINK_NOT_ALLOWED`. Custom code passes `{ link: true }` to `Authentication.complete()`; without it,
+  the call logs in the user of the identity. `Auth.<Provider>.Token` no longer answers `IDENT_LINKED_ELSEWHERE` without `link`.
+- **A Google address counts as verified only for `@gmail.com`, or when the domain of the Google Workspace (`hd`) is the
+  one of the address.** With another address, a login does not open the account that has it (`ACCOUNT_EXISTS`: log in, then
+  link), `User.email` of a new user is not set and `allowedEmailDomains` refuses it. Identities already linked still log
+  in, unless `allowedEmailDomains` is set.
+- When the account has a second factor, an identity is linked after that factor is verified. `Authentication.Linked` is
+  emitted then. `linkIdentity()` answers `REAUTHENTICATION_REQUIRED` to a session that did not verify it.
+- The owner of an account receives a mail for each linked identity: add the template `EMAIL_IDENTITY_LINKED`
+  (`{ to, provider, email }`) to your mailer. Without it an error is logged, and nothing else changes.
+- The cookie of a pending login is named `__Secure-webda_oauth_<provider>` over https. A login started before the upgrade
+  and finished after it answers `STATE_MISMATCH` once.
+- A custom `OAuthProvider` with its own `token()` method: the operation now calls `tokenRequest(link, token, tokens)`, which
+  calls `token(token, tokens, link)`. `leaveForeignSession()` is gone.
+
+## Deleted users
+
+Deleting a user now deletes its idents, revokes its refresh tokens and ends its sessions, and a session, a token or a client
+certificate whose user is gone is refused, see
+[Sessions](../Security/Authentication.md#deleted-users). Nothing changes for an application that logs in users without an object,
+except that a client certificate needs one.
+
+- Sessions and refresh tokens that exist at the upgrade learn that their user exists the next time they are used. The ones of
+  a user deleted **before** the upgrade are not recognized: end them, and delete the idents that are left, which also
+  frees their addresses (not in an application that logs in users without an object):
+
+```typescript
+await runAsSystem(async () => {
+  for await (const ident of Ident.iterate("")) {
+    const userId = ident.getUser()?.toString();
+    if (userId && !(await User.ref(userId).exists())) {
+      await useService("TokenService").revokeUser(userId);
+      await ident.ref().delete();
+    }
+  }
+});
+```
+
+- Code that deletes the idents of a user after the user finds none: remove it, or ignore the missing objects.
+- `RefreshToken` has a new optional attribute `hadUser`; a SQL table that stores the objects as JSON needs no change.
+
 ## Session cookies expire and can be ended
 
 The session cookie used to be valid for ever: the 7 days of `cookie.maxAge` were not applied, and a logout only

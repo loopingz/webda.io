@@ -1207,6 +1207,18 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   }
 
   /**
+   * Tell the owner of an account that an identity can now log in to it; nothing without mailer
+   * @param ident - linked ident
+   * @param to - address of the owner
+   */
+  identityLinked(ident: Ident, to: string): void {
+    const mailer = useDynamicService<AbstractMailer>(this.parameters.mailer);
+    if (!mailer) return;
+    const replacements = { to, provider: ident.provider, email: ident.email };
+    this.detachMail("EMAIL_IDENTITY_LINKED", mailer.send({ to, template: "EMAIL_IDENTITY_LINKED", replacements }));
+  }
+
+  /**
    * Keep track of a mail that is not awaited; failures are logged without any secret
    * @param template - mail template
    * @param sent - mail being sent

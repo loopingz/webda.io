@@ -64,7 +64,8 @@
   },
   "nx": {
     "implicitDependencies": [
-      "@webda/core"
+      "@webda/core",
+      "@webda/sqlite"
     ]
   },
   "license": "LGPL-3.0-only"

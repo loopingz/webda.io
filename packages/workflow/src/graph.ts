@@ -366,6 +366,11 @@ export interface FlowDefinition {
    */
   options?: TaskOptions;
   /**
+   * Whether a caller who is not signed in may launch the flow
+   * @default false
+   */
+  public?: boolean;
+  /**
    * Source
    */
   source: "code" | "stored";
@@ -409,6 +414,20 @@ export interface FlowError {
    * Operation
    */
   operation: string;
+  /**
+   * The error comes from a step run as the system: its message is not shown to the launcher
+   */
+  system?: boolean;
+}
+
+/**
+ * Whether two flow errors are the same
+ * @param a - an error
+ * @param b - another error
+ * @returns true when code, message and operation match
+ */
+export function sameError(a?: FlowError, b?: FlowError): boolean {
+  return !!a && !!b && a.code === b.code && a.message === b.message && a.operation === b.operation;
 }
 
 /**

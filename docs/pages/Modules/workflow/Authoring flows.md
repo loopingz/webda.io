@@ -70,6 +70,10 @@ configured service serves a call (a packaged unit without that service), the flo
 error is logged; when several do, the startup stops with an error naming the flow and the services. A stored
 `Workflow` holding the same graph resolves its typed calls the same way when it is saved and registered.
 
+**`Wait.ForEvent`.** With `allow`, only these users and the system may send the signal: add the launcher to the list if
+it may. The sender names the launcher or the instance, unless the flow is launched by the system. See
+[Rights](./README.md#rights).
+
 **Task options** are an object literal of literals: `retries`, `backoff` (`"fixed"` / `"exponential"`), `delay` and
 `timeout` (Duration syntax), `useSystem`.
 
@@ -102,6 +106,11 @@ after another never changes its id; inserting one before changes the ids of the 
 
 A `// @label <name>` comment directly above a statement pins its id to `<method>/<name>`, across bigger refactors. A
 label is a letter followed by letters, digits, `_` or `-`, unique in the flow.
+
+## `@Public`
+
+A flow needs a signed-in user or application. `@Public()` from `@webda/workflow` lets anybody launch it. See
+[Rights](./README.md#rights).
 
 ## `@Cron`
 

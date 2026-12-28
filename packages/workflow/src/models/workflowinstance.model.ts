@@ -1,6 +1,7 @@
 import { Action, CoreModel, type IOperationContext, type MfaState } from "@webda/core";
 import { useWorkflowControls } from "../hooks.js";
-import type { FlowDefinitionData, FlowError, Journal } from "../graph.js";
+import { sameError, type FlowDefinitionData, type FlowError, type Journal, type TaskOptions } from "../graph.js";
+import { statementIdOf, statementsOf } from "../interpreter.js";
 
 /**
  * Status of a workflow instance
@@ -36,6 +37,10 @@ export interface WorkflowLauncher {
    */
   mfaAt?: number;
   /**
+   * Principal of the application that launched it, when no user did: the steps run without identity
+   */
+  application?: string;
+  /**
    * Launched by the system
    */
   system?: boolean;
@@ -68,7 +73,162 @@ export function canReadWorkflow(context: IOperationContext, action: string, laun
 }
 
 /**
+ * An error, as the launcher sees it. Its message is in `errorMessage`
+ */
+export interface WorkflowPublicError {
+  /**
+   * Code
+   */
+  code: string;
+  /**
+   * Operation
+   */
+  operation: string;
+}
+
+/**
+ * Public form of an error
+ * @param error - the error
+ * @param system - whether a step run as the system raised it
+ * @returns its code and operation, and its message unless the system raised it
+ */
+export function publicError(
+  error: FlowError | undefined,
+  system: boolean
+): { error?: WorkflowPublicError; errorMessage?: string } {
+  if (!error) return {};
+  return {
+    error: { code: error.code, operation: error.operation },
+    ...(system ? {} : { errorMessage: error.message })
+  };
+}
+
+/**
+ * Whether the error of a step may come from the system
+ *
+ * The errors stored before they were marked are told by the step: run as the system, or a child flow whose own step
+ * failed, that nothing tells the identity of.
+ * @param error - the error
+ * @param operation - the operation of the step
+ * @param options - the options of the step, with the defaults of the flow
+ * @returns true when it does, or when nothing tells
+ */
+export function isSystemStepError(error: FlowError, operation: string, options?: TaskOptions): boolean {
+  return error.system ?? (!!options?.useSystem || error.operation !== operation);
+}
+
+/**
+ * Whether the error of an instance may come from the system
+ * @param instance - the instance
+ * @returns true when the step that raised it ran as the system, or when nothing tells
+ */
+export function isSystemError(
+  instance: Pick<WorkflowInstance, "definition" | "journal"> & { error?: FlowError }
+): boolean {
+  const { error, definition, journal } = instance;
+  if (!error) return false;
+  if (error.system !== undefined) return error.system;
+  const statements = statementsOf(definition);
+  return Object.entries(journal).some(([key, entry]) => {
+    if (!("error" in entry) || !sameError(entry.error, error)) return false;
+    const stmt = statements.get(statementIdOf(key));
+    return isSystemStepError(entry.error, stmt?.operation, { ...definition.options, ...stmt?.options });
+  });
+}
+
+/**
+ * A finished step of an instance, without its input nor its result
+ */
+export interface WorkflowStep {
+  /**
+   * Task key
+   */
+  key: string;
+  /**
+   * Operation, missing when the step is not in the graph any more
+   */
+  operation?: string;
+  /**
+   * How it ended
+   */
+  status: "SUCCESS" | "ERROR";
+  /**
+   * When it ended (ms)
+   */
+  at?: number;
+}
+
+/**
+ * What a client reads of an instance: its state, its output and its steps, without the graph, the input nor the
+ * results of the steps
+ */
+export interface WorkflowInstanceDTO {
+  /**
+   * Uuid
+   */
+  uuid: string;
+  /**
+   * Flow id
+   */
+  flowId: string;
+  /**
+   * Version of the flow
+   */
+  version: string;
+  /**
+   * Current status
+   */
+  status: WorkflowInstanceStatus;
+  /**
+   * Identity the steps run as
+   */
+  launcher: WorkflowLauncher;
+  /**
+   * Flow output, once SUCCESS
+   */
+  output?: any;
+  /**
+   * Uncaught error, once ERROR
+   */
+  error?: WorkflowPublicError;
+  /**
+   * Message of the uncaught error, unless a step run as the system raised it
+   */
+  errorMessage?: string;
+  /**
+   * Finished steps, in order
+   */
+  steps: WorkflowStep[];
+  /**
+   * Revision of the instance
+   */
+  revision: number;
+  /**
+   * Parent instance and task key of a child flow
+   */
+  parent?: { instance: string; key: string };
+  /**
+   * First instance of the tree of a child flow
+   */
+  root?: string;
+  /**
+   * Number of instances that wait for this one, one through the other
+   */
+  depth?: number;
+  /**
+   * Creation time (ms)
+   */
+  createdAt: number;
+  /**
+   * Last update time (ms)
+   */
+  updatedAt: number;
+}
+
+/**
  * A running (or finished) flow: its pinned definition, input and journal of task outcomes
+ *
+ * The clients read a {@link WorkflowInstanceDTO}.
  *
  * @WebdaModel
  * @WebdaPlural WorkflowInstances
@@ -119,6 +279,18 @@ export default class WorkflowInstance extends CoreModel {
    */
   parent?: { instance: string; key: string };
   /**
+   * First instance of the tree of a child flow, awaited or started
+   */
+  root?: string;
+  /**
+   * Number of instances that wait for this one, one through the other
+   */
+  depth?: number;
+  /**
+   * Number of child flows its tree has tried to launch, on the first instance: at least those not finished
+   */
+  descendants?: number;
+  /**
    * Creation time (ms)
    */
   createdAt: number;
@@ -138,6 +310,30 @@ export default class WorkflowInstance extends CoreModel {
   }
 
   /**
+   * Public form: the graph, the input and the results of the steps can hold what the system passed from a step to
+   * another, the server code reads them on the object
+   * @returns the state, the output and the steps
+   */
+  toDTO(): WorkflowInstanceDTO;
+  toDTO(): any;
+  toDTO(): any {
+    const { definition, input, journal, error, descendants, ...dto } = super.toDTO() as any;
+    const statements = statementsOf(this.definition ?? { body: [] });
+    return {
+      ...dto,
+      ...publicError(error, isSystemError(this)),
+      steps: Object.entries(this.journal ?? {})
+        .sort(([, a], [, b]) => (a.seq ?? a.at ?? 0) - (b.seq ?? b.at ?? 0))
+        .map(([key, entry]) => ({
+          key,
+          operation: statements.get(statementIdOf(key))?.operation,
+          status: "error" in entry ? "ERROR" : "SUCCESS",
+          at: entry.at
+        }))
+    };
+  }
+
+  /**
    * Cancel the instance, its live tasks and the children it waits on
    */
   @Action({ rest: { method: "POST" } })
@@ -154,8 +350,8 @@ export default class WorkflowInstance extends CoreModel {
   }
 
   /**
-   * Move a running instance to another version of its flow
-   * @param version - the target version, the latest registered when omitted
+   * Move a running instance to the current version of its flow
+   * @param version - another version, for the system only
    */
   @Action({ rest: { method: "POST" } })
   async migrate(version?: string): Promise<void> {

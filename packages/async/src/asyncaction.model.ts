@@ -40,6 +40,44 @@ export interface AsyncActionQueueItem {
 const JOB_HEADERS = ["X-Job-Hash", "X-Job-Time"];
 
 /**
+ * Milliseconds around the time of the orchestrator within which the time of a job request is accepted
+ */
+export const JOB_SIGNATURE_WINDOW = 120_000;
+
+/**
+ * Sign a request of a job
+ *
+ * The signature covers the job, what the request is for, when it was made and its body: it is
+ * valid for that request only.
+ *
+ * @param secretKey - the secret of the job
+ * @param jobId - the identifier of the job
+ * @param purpose - what the request does: `status`, or the name of the model action
+ * @param time - the `X-Job-Time` header, a timestamp in milliseconds
+ * @param body - the body of the request
+ * @returns the `X-Job-Hash` header
+ */
+export function getJobSignature(
+  secretKey: string,
+  jobId: string,
+  purpose: string,
+  time: string,
+  body: string | Uint8Array = ""
+): string {
+  const digest = crypto.createHash("sha256").update(body).digest("hex");
+  return crypto
+    .createHmac("sha256", secretKey)
+    .update(["webda-job-v2", jobId, purpose, time, digest].join("\n"))
+    .digest("hex");
+}
+
+/**
+ * What a job already signed, by HTTP request: the signature of a request is verified once even when
+ * its permission is asked several times
+ */
+const verifiedRequests = new WeakMap<object, Set<string>>();
+
+/**
  * Check if the context carries the job runner headers
  * @param context - the context to check
  * @returns true if both job headers are present
@@ -66,6 +104,7 @@ export default class AsyncAction extends CoreModel {
       Object.assign(this, data);
     }
     this.type ??= this.constructor.name;
+    this.__lastJobTime ??= 0;
   }
 
   /**
@@ -137,6 +176,12 @@ export default class AsyncAction extends CoreModel {
   public __secretKey!: string;
 
   /**
+   * Time of the last request the job signed: a signature is accepted once, with a later time
+   * @serverOnly
+   */
+  public __lastJobTime!: number;
+
+  /**
    * Expected action for the job
    *
    * It should be a verb
@@ -163,8 +208,26 @@ export default class AsyncAction extends CoreModel {
       throw new Error("Only WebContext can call this action");
     }
     await this.checkAct(context, "status");
-    await this.update(await context.getRequestBody(), context.getHttpContext().getUniqueHeader("X-Job-Time"));
-    context.write({ ...this, logs: undefined, statusDetails: undefined });
+    const body = await context.getRequestBody();
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      throw new WebdaError.BadRequest("A status report is an object");
+    }
+    await this.update(body, context.getHttpContext().getUniqueHeader("X-Job-Time"));
+    context.write(this.getJobDefinition(body.status === "RUNNING"));
+  }
+
+  /**
+   * What a job runner receives in answer to a status report
+   *
+   * The secret of the job is never part of it. What the job has to run with (the stored context of an
+   * operation: the session and the input of its launcher) is only given to the report that starts it.
+   *
+   * @param starting - the report starts the job
+   * @returns the action, without its secret, logs and status details
+   */
+  getJobDefinition(starting: boolean): any {
+    const { __secretKey, __lastJobTime, logs, statusDetails, context, ...definition } = { ...this } as any;
+    return starting && context !== undefined ? { ...definition, context } : definition;
   }
 
   /**
@@ -214,30 +277,61 @@ export default class AsyncAction extends CoreModel {
 
   /**
    * Verify the job HMAC headers
+   *
+   * The signature must be the one of this job, this purpose, this body and the time of the request
+   * (see {@link getJobSignature}); the time must be within
+   * {@link JOB_SIGNATURE_WINDOW} of now and later than the time of the last request
+   * accepted for the job, so a signature is accepted once.
+   *
    * @param context - the web context
+   * @param purpose - what the request does: `status`, or the name of the model action
    */
-  protected async verifyJobRequest(context: WebContext): Promise<void> {
-    const jobTime = context.getHttpContext().getUniqueHeader("X-Job-Time");
-    const jobHash = context.getHttpContext().getUniqueHeader("X-Job-Hash");
+  protected async verifyJobRequest(context: WebContext, purpose: string = "status"): Promise<void> {
+    const http = context.getHttpContext();
+    const verified = verifiedRequests.get(http) ?? new Set<string>();
+    const request = `${this.uuid}\n${purpose}`;
+    if (verified.has(request)) {
+      return;
+    }
+    const refuse = (reason: string) => {
+      useLog("TRACE", reason);
+      return new WebdaError.Forbidden("Invalid Job HMAC");
+    };
+    const jobTime = http.getUniqueHeader("X-Job-Time");
+    const jobHash = http.getUniqueHeader("X-Job-Hash");
+    const lastJobTime = this.__lastJobTime;
 
-    if (!jobTime || !jobHash || !this.__secretKey) {
-      useLog("TRACE", "Invalid Job HMAC");
-      throw new WebdaError.Forbidden("Invalid Job HMAC");
+    if (!jobTime || !jobHash || !this.__secretKey || typeof lastJobTime !== "number") {
+      throw refuse("Invalid Job HMAC");
     }
-    if (/^\d{10,15}$/.test(jobTime)) {
-      const ts = Number.parseInt(jobTime, 10);
-      if (Math.abs(Date.now() - ts) > 300_000) {
-        useLog("TRACE", "Expired Job HMAC timestamp");
-        throw new WebdaError.Forbidden("Invalid Job HMAC");
-      }
+    const time = /^\d{13}$/.test(jobTime) ? Number.parseInt(jobTime, 10) : Number.NaN;
+    if (!(Math.abs(Date.now() - time) <= JOB_SIGNATURE_WINDOW)) {
+      throw refuse("Expired Job HMAC timestamp");
     }
-    const expected = Buffer.from(this.getHmac(jobTime), "utf8");
+    if (time <= lastJobTime) {
+      throw refuse("Job HMAC already used");
+    }
+    const body = (await http.getRawBody()) ?? "";
+    const expected = Buffer.from(this.getHmac(jobTime, purpose, body), "utf8");
     const provided = Buffer.from(jobHash, "utf8");
     // Ensure hash mac is correct using constant-time comparison
     if (expected.length !== provided.length || !crypto.timingSafeEqual(expected, provided)) {
-      useLog("TRACE", "Invalid Job HMAC");
-      throw new WebdaError.Forbidden("Invalid Job HMAC");
+      throw refuse("Invalid Job HMAC");
     }
+    try {
+      // Compare-and-set: of two requests with the same signature, one is accepted
+      await this.getRepository().patch(
+        this.getPrimaryKey(),
+        <any>{ __lastJobTime: time },
+        <any>"__lastJobTime",
+        <any>lastJobTime
+      );
+    } catch (err) {
+      throw refuse(`Job HMAC already used: ${err}`);
+    }
+    this.__lastJobTime = time;
+    verified.add(request);
+    verifiedRequests.set(http, verified);
     // Set the context extension
     context.setExtension("asyncJob", this);
   }
@@ -245,10 +339,12 @@ export default class AsyncAction extends CoreModel {
   /**
    * Get the hmac for the job
    * @param jobTime - the job time header
+   * @param purpose - what the request does: `status`, or the name of the model action
+   * @param body - the body of the request
    * @returns the hex hmac
    */
-  getHmac(jobTime: string) {
-    return crypto.createHmac("sha256", this.__secretKey).update(jobTime).digest("hex");
+  getHmac(jobTime: string, purpose: string = "status", body: string | Uint8Array = "") {
+    return getJobSignature(this.__secretKey, this.uuid, purpose, jobTime, body);
   }
 
   /**
@@ -263,7 +359,7 @@ export default class AsyncAction extends CoreModel {
         return "Only Job runner can call this action";
       }
       try {
-        await this.verifyJobRequest(context);
+        await this.verifyJobRequest(context, action);
         return true;
       } catch (err) {
         return err instanceof Error ? err.message : String(err);

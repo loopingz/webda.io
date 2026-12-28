@@ -504,12 +504,12 @@ class GrpcServiceUnknownMethodTest {
   async unimplementedMethodReturns12() {
     const service = new GrpcService("testGrpc", new GrpcServiceParameters().load({}));
 
-    let writtenHeaders: any = {};
+    const writtenHeaders: any = {};
     let ended = false;
     const req = { url: "/webda.UnknownService/UnknownMethod" };
     const res = {
-      writeHead(status: number, headers: any) {
-        writtenHeaders = headers;
+      setHeader(name: string, value: string) {
+        writtenHeaders[name] = value;
       },
       end() {
         ended = true;

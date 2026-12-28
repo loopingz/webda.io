@@ -10,9 +10,19 @@
         "additionalProperties": false,
         "description": "Parameters for the gRPC service",
         "properties": {
+          "answeredStreamTimeout": {
+            "default": 10000,
+            "description": "Time the client of an answered call has to end its HTTP/2 stream, in milliseconds. After it the connection is\nclosed, once its other calls are answered or after three times this delay",
+            "type": "number"
+          },
+          "maxAbandonedRuns": {
+            "default": 1000,
+            "description": "Most runs of one operation that go on after their call was cancelled or expired; above it the calls of this\noperation fail with RESOURCE_EXHAUSTED until some end",
+            "type": "number"
+          },
           "maxCallDuration": {
             "default": 3600000,
-            "description": "Longest a call may last, in milliseconds; after it the call fails with DEADLINE_EXCEEDED. A client asking for\nless in `grpc-timeout` gets its own deadline. 0 only applies the deadline of the client",
+            "description": "Longest a unary call may last, in milliseconds; after it the call fails with DEADLINE_EXCEEDED. A client asking for\nless in `grpc-timeout` gets its own deadline. 0 only applies the deadline of the client",
             "type": "number"
           },
           "maxConcurrentCalls": {
@@ -28,6 +38,11 @@
           "maxQueuedMessages": {
             "default": 1000,
             "description": "Most unconsumed messages a client or bidirectional operation may have queued; above it the call fails with\nRESOURCE_EXHAUSTED",
+            "type": "number"
+          },
+          "maxStreamDuration": {
+            "default": 0,
+            "description": "Longest a streaming call may last, in milliseconds; after it the call fails with DEADLINE_EXCEEDED, even when it is\nactive. 0 only applies the deadline of the client",
             "type": "number"
           },
           "operations": {
@@ -56,8 +71,8 @@
             "type": "number"
           },
           "streamIdleTimeout": {
-            "default": 300000,
-            "description": "Time a streaming call may stay without a message received or sent, in milliseconds; after it the call fails with\nDEADLINE_EXCEEDED. 0 never fails it",
+            "default": 60000,
+            "description": "Time a streaming call may stay without a message received or sent before its client is pinged, in milliseconds.\nThe call goes on while the client answers, and fails with DEADLINE_EXCEEDED when it does not. 0 never checks",
             "type": "number"
           },
           "type": {

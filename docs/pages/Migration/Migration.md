@@ -338,11 +338,12 @@ refused with a 400.
 
 ## gRPC deadlines and forwarded metadata
 
-A gRPC call now ends with `DEADLINE_EXCEEDED` when its request message does not arrive within a minute, when a stream
-stays 5 minutes without a message in either direction, after one hour, or at the `grpc-timeout` of the client. A stream
-that is silent for longer by design needs a higher `streamIdleTimeout` on the `GrpcService` (see
+A gRPC call now ends with `DEADLINE_EXCEEDED` when its request message does not arrive within a minute, when a unary call
+lasts an hour, at the `grpc-timeout` of the client, or when the client of a silent stream does not answer a ping (see
 [Deadlines and limits](../Modules/grpc/README.md#deadlines-and-limits)). An HTTP/2 connection holds at most 250
-requests in progress (`maxConcurrentStreams` of the `HttpServer`) and the service 10 000 calls (`maxConcurrentCalls`).
+requests in progress (`maxConcurrentStreams` of the `HttpServer`) and the service 10 000 calls (`maxConcurrentCalls`). A
+connection whose client does not end the stream of an answered call is closed after 10 seconds
+(`answeredStreamTimeout`).
 
 The `x-forwarded-*` metadata of a call is refused (`PERMISSION_DENIED`) unless the peer is one of the `trustedProxies`
 of the `HttpServer`, as over HTTP: list the proxy that sits in front of a gRPC port. `getClientIp()` now returns the

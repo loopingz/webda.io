@@ -24,7 +24,7 @@ export function encodeStatusMessage(message: string): string {
   let text = message;
   for (let max = GRPC_MAX_STATUS_MESSAGE / 2; ; max = Math.floor(max / 2)) {
     if (text.length <= GRPC_MAX_STATUS_MESSAGE) {
-      const encoded = encodeURIComponent(text.replace(/\p{Surrogate}/gu, "\ufffd"));
+      const encoded = encodeURI(text.replace(/\p{Surrogate}/gu, "\ufffd"));
       if (encoded.length <= GRPC_MAX_STATUS_MESSAGE) {
         return encoded;
       }

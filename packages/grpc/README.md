@@ -47,16 +47,19 @@ pnpm add @webda/grpc
 }
 ```
 
-| Parameter            | Type   | Default              | Required | Description                                                                                                                   |
-| -------------------- | ------ | -------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `protoFile`          | string | `".webda/app.proto"` | No       | Path where the generated `.proto` file is written and loaded from                                                             |
-| `packageName`        | string | `"webda"`            | No       | Protobuf package name used in the generated `.proto`                                                                          |
-| `maxQueuedMessages`  | number | `1000`               | No       | Most unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED`          |
-| `maxQueuedBytes`     | number | `16777216`           | No       | Most bytes of unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED` |
-| `requestTimeout`     | number | `60000`              | No       | Milliseconds a unary or server-streaming call has to send its request message; `0` disables                                   |
-| `streamIdleTimeout`  | number | `300000`             | No       | Milliseconds a streaming call may stay without a message received or sent; `0` disables                                       |
-| `maxCallDuration`    | number | `3600000`            | No       | Longest a call may last, in milliseconds; a shorter `grpc-timeout` of the client applies; `0` only applies the client's       |
-| `maxConcurrentCalls` | number | `10000`              | No       | Most calls served at the same time on all connections; above it a call fails with `RESOURCE_EXHAUSTED`                        |
+| Parameter               | Type   | Default              | Required | Description                                                                                                                   |
+| ----------------------- | ------ | -------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `protoFile`             | string | `".webda/app.proto"` | No       | Path where the generated `.proto` file is written and loaded from                                                             |
+| `packageName`           | string | `"webda"`            | No       | Protobuf package name used in the generated `.proto`                                                                          |
+| `maxQueuedMessages`     | number | `1000`               | No       | Most unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED`          |
+| `maxQueuedBytes`        | number | `16777216`           | No       | Most bytes of unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED` |
+| `requestTimeout`        | number | `60000`              | No       | Milliseconds a unary or server-streaming call has to send its request message; `0` disables                                   |
+| `streamIdleTimeout`     | number | `60000`              | No       | Milliseconds without a message before the client of a stream is pinged; `0` never checks                                      |
+| `maxCallDuration`       | number | `3600000`            | No       | Longest a unary call may last, in milliseconds; a shorter `grpc-timeout` of the client applies; `0` for no limit              |
+| `maxStreamDuration`     | number | `0`                  | No       | Longest a streaming call may last, in milliseconds; `0` for no limit                                                          |
+| `maxConcurrentCalls`    | number | `10000`              | No       | Most calls served at the same time on all connections; above it a call fails with `RESOURCE_EXHAUSTED`                        |
+| `maxAbandonedRuns`      | number | `1000`               | No       | Most runs of one operation that go on after their call ended early; above it its calls fail with `RESOURCE_EXHAUSTED`         |
+| `answeredStreamTimeout` | number | `10000`              | No       | Milliseconds the client of an answered call has to end its HTTP/2 stream before its connection is closed                      |
 
 ## Usage
 
@@ -135,20 +138,29 @@ the client cancels, the generator's `return()` is called so its `finally` runs; 
 
 ## Deadlines and limits
 
-A call never waits forever. It ends with `DEADLINE_EXCEEDED` when:
+A call ends with `DEADLINE_EXCEEDED` when:
 
 - a unary or server-streaming call has not sent its request message after `requestTimeout` (1 minute);
-- a streaming call has neither received nor sent a message for `streamIdleTimeout` (5 minutes): a stream that is
-  legitimately silent for longer needs a higher value, or an application-level heartbeat;
-- it lasts longer than `maxCallDuration` (1 hour), or than the `grpc-timeout` the client sent when it is shorter.
+- a unary call lasts longer than `maxCallDuration` (1 hour), or a streaming call longer than `maxStreamDuration` (no
+  limit by default);
+- the `grpc-timeout` the client sent is over, when it is shorter;
+- the client is gone: after `streamIdleTimeout` (1 minute) without a message in either direction, the server pings the
+  client of a stream. The stream goes on, silent or not, as long as the client answers; HTTP/2 clients do it by
+  themselves.
 
-The operation is cancelled as when the client leaves: the context is cancelled and the generator's `finally` runs when
-it resumes. The HTTP/2 stream of an answered call stays open until the client ends its side: it only counts in the
-streams of its connection.
+`maxConcurrentCalls` (10 000) bounds the calls in progress on the whole service, silent streams included; above it a call
+is refused with `RESOURCE_EXHAUSTED`. One connection may hold `maxConcurrentStreams` calls (250, a parameter of the
+`HttpServer`): a client is told the limit and queues its calls above it.
 
-`maxConcurrentCalls` (10 000) bounds the calls in progress on the whole service; above it a call is refused with
-`RESOURCE_EXHAUSTED`. One connection may hold `maxConcurrentStreams` calls (250, a parameter of the `HttpServer`): a
-client is told the limit and queues its calls above it.
+When a call is cancelled or expires, its place is free at once and its context is cancelled: the generator's `finally`
+runs when it resumes. An operation that goes on without looking at its context, or waits for something that does not
+come, is an abandoned run. Above `maxAbandonedRuns` (1000) for one operation, the calls of this operation are refused with
+`RESOURCE_EXHAUSTED` until some of its runs end.
+
+The client of an answered call has `answeredStreamTimeout` (10 seconds) to end its HTTP/2 stream, which gRPC clients do at
+once. After it the connection is closed: at once when it has no other call, otherwise when they are answered, or after
+three times this delay. When more than `maxConcurrentCalls` answered streams are open in total, the connection that has
+the most is closed immediately.
 
 ## Client address, host and scheme
 

@@ -27,8 +27,10 @@ import { existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { GrpcOperationContext, toGrpcMessage } from "./grpc-context.js";
 import { encodeStatusMessage, GrpcStream, GrpcStatus, parseGrpcTimeout } from "./grpc-stream.js";
+import { GrpcSessions } from "./grpc-sessions.js";
 import { generateProto } from "./proto-generator.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Http2ServerRequest } from "node:http2";
 
 /**
  * Parameters for the gRPC service
@@ -71,20 +73,28 @@ export class GrpcServiceParameters extends OperationsTransportParameters {
   requestTimeout: number;
 
   /**
-   * Time a streaming call may stay without a message received or sent, in milliseconds; after it the call fails with
-   * DEADLINE_EXCEEDED. 0 never fails it
+   * Time a streaming call may stay without a message received or sent before its client is pinged, in milliseconds.
+   * The call goes on while the client answers, and fails with DEADLINE_EXCEEDED when it does not. 0 never checks
    *
-   * @default 300000
+   * @default 60000
    */
   streamIdleTimeout: number;
 
   /**
-   * Longest a call may last, in milliseconds; after it the call fails with DEADLINE_EXCEEDED. A client asking for
+   * Longest a unary call may last, in milliseconds; after it the call fails with DEADLINE_EXCEEDED. A client asking for
    * less in `grpc-timeout` gets its own deadline. 0 only applies the deadline of the client
    *
    * @default 3600000
    */
   maxCallDuration: number;
+
+  /**
+   * Longest a streaming call may last, in milliseconds; after it the call fails with DEADLINE_EXCEEDED, even when it is
+   * active. 0 only applies the deadline of the client
+   *
+   * @default 0
+   */
+  maxStreamDuration: number;
 
   /**
    * Most calls served at the same time, on all connections; above it a call fails with RESOURCE_EXHAUSTED. The
@@ -93,6 +103,22 @@ export class GrpcServiceParameters extends OperationsTransportParameters {
    * @default 10000
    */
   maxConcurrentCalls: number;
+
+  /**
+   * Most runs of one operation that go on after their call was cancelled or expired; above it the calls of this
+   * operation fail with RESOURCE_EXHAUSTED until some end
+   *
+   * @default 1000
+   */
+  maxAbandonedRuns: number;
+
+  /**
+   * Time the client of an answered call has to end its HTTP/2 stream, in milliseconds. After it the connection is
+   * closed, once its other calls are answered or after three times this delay
+   *
+   * @default 10000
+   */
+  answeredStreamTimeout: number;
 
   /**
    * Load and apply default parameter values.
@@ -106,9 +132,12 @@ export class GrpcServiceParameters extends OperationsTransportParameters {
     this.maxQueuedMessages ??= 1000;
     this.maxQueuedBytes ??= 16 * 1024 * 1024;
     this.requestTimeout ??= 60000;
-    this.streamIdleTimeout ??= 300000;
+    this.streamIdleTimeout ??= 60000;
     this.maxCallDuration ??= 3600000;
+    this.maxStreamDuration ??= 0;
     this.maxConcurrentCalls ??= 10000;
+    this.maxAbandonedRuns ??= 1000;
+    this.answeredStreamTimeout ??= 10000;
     return this;
   }
 }
@@ -133,6 +162,13 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
   private rpcMethods: Map<string, protoLoader.MethodDefinition<any, any>> = new Map();
   /** Calls being served */
   private calls = 0;
+  /** Runs that go on after the end of their call, by operation id */
+  private abandoned: Map<string, number> = new Map();
+  /** HTTP/2 streams and connections of the calls */
+  private sessions = new GrpcSessions({
+    grace: () => this.parameters.answeredStreamTimeout,
+    maxAnswered: () => this.parameters.maxConcurrentCalls
+  });
 
   /**
    * Create configuration
@@ -324,8 +360,8 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
   }
 
   /**
-   * Arm the deadlines of a call: its longest duration (the shorter of `maxCallDuration` and the `grpc-timeout` of
-   * the client), the time its request message has to arrive, the time a stream may stay idle
+   * Arm the deadlines of a call: its longest duration (the shorter of the one of the service and the `grpc-timeout` of
+   * the client), the time its request message has to arrive, and the check of the client of a silent stream
    * @param req - the HTTP/2 request
    * @param streaming - the streaming mode of the operation
    * @param expire - ends the call with DEADLINE_EXCEEDED
@@ -337,29 +373,43 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
     streaming: string,
     expire: (message: string) => void
   ): { received: () => void; active: () => void; clear: () => void } {
-    const { maxCallDuration, requestTimeout, streamIdleTimeout } = this.parameters;
+    const { maxCallDuration, maxStreamDuration, requestTimeout, streamIdleTimeout } = this.parameters;
     const timers: { call?: NodeJS.Timeout; request?: NodeJS.Timeout; idle?: NodeJS.Timeout } = {};
+    let over = false;
     // The timers never keep the process alive; a delay over 2^31-1 ms would fire at once
-    const arm = (delay: number, message: string) =>
-      setTimeout(() => expire(message), Math.min(delay, 2 ** 31 - 1)).unref();
-    const duration = Math.min(parseGrpcTimeout(req.headers?.["grpc-timeout"]) ?? Infinity, maxCallDuration || Infinity);
+    const arm = (delay: number, run: () => void) => setTimeout(run, Math.min(delay, 2 ** 31 - 1)).unref();
+    const longest = (streaming === "none" ? maxCallDuration : maxStreamDuration) || Infinity;
+    const duration = Math.min(parseGrpcTimeout(req.headers?.["grpc-timeout"]) ?? Infinity, longest);
     if (Number.isFinite(duration)) {
-      timers.call = arm(duration, "Deadline exceeded");
+      timers.call = arm(duration, () => expire("Deadline exceeded"));
     }
     if (requestTimeout > 0 && (streaming === "none" || streaming === "server")) {
-      timers.request = arm(requestTimeout, "The request message was not received in time");
+      timers.request = arm(requestTimeout, () => expire("The request message was not received in time"));
     }
+    let activity = 0;
+    const checkClient = async () => {
+      const before = activity;
+      const alive = await this.sessions.isAlive((req as unknown as Http2ServerRequest).stream);
+      // A message went through meanwhile: it armed the next check
+      if (over || activity !== before) return;
+      if (alive) active();
+      else expire("The client of the silent stream does not answer");
+    };
     const active = () => {
+      activity++;
       clearTimeout(timers.idle);
-      if (streamIdleTimeout > 0 && streaming !== "none") {
-        timers.idle = arm(streamIdleTimeout, "The stream stayed idle for too long");
+      if (streamIdleTimeout > 0 && streaming !== "none" && !over) {
+        timers.idle = arm(streamIdleTimeout, checkClient);
       }
     };
     active();
     return {
       received: () => clearTimeout(timers.request),
       active,
-      clear: () => Object.values(timers).forEach(timer => clearTimeout(timer))
+      clear: () => {
+        over = true;
+        Object.values(timers).forEach(timer => clearTimeout(timer));
+      }
     };
   }
 
@@ -444,42 +494,55 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
     const opId = this.rpcToOperation.get(grpcPath);
     const methodDef = this.rpcMethods.get(grpcPath);
 
-    if (!opId || !methodDef) {
-      setStatus(GrpcStatus.UNIMPLEMENTED);
-      res.writeHead(200, {
-        "content-type": "application/grpc",
-        "grpc-status": String(GrpcStatus.UNIMPLEMENTED),
-        "grpc-message": encodeStatusMessage(`Method not found: ${grpcPath}`)
-      });
-      res.end();
-      return;
-    }
-
+    const answered = this.sessions.track((req as unknown as Http2ServerRequest).stream);
     const refuse = (status: number, message: string) => {
       setStatus(status);
-      res.writeHead(200, {
-        "content-type": "application/grpc",
-        "grpc-status": String(status),
-        "grpc-message": message
-      });
+      // Without writeHead(): the status must be in the only headers of the response, the ones that end it
+      res.setHeader("content-type", "application/grpc");
+      res.setHeader("grpc-status", String(status));
+      res.setHeader("grpc-message", encodeStatusMessage(message));
       res.end();
+      answered();
     };
+    if (!opId || !methodDef) {
+      return refuse(GrpcStatus.UNIMPLEMENTED, `Method not found: ${grpcPath}`);
+    }
     let httpContext: HttpContext;
     try {
       // Host, scheme and client address by the rule of the HTTP server: the connection, a trusted proxy excepted
       httpContext = createHttpContext(req, server);
     } catch {
-      // A forwarded header or a client certificate header from an untrusted source
+      // A malformed host, or a header only a proxy may set from an untrusted source
       return refuse(GrpcStatus.PERMISSION_DENIED, "Forbidden");
     }
     if (this.calls >= this.parameters.maxConcurrentCalls) {
       return refuse(GrpcStatus.RESOURCE_EXHAUSTED, "Too many calls in progress");
     }
+    if ((this.abandoned.get(opId) ?? 0) >= this.parameters.maxAbandonedRuns) {
+      return refuse(GrpcStatus.RESOURCE_EXHAUSTED, "Too many cancelled calls still running");
+    }
     this.calls++;
-    try {
-      await this.serveCall(req, res, httpContext, opId, methodDef, setStatus);
-    } finally {
+    let over = false;
+    // The place is given back when the call ends, whatever its operation still does: it may never resume
+    const leave = () => {
+      if (over) return;
+      over = true;
       this.calls--;
+      this.abandoned.set(opId, (this.abandoned.get(opId) ?? 0) + 1);
+    };
+    res.on("close", leave);
+    try {
+      await this.serveCall(req, res, httpContext, opId, methodDef, code => {
+        setStatus(code);
+        leave();
+        // Once the response is ended
+        queueMicrotask(answered);
+      });
+    } finally {
+      leave();
+      const running = this.abandoned.get(opId)! - 1;
+      if (running) this.abandoned.set(opId, running);
+      else this.abandoned.delete(opId);
     }
   }
 
@@ -490,8 +553,8 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
    * @param httpContext - the request line, metadata and origin of the call
    * @param opId - the operation the method stands for
    * @param methodDef - the method definition
-   * @param setStatus - reports the status of the call to its trace
-   * @returns a promise that resolves when the response has been fully sent
+   * @param setStatus - told the status of the call when it is answered
+   * @returns a promise that resolves when the operation is over
    */
   private async serveCall(
     req: IncomingMessage,

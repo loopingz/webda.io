@@ -5,6 +5,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, vi } from "vitest";
+import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
 import { type WebContext, createSubnetChecker, useContext, useCoreEvents, useService } from "@webda/core";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
@@ -47,7 +48,8 @@ class GrpcDeadlinesTest extends WebdaApplicationTest {
           protoFile,
           operations: ["Fixture.*"],
           requestTimeout: 200,
-          streamIdleTimeout: 3000
+          streamIdleTimeout: 200,
+          answeredStreamTimeout: 500
         }
       }
     };
@@ -190,16 +192,141 @@ class GrpcDeadlinesTest extends WebdaApplicationTest {
   }
 
   @test
-  async anIdleStreamExpires() {
+  async aSilentStreamLastsWhileItsClientAnswers() {
     fixtureState.connectClosed = false;
-    // A bidirectional call: the server greets, then nobody sends anything and the client never ends its side
-    const call = await this.open("Connect");
-    await until(() => call.closed);
-    assert.strictEqual(call.status, String(GrpcStatus.DEADLINE_EXCEEDED));
-    assert.strictEqual(decodeURIComponent(call.message!), "The stream stayed idle for too long");
-    assert.strictEqual(call.messages, 1);
+    const http = useService("HttpServer" as any) as any;
+    const session = await this.connect();
+    const [serverSession] = http.sessions;
+    // The timeout of a silent connection, which Node.js does not postpone on a ping
+    serverSession.setTimeout(1500, () => serverSession.destroy());
+    let pings = 0;
+    session.on("ping", () => pings++);
+    try {
+      // The server greets, then nobody sends anything
+      const call = await this.open("Connect");
+      await until(() => pings >= 12);
+      assert.strictEqual(call.closed, false);
+      assert.strictEqual(call.messages, 1);
+      call.end(this.frame("Connect", { frame: "bye" }));
+      await until(() => call.closed);
+      assert.strictEqual(call.status, "0");
+    } finally {
+      serverSession.setTimeout(0);
+    }
     await until(() => fixtureState.connectClosed);
-    await until(() => (this.service as any).calls === 0);
+  }
+
+  @test
+  async aSilentStreamEndsWhenItsClientDoesNotAnswer() {
+    const alive = vi.spyOn((this.service as any).sessions, "isAlive").mockResolvedValue(false);
+    try {
+      const call = await this.open("Connect");
+      await until(() => call.closed);
+      assert.strictEqual(call.status, String(GrpcStatus.DEADLINE_EXCEEDED));
+      assert.strictEqual(decodeURIComponent(call.message!), "The client of the silent stream does not answer");
+    } finally {
+      alive.mockRestore();
+    }
+  }
+
+  @test
+  async aCallThatIsOverGivesItsPlaceBack() {
+    const parameters = this.service.getParameters();
+    const session = await this.connect();
+    const abandoned = () => (this.service as any).abandoned.get("Fixture.Ticks") ?? 0;
+    const before = abandoned();
+    parameters.maxConcurrentCalls = 3;
+    parameters.maxAbandonedRuns = before + 6;
+    try {
+      // Operations that never resume: cancelled by the client, then ended by their deadline
+      for (const metadata of [{}, { "grpc-timeout": "50m" }]) {
+        for (let i = 0; i < 3; i++) {
+          const req = session.request({
+            ":method": "POST",
+            ":path": "/webda.FixtureService/Ticks",
+            "content-type": "application/grpc",
+            ...metadata
+          });
+          req.on("error", () => {});
+          const received = new Promise(resolve => req.once("data", resolve));
+          req.end(this.frame("Ticks", { n: 2 }));
+          await received;
+          if (!("grpc-timeout" in metadata)) req.close();
+        }
+        await until(() => (this.service as any).calls === 0);
+      }
+      assert.strictEqual(abandoned(), before + 6);
+      // The operations that went on are limited apart, and only their own calls are refused
+      const refused = await this.open("Ticks");
+      refused.end(this.frame("Ticks", { n: 2 }));
+      await until(() => refused.closed);
+      assert.strictEqual(refused.status, String(GrpcStatus.RESOURCE_EXHAUSTED));
+      assert.strictEqual(decodeURIComponent(refused.message!), "Too many cancelled calls still running");
+      const served = await this.open("Echo");
+      served.end(this.frame("Echo", { text: "hi" }));
+      await until(() => served.closed);
+      assert.strictEqual(served.status, "0");
+    } finally {
+      parameters.maxConcurrentCalls = 10000;
+      parameters.maxAbandonedRuns = 1000;
+    }
+  }
+
+  @test
+  async theConnectionOfAnAnsweredStreamLeftOpenIsClosed() {
+    await this.connect();
+    const port = (useService("HttpServer" as any) as any).server.address().port;
+    const other = connect(`http://127.0.0.1:${port}`);
+    other.on("error", () => {});
+    let ended = 0;
+    let closed = false;
+    other.on("close", () => (closed = true));
+    for (const method of ["Echo", "Nope", "Echo"]) {
+      const req = other.request({
+        ":method": "POST",
+        ":path": `/webda.FixtureService/${method}`,
+        "content-type": "application/grpc"
+      });
+      req.on("error", () => {});
+      req.on("data", () => {});
+      // The client reads the answer and never ends its side
+      req.on("end", () => ended++);
+    }
+    await until(() => ended === 3);
+    await until(() => closed);
+    // The other connections are not concerned
+    assert.strictEqual(this.session.destroyed, false);
+    assert.strictEqual((this.service as any).sessions.answeredStreams.size, 0);
+  }
+
+  @test
+  async aStandardClientReadsTheRefusals() {
+    await this.connect();
+    const pkg: any = grpc.loadPackageDefinition(this.definition).webda;
+    const port = (useService("HttpServer" as any) as any).server.address().port;
+    const client = new pkg.FixtureService(`127.0.0.1:${port}`, grpc.credentials.createInsecure());
+    const failure = (metadata: grpc.Metadata = new grpc.Metadata()) =>
+      new Promise<any>(resolve => client.Echo({ text: "hi" }, metadata, (err: any) => resolve(err)));
+    const parameters = this.service.getParameters();
+    const methods: Map<string, any> = (this.service as any).rpcMethods;
+    const path = "/webda.FixtureService/Echo";
+    const method = methods.get(path);
+    try {
+      const forwarded = new grpc.Metadata();
+      forwarded.set("x-forwarded-for", "198.51.100.4");
+      let err = await failure(forwarded);
+      assert.deepStrictEqual([err.code, err.details], [grpc.status.PERMISSION_DENIED, "Forbidden"]);
+      parameters.maxConcurrentCalls = 0;
+      err = await failure();
+      assert.deepStrictEqual([err.code, err.details], [grpc.status.RESOURCE_EXHAUSTED, "Too many calls in progress"]);
+      methods.delete(path);
+      err = await failure();
+      assert.deepStrictEqual([err.code, err.details], [grpc.status.UNIMPLEMENTED, `Method not found: ${path}`]);
+    } finally {
+      parameters.maxConcurrentCalls = 10000;
+      methods.set(path, method);
+      client.close();
+    }
   }
 
   @test
@@ -281,6 +408,49 @@ describe("gRPC deadlines", () => {
     }
   });
 
+  it("checks the client of a silent stream", async () => {
+    vi.useFakeTimers();
+    try {
+      const service: any = new GrpcService("grpc", new GrpcServiceParameters().load({}));
+      let answer: (alive: boolean) => void = () => {};
+      const isAlive = vi.fn(() => new Promise<boolean>(resolve => (answer = resolve)));
+      service.sessions = { isAlive };
+      const expired: string[] = [];
+      const arm = () => service.armDeadlines({ headers: {} }, "bidi", (message: string) => expired.push(message));
+      let deadlines = arm();
+      // Every message postpones the check
+      for (let i = 0; i < 5; i++) {
+        await vi.advanceTimersByTimeAsync(40_000);
+        deadlines.active();
+      }
+      assert.strictEqual(isAlive.mock.calls.length, 0);
+      await vi.advanceTimersByTimeAsync(60_000);
+      assert.strictEqual(isAlive.mock.calls.length, 1);
+      answer(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      assert.strictEqual(isAlive.mock.calls.length, 2);
+      // A message while the ping is out counts more than its answer
+      deadlines.active();
+      answer(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      assert.deepStrictEqual(expired, []);
+      answer(false);
+      await vi.advanceTimersByTimeAsync(0);
+      assert.deepStrictEqual(expired.splice(0), ["The client of the silent stream does not answer"]);
+      // The call ends while the ping is out
+      deadlines = arm();
+      await vi.advanceTimersByTimeAsync(60_000);
+      deadlines.clear();
+      answer(false);
+      await vi.advanceTimersByTimeAsync(0);
+      deadlines.active();
+      await vi.advanceTimersByTimeAsync(100_000);
+      assert.deepStrictEqual(expired, []);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("arms the deadlines of a call", () => {
     vi.useFakeTimers();
     try {
@@ -321,22 +491,18 @@ describe("gRPC deadlines", () => {
       deadlines.active();
       vi.advanceTimersByTime(100_000_000);
       assert.deepStrictEqual(expired, []);
-      // A stream: every message postpones the idle timeout; a server stream also waits for its request
-      deadlines = arm({}, "client");
-      for (let i = 0; i < 10; i++) {
-        vi.advanceTimersByTime(200_000);
-        deadlines.active();
-      }
+      // A stream has no longest duration by default, and one only when it is asked for
+      deadlines = arm({ streamIdleTimeout: 0 }, "client");
+      vi.advanceTimersByTime(100_000_000);
       assert.deepStrictEqual(expired, []);
-      vi.advanceTimersByTime(300_000);
-      assert.deepStrictEqual(expired.splice(0), ["The stream stayed idle for too long"]);
-      deadlines.clear();
-      deadlines = arm({}, "server");
+      deadlines = arm({ streamIdleTimeout: 0, maxStreamDuration: 5000 }, "bidi");
+      vi.advanceTimersByTime(5000);
+      assert.deepStrictEqual(expired.splice(0), ["Deadline exceeded"]);
+      // A server stream waits for its request like a unary call
+      deadlines = arm({ streamIdleTimeout: 0 }, "server");
       vi.advanceTimersByTime(60_000);
       assert.deepStrictEqual(expired.splice(0), ["The request message was not received in time"]);
       deadlines.clear();
-      vi.advanceTimersByTime(100_000_000);
-      assert.deepStrictEqual(expired, []);
       // A request without headers
       (new GrpcService("grpc", new GrpcServiceParameters().load({})) as any).armDeadlines({}, "none", () => {}).clear();
     } finally {

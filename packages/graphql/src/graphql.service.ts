@@ -2340,6 +2340,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     this.createHandlers();
     const storage = useInstanceStorage();
     this.wss.on("connection", async (socket, request: IncomingMessage & { webdaContext?: WebContext }) => {
+      // A malformed message closes the socket: without a listener it would stop the process
+      socket.on("error", err => this.log("DEBUG", "WebSocket error", err));
       const caller = request.webdaContext;
       // a new socket opened, let graphql-ws take over
       const closed = this.wsHandler.opened(

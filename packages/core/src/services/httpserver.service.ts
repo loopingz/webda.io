@@ -650,7 +650,13 @@ export class HttpServer<
       const shouldUpgradeCallback = function shouldUpgrade(this: Server, req: IncomingMessage): boolean {
         const previous = lastResponses.get(req.socket);
         const isFree = !previous || (previous.writableFinished && req.socket.writable);
-        return isFree && this.listenerCount("upgrade") > 0;
+        const upgrade = isFree && this.listenerCount("upgrade") > 0;
+        if (upgrade) {
+          // Node.js removes its own listener on an upgrade: without one, a client that resets the connection while the
+          // request is checked raises an uncaught exception
+          req.socket.on("error", err => useLog("DEBUG", "Connection error during or after an upgrade", err));
+        }
+        return upgrade;
       };
 
       // Create server based on configuration. The same HttpServer class runs

@@ -1354,6 +1354,7 @@ class RESTOperationsTransportTest extends WebdaApplicationTest {
     transport.webSocketServer = {
       handleUpgrade: (_req: any, _socket: any, _head: any, cb: (ws: any) => void) => {
         cb({
+          on: () => {},
           close: (code: number) => {
             closedCode = code;
           }

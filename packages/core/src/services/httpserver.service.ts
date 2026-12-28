@@ -648,6 +648,10 @@ export class HttpServer<
        * @returns true to emit the upgrade
        */
       const shouldUpgradeCallback = function shouldUpgrade(this: Server, req: IncomingMessage): boolean {
+        // Offered by clients that prefer HTTP/2: no listener serves it, and they accept an HTTP/1.1 answer
+        if (req.headers.upgrade?.toLowerCase() === "h2c") {
+          return false;
+        }
         const previous = lastResponses.get(req.socket);
         const isFree = !previous || (previous.writableFinished && req.socket.writable);
         return isFree && this.listenerCount("upgrade") > 0;

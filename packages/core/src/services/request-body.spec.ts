@@ -524,6 +524,32 @@ class RequestBodyTest extends WebdaApplicationTest {
   }
 
   @test
+  async aRequestOfferingHttp2IsAnsweredAsAnyOther() {
+    const server = (useService<any>("HttpServer") as HttpServer).server;
+    const upgrades: string[] = [];
+    const accept = (req: http.IncomingMessage) => upgrades.push(req.url!);
+    server.on("upgrade", accept);
+    try {
+      const status = await new Promise((resolve, reject) => {
+        const req = http.request({
+          host: "127.0.0.1",
+          port: this.port,
+          path: "/none",
+          headers: { connection: "Upgrade, HTTP2-Settings", upgrade: "h2c", "http2-settings": "AAMAAABkAAQAAP__" },
+          agent: false
+        });
+        req.on("response", res => resolve(res.resume().statusCode));
+        req.on("error", reject);
+        req.end();
+      });
+      assert.strictEqual(status, 404);
+      assert.deepStrictEqual(upgrades, []);
+    } finally {
+      server.off("upgrade", accept);
+    }
+  }
+
+  @test
   async aRequestPipelinedBehindAGoneClientDoesNotRun() {
     const server: any = useService<any>("HttpServer");
     const answered = new http.ServerResponse({ method: "POST" } as http.IncomingMessage);

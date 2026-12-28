@@ -1,5 +1,4 @@
 import { createMethodDecorator, createPropertyDecorator } from "@webda/decorators";
-import { truncate } from "fs/promises";
 import { recordAction } from "./actionaccess.js";
 import type { GraphQLParameters, GrpcParameters, McpParameters } from "../core/icore.js";
 
@@ -103,46 +102,44 @@ export const Action = createMethodDecorator((value: any, context: any, options?:
  */
 export const Shared = createMethodDecorator((value: any, _context: any) => value);
 
-/* v8 ignore start */
 /**
- * Some simple annotations that can be used to add some behavior to attributes
+ * Keep only a masked value of an attribute: each `X` of the mask hides the character at its position, and what is longer
+ * than the mask is dropped. The value given is never stored
  */
-export const Masked = createPropertyDecorator((value: any, context, mask: string) => {
-  if (context.kind === "field") {
-    context.addInitializer(function maskedInit(this: any) {
-      const descriptor = Object.getOwnPropertyDescriptor(this, context.name) || {};
-      Object.defineProperty(this, context.name, {
-        ...descriptor,
+export const Masked = createPropertyDecorator((context, mask: string) => {
+  context.addInitializer(function maskedInit(this: any) {
+    const initial = this[context.name];
+    const attribute = `__${String(context.name)}`;
+    Object.defineProperty(this, context.name, {
+      configurable: true,
+      enumerable: true,
 
-        /**
-         * Perform masked get
-         * @returns the result
-         */
-        get: function maskedGet() {
-          return this[`__${context.name}`];
-        },
+      /**
+       * Read the masked value
+       * @returns the masked value
+       */
+      get: function maskedGet() {
+        return this[attribute];
+      },
 
-        /**
-         * Perform masked set
-         * @param value - the value
-         */
-        set: function maskedSet(value) {
-          value = value.padEnd(mask.length, "?");
-          for (let i = 0; i < mask.length; i++) {
-            if (mask[i] === "X") {
-              value = value.substring(0, i) + "X" + value.substring(i + 1);
-            }
-          }
-          if (truncate) {
-            value = value.substring(0, mask.length);
-          }
-          this[`__${context.name}`] = value;
-        }
-      });
+      /**
+       * Store the masked value
+       * @param value - the value
+       */
+      set: function maskedSet(value) {
+        this[attribute] =
+          value === undefined || value === null
+            ? value
+            : [...mask].map((char, i) => (char === "X" ? "X" : (String(value)[i] ?? "?"))).join("");
+      }
     });
-  }
+    if (initial !== undefined) {
+      this[context.name] = initial;
+    }
+  });
 });
 
+/* v8 ignore start */
 /**
  * Placeholder that only prefixes the value with "ENCRYPTED:": it does NOT encrypt anything
  * @deprecated use the {@link EncryptedField} behavior (`field: EncryptedField<T>`), encrypted with the CryptoService

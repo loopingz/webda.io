@@ -27,6 +27,7 @@ import { useDryRun, runDryRun } from "../contexts/dryrun.js";
 import { useCoreEvents } from "../events/events.js";
 import { AuditService } from "../services/audit.model.js";
 import { useWorkerOutput, type WorkerMessage } from "@webda/workout";
+import { Masked } from "../models/decorator.js";
 import * as WebdaError from "../errors/errors.js";
 
 /**
@@ -619,5 +620,30 @@ class DryRunTest extends WebdaApplicationTest {
 
     // No audit entry was recorded
     assert.strictEqual(audit.getEntries().length, 0);
+  }
+
+  @test
+  maskedAttributeKeepsNoClearValue() {
+    class Payment {
+      @Masked("XXXX-X")
+      card: any;
+
+      @Masked("XX-")
+      code: string = "abcdef";
+    }
+    const payment = new Payment();
+    assert.strictEqual(payment.card, undefined);
+    assert.ok(!Object.hasOwn(payment, "__card"));
+    assert.strictEqual(payment.code, "XXc");
+    for (const [value, masked] of [
+      ["123456789", "XXXX5X"],
+      ["1", "XXXX?X"],
+      [987654321, "XXXX5X"],
+      [null, null]
+    ]) {
+      payment.card = value;
+      assert.strictEqual(payment.card, masked);
+      assert.ok(!JSON.stringify(payment).includes("4"));
+    }
   }
 }

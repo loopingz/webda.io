@@ -8,6 +8,7 @@ import {
   registerBearerResolver,
   registerOperationAuthorizer,
   scopeAuthorizer,
+  setSessionCredential,
   unregisterBearerResolver,
   useDynamicService,
   useMetric
@@ -385,6 +386,12 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
       return undefined;
     }
     const session = new Session();
+    // The signature was checked: only its expiry ends it, not an issuer that cannot be reached
+    setSessionCredential(session, {
+      userId: identity.session === "user" ? identity.principal : undefined,
+      expiresAt: identity.expiresAt,
+      isActive: async () => true
+    });
     if (identity.session === "user") {
       return this.userSession(session, identity.claims);
     }

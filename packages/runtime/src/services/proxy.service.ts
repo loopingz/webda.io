@@ -15,6 +15,7 @@ import {
   useDynamicService,
   useInstanceStorage,
   useRouter,
+  watchSession,
   WebContext,
   WebdaError
 } from "@webda/core";
@@ -796,6 +797,12 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
     if (typeof target === "number") {
       return this.refuseUpgrade(socket, target);
     }
+    if (this.parameters.requireAuthentication) {
+      const stop = watchSession(context, () => socket.destroy());
+      socket.once("close", stop);
+    }
+    // From here the time limit is the one given to the backend
+    httpServer.acceptUpgrade(socket);
     return this.rawProxyWS(context, target.href, socket, head);
   }
 
@@ -867,6 +874,9 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
         closeSoon(backend);
       }
     });
+    if (socket.destroyed) {
+      proxyReq.destroy();
+    }
     proxyReq.on("timeout", () => {
       timedOut = true;
       proxyReq.destroy();
@@ -970,10 +980,12 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
     const labels = this.getMetricLabels(ctx, target);
     this.log("DEBUG", "Proxying to", `${labels.method} ${target.origin}${target.pathname}`);
     this.metrics.http_request_in_flight.inc();
-    await new Promise<void>(resolve => {
+    await new Promise<void>((resolve, reject) => {
       const output = ctx._stream;
+      let stop = () => {};
       let req: http.ClientRequest | undefined;
       let timedOut = false;
+      let answered = false;
       let settled = false;
       /**
        * End the proxying of this request, once
@@ -984,6 +996,7 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
           return false;
         }
         settled = true;
+        stop();
         output?.off("close", onClientClose);
         this.metrics.http_request_in_flight.dec();
         resolve();
@@ -1014,12 +1027,29 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
         }
       };
       output?.once("close", onClientClose);
+      if (this.parameters.requireAuthentication) {
+        stop = watchSession(ctx, error => {
+          req?.destroy();
+          if (answered) {
+            // Cut: a response that ends normally would look complete
+            output?.destroy();
+          } else {
+            reject(error);
+          }
+          settle();
+        });
+        if (settled) {
+          stop();
+          return;
+        }
+      }
       try {
         const request: http.ClientRequest = this.createRequest(
           target.href,
           labels.method,
           this.getBackendHeaders(ctx.getHttpContext(), target.host, headers, sent),
           res => {
+            answered = true;
             // The timeout is for the response headers: a stream can stay idle longer
             request.setTimeout(0);
             res.on("error", onError);

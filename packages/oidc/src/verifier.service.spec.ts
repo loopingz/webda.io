@@ -1,5 +1,6 @@
 import {
   callOperation,
+  getSessionCredential,
   registerOperation,
   Session,
   useCrypto,
@@ -162,6 +163,12 @@ class OIDCVerifierTest extends OIDCTest {
       });
       const session = await verifier.resolveBearer(issued.accessToken, undefined);
       assert.strictEqual(session?.userId, "u1");
+      // An open connection ends with the token, not because the issuer cannot be reached
+      const credential = getSessionCredential(session);
+      assert.strictEqual(credential.userId, "u1");
+      assert.strictEqual(credential.expiresAt, jose.decodeJwt(issued.accessToken).exp * 1000);
+      this.fetch.rejects(new Error("issuer is down"));
+      assert.ok(await credential.isActive());
       assert.deepStrictEqual(session.scopes, ["Task.*"]);
       assert.strictEqual(session.clientId, "my");
       // Bound to another resource, or to none

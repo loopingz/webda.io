@@ -170,6 +170,13 @@ Limit the size of the uploads on the backend.
 code, `handler` (the `url` of the proxy, or the service name without one) and `host` (the origin of the backend). The
 proxied path and its query string are never a label.
 
+### ProxyService connections
+
+A proxied upgrade (WebSocket) is one connection with the client and one with the backend: when either closes, the other
+is closed too. With `requireAuthentication`, both are cut when the session of the caller is over, and so is a response
+that is still running (server-sent events, long download). See
+[Open connections](../../Security/CookieConfiguration.md#open-connections).
+
 ## Reference
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/runtime/`.

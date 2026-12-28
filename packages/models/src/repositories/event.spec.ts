@@ -48,6 +48,8 @@ class EventRepositoryTest extends RepositoryTest {
     iterate: {},
     uuidModel: {},
     getMissingKeyThrowsModelNotFound: {},
+    getManyKeepsTheOrderOfTheKeys: {},
+    getByGroupsReadsEachKeyOnce: {},
     createWithoutPrimaryKey: {
       Create: 3,
       Created: 3

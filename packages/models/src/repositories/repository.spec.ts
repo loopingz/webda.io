@@ -1,10 +1,11 @@
 import { test, suite } from "@webda/test";
+import { EventRepository } from "./event";
 import { MemoryRepository } from "./memory";
 import { SubClassModel, TestModel } from "../model.spec";
 import * as assert from "assert";
 import { PrimaryKeyEquals, SelfJSONed, StorableClass, WEBDA_DIRTY, WEBDA_PRIMARY_KEY } from "../storable";
 import { Model, UuidModel } from "../model.model.js";
-import { Repository, WEBDA_TEST } from "./repository";
+import { GET_MANY_SIZE, Repository, WEBDA_TEST } from "./repository";
 import { registerRepository, Repositories } from "./hooks";
 import { checkCreateWithoutPrimaryKey } from "./conformance";
 import { ModelNotFoundError } from "../errors.js";
@@ -85,6 +86,52 @@ export class RepositoryTest {
     // A request reading it answers 404, not 500
     assert.strictEqual(err.getResponseCode(), 404);
     await assert.rejects(() => SubClassModel.ref("missing-key" as any).get(), ModelNotFoundError);
+  }
+
+  @test
+  async getManyKeepsTheOrderOfTheKeys() {
+    const memory: any = new MemoryRepository(SubClassModel, ["uuid"]);
+    const repo: any = new EventRepository(SubClassModel, ["uuid"], memory);
+    for (const uuid of ["a", "b"]) await repo.create({ uuid, name: uuid });
+    const objects = await repo.getMany(["b", "missing", "a", "b"]);
+    assert.deepStrictEqual(
+      objects.map((object: any) => object?.name),
+      ["b", undefined, "a", "b"]
+    );
+    assert.deepStrictEqual(await repo.getMany([]), []);
+    let reads = 0;
+    memory.get = async () => {
+      reads++;
+      throw new Error("store is down");
+    };
+    await assert.rejects(() => repo.getMany(Array.from({ length: 100 }, (_, i) => `k${i}`)), /store is down/);
+    assert.strictEqual(reads, 10, "nothing more is read after a failure");
+  }
+
+  @test
+  async getByGroupsReadsEachKeyOnce() {
+    const repo: any = new MemoryRepository(TestModel, ["id", "name"]);
+    const id = (i: number) => ({ id: i, name: "n" });
+    const stored = (i: number) => repo.getPrimaryKey(id(i)).toString();
+    const read: string[][] = [];
+    const load = async (keys: string[], primaryKeys: any[]) => {
+      read.push(keys);
+      assert.deepStrictEqual(
+        primaryKeys.map(key => repo.getPrimaryKey(key).toString()),
+        keys
+      );
+      return new Map(keys.filter(key => key !== stored(5)).map(key => [key, `object ${key}`]));
+    };
+    // The last two are asked twice
+    const asked = [...Array.from({ length: GET_MANY_SIZE + 10 }, (_, i) => i), 3, 5];
+    assert.deepStrictEqual(
+      await repo.getByGroups(asked.map(id), load),
+      asked.map(i => (i === 5 ? undefined : `object ${stored(i)}`))
+    );
+    assert.deepStrictEqual(
+      read.map(keys => keys.length),
+      [GET_MANY_SIZE, 10]
+    );
   }
 
   @test

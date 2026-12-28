@@ -83,6 +83,100 @@ refused: the user logs in again. The replaced session never comes back to life. 
 cookie, which happens once per `renewAfter` or when a request changes the session: do not write to the session from
 requests a page sends in the background.
 
+## Open connections
+
+A WebSocket, a streamed response, a gRPC stream or an MCP stream loads its session once, when it opens. The session is
+then checked as long as the connection is open, whatever opened it: cookie, bearer token or client certificate.
+
+- **An operation started on the connection** (GraphQL operation, event of a subscription, operation called by a stream)
+  checks it first, like a new request, and so does an access to a model that checks permissions. A revocation made by the
+  same instance is seen at once, one made by another instance within `revocationCacheTtl`, a password change, a deleted
+  user or a change of the session record within 10 seconds.
+- **A connection that starts nothing**, because it is idle or only receives, is checked every `connectionCheckInterval`:
+  it ends at most that long, plus 10 seconds (or `revocationCacheTtl` when it is longer), after its session was revoked,
+  its password changed or its user was deleted: 70 seconds with the default values. The messages of a bidirectional
+  stream are not operations: they are covered by this point.
+- **The right to call a streamed operation** is asked again at the same time: the roles are read again, then the
+  permission of the operation, its authorizers (with `renewal: true`) and `canAct`. A stream whose caller lost a role ends
+  within the same delay, even if it only sends (server-sent events, NDJSON, gRPC, MCP, GraphQL). The age of the second
+  factor and the feature flags are only checked when it opens.
+- **At the expiry** of the access token, of the certificate or of the cookie, and at `maxLifetime`, it ends. A cookie
+  renewed since by another request does not extend it: the connection only knows the one it was opened with. The same
+  goes for a session replaced by a second factor.
+
+A handler may still run after its connection ended, or after its client left: it is not interrupted before its next write,
+but every operation it calls and every model it reads or writes with permissions is refused once the session is over
+(`Session ended`). What it does as the system, or on a repository directly, is not checked. An operation accepted before
+the end runs to its own end, like a normal request.
+
+The session can change under an operation that runs: its roles are read again, its record too, and another login on the
+same connection changes the identity of all its operations. Copy what must not change (`session.userId`) when the
+operation starts.
+
+An anonymous connection never ends for this reason. To disable an account, call `TokenService.revokeUser`: it ends the
+sessions, the tokens and the open connections of the user. Deleting the user only ends its open connections: call
+`revokeUser` too, its cookies and tokens would still open a new one until they expire.
+
+| Parameter                 | Default | Meaning                                                                          |
+| ------------------------- | ------- | -------------------------------------------------------------------------------- |
+| `connectionCheckInterval` | `60`    | Longest time between two checks of an open connection (at least 1 second).       |
+| `connectionGrace`         | `300`   | How long a connection is kept while its session cannot be checked. `0`: not kept |
+
+They are parameters of the `SessionManager`, in seconds or as a duration (`"5m"`).
+
+What the client gets:
+
+| Connection                         | Session over                                     | Session that cannot be checked |
+| ---------------------------------- | ------------------------------------------------ | ------------------------------ |
+| WebSocket, GraphQL subscriptions   | close `4401`, `Session ended`                    | close `1013`                   |
+| Server-sent events, NDJSON         | last event or line: error with the code `401`    | same, code `503`               |
+| gRPC stream                        | `UNAUTHENTICATED`                                | `UNAVAILABLE`                  |
+| MCP                                | tool error `SESSION_ENDED`, notifications closed | tool error, stream closed      |
+| Request proxied by `ProxyService`¹ | connection cut, also the one to the backend      | same                           |
+
+¹ With `requireAuthentication`: an upgrade, or a response that is still running.
+
+A caller that lost the right to call its stream gets the error of a refused operation instead: `403`, `4403`,
+`PERMISSION_DENIED`.
+
+After `4401`, refresh the token or log in, then connect once: `graphql-ws` does not try again by itself. A client that
+connects again without a new session is anonymous or refused by its first request, never accepted then closed in a loop.
+After `1013`, try again later with an increasing delay, which `graphql-ws` does. Wait a random delay in both cases: the
+clients of an instance that restarted connect together, so their tokens expire together. See the
+[complete client](../Modules/graphql/Subscriptions.md#renew-the-token) for GraphQL.
+
+**Cost.** Nothing is read for each message. A check needs the denylist (up to three keys: session, refresh family, user),
+the user, and the record with a session model. In a process, the connections of a user are checked in the same second and
+share what is read about the user and about each session; the users are spread over the interval, and the ones of the same
+second are read together, up to 100 keys by request. With the default interval and cookie sessions, idle connections make:
+
+| Connections                                     | Requests a second | One by one |
+| ----------------------------------------------- | ----------------- | ---------- |
+| 10,000 users with one connection                | 8                 | 667        |
+| 1,000 users with ten connections of one session | 2                 | 67         |
+| 1,000 users with ten connections and sessions   | 5                 | 367        |
+
+The last column is for a store that cannot read several keys in one request: PostgreSQL, SQLite and MongoDB can, the
+others read them one by one. One connection that starts 1,000 operations a second makes about one read every three
+seconds.
+
+**Store unavailable.** A new request is refused, but the open connections are kept with the last answer for
+`connectionGrace`: a short outage does not close them all. After it, each one ends when its own grace does, spread over
+the check interval. During the outage an operation does not wait for the store more than 5 seconds, nor ask it again
+for the next 5 seconds. The expiry applies all the same, and the roles that cannot be read are removed.
+
+**One key that cannot be read**, such as a damaged record, only counts for its own connections. A group that fails, or does
+not answer in 5 seconds, is read again in halves until the key is found, and the other sessions get their answer in the
+same round. After a few failures in a row the store is considered down: at most about ten requests are made for each
+round, which is tried again after 10 seconds. With more than a few damaged records in a hundred, a store can be
+taken for down, and connections of other users close too: repair the records.
+
+A service that opens its own long connections uses `watchSession(context, onEnd)`, exported by `@webda/core`. A custom
+`SessionManager` or `BearerTokenResolver` declares what a session was loaded from with `setSessionCredential`; without
+it, the token is resolved again at each check. For the reads in groups, the credential also gives `reads`, what its check
+reads, a custom `UserResolver` implements `resolveMany(userIds)`, and a repository `getMany(keys)`: without them,
+everything is read one by one.
+
 ## Session model
 
 No parameter selects a session model: a class that extends `CookieSessionManager` sets its `sessionModel` attribute to

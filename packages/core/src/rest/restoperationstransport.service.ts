@@ -21,6 +21,7 @@ import { runOperation } from "./streaming.js";
 import { AsyncQueue, queueFlow } from "../core/asyncqueue.js";
 import { WebContext } from "../contexts/webcontext.js";
 import { WebSocketOperationContext } from "../contexts/websocketcontext.js";
+import { toSocketClose, whileSessionLives } from "../session/live.js";
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
@@ -412,7 +413,7 @@ export class RESTOperationsTransport<
       else input.fail(new WebdaError.OperationCancelledError());
     });
     try {
-      await callOperation(ctx, opId, { prepareInput: async () => ws.resume?.() });
+      await whileSessionLives(ctx, () => callOperation(ctx, opId, { prepareInput: async () => ws.resume?.() }));
       if (ctx.isCancelled) return;
       const output = ctx.getExtension("operationStreaming") ? undefined : ctx.getOutput();
       if (output) ws.send(output);
@@ -420,6 +421,13 @@ export class RESTOperationsTransport<
     } catch (err: any) {
       // Only a client that went away is a silent cancel: an operation raising it while connected is an error
       if (ctx.isCancelled) return;
+      // The operation may still be waiting for a message, when its caller lost its session or its rights
+      input.fail(new WebdaError.OperationCancelledError(), true);
+      if (err instanceof WebdaError.SessionEnded || err instanceof WebdaError.SessionUnverified) {
+        const { code, reason } = toSocketClose(err);
+        ws.close(code, reason);
+        return;
+      }
       const status = typeof err?.getResponseCode === "function" ? err.getResponseCode() : undefined;
       if ((status >= 400 && status < 500) || err instanceof MarkdownTimeout) {
         ws.close(4000 + status, truncateUtf8(String(err.message ?? "Error"), 123));

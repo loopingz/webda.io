@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { Service, useService, WebdaError } from "@webda/core";
+import { Service, useService, useUserResolver, WebdaError } from "@webda/core";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import { AuthTest } from "./test/authtest.js";
 import { Authentication } from "./authentication.service.js";
@@ -59,6 +59,19 @@ class AuthenticationSkeletonTest extends AuthTest {
     const gone = await this.ctx();
     gone.getSession().login("deleted-user", "bob:fake");
     assert.strictEqual(await gone.getCurrentUser(), undefined);
+  }
+
+  @test
+  async usersAreReadTogether() {
+    const ids: string[] = [];
+    for (const displayName of ["Ann", "Bob"]) {
+      ids.push((await this.auth.getUserModel().create({ displayName } as any)).getUUID());
+    }
+    const users: any[] = await useUserResolver().resolveMany!([ids[1], "unknown", ids[0]]);
+    assert.deepStrictEqual(
+      users.map(user => user?.displayName),
+      ["Bob", undefined, "Ann"]
+    );
   }
 
   @test

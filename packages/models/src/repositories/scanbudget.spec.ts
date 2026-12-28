@@ -131,8 +131,8 @@ class ScanBudgetTest {
       }
       const expected = repo.storage.size;
       let read = 0;
-      const deserialize = repo.deserialize;
-      repo.deserialize = function counted(...args: any[]) {
+      const deserialize = repo.deserializeParsed;
+      repo.deserializeParsed = function counted(...args: any[]) {
         read++;
         return deserialize.apply(this, args);
       };

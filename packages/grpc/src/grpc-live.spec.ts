@@ -13,15 +13,25 @@ import * as protoLoader from "@grpc/proto-loader";
 import {
   FeatureFlagProvider,
   HttpContext,
+  RevokedAccess,
+  Session,
+  type BearerTokenResolver,
   type OperationAuthorizer,
   type WebContext,
   WebdaError,
+  registerBearerResolver,
   registerFeatureFlagProvider,
+  callOperation,
+  checkModelPermission,
+  registerOperation,
   registerOperationAuthorizer,
+  registerUserResolver,
+  unregisterBearerResolver,
   unregisterFeatureFlagProvider,
   unregisterOperationAuthorizer,
   useContext,
   useCoreEvents,
+  useInstanceStorage,
   useRouter,
   useService
 } from "@webda/core";
@@ -444,16 +454,18 @@ class GrpcLiveTest extends WebdaApplicationTest {
   /**
    * Open a call with a raw HTTP/2 client, that can leave it unfinished
    * @param method - the method of the fixture
+   * @param headers - more headers
    * @returns the request, the status headers received and the session to close
    */
-  async rawCall(method: string) {
+  async rawCall(method: string, headers: Record<string, string> = {}) {
     await this.connect();
     const http = useService("HttpServer" as any) as any;
     const session = connect(`http://127.0.0.1:${http.server.address().port}`);
     const request = session.request({
       ":method": "POST",
       ":path": `/webda.FixtureService/${method}`,
-      "content-type": "application/grpc"
+      "content-type": "application/grpc",
+      ...headers
     });
     const received: Record<string, any> = {};
     request.on("response", headers => Object.assign(received, headers));
@@ -487,6 +499,35 @@ class GrpcLiveTest extends WebdaApplicationTest {
       status: String(grpc.status.INTERNAL)
     });
     assert.deepStrictEqual((await run(request => request.session.destroy())).sums, cut);
+  }
+
+  @test
+  async aStreamedInputFailsWhenItsSessionEnds() {
+    const definition: any = protoLoader.loadSync((await this.connect(), protoFile), { keepCase: true });
+    const message = definition["webda.FixtureService"].Sum.requestSerialize({ value: 1 });
+    const part = (value: any) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const resolver: BearerTokenResolver = {
+      resolveBearer: async () => {
+        const session = new Session();
+        session.login("carol", "carol");
+        return session;
+      }
+    };
+    registerBearerResolver(resolver);
+    try {
+      fixtureState.sums = [];
+      const exp = Math.ceil(Date.now() / 1000) + 1;
+      const authorization = `Bearer ${part({ alg: "none", typ: "JWT" })}.${part({ exp })}.x`;
+      const { request, received, session } = await this.rawCall("Sum", { authorization });
+      request.write(Buffer.concat([Buffer.from([0, 0, 0, 0, message.length]), message]));
+      await until(() => fixtureState.sums.length > 0, 15000);
+      await until(() => received["grpc-status"] !== undefined);
+      session.close();
+      assert.deepStrictEqual(fixtureState.sums, ["cut after 1: OperationCancelledError"]);
+      assert.strictEqual(received["grpc-status"], String(grpc.status.UNAUTHENTICATED));
+    } finally {
+      unregisterBearerResolver(resolver);
+    }
   }
 
   @test
@@ -763,6 +804,214 @@ class GrpcLiveTest extends WebdaApplicationTest {
     } finally {
       delete fixture.echo;
       session.close();
+    }
+  }
+
+  /**
+   * Log a new user in
+   * @param credential - what its calls carry
+   * @returns the user and the metadata of its calls
+   */
+  async login(credential: "cookie" | "bearer"): Promise<{ user: string; metadata: grpc.Metadata }> {
+    const user = `grpc-${credential}-${Date.now()}-${Math.random()}`;
+    const metadata = new grpc.Metadata();
+    if (credential === "bearer") {
+      const session = new Session();
+      session.login(user, `${user}:email`);
+      metadata.set("authorization", `Bearer ${(await useService("TokenService").issue(session)).accessToken}`);
+    } else {
+      const context = await this.newContext<WebContext>();
+      const manager = useService("SessionManager");
+      const session = await manager.load(context);
+      session.login(user, `${user}:email`);
+      await manager.save(context, session);
+      metadata.set("cookie", `webda=${context.getResponseCookies()["webda"].value}`);
+    }
+    return { user, metadata };
+  }
+
+  /**
+   * The end of a call whose session is ended by another instance once it runs
+   * @param call - the running call
+   * @param user - its user
+   * @returns the error the client gets
+   */
+  async endOf(call: any, user: string): Promise<any> {
+    const received: any[] = [];
+    call.on("data", (message: any) => received.push(message));
+    const ended = new Promise<any>(resolve => call.on("error", resolve));
+    await until(() => received.length === 1);
+    await RevokedAccess.create({
+      key: `user:${user}`,
+      notBefore: Date.now() + 1,
+      expiresAt: Date.now() + 3600000
+    } as any);
+    let timer: NodeJS.Timeout;
+    const late = new Promise<any>(resolve => (timer = setTimeout(() => resolve({ code: "still open" }), 12000)));
+    try {
+      return await Promise.race([ended, late]);
+    } finally {
+      clearTimeout(timer!);
+      call.cancel();
+    }
+  }
+
+  @test({ timeout: 90000 })
+  async whatStillRunsIsRefusedOnceTheSessionIsOver() {
+    const client = await this.connect();
+    const fixture: any = useService("Fixture" as any);
+    const parameters: any = useService("SessionManager").getParameters();
+    const tokens = useService("TokenService").getParameters();
+    const { connectionCheckInterval } = parameters;
+    const { revocationCacheTtl } = tokens;
+    const { ticks, connect } = fixture;
+    parameters.connectionCheckInterval = 1;
+    tokens.revocationCacheTtl = 1;
+    fixture.nested = async () => {};
+    registerOperation("Fixture.Nested", { service: "Fixture", method: "nested", input: "void", output: "void" });
+    const document = { canAct: () => true };
+    let work: string[] = [];
+    const run = (first: any) =>
+      async function* running() {
+        const mine = work;
+        const context = useContext<any>();
+        yield first;
+        const attempt = (call: () => Promise<unknown>) =>
+          call().then(
+            () => "accepted",
+            (error: any) => error.message
+          );
+        while (mine === work) {
+          mine.push(await attempt(() => callOperation(context, "Fixture.Nested")));
+          mine.push(await attempt(() => checkModelPermission(document, context, "get")));
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }
+      };
+    fixture.ticks = run({ index: 1 });
+    fixture.connect = run({ frame: "ready" });
+    try {
+      for (const method of ["Ticks", "Connect"]) {
+        for (const first of ["session", "client"]) {
+          const { user, metadata } = await this.login("bearer");
+          work = [];
+          const call = method === "Ticks" ? client.Ticks({ n: 1 }, metadata) : client.Connect(metadata);
+          if (first === "session") {
+            assert.strictEqual((await this.endOf(call, user)).code, grpc.status.UNAUTHENTICATED);
+          } else {
+            call.on("error", () => {});
+            call.on("data", () => {});
+            await until(() => work.length > 4);
+            call.cancel();
+            await new Promise(resolve => setTimeout(resolve, 100));
+            assert.ok(work.every(result => result === "accepted"));
+            await RevokedAccess.create({
+              key: `user:${user}`,
+              notBefore: Date.now() + 1,
+              expiresAt: Date.now() + 3600000
+            } as any);
+          }
+          await until(() => work.at(-1) === "Session ended" && work.at(-2) === "Session ended");
+          work.length = 0;
+          await until(() => work.length > 20);
+          assert.deepStrictEqual([...new Set(work)], ["Session ended"], `${method}, ${first} first`);
+        }
+      }
+    } finally {
+      work = [];
+      Object.assign(fixture, { ticks, connect });
+      delete fixture.nested;
+      delete useInstanceStorage().operations!["Fixture.Nested"];
+      parameters.connectionCheckInterval = connectionCheckInterval;
+      tokens.revocationCacheTtl = revocationCacheTtl;
+    }
+  }
+
+  @test({ timeout: 90000 })
+  async aQuietStreamEndsWithTheRightToCallIt() {
+    const client = await this.connect();
+    const parameters: any = useService("SessionManager").getParameters();
+    const { connectionCheckInterval } = parameters;
+    const operations: any = useInstanceStorage().operations;
+    const names = ["Fixture.Ticks", "Fixture.Connect"];
+    let current = ["admin"];
+    registerUserResolver({
+      resolve: async () => {
+        const roles = current;
+        return { getRoles: () => roles } as any;
+      }
+    });
+    parameters.connectionCheckInterval = 1;
+    try {
+      names.forEach(name => (operations[name] = { ...operations[name], permission: "roles CONTAINS 'admin'" }));
+      fixtureState.connectClosed = false;
+      const calls = [
+        client.Ticks({ n: 3 }, (await this.login("cookie")).metadata),
+        client.Connect((await this.login("bearer")).metadata)
+      ];
+      const ends = calls.map(call => new Promise<any>(resolve => call.on("error", resolve)));
+      await Promise.all(calls.map(call => new Promise(resolve => call.once("data", resolve))));
+      current = [];
+      for (const [i, end] of ends.entries()) {
+        const { code, details } = await end;
+        assert.strictEqual(code, grpc.status.PERMISSION_DENIED);
+        assert.strictEqual(details, `${names[i]} PermissionDenied`);
+      }
+      // The operation that was waiting for a message is over too
+      await until(() => fixtureState.connectClosed);
+    } finally {
+      names.forEach(name => delete operations[name].permission);
+      parameters.connectionCheckInterval = connectionCheckInterval;
+      registerUserResolver(undefined);
+    }
+  }
+
+  @test
+  async aStreamThatCannotBeCheckedIsUnavailable() {
+    const client = await this.connect();
+    const manager = useService("SessionManager");
+    const parameters: any = manager.getParameters();
+    const { connectionCheckInterval, connectionGrace } = parameters;
+    Object.assign(parameters, { connectionCheckInterval: 1, connectionGrace: 0 });
+    manager.isActive = async () => {
+      throw new Error("store is down");
+    };
+    try {
+      const call = client.Ticks({ n: 3 });
+      call.on("data", () => {});
+      const error = await new Promise<any>(resolve => call.on("error", resolve));
+      assert.strictEqual(error.code, grpc.status.UNAVAILABLE);
+      assert.strictEqual(error.details, "Session cannot be verified");
+    } finally {
+      delete (manager as any).isActive;
+      Object.assign(parameters, { connectionCheckInterval, connectionGrace });
+    }
+  }
+
+  @test({ timeout: 90000 })
+  async runningStreamsEndWithTheirSession() {
+    const client = await this.connect();
+    const parameters: any = useService("SessionManager").getParameters();
+    const tokens = useService("TokenService").getParameters();
+    const { connectionCheckInterval } = parameters;
+    const { revocationCacheTtl } = tokens;
+    parameters.connectionCheckInterval = 1;
+    tokens.revocationCacheTtl = 1;
+    try {
+      for (const credential of ["cookie", "bearer"] as const) {
+        const server = await this.login(credential);
+        const ticks = await this.endOf(client.Ticks({ n: 3 }, server.metadata), server.user);
+        assert.strictEqual(ticks.code, grpc.status.UNAUTHENTICATED, `server stream, ${credential}`);
+        assert.strictEqual(ticks.details, "Session ended");
+
+        const bidi = await this.login(credential);
+        fixtureState.connectClosed = false;
+        const connected = await this.endOf(client.Connect(bidi.metadata), bidi.user);
+        assert.strictEqual(connected.code, grpc.status.UNAUTHENTICATED, `bidirectional stream, ${credential}`);
+        await until(() => fixtureState.connectClosed);
+      }
+    } finally {
+      parameters.connectionCheckInterval = connectionCheckInterval;
+      tokens.revocationCacheTtl = revocationCacheTtl;
     }
   }
 }

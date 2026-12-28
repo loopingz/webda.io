@@ -151,12 +151,12 @@ class InvokeTest extends McpFixtureTest {
   }
 
   @test
-  nonWebdaErrorsWithResponseCodeAreMasked() {
+  nonWebdaErrorsWithoutCodeAreReadable() {
     // Duck-typed getResponseCode without getCode must not throw inside the handler
     const foreign = Object.assign(new Error("foreign"), { getResponseCode: () => 400 });
     assert.deepStrictEqual(errorToToolResult(foreign), {
       isError: true,
-      content: [{ type: "text", text: "Internal error" }]
+      content: [{ type: "text", text: "BAD_REQUEST: foreign" }]
     });
   }
 
@@ -200,10 +200,25 @@ class InvokeTest extends McpFixtureTest {
       isError: true,
       content: [{ type: "text", text: "BUSY: body: too slow" }]
     });
+    // The errors of the queries and of the stores
+    const refused = (more: object) => Object.assign(new Error("use a narrower filter"), more);
+    for (const [error, text] of [
+      [refused({ getResponseCode: () => 400 }), "BAD_REQUEST: use a narrower filter"],
+      [refused({ getResponseCode: () => 400, code: "SCAN_LIMIT" }), "SCAN_LIMIT: use a narrower filter"],
+      [refused({ getResponseCode: () => 500 }), "Internal error"],
+      [refused({ code: "ECONNREFUSED" }), "Internal error"],
+      [undefined, "Internal error"]
+    ]) {
+      assert.deepStrictEqual(errorToToolResult(error), { isError: true, content: [{ type: "text", text }] });
+    }
     // Server errors are masked, even when they carry a code
     assert.deepStrictEqual(errorToToolResult(new WebdaError.ServiceUnavailable("db-1 is down")), {
       isError: true,
       content: [{ type: "text", text: "Internal error" }]
+    });
+    assert.deepStrictEqual(errorToToolResult(new WebdaError.SessionUnverified()), {
+      isError: true,
+      content: [{ type: "text", text: "SESSION_UNVERIFIED: Session cannot be verified" }]
     });
     assert.deepStrictEqual(errorToToolResult(new CancelledError()), {
       isError: true,

@@ -1,7 +1,7 @@
 import type { IStore } from "./icore.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import pkg from "node-machine-id";
-import type { Model, ModelClass, Repository } from "@webda/models";
+import { type Model, type ModelClass, readOneByOne, type Repository } from "@webda/models";
 import type { CustomConstructor } from "@webda/utils";
 import type { Service } from "../services/service.js";
 import type CryptoService from "../services/cryptoservice.service.js";
@@ -141,6 +141,25 @@ export interface UserResolver {
    * @returns the user or undefined
    */
   resolve(userId: string): Promise<IUser | undefined>;
+  /**
+   * Resolve several users at once, for the checks of the open connections: they are resolved one by one without it
+   * @param userIds - user ids
+   * @returns the users in the same order, undefined for the ones that do not exist
+   */
+  resolveMany?(userIds: string[]): Promise<(IUser | undefined)[]>;
+}
+
+/**
+ * Read objects by key: together when the repository can, one by one otherwise
+ * @param repository - the repository
+ * @param keys - the keys
+ * @returns the objects in the same order, undefined for the ones that do not exist
+ */
+export async function readMany(repository: any, keys: string[]): Promise<any[]> {
+  if (typeof repository.getMany === "function") {
+    return repository.getMany(keys);
+  }
+  return readOneByOne(keys, async key => ((await repository.exists(key)) ? repository.get(key) : undefined));
 }
 
 const defaultUserResolver: UserResolver = {
@@ -151,7 +170,9 @@ const defaultUserResolver: UserResolver = {
       return undefined;
     }
     return <IUser>(<unknown>await repo.get(userId));
-  }
+  },
+  resolveMany: async (userIds: string[]) =>
+    readMany((useModelStore("User") as any).getRepository(useModel("User")), userIds)
 };
 let userResolver: UserResolver = defaultUserResolver;
 

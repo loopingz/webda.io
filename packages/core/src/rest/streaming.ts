@@ -2,6 +2,8 @@ import { useLog } from "@webda/workout";
 import type { ServerResponse } from "node:http";
 import { callOperation, getOperationStreaming } from "../core/operations.js";
 import { useInstanceStorage } from "../core/instancestorage.js";
+import { SessionUnverified } from "../errors/errors.js";
+import { whileSessionLives } from "../session/live.js";
 import type { WebContext } from "../contexts/webcontext.js";
 import { RestStreamingOperationContext, type RestStreamFormat } from "../contexts/restcontext.js";
 
@@ -63,7 +65,7 @@ async function streamOperation(
   stream.setExtension("operationInputInBody", context.getExtension("operationInputInBody"));
   stream.startKeepAlive();
   try {
-    await callOperation(stream, operationId);
+    await whileSessionLives(stream, () => callOperation(stream, operationId));
   } catch (err: any) {
     stream.stopKeepAlive();
     // The client went away: nothing to tell
@@ -74,7 +76,7 @@ async function streamOperation(
       throw err;
     }
     const status = typeof err?.getResponseCode === "function" ? err.getResponseCode() : undefined;
-    const clientError = status >= 400 && status < 500;
+    const clientError = (status >= 400 && status < 500) || err instanceof SessionUnverified;
     if (!clientError) useLog("ERROR", `[REST ${operationId}] streamed operation threw:`, err);
     await stream.writeError(clientError ? String(err.message ?? "Error") : "Internal server error", status || 500);
     return stream.finish();

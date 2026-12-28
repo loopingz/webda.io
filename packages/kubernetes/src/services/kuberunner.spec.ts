@@ -41,6 +41,7 @@ class KubeRunnerTest extends WebdaApplicationTest {
   @test
   async launchAction() {
     const runner = this.newRunner({ jobImage: "webda.io/runner" });
+    assert.strictEqual(runner.runsInWorker(), false);
     const kube = vi.spyOn(runner.client, "create").mockResolvedValue(<any>{
       spec: true,
       metadata: "fake",

@@ -41,6 +41,7 @@ class LambdaCallerTest {
   @test
   async launcher() {
     const caller = new LambdaCaller("plop", new LambdaCallerParameters().load({}));
+    assert.strictEqual(caller.runsInWorker(), false);
     const calls = [];
     caller.execute = async (...args) => {
       calls.push(args);

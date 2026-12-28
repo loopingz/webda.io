@@ -137,7 +137,8 @@ All operations are exposed through the REST API with the path shown (relative to
 | ------------------------------ | ------------------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `Auth.Providers`               | `GET auth/providers`                  | -                                         | list of `{ name, type, startUrl? }`                                                                   |
 | `Auth.Me`                      | `GET auth/me`                         | -                                         | public entry of the user, 404 when not logged in                                                      |
-| `Auth.Logout`                  | `POST auth/logout`                    | -                                         | revokes the refresh family of the session, clears the session; also abandons pending MFA              |
+| `Auth.Logout`                  | `POST auth/logout`                    | -                                         | revokes the refresh family and the cookie session, clears the session; also abandons pending MFA      |
+| `Auth.LogoutAll`               | `POST auth/logout/all`                | -                                         | logout everywhere: revokes every refresh token, access token and cookie session of the user           |
 | `Auth.Refresh`                 | `POST auth/refresh`                   | `refreshToken`                            | `{ accessToken, refreshToken, expiresIn }`                                                            |
 | `Auth.Idents`                  | `GET auth/idents`                     | -                                         | `[{ provider, providerUid, email?, verifiedAt?, lastUsedAt? }]`; upgrades v3 idents first             |
 | `Auth.Unlink`                  | `POST auth/idents/unlink`             | `provider`, `providerUid`                 | 409 `LAST_LOGIN_METHOD` if no usable login method would remain (see below)                            |
@@ -363,8 +364,24 @@ escrow of the new password as `escrow` (built by `KeyVault.createPasswordEscrow`
 change is refused with 412 without it, and the escrow is stored with the new password hash in the same write. A user
 whose keys have no password escrow may send one to create it; `escrow` without keys is a 400.
 
-Sessions without `authAt` (created before this check existed, or by custom code calling `session.login()`) are not
-checked.
+`session.login()` stamps `authAt`, so a session logged by custom code is checked too. Sessions without `authAt`
+(created before this check existed) get it with the next response.
+
+### Lifetime and end of a cookie session
+
+A cookie session expires on the server: 7 days after its last use (`cookie.maxAge` of the session manager) and at
+most 30 days after the login (`maxLifetime`). It ends before that, on every instance, when:
+
+- the user logs out (`Auth.Logout`), or logs in again or verifies a second factor in the same browser: the session
+  continues under a new identifier and the previous cookie is refused;
+- the user logs out everywhere (`Auth.LogoutAll`), changes or recovers the password, or confirms a second factor:
+  every other session of the user ends. The session that confirmed the factor, or changed the password with
+  `Auth.Password.Change`, goes on; after the `User.Password.Change` action of the model, the caller logs in again too.
+
+A logout that cannot be recorded clears the cookie of the browser but answers a 5xx error: the caller knows that the
+session may still be valid on the server, and can try again with `Auth.LogoutAll` after a new login.
+
+See [Cookies](./CookieConfiguration.md) for the parameters, what a check costs and how it behaves across instances.
 
 ## Multi-Factor Authentication (MFA / TOTP)
 
@@ -694,7 +711,7 @@ Listen on the `Authentication` service. All payloads include `context`.
 | `Authentication.Register`       | `user`, `data`, `identId`, `identity`                                                                                                          |
 | `Authentication.Login`          | `userId`, `user`, `identId`, `ident`, `provider`, `identity`                                                                                   |
 | `Authentication.LoginFailed`    | `user` (undefined for an unknown email)                                                                                                        |
-| `Authentication.Logout`         | -                                                                                                                                              |
+| `Authentication.Logout`         | `everywhere` (true for `Auth.LogoutAll`)                                                                                                       |
 | `Authentication.GetMe`          | `user`                                                                                                                                         |
 | `Authentication.PasswordCreate` | `user`, `password`                                                                                                                             |
 | `Authentication.PasswordUpdate` | `user`, `password`                                                                                                                             |

@@ -376,6 +376,32 @@ instead of `Post.*`. More generally, a rule that names an operation that does no
 What was declared on `Posts.Query` for the other transports (`permission`, `maxMfaAge`, `featureFlag`) now applies to
 GraphQL too.
 
+## Session cookies expire and can be ended
+
+The session cookie used to be valid for ever: the 7 days of `cookie.maxAge` were not applied, and a logout only
+cleared the cookie of the browser. Now ([Cookies](../Security/CookieConfiguration.md)):
+
+- a session ends 7 days after its last use (`cookie.maxAge`) and an authenticated one at most 30 days after its
+  login (`maxLifetime`, new parameter of the session manager). The cookie carries the matching `Max-Age`, as do the
+  other cookies written with `CookieOptions` (their `maxAge` was ignored);
+- a response only writes the session cookie when the request changed the session, or when the cookie is older than
+  `renewAfter` (a tenth of `cookie.maxAge` by default). It used to be in every response, for anonymous visitors too;
+- a logout, a new login or a verified second factor ends the session it replaces, and a password change or
+  recovery, a second factor enabled or `Auth.LogoutAll` (new operation, `POST auth/logout/all`) end the other
+  sessions of the user;
+- `session.login()` stamps `authAt` and a session identifier `sid`: a session logged by custom code is now checked
+  against the password changes of its user, which reads the user once per request.
+
+Sessions that exist at the upgrade: a cookie first issued less than `cookie.maxAge` ago is accepted and gets its
+expiry with the next response; an older one is refused and its user logs in again. Nothing to migrate. A logout ends
+the cookie it receives: another copy of a cookie issued before the upgrade, without identifier nor refresh family (a
+login by custom code), stays valid until 7 days after it was issued.
+
+What to check: the `RevokedAccess` model needs a store (it already holds the revoked access tokens), and its entries
+now live as long as a session can (`maxLifetime`). A logout that cannot be recorded there answers a 5xx error. A
+client that kept a session cookie after a logout to use it again gets an anonymous session. `jwt.expiresIn` of the
+session manager is no longer read: the lifetime is `cookie.maxAge`.
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below

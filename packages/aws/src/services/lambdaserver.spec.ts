@@ -3,7 +3,9 @@ import {
   registerRequestTracer,
   Route,
   Service,
+  Session,
   useRouter,
+  useService,
   WebContext,
   WebdaError,
   type RequestTracer,
@@ -309,6 +311,13 @@ class LambdaHandlerTest extends WebdaApplicationTest {
     const result = await this.handler.handleLambdaReturn(context);
     assert.ok(result.multiValueHeaders["Set-Cookie"].includes("plain=hello%20world"));
     assert.ok(result.multiValueHeaders["Set-Cookie"].includes("secured=value; Path=/api; HttpOnly; Secure"));
+    // The session cookie carries its expiry
+    const logged = await this.newContext<WebContext>();
+    const session = new Session();
+    session.login("u1", "a@b.c:email");
+    await useService("SessionManager").save(logged, session);
+    const [cookie] = (await this.handler.handleLambdaReturn(logged)).multiValueHeaders["Set-Cookie"];
+    assert.ok(cookie.includes("Max-Age=604800"), cookie);
   }
 
   @test

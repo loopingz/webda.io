@@ -67,6 +67,25 @@ export class User extends UuidModel {
   _lastMfaAttemptAt?: number;
 
   /**
+   * Checks of the current password counted since the last successful password change
+   * @readOnly
+   */
+  _passwordAttempts: number = 0;
+
+  /**
+   * Timestamp (ms) of the last counted check of the current password
+   * @readOnly
+   */
+  _lastPasswordAttemptAt?: number;
+
+  /**
+   * Tags of the last sources (client addresses) that logged in to this account: a failed login from one of them is
+   * not counted with those of the sources that never did
+   * @serverOnly
+   */
+  __knownSources?: string[];
+
+  /**
    * End-to-end encryption keys: public keys, encrypted keyring and its escrows, devices
    */
   keys?: UserKeys;

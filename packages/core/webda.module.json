@@ -4434,6 +4434,18 @@
         "_lastMfaAttemptAt": {
           "type": "number"
         },
+        "_passwordAttempts": {
+          "type": "number"
+        },
+        "_lastPasswordAttemptAt": {
+          "type": "number"
+        },
+        "__knownSources": {
+          "type": "Array",
+          "typeParameters": [
+            "string"
+          ]
+        },
         "keys": {
           "type": "UserKeys"
         },
@@ -4712,7 +4724,7 @@
             "Password": {
               "WebdaBehavior": "Webda/Password",
               "additionalProperties": false,
-              "description": "Password credential of a user: bcrypt hash and change timestamp",
+              "description": "Password credential of a user: hash and change timestamp\n\nHashes are scrypt (`$scrypt$ln=15,r=8,p=1$salt$key`), computed off the event loop, a bounded number at a time (see\n{@link PasswordHashing}). A bcrypt hash stored by an earlier version still verifies; {@link Password.upgrade}\nreplaces it at the next login.",
               "properties": {
                 "changedAt": {
                   "description": "Last change, ms since epoch",
@@ -4752,7 +4764,7 @@
             "UserKeys": {
               "WebdaBehavior": "Webda/UserKeys",
               "additionalProperties": false,
-              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, the lockout decays after\n`escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
+              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, past `escrowAttempts` one fetch is\nserved per `escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
               "properties": {
                 "devices": {
                   "description": "Devices holding the keyring (metadata only)",
@@ -4858,8 +4870,18 @@
               "readOnly": true,
               "type": "number"
             },
+            "_lastPasswordAttemptAt": {
+              "description": "Timestamp (ms) of the last counted check of the current password",
+              "readOnly": true,
+              "type": "number"
+            },
             "_mfaAttempts": {
               "description": "MFA attempts counted since last success",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_passwordAttempts": {
+              "description": "Checks of the current password counted since the last successful password change",
               "readOnly": true,
               "type": "number"
             },
@@ -5148,7 +5170,7 @@
             "Password": {
               "WebdaBehavior": "Webda/Password",
               "additionalProperties": false,
-              "description": "Password credential of a user: bcrypt hash and change timestamp",
+              "description": "Password credential of a user: hash and change timestamp\n\nHashes are scrypt (`$scrypt$ln=15,r=8,p=1$salt$key`), computed off the event loop, a bounded number at a time (see\n{@link PasswordHashing}). A bcrypt hash stored by an earlier version still verifies; {@link Password.upgrade}\nreplaces it at the next login.",
               "properties": {
                 "changedAt": {
                   "description": "Last change, ms since epoch",
@@ -5188,7 +5210,7 @@
             "UserKeys": {
               "WebdaBehavior": "Webda/UserKeys",
               "additionalProperties": false,
-              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, the lockout decays after\n`escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
+              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, past `escrowAttempts` one fetch is\nserved per `escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
               "properties": {
                 "devices": {
                   "description": "Devices holding the keyring (metadata only)",
@@ -5579,10 +5601,10 @@
             "Password": {
               "WebdaBehavior": "Webda/Password",
               "additionalProperties": false,
-              "description": "Password credential of a user: bcrypt hash and change timestamp",
+              "description": "Password credential of a user: hash and change timestamp\n\nHashes are scrypt (`$scrypt$ln=15,r=8,p=1$salt$key`), computed off the event loop, a bounded number at a time (see\n{@link PasswordHashing}). A bcrypt hash stored by an earlier version still verifies; {@link Password.upgrade}\nreplaces it at the next login.",
               "properties": {
                 "__hash": {
-                  "description": "bcrypt hash, never output",
+                  "description": "scrypt hash (or bcrypt hash of an earlier version), never output",
                   "serverOnly": true,
                   "type": "string"
                 },
@@ -5624,7 +5646,7 @@
             "UserKeys": {
               "WebdaBehavior": "Webda/UserKeys",
               "additionalProperties": false,
-              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, the lockout decays after\n`escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
+              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, past `escrowAttempts` one fetch is\nserved per `escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
               "properties": {
                 "__escrows": {
                   "$ref": "#/definitions/Partial%3CRecord%3C%22password%22%20%7C%20%22recovery%22%2C%20EscrowBlob%3E%3E",
@@ -5712,6 +5734,14 @@
           },
           "description": "Simple user offers groups and roles management\n\nGroups and roles are defined just as string, no\nmodels",
           "properties": {
+            "__knownSources": {
+              "description": "Tags of the last sources (client addresses) that logged in to this account: a failed login from one of them is\nnot counted with those of the sources that never did",
+              "items": {
+                "type": "string"
+              },
+              "serverOnly": true,
+              "type": "array"
+            },
             "_avatar": {
               "description": "Define the user avatar if exists",
               "readOnly": true,
@@ -5740,8 +5770,18 @@
               "readOnly": true,
               "type": "number"
             },
+            "_lastPasswordAttemptAt": {
+              "description": "Timestamp (ms) of the last counted check of the current password",
+              "readOnly": true,
+              "type": "number"
+            },
             "_mfaAttempts": {
               "description": "MFA attempts counted since last success",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_passwordAttempts": {
+              "description": "Checks of the current password counted since the last successful password change",
               "readOnly": true,
               "type": "number"
             },
@@ -5794,6 +5834,9 @@
         },
         "ServerOnly": {
           "properties": {
+            "__knownSources": {
+              "serverOnly": true
+            },
             "keys": {
               "$ref": "#/definitions/UserKeys"
             },
@@ -5924,6 +5967,18 @@
         "_lastMfaAttemptAt": {
           "type": "number"
         },
+        "_passwordAttempts": {
+          "type": "number"
+        },
+        "_lastPasswordAttemptAt": {
+          "type": "number"
+        },
+        "__knownSources": {
+          "type": "Array",
+          "typeParameters": [
+            "string"
+          ]
+        },
         "keys": {
           "type": "UserKeys"
         },
@@ -6204,7 +6259,7 @@
             "Password": {
               "WebdaBehavior": "Webda/Password",
               "additionalProperties": false,
-              "description": "Password credential of a user: bcrypt hash and change timestamp",
+              "description": "Password credential of a user: hash and change timestamp\n\nHashes are scrypt (`$scrypt$ln=15,r=8,p=1$salt$key`), computed off the event loop, a bounded number at a time (see\n{@link PasswordHashing}). A bcrypt hash stored by an earlier version still verifies; {@link Password.upgrade}\nreplaces it at the next login.",
               "properties": {
                 "changedAt": {
                   "description": "Last change, ms since epoch",
@@ -6244,7 +6299,7 @@
             "UserKeys": {
               "WebdaBehavior": "Webda/UserKeys",
               "additionalProperties": false,
-              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, the lockout decays after\n`escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
+              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, past `escrowAttempts` one fetch is\nserved per `escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
               "properties": {
                 "devices": {
                   "description": "Devices holding the keyring (metadata only)",
@@ -6342,8 +6397,18 @@
               "readOnly": true,
               "type": "number"
             },
+            "_lastPasswordAttemptAt": {
+              "description": "Timestamp (ms) of the last counted check of the current password",
+              "readOnly": true,
+              "type": "number"
+            },
             "_mfaAttempts": {
               "description": "MFA attempts counted since last success",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_passwordAttempts": {
+              "description": "Checks of the current password counted since the last successful password change",
               "readOnly": true,
               "type": "number"
             },
@@ -6626,7 +6691,7 @@
             "Password": {
               "WebdaBehavior": "Webda/Password",
               "additionalProperties": false,
-              "description": "Password credential of a user: bcrypt hash and change timestamp",
+              "description": "Password credential of a user: hash and change timestamp\n\nHashes are scrypt (`$scrypt$ln=15,r=8,p=1$salt$key`), computed off the event loop, a bounded number at a time (see\n{@link PasswordHashing}). A bcrypt hash stored by an earlier version still verifies; {@link Password.upgrade}\nreplaces it at the next login.",
               "properties": {
                 "changedAt": {
                   "description": "Last change, ms since epoch",
@@ -6666,7 +6731,7 @@
             "UserKeys": {
               "WebdaBehavior": "Webda/UserKeys",
               "additionalProperties": false,
-              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, the lockout decays after\n`escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
+              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, past `escrowAttempts` one fetch is\nserved per `escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
               "properties": {
                 "devices": {
                   "description": "Devices holding the keyring (metadata only)",
@@ -7059,10 +7124,10 @@
             "Password": {
               "WebdaBehavior": "Webda/Password",
               "additionalProperties": false,
-              "description": "Password credential of a user: bcrypt hash and change timestamp",
+              "description": "Password credential of a user: hash and change timestamp\n\nHashes are scrypt (`$scrypt$ln=15,r=8,p=1$salt$key`), computed off the event loop, a bounded number at a time (see\n{@link PasswordHashing}). A bcrypt hash stored by an earlier version still verifies; {@link Password.upgrade}\nreplaces it at the next login.",
               "properties": {
                 "__hash": {
-                  "description": "bcrypt hash, never output",
+                  "description": "scrypt hash (or bcrypt hash of an earlier version), never output",
                   "serverOnly": true,
                   "type": "string"
                 },
@@ -7104,7 +7169,7 @@
             "UserKeys": {
               "WebdaBehavior": "Webda/UserKeys",
               "additionalProperties": false,
-              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, the lockout decays after\n`escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
+              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, past `escrowAttempts` one fetch is\nserved per `escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
               "properties": {
                 "__escrows": {
                   "$ref": "#/definitions/Partial%3CRecord%3C%22password%22%20%7C%20%22recovery%22%2C%20EscrowBlob%3E%3E",
@@ -7192,6 +7257,14 @@
           },
           "description": "First basic model for User",
           "properties": {
+            "__knownSources": {
+              "description": "Tags of the last sources (client addresses) that logged in to this account: a failed login from one of them is\nnot counted with those of the sources that never did",
+              "items": {
+                "type": "string"
+              },
+              "serverOnly": true,
+              "type": "array"
+            },
             "_avatar": {
               "description": "Define the user avatar if exists",
               "readOnly": true,
@@ -7212,8 +7285,18 @@
               "readOnly": true,
               "type": "number"
             },
+            "_lastPasswordAttemptAt": {
+              "description": "Timestamp (ms) of the last counted check of the current password",
+              "readOnly": true,
+              "type": "number"
+            },
             "_mfaAttempts": {
               "description": "MFA attempts counted since last success",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_passwordAttempts": {
+              "description": "Checks of the current password counted since the last successful password change",
               "readOnly": true,
               "type": "number"
             },
@@ -7258,6 +7341,9 @@
         },
         "ServerOnly": {
           "properties": {
+            "__knownSources": {
+              "serverOnly": true
+            },
             "keys": {
               "$ref": "#/definitions/UserKeys"
             },
@@ -9611,12 +9697,12 @@
         "description": "Policy of a UserKeys attribute",
         "properties": {
           "escrowAttempts": {
-            "description": "Escrow fetches allowed before the lockout.",
+            "description": "Escrow fetches allowed before one fetch per `escrowLockout`.",
             "minimum": 1,
             "type": "number"
           },
           "escrowLockout": {
-            "description": "Escrow lockout duration, ms: the counter decays once it is over.",
+            "description": "Delay between two escrow fetches once `escrowAttempts` were served, ms.",
             "minimum": 0,
             "type": "number"
           },

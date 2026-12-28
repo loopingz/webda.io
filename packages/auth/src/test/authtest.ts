@@ -22,6 +22,9 @@ export abstract class AuthTest extends WebdaApplicationTest {
     await super.afterEach();
   }
 
+  /** Client address of the requests made by {@link op}, none by default */
+  clientIp?: string;
+
   /** Restore `Date.now` once {@link elapse} moved it */
   private restoreClock?: () => void;
 
@@ -84,6 +87,9 @@ export abstract class AuthTest extends WebdaApplicationTest {
     ctx ??= await this.ctx();
     const http = new HttpContext("test.webda.io", "POST", "/", "http", 80, headers);
     http.setBody(input);
+    if (this.clientIp) {
+      http.setClientIp(this.clientIp);
+    }
     const call = await this.newWebContext<WebContext>(http);
     call.setSession(ctx.getSession());
     try {

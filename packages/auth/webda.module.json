@@ -193,6 +193,32 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "definitions": {
+          "Partial<PasswordHashing>": {
+            "additionalProperties": false,
+            "description": "Make all properties in T optional",
+            "properties": {
+              "concurrency": {
+                "default": 2,
+                "description": "Hashes computed at the same time. They run in the libuv thread pool (4 threads unless `UV_THREADPOOL_SIZE` says\notherwise) that file and DNS operations also use: keep it below the size of the pool",
+                "minimum": 1,
+                "type": "number"
+              },
+              "cost": {
+                "default": 15,
+                "description": "log2 of the scrypt work factor: 15 is 32 MiB of memory per hash",
+                "maximum": 20,
+                "minimum": 10,
+                "type": "number"
+              },
+              "queue": {
+                "default": 64,
+                "description": "Hashes allowed to wait for their turn; one more is refused with {@link PasswordBusy}",
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
           "password": {
             "additionalProperties": false,
             "default": {
@@ -236,25 +262,41 @@
           "throttle": {
             "additionalProperties": false,
             "default": {
+              "delay": 1000,
               "failedBeforeDelay": 3,
               "lockout": 900000,
               "resendDelay": 14400000
             },
             "description": "Throttling",
             "properties": {
+              "accountFailedBeforeDelay": {
+                "default": "10 times `failedBeforeDelay`",
+                "description": "Failed logins on one account, from all the sources that never logged in to it, before they are delayed",
+                "type": "number"
+              },
+              "delay": {
+                "default": 1000,
+                "description": "First delay between two attempts, in milliseconds: each further failure doubles it, up to `lockout`",
+                "type": "number"
+              },
               "failedBeforeDelay": {
                 "default": 3,
-                "description": "Failed before delay",
+                "description": "Failed logins of one source (client address) on one account, and failed checks of the current password of an\naccount, before a delay is asked between two attempts",
                 "type": "number"
               },
               "lockout": {
                 "default": 900000,
-                "description": "Lockout",
+                "description": "Longest delay between two attempts, in milliseconds",
                 "type": "number"
               },
               "resendDelay": {
                 "default": 14400000,
                 "description": "Resend delay",
+                "type": "number"
+              },
+              "sourceFailedBeforeDelay": {
+                "default": "10 times `failedBeforeDelay`",
+                "description": "Failed logins of one source, on all the accounts it never logged in to, before they are delayed",
                 "type": "number"
               }
             },
@@ -273,6 +315,15 @@
           "baseUrl": {
             "description": "Optional canonical origin (e.g. \"https://api.example.com\") used to build emailed verification and recovery links\ninstead of trusting the request Host header",
             "type": "string"
+          },
+          "hashing": {
+            "$ref": "#/definitions/Partial%3CPasswordHashing%3E",
+            "default": {
+              "concurrency": 2,
+              "cost": 15,
+              "queue": 64
+            },
+            "description": "Cost of the password hashes and how many are computed or wait at once (process-wide, like the password policy)"
           },
           "mailer": {
             "default": "Mailer",
@@ -293,6 +344,7 @@
           "throttle": {
             "$ref": "#/definitions/throttle",
             "default": {
+              "delay": 1000,
               "failedBeforeDelay": 3,
               "lockout": 900000,
               "resendDelay": 14400000
@@ -365,12 +417,17 @@
             "additionalProperties": false,
             "description": "Throttle configuration options",
             "properties": {
+              "delay": {
+                "default": 1000,
+                "description": "First delay, in milliseconds: every further attempt doubles it, up to `lockout`. Set it to `lockout` for a\nfixed delay",
+                "type": "number"
+              },
               "failedBeforeDelay": {
-                "description": "Failures allowed before lockout engages",
+                "description": "Attempts allowed before a delay is asked between two attempts",
                 "type": "number"
               },
               "lockout": {
-                "description": "Lockout duration in milliseconds",
+                "description": "Longest delay between two attempts, in milliseconds",
                 "type": "number"
               }
             },
@@ -451,12 +508,17 @@
             "additionalProperties": false,
             "description": "Throttle configuration options",
             "properties": {
+              "delay": {
+                "default": 1000,
+                "description": "First delay, in milliseconds: every further attempt doubles it, up to `lockout`. Set it to `lockout` for a\nfixed delay",
+                "type": "number"
+              },
               "failedBeforeDelay": {
-                "description": "Failures allowed before lockout engages",
+                "description": "Attempts allowed before a delay is asked between two attempts",
                 "type": "number"
               },
               "lockout": {
-                "description": "Lockout duration in milliseconds",
+                "description": "Longest delay between two attempts, in milliseconds",
                 "type": "number"
               }
             },

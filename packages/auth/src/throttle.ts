@@ -55,3 +55,62 @@ export function canSend(t: IdentThrottle | undefined, delayMs: number, now: numb
 export function markSent(t: IdentThrottle | undefined, now: number = Date.now()): IdentThrottle {
   return { ...(t ?? {}), lastSentAt: now };
 }
+
+/**
+ * Attempt counters of emails without account, kept in memory with the interface `countAttempt` expects of a model
+ * reference: an unknown email is counted, delayed and answered like an ident. The least recently created records are
+ * dropped past `capacity`.
+ */
+export class PhantomAttempts {
+  /** Counters by email */
+  protected records = new Map<string, Record<string, number>>();
+
+  /**
+   * Create a new PhantomAttempts
+   * @param capacity - emails kept
+   */
+  constructor(protected capacity: number = 10000) {}
+
+  /**
+   * Return the counters of an email, created when missing
+   * @param email - normalised email
+   * @returns the counters of an email, created when missing
+   */
+  protected record(email: string): Record<string, number> {
+    let record = this.records.get(email);
+    if (!record) {
+      if (this.records.size >= this.capacity) {
+        this.records.delete(this.records.keys().next().value as string);
+      }
+      record = {};
+      this.records.set(email, record);
+    }
+    return record;
+  }
+
+  /**
+   * Return the counters of an email as a model reference
+   * @param email - normalised email
+   * @returns get, incrementAttribute, setAttribute and conditional patch on these counters
+   */
+  ref(email: string): any {
+    return {
+      get: async () => ({ ...this.record(email) }),
+      incrementAttribute: async (attribute: string, value: number = 1) => {
+        const record = this.record(email);
+        record[attribute] = (record[attribute] ?? 0) + value;
+        return { [attribute]: record[attribute] };
+      },
+      setAttribute: async (attribute: string, value: number) => {
+        this.record(email)[attribute] = value;
+      },
+      patch: async (data: Record<string, number>, field: string, expected: number) => {
+        const record = this.record(email);
+        if ((record[field] ?? 0) !== expected) {
+          throw new Error(`Condition failed: ${field} !== ${expected}`);
+        }
+        Object.assign(record, data);
+      }
+    };
+  }
+}

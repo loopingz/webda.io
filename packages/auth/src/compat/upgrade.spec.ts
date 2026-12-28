@@ -112,7 +112,8 @@ class V3UpgradeTest extends EmailTest {
     seedV3Ident(this.write, "g_2", "google", userId, { _lastFailedLogin: "2021-01-01T00:00:00.000Z" });
     const google = await upgradeIdent(await Ident.ref("g_2_google" as any).get());
     assert.strictEqual(google._lastLoginAttemptAt, Date.parse("2021-01-01T00:00:00.000Z"));
-    // A recent v3 lock still applies
+    // A recent v3 count over the account threshold still delays
+    this.email.getParameters().throttle.accountFailedBeforeDelay = 5;
     await assert.rejects(
       () => this.op("Auth.Email.Login", { email: "recent@x.com", password: "v3password" }),
       (err: any) => err.code === "THROTTLED"

@@ -412,6 +412,22 @@ transport. Review these lists before the upgrade.
 The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
 posts, its subscriptions and the relations to them.
 
+## Password checks
+
+Passwords are hashed with scrypt instead of bcrypt. The stored bcrypt hashes are still verified and are replaced at the next
+login of each user, so an earlier version of the application cannot check the password of a user who logged in with this
+one: do not run both on the same data, and plan a rollback accordingly. Code that reads `password.__hash` with `bcrypt` must call
+`user.password.verify()`.
+
+`throttle` keeps its options with another meaning: after `failedBeforeDelay` failures an account is not locked for
+`lockout`, a delay starting at `delay` (1 s) doubles up to `lockout`. The failures are counted per client address, so set the
+`trustedProxies` of the `HttpServer` behind a reverse proxy. For a fixed delay, set `delay` to the value of `lockout`. The `throttle`
+of the second factors works the same way. See [Login throttling](../Security/Authentication.md#login-throttling).
+
+- A login may answer 503 (`PASSWORD_BUSY`) when too many password checks are waiting.
+- `User.Password.Change` is throttled: it can answer 429. A model of yours that holds a `Password` without extending `User`
+  must declare `_passwordAttempts: number = 0` and `_lastPasswordAttemptAt?: number`.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

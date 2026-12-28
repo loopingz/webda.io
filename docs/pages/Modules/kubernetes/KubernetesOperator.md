@@ -98,4 +98,4 @@ Run it with `webda kubernetes operator`, or set `autoStart: true` to start it wi
 - Metrics: `reconcile_total{model,result}`, `reconcile_duration_seconds{model}`, `queue_depth{model}`.
 
 `webda kubernetes rbac export` writes the rights it needs: on the resources and their status (from the stores) and on
-the Lease.
+its Lease only, by name.

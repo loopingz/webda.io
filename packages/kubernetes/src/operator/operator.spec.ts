@@ -6,6 +6,7 @@ import * as k8s from "@kubernetes/client-node";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { KubernetesClusterService, KubernetesClusterServiceParameters } from "../services/cluster.service.js";
 import { KubernetesCrdExporter } from "../services/crdexporter.service.js";
 import { FakeApiServer } from "../../test/apiserver.js";
 import { KubernetesStore, KubernetesStoreParameters } from "../stores/kubernetesstore.service.js";
@@ -814,8 +815,9 @@ class KubernetesOperatorTest extends WebdaApplicationTest {
       ) as any[];
       assert.deepStrictEqual(
         manifests.map(m => `${m.kind}/${m.metadata.namespace}`),
-        ["Role/default", "RoleBinding/default", "Role/ops", "RoleBinding/ops"]
+        ["ServiceAccount/apps", "Role/default", "RoleBinding/default", "Role/ops", "RoleBinding/ops"]
       );
+      manifests.shift();
       assert.deepStrictEqual(
         manifests[0].rules.map((r: any) => `${r.apiGroups}:${r.resources}:${r.verbs}`),
         [
@@ -823,15 +825,70 @@ class KubernetesOperatorTest extends WebdaApplicationTest {
           `${GROUP}:tenants/status,plains/status:get,update`
         ]
       );
-      assert.deepStrictEqual(manifests[2].rules[0].resources, ["leases"]);
+      assert.deepStrictEqual(manifests[2].rules, [
+        {
+          apiGroups: ["coordination.k8s.io"],
+          resources: ["leases"],
+          verbs: ["get", "update"],
+          resourceNames: ["webda-operator-operator"]
+        },
+        { apiGroups: ["coordination.k8s.io"], resources: ["leases"], verbs: ["create"] }
+      ]);
       assert.deepStrictEqual(manifests[1].subjects[0], { kind: "ServiceAccount", name: "api", namespace: "apps" });
-      // installCrds needs the definitions, cluster wide
-      (this.store.getParameters() as any).installCrds = true;
+      // The election of the application
+      const cluster = this.registerService(
+        new KubernetesClusterService(
+          "cluster",
+          new KubernetesClusterServiceParameters().load({ namespace: "elections", leaseName: "app" })
+        )
+      );
       await exporter.rbacExport(join(target, "rbac.yaml"));
-      const withCrds = k8s.loadAllYaml(readFileSync(join(target, "rbac.yaml"), "utf8")) as any[];
-      assert.strictEqual(withCrds[0].kind, "ClusterRole");
-      assert.deepStrictEqual(withCrds[0].rules[0].resources, ["customresourcedefinitions"]);
-      assert.strictEqual(withCrds[0].metadata.name, "webda");
+      const election = (k8s.loadAllYaml(readFileSync(join(target, "rbac.yaml"), "utf8")) as any[]).find(
+        m => m.kind === "Role" && m.metadata.namespace === "elections"
+      );
+      assert.deepStrictEqual(election.rules[0].resourceNames, ["app"]);
+      delete this.webda.getServices()[cluster.getName()];
+      // The rights on the definitions, cluster wide, are for another account
+      const logs: string[] = [];
+      this.stub(exporter, "log").callsFake((level: any, ...args: any[]) => void logs.push([level, ...args].join(" ")));
+      const exported = async (...args: any[]) => {
+        logs.length = 0;
+        await exporter.rbacExport(join(target, "rbac.yaml"), ...args);
+        const all = k8s.loadAllYaml(readFileSync(join(target, "rbac.yaml"), "utf8")) as any[];
+        return {
+          bindings: Object.fromEntries(
+            all.filter(m => m.subjects).map(m => [`${m.kind}/${m.metadata.name}`, m.subjects[0].name])
+          ),
+          rules: all.find(m => m.kind === "ClusterRole")?.rules
+        };
+      };
+      assert.strictEqual((await exported()).rules, undefined);
+      const { rules, bindings } = await exported(undefined, undefined, undefined, "installer");
+      assert.deepStrictEqual(rules[0].resourceNames, ["tenants.test.webda.io", "plains.test.webda.io"]);
+      assert.deepStrictEqual(rules[0].verbs, ["get", "update"]);
+      assert.deepStrictEqual(bindings, {
+        "ClusterRoleBinding/webda-install": "installer",
+        "RoleBinding/webda": "webda"
+      });
+      assert.ok(!logs.some(line => line.startsWith("WARN")));
+      // With installCrds, the application needs them unless a job installs the definitions
+      (this.store.getParameters() as any).installCrds = true;
+      assert.strictEqual((await exported()).bindings["ClusterRoleBinding/webda-install"], "webda-install");
+      assert.match(logs[0], /^WARN The store tenants creates its definitions at init/);
+      assert.strictEqual(
+        (await exported("api", undefined, undefined, "api")).bindings["ClusterRoleBinding/webda-install"],
+        "api"
+      );
+      assert.ok(!logs.some(line => line.startsWith("WARN")));
+      await exported("default");
+      assert.match(logs[0], /^WARN Every pod of the namespace without a service account runs as 'default'/);
+      // The command of this job
+      this.api.requests = [];
+      await exporter.crdInstall();
+      assert.deepStrictEqual(
+        this.api.requests.filter(r => r.method === "POST").map(r => r.path),
+        Array(2).fill("/apis/apiextensions.k8s.io/v1/customresourcedefinitions")
+      );
     } finally {
       rmSync(target, { recursive: true, force: true });
     }

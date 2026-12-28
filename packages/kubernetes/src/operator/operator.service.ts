@@ -14,7 +14,7 @@ import type { ModelClass } from "@webda/core";
 import { CancelablePromise } from "@webda/utils";
 import { hostname } from "node:os";
 import { randomUUID } from "node:crypto";
-import type { RbacGrant } from "../crd/rbac.js";
+import { namedRules, type RbacGrant } from "../crd/rbac.js";
 import { KubernetesStore } from "../stores/kubernetesstore.service.js";
 import { getKubernetesApiClient, K8sConfiguration, KubernetesParameters } from "../utils/client.js";
 import { ModelController } from "./controller.js";
@@ -265,12 +265,8 @@ export class KubernetesOperator<
    */
   getRbacGrants(): RbacGrant[] {
     if (!this.parameters.leaderElection) return [];
-    return [
-      {
-        namespace: this.getLeaseNamespace(),
-        rule: { apiGroups: ["coordination.k8s.io"], resources: ["leases"], verbs: ["get", "create", "update"] }
-      }
-    ];
+    const namespace = this.getLeaseNamespace();
+    return namedRules("coordination.k8s.io", "leases", [this.getLeaseName()]).map(rule => ({ namespace, rule }));
   }
 
   /** @override */

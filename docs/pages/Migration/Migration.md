@@ -453,6 +453,26 @@ The `Ready` condition had the text of any error of `reconcile()`. It now has a f
 log of the operator repeats with the error. To tell something to the author of the resource, throw a `WebdaError` with a
 4xx status, for example `WebdaError.BadRequest`.
 
+### Rights of the service account
+
+`webda kubernetes rbac export` gave the rights to the `default` account of the namespace, so to every pod without an
+account, and the right to update every Lease of the namespace and, with `installCrds`, every definition of the cluster. The
+new file has a dedicated account, `webda` unless `--serviceAccount` names another, and names the Lease and the definitions.
+**What is already applied keeps the former rights until you remove it.** For an existing deployment, without interruption:
+
+1. Export under another name, `webda kubernetes rbac export --serviceAccount my-app --serviceAccountNamespace <namespace>
+   --name my-app`, and apply the file. It creates the account. Give it the rights that you had added yourself to `default`: the file
+   has the ones of the stores, operators and `KubernetesClusterService`, not the `create` on `jobs` of a `KubeRunner`.
+2. Set `serviceAccountName: my-app` on the pods of the application, its CronJobs included
+   (`cronExport --serviceAccount my-app`), and wait for the new ones.
+3. Delete the former objects: `kubectl delete rolebinding,role webda` in each namespace of the former file, and
+   `kubectl delete clusterrolebinding,clusterrole webda` when it had them.
+
+With `installCrds: true`, the application fails to start with the new file unless you choose one of these:
+
+- run `webda kubernetes crd install` in a Job with the account `<name>-install` of the file, and remove `installCrds`;
+- keep `installCrds`, and export with `--installServiceAccount my-app`: the application can then create any definition.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

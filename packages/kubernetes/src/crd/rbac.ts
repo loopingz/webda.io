@@ -14,6 +14,12 @@ export interface PolicyRule {
    * Verbs
    */
   verbs: string[];
+  /**
+   * Names of the objects the rule is limited to, every object when unset
+   *
+   * Kubernetes does not know the name of an object being created: `create` cannot be limited.
+   */
+  resourceNames?: string[];
 }
 
 /**
@@ -28,6 +34,25 @@ export interface RbacGrant {
    * Rule
    */
   rule: PolicyRule;
+  /**
+   * A right to install the application, not to run it: it is given to another service account
+   */
+  install?: boolean;
+}
+
+/**
+ * Rules to create objects of known names, then read and update them only
+ * @param apiGroup - the API group
+ * @param resource - the resource
+ * @param names - the names of the objects
+ * @returns the rules
+ */
+export function namedRules(apiGroup: string, resource: string, names: string[]): PolicyRule[] {
+  const rule = { apiGroups: [apiGroup], resources: [resource] };
+  return [
+    { ...rule, verbs: ["get", "update"], resourceNames: names },
+    { ...rule, verbs: ["create"] }
+  ];
 }
 
 /**
@@ -43,43 +68,72 @@ export interface RbacOptions {
    */
   serviceAccount: string;
   /**
-   * Namespace of the service account
+   * Service account installing the application, `<name>-install` by default
+   */
+  installServiceAccount?: string;
+  /**
+   * Namespace of the service accounts
    */
   serviceAccountNamespace: string;
 }
 
 /**
- * Build the Roles (one per namespace), the ClusterRole and their bindings granting the rights to a service account
+ * Build the service accounts, the Roles (one per namespace), the ClusterRole and their bindings granting them the rights
  *
- * Identical rules are merged.
+ * Identical rules are merged. The rights to install are in roles of their own, `<name>-install`, for their own account.
+ * The `default` account always exists: it is not in the manifests.
  * @param grants - the rights
- * @param options - names and subject
- * @returns the RBAC manifests
+ * @param options - names and subjects
+ * @returns the manifests
  */
 export function buildRbac(grants: RbacGrant[], options: RbacOptions): any[] {
+  const installName = `${options.name}-install`;
+  const parts = [
+    { name: options.name, account: options.serviceAccount, grants: grants.filter(grant => !grant.install) },
+    {
+      name: installName,
+      account: options.installServiceAccount ?? installName,
+      grants: grants.filter(grant => grant.install)
+    }
+  ].filter(part => part.grants.length);
+  const namespace = options.serviceAccountNamespace;
+  const accounts = new Set(parts.map(part => part.account).filter(account => account !== "default"));
+  return [
+    ...[...accounts].map(name => ({ apiVersion: "v1", kind: "ServiceAccount", metadata: { name, namespace } })),
+    ...parts.flatMap(part => buildRoles(part.grants, part.name, part.account, namespace))
+  ];
+}
+
+/**
+ * Build the roles of a service account and their bindings
+ * @param grants - the rights
+ * @param name - the name of the roles and bindings
+ * @param serviceAccount - the service account
+ * @param serviceAccountNamespace - its namespace
+ * @returns the manifests
+ */
+function buildRoles(grants: RbacGrant[], name: string, serviceAccount: string, serviceAccountNamespace: string): any[] {
   const byScope = new Map<string | undefined, PolicyRule[]>();
   for (const { namespace, rule } of grants) {
     const rules = byScope.get(namespace) ?? [];
     if (!rules.some(r => JSON.stringify(r) === JSON.stringify(rule))) rules.push(rule);
     byScope.set(namespace, rules);
   }
-  const subjects = [
-    { kind: "ServiceAccount", name: options.serviceAccount, namespace: options.serviceAccountNamespace }
-  ];
+  const subjects = [{ kind: "ServiceAccount", name: serviceAccount, namespace: serviceAccountNamespace }];
   const manifests: any[] = [];
   // Cluster wide first, then the namespaces in order (sort never compares undefined)
   const namespaces = [...byScope.keys()].filter(n => n !== undefined).sort();
   const scopes = byScope.has(undefined) ? [undefined, ...namespaces] : namespaces;
   for (const namespace of scopes) {
     const kind = namespace === undefined ? "ClusterRole" : "Role";
-    const metadata = { name: options.name, ...(namespace !== undefined ? { namespace } : {}) };
+    const metadata = { name, ...(namespace !== undefined ? { namespace } : {}) };
     manifests.push(
       { apiVersion: "rbac.authorization.k8s.io/v1", kind, metadata, rules: byScope.get(namespace) },
       {
         apiVersion: "rbac.authorization.k8s.io/v1",
         kind: `${kind}Binding`,
         metadata,
-        roleRef: { apiGroup: "rbac.authorization.k8s.io", kind, name: options.name },
+        roleRef: { apiGroup: "rbac.authorization.k8s.io", kind, name },
         subjects
       }
     );

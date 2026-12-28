@@ -123,10 +123,21 @@ useRepository(Tenant).on("Updated", ({ object_id, object }) => {
 ```bash
 # One CustomResourceDefinition per model
 webda kubernetes crd export --target ./crds
-# The Roles (per namespace), ClusterRole and bindings the stores and operators need
+# The service account, Roles (per namespace), ClusterRole and bindings the stores and operators need
 webda kubernetes rbac export --target ./rbac.yaml --serviceAccount my-app --serviceAccountNamespace apps
 kubectl apply -f ./crds -f ./rbac.yaml
 ```
 
-With `installCrds: true` the store creates or updates the definitions at init instead: its service account then needs
-`get`, `create` and `update` on `customresourcedefinitions.apiextensions.k8s.io`.
+Run the pods with this account (`serviceAccountName: my-app`). Without `--serviceAccount` it is `webda`; `default` is
+accepted with a warning, as every pod of the namespace that names no account has its rights.
+
+The rights are limited to the objects of the application: its own resources, and by name (`resourceNames`) its Lease and
+its definitions. Only `create` cannot be limited to a name in Kubernetes.
+
+The cluster can install the definitions itself. `webda kubernetes crd install`, in a Job, creates or updates them. It
+needs `get` and `update` on these definitions and `create` on `customresourcedefinitions.apiextensions.k8s.io`: more than
+the application should have. `rbac export --installServiceAccount my-app-install` gives them to an account of its own, in a
+ClusterRole `<name>-install`.
+
+`installCrds: true` does it at the init of the application, which then needs these rights: export them with
+`--installServiceAccount my-app`, the same account. By default they are exported for `<name>-install`, with a warning.

@@ -160,9 +160,11 @@ The `spec` is read as the input of a user: the fields a client cannot write (`@r
 `getProtectedAttributes()`) are stored in the `status` and ignored, with a warning, in the `spec`. Give the right to update
 `<plural>/status` to the application only.
 
-`webda kubernetes crd export --target ./crds` writes the definitions to apply, or set `installCrds: true` to create
-them at init (needs the rights on `customresourcedefinitions`). `webda kubernetes rbac export --target ./rbac.yaml`
-writes the Roles, ClusterRole and bindings the stores and operators need.
+`webda kubernetes crd export --target ./crds` writes the definitions to apply; `webda kubernetes crd install` applies them
+from a Job, and `installCrds: true` at init (needs the rights on `customresourcedefinitions`).
+`webda kubernetes rbac export --target ./rbac.yaml --serviceAccount my-app` writes the service account (`webda` by default),
+Roles, ClusterRole and bindings the stores and operators need. The rights to install the definitions go to another account
+(`--installServiceAccount`).
 
 | Parameter                      | Default                           | Description                                                                                 |
 | ------------------------------ | --------------------------------- | ------------------------------------------------------------------------------------------- |

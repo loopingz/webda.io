@@ -13,7 +13,7 @@ import {
 } from "@webda/core";
 import type { ModelClass, Repository } from "@webda/core";
 import { checkResourceKey, getCrdNames } from "../crd/naming.js";
-import type { RbacGrant } from "../crd/rbac.js";
+import { namedRules, type RbacGrant } from "../crd/rbac.js";
 import { buildCrd, CustomResourceDefinition } from "../crd/schema.js";
 import { getKubernetesApiClient, K8sConfiguration, KubernetesParameters } from "../utils/client.js";
 import { describeNames, KubernetesRepository } from "./kubernetesrepository.js";
@@ -87,7 +87,8 @@ export class KubernetesStoreParameters extends StoreParameters implements Kubern
   serverFieldsFromSpec?: boolean;
   /**
    * Create or update the CustomResourceDefinitions at init, needs the rights on
-   * `customresourcedefinitions.apiextensions.k8s.io`
+   * `customresourcedefinitions.apiextensions.k8s.io`: whoever has them can change the definitions of the cluster, prefer
+   * `webda kubernetes crd install` with a service account of its own
    * @default false
    */
   installCrds?: boolean;
@@ -255,10 +256,12 @@ export class KubernetesStore<K extends KubernetesStoreParameters = KubernetesSto
 
   /**
    * Rights the store needs on the Kubernetes API
-   * @returns the rights on its resources (and on the definitions with installCrds)
+   * @param install - also the rights to install its definitions, with installCrds by default
+   * @returns the rights on its resources, and on its definitions
    */
-  getRbacGrants(): RbacGrant[] {
-    const plurals = this.getCrds().map(crd => crd.spec.names.plural);
+  getRbacGrants(install: boolean = !!this.parameters.installCrds): RbacGrant[] {
+    const crds = this.getCrds();
+    const plurals = crds.map(crd => crd.spec.names.plural);
     const namespace = this.parameters.scope === "Cluster" ? undefined : this.parameters.namespace;
     const group = this.parameters.group;
     const grants: RbacGrant[] = [
@@ -268,14 +271,11 @@ export class KubernetesStore<K extends KubernetesStoreParameters = KubernetesSto
       },
       { namespace, rule: { apiGroups: [group], resources: plurals.map(p => `${p}/status`), verbs: ["get", "update"] } }
     ];
-    if (this.parameters.installCrds) {
-      grants.push({
-        rule: {
-          apiGroups: ["apiextensions.k8s.io"],
-          resources: ["customresourcedefinitions"],
-          verbs: ["get", "create", "update"]
-        }
-      });
+    if (install) {
+      const names = crds.map(crd => crd.metadata.name);
+      for (const rule of namedRules("apiextensions.k8s.io", "customresourcedefinitions", names)) {
+        grants.push({ rule, install: true });
+      }
     }
     return grants;
   }

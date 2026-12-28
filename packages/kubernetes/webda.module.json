@@ -744,6 +744,15 @@
           ],
           "phase": "resolved"
         },
+        "kubernetes crd install": {
+          "description": "Create or update the CustomResourceDefinitions of the Kubernetes stores",
+          "method": "crdInstall",
+          "args": {},
+          "requires": [
+            "kubernetes-crd-export"
+          ],
+          "phase": "resolved"
+        },
         "kubernetes rbac export": {
           "description": "Export the RBAC rules of the Kubernetes stores and operators",
           "method": "rbacExport",
@@ -754,7 +763,7 @@
             },
             "serviceAccount": {
               "type": "string",
-              "default": "default"
+              "default": "webda"
             },
             "serviceAccountNamespace": {
               "type": "string",
@@ -763,6 +772,9 @@
             "name": {
               "type": "string",
               "default": "webda"
+            },
+            "installServiceAccount": {
+              "type": "string"
             }
           },
           "requires": [
@@ -1143,7 +1155,7 @@
           },
           "installCrds": {
             "default": false,
-            "description": "Create or update the CustomResourceDefinitions at init, needs the rights on\n`customresourcedefinitions.apiextensions.k8s.io`",
+            "description": "Create or update the CustomResourceDefinitions at init, needs the rights on\n`customresourcedefinitions.apiextensions.k8s.io`: whoever has them can change the definitions of the cluster, prefer\n`webda kubernetes crd install` with a service account of its own",
             "type": "boolean"
           },
           "labelFields": {

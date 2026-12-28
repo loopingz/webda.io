@@ -21,6 +21,7 @@ import {
 } from "@webda/core";
 import { useLog, useOutput } from "@webda/workout";
 import { isIP } from "node:net";
+import { isCaptchaUnavailable } from "../captcha/provider.js";
 import { CaptchaService } from "../captcha/captcha.service.js";
 import {
   AbuseAnalyzer,
@@ -80,6 +81,11 @@ export const NOT_FOUND_SCAN_RULE: Fail2BanRule = {
  * Time during which the CAPTCHA attempts on a permanent ban are counted: storages take a finite window
  */
 const PERMANENT_BAN_WINDOW_MS = 30 * 86_400_000;
+
+/**
+ * Time without a call to the CAPTCHA provider after one that gave no verdict
+ */
+const CAPTCHA_PAUSE_MS = 2_000;
 
 /**
  * Configuration parameters for {@link Fail2BanService}
@@ -225,6 +231,8 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   protected captchaOperationPatterns: RegExp[] = [];
   /** Matcher of the `allowIps` addresses and networks */
   protected allowedIp: (ip: string) => boolean = createSubnetChecker([]);
+  /** Time (ms) until which the CAPTCHA provider is not called to lift a ban */
+  protected captchaPausedUntil = 0;
   /** Unsubscribe callbacks for core events */
   protected unsubscribers: Array<() => void> = [];
   /** Registered OperationAuthorizer callback */
@@ -308,7 +316,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
     }
     super.initOperations();
     for (const operation of Object.values(useInstanceStorage().operations!)) {
-      if (operation.service === this.getName() && ["listBans", "unban"].includes(operation.method)) {
+      if (operation.service === this.getName() && ["listBansOperation", "unban"].includes(operation.method)) {
         operation.permission = permission as typeof operation.permission;
       }
     }
@@ -589,20 +597,73 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
       if (!(await this.captcha.extractToken(context, input))) {
         this.rejectWithBan(context, ban, true);
       }
+      if (Date.now() < this.captchaPausedUntil) {
+        this.rejectUnverified(context);
+      }
       // Reserved before the provider is called, so parallel tokens cannot exceed the limit
       if ((await this.countCaptchaAttempt(ban, 1)) > this.parameters.maxCaptchaFailures) {
         this.rejectWithBan(context, ban, false);
       }
-      const result = await this.captcha.verifyContext(context, {}, undefined, input);
-      if (!result.success) {
+      const verdict = await this.verifyCaptcha(context, input);
+      if (verdict === false) {
         this.rejectWithBan(context, ban, true);
       }
       await this.countCaptchaAttempt(ban, -1);
+      if (verdict === undefined) {
+        this.rejectUnverified(context);
+      }
       const current = await this.storage.getBan(key);
       if (current && (current.bannedAt !== ban.bannedAt || current.reason !== ban.reason)) {
         this.rejectWithBan(context, current, false);
       }
       await this.unban(key);
+    }
+  }
+
+  /**
+   * Ask the CAPTCHA provider about the token of a banned caller, and pause the calls when it gives no verdict
+   * @param context - request or operation context
+   * @param input - optional operation input payload
+   * @returns whether the token is valid, undefined without a verdict
+   */
+  protected async verifyCaptcha(
+    context: OperationContext | IWebContext,
+    input?: Record<string, unknown>
+  ): Promise<boolean | undefined> {
+    let reason: unknown;
+    try {
+      const result = await this.captcha.verifyContext(context, {}, undefined, input);
+      if (!isCaptchaUnavailable(result)) {
+        return result.success;
+      }
+      reason = result.errorCodes;
+    } catch (err) {
+      reason = err;
+    }
+    this.captchaPausedUntil = Date.now() + CAPTCHA_PAUSE_MS;
+    useLog("WARN", "Fail2Ban cannot verify a CAPTCHA token, the provider gave no verdict", reason);
+    return undefined;
+  }
+
+  /**
+   * Refuse a banned caller whose token could not be verified: it can be sent again
+   * @param context - request or operation context
+   */
+  protected rejectUnverified(context: OperationContext | IWebContext): never {
+    this.setRetryAfter(context, CAPTCHA_PAUSE_MS);
+    throw new WebdaError.TooManyRequests("CAPTCHA verification unavailable, try again later");
+  }
+
+  /**
+   * Tell the caller when to try again, on the transports that have response headers
+   * @param context - request or operation context
+   * @param delayMs - delay in ms
+   */
+  protected setRetryAfter(context: OperationContext | IWebContext, delayMs: number): void {
+    try {
+      (context as IWebContext).setHeader?.("Retry-After", String(Math.max(1, Math.ceil(delayMs / 1000))));
+    } catch {
+      // Non-HTTP contexts may not support response headers
     }
   }
 
@@ -721,12 +782,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    */
   protected rejectWithBan(context: OperationContext | IWebContext, ban: BanRecord, captchaRequired: boolean): never {
     if (ban.expiresAt !== undefined) {
-      const retryAfterSec = Math.max(1, Math.ceil((ban.expiresAt - Date.now()) / 1000));
-      try {
-        (context as IWebContext).setHeader?.("Retry-After", String(retryAfterSec));
-      } catch {
-        // Non-HTTP contexts may not support response headers
-      }
+      this.setRetryAfter(context, ban.expiresAt - Date.now());
     }
     if (captchaRequired) {
       throw new WebdaError.TooManyRequests(
@@ -1035,9 +1091,23 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    * List all active bans
    * @returns array of active ban records
    */
-  @Operation({ permission: "FALSE", summary: "List the active bans", tags: ["Fail2Ban"], dryRun: "execute" })
   async listBans(): Promise<BanRecord[]> {
     return this.storage.listBans();
+  }
+
+  /**
+   * List all active bans for an operator, in an object: gRPC has no message for a bare array
+   * @returns the active bans
+   */
+  @Operation({
+    id: "ListBans",
+    permission: "FALSE",
+    summary: "List the active bans",
+    tags: ["Fail2Ban"],
+    dryRun: "execute"
+  })
+  async listBansOperation(): Promise<{ bans: BanRecord[] }> {
+    return { bans: await this.listBans() };
   }
 
   /**

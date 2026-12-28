@@ -23,6 +23,20 @@ export interface CaptchaVerificationResult {
 }
 
 /**
+ * Whether a refusal says nothing about the token: the provider was unreachable, overloaded or failing
+ *
+ * Another `4xx` is a verdict: a caller can cause it with a malformed token
+ * @param result - verification result
+ * @returns true when the provider did not judge the token
+ */
+export function isCaptchaUnavailable(result: CaptchaVerificationResult): boolean {
+  return (
+    !result.success &&
+    Boolean(result.errorCodes?.some(code => /^(timeout|network-error|internal-error|http-(429|5\d\d))$/.test(code)))
+  );
+}
+
+/**
  * Options passed to {@link CaptchaProvider.verify}
  */
 export interface CaptchaVerifyOptions {

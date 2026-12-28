@@ -9,6 +9,7 @@ import {
   WebdaError,
   callOperation,
   emitCoreEvent,
+  isModelRestricted,
   useCore,
   useInstanceStorage
 } from "@webda/core";
@@ -683,6 +684,19 @@ class Fail2BanHardeningTest extends WebdaApplicationTest {
     } finally {
       repository.create = create;
     }
+    // Lifted by others at each write: it stays lifted
+    const { patch } = repository;
+    let writes = 0;
+    try {
+      repository.patch = async () => {
+        writes++;
+        throw new WebdaError.NotFound("Lifted");
+      };
+      await f2b.ban("ip:203.0.113.50", 60_000);
+    } finally {
+      repository.patch = patch;
+    }
+    assert.strictEqual(writes, 5);
     // The removal of the expired bans is only cleaning
     const storage = this.stored();
     f2b.setStorage(storage);
@@ -751,7 +765,11 @@ class Fail2BanHardeningTest extends WebdaApplicationTest {
       await assert.rejects(() => call("Fail2Ban.Unban", roles, { key: "ip:203.0.113.70" }), WebdaError.Forbidden);
     }
     assert.strictEqual(await f2b.isBanned("ip:203.0.113.70"), true);
-    assert.match(String(await call("Fail2Ban.ListBans", ["operator"])), /ip:203\.0\.113\.70/);
+    const listed = JSON.parse(String(await call("Fail2Ban.ListBans", ["operator"])));
+    assert.deepStrictEqual(
+      listed.bans.map((ban: any) => ban.key).filter((key: string) => key.endsWith(".70")),
+      ["ip:203.0.113.70"]
+    );
     await assert.rejects(() => call("Fail2Ban.Unban", ["operator"], {}), WebdaError.BadRequest);
     await call("Fail2Ban.Unban", ["operator"], { key: "ip:203.0.113.70" });
     assert.strictEqual(await f2b.isBanned("ip:203.0.113.70"), false);
@@ -785,5 +803,109 @@ class Fail2BanHardeningTest extends WebdaApplicationTest {
     assert.strictEqual(groupAddress("64:ff9b::c000:0201", 48), "192.0.2.1");
     assert.strictEqual(groupAddress("64:ff9b::", 64), "0.0.0.0");
     assert.strictEqual(groupAddress("64:ff9b:0:1::1", 64), "64:ff9b:0:1::/64");
+  }
+
+  @test
+  async aProviderWithoutVerdictDoesNotUseTheAttempts() {
+    const unavailable = (errorCode: string) => async () => ({
+      success: false,
+      provider: "mock",
+      errorCodes: [errorCode]
+    });
+    const outages: [string, () => Promise<any>][] = [
+      [
+        "throws",
+        async () => {
+          throw new Error("Provider down");
+        }
+      ],
+      ...["network-error", "timeout", "http-503", "http-429", "internal-error"].map(
+        code => [code, unavailable(code)] as [string, () => Promise<any>]
+      )
+    ];
+    for (const [name, outage] of outages) {
+      const { f2b } = await this.start();
+      const ip = "203.0.113.80";
+      let calls = 0;
+      let answer: () => Promise<any> = outage;
+      const captcha = new CaptchaService("CaptchaService", { provider: "mock" });
+      captcha.resolve();
+      captcha.registerProvider("mock", {
+        name: "mock",
+        verify: () => {
+          calls++;
+          return answer();
+        }
+      });
+      f2b.setCaptchaService(captcha);
+      await f2b.ban(`ip:${ip}`, 600_000, "test", "captcha");
+      const internals = f2b as unknown as { captchaPausedUntil: number };
+      for (let i = 0; i < 10; i++) {
+        internals.captchaPausedUntil = 0;
+        assert.match(await this.attempt(f2b, ip, "good"), /CAPTCHA verification unavailable/, name);
+        assert.ok(internals.captchaPausedUntil > 0, name);
+      }
+      assert.strictEqual(calls, 10, name);
+      // During the pause nothing is sent to the provider, nor counted
+      internals.captchaPausedUntil = Date.now() + 600_000;
+      for (let i = 0; i < 10; i++) {
+        assert.match(await this.attempt(f2b, ip, "good"), /CAPTCHA verification unavailable/, name);
+      }
+      assert.match(await this.attempt(f2b, ip), /CAPTCHA verification required/, name);
+      assert.strictEqual(calls, 10, name);
+      // Verdicts count, an unreadable request included
+      internals.captchaPausedUntil = 0;
+      for (const code of ["invalid-input-response", "timeout-or-duplicate", "http-400", "bad"]) {
+        answer = unavailable(code);
+        assert.match(await this.attempt(f2b, ip, "bad"), /CAPTCHA verification required/, code);
+      }
+      answer = async () => ({ success: true, provider: "mock" });
+      assert.strictEqual(await this.attempt(f2b, ip, "good"), "allowed", name);
+    }
+  }
+
+  @test
+  async anOutageKeepsTheParallelCallsBounded() {
+    const { f2b } = await this.start();
+    let calls = 0;
+    const fail: (() => void)[] = [];
+    const captcha = new CaptchaService("CaptchaService", { provider: "mock" });
+    captcha.resolve();
+    captcha.registerProvider("mock", {
+      name: "mock",
+      verify: () => {
+        calls++;
+        return new Promise((_, reject) => fail.push(() => reject(new Error("Provider down"))));
+      }
+    });
+    f2b.setCaptchaService(captcha);
+    await f2b.ban("ip:203.0.113.81", 600_000, "test", "captcha");
+    const all = Promise.all(Array.from({ length: 50 }, () => this.attempt(f2b, "203.0.113.81", "good")));
+    while (calls < 5) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    fail.forEach(reject => reject());
+    const results = await all;
+    assert.strictEqual(calls, 5);
+    assert.strictEqual(results.filter(result => /unavailable/.test(result)).length, 5);
+  }
+
+  @test
+  async aBanSetWhileItIsLiftedDoesNotFail() {
+    const instances = [];
+    for (let i = 0; i < 2; i++) {
+      instances.push((await this.start({ banStorage: "store" }, this.stored())).f2b);
+    }
+    for (let i = 0; i < 50; i++) {
+      await Promise.all(instances.flatMap(f2b => [f2b.ban("ip:203.0.113.82", 600_000), f2b.unban("ip:203.0.113.82")]));
+    }
+    await instances[0].ban("ip:203.0.113.82", 600_000);
+    assert.strictEqual(await instances[1].isBanned("ip:203.0.113.82"), true);
+  }
+
+  @test
+  theBansAreNotExposedByTheDomain() {
+    assert.strictEqual(isModelRestricted(Fail2BanEntry), true);
   }
 }

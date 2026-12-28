@@ -1,5 +1,5 @@
 import { CacheStorage } from "@webda/cache";
-import { MemoryStore, Store, normalizeIp } from "@webda/core";
+import { MemoryStore, Store, WebdaError, normalizeIp } from "@webda/core";
 import type { IWebContext, OperationContext, OperationDefinition } from "@webda/core";
 import { useLog } from "@webda/workout";
 import { isIP } from "node:net";
@@ -348,6 +348,11 @@ export class CacheFail2BanStorage implements Fail2BanStorage {
 }
 
 /**
+ * Writes tried for a ban that other calls create or lift at the same time. After the last one a lifted ban stays lifted
+ */
+const SET_BAN_ATTEMPTS = 5;
+
+/**
  * {@link Fail2BanStorage} keeping the bans in the store of {@link Fail2BanEntry}, shared by the instances and the
  * commands. The counters stay in the memory of each process
  */
@@ -374,14 +379,20 @@ export class StoreFail2BanStorage extends CacheFail2BanStorage {
       strikes
     };
     const ref = Fail2BanEntry.ref(Fail2BanEntry.idOf(key) as any);
-    try {
-      await ref.upsert(entry);
-    } catch (err) {
-      // Created by another call since the upsert looked for it
-      if (!(await ref.exists())) {
-        throw err;
+    // The upsert looks for the entry first: another call can create it, or lift the ban, before the write
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await ref.upsert(entry);
+        return;
+      } catch (err) {
+        const lifted = WebdaError.isNotFound(err);
+        if (!lifted && (attempt === SET_BAN_ATTEMPTS || !(await ref.exists()))) {
+          throw err;
+        }
+        if (attempt === SET_BAN_ATTEMPTS) {
+          return;
+        }
       }
-      await ref.patch(entry);
     }
   }
 

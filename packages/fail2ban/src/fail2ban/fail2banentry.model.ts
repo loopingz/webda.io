@@ -1,27 +1,30 @@
-import { CoreModel } from "@webda/core";
+import { CoreModel, Restrict } from "@webda/core";
 import { createHash } from "node:crypto";
 import type { Fail2BanAction } from "./types.js";
 
 /**
  * Ban kept in a store, when `banStorage` is `store`. Internal: operators use the
  * operations of the service, see `operatorPermission`
+ *
+ * The fields are only declared: the test transformer does not initialize those of a decorated class in the right order
  * @WebdaModel
  */
+@Restrict()
 export class Fail2BanEntry extends CoreModel {
   /** Digest of `key`: a key holds characters that some stores do not take in an identifier */
-  uuid: string;
+  declare uuid: string;
   /** Penalized key (e.g. `"ip:203.0.113.5"`, `"user:alice"`) */
-  key: string;
+  declare key: string;
   /** Rule ID or custom reason that triggered the ban */
-  reason: string;
+  declare reason: string;
   /** Action required */
-  action: Fail2BanAction;
+  declare action: Fail2BanAction;
   /** Creation time (ms) */
-  bannedAt: number;
+  declare bannedAt: number;
   /** Expiration time (ms), `0` for a permanent ban */
-  expiresAt: number;
+  declare expiresAt: number;
   /** Total strikes recorded when banned */
-  strikes: number;
+  declare strikes: number;
 
   /**
    * The bans are never reachable by clients through the model

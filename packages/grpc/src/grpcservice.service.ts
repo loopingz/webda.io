@@ -220,8 +220,9 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
     // AsyncLocalStorage doesn't reliably cross HTTP/2 data events, so capture
     // the InstanceStorage here and re-enter it per request.
     const capturedStorage = useInstanceStorage();
+    // A service that could not be created leaves an empty entry
     const servers = Object.values(useCore().getServices()).filter(
-      s => typeof (s as any).registerRequestInterceptor === "function"
+      s => typeof (s as any)?.registerRequestInterceptor === "function"
     );
     if (servers.length === 0) {
       useLog("WARN", "No HttpServer found — gRPC cannot register its interceptor");

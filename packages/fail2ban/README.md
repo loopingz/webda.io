@@ -107,8 +107,8 @@ address of the proxy: configure it before enabling this service.
 
 IPv6 clients are counted and banned by network, `ipv6PrefixLength` bits long (default `64`, what one subscriber
 usually gets): the key is `ip:2001:db8:1:2::/64`. `webda fail2ban ban --key ip:2001:db8:1:2::1` bans that network. Set
-`128` to track each address. Clients behind an IPv4 translator (`64:ff9b::/96`) are counted by their IPv4 address. `allowIps` takes IPv4 and IPv6 addresses and CIDR ranges; an entry that is neither is
-ignored with a warning.
+`128` to track each address. Clients behind an IPv4 translator (`64:ff9b::/96`) are counted by their IPv4 address.
+`allowIps` takes IPv4 and IPv6 addresses and CIDR ranges; an entry that is neither is ignored with a warning.
 
 ## Shared addresses
 
@@ -124,6 +124,9 @@ makes it send. A rule on something a third party can cause therefore lets it get
   everybody behind the address. The attempts are reserved before the provider is called and given back when it accepts
   the token: parallel tokens do not exceed the limit, and one more is refused while the others are checked. On a
   permanent ban they are counted for 30 days.
+- a provider that gives no verdict (unreachable, timeout, `429`, `5xx`) uses no attempt. The call is refused, and for two
+  seconds the instance refuses the other tokens of banned callers without calling the provider. A custom provider
+  reports it by throwing, or with the error code `network-error`, `timeout` or `internal-error`.
 
 ## Storage
 
@@ -145,6 +148,10 @@ With several instances, or to act on the bans from the command line, keep the ba
   `maxCaptchaFailures` applies per instance. `setStorage()` takes a storage that shares both; its `increment` must be
   atomic.
 - Each operation reads the store for the keys of its caller (address, user, both).
+- **When the store fails, the guarded operations are closed**: every call that has a client address or a user is refused,
+  logins included, since nothing tells whether the caller is banned. The whole API then depends on this store: give it
+  the availability of the one that holds your users, or keep the bans in memory. `ignoreOperations`, `ignorePaths`,
+  `allowIps` and `allowUsers` do not read it.
 
 ## Operators
 
@@ -160,7 +167,7 @@ WebdaQL query on the session. They are served by the transports as any other:
 "Fail2Ban": { "type": "Webda/Fail2BanService", "operatorPermission": "roles CONTAINS 'admin'" }
 ```
 
-`Unban` takes the `key` of the ban, as `ListBans` returns it (`ip:203.0.113.5`, `user:alice`). In memory with several
+`ListBans` answers `{ "bans": [...] }`, and `Unban` takes the `key` of a ban (`ip:203.0.113.5`, `user:alice`). In memory with several
 instances, call it on each one. An operator behind a banned address is refused too: add the network of the operators to
 `allowIps`, or use a command.
 

@@ -352,7 +352,7 @@
         "unban": {
           "permission": "FALSE"
         },
-        "listBans": {
+        "listBansOperation": {
           "permission": "FALSE"
         }
       }
@@ -393,7 +393,7 @@
           "$schema": "http://json-schema.org/draft-07/schema#",
           "WebdaModel": true,
           "additionalProperties": false,
-          "description": "Ban kept in a store, when `banStorage` is `store`. Internal: operators use the\noperations of the service, see `operatorPermission`",
+          "description": "Ban kept in a store, when `banStorage` is `store`. Internal: operators use the\noperations of the service, see `operatorPermission`\n\nThe fields are only declared: the test transformer does not initialize those of a decorated class in the right order",
           "properties": {
             "action": {
               "description": "Action required",
@@ -444,7 +444,7 @@
           "$schema": "http://json-schema.org/draft-07/schema#",
           "WebdaModel": true,
           "additionalProperties": false,
-          "description": "Ban kept in a store, when `banStorage` is `store`. Internal: operators use the\noperations of the service, see `operatorPermission`",
+          "description": "Ban kept in a store, when `banStorage` is `store`. Internal: operators use the\noperations of the service, see `operatorPermission`\n\nThe fields are only declared: the test transformer does not initialize those of a decorated class in the right order",
           "properties": {
             "action": {
               "description": "Action required",
@@ -495,7 +495,7 @@
           "$schema": "http://json-schema.org/draft-07/schema#",
           "WebdaModel": true,
           "additionalProperties": false,
-          "description": "Ban kept in a store, when `banStorage` is `store`. Internal: operators use the\noperations of the service, see `operatorPermission`",
+          "description": "Ban kept in a store, when `banStorage` is `store`. Internal: operators use the\noperations of the service, see `operatorPermission`\n\nThe fields are only declared: the test transformer does not initialize those of a decorated class in the right order",
           "properties": {
             "action": {
               "description": "Action required",
@@ -563,7 +563,8 @@
       "PrimaryKey": [
         "uuid"
       ],
-      "Identifier": "Webda/Fail2BanEntry"
+      "Identifier": "Webda/Fail2BanEntry",
+      "Restrict": true
     }
   },
   "schemas": {
@@ -620,16 +621,25 @@
       "$schema": "http://json-schema.org/draft-07/schema#",
       "not": {}
     },
-    "Fail2BanService.listBans.input": {
+    "Fail2BanService.listBansOperation.input": {
       "type": "object",
       "properties": {}
     },
-    "Fail2BanService.listBans.output": {
+    "Fail2BanService.listBansOperation.output": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "items": {
-        "$ref": "#/definitions/BanRecord"
+      "additionalProperties": false,
+      "properties": {
+        "bans": {
+          "items": {
+            "$ref": "#/definitions/BanRecord"
+          },
+          "type": "array"
+        }
       },
-      "type": "array",
+      "required": [
+        "bans"
+      ],
+      "type": "object",
       "definitions": {
         "BanRecord": {
           "additionalProperties": false,

@@ -16,6 +16,8 @@ export const fixtureState = {
   floodClosed: false,
   echoCalls: 0,
   sums: [] as string[],
+  /** How the input of each Fixture.Connect ended */
+  connects: [] as string[],
   release: undefined as undefined | (() => void),
   /** Lets Fixture.Ticks yield past its first tick */
   open() {
@@ -133,6 +135,7 @@ export class GrpcFixtureService extends Service {
    * @returns outgoing frames
    */
   async *connect(frames: AsyncIterable<{ frame: string }>) {
+    let input = "left";
     try {
       yield { frame: `hello ${authorization()}` };
       for await (const f of frames) {
@@ -140,7 +143,12 @@ export class GrpcFixtureService extends Service {
         if (f.frame === "bye") return;
         yield { frame: `echo ${f.frame} ${authorization()}` };
       }
+      input = "complete";
+    } catch (err) {
+      input = (err as Error).name;
+      throw err;
     } finally {
+      fixtureState.connects.push(input);
       fixtureState.connectClosed = true;
     }
   }

@@ -1,11 +1,13 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { EventEmitter } from "node:events";
-import { connect, constants } from "node:http2";
+import { connect, constants, type Http2ServerRequest } from "node:http2";
 import { createConnection } from "node:net";
+import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
 import {
@@ -497,6 +499,57 @@ class GrpcLiveTest extends WebdaApplicationTest {
     assert.deepStrictEqual(await run(end), ["complete 1"]);
     assert.deepStrictEqual(await run(reset), ["cut after 1: OperationCancelledError"]);
     assert.deepStrictEqual(await run(Buffer.concat([end, reset])), ["cut after 1: OperationCancelledError"]);
+  }
+
+  @test
+  async theCancellationsOfAnotherProcessCutTheInput() {
+    await this.connect();
+    const { server } = useService("HttpServer" as any) as any;
+    fixtureState.connects = [];
+    const calls = 150;
+    // The client ended the stream before its reset: only then may the input look complete, when the reset is late
+    let ended = 0;
+    const count = (req: Http2ServerRequest) =>
+      req.on("end", () => {
+        // A reset alone ends the request too, once the stream is aborted
+        if (!req.stream.aborted) ended++;
+      });
+    server.on("request", count);
+    const script = `
+      import * as grpc from "@grpc/grpc-js";
+      import * as protoLoader from "@grpc/proto-loader";
+      const [file, address] = process.argv.slice(1);
+      const { webda } = grpc.loadPackageDefinition(protoLoader.loadSync(file, { keepCase: true, oneofs: false }));
+      const client = new webda.FixtureService(address, grpc.credentials.createInsecure());
+      for (let i = 0; i < ${calls}; i++) {
+        await new Promise(resolve => {
+          const call = client.Connect();
+          call.on("error", () => resolve());
+          // The echo of the message: the operation reads its input
+          call.on("data", ({ frame }) => frame.startsWith("echo") && setTimeout(() => call.cancel(), 5));
+          call.write({ frame: "a" });
+        });
+      }
+      client.close();`;
+    const child = spawn(
+      process.execPath,
+      ["--input-type=module", "-e", script, protoFile, `127.0.0.1:${server.address().port}`],
+      { cwd: fileURLToPath(new URL("..", import.meta.url)), stdio: ["ignore", "ignore", "pipe"] }
+    );
+    let errors = "";
+    child.stderr.on("data", data => (errors += data));
+    try {
+      const code = await new Promise(resolve => child.on("close", resolve));
+      assert.strictEqual(code, 0, errors);
+      await until(() => fixtureState.connects.length === calls);
+    } finally {
+      child.kill();
+      server.off("request", count);
+    }
+    const cut = fixtureState.connects.filter(end => end === "OperationCancelledError").length;
+    const complete = fixtureState.connects.filter(end => end === "complete").length;
+    assert.strictEqual(cut + complete, calls, String(new Set(fixtureState.connects)));
+    assert.ok(complete <= ended, `${complete} complete inputs, ${ended} ended streams`);
   }
 
   @test

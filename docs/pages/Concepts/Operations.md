@@ -135,9 +135,25 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
   while the client cannot keep up.
 - An input cut before its end (the client left, the connection was lost, a message was refused or incomplete) throws an
   `OperationCancelledError` once the messages received are read. Over a WebSocket, a close with the code 1000 or without
-  a code is the end of the input. Over gRPC, a client on Node.js 24 or older ends its stream just before it cancels: if
-  the cancellation arrives late, the input looks complete. When a partial input must never be taken for a whole one,
-  have the client send a last message that says so.
+  a code is the end of the input. Over gRPC this is a best effort: a client on Node.js 24 or older ends its stream just
+  before it cancels, and the input looks complete when the cancellation arrives late, which a network can always cause.
+  An operation that must not act on a cut input asks for an explicit last message, or a count, in its own protocol:
+
+  ```ts
+  @Operation()
+  async importRows(rows: AsyncIterable<{ row?: Row; total?: number }>) {
+    const received: Row[] = [];
+    let total: number | undefined;
+    for await (const message of rows) {
+      if (message.total !== undefined) total = message.total;
+      else received.push(message.row);
+    }
+    // Without the last message, or with rows missing, nothing is stored
+    if (total !== received.length) throw new WebdaError.BadRequest("Incomplete import");
+    await this.store(received);
+  }
+  ```
+
 - `grpc: { streaming }` in `@Operation` still overrides the mode.
 
 ### gRPC

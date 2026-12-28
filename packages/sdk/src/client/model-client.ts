@@ -1,3 +1,4 @@
+import { decodePrimaryKey, encodePrimaryKey } from "./primarykey.js";
 import type { WebdaClient } from "./client.js";
 import { Emitter } from "./emitter.js";
 import { SdkError } from "./errors.js";
@@ -301,11 +302,15 @@ export class RemoteBackend implements ModelBackend {
  * @param descriptor - the model
  * @param uid - serialized primary key
  * @returns the primary key attributes
+ * @throws Error when `uid` is not the serialized form of a composite key of the model
  */
 export function pkFromUid(descriptor: ModelDescriptor, uid: string): RawObject {
   const { primaryKey, primaryKeySeparator = "_" } = descriptor;
   if (primaryKey.length === 1) return { [primaryKey[0]]: uid };
-  const parts = uid.split(primaryKeySeparator);
+  const parts = decodePrimaryKey(uid, primaryKey.length, primaryKeySeparator);
+  if (!parts) {
+    throw new Error(`Invalid uid '${uid}' for ${descriptor.id}`);
+  }
   return Object.fromEntries(primaryKey.map((key, index) => [key, parts[index]]));
 }
 
@@ -316,7 +321,13 @@ export function pkFromUid(descriptor: ModelDescriptor, uid: string): RawObject {
  * @returns the serialized primary key
  */
 export function uidOf(descriptor: ModelDescriptor, data: RawObject): string {
-  return descriptor.primaryKey.map(key => String(data[key])).join(descriptor.primaryKeySeparator ?? "_");
+  const { primaryKey, primaryKeySeparator = "_" } = descriptor;
+  return primaryKey.length === 1
+    ? String(data[primaryKey[0]])
+    : encodePrimaryKey(
+        primaryKey.map(key => data[key]),
+        primaryKeySeparator
+      );
 }
 
 /** A reference to an object by its primary key */

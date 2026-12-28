@@ -373,6 +373,7 @@ export function relationalMetadata(): Record<string, any> {
           maps: [
             // Compiled before targetAttributes existed: the items are the keys
             { attribute: "posts", model: "Rel/Post", targetLink: "tags" },
+            { attribute: "pairs", model: "Rel/Pair", targetLink: "tags", targetAttributes: ["label"] },
             // Not filled: author does not link to a tag, the model is not planned, no model
             { attribute: "unlinked", model: "Rel/Post", targetLink: "author", targetAttributes: ["uuid"] },
             { attribute: "elsewhere", model: "Webda/OwnerModel", targetLink: "owner", targetAttributes: ["uuid"] },

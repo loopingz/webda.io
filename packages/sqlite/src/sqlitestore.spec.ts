@@ -1,11 +1,22 @@
-import { EventRepository, MemoryRepository, UpdateConditionFailError, useModel } from "@webda/core";
+import {
+  EventRepository,
+  MemoryRepository,
+  registerRepository,
+  RelationIntegrity,
+  UpdateConditionFailError,
+  useApplication,
+  useCore,
+  useModel
+} from "@webda/core";
 import {
   checkAggregation,
   checkCompareAndSet,
   checkCount,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
+  checkFormerKeys,
   checkTimestamps,
+  JoinedKeyRecord,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
 import { AndExpression, escape, parse, PrependCondition, WebdaQLError } from "@webda/ql";
@@ -162,6 +173,149 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
   async timestamps() {
     const model = useModel("Webda/OwnerModel");
     await checkTimestamps(this.store.getRepository(model), model);
+  }
+
+  @test
+  async formerKeys() {
+    const client = this.client();
+    const repo = new SQLRepository<any>(
+      JoinedKeyRecord as any,
+      ["first", "second"],
+      client,
+      "smoke_idents",
+      undefined,
+      undefined,
+      undefined,
+      new SQLiteDialect()
+    );
+    await checkFormerKeys(repo, {
+      write: (uid, record) =>
+        client.query(`INSERT INTO smoke_idents(uuid,data) VALUES(?1, ?2)`, [uid, JSON.stringify(record)]),
+      has: async uid => (await client.query(`SELECT uuid FROM smoke_idents WHERE uuid=?1`, [uid])).rows.length === 1
+    });
+  }
+
+  @test
+  async writesCheckKeyFieldsAsStored() {
+    const client = this.client();
+    const queries: string[] = [];
+    const counted = {
+      query: (q: string, values?: any[]) => {
+        queries.push(q);
+        return client.query(q, values);
+      }
+    };
+    const repo = new SQLRepository<any>(
+      JoinedKeyRecord as any,
+      ["first", "second"],
+      counted as any,
+      "smoke_idents",
+      undefined,
+      undefined,
+      undefined,
+      new SQLiteDialect()
+    );
+    // A number, a boolean and an array are compared in the form the row holds
+    for (const second of [12, true, [1, 2]]) {
+      const key: any = { first: "a_b", second };
+      await repo.create(new JoinedKeyRecord({ ...key, count: 1 }));
+      await repo.incrementAttributes(key, ["count"]);
+      await repo.patch(key, { label: "l" });
+      const { rows } = await client.query("SELECT data FROM smoke_idents");
+      assert.deepStrictEqual(
+        rows.map((row: any) => JSON.parse(row.data)),
+        [{ first: "a_b", second, count: 2, label: "l" }]
+      );
+      await client.query("DELETE FROM smoke_idents");
+    }
+    // A key with one form costs one statement and holds no more condition
+    const plain: any = { first: "a", second: "b" };
+    await repo.create(new JoinedKeyRecord({ ...plain, count: 1 }));
+    queries.length = 0;
+    await repo.patch(plain, { count: 2 });
+    await repo.delete(plain);
+    assert.strictEqual(queries.length, 2);
+    assert.ok(!queries.some(q => q.includes("$.first")));
+  }
+
+  @test
+  async cascadeNeverReachesTheRecordOfAnotherKey() {
+    class CascadeOwner {
+      uuid!: string;
+      load(data: any) {
+        return Object.assign(this, data);
+      }
+    }
+    class CascadeRecord extends JoinedKeyRecord {}
+    const own: any = { first: "a_b", second: "c" };
+    const other: any = { first: "a", second: "b_c" };
+    const records = new SQLRepository<any>(
+      CascadeRecord as any,
+      ["first", "second"],
+      this.client(),
+      "smoke_idents",
+      undefined,
+      undefined,
+      undefined,
+      new SQLiteDialect()
+    );
+    const owners = new EventRepository<any>(
+      CascadeOwner as any,
+      ["uuid"],
+      new MemoryRepository<any>(CascadeOwner as any, ["uuid"])
+    );
+    registerRepository(CascadeOwner as any, owners as any);
+    registerRepository(CascadeRecord as any, new EventRepository(CascadeRecord as any, ["first", "second"], records));
+    for (const [attribute, type, onDelete] of [
+      ["label", "LINK", "CASCADE"],
+      ["label", "LINK", "SET_NULL"],
+      ["tags", "LINKS_SIMPLE_ARRAY", "SET_NULL"]
+    ]) {
+      const metadata = (name: string, Relations: any, PrimaryKey: string[]) =>
+        ({ Identifier: name, Ancestors: [], Subclasses: [], Relations, PrimaryKey, Events: [], Schemas: {} }) as any;
+      const link = { attribute, model: "WebdaTest/CascadeOwner", type, onDelete };
+      const app: any = useApplication();
+      app.addModel("WebdaTest/CascadeOwner", CascadeOwner, metadata("WebdaTest/CascadeOwner", {}, ["uuid"]));
+      app.addModel(
+        "WebdaTest/CascadeRecord",
+        CascadeRecord,
+        metadata("WebdaTest/CascadeRecord", { links: [link] }, ["first", "second"])
+      );
+      useCore().getService<RelationIntegrity>("RelationIntegrity").hookRepositories();
+      for (const replaced of [false, true]) {
+        const message = `${type} ${onDelete}, ${replaced ? "replaced" : "unchanged"}`;
+        await owners.create({ uuid: "o1" } as any);
+        await records.create({ ...own, label: "o1", tags: ["o1"] });
+        const values = { label: "o1", tags: ["o1"], count: 1 };
+        // The dependent is found, looked up, then its entry goes to another key before the write
+        let looked = 0;
+        const locate = (records as any).locate;
+        (records as any).locate = async (...args: any[]) => {
+          const located = await locate.apply(records, args);
+          if (String(args[0]) !== "a_b_c" && args[0].first === "a_b" && looked++ === 0 && replaced) {
+            await this.client().query("UPDATE smoke_idents SET data = ?1", [JSON.stringify({ ...other, ...values })]);
+          }
+          return located;
+        };
+        try {
+          await owners.delete("o1").catch(err => assert.match(err.message, /not found/i, message));
+        } finally {
+          delete (records as any).locate;
+        }
+        assert.ok(looked > 0, message);
+        assert.strictEqual(await owners.exists("o1"), false, message);
+        const rows = (await this.client().query("SELECT data FROM smoke_idents")).rows.map(r => JSON.parse(r.data));
+        if (replaced) {
+          assert.deepStrictEqual(rows, [{ ...other, ...values }], message);
+        } else if (onDelete === "CASCADE") {
+          assert.deepStrictEqual(rows, [], message);
+        } else {
+          assert.strictEqual(rows.length, 1, message);
+          assert.ok(!rows[0][attribute]?.length, message);
+        }
+        await this.client().query("DELETE FROM smoke_idents");
+      }
+    }
   }
 
   @test

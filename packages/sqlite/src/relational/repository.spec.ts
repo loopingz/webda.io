@@ -466,6 +466,14 @@ export class SQLiteRelationalRepositoryTest extends WebdaApplicationTest {
     await this.repo(RelPair).create({ a: "x", b: "y" });
     await this.repo(RelPairRef).create({ uuid: "r1", pair: "x_y" });
     assert.deepStrictEqual(((await this.repo(RelPair).get("x_y")) as any).refs, [{ uuid: "r1" }]);
+    // Rows of a composite key: their key is written as `getUID()` does
+    await this.repo(RelTag).create({ uuid: "t8", label: "y" });
+    await this.repo(RelPair).create({ a: "x_1", b: "y", label: "second", tags: ["t8"] });
+    await this.repo(RelPair).create({ a: "x", b: "1_y", tags: ["t8"] });
+    assert.deepStrictEqual(((await this.repo(RelTag).get("t8")) as any).pairs, [
+      { uuid: "x_1%5Fy" },
+      { uuid: "x%5F1_y", label: "second" }
+    ]);
     // A map the store cannot fill is kept as it was written
     const tags = this.repo(RelTag);
     await tags.create({ uuid: "t9", label: "z", unlinked: ["k"] });

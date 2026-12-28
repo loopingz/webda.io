@@ -11,6 +11,7 @@ import {
   isOperationEnabled,
   listOperationAuthorizers,
   loadModelForAction,
+  modelKeyInput,
   prepareCreateInput,
   sanitizeModelInput,
   sanitizeModelText,
@@ -20,7 +21,8 @@ import {
   useModelMetadata,
   validateOperationInput,
   WebdaError,
-  waitCoreEvent
+  waitCoreEvent,
+  useRepository
 } from "@webda/core";
 import type { AuthorizationStep, OperationContext, OperationDefinition } from "@webda/core";
 import type { ModelGraph } from "@webda/compiler";
@@ -280,6 +282,33 @@ async function checkModelOperation(
 }
 
 /**
+ * The key of an object as the operation authorizers receive it: one value per key field, under the field names, like
+ * on the other transports
+ * @param model - model class
+ * @param key - a key of the model: scalar, key fields or string form
+ * @returns the key fields, empty when `key` is not a key of the model
+ */
+export function keyInputOf(model: any, key: unknown): Record<string, unknown> {
+  return modelKeyInput(model, key) ?? {};
+}
+
+/**
+ * Whether two keys of a model address the same object, whatever their form (scalar, key fields, string form)
+ * @param model - the model class
+ * @param a - a key
+ * @param b - another key
+ * @returns true when both are the key of the same object
+ */
+export function sameKey(model: any, a: unknown, b: unknown): boolean {
+  try {
+    const repository = useRepository(model);
+    return repository.getUID(a) === repository.getUID(b);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Load an object for an action as the caller, with the core rules (the model's static `canAct`, deny by default): a
  * missing object and an object the caller may not read answer the same NOT_FOUND error; an object the caller may
  * read but not act on answers PERMISSION_DENIED
@@ -290,7 +319,7 @@ async function checkModelOperation(
  * @returns the object
  */
 export async function loadForAction(model: any, uuid: any, context: any, action: string): Promise<any> {
-  await enforceModelOperationPermission(model, context, action, { uuid });
+  await enforceModelOperationPermission(model, context, action, keyInputOf(model, uuid));
   return asGraphQL(() => loadModelForAction(model, uuid, context, action));
 }
 

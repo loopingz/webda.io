@@ -275,6 +275,56 @@ class AuditReadTest extends WebdaApplicationTest {
   }
 
   @test
+  async subjectHistoryStopsAtTheLastDelete() {
+    await this.setupAudit({ level: "write", readPermission: "roles CONTAINS 'admin'" });
+    const key = this.unique("reused");
+    const subject = { subjectModel: "Webda/User", subjectKey: key };
+    const at = (seconds: number) => new Date(Date.UTC(2024, 0, 1, 0, 0, seconds));
+    // A first object with this key, deleted, then another one created with the same key
+    await this.seed({ ...subject, operationId: "User.Create", userId: "first" }, at(1));
+    await this.seed({ ...subject, operationId: "User.Patch", userId: "first", success: false, error: "secret" }, at(2));
+    await this.seed({ ...subject, operationId: "User.Delete", userId: "first", success: false }, at(3));
+    await this.seed({ ...subject, operationId: "User.Delete", userId: "first" }, at(4));
+    await this.seed({ ...subject, operationId: "User.Create", userId: key }, at(5));
+    await this.seed({ ...subject, operationId: "User.Patch", userId: key }, at(6));
+    await this.user(key);
+    const request = { model: "Webda/User", key };
+    const own = await this.call("Audit.Subject", request, { id: key });
+    assert.deepStrictEqual(
+      own.results.map((e: any) => [e.operationId, e.userId]),
+      [
+        ["User.Patch", key],
+        ["User.Create", key]
+      ]
+    );
+    // A page offset does not reach behind the delete
+    const paged = await this.call("Audit.Subject", { ...request, limit: 1, continuationToken: "3" }, { id: key });
+    assert.deepStrictEqual(paged.results, []);
+    // readPermission reads the whole history of the key, once the object is gone
+    await (useModel("Webda/User") as any).ref(key).delete();
+    const all = await this.call("Audit.Subject", request, { id: "root", roles: ["admin"] });
+    assert.strictEqual(all.results.length, 6);
+  }
+
+  @test
+  async deleteOfASubjectIsRecordedAtEveryLevel() {
+    const audit = await this.setupAudit({ level: "failure", operations: ["*", "!Skipped.Delete"] });
+    const subject = { model: "Webda/User", key: this.unique("gone") };
+    const recorded = () => audit.getEntries().map(e => e.operationId);
+    await audit.addAuditEntry("User.Delete", "u", undefined, subject);
+    // Not a delete, no subject, excluded: the level and the filter decide
+    await audit.addAuditEntry("User.Patch", "u", undefined, subject);
+    await audit.addAuditEntry("Jobs.Delete", "u", undefined, undefined);
+    await audit.addAuditEntry("Skipped.Delete", "u", undefined, subject);
+    await audit.addAuditEntry("User.Delete", "u", new Error("refused"), subject);
+    assert.deepStrictEqual(recorded(), ["User.Delete", "User.Delete"]);
+    assert.deepStrictEqual(
+      audit.getEntries().map(e => e.success),
+      [true, false]
+    );
+  }
+
+  @test
   async subjectDeniedByCanAct() {
     await this.setupAudit({ level: "write" });
     const alice = await this.user();

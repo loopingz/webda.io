@@ -207,8 +207,8 @@ curl -s -X PUT http://localhost:18080/postTags -H "Content-Type: application/jso
 
 Bob is not the author of `hello-world`: the same `POST /postTags` with his session returns `403`.
 
-:::caution Composite keys over REST
-The single-object routes of a composite-key model take one path segment per key field (`/postTags/{post}/{tag}`), but in 4.0.0-beta.6 `GET` and `DELETE` on them answer `404`. Query the join model, and delete links in code (`(await PostTag.ref({ post, tag }).get()).delete()`), as `User.unfollow` does on the next page.
+:::note Composite keys over REST
+The single-object routes of a composite-key model take one path segment per key field: `GET` and `DELETE /postTags/{post}/{tag}`. Every segment is required and is one field of the key; the joined form (`hello-world_javascript`) in one segment is not a key.
 :::
 
 ## What's next

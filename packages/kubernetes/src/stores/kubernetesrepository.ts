@@ -1,6 +1,7 @@
 import { MemoryRepository, ModelNotFoundError, StoreNotFoundError, UpdateConditionFailError } from "@webda/core";
 import type { ModelClass } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
+import { useLog } from "@webda/workout";
 import { isResourceName } from "../crd/naming.js";
 import { CustomResource, CustomResources, isApiStatus } from "./resources.js";
 
@@ -206,6 +207,20 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
    */
   protected typeOf(resource: CustomResource): string | undefined {
     return resource.metadata.annotations?.[TYPE_ANNOTATION];
+  }
+
+  /**
+   * Whether a resource name is the string form of a primary key of the model
+   * @param name - the resource name
+   * @returns false when the name cannot be read as a key
+   */
+  protected isKey(name: string): boolean {
+    try {
+      this.parseUID(name);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -578,6 +593,11 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
     for (const resource of await this.resources.listAll(this.labelSelector(parsed.filter))) {
       // Resources of another branch of the root model's hierarchy
       if (!this.belongsToModel(this.typeOf(resource))) continue;
+      // A resource whose name is not a key of the model (created outside the store) is left out, not fatal
+      if (!this.isKey(resource.metadata.name)) {
+        useLog("WARN", `Ignoring resource '${resource.metadata.name}': its name is not a key of the model`);
+        continue;
+      }
       const item = this.fromResource(resource);
       storage.set(this.getPrimaryKey(item).toString(), memory.serialize(item));
     }

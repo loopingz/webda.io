@@ -87,11 +87,13 @@ import {
   findModelOperation,
   getModelOperationId,
   isInputAttribute,
+  keyInputOf,
   loadForAction,
   modelOperationError,
   notFound,
   operationError,
-  referenceKey
+  referenceKey,
+  sameKey
 } from "./mutations.js";
 import {
   GRAPHQL_NAME,
@@ -1133,6 +1135,32 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           }
         };
       }
+      const keyFields: string[] = metadata.PrimaryKey?.length ? metadata.PrimaryKey : ["uuid"];
+      const uuidField = keyFields[0];
+      // One argument per key field: a composite key is never read from a single joined string
+      const keyArgs = Object.fromEntries(
+        keyFields.map(field => [
+          field,
+          { type: keyFields.length > 1 ? new GraphQLNonNull(GraphQLString) : GraphQLString }
+        ])
+      );
+      const keyOf = (args: Record<string, any>) =>
+        keyFields.length > 1 ? Object.fromEntries(keyFields.map(field => [field, args[field]])) : args[uuidField];
+      // An update or a delete takes the key as `uuid` (the canonical form), or for a composite key one argument per field
+      const namedKey = keyFields.length > 1 && !keyFields.includes("uuid");
+      const mutationKeyArgs = {
+        uuid: { type: GraphQLString },
+        ...(namedKey ? Object.fromEntries(keyFields.map(field => [field, { type: GraphQLString }])) : {})
+      };
+      const mutationKey = (args: Record<string, any>) => {
+        if (!namedKey || args.uuid === undefined || args.uuid === null) return namedKey ? keyOf(args) : args.uuid;
+        const given = keyFields.filter(field => args[field] !== undefined && args[field] !== null);
+        const key: any = given.length ? parseSubjectKey(keyFields, args.uuid) : undefined;
+        if (given.some(field => key?.[field] !== args[field])) {
+          throw new WebdaError.BadRequest("'uuid' and the key fields are not the same key");
+        }
+        return args.uuid;
+      };
       if (
         !actionsName.includes("update") &&
         this.findModelOperation(model, "modelUpdate") &&
@@ -1142,15 +1170,13 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           type: this.modelsMap[i],
           args: {
             [name]: { type: input },
-            uuid: {
-              type: GraphQLString
-            }
+            ...mutationKeyArgs
           },
           // Sanitized with the modes of the model by the model operation
-          extensions: { [RAW_ARGS]: [name, "uuid"] },
+          extensions: { [RAW_ARGS]: [name, ...Object.keys(mutationKeyArgs)] },
           resolve: async (_, args, context) => {
             const data = restoreInputKeys(input, args[name]);
-            return (await this.callModelOperation(model, "modelUpdate", context, data, args.uuid))!.result;
+            return (await this.callModelOperation(model, "modelUpdate", context, data, mutationKey(args)))!.result;
           }
         };
       }
@@ -1162,15 +1188,11 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       ) {
         mutations[`delete${name}`] = {
           type: new GraphQLObjectType({ name: `delete${name}`, fields: { success: { type: GraphQLBoolean } } }),
-          args: {
-            uuid: {
-              type: GraphQLString
-            }
-          },
+          args: mutationKeyArgs,
           // Sanitized by the model operation, once the caller may call it
-          extensions: { [RAW_ARGS]: ["uuid"] },
+          extensions: { [RAW_ARGS]: Object.keys(mutationKeyArgs) },
           resolve: async (_, args, context) => {
-            await this.callModelOperation(model, "modelDelete", context, undefined, args.uuid);
+            await this.callModelOperation(model, "modelDelete", context, undefined, mutationKey(args));
             return {
               success: true
             };
@@ -1204,7 +1226,6 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           }
         };
       }
-      const uuidField = (metadata.PrimaryKey && metadata.PrimaryKey[0]) || "uuid";
       this.modelFields[i] = {
         type: name,
         ...(readable ? { get: this.transformName(lastSegment(i)) } : {}),
@@ -1220,15 +1241,11 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
          */
         subscriptions[this.transformName(lastSegment(i))] = {
           type: this.modelsMap[i],
-          args: {
-            [uuidField]: {
-              type: GraphQLString
-            }
-          },
+          args: keyArgs,
           // Sanitized by sanitizeKey
-          extensions: { [RAW_ARGS]: [uuidField] },
+          extensions: { [RAW_ARGS]: keyFields },
           subscribe: async (_source, args, context) => {
-            const key = await this.sanitizeKey(model, args[uuidField], context);
+            const key = await this.sanitizeKey(model, keyOf(args), context);
             this.log("DEBUG", "Subscription called on", key);
             // The payload is keyed by the field name: the default resolver reads it from there
             return this.registerAsyncIterator(model, key, context, this.transformName(lastSegment(i)));
@@ -1269,16 +1286,12 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
          */
         subscriptions[this.transformName(lastSegment(i)) + "Events"] = {
           type: new GraphQLObjectType({ fields: eventTypes, name: this.transformName(lastSegment(i)) + "Events2" }),
-          args: {
-            [uuidField]: {
-              type: GraphQLString
-            }
-          },
+          args: keyArgs,
           // Sanitized by sanitizeKey
-          extensions: { [RAW_ARGS]: [uuidField] },
+          extensions: { [RAW_ARGS]: keyFields },
           subscribe: async (_source, args, context, info) => {
             const subscribedEvents = this.getSubscribedEvents(info);
-            const key = await this.sanitizeKey(model, args[uuidField], context);
+            const key = await this.sanitizeKey(model, keyOf(args), context);
             this.log("DEBUG", "Subscription called on", model, key, subscribedEvents);
             return this.registerAsyncEventIterator(
               model,
@@ -1296,15 +1309,11 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
          */
         rootFields[this.transformName(lastSegment(i))] = {
           type: this.modelsMap[i],
-          args: {
-            [uuidField]: {
-              type: GraphQLString
-            }
-          },
+          args: keyArgs,
           // Sanitized by sanitizeKey
-          extensions: { [RAW_ARGS]: [uuidField] },
+          extensions: { [RAW_ARGS]: keyFields },
           resolve: async (_source, args, context, _info) => {
-            const key = await this.sanitizeKey(model, args[uuidField] || "", context);
+            const key = await this.sanitizeKey(model, keyOf(args) || "", context);
             this.countOperation(context);
             return this.loadModelInstance(key, model, context);
           }
@@ -1938,12 +1947,12 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     await sanitizeQueryLiterals(model, queryInfo);
     const updatedCallback = async (evt: RepositoryEvent) => {
       this.log("TRACE", "Event from", evt.emitterId, evt.object_id);
-      if (!result.results.find(e => evt.object_id === e.getUUID())) return;
+      if (!result.results.find(e => String(evt.object_id) === e.getUUID())) return;
       // We rely on the cache of the store to get the full object
       // We let the other listeners finish before returning the object
       await new Promise(resolve => nextTick(resolve));
       result.results = await Promise.all(
-        result.results.map(r => (r.getUUID() === evt.object_id ? model.ref(evt.object_id).get() : r))
+        result.results.map(r => (r.getUUID() === String(evt.object_id) ? model.ref(evt.object_id).get() : r))
       );
       // The update may have removed the subscriber's access to the object
       const allowed = await Promise.all(
@@ -1959,7 +1968,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       Updated: updatedCallback,
       // Deleted is different as we need to return null
       Deleted: async (evt: RepositoryEvent) => {
-        if (!result.results.find(e => evt.object_id === e.getUUID())) return;
+        if (!result.results.find(e => String(evt.object_id) === e.getUUID())) return;
         result = await rerunQuery();
         return result;
       },
@@ -2006,7 +2015,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   ): Promise<AsyncIterator<any>> {
     const updatedCallback = async (evt: RepositoryEvent) => {
       this.log("INFO", "Event from", evt.emitterId, evt.object_id);
-      if (evt.object_id !== uuid) return;
+      if (!sameKey(model, evt.object_id, uuid)) return;
       // We rely on the cache of the store to get the full object
       // We let the other listeners finish before returning the object
       await new Promise(resolve => nextTick(resolve));
@@ -2023,7 +2032,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       Updated: updatedCallback,
       // Deleted is different as we need to return null
       Deleted: (evt: RepositoryEvent) => {
-        if (evt.object_id !== uuid) return;
+        if (!sameKey(model, evt.object_id, uuid)) return;
         return null;
       },
       Patched: updatedCallback,
@@ -2039,7 +2048,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       field,
       modelInstance
     );
-    return this.whileAuthorized(iterator.iterate(), field, model, "get", { uuid }, context);
+    return this.whileAuthorized(iterator.iterate(), field, model, "get", keyInputOf(model, uuid), context);
   }
 
   /**
@@ -2053,7 +2062,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    */
   async registerAsyncEventIterator(
     model: ModelDefinition<any>,
-    uuid: string | null,
+    uuid: any,
     events: string[],
     context: any,
     identifier: string
@@ -2064,7 +2073,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     const updatedCallback = (eventName: string) => async (evt: RepositoryEvent) => {
       if (!authorized(eventName)) return;
       // A class-wide subscription (uuid null) receives the events of every object of the model
-      if (uuid !== null && evt.object_id !== uuid) return;
+      if (uuid !== null && !sameKey(model, evt.object_id, uuid)) return;
       // Only the events of objects the subscriber can read: an object that is gone or unreadable is skipped. The deletion
       // of the object subscribed to is sent to who could still read it
       if (uuid === null || eventName !== "Deleted") {
@@ -2099,7 +2108,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     const iterator = new EventIterator(useRepository(model as any) as any, listenAs(context, eventsMap), identifier, {
       logout: { evt: "nok?" }
     });
-    const [action, input] = uuid === null ? (["query", { query: "" }] as const) : (["get", { uuid }] as const);
+    const [action, input] =
+      uuid === null ? (["query", { query: "" }] as const) : (["get", keyInputOf(model, uuid)] as const);
     return this.whileAuthorized(iterator.iterate(), identifier, model, action, input, context);
   }
 

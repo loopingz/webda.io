@@ -340,6 +340,20 @@ describe("TableMapping", () => {
     expect(json.pairs).toEqual(["x_y"]);
     const short = refs.toRow({ uuid: "r1", pair: "x" }, "App/PairRef", false);
     expect(short.values[short.columns.indexOf("pair_b")]).toBeNull();
+    // A key field holding the separator stays one field, in both directions
+    const escaped = refs.toRow({ uuid: "r1", pairs: ["x%5Fz_y", { a: "o_p", b: "q" }] }, "App/PairRef", true);
+    expect(escaped.junctions[0].rows.map(r => [r.pair_a, r.pair_b])).toEqual([
+      ["x_z", "y"],
+      ["o_p", "q"]
+    ]);
+    expect(
+      refs.fromRow(
+        { uuid: "r1" },
+        new Map([["pairs", [{ pairRef: "r1", pair_a: "x_z", pair_b: "y", _position: "0" }]]]),
+        decodeJson
+      ).pairs
+    ).toEqual(["x%5Fz_y"]);
+    expect(() => refs.toRow({ uuid: "r1", pairs: ["x_y_z"] }, "App/PairRef", true)).toThrow(/not a key of its target/);
   });
 
   it("fromRowIgnoresUnknownJunctionsAndNullFields", () => {

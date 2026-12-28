@@ -1,9 +1,11 @@
 import type { PK, PrimaryKey, PrimaryKeyType, ModelClass } from "../storable.js";
 import type { Helpers, JSONed, NumericPropertyPaths, PropertyPaths, PropertyPathType } from "../types.js";
 import { WEBDA_PRIMARY_KEY, WEBDA_EVENTS, WEBDA_LEGACY_UID } from "../storable.js";
+import { ModelNotFoundError } from "../errors.js";
 import { ModelRefWithCreate } from "../relations.js";
 import { Repository } from "./repository.js";
 import type { ArrayElement } from "@webda/utils";
+import { decodePrimaryKey, encodePrimaryKey } from "@webda/utils";
 import {
   type AggregationQuery,
   type AggregationResult,
@@ -26,6 +28,11 @@ import { ModelTypeResolver, useTypeResolver, WEBDA3_ROOT_IDENTIFIER } from "../t
 import { isServerOnlyPath, serverOnlySchemas } from "../visibility.js";
 import { getTimestamps } from "../timestamps.js";
 import type { QueryExecutionInfo, QueryMonitorOptions, QueryOperation } from "./monitoring.js";
+
+/**
+ * Set by `locate()` on a key that has two possible storage entries: the record found, if any
+ */
+const LOCATED = Symbol("Located record");
 
 /**
  * Base repository implementation providing shared logic for key management,
@@ -65,7 +72,13 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     protected model: T,
     protected pks: string[],
     protected separator: string = "_"
-  ) {}
+  ) {
+    if (pks.length > 1 && /[%0-9]/.test(separator)) {
+      throw new Error(
+        `Invalid primary key separator '${separator}' of ${model?.name}: '%' and digits write the characters escaped in a key`
+      );
+    }
+  }
   /**
    * The attribute of the model tagged `@updatedAt`, which every write sets
    *
@@ -276,7 +289,8 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
   /**
    * Parse a serialized primary key
    *
-   * A composite key that does not split into the primary key fields is offered to the model's optional
+   * A composite key is read with {@link decodePrimaryKey}, the reverse of the encoding `getPrimaryKey()` and
+   * `getUID()` write. One that is not the string form of a key is offered to the model's optional
    * `static parseLegacyUID(uid)` hook (see `WEBDA_LEGACY_UID`): the returned key keeps the raw uid as its
    * string form so it addresses the legacy storage entry. Without a hook, or when the hook declines, the
    * uid is rejected.
@@ -288,13 +302,17 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
         ? ({ [this.pks[0]]: uid } as PrimaryKey<InstanceType<T>>)
         : (uid as PK<InstanceType<T>, InstanceType<T>[typeof WEBDA_PRIMARY_KEY][number]>);
     }
-    const parts = uid.split(this.separator);
-    if (parts.length !== this.pks.length) {
+    let parts = decodePrimaryKey(uid, this.pks.length, this.separator);
+    if (!parts) {
       const legacy = this.parseLegacyUID(uid);
       if (legacy) {
         return legacy;
       }
-      throw new Error(`Invalid UID: ${uid}`);
+      // Written before the encoding (a stored link): a `%` that escapes nothing still leaves one way to read it
+      parts = uid.split(this.separator);
+      if (parts.length !== this.pks.length) {
+        throw new Error(`Invalid UID: ${uid}`);
+      }
     }
     const result = {} as PrimaryKey<InstanceType<T>>;
     for (let i = 0; i < this.pks.length; i++) {
@@ -313,10 +331,231 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     if (!parsed || typeof parsed !== "object") {
       return undefined;
     }
-    const key: any = { ...parsed };
+    return this.keyStoredAt(parsed, uid);
+  }
+
+  /**
+   * A primary key addressing the storage entry `uid`, whatever its canonical string form is
+   * @param fields - the primary key fields
+   * @param uid - the storage key
+   * @returns the key, its string form being `uid`
+   */
+  protected keyStoredAt(fields: any, uid: string): any {
+    const key: any = { ...fields };
     Object.defineProperty(key, WEBDA_LEGACY_UID, { value: uid, enumerable: false });
     Object.defineProperty(key, "toString", { value: () => uid, enumerable: false });
     return key;
+  }
+
+  /**
+   * The string form a composite key had before its fields were escaped: joined as they are
+   * @param key - a composite primary key, as `getPrimaryKey()` returns it
+   * @returns the former string form, undefined when it is the canonical one
+   */
+  protected formerUID(key: any): string | undefined {
+    if (this.pks.length === 1 || key[WEBDA_LEGACY_UID] !== undefined) {
+      return undefined;
+    }
+    const former = this.pks.map(field => String(key[field])).join(this.separator);
+    return former === key.toString() ? undefined : former;
+  }
+
+  /**
+   * Whether an object found in the storage is the one of a key: two keys may share a former string form
+   * @param object - the object stored
+   * @param key - the primary key looked for
+   * @returns true when its key fields are the ones of `key`
+   */
+  protected isStoredKey(object: any, key: any): boolean {
+    return this.pks.every(field => String(object[field]) === String(key[field]));
+  }
+
+  /**
+   * Choose the storage entry of a key from what its two possible entries hold (true: its record, false: another
+   * record, undefined: nothing)
+   *
+   * A record is written under its former string form when it is free, so a process of the previous version finds it
+   * and a record written by one stays where it is; the canonical form is used when the former one belongs to another
+   * key.
+   * @param key - the primary key
+   * @param former - its former string form
+   * @param atFormer - what the former entry holds
+   * @param atCanonical - what the canonical entry holds
+   * @param create - whether the entry is the one of a record to create
+   * @returns the key addressing the entry
+   * @throws ModelNotFoundError when no entry can hold the record
+   */
+  protected chooseStorageKey(key: any, former: string, atFormer?: boolean, atCanonical?: boolean, create = false): any {
+    if (atFormer || (create && atFormer === undefined && !atCanonical)) {
+      return this.keyStoredAt(key, former);
+    }
+    if (atCanonical === false && !create) {
+      throw new ModelNotFoundError(key.toString());
+    }
+    return this.keyStoredAt(key, key.toString());
+  }
+
+  /**
+   * Find the storage entry of a primary key
+   *
+   * Every store calls it through {@link readAt}, {@link existsAt}, {@link createAt} and {@link writeAt} in its
+   * operations on one object. Only a composite key whose fields hold the separator or `%` has two possible entries,
+   * and costs a read of them. The entry may hold the record of another key by the time of the write: see
+   * {@link storedKeyFields}.
+   * @param primaryKey - a primary key, or an object holding its fields
+   * @param create - whether the object is about to be created
+   * @returns the key to use, `getPrimaryKey()` of which has the storage key as string form
+   */
+  protected async locate(primaryKey: any, create: boolean = false): Promise<any> {
+    const key: any = this.getPrimaryKey(primaryKey);
+    const former = this.formerUID(key);
+    if (former === undefined) {
+      return primaryKey;
+    }
+    let record: any;
+    const holds = async (uid: string): Promise<boolean | undefined> => {
+      try {
+        const stored = await this.readEntry(this.keyStoredAt(key, uid));
+        const own = this.isStoredKey(stored, key);
+        if (own) record = stored;
+        return own;
+      } catch (err) {
+        if (err instanceof ModelNotFoundError) return undefined;
+        throw err;
+      }
+    };
+    const atFormer = await holds(former);
+    const atCanonical = atFormer ? undefined : await holds(key.toString());
+    const located = this.chooseStorageKey(key, former, atFormer, atCanonical, create);
+    return Object.defineProperty(located, LOCATED, { value: { record }, enumerable: false });
+  }
+
+  /**
+   * Read a storage entry for {@link locate}: a store whose reads may be late overrides it, to see the last write
+   * @param located - a key addressing the entry
+   * @returns the object stored there
+   * @throws ModelNotFoundError when the entry is empty
+   */
+  protected async readEntry(located: any): Promise<any> {
+    return this.get(located);
+  }
+
+  /**
+   * Read a record: the one `locate()` found and compared for a key with two entries, never what the entry holds after
+   * @param primaryKey - the primary key
+   * @param read - the read of the store, for a key with one entry
+   * @returns the record
+   * @throws ModelNotFoundError when there is none
+   */
+  protected async readAt<R>(primaryKey: any, read: (located: any) => Promise<R>): Promise<R> {
+    const located = await this.locate(primaryKey);
+    if (!located[LOCATED]) {
+      return read(located);
+    }
+    if (!located[LOCATED].record) {
+      throw new ModelNotFoundError(located.toString());
+    }
+    return located[LOCATED].record;
+  }
+
+  /**
+   * {@link readAt} for `exists`
+   * @param primaryKey - the primary key
+   * @param exists - the check of the store, for a key with one entry
+   * @returns true when the record exists
+   */
+  protected async existsAt(primaryKey: any, exists: (located: any) => Promise<boolean>): Promise<boolean> {
+    try {
+      const located = await this.locate(primaryKey);
+      return located[LOCATED] ? located[LOCATED].record !== undefined : await exists(located);
+    } catch (err) {
+      if (err instanceof ModelNotFoundError) return false;
+      throw err;
+    }
+  }
+
+  /**
+   * Write an existing record where `locate()` finds it
+   *
+   * The write has to hold the {@link storedKeyFields} in its own condition. When it fails, the record is looked up
+   * once more: it is written where it is now, unless that is the same entry or it is gone.
+   * @param primaryKey - the primary key, or an object holding its fields
+   * @param write - the conditional write of the store
+   * @returns the result of the write
+   */
+  protected async writeAt<R>(primaryKey: any, write: (located: any) => Promise<R>): Promise<R> {
+    return this.retryAt(primaryKey, write, false);
+  }
+
+  /**
+   * {@link writeAt} for a new record: the write has to fail when the entry is taken
+   * @param item - the record
+   * @param write - the write of the store
+   * @returns the result of the write
+   */
+  protected async createAt<R>(item: any, write: (located: any) => Promise<R>): Promise<R> {
+    return this.retryAt(item, write, true);
+  }
+
+  /**
+   * Implement {@link writeAt} and {@link createAt}
+   * @param primaryKey - the primary key, or an object holding its fields
+   * @param write - the write of the store
+   * @param create - whether the record is about to be created
+   * @returns the result of the write
+   */
+  private async retryAt<R>(primaryKey: any, write: (located: any) => Promise<R>, create: boolean): Promise<R> {
+    const located = await this.locate(primaryKey, create);
+    try {
+      return await write(located);
+    } catch (err) {
+      if (!located[LOCATED]) throw err;
+      const again = await this.locate(primaryKey, create).catch(() => undefined);
+      if (!again || again.toString() === located.toString() || !(create || again[LOCATED].record)) throw err;
+      return write(again);
+    }
+  }
+
+  /**
+   * The key fields the entry of a located key has to hold for a write to apply, as its record stores them
+   * @param located - the key given by {@link writeAt}
+   * @returns the values by field, in their JSON form, empty for a key with one entry
+   */
+  protected storedKeyFields(located: any): Record<string, any> {
+    if (!located[LOCATED]) {
+      return {};
+    }
+    const holder = located[LOCATED].record ?? located;
+    return JSON.parse(JSON.stringify(Object.fromEntries(this.pks.map(field => [field, holder[field]]))));
+  }
+
+  /**
+   * {@link storedKeyFields} for a store that checks the entry it read in the same transaction
+   * @param located - the key given by {@link writeAt}
+   * @param stored - reads the object the entry holds
+   * @returns false when the entry holds the record of another key
+   */
+  protected holdsLocated(located: any, stored: () => any): boolean {
+    return !located[LOCATED] || this.isStoredKey(stored(), located);
+  }
+
+  /**
+   * List the records whose string key changed when the fields of composite keys were escaped
+   *
+   * The records need no migration. What was written from their former string form does: the names of their binaries,
+   * the authentication of their sealed fields, an external index.
+   */
+  async *formerUIDs(): AsyncGenerator<{ key: PrimaryKey<InstanceType<T>>; uid: string; former: string }> {
+    if (this.pks.length === 1) {
+      return;
+    }
+    for await (const object of this.iterate("")) {
+      const key: any = this.getPrimaryKey(object, true);
+      const former = this.formerUID(key);
+      if (former !== undefined) {
+        yield { key, uid: key.toString(), former };
+      }
+    }
   }
 
   /** @override */
@@ -396,11 +635,11 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
       (acc as any)[field] = object[field];
       return acc;
     }, {} as any);
-    key.toString = () => {
-      return Object.values(key)
-        .filter(v => typeof v !== "function")
-        .join(this.separator);
-    };
+    key.toString = () =>
+      encodePrimaryKey(
+        pkFields.map(field => key[field]),
+        this.separator
+      );
     return key;
   }
 

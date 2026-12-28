@@ -1,4 +1,5 @@
 import type { Client as WsClient } from "graphql-ws";
+import { encodePrimaryKey } from "../primarykey.js";
 import { SdkError } from "../errors.js";
 import type {
   CallContext,
@@ -153,7 +154,12 @@ export function projectSelection(selection: GraphQLSelection, paths: string[], k
  */
 function uidOf(value: any, link: GraphQLLink): string | undefined {
   if (value === null || typeof value !== "object") return value ?? undefined;
-  return link.pk.map(key => String(value[key])).join(link.separator ?? "_");
+  return link.pk.length === 1
+    ? String(value[link.pk[0]])
+    : encodePrimaryKey(
+        link.pk.map(key => value[key]),
+        link.separator ?? "_"
+      );
 }
 
 /**

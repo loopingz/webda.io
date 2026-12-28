@@ -404,6 +404,10 @@ export interface ModelMetadata {
    */
   RestrictReplace?: true;
   /**
+   * The class is `abstract`: the domain does not generate its `create` operation
+   */
+  Abstract?: true;
+  /**
    * Methods marked `@Shared()`: copied into the frontend SDK by `@webda/sdk`
    *
    * Only present when the model declares some.
@@ -670,6 +674,10 @@ export interface WebdaModule {
    * Schema version
    */
   $schema?: string;
+  /**
+   * Namespace of the entries, only when it is not the `webda.namespace` of the `package.json`
+   */
+  namespace?: string;
   /**
    * Services provided by the module
    */

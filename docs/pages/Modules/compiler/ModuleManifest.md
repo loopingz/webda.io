@@ -150,6 +150,9 @@ The namespace is set in `package.json`:
 }
 ```
 
+Without it, the build uses the scope of the package name (`Acme` for `@acme/app`), else `Webda`, and writes it in the
+`namespace` of the manifest: the application reads it there to find its own models.
+
 ## Verify
 
 ```bash

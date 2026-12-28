@@ -657,7 +657,8 @@
         "Aggregated"
       ],
       "PrimaryKey": [],
-      "Identifier": "WebdaDemo/AbstractProject"
+      "Identifier": "WebdaDemo/AbstractProject",
+      "Abstract": true
     },
     "WebdaDemo/AnotherSubProject": {
       "Plural": "AnotherSubProjects",

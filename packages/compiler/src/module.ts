@@ -204,7 +204,10 @@ export function writeModule(compiler: Compiler, generated: GeneratedModule): Web
     if (errors.length) {
       throw new Error(errors.join("\n"));
     }
-    const mod = generated.module as unknown as WebdaModule;
+    const { $schema, ...content } = generated.module as unknown as WebdaModule;
+    const { namespace, packageDescription } = compiler.project;
+    // The application reads it to name its models as the build did
+    const mod: WebdaModule = { $schema, ...(packageDescription.webda?.namespace ? {} : { namespace }), ...content };
     FileUtils.save(mod, compiler.project.getAppPath("webda.module.json"));
     if (compiler.project.isApplication()) {
       generateTypescriptLibrary(compiler, mod);

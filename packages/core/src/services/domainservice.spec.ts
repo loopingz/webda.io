@@ -64,7 +64,6 @@ class DomainServiceTest extends WebdaApplicationTest {
   async operations() {
     const operations = listOperations();
     assert.deepStrictEqual(Object.keys(operations).sort(), [
-      "AbstractProject.Create",
       "AbstractProject.Delete",
       "AbstractProject.Get",
       "AbstractProject.Patch",

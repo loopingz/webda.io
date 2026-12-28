@@ -432,6 +432,8 @@ export class UnpackedApplication extends Application {
   async mergeModules(configuration: Configuration) {
     const module: CachedModule = configuration.cachedModules;
     const appModule = this.getPath("webda.module.json");
+    // The files are found by their real path
+    const builtModule = fs.existsSync(appModule) ? fs.realpathSync(appModule) : undefined;
     const files = await this.findModules(module);
     const value = files
       .map(f => {
@@ -442,6 +444,10 @@ export class UnpackedApplication extends Application {
           delete currentModule.beans;
         } else {
           this.log("DEBUG", `Load module with beans '${f}'`);
+        }
+        // The entries of the application have the namespace of the build, the package.json may not tell it
+        if (f === builtModule && currentModule.namespace) {
+          module.project.webda = { ...module.project.webda, namespace: currentModule.namespace };
         }
         return currentModule;
       })

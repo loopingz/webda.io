@@ -772,7 +772,10 @@ export class SyncService extends Service<SyncServiceParameters> {
       return this.rejected(mutationId, "NOT_SYNCED", `Model ${modelId} is not synced`);
     }
     const model: any = useModel(modelId);
-    if (["create", "patch", "delete"].includes(m.op) && isModelRestricted(model, m.op)) {
+    if (
+      (["create", "patch", "delete"].includes(m.op) && isModelRestricted(model, m.op)) ||
+      (m.op === "create" && useModelMetadata(model)?.Abstract === true)
+    ) {
       return this.rejected(mutationId, "FORBIDDEN", `Operation ${m.op} is not available on ${modelId}`);
     }
     const fields = this.pkFields(modelId);

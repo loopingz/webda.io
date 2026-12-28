@@ -77,6 +77,22 @@ class SyncRestrictTest extends SyncTest {
   }
 
   @test
+  async refusesToCreateAnAbstractModel() {
+    const note = await Note.create({ title: "a" } as any);
+    const uuid = "33333333-3333-4333-8333-333333333333";
+    const previous = (Note as any).Metadata;
+    (Note as any).Metadata = { ...previous, Abstract: true };
+    try {
+      assert.strictEqual((await this.push("create", uuid, { title: "b" })).error.code, "FORBIDDEN");
+      assert.strictEqual(await Note.ref(uuid).exists(), false);
+      // The other mutations reach the objects of its subclasses
+      assert.strictEqual((await this.push("delete", note.uuid)).status, "ok");
+    } finally {
+      (Note as any).Metadata = previous;
+    }
+  }
+
+  @test
   async refusesToSyncAModelThatCannotBeRead() {
     const init = async () => {
       const service = new SyncService("restricted", new SyncServiceParameters().load({ models: ["Test/Tag"] }));

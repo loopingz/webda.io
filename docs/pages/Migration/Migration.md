@@ -112,6 +112,27 @@ What to check:
   value when `useDefineForClassFields` is `false`, the default below the `ES2022` target. Adding `@Restrict` can reveal
   it in the tests: set the option to `true`. `webdac build` is not affected.
 
+## Defaults of the exposure
+
+Rebuild the modules (`webdac build`), then check the warnings of the start. Except for the namespace, these rules only
+remove access:
+
+- **`models: ["!MyApp/Leaflet"]` now excludes the model.** A list with exclusions only was ignored when the application
+  started, and the model was served.
+- **An exclusion holds for the other `DomainService`s**, `GraphQLService` included, unless they list the model by name.
+  To keep on REST a model that `GraphQLService` excludes, list the models GraphQL serves instead of the excluded ones.
+  Listing it by name in a `DomainService` serves it on every transport.
+- **An instance `canAct` below a static one is now asked**, and both must allow the action: it was ignored. When the
+  subclass should open what its parent closes, write its rule as `static canAct(context, action, object)`. See
+  [Instance and static together](../Modules/models/Permissions.md#instance-and-static-together).
+- **The base classes of the framework are not served** by an application without `webda.namespace`: `Model`,
+  `UuidModel`, `CoreModel`, `AbstractOwnerModel`, `OwnerModel`, `RoleModel`, `RegistryEntry`, `SessionModel` and
+  `AuditEntry`. List the ones you need by name in `models`.
+- **An application without `webda.namespace` whose package has a scope** (`@acme/app`) now runs with the namespace of its
+  build (`Acme`) and serves its models. It looked for them under `Webda` and served none: **check their `canAct`**, and
+  prefer an explicit `webda.namespace`.
+- **An abstract class has no `create` operation** (`404`), on any transport.
+
 ## `_` and `__` attributes
 
 Webda 3 treated `_name` as read-only and `__name` as server-only. Webda 4 does not read the name of an attribute:

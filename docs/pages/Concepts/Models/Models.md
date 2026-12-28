@@ -69,6 +69,27 @@ export class Order extends UuidModel {
 - the [debug API](../../Modules/debug/README.md) describes every model. It is a development tool, not to be reachable in
   production.
 
+### The `models` parameter
+
+`models` selects what a `DomainService` exposes: `["*"]` by default, a list of identifiers, or exclusions
+(`"!MyApp/Leaflet"`). A list of exclusions only means every other model.
+
+- An exclusion holds for every `DomainService` of the application, `GraphQLService` included: they share their
+  operations. A service that should expose the model anyway lists it by name (`["*", "MyApp/Leaflet"]`), and its
+  operations are then served by every transport. Otherwise the start logs a warning naming both services.
+- **An excluded model stays reachable through its exposed parents**: `GET /documents/{uuid}` and `PUT /documents` give the
+  objects of the subclass `Leaflet` too, and `DELETE` removes them, as far as the `canAct` of both allow it. Only
+  `@Restrict` closes that way, see [Objects of a restricted subclass](#objects-of-a-restricted-subclass).
+- The base classes of the framework (`Model`, `UuidModel`, `CoreModel`, `AbstractOwnerModel`, `OwnerModel`, `RoleModel`,
+  `RegistryEntry`, `SessionModel`, `AuditEntry`) and the authentication models are only exposed when listed by name.
+
+### Abstract models
+
+An `abstract` class of the application is exposed like the others, without `create`: its operations read, list, update
+and delete the objects of its subclasses, as far as the `canAct` of both allow it. **Its query lists the objects of all
+its subclasses** kept in the same store. Put `@Restrict` on it, and on its subclasses
+[what they need](#replacing-the-inherited-restrictions), or exclude it in `models` when nobody should use it.
+
 ### Replacing the inherited restrictions
 
 `@Restrict.replace(...)` states all the restrictions of a class. What it inherits is discarded:

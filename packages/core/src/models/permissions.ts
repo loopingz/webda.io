@@ -41,14 +41,39 @@ export type PermissionQuery = {
 type PermissionCheck = (context: IOperationContext, action: string, object?: any) => any;
 
 /**
- * The static `canAct(context, action, object?)` of one model class
+ * Class of a model declaring a static `canAct`, when a class below it declares an instance `canAct`: the static form
+ * would answer alone, and the rule of the subclass would never be asked
+ * @param clazz - the model class
+ * @returns the class declaring the static form and the one declaring the instance form, undefined otherwise
+ */
+export function getInstanceRuleBelowStatic(clazz: any): { static: any; instance: any } | undefined {
+  if (!hasStaticPermissionCheck(clazz)) {
+    return undefined;
+  }
+  const classes = { static: definingClass(clazz, "canAct", false), instance: definingClass(clazz, "canAct", true) };
+  return classes.instance && classes.instance.prototype instanceof classes.static ? classes : undefined;
+}
+
+/**
+ * The `canAct(context, action, object?)` of one model class
  *
  * When the class defines none (a plain object in a unit test, a class built without `@webda/models`), the base
  * {@link Model.canAct} semantics apply: delegate to the instance `canAct(context, action)`, otherwise deny.
+ *
+ * An instance form declared below the static one ({@link getInstanceRuleBelowStatic}) must allow the action too.
  * @param clazz - the model class
- * @returns the static check, bound to its class
+ * @returns the check, bound to its class
  */
-function staticCanActOf(clazz: any): PermissionCheck {
+function canActOf(clazz: any): PermissionCheck {
+  if (getInstanceRuleBelowStatic(clazz)) {
+    return async (context, action, target) => {
+      const allowed = await clazz.canAct(context, action, target);
+      // Without object (a static action) there is no instance to ask
+      return allowed !== true || target === undefined || target === null
+        ? allowed
+        : Model.canAct(context, action, target);
+    };
+  }
   if (typeof clazz?.canAct === "function") {
     return (context, action, target) => clazz.canAct(context, action, target);
   }
@@ -77,7 +102,7 @@ function staticCanAct(model: any, object?: any): PermissionCheck {
     }
     classes.push(own);
   }
-  const checks = classes.map(staticCanActOf);
+  const checks = classes.map(canActOf);
   if (checks.length === 1) {
     return checks[0];
   }

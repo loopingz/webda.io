@@ -248,6 +248,8 @@ export interface ModelEntry {
    * ancestor of the project has `@Restrict.replace`. A reader that ignores it adds the lists, which restricts more.
    */
   RestrictReplace?: true;
+  /** The class is `abstract`: the domain does not create objects of it. */
+  Abstract?: true;
   /** `@Shared()` methods, only when the model declares some. */
   Shared?: Record<string, SharedMethodEntry>;
   /**
@@ -2688,6 +2690,9 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
     entry.Plural = tags.WebdaPlural || getPlural(object.name.split("/").pop()!);
     const aliases = buildModelAliases(declaration, namespace).filter(alias => alias !== object.name);
     if (aliases.length) entry.Aliases = aliases;
+    if (((declaration as any).modifiers ?? []).some((modifier: Node) => modifier.kind === SyntaxKind.AbstractKeyword)) {
+      entry.Abstract = true;
+    }
   }
 
   errors.push(...permissionQueryErrors(ctx), ...owners.unreadVisibilityErrors(options.appPath));

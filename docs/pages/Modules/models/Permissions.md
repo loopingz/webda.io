@@ -119,6 +119,36 @@ export class Report extends OwnerModel {
 }
 ```
 
+When both forms are not in the same class, the lower one matters:
+
+- the **static form below** (or in the same class): it decides alone, and asks the instance form when it calls
+  `super.canAct(context, action, object)`;
+- the **instance form below** the static one: **both must allow the action**, the static form first. A subclass closes
+  what its parent opens this way, it never opens what its parent closes. This holds for every action on an object, for
+  the rows of a query and for the subscriptions. A static action has no object: the static form decides alone.
+
+```typescript
+export class Page extends UuidModel {
+  title: string;
+  published: boolean;
+
+  static canAct(): boolean {
+    return true;
+  }
+}
+
+export class Draft extends Page {
+  // Asked after Page.canAct, which cannot open what this method refuses
+  async canAct(context: IOperationContext, action: string): Promise<boolean | string> {
+    return this.published ? true : "Not published";
+  }
+}
+```
+
+The start logs a warning for such a model. To have the subclass decide alone, and to remove the warning, write its rule
+in the static form: `static canAct(context, action, object)`. When the static form of the parent already calls
+`super.canAct`, the instance form is asked twice: it must not have side effects.
+
 A static-only model works the same way; its static method receives the object for object operations:
 
 ```typescript

@@ -553,7 +553,7 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
     }
     const marker = this._getKey(hash, this.usageMarker(model, property, uuid));
     const legacy = this._getKey(hash, this.legacyUsageMarker(property, uuid));
-    let files: File[] = (await this.getStorageBucket().getFiles({ prefix: this._getKey(hash, "") }))[0];
+    const files: File[] = (await this.getStorageBucket().getFiles({ prefix: this._getKey(hash, "") }))[0];
     const removed = new Set([marker]);
     // A legacy marker is shared by every model with this uuid and property: removed only when written for this model
     const legacyFile = files.find(f => f.name === legacy);
@@ -564,11 +564,83 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
       }
     }
     await Promise.all(files.filter(f => removed.has(f.name)).map(f => f.delete()));
-    // If no more usage, delete the data
-    files = files.filter(f => !removed.has(f.name));
-    if (files.length == 1) {
-      await Promise.all(files.map(f => f.delete()));
+    await this.deleteUnusedData(hash);
+  }
+
+  /**
+   * Delete the data of a hash when it has no usage marker
+   *
+   * The state of the data is read before the markers and is a condition of the deletion: an object that starts to use
+   * the data writes its marker, then changes that state ({@link claimData}). Either its marker is seen here, or the
+   * bucket refuses the deletion.
+   * @param hash - the binary hash
+   */
+  protected async deleteUnusedData(hash: string): Promise<void> {
+    const data = this.getStorageBucket().file(this._getKey(hash));
+    try {
+      const [{ generation, metageneration }] = await data.getMetadata();
+      if ((await this.getUsageCount(hash)) > 0) {
+        return;
+      }
+      await data.delete(<any>{ ifGenerationMatch: generation, ifMetagenerationMatch: metageneration });
+    } catch (err: any) {
+      // Already deleted, or used since its state was read
+      if (err?.code !== 404 && err?.code !== 412) throw err;
     }
+  }
+
+  /**
+   * Keep the data of a hash from a deletion that did not see the usage marker just written, see
+   * {@link deleteUnusedData}
+   * @param hash - the binary hash
+   * @returns false when there is no data
+   */
+  protected async claimData(hash: string): Promise<boolean> {
+    const data = this.getStorageBucket().file(this._getKey(hash));
+    try {
+      const [{ generation, metageneration }] = await data.getMetadata();
+      await data.setMetadata(
+        { metadata: { usedAt: new Date().toISOString() } },
+        { ifGenerationMatch: generation, ifMetagenerationMatch: metageneration }
+      );
+    } catch (err: any) {
+      if (err?.code === 404) return false;
+      // Changed by another object since the marker was written: a deletion is refused as well
+      if (err?.code !== 412) throw err;
+    }
+    return true;
+  }
+
+  /**
+   * Attach the data of a hash to an object: the usage marker first, then the data, then the attribute
+   * @param object - the object to attach the binary to
+   * @param property - the object property
+   * @param info - the binary information
+   * @param upload - store the data when it is missing
+   * @returns false when the data is missing and there is no `upload`
+   */
+  protected async attach(
+    object: CoreModel,
+    property: string,
+    info: BinaryFileInfo,
+    upload?: () => Promise<unknown>
+  ): Promise<boolean> {
+    const hash = info.hash!;
+    const model = useModelId(object.constructor)!;
+    const marker = this.usageMarker(model, property, object.getUUID());
+    const claim = async () => {
+      await this.putMarker(hash, marker, model);
+      if (await this.claimData(hash)) return true;
+      await upload?.();
+      return upload !== undefined;
+    };
+    if (!(await claim())) {
+      return false;
+    }
+    await this.uploadSuccess(<any>object, property, info);
+    // The removal of a previous usage by the same attribute has the same marker
+    const [marked] = await this.getStorageBucket().file(this._getKey(hash, marker)).exists();
+    return marked || claim();
   }
 
   /**
@@ -597,22 +669,16 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
 
     const hash = file.hash;
     if (!hash) throw new WebdaError.BadRequest("Binary file has no hash");
-    const [exists] = await this.getStorageBucket().file(this._getKey(hash)).exists();
-    // If data already exist no need to upload
-    if (!exists) {
-      const url = this.getContentUrl(this._getKey(hash));
-      await this.putContent(url, await file.get(), {
+    await this.attach(object, property, file.toBinaryFileInfo(), async () =>
+      this.putContent(this.getContentUrl(this._getKey(hash)), await file.get(), {
         metadata: {
           ...file.metadata,
           proof: file.challenge!
         },
         contentLength: file.size,
         contentType: file.mimetype
-      });
-    }
-    const model = useModelId(object.constructor)!;
-    await this.putMarker(hash, this.usageMarker(model, property, object.getUUID()), model);
-    await this.uploadSuccess(<any>object, property, file.toBinaryFileInfo());
+      })
+    );
   }
 
   /**
@@ -682,26 +748,17 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
     } catch {
       // The data does not exist yet
     }
-    if (exists) {
-      // Attaching existing data needs the proof of possession: the matching challenge
-      if (challenge !== undefined && challenge === body.challenge) {
-        await this.uploadSuccess(<any>object, property, body);
-        await this.putMarker(
-          body.hash,
-          this.usageMarker(useModelId(object.constructor)!, property, uuid),
-          useModelId(object.constructor)!
-        );
-        return;
-      }
-      // A hash alone never attaches: the client has to upload the content it claims to hold
-    } else {
-      // New content: the signed PUT binds the bytes to the announced hash (Content-MD5)
+    // Attaching existing data needs the proof of possession: the matching challenge
+    const proven = challenge !== undefined && challenge === body.challenge;
+    if (proven && (await this.attach(object, property, body))) {
+      return;
+    }
+    // A hash alone never attaches: the client has to upload the content it claims to hold
+    if (!exists || proven) {
+      // New content, or removed since it was read: the signed PUT binds the bytes to the announced hash (Content-MD5)
+      const model = useModelId(object.constructor)!;
+      await this.putMarker(body.hash, this.usageMarker(model, property, uuid), model);
       await this.uploadSuccess(<any>object, property, body);
-      await this.putMarker(
-        body.hash,
-        this.usageMarker(useModelId(object.constructor)!, property, uuid),
-        useModelId(object.constructor)!
-      );
     }
     const url = await this.getSignedUrl(params);
     return {

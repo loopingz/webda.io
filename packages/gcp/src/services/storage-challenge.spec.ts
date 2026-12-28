@@ -42,6 +42,8 @@ class StorageChallengeTest extends WebdaApplicationTest {
               }
               return [{ metadata: this.objects.get(key) }];
             },
+            setMetadata: async () => {},
+            exists: async () => [this.objects.has(key)],
             save: async (_content: string, options: any) => {
               this.saved.push(key);
               this.objects.set(key, options?.metadata?.metadata ?? {});
@@ -142,6 +144,12 @@ class StorageChallengeTest extends WebdaApplicationTest {
     vi.spyOn(this.binary, "getStorageBucket").mockImplementation(
       () =>
         <any>{
+          file: (name: string) => ({
+            getMetadata: async () => [{}],
+            delete: async () => {
+              deleted.push(name);
+            }
+          }),
           getFiles: async ({ prefix }) => [
             keys
               .filter(name => name.startsWith(prefix) && !deleted.includes(name))

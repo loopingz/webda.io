@@ -182,6 +182,10 @@ class OutboundTest {
     assert.strictEqual(given.hostname, "example.com.", "the given URL is not changed");
     assert.strictEqual(normalizeOutboundHost("[::1]"), "::1");
     assert.strictEqual(normalizeOutboundHost("LOCALHOST."), "localhost");
+    assert.strictEqual(normalizeOutboundHost("localhost..."), "localhost");
+    // Linear: a backtracking expression needs minutes for this one
+    const dots = `${".".repeat(500000)}x`;
+    assert.strictEqual(normalizeOutboundHost(dots).length, dots.length);
     assert.strictEqual(normalizeOutboundHost("Not A Host"), "not a host");
     // The list and the URL can each be written in any form
     for (const url of ["https://sink.b\u00fccher.example./", "https://SINK.xn--bcher-kva.example/"]) {

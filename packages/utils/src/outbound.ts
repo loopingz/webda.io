@@ -292,7 +292,12 @@ export function isOutboundAddressAllowed(address: string, allowedNetworks: strin
  * @returns the host as the resolver and the address check expect it
  */
 export function normalizeOutboundHost(host: string): string {
-  const name = host.replace(/^\[(.*)\]$/, "$1").replace(/\.+$/, "");
+  let name = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+  let end = name.length;
+  while (end > 0 && name[end - 1] === ".") {
+    end--;
+  }
+  name = name.slice(0, end);
   return domainToASCII(name) || name.toLowerCase();
 }
 

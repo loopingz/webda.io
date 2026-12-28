@@ -421,7 +421,8 @@ string, are replaced by a marker such as `[REDACTED:secret]`. What you will noti
 
 - a value you used to read in the logs is now a marker: add the key to `allowKeys`, or turn the pattern off, in the
   `redaction` parameter of a logger service — see [Redaction](../Modules/core/Logging.md#redaction);
-- a `Buffer` is logged as its size, an object with `toJSON()` as what it returns, and an object past 10 levels, 1000
+- a `Buffer` is logged as its size, an HTTP request or response as its method, path, status and filtered headers, an
+  object with `[util.inspect.custom]()` or `toJSON()` as what it returns, and an object past 10 levels, 1000
   keys or 10000 values, or a string past 16384 characters, is cut with a summary;
 - `message.log.args` of `@webda/workout` holds the filtered arguments: a custom logger gets them without change to its
   code, and a test that compares a logged object by identity must compare its content when it holds a sensitive key.

@@ -1,4 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
+import { createServer, get, ServerResponse } from "http";
+import { PassThrough } from "stream";
 import { inspect } from "util";
 import {
   escapeControlCharacters,
@@ -9,6 +11,7 @@ import {
   toRedactor,
   useRedactor
 } from "./redaction.js";
+import { isSlowPattern } from "./patterncost.js";
 import { useLogWithContext, useWorkerOutput, WorkerLog, WorkerMessage, WorkerOutput } from "./core.js";
 import { MemoryLogger } from "./loggers/memory.js";
 import { ConsoleLogger, formatLogArgument } from "./loggers/console.js";
@@ -351,6 +354,7 @@ describe("Redactor values", () => {
     expect(inspect(safe)).toBe("Account { name: 'n', password: '[REDACTED:secret]' }");
     expect(JSON.stringify(safe)).toBe('{"name":"n","password":"[REDACTED:secret]"}');
     expect((safe as any).method).toBeUndefined();
+    expect(String(safe)).toBe("[object Object]");
     expect(inspect(redactor.redact(new Account()))).toContain("Account");
     const clean = new (class Clean {
       a = 1;
@@ -487,6 +491,543 @@ describe("Redactor values", () => {
       }
     );
     expect(redactor.redact({ proxy })).toEqual({ proxy: "[REDACTED:error]" });
+  });
+});
+
+describe("Redactor card numbers next to other digits", () => {
+  const redactor = new Redactor();
+  const SECRET = /4111[^a-z]{0,2}1111/;
+
+  it("finds a card number whatever digits surround it", () => {
+    for (const text of [
+      `card ${CARD} 123`,
+      `card ${CARD} 12/27`,
+      `card ${CARD} 12/27 123`,
+      `card ${CARD} 12 27 123`,
+      "4111111111111111 12/27",
+      "4111111111111111 123 12/27",
+      "amount 20 4111111111111111",
+      "2026-12-27 4111111111111111",
+      "2026-12-27 4111-1111-1111-1111 1227 123",
+      "1766822400000 4111 1111 1111 1111",
+      "4111  1111  1111  1111",
+      "4111\u00a01111\u00a01111\u00a01111",
+      "4111\u20111111\u20111111\u20111111",
+      "4111.1111.1111.1111",
+      "0.5 4111 1111 1111 1111",
+      "1 2 3 4 5 6 7 8 9 4111 1111 1111 1111 9 8 7 6 5 4 3 2 1"
+    ]) {
+      const safe = redactor.redactString(text);
+      expect(safe).toContain("[REDACTED:card]");
+      expect(safe).not.toMatch(SECRET);
+    }
+    expect(redactor.redactString(`card ${CARD} 12/27`)).toMatch(/^card \[REDACTED:card\]( 12)?\/27$/);
+    expect(redactor.redactString("4111111111111111 5555555555554444")).toBe("[REDACTED:card] [REDACTED:card]");
+    expect(redactor.redactString("amex 3782.822463.10005 end")).toBe("amex [REDACTED:card] end");
+    expect(redactor.redactString("one 4 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 end")).toBe("one [REDACTED:card] end");
+    expect(redactor.redactString("list 41 111 111 111 111 111 12 27")).toBe("list 41 111 111 111 111 111 12 27");
+    expect(redactor.redactString("not one 4111.1111.1111.1112")).toBe("not one 4111.1111.1111.1112");
+  });
+
+  it("finds every scheme before an expiry and a code", () => {
+    for (const digits of [
+      "4111111111111111",
+      "4222222222222",
+      "5555555555554444",
+      "2223003122003222",
+      "2200000000000004",
+      "378282246310005",
+      "6011111111111117",
+      "30569309025904",
+      "3530111333300000",
+      "6240008631401148",
+      "6759649826438453",
+      "5018000000000009",
+      "8100000000000000",
+      "9792000000000001",
+      "213100000000001"
+    ]) {
+      const card = [..."0123456789"].map(check => digits.slice(0, -1) + check).find(luhn)!;
+      expect(redactor.redactString(`pay ${card} 12/27 737`)).not.toContain(card);
+      expect(redactor.redactString(`pay ${card}`)).toBe("pay [REDACTED:card]");
+    }
+  });
+
+  it("keeps the last four digits only when the number is certain", () => {
+    const last4 = new Redactor({ keepCardLast4: true });
+    expect(last4.redactString(`${CARD} 12/27`)).toMatch(/^\[REDACTED:card(:1111)?\]/);
+    // Two readings of the same digits: neither is shown
+    const code = Array.from({ length: 900 }, (_, i) => `${i + 100}`).find(c => luhn(`4111111111111111${c}`))!;
+    const both = `${CARD} ${code}`;
+    expect(last4.redactString(both)).toBe("[REDACTED:card]");
+  });
+
+  it("rarely takes another number for a card", () => {
+    let seed = 42;
+    /**
+     * @param n - how many digits
+     * @returns digits that look random and are the same at each run
+     */
+    const digits = (n: number) => {
+      let text = "";
+      while (text.length < n) {
+        seed = (seed * 48271) % 2147483647;
+        text += seed % 10;
+      }
+      return text;
+    };
+    let changed = 0;
+    for (let i = 0; i < 20000; i++) {
+      const text = `id ${digits(16)}`;
+      changed += redactor.redactString(text) === text ? 0 : 1;
+    }
+    expect(changed / 20000).toBeLessThan(0.05);
+    for (let i = 0; i < 1000; i++) {
+      const at = 1766822400000 + i * 977;
+      const text = `at ${at} ${new Date(at).toISOString()} ${at * 1000}`;
+      expect(redactor.redactString(text)).toBe(text);
+    }
+  });
+});
+
+describe("Redactor social security numbers in context", () => {
+  const redactor = new Redactor();
+
+  it("accepts the usual separators and neighbours", () => {
+    for (const text of [
+      "ssn 123.45.6789",
+      "SSN-123-45-6789",
+      "123-45-6789- end",
+      "123\u201145\u20116789",
+      "123-45-6789 12/27",
+      "ssn 123456789",
+      "SSN #123456789",
+      "ssn is 123456789",
+      "Social Security Number: 123456789",
+      '{"ssn":123456789}',
+      '"ssn": 123456789'
+    ]) {
+      const safe = redactor.redactString(text);
+      expect(safe).toContain("[REDACTED:ssn]");
+      expect(safe).not.toContain("6789");
+    }
+    for (const text of ["1-123-45-6789", "123-45-6789-1", "123-45-67890", "ssn 1234567890", "v 123.45.6789.1"]) {
+      expect(redactor.redactString(text)).toBe(text);
+    }
+  });
+});
+
+describe("Redactor pairs in strings", () => {
+  const redactor = new Redactor();
+
+  it("finds an encrypted token", () => {
+    expect(redactor.redactString("t eyJhbGciOiJkaXIiLCJlbmMi0..48V1_ALb.5eym8TW_c8.XFBoMYUZ end")).toBe(
+      "t [REDACTED:jwt] end"
+    );
+  });
+
+  it("hides the value of a sensitive key however it is written", () => {
+    for (const text of [
+      'password="hunter22" x',
+      "DB_PASSWORD='hunter22'",
+      "password = hunter22",
+      "password: hunter22",
+      "password: hunter",
+      "PASSWORD=hunter22",
+      '{"password":"hunter22"}',
+      JSON.stringify({ body: JSON.stringify({ password: "hunter22" }) }),
+      JSON.stringify({ a: JSON.stringify({ b: JSON.stringify({ password: "hunter22" }) }) }),
+      'name="bob said password=hunter22"',
+      "X-Api-Key: hunter22",
+      "Authorization: Token hunter22",
+      'Authorization: Digest username="a", response="hunter22"',
+      "Cookie: other=hunter22; b=hunter22",
+      "curl -H 'Cookie: other=hunter22; b=hunter22' https://x",
+      '{"tokens":["hunter22","hunter23"]}',
+      'password="hunter22',
+      '{"tokens":["hunter22", "hunter23',
+      "Authorization: hunter22",
+      "0.5 password: hunter22",
+      'token="a\\"hunter22"',
+      "https://hunter22token1@example.com/x",
+      "postgres://u:p@hunter22@h/db",
+      "postgres://u:p/hunter22@h/db"
+    ]) {
+      expect(redactor.redactString(text)).not.toContain("hunter");
+      expect(redactor.redactString(text)).toContain("[REDACTED:");
+    }
+    expect(redactor.redactString("cvv=123")).toBe("cvv=[REDACTED:card]");
+    expect(redactor.redactString("pin=1234")).toBe("pin=[REDACTED:secret]");
+    expect(redactor.redactString('{"password":12345678,"cvv":123,"tokens":12}')).toBe(
+      '{"password":[REDACTED:secret],"cvv":[REDACTED:card],"tokens":12}'
+    );
+    expect(redactor.redactString("curl -H 'Cookie: a=b; c=d' https://x")).toBe(
+      "curl -H 'Cookie: [REDACTED:secret]' https://x"
+    );
+    expect(redactor.redactString("Cookie: a=b; c=d\nAccept: x")).toBe("Cookie: [REDACTED:secret]\nAccept: x");
+    expect(redactor.redactString('{"a":"b\\\\","password":"x\\\\","c":"d"}')).toBe(
+      '{"a":"b\\\\","password":"[REDACTED:secret]","c":"d"}'
+    );
+  });
+
+  it("leaves sentences, counts, types and stack traces alone", () => {
+    for (const text of [
+      "Invalid token: expected string",
+      "Reading session: timeout.",
+      "{ token: undefined, password: null, secret: '' }",
+      "{ session: true, token: [Object], cookie: {} }",
+      '{"tokens":512,"secretVersion":3}',
+      "if (token == null) return",
+      "(token => 1)",
+      "at load (/app/session/cookie.ts:160:12)",
+      "at /app/password.js:12:5",
+      "test/check-secrets.yaml: services.auth.pass (Test/Service1): kept",
+      "cookie.ts: error TS2304",
+      "C:\\\\app\\\\token: x1",
+      "http://auth:3000/x and http://localhost:8080/a@b",
+      "https://bob@example.com",
+      "https://bobthebuilder@example.com",
+      "ratio 0.4111111111111111",
+      "Authorization: Token ",
+      "session:",
+      "Cookie: missing",
+      "=:=:",
+      `${"k".repeat(70)}token=1`
+    ]) {
+      expect(redactor.redactString(text)).toBe(text);
+    }
+  });
+
+  it("gives the same text when it filters twice", () => {
+    for (const text of [
+      `password="a" token: abc1 Cookie: a=b`,
+      `Authorization: Bearer abcDEF123`,
+      `Authorization: Token abc`,
+      `card ${CARD} 123-45-6789 postgres://u:p@h`
+    ]) {
+      const once = redactor.redactString(text);
+      expect(redactor.redactString(once)).toBe(once);
+    }
+  });
+
+  it("knows more keys, and is not confused by the names of Object", () => {
+    for (const key of [
+      "db_pass",
+      "dbPass",
+      "userPwd",
+      "PGPASS",
+      "x-auth",
+      "encryptionKey",
+      "signingKey",
+      "access_key",
+      "otpCode"
+    ]) {
+      expect(redactor.getKeyKind(key)).toBe("secret");
+    }
+    for (const key of ["constructor", "toString", "__proto__", "bypass", "compass", "hasOwnProperty"]) {
+      expect(redactor.getKeyKind(key)).toBeUndefined();
+    }
+    expect(redactor.redact({ constructor: "x" })).toEqual({ constructor: "x" });
+    expect(redactor.redact({ password: 12345678, dbPassword: 1, passwordLength: 12 })).toEqual({
+      password: "[REDACTED:secret]",
+      dbPassword: "[REDACTED:secret]",
+      passwordLength: 12
+    });
+  });
+});
+
+describe("Redactor objects with their own form", () => {
+  const redactor = new Redactor();
+  const custom = Symbol.for("nodejs.util.inspect.custom");
+
+  it("uses what an object shows of itself, then filters it", () => {
+    class Masked {
+      raw = "postgres://u:pppppp@h k=TOPSECRET";
+      /**
+       * @returns the masked form
+       */
+      [custom]() {
+        return "Masked <***> token=abc";
+      }
+      /**
+       * @returns what is stored, not what is shown
+       */
+      toJSON() {
+        return this.raw;
+      }
+    }
+    for (const value of [new Masked(), { a: new Masked() }, [new Masked()], new Map([["a", new Masked()]])]) {
+      const safe = redactor.redact(value);
+      const text = inspect(safe) + JSON.stringify(safe);
+      expect(text).toContain("Masked <***> token=[REDACTED:secret]");
+      expect(text).not.toMatch(/TOPSECRET|pppppp|abc/);
+    }
+    class Structured {
+      raw = "TOPSECRET";
+      /**
+       * @returns the fields to show
+       */
+      [custom]() {
+        return { id: 1, password: "TOPSECRET" };
+      }
+    }
+    expect(redactor.redact(new Structured())).toEqual({ id: 1, password: "[REDACTED:secret]" });
+    class Itself {
+      a = "Bearer TOPSECRET1";
+      /**
+       * @returns the object
+       */
+      [custom]() {
+        return this;
+      }
+    }
+    expect(inspect(redactor.redact(new Itself()))).toBe("Itself { a: 'Bearer [REDACTED:credential]' }");
+    class Forever {
+      /**
+       * @returns another one
+       */
+      [custom]() {
+        return new Forever();
+      }
+      /**
+       * @returns another one
+       */
+      toJSON() {
+        return new Forever();
+      }
+    }
+    expect(redactor.redact(new Forever())).toBe("[Truncated: too deep]");
+    expect(
+      redactor.redact({
+        [custom]: (_depth: number, options: any, show: any) => options.stylize(show("x"), "special")
+      })
+    ).toBe("'x'");
+  });
+
+  it("does not read behind the JSON form", () => {
+    class Hidden {
+      raw = "TOPSECRET";
+      /**
+       * @returns the masked form
+       */
+      [custom]() {
+        return "***";
+      }
+    }
+    expect(redactor.redact({ toJSON: () => new Hidden() })).toBe("***");
+    class JsonMap extends Map {
+      /**
+       * @returns the fields to show
+       */
+      toJSON() {
+        return { size: this.size };
+      }
+    }
+    expect(redactor.redact(new JsonMap([["a", "TOPSECRET"]]))).toEqual({ size: 1 });
+  });
+
+  it("uses the JSON form of an error", () => {
+    class ApiError extends Error {
+      #detail = "d";
+      raw = "TOPSECRET";
+      /**
+       * @returns the fields to show
+       */
+      toJSON(): any {
+        return { message: this.message, detail: this.#detail, password: "TOPSECRET" };
+      }
+    }
+    const safe = redactor.redact(new ApiError("Bearer TOPSECRET1"));
+    expect(safe).toBeInstanceOf(ApiError);
+    expect(JSON.parse(JSON.stringify(safe))).toEqual({
+      message: "Bearer [REDACTED:credential]",
+      detail: "d",
+      password: "[REDACTED:secret]"
+    });
+    expect(inspect(safe)).toContain("detail: 'd'");
+    expect(inspect(safe) + JSON.stringify(safe)).not.toContain("TOPSECRET");
+    class TextError extends Error {
+      name = "TextError";
+      raw = "TOPSECRET";
+      /**
+       * @returns a text
+       */
+      toJSON(): any {
+        return "token=TOPSECRET";
+      }
+    }
+    const text = redactor.redact(new TextError("m"));
+    expect(JSON.stringify(text)).toBe('"token=[REDACTED:secret]"');
+    expect(text.name).toBe("TextError");
+    expect(inspect(text)).not.toContain("TOPSECRET");
+    class BrokenError extends Error {
+      code = 5;
+      /**
+       * @returns never
+       */
+      toJSON(): any {
+        throw new Error("no");
+      }
+    }
+    const broken = redactor.redact(new BrokenError("m"));
+    expect(broken.code).toBe(5);
+    expect(JSON.stringify(broken)).toBe('"[REDACTED:error]"');
+  });
+
+  it("reads symbol keys, functions, boxed strings, promises and extra array properties", () => {
+    const token = Symbol("token");
+    const other = Symbol("other");
+    const none = Symbol();
+    const safe = redactor.redact({ [token]: "TOPSECRET", [other]: "Bearer TOPSECRET1", [none]: 1 });
+    expect(safe).toEqual({ [token]: "[REDACTED:secret]", [other]: "Bearer [REDACTED:credential]", [none]: 1 });
+    const hidden = Object.defineProperty({ a: 1 }, token, { value: "x", enumerable: false });
+    expect(redactor.redact(hidden)).toBe(hidden);
+    const error = redactor.redact(Object.assign(new Error("m"), { [token]: "TOPSECRET" }));
+    expect((error as any)[token]).toBe("[REDACTED:secret]");
+    const plain = () => 1;
+    expect(redactor.redact(plain)).toBe(plain);
+    expect(redactor.redact(Object.assign(function named() {}, { password: "TOPSECRET" }))).toBe("[Function: named]");
+    expect(
+      redactor.redact(
+        Object.assign(
+          (
+            () => () =>
+              1
+          )(),
+          { password: "TOPSECRET" }
+        )
+      )
+    ).toBe("[Function: anonymous]");
+    expect(redactor.redact(new String("Bearer TOPSECRET1"))).toBe("Bearer [REDACTED:credential]");
+    expect(redactor.redact(Promise.resolve({ password: "TOPSECRET" }))).toBe("[Promise]");
+    expect(inspect(redactor.redact(Object.assign(["a"], { password: "TOPSECRET" })))).toBe("[ 'a' ]");
+    const proto = JSON.parse('{"__proto__":{"a":1},"password":"p"}');
+    expect(Object.keys(redactor.redact(Object.assign(new Error("m"), { list: proto })).list)).toEqual([
+      "__proto__",
+      "password"
+    ]);
+  });
+
+  it("shows a short form of fetch requests and responses", () => {
+    const request = new Request("https://example.com/path?code=TOPSECRET", {
+      method: "POST",
+      headers: { authorization: "TOPSECRET", "x-api-key": "TOPSECRET", accept: "text/html" }
+    });
+    const safe = redactor.redact({ request }).request;
+    expect(safe).toEqual({
+      method: "POST",
+      url: "https://example.com/path",
+      query: ["code"],
+      headers: { authorization: "[REDACTED:secret]", "x-api-key": "[REDACTED:secret]", accept: "text/html" }
+    });
+    expect(inspect(safe)).toMatch(/^Request \{/);
+    const response = new Response("TOPSECRET", {
+      status: 201,
+      headers: { "x-api-key": "TOPSECRET", location: "https://example.com/cb?code=TOPSECRET" }
+    });
+    expect(redactor.redact(response)).toEqual({
+      status: 201,
+      headers: expect.objectContaining({ "x-api-key": "[REDACTED:secret]", location: "https://example.com/cb" })
+    });
+    expect(redactor.redact(new Request("https://example.com/path"))).toEqual({
+      method: "GET",
+      url: "https://example.com/path",
+      headers: {}
+    });
+    // A class that only has the name
+    expect(redactor.redact({ [Symbol.toStringTag]: "Request", a: 1 })).toEqual({
+      [Symbol.toStringTag]: "Request",
+      a: 1
+    });
+  });
+
+  it("shows a short form of Node requests and responses", async () => {
+    const shown: any[] = [];
+    const server = createServer((req, res) => {
+      res.setHeader("set-cookie", "a=TOPSECRET");
+      res.statusCode = 202;
+      shown.push(redactor.redact(req), redactor.redact(res), redactor.redact({ socket: req.socket }));
+      res.end();
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const call = get(
+          {
+            port: (server.address() as any).port,
+            host: "127.0.0.1",
+            path: "/x?token=TOPSECRET&b=TOPSECRET",
+            headers: { authorization: "Bearer TOPSECRET", "x-api-key": "TOPSECRET", cookie: "sso=TOPSECRET", a: "b" }
+          },
+          res => {
+            shown.push(redactor.redact(call), redactor.redact(res));
+            res.resume();
+            res.on("end", resolve);
+          }
+        );
+        call.on("error", reject);
+      });
+    } finally {
+      server.close();
+    }
+    expect(shown[0]).toMatchObject({
+      method: "GET",
+      path: "/x",
+      query: ["token", "b"],
+      headers: { authorization: "[REDACTED:secret]", cookie: "[REDACTED:secret]", a: "b" }
+    });
+    expect(inspect(shown[0])).toMatch(/^IncomingMessage \{/);
+    expect(shown[1]).toMatchObject({ method: "GET", path: "/x", status: 202 });
+    expect(shown[3]).toMatchObject({ method: "GET", path: "/x", headers: { a: "b" } });
+    expect(shown[4]).toMatchObject({ status: 202, headers: { "set-cookie": "[REDACTED:secret]" } });
+    expect(shown.map(value => inspect(value, { depth: 10 })).join()).not.toContain("TOPSECRET");
+    // Streams that are not about HTTP print as before
+    const stream = new PassThrough();
+    expect(inspect(redactor.redact(stream))).toContain("PassThrough");
+    const bare = Object.assign(new PassThrough(), { getHeaders: () => ({ token: "TOPSECRET" }) });
+    expect(redactor.redact(bare)).toEqual({ headers: { token: "[REDACTED:secret]" } });
+    expect(inspect(redactor.redact(new ServerResponse({ method: "GET" } as any)))).toMatch(/^ServerResponse \{/);
+  });
+});
+
+describe("Redactor custom patterns", () => {
+  it("refuses a pattern that is slow on hostile text", () => {
+    for (const pattern of [
+      "(\\w|\\d)+!",
+      "(a|a)+$",
+      "(?:a{1,9})+$",
+      "a*a*a*a*b",
+      "EMP-(\\w|\\d)+!",
+      "x(?:foo|foofoo)*y"
+    ]) {
+      expect(() => new Redactor({ patterns: { bad: pattern } }), pattern).toThrow(/'bad'.*too long/);
+    }
+  });
+
+  it("accepts the usual patterns", () => {
+    for (const pattern of [
+      "EMP-\\d{6}",
+      "ORD-\\d{8}",
+      "\\b[A-Z]{2}\\d{6}[A-Z]?\\b",
+      "(?:foo|bar)-[a-z]+",
+      "\\w+@\\w+\\.com",
+      "(?<name>a)\\k<name>",
+      "(a)(a)\\1[\\]x]",
+      "customer: .*",
+      "(a|ab)*c"
+    ]) {
+      expect(() => new Redactor({ patterns: { good: pattern } }), pattern).not.toThrow();
+    }
+    expect(() => new Redactor({ patterns: { good: { pattern: "\\p{L}+\\u{61}", flags: "u" } } })).not.toThrow();
+  });
+
+  it("does not take a slow machine for a slow pattern", () => {
+    let calls = 0;
+    /**
+     * @returns a time that jumps once
+     */
+    const clock = () => (++calls === 4 ? 1000 : calls > 4 ? 1000 : 0);
+    expect(isSlowPattern("abc", "g", 100, 25, clock)).toBe(false);
   });
 });
 

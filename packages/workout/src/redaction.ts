@@ -1,3 +1,7 @@
+import { Stream } from "node:stream";
+import { inspect } from "node:util";
+import { isSlowPattern } from "./patterncost.js";
+
 /**
  * A custom pattern, as an object
  */
@@ -69,7 +73,9 @@ export interface RedactionOptions {
   /**
    * Custom patterns are run on pieces of a string of that length at most
    *
-   * @default 4096
+   * It bounds what a pattern that is slow on some text costs. A match that spans two pieces is missed
+   *
+   * @default 1024
    */
   customPatternMaxLength?: number;
 }
@@ -84,6 +90,8 @@ interface StringPattern {
   regexp: RegExp;
   /** Characters a string must hold for the pattern to match, as bits */
   flags?: number;
+  /** A string must hold one of these characters for the pattern to match, as bits */
+  anyFlag?: number;
   /** Number of digits a string must hold for the pattern to match */
   digits?: number;
   /** A string must hold one of these for the pattern to match */
@@ -96,14 +104,17 @@ interface StringPattern {
 type KeyKind = "secret" | "card" | "ssn";
 
 /** Keys that are sensitive when they are the whole name */
-const EXACT_KEYS: { [key: string]: KeyKind } = {};
-for (const key of "pass pwd auth jwt bearer otp pin sid session sig signature apikey xapikey".split(" ")) {
-  EXACT_KEYS[key] = "secret";
+const EXACT_KEYS = new Map<string, KeyKind>();
+for (const key of (
+  "pass pwd auth xauth jwt bearer otp otpcode mfacode totp pin pincode sid session sig signature " +
+  "pgpass dbpass userpass rootpass adminpass"
+).split(" ")) {
+  EXACT_KEYS.set(key, "secret");
 }
 for (const key of "card pan cvv cvc cvv2 cvc2 ccnumber ccnum cardno".split(" ")) {
-  EXACT_KEYS[key] = "card";
+  EXACT_KEYS.set(key, "card");
 }
-EXACT_KEYS["ssn"] = "ssn";
+EXACT_KEYS.set("ssn", "ssn");
 
 /** Keys that are sensitive when the name contains them */
 const CONTAINED_KEYS: [string, KeyKind][] = [
@@ -116,6 +127,9 @@ const CONTAINED_KEYS: [string, KeyKind][] = [
   ["cookie", "secret"],
   ["apikey", "secret"],
   ["privatekey", "secret"],
+  ["encryptionkey", "secret"],
+  ["signingkey", "secret"],
+  ["accesskey", "secret"],
   ["credential", "secret"],
   ["sessionid", "secret"],
   ["signature", "secret"],
@@ -123,6 +137,38 @@ const CONTAINED_KEYS: [string, KeyKind][] = [
   ["cardnumber", "card"],
   ["socialsecurity", "ssn"]
 ];
+
+/** Keys that name a password by their end: the separator, or the capital, tells `dbPass` from `bypass` */
+const PASS_KEY = /[-_.: ]pass$|[-_.: ]pwd$|[a-z0-9]P(?:ass|wd)$|[-_.: ]P(?:ASS|WD)$/;
+
+/** Names, normalised, whose value is a secret even when it is a number: the others hold a count or a version */
+const NUMBER_KEY =
+  /(?:password|passwd|passphrase|creditcard|cardnumber)$|^(?:secret|token|apikey|xapikey|privatekey|credentials?)$/;
+
+/** Names, normalised, that announce a password: any word after them is one */
+const PASSWORD_KEY = /pass(?:word|wd|phrase)?$|pwd$/;
+
+/** A key that is the name of a file: what follows it is a message or a line */
+const FILE_NAME = /\.(?:[cm]?[jt]sx?|json[c5]?|ya?ml|toml|ini|conf|env|txt|md|log|pem|html|css|sh|py|go|java|rb|rs)$/i;
+
+/** Schemes of an `Authorization` header */
+const AUTHORIZATION_SCHEME =
+  /(?:Basic|Bearer|Token|Digest|Negotiate|NTLM|ApiKey|Key|JWT|Hawk|HOBA|Mutual|DPoP|GNAP|AWS4-HMAC-SHA256)[ \t]+/iy;
+
+/** First cookie of a `Cookie` or `Set-Cookie` header */
+const COOKIE_PAIR = /[^\s=;,"']{1,128}=/y;
+
+/** Value without quotes */
+const PLAIN_VALUE = /[^&#\s"'<>,;]+/y;
+
+/** Characters that separate the groups of a number: blanks and dashes, those of a word processor included */
+const NUMBER_SEPARATORS = " \\t\\u00a0\\u2007-\\u200a\\u202f\\u2010-\\u2015-";
+
+/** Headers whose value is a URL: its query string holds codes and tokens */
+const URL_HEADERS = /^(?:referer|location|content-location|:path)$/i;
+
+/** Method that gives what `util.inspect` shows of an object */
+const INSPECT = inspect.custom;
 
 /** Patterns that are off unless asked for */
 const OPT_IN = ["ssnBare", "entropy", "iban", "email", "phone"];
@@ -224,6 +270,121 @@ export function luhn(digits: string): boolean {
 }
 
 /**
+ * Check that digits are a payment card number: the prefix and length of a scheme, and the check digit
+ * @param digits - the digits only
+ * @returns true if a card can have it
+ */
+export function isCardNumber(digits: string): boolean {
+  const length = digits.length;
+  if (length < 13 || length > 19) {
+    return false;
+  }
+  const prefix = Number(digits.substring(0, 4));
+  let known: boolean;
+  if (prefix < 2000) {
+    return false;
+  } else if (prefix < 3000) {
+    // Mir, then Mastercard, then an old range of JCB
+    known =
+      (prefix >= 2200 && prefix <= 2204 && length >= 16) ||
+      (prefix >= 2221 && prefix <= 2720 && length === 16) ||
+      (prefix === 2131 && length === 15);
+  } else if (prefix < 4000) {
+    // American Express, JCB, Diners
+    const two = Math.floor(prefix / 100);
+    known =
+      two === 34 || two === 37
+        ? length === 15
+        : two === 35
+          ? length >= 16
+          : (two === 30 || two === 36 || two >= 38) && length >= 14;
+  } else if (prefix < 5000) {
+    known = length === 13 || length === 16 || length >= 18;
+  } else if (prefix < 6000) {
+    // Mastercard, then Maestro and the national schemes
+    known = prefix >= 5100 && prefix < 5600 ? length === 16 : prefix < 5900;
+  } else {
+    // Discover, UnionPay, Maestro, RuPay, Troy
+    known = prefix < 7000 || (prefix >= 8100 && prefix < 8300 && length >= 16) || (prefix === 9792 && length === 16);
+  }
+  return known && luhn(digits);
+}
+
+/**
+ * Tell if a character can be in the name of a key written in a string
+ * @param code - the code of the character
+ * @returns true for letters, digits and `_ - . % [ ]`
+ */
+function isKeyCharacter(code: number): boolean {
+  return (
+    (code >= 97 && code <= 122) ||
+    (code >= 65 && code <= 93 && code !== 92) ||
+    (code >= 48 && code <= 57) ||
+    code === 95 ||
+    code === 45 ||
+    code === 46 ||
+    code === 37
+  );
+}
+
+/**
+ * Find where a quoted value ends
+ *
+ * JSON inside a string of another JSON has its quotes escaped once per level: the value ends at the next quote with as
+ * many backslashes as the first one, those that end the value itself not counted
+ * @param value - the string
+ * @param start - where the value starts, after its quote
+ * @param quote - the quote
+ * @param escapes - number of backslashes before the first quote
+ * @returns the index after the last character of the value, the end of the string if it is not closed
+ */
+function endOfQuoted(value: string, start: number, quote: string, escapes: number): number {
+  for (let at = value.indexOf(quote, start); at >= 0; at = value.indexOf(quote, at + 1)) {
+    let count = 0;
+    while (at - count > start && value.charCodeAt(at - count - 1) === 92) {
+      count++;
+    }
+    if (count < escapes || count % (2 * (escapes + 1)) === escapes) {
+      return at - Math.min(count, escapes);
+    }
+  }
+  return value.length;
+}
+
+/**
+ * Remove the query string of a URL
+ * @param url - the URL or path
+ * @returns the URL up to its query string or fragment, and the names of its parameters
+ */
+function withoutQuery(url: string): { url: string; query?: string[] } {
+  const [path, search] = url.split("#", 1)[0].split("?", 2);
+  return search ? { url: path, query: [...new Set(new URLSearchParams(search).keys())] } : { url: path };
+}
+
+/**
+ * Tell if an object has no class
+ * @param value - the object
+ * @returns true for a literal
+ */
+function isPlain(value: object): boolean {
+  const proto = Object.getPrototypeOf(value);
+  return proto === null || proto === Object.prototype;
+}
+
+/**
+ * Get the enumerable keys of an object, symbols included
+ * @param value - the object
+ * @returns its keys
+ */
+function getKeys(value: object): (string | symbol)[] {
+  const keys = Object.keys(value);
+  const symbols = Object.getOwnPropertySymbols(value);
+  return symbols.length
+    ? [...keys, ...symbols.filter(key => Object.prototype.propertyIsEnumerable.call(value, key))]
+    : keys;
+}
+
+/**
  * Check that digits are a number the US social security administration can issue
  * @param area - first three digits
  * @param group - next two digits
@@ -274,6 +435,8 @@ function entropy(value: string): number {
 
 /**
  * Refuse a regular expression whose running time can explode: a repeated group that holds an unbounded repetition
+ *
+ * It only reads the source: the patterns it lets through are measured, see `isSlowPattern`
  * @param source - the regular expression source
  * @returns true if it should not be run on untrusted input
  */
@@ -303,6 +466,9 @@ export function isUnsafePattern(source: string): boolean {
   }
   return false;
 }
+
+/** Milliseconds a custom pattern can take on one piece of a hostile string */
+const CUSTOM_PATTERN_BUDGET = 25;
 
 /**
  * State of the filtering of one record
@@ -340,7 +506,11 @@ function emptyNamedCopy(value: object): any {
     /** Stands for the class of the copies: `util.inspect` reads its name */
     copy = function NamedCopy() {} as unknown as new () => any;
     Object.defineProperty(copy, "name", { value: name });
-    copy.prototype = Object.create(null, { constructor: { value: copy, enumerable: false } });
+    copy.prototype = Object.create(null, {
+      constructor: { value: copy, enumerable: false },
+      // A logger that writes text calls it
+      toString: { value: () => "[object Object]", enumerable: false }
+    });
     NAMED_COPIES.set(proto, copy);
   }
   return new copy();
@@ -370,7 +540,7 @@ export class Redactor {
   /**
    * Create a filter
    * @param options - its options
-   * @throws Error if a custom pattern is not a regular expression or cannot run in bounded time
+   * @throws Error if a custom pattern is not a regular expression, or is too slow on the hostile text it is tried on
    */
   constructor(options: RedactionOptions = {}) {
     this.enabled = options.enabled !== false;
@@ -380,7 +550,7 @@ export class Redactor {
       maxKeys: options.maxKeys ?? 1000,
       maxNodes: options.maxNodes ?? 10000,
       maxStringLength: options.maxStringLength ?? 16384,
-      customPatternMaxLength: options.customPatternMaxLength ?? 4096
+      customPatternMaxLength: options.customPatternMaxLength ?? 1024
     };
     this.extraKeys = new Set((options.keys ?? []).map(k => Redactor.normalizeKey(k)));
     this.allowKeys = new Set((options.allowKeys ?? []).map(k => Redactor.normalizeKey(k)));
@@ -390,7 +560,7 @@ export class Redactor {
         const setting = configured[p.name];
         return OPT_IN.includes(p.name) ? setting === true : setting !== false;
       })
-      .map(p => ({ ...p, flags: p.flags ?? 0, digits: p.digits ?? 0 }));
+      .map(p => ({ ...p, flags: p.flags ?? 0, anyFlag: p.anyFlag ?? 0, digits: p.digits ?? 0 }));
     this.customPatterns = [];
     for (const name in configured) {
       const setting = configured[name];
@@ -401,10 +571,17 @@ export class Redactor {
       if (isUnsafePattern(definition.pattern)) {
         throw new Error(`Redaction pattern '${name}' repeats a group that has an unbounded repetition`);
       }
+      const flags = [...new Set((definition.flags ?? "") + "g")].join("");
+      const regexp = new RegExp(definition.pattern, flags);
+      if (isSlowPattern(definition.pattern, flags, this.options.customPatternMaxLength, CUSTOM_PATTERN_BUDGET)) {
+        throw new Error(
+          `Redaction pattern '${name}' takes too long on some text: remove its nested or overlapping repetitions`
+        );
+      }
       const replacement = definition.replacement ?? `[REDACTED:${name}]`;
       this.customPatterns.push({
         name,
-        regexp: new RegExp(definition.pattern, [...new Set((definition.flags ?? "") + "g")].join("")),
+        regexp,
         replace: () => replacement
       });
     }
@@ -432,8 +609,9 @@ export class Redactor {
     if (key.length <= 64) {
       const normalized = Redactor.normalizeKey(key);
       if (!this.allowKeys.has(normalized)) {
-        kind = EXACT_KEYS[normalized] ?? (this.extraKeys.has(normalized) ? "secret" : undefined);
+        kind = EXACT_KEYS.get(normalized) ?? (this.extraKeys.has(normalized) ? "secret" : undefined);
         kind ??= CONTAINED_KEYS.find(([part]) => normalized.includes(part))?.[1];
+        kind ??= PASS_KEY.test(key) ? "secret" : undefined;
       }
     }
     if (this.keyCache.size >= 5000) {
@@ -444,44 +622,217 @@ export class Redactor {
   }
 
   /**
-   * Tell if a sensitive key is one by its whole name: a number under such a key is hidden, when a count under a key
-   * that only contains `token` is not
+   * Tell if a number under a sensitive key is hidden: a password can be one, `tokens: 12` is a count
    * @param key - the key
-   * @returns true if the whole name is a sensitive one
+   * @returns true if the name is the one of a secret, not of something about it
    */
-  protected isWholeKey(key: string): boolean {
+  protected isNumberHidden(key: string): boolean {
     const normalized = Redactor.normalizeKey(key);
-    return EXACT_KEYS[normalized] !== undefined || this.extraKeys.has(normalized);
+    return EXACT_KEYS.has(normalized) || this.extraKeys.has(normalized) || NUMBER_KEY.test(normalized);
   }
 
   /**
-   * Replace a payment card number
-   * @param match - the number as written
-   * @returns the marker, or the number if it is not a card number
+   * Get what replaces a payment card number
+   * @param digits - its digits
+   * @returns the marker
    */
-  protected replaceCard(match: string): string {
-    const digits = match.replace(/[ -]/g, "");
-    // Card numbers start with 2 to 6: this leaves timestamps and most counters alone
-    if (digits[0] < "2" || digits[0] > "6" || !luhn(digits)) {
-      return match;
-    }
+  protected cardMarker(digits: string): string {
     return this.options.keepCardLast4 ? `[REDACTED:card:${digits.slice(-4)}]` : "[REDACTED:card]";
   }
 
   /**
-   * Replace the value of a `key=value` or `key: "value"` pair when the key is sensitive
-   * @param match - the pair
-   * @param key - its key
-   * @param valueStart - where the value starts in the pair
-   * @param quote - the quote around the value
-   * @returns the pair with its value replaced, or the pair
+   * Replace the payment card numbers in groups of digits
+   *
+   * What surrounds a card number, an amount, a date, an expiry or a code, can look like a part of it: every sequence of
+   * groups of the right length is tried, and everything that belongs to one that fits is replaced.
+   * @param run - groups of digits and what separates them
+   * @returns the groups that are not in a card number, and the markers
    */
-  protected replacePair(match: string, key: string, valueStart: number, quote: string = ""): string {
-    const kind = this.getKeyKind(key);
-    if (!kind) {
-      return match;
+  protected replaceCards(run: string): string {
+    const groups = [...run.matchAll(/\d+/g)];
+    const digits = run.replace(/\D+/g, "");
+    let result = "";
+    let written = 0;
+    // The numbers found that overlap, as one range of the string
+    let start = -1;
+    let end = -1;
+    let single = "";
+    /** Write the marker of the last range */
+    const flush = () => {
+      if (start >= 0) {
+        result += run.substring(written, start) + (single ? this.cardMarker(single) : "[REDACTED:card]");
+        written = end;
+      }
+    };
+    for (let i = 0, offset = 0; i < groups.length; offset += groups[i][0].length, i++) {
+      for (let j = i, length = 0; j < groups.length; j++) {
+        length += groups[j][0].length;
+        if (length > 19) {
+          break;
+        }
+        // Fewer than four digits first is a list of small numbers, unless the whole run has the length of a card
+        const possible = length >= 13 && (groups[i][0].length >= 4 || length === digits.length);
+        const candidate = digits.substring(offset, offset + length);
+        if (!possible || !isCardNumber(candidate)) {
+          continue;
+        }
+        const from = groups[i].index;
+        const to = groups[j].index + groups[j][0].length;
+        if (from < end) {
+          // Which one is the card is not known: none of its digits can be shown
+          end = Math.max(end, to);
+          single = "";
+        } else {
+          flush();
+          start = from;
+          end = to;
+          single = candidate;
+        }
+      }
     }
-    return `${match.substring(0, valueStart)}[REDACTED:${kind}]${quote}`;
+    flush();
+    return result + run.substring(written);
+  }
+
+  /**
+   * Replace the values of the sensitive keys written in a string: `key=value`, `key: value`, `"key": "value"`, also in
+   * JSON inside a JSON string
+   *
+   * It starts from the separators and reads the name before each: a string is read once
+   * @param value - the string
+   * @returns the string without these values
+   */
+  protected redactPairs(value: string): string {
+    const separator = /[=:]/g;
+    let result = "";
+    let written = 0;
+    for (let match = separator.exec(value); match; match = separator.exec(value)) {
+      const at = match.index;
+      let nameEnd = at;
+      while (nameEnd > written && at - nameEnd < 4 && value[nameEnd - 1] === " ") {
+        nameEnd--;
+      }
+      const spaced = nameEnd < at;
+      const quoted = value[nameEnd - 1] === '"' || value[nameEnd - 1] === "'";
+      if (quoted) {
+        nameEnd--;
+        while (nameEnd > written && value.charCodeAt(nameEnd - 1) === 92) {
+          nameEnd--;
+        }
+      }
+      let nameStart = nameEnd;
+      while (nameStart > written && nameEnd - nameStart <= 64 && isKeyCharacter(value.charCodeAt(nameStart - 1))) {
+        nameStart--;
+      }
+      const key = value.substring(nameStart, nameEnd);
+      const kind = key === "" ? undefined : this.getKeyKind(key);
+      if (!kind) {
+        continue;
+      }
+      const range = this.findValue(value, at, key, spaced, quoted ? "" : value[nameStart - 1]);
+      if (range) {
+        result += `${value.substring(written, range[0])}[REDACTED:${kind}]`;
+        written = separator.lastIndex = range[1];
+      }
+    }
+    return result + value.substring(written);
+  }
+
+  /**
+   * Find the value that follows a sensitive key in a string
+   * @param value - the string
+   * @param at - index of the separator
+   * @param key - the key
+   * @param spaced - true if a space is before the separator
+   * @param before - the character before the key, if the key is not quoted
+   * @returns where the value starts and ends, undefined if this is not a value to hide
+   */
+  protected findValue(
+    value: string,
+    at: number,
+    key: string,
+    spaced: boolean,
+    before: string | undefined
+  ): [number, number] | undefined {
+    let start = at + 1;
+    while (start - at <= 4 && (value[start] === " " || value[start] === "\t")) {
+      start++;
+    }
+    const isColon = value[at] === ":";
+    // A comparison, an arrow function, a URL whose scheme or host is a key, a file named after one
+    if (
+      isColon
+        ? value.startsWith("//", start) || before === "/" || before === "\\" || FILE_NAME.test(key)
+        : value[start] === "=" || value[start] === ">"
+    ) {
+      return undefined;
+    }
+    let escapes = 0;
+    while (value.charCodeAt(start + escapes) === 92) {
+      escapes++;
+    }
+    const quote = value[start + escapes];
+    if (quote === '"' || quote === "'") {
+      start += escapes + 1;
+      const end = endOfQuoted(value, start, quote, escapes);
+      return end > start ? [start, end] : undefined;
+    }
+    if (value[start] === "[") {
+      if (!/\[\s{0,4}\\{0,16}["']/y.test(value.substring(start, start + 24))) {
+        // A marker, or what inspect shows of an object
+        return undefined;
+      }
+      const end = value.indexOf("]", start);
+      return [start, end < 0 ? value.length : end + 1];
+    }
+    PLAIN_VALUE.lastIndex = start;
+    const text = PLAIN_VALUE.exec(value)?.[0];
+    if (!text || text[0] === "{") {
+      return undefined;
+    }
+    if (!isColon && !spaced && start === at + 1) {
+      return [start, start + text.length];
+    }
+    const name = Redactor.normalizeKey(key);
+    if (name.endsWith("authorization")) {
+      AUTHORIZATION_SCHEME.lastIndex = start;
+      const scheme = AUTHORIZATION_SCHEME.exec(value)?.[0];
+      if (scheme) {
+        start += scheme.length;
+        return value.startsWith("[REDACTED:", start) ? undefined : this.findEndOfLine(value, start, before);
+      }
+    } else if (name.endsWith("cookie")) {
+      COOKIE_PAIR.lastIndex = start;
+      if (COOKIE_PAIR.test(value)) {
+        return this.findEndOfLine(value, start, before);
+      }
+    }
+    if (/^(?:true|false|null|undefined)\b/.test(text)) {
+      return undefined;
+    }
+    // A count, or the line and column of a file named after a key
+    if (/^\d+(?:[.:]\d+)*[)\]}]*$/.test(text) && !this.isNumberHidden(key)) {
+      return undefined;
+    }
+    // `Invalid token: expected string` is a sentence
+    if (/^[A-Za-z]+[.!?:)}]*$/.test(text) && !PASSWORD_KEY.test(name)) {
+      return undefined;
+    }
+    return [start, start + text.replace(/[)}\]]+$/, "").length];
+  }
+
+  /**
+   * Get the rest of a line, or of the quoted text a header is in
+   * @param value - the string
+   * @param start - where the value starts
+   * @param before - the character before the name of the header
+   * @returns where the value starts and ends
+   */
+  protected findEndOfLine(value: string, start: number, before: string | undefined): [number, number] | undefined {
+    const end = before === '"' || before === "'" ? /["'\r\n]|$/g : /[\r\n]|$/g;
+    end.lastIndex = start;
+    const at = end.exec(value)!.index;
+    return at > start ? [start, at] : undefined;
   }
 
   /**
@@ -513,6 +864,14 @@ export class Redactor {
         replace: marker("jwt")
       },
       {
+        name: "jwt",
+        // An encrypted one: five parts, the second can be empty
+        regexp: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+){3}/g,
+        flags: DOT,
+        needles: ["eyJ"],
+        replace: marker("jwt")
+      },
+      {
         name: "authorization",
         regexp: /\b(Bearer|Basic)(\s{1,8})([A-Za-z0-9._~+/=-]{8,})/gi,
         flags: SPACE | LETTER_B,
@@ -522,23 +881,27 @@ export class Redactor {
       },
       {
         name: "urlCredentials",
-        regexp: /\b([a-z][a-z0-9+.-]{1,30}:\/\/[^\s:@/?#]{0,256}:)[^\s@/?#]{1,512}@/gi,
+        // The password can hold `@`, or `/` when what is before it is not a port
+        regexp:
+          /\b([a-z][a-z0-9+.-]{1,30}:\/\/[^\s:@/?#]{0,256}:)(?:[^\s/?#]{1,512}|(?!\d{1,5}[/?#])[^\s@"'<>]{1,512})@/gi,
         flags: AT | COLON,
         needles: ["://"],
         replace: (_match, prefix) => `${prefix}[REDACTED:credential]@`
       },
       {
-        name: "keyValue",
-        regexp: /(?<![\w.%\-\]])([\w.\-[\]%]{1,64})=([^&#\s"'<>,;]+)/g,
-        flags: EQUAL,
-        replace: (match, key) => this.replacePair(match, key, key.length + 1)
+        name: "urlCredentials",
+        // A token alone, not the name of a user
+        regexp: /\b([a-z][a-z0-9+.-]{1,30}:\/\/)([^\s:@/?#]{10,512})@/gi,
+        flags: AT | COLON,
+        needles: ["://"],
+        replace: (match, scheme, user) =>
+          /\d/.test(user) && /[a-z]/i.test(user) ? `${scheme}[REDACTED:credential]@` : match
       },
       {
         name: "keyValue",
-        regexp: /(?<![\w.-])["']?([\w.-]{1,64})["']?\s{0,4}:\s{0,4}(["'])(?:(?!\2)[^\\]|\\[\s\S])*\2/g,
-        flags: COLON | QUOTE,
-        replace: (match, key, quote) =>
-          this.replacePair(match, key, match.indexOf(quote, match.indexOf(":")) + 1, quote)
+        anyFlag: COLON | EQUAL,
+        regexp: /^[\s\S]+$/,
+        replace: value => this.redactPairs(value)
       },
       {
         name: "aws",
@@ -577,15 +940,35 @@ export class Redactor {
       },
       {
         name: "card",
-        regexp: /(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/g,
+        // Not the decimals of a ratio
+        regexp: new RegExp(`(?<!\\d|(?<!\\d)0\\.)\\d(?:[${NUMBER_SEPARATORS}]{0,2}\\d){12,}`, "g"),
         digits: 13,
-        replace: match => this.replaceCard(match)
+        replace: match => this.replaceCards(match)
+      },
+      {
+        name: "card",
+        // Dots separate too many other numbers: only the groups of a card are read
+        regexp: /(?<![\d.])\d{4}\.(?:\d{4}\.\d{4}\.\d{4}|\d{6}\.\d{4,5})(?!\.?\d)/g,
+        flags: DOT,
+        digits: 14,
+        replace: match => {
+          const digits = match.replaceAll(".", "");
+          return isCardNumber(digits) ? this.cardMarker(digits) : match;
+        }
       },
       {
         name: "ssn",
-        regexp: /(?<![\d-])(\d{3})([- ])(\d{2})\2(\d{4})(?![\d-])/g,
+        regexp:
+          /(?<!\d[-.\u2010-\u2015]?)(\d{3})([- .\u00a0\u202f\u2010-\u2015])(\d{2})\2(\d{4})(?![-.\u2010-\u2015]?\d)/g,
         digits: 9,
         replace: (match, area, _sep, group, serial) => (isSsn(area, group, serial) ? "[REDACTED:ssn]" : match)
+      },
+      {
+        name: "ssn",
+        // Nine digits are any number, unless the text says what they are
+        regexp: /\b(ssn|social[ _-]?security(?:[ _-]?(?:number|num|no))?)([^\w\n]{1,6}|\s{1,2}is\s{1,2})\d{9}(?!\d)/gi,
+        digits: 9,
+        replace: (_match, name, separator) => `${name}${separator}[REDACTED:ssn]`
       },
       {
         name: "ssnBare",
@@ -626,7 +1009,7 @@ export class Redactor {
    * @returns the string without what the patterns found
    */
   redactString(value: string): string {
-    if (!this.enabled || value.length < 9) {
+    if (!this.enabled || value.length < 5) {
       return value;
     }
     let result = value;
@@ -648,7 +1031,11 @@ export class Redactor {
     const patterns = this.patterns;
     for (let p = 0; p < patterns.length; p++) {
       const pattern = patterns[p];
-      if ((flags & pattern.flags!) !== pattern.flags || digits < pattern.digits!) {
+      if (
+        (flags & pattern.flags!) !== pattern.flags ||
+        digits < pattern.digits! ||
+        (pattern.anyFlag !== 0 && (flags & pattern.anyFlag!) === 0)
+      ) {
         continue;
       }
       let found = pattern.needles === undefined;
@@ -733,15 +1120,16 @@ export class Redactor {
    * @returns the value to print
    */
   protected walkEntry(key: unknown, value: any, depth: number, state: WalkState): any {
-    if (typeof key === "string") {
-      const kind = this.getKeyKind(key);
+    const name = typeof key === "symbol" ? key.description : key;
+    if (typeof name === "string") {
+      const kind = this.getKeyKind(name);
       if (kind) {
         const type = typeof value;
         if (
           (type === "string" && value !== "") ||
           (type === "object" && value !== null) ||
           type === "bigint" ||
-          (type === "number" && this.isWholeKey(key))
+          (type === "number" && this.isNumberHidden(name))
         ) {
           return `[REDACTED:${kind}]`;
         }
@@ -764,9 +1152,12 @@ export class Redactor {
     } else if (type === "number" || type === "bigint") {
       if (value >= 1e12 && (type === "bigint" || Number.isInteger(value))) {
         const digits = value.toString();
-        return digits.length <= 19 && this.replaceCard(digits) !== digits ? this.replaceCard(digits) : value;
+        return isCardNumber(digits) && this.isPatternOn("card") ? this.cardMarker(digits) : value;
       }
       return value;
+    } else if (type === "function") {
+      // Its properties would be printed
+      return Object.keys(value).length ? `[Function: ${value.name || "anonymous"}]` : value;
     } else if (type !== "object" || value === null) {
       return value;
     }
@@ -796,6 +1187,82 @@ export class Redactor {
   }
 
   /**
+   * Tell if a built-in pattern is used
+   * @param name - its name
+   * @returns false if the configuration turned it off
+   */
+  protected isPatternOn(name: string): boolean {
+    return this.patterns.some(pattern => pattern.name === name);
+  }
+
+  /**
+   * Get the short form of an HTTP request or response, of Node or of fetch: their properties hold the raw headers, the
+   * query string and the connection
+   * @param value - any instance of a class
+   * @param depth - its depth in the record
+   * @param state - state of the record
+   * @returns its method, path, status and filtered headers, undefined if it is something else
+   */
+  protected walkHttp(value: any, depth: number, state: WalkState): any {
+    const form: { [key: string]: any } = {};
+    let headers: any;
+    if (value instanceof Stream) {
+      const node = value as any;
+      const isIncoming = "rawHeaders" in node;
+      if (!isIncoming && typeof node.getHeaders !== "function") {
+        return undefined;
+      }
+      // A response knows its request
+      const request = isIncoming || node.method ? node : (node.req ?? {});
+      const target = request.url || request.path;
+      form.method = request.method ?? undefined;
+      if (typeof target === "string") {
+        const { url, query } = withoutQuery(target);
+        form.path = this.redactString(url);
+        form.query = query;
+      }
+      form.status = node.statusCode ?? undefined;
+      headers = isIncoming ? node.headers : node.getHeaders();
+    } else {
+      const tag = Object.prototype.toString.call(value);
+      if ((tag !== "[object Request]" && tag !== "[object Response]") || typeof value.headers?.entries !== "function") {
+        return undefined;
+      }
+      form.method = value.method;
+      form.status = value.status;
+      if (value.url) {
+        const { url, query } = withoutQuery(value.url);
+        form.url = this.redactString(url);
+        form.query = query;
+      }
+      headers = Object.fromEntries(value.headers.entries());
+    }
+    form.headers = this.walkHeaders(headers, depth + 1, state);
+    const copy = emptyNamedCopy(value);
+    for (const key in form) {
+      if (form[key] !== undefined) {
+        copy[key] = form[key];
+      }
+    }
+    return copy;
+  }
+
+  /**
+   * Filter HTTP headers
+   * @param headers - the headers, by name
+   * @param depth - their depth in the record
+   * @param state - state of the record
+   * @returns the headers without the credentials and the query strings
+   */
+  protected walkHeaders(headers: { [name: string]: any }, depth: number, state: WalkState): any {
+    const safe: { [name: string]: any } = {};
+    for (const name of Object.keys(headers)) {
+      safe[name] = URL_HEADERS.test(name) ? withoutQuery(String(headers[name])).url : headers[name];
+    }
+    return this.walk(safe, depth, state);
+  }
+
+  /**
    * Filter an object
    * @param value - the object
    * @param depth - its depth in the record
@@ -803,41 +1270,55 @@ export class Redactor {
    * @returns the object to print
    */
   protected walkObject(value: any, depth: number, state: WalkState): any {
+    if (value instanceof Uint8Array || value instanceof ArrayBuffer) {
+      return `[${value.constructor.name}: ${value.byteLength} bytes]`;
+    } else if (value instanceof URL || value instanceof URLSearchParams) {
+      return this.redactString(value.toString());
+    } else if (value instanceof Date || value instanceof RegExp || ArrayBuffer.isView(value)) {
+      return value;
+    } else if (value instanceof Promise) {
+      return "[Promise]";
+    } else if (value instanceof String) {
+      return this.redactString(value.valueOf());
+    }
+    if (!Array.isArray(value) && !isPlain(value)) {
+      if (value instanceof Headers) {
+        return this.walkHeaders(Object.fromEntries(value.entries()), depth, state);
+      }
+      const http = this.walkHttp(value, depth, state);
+      if (http) {
+        return http;
+      }
+    }
+    if (typeof value[INSPECT] === "function") {
+      // What the object chose to show: its properties can hold what it hides
+      const shown = value[INSPECT](2, { ...inspect.defaultOptions, stylize: String }, inspect);
+      if (shown !== value) {
+        return this.walk(shown, depth + 1, state);
+      }
+    }
+    if (value instanceof Error) {
+      return this.walkError(value, depth, state);
+    }
+    if (typeof value.toJSON === "function") {
+      // What a structured logger prints: read once here, the loggers get the result
+      const source = value.toJSON();
+      if (source !== value) {
+        return typeof source === "object" && source !== null && isPlain(source)
+          ? this.walkProperties(value, source, true, depth, state)
+          : this.walk(source, depth + 1, state);
+      }
+    }
     if (Array.isArray(value)) {
       return this.walkArray(value, depth, state);
-    } else if (value instanceof Error) {
-      return this.walkError(value, depth, state);
-    } else if (value instanceof Uint8Array || value instanceof ArrayBuffer) {
-      return `[${value.constructor.name}: ${value.byteLength} bytes]`;
     } else if (value instanceof Map) {
       return this.walkMap(value, depth, state);
     } else if (value instanceof Set) {
       const items = [...value];
       const safe = this.walkArray(items, depth, state);
       return safe === items ? value : new Set(safe);
-    } else if (value instanceof URL || value instanceof URLSearchParams) {
-      return this.redactString(value.toString());
-    } else if (
-      value instanceof Date ||
-      value instanceof RegExp ||
-      value instanceof Promise ||
-      ArrayBuffer.isView(value)
-    ) {
-      return value;
-    } else if (typeof Headers !== "undefined" && value instanceof Headers) {
-      return this.walk(Object.fromEntries(value.entries()), depth, state);
     }
-    let source = value;
-    let converted = false;
-    if (typeof value.toJSON === "function") {
-      // What a structured logger prints: read once here, the loggers get the result
-      source = value.toJSON();
-      converted = true;
-      if (typeof source !== "object" || source === null || Array.isArray(source)) {
-        return this.walk(source, depth, state);
-      }
-    }
-    return this.walkProperties(value, source, converted, depth, state);
+    return this.walkProperties(value, value, false, depth, state);
   }
 
   /**
@@ -850,7 +1331,7 @@ export class Redactor {
    * @returns the original if nothing changes, a copy otherwise
    */
   protected walkProperties(original: any, source: any, converted: boolean, depth: number, state: WalkState): any {
-    const keys = Object.keys(source);
+    const keys = getKeys(source);
     const limit = Math.min(keys.length, this.options.maxKeys);
     const values: any[] = new Array(limit);
     let changed = converted || keys.length > limit;
@@ -906,6 +1387,9 @@ export class Redactor {
     if (value.length > limit) {
       copy ??= value.slice(0, limit);
       copy.push(`[${value.length - limit} more items]`);
+    } else if (Object.keys(value).length > limit) {
+      // Properties next to the items: a copy does not have them
+      copy ??= value.slice();
     }
     return copy ?? value;
   }
@@ -954,16 +1438,36 @@ export class Redactor {
       hidden[key] = this.walk(read, depth + 1, state);
       changed ||= hidden[key] !== read;
     }
-    const properties = this.walkProperties(value, value, false, depth, state);
+    let json: any;
+    const hasJson = typeof (value as any).toJSON === "function";
+    if (hasJson) {
+      try {
+        json = this.walk((value as any).toJSON(), depth + 1, state);
+      } catch {
+        json = "[REDACTED:error]";
+      }
+      hidden.toJSON = () => json;
+      changed = true;
+    }
+    // The properties its JSON form leaves out are not printed either
+    const fromJson = hasJson && json !== "[REDACTED:error]";
+    const source: any = fromJson ? (typeof json === "object" && json !== null ? json : {}) : value;
+    const properties = this.walkProperties(value, source, false, depth, state);
     if (!changed && properties === value) {
       return value;
     }
     const copy = Object.create(Object.getPrototypeOf(value));
+    if (fromJson && Object.hasOwn(value, "name")) {
+      hidden.name = this.walk(value.name, depth + 1, state);
+    }
+    const safe = properties === value ? source : properties;
+    for (const key of getKeys(safe)) {
+      if (!fromJson || !["message", "stack", "cause", "name"].includes(key as string)) {
+        Object.defineProperty(copy, key, { value: safe[key], enumerable: true, writable: true, configurable: true });
+      }
+    }
     for (const key in hidden) {
       Object.defineProperty(copy, key, { value: hidden[key], enumerable: false, writable: true, configurable: true });
-    }
-    for (const key of Object.keys(properties)) {
-      copy[key] = properties[key];
     }
     return copy;
   }

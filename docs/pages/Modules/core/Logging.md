@@ -123,7 +123,9 @@ The filter is shared by all the loggers of the process: set the `redaction` para
 
 - `keys` adds sensitive keys, `allowKeys` removes built-in ones.
 - In `patterns`, `false` turns a built-in pattern off, `true` turns an opt-in one on (`ssnBare`, `iban`, `email`,
-  `phone`, `entropy`), a string adds a regular expression whose matches are replaced by `[REDACTED:<name>]`.
+  `phone`, `entropy`), a string adds a regular expression whose matches are replaced by `[REDACTED:<name>]`. A regular
+  expression that is slow on hostile text is refused when the service starts; the check is
+  [a measure, not a proof](../workout/README.md#configure-it).
 - `"redaction": false` turns the filter off.
 
 It is a safety net, not a guarantee: it recognises names and formats, not your data. A secret under a key it does not

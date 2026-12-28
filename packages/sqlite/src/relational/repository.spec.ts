@@ -211,6 +211,50 @@ export class SQLiteRelationalRepositoryTest extends WebdaApplicationTest {
   }
 
   @test
+  async getManyReadsTheRowsTogether() {
+    await this.seedPosts();
+    const { client } = this;
+    const reads: string[] = [];
+    this.client = <any>{
+      query: (q: string, values?: any[]) => {
+        if (/FROM "rel_(post|pair)" /.test(q)) reads.push(q);
+        return client.query(q, values);
+      }
+    };
+    const posts: any[] = await this.repo(RelPost).getMany(["p2", "zz", { uuid: "p1" }, "p2"]);
+    assert.deepStrictEqual(
+      posts.map(post => post?.title),
+      ["Beta", undefined, "Alpha", "Beta"]
+    );
+    assert.deepStrictEqual(posts[2].tags, ["t1", "t2"]);
+    assert.strictEqual(reads.length, 1);
+    const pairs = this.repo(RelPair);
+    await pairs.create({ a: "1", b: "2", label: "first" });
+    await pairs.create({ a: "1", b: "3", label: "second" });
+    const found: any[] = await pairs.getMany([
+      { a: "1", b: "3" },
+      { a: "2", b: "2" },
+      { a: "1", b: "2" }
+    ]);
+    assert.deepStrictEqual(
+      found.map(pair => pair?.label),
+      ["second", undefined, "first"]
+    );
+    assert.strictEqual(reads.length, 2);
+    // The same text once the fields are joined
+    await pairs.create({ a: "1_2", b: "3", label: "left" });
+    await pairs.create({ a: "1", b: "2_3", label: "right" });
+    const joined: any[] = await pairs.getMany([
+      { a: "1_2", b: "3" },
+      { a: "1", b: "2_3" }
+    ]);
+    assert.deepStrictEqual(
+      joined.map(pair => pair?.label),
+      ["left", "right"]
+    );
+  }
+
+  @test
   async queryOnColumnsJsonAndExtra() {
     await this.seedPosts();
     const repo = this.repo(RelPost);

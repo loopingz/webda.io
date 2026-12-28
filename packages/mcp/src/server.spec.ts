@@ -420,6 +420,10 @@ class McpServerTest extends McpFixtureTest {
       throw new MarkdownTimeout("too slow");
     };
     assert.match(await failure(), /too slow/);
+    (useService("Fixture" as any) as any).brokenQuery = () => {
+      throw new WebdaError.SessionUnverified();
+    };
+    assert.match(await failure(), /Session cannot be verified/);
   }
 
   @test

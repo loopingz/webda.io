@@ -15,6 +15,7 @@ import {
   useDynamicService,
   useInstanceStorage,
   useRouter,
+  watchSession,
   WebContext,
   WebdaError
 } from "@webda/core";
@@ -796,6 +797,12 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
     if (typeof target === "number") {
       return this.refuseUpgrade(socket, target);
     }
+    if (this.parameters.requireAuthentication) {
+      const stop = watchSession(context, () => socket.destroy());
+      socket.once("close", stop);
+    }
+    // From here the time limit is the one given to the backend
+    httpServer.acceptUpgrade(socket);
     return this.rawProxyWS(context, target.href, socket, head);
   }
 
@@ -867,6 +874,9 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
         closeSoon(backend);
       }
     });
+    if (socket.destroyed) {
+      proxyReq.destroy();
+    }
     proxyReq.on("timeout", () => {
       timedOut = true;
       proxyReq.destroy();
@@ -970,10 +980,12 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
     const labels = this.getMetricLabels(ctx, target);
     this.log("DEBUG", "Proxying to", `${labels.method} ${target.origin}${target.pathname}`);
     this.metrics.http_request_in_flight.inc();
-    await new Promise<void>(resolve => {
+    await new Promise<void>((resolve, reject) => {
       const output = ctx._stream;
+      let stop = () => {};
       let req: http.ClientRequest | undefined;
       let timedOut = false;
+      let answered = false;
       let settled = false;
       /**
        * End the proxying of this request, once
@@ -984,6 +996,7 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
           return false;
         }
         settled = true;
+        stop();
         output?.off("close", onClientClose);
         this.metrics.http_request_in_flight.dec();
         resolve();
@@ -1014,12 +1027,29 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
         }
       };
       output?.once("close", onClientClose);
+      if (this.parameters.requireAuthentication) {
+        stop = watchSession(ctx, error => {
+          req?.destroy();
+          if (answered) {
+            // Cut: a response that ends normally would look complete
+            output?.destroy();
+          } else {
+            reject(error);
+          }
+          settle();
+        });
+        if (settled) {
+          stop();
+          return;
+        }
+      }
       try {
         const request: http.ClientRequest = this.createRequest(
           target.href,
           labels.method,
           this.getBackendHeaders(ctx.getHttpContext(), target.host, headers, sent),
           res => {
+            answered = true;
             // The timeout is for the response headers: a stream can stay idle longer
             request.setTimeout(0);
             res.on("error", onError);
@@ -1046,6 +1076,9 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
           request.end();
           return;
         }
+        // The reset of an HTTP/2 request ends its body, and `aborted` is only set while its response is not finished
+        const stream = body instanceof Http2ServerRequest ? body.stream : undefined;
+        const isInterrupted = () => (body as { aborted?: boolean }).aborted || !!stream?.rstCode;
         let size = 0;
         const checked = new Transform({
           /**
@@ -1067,14 +1100,19 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
            * @param callback - ends the request
            */
           flush(callback) {
-            // An HTTP/2 request ends when its client resets it
-            if ((body as { aborted?: boolean }).aborted) {
+            if (isInterrupted()) {
               onClientClose();
             } else if (length !== undefined && size !== length) {
               callback(new WebdaError.BadRequest("Body shorter than announced"));
             } else {
               callback();
             }
+          }
+        });
+        // Some versions of Node.js close the body of a request that is reset without an end nor an error
+        body.once("close", () => {
+          if (!request.writableEnded && isInterrupted()) {
+            onClientClose();
           }
         });
         // An interrupted request body is a client that left

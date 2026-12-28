@@ -528,6 +528,7 @@ describe("HttpTransport", () => {
       // Not a normal close: the operation must not take its input for complete
       expect(abortedSocket.code).toBe(4499);
       await aborted.closed;
+      expect((await aborted[Symbol.asyncIterator]().next()).done).toBe(true);
 
       // An error then a close: the pending reader and the next ones reject with the error
       const failing = transport.connect(OPERATIONS["Audit.Chat"], {});
@@ -548,6 +549,22 @@ describe("HttpTransport", () => {
       const silent = transport.connect(OPERATIONS["Audit.Chat"], {});
       FakeSocket.last.end(false, 1006, "");
       await expect(silent.closed).rejects.toThrow("WebSocket closed (1006)");
+
+      // The server closed it cleanly, with an error
+      for (const [code, status] of [
+        [4401, 401],
+        [4499, 499],
+        [1013, 503],
+        [1011, 0]
+      ]) {
+        const refused = transport.connect(OPERATIONS["Audit.Chat"], {});
+        FakeSocket.last.end(true, code, "Session ended");
+        await expect(refused.closed).rejects.toMatchObject({ status, message: "Session ended" });
+      }
+      // Or without code, which is not one
+      const empty = transport.connect(OPERATIONS["Audit.Chat"], {});
+      FakeSocket.last.end(true, 1005, "");
+      await empty.closed;
     });
   });
 

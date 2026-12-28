@@ -5,12 +5,16 @@ import {
   HttpContext,
   MemoryRepository,
   MemoryStore,
+  RevokedAccess,
   SecureCookie,
-  Service,
   Session,
+  Service,
   ServiceParameters,
   WebContext,
   WebdaError,
+  callOperation,
+  loadModelForAction,
+  queryModelWithPermissions,
   registerOperationAuthorizer,
   registerRepository,
   registerUserResolver,
@@ -18,6 +22,7 @@ import {
   unregisterOperationAuthorizer,
   useApplication,
   useContext,
+  useInstanceStorage,
   useRepository,
   useService,
   type OperationAuthorizer
@@ -31,10 +36,13 @@ import { vi } from "vitest";
 import { Kind } from "graphql";
 import { CloseCode, createClient } from "graphql-ws";
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 import { Duplex } from "node:stream";
 import { describe, it } from "vitest";
 import WebSocket from "ws";
+import { RenewingClient } from "../test/renewing-client.js";
 import { GraphQLService } from "./graphql.service.js";
+import { GraphQLOperationContext } from "./operations.js";
 import { DateScalar } from "./types/date.js";
 import { GraphQLLong } from "./types/long.js";
 
@@ -600,10 +608,10 @@ class GraphQLServiceTest extends WebdaApplicationTest {
   /**
    * A graphql-ws client
    * @param user - the user the connection is authenticated as, through a session cookie
+   * @param headers - headers of the upgrade request
    * @returns the client
    */
-  async client(user?: string) {
-    const headers: Record<string, string> = {};
+  async client(user?: string, headers: Record<string, string> = {}) {
     if (user) {
       const ctx = await this.newWebContext(new HttpContext("test.webda.io", "GET", "/graphql"));
       await SecureCookie.save("webda", ctx, { userId: user } as any);
@@ -747,6 +755,218 @@ class GraphQLServiceTest extends WebdaApplicationTest {
         "Object not found"
       );
     } finally {
+      await client.dispose();
+    }
+  }
+
+  @test({ timeout: 90000 })
+  async anOpenSocketEndsWithItsSession() {
+    const parameters: any = useService("SessionManager").getParameters();
+    const tokens = useService("TokenService").getParameters();
+    const { connectionCheckInterval } = parameters;
+    const { revocationCacheTtl } = tokens;
+    tokens.revocationCacheTtl = 1;
+    await Course.ref("live").create({ name: "live" } as any);
+    try {
+      for (const credential of ["cookie", "bearer"]) {
+        for (const trigger of ["nothing", "event", "operation"]) {
+          const idle = trigger === "nothing";
+          const user = `gql-${credential}-${trigger}-${Date.now()}`;
+          const headers: Record<string, string> = {};
+          if (credential === "bearer") {
+            const session = new Session();
+            session.login(user, `${user}:email`);
+            headers.Authorization = `Bearer ${(await useService("TokenService").issue(session)).accessToken}`;
+          }
+          // Only the operations check when the periodic check is far away
+          parameters.connectionCheckInterval = idle ? 1 : 3600;
+          const client = await this.client(credential === "cookie" ? user : undefined, headers);
+          let connections = 0;
+          client.on("connecting", () => connections++);
+          const closed = new Promise<any>(resolve => client.on("closed", resolve));
+          let timer: NodeJS.Timeout;
+          try {
+            const iterator = client.iterate<any>({ query: `subscription { Course(uuid:"live") { name } }` });
+            assert.strictEqual((await iterator.next()).value.data.Course.name, "live");
+            const next = iterator.next().then(
+              result => ({ received: result.value }),
+              error => ({ error })
+            );
+            await RevokedAccess.create({
+              key: `user:${user}`,
+              notBefore: Date.now() + 1,
+              expiresAt: Date.now() + 3600000
+            } as any);
+            if (!idle) {
+              // Past the time another instance's revocation can be missed
+              await new Promise(resolve => setTimeout(resolve, 1100));
+              if (trigger === "event") {
+                await Course.ref("live").patch({ name: "live" } as any);
+              } else {
+                const query = client.iterate({ query: `{ Course(uuid:"live") { name } }` });
+                await assert.rejects(query.next(), (error: any) => error.code === 4401);
+              }
+            }
+            const late = new Promise<any>(resolve => (timer = setTimeout(() => resolve("still open"), 12000)));
+            const event = await Promise.race([closed, late]);
+            assert.strictEqual(event.code, 4401, `${credential} ${trigger} ${event}`);
+            assert.strictEqual(event.reason, "Session ended");
+            assert.strictEqual(((await next) as any).error?.code, 4401, "nothing is delivered after the revocation");
+            await new Promise(resolve => setTimeout(resolve, 1500));
+            assert.strictEqual(connections, 1, "the client does not try again by itself");
+          } finally {
+            clearTimeout(timer!);
+            await client.dispose();
+          }
+        }
+      }
+    } finally {
+      parameters.connectionCheckInterval = connectionCheckInterval;
+      tokens.revocationCacheTtl = revocationCacheTtl;
+    }
+  }
+
+  @test({ timeout: 90000 })
+  async whatStillRunsIsRefusedOnceTheSessionIsOver() {
+    const parameters: any = useService("SessionManager").getParameters();
+    const tokens = useService("TokenService").getParameters();
+    const { connectionCheckInterval } = parameters;
+    const { revocationCacheTtl } = tokens;
+    parameters.connectionCheckInterval = 1;
+    tokens.revocationCacheTtl = 1;
+    const operations: any = useInstanceStorage().operations;
+    operations["Test.Nested"] = {
+      id: "Test.Nested",
+      service: "SessionManager",
+      method: "getSessionTtl",
+      input: "void",
+      output: "void"
+    };
+    await Course.ref("work").create({ name: "work" } as any);
+    const { canAct } = Course;
+    let caller: any;
+    Course.canAct = (context, action, object) => {
+      caller = context;
+      return canAct(context, action, object);
+    };
+    const attempt = async () => {
+      const refusals: string[] = [];
+      for (const context of [caller, new GraphQLOperationContext(caller, undefined)]) {
+        for (const run of [
+          () => callOperation(context, "Test.Nested"),
+          () => loadModelForAction(Course, "work", context, "get"),
+          () => queryModelWithPermissions(Course, "", context)
+        ]) {
+          await run().catch(error => refusals.push(error.message));
+        }
+      }
+      return refusals;
+    };
+    try {
+      for (const first of ["session", "client"]) {
+        const user = `gql-work-${first}-${Date.now()}`;
+        const client = await this.client(user);
+        const closed = new Promise<any>(resolve => client.on("closed", resolve));
+        try {
+          const iterator = client.iterate<any>({ query: `subscription { Course(uuid:"work") { name } }` });
+          assert.strictEqual((await iterator.next()).value.data.Course.name, "work");
+          iterator.next().catch(() => undefined);
+          assert.deepStrictEqual(await attempt(), []);
+          if (first === "client") {
+            await client.dispose();
+            await closed;
+          }
+          await RevokedAccess.create({
+            key: `user:${user}`,
+            notBefore: Date.now() + 1,
+            expiresAt: Date.now() + 3600000
+          } as any);
+          if (first === "session") {
+            assert.strictEqual((await closed).code, 4401);
+          } else {
+            await new Promise(resolve => setTimeout(resolve, 1100));
+          }
+          assert.deepStrictEqual(await attempt(), Array(6).fill("Session ended"), `${first} first`);
+        } finally {
+          await client.dispose();
+        }
+      }
+    } finally {
+      Course.canAct = canAct;
+      delete operations["Test.Nested"];
+      parameters.connectionCheckInterval = connectionCheckInterval;
+      tokens.revocationCacheTtl = revocationCacheTtl;
+    }
+  }
+
+  @test
+  theGuideShowsTheTestedClient() {
+    const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8").replaceAll("\r\n", "\n");
+    const guide = read("../../../docs/pages/Modules/graphql/Subscriptions.md");
+    assert.ok(guide.includes("```typescript\n" + read("../test/renewing-client.ts") + "```"));
+  }
+
+  @test({ timeout: 90000 })
+  async aClientThatRenewsItsTokenFollowsTheEvents() {
+    const tokens = useService("TokenService");
+    const parameters = tokens.getParameters();
+    const { accessTtl } = parameters;
+    parameters.accessTtl = 2;
+    const user = `gql-renewing-${Date.now()}`;
+    const issue = async () => {
+      const session = new Session();
+      session.login(user, `${user}:email`);
+      return (await tokens.issue(session)).accessToken;
+    };
+    await Course.ref("renewing").create({ name: "renewing" } as any);
+    const emit = (type: string) => (useRepository(Course as any) as any).emit("test", { object_id: "renewing", type });
+    const asked: boolean[] = [];
+    let loggedOut = false;
+    const client = new RenewingClient({
+      url: await this.wsUrl(),
+      maxDelay: 100,
+      getToken: async renew => {
+        asked.push(renew);
+        if (loggedOut) throw new Error("log in again");
+        // Nobody listens between the two connections
+        if (renew) await emit("missed");
+        return issue();
+      }
+    });
+    const received: string[] = [];
+    let opened = 0;
+    let failure: any;
+    const until = async (check: () => boolean) => {
+      for (let i = 0; i < 2000 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.ok(check());
+    };
+    const stop = client.subscribe<any>(
+      { query: "subscription { CoursesEvents { test } }" },
+      {
+        next: ({ data }) => {
+          if (data?.CoursesEvents?.test) received.push(data.CoursesEvents.test.type);
+        },
+        // Sent as soon as the subscription is open
+        subscribed: () => void emit(opened++ ? "after" : "before"),
+        error: error => (failure = error)
+      }
+    );
+    try {
+      await until(() => received.includes("before"));
+      await until(() => received.includes("after"));
+      assert.ok(opened >= 2);
+      assert.deepStrictEqual(asked.slice(0, 2), [false, true]);
+      assert.ok(!received.includes("missed"), "not sent again");
+      // A connection that is cut is opened again too
+      const { length } = asked;
+      for (const socket of (this.service as any).wss.clients) socket.terminate();
+      await until(() => asked.length > length);
+      loggedOut = true;
+      await until(() => failure !== undefined);
+      assert.strictEqual(failure.message, "log in again");
+      stop();
+    } finally {
+      parameters.accessTtl = accessTtl;
       await client.dispose();
     }
   }

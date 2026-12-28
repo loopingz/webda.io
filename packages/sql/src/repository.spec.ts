@@ -95,6 +95,17 @@ describe("SQLRepository", () => {
     expect(sql()).toEqual(["prepare", "SELECT data FROM items WHERE uuid=?1"]);
   });
 
+  it("reads several keys with one statement per group", async () => {
+    const { repo, events } = make();
+    const keys = ["b", "a", ...Array.from({ length: 120 }, (_, i) => `k${i}`), "a"];
+    const items = await repo.getMany(keys);
+    expect(items.map(item => item?.uuid)).toEqual(keys.map(key => (key === "a" ? "a" : undefined)));
+    expect(items[1]).toBeInstanceOf(Item);
+    const reads = events.filter(e => e.q !== "prepare");
+    expect(reads.map(e => e.values!.length)).toEqual([100, 22]);
+    expect(reads[0].q).toMatch(/^SELECT uuid, data FROM items WHERE uuid IN \(\?1, \?2, .*\?100\)$/);
+  });
+
   it("assembles writes from dialect fragments", async () => {
     const { repo, last } = make();
     await repo.update({ uuid: "a", name: "b" });

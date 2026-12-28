@@ -5,7 +5,8 @@ import {
   Session,
   SimpleOperationContext,
   toPublicChunk,
-  WebdaError
+  WebdaError,
+  whileSessionLives
 } from "@webda/core";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { useLog } from "@webda/workout";
@@ -45,6 +46,26 @@ export class McpOperationContext extends SimpleOperationContext {
    * The MCP HTTP request, reduced to its forwarded headers (see McpService `forwardHeaders`)
    */
   protected httpContext?: HttpContext;
+  /**
+   * Why the session is over
+   */
+  private sessionError?: Error;
+
+  /**
+   * Whether the client cancelled the call
+   * @returns true when nobody waits for the result
+   */
+  get isCancelled(): boolean {
+    return this.signal?.aborted === true;
+  }
+
+  /**
+   * The session of the caller is over, or its right to call the operation: the next chunk throws
+   * @param error - why
+   */
+  endSession(error: Error): void {
+    this.sessionError = error;
+  }
 
   /**
    * Set the HTTP context
@@ -74,6 +95,9 @@ export class McpOperationContext extends SimpleOperationContext {
   write(output: any, encoding?: any, cb?: any): boolean {
     if (!this.getExtension("operationStreaming")) {
       return super.write(output, encoding, cb);
+    }
+    if (this.sessionError) {
+      throw this.sessionError;
     }
     if (this.signal?.aborted) {
       // Throwing ends callOperation's for-await loop, which calls the generator's return()
@@ -180,7 +204,7 @@ export async function runOperation(
     // a copy: HttpContext.getUniqueHeader pops multi-valued headers
     ctx.setHttpContext(new HttpContext(hostname, "POST", uri, protocol, port, { ...headers }));
   }
-  await callOperation(ctx, operationId);
+  await whileSessionLives(ctx, () => callOperation(ctx, operationId));
   if (ctx.getExtension("operationStreaming")) {
     return { value: ctx.chunks, streamed: true };
   }
@@ -260,9 +284,29 @@ export function toToolResult(
 }
 
 /**
- * Convert an error into an MCP tool error result.
- * Client errors (4xx) are returned so the agent can correct its input, a server too busy so that it can try again;
- * anything else is logged and masked.
+ * Get what a client may read of an error: a client error (4xx), so that it corrects its request, or one that can pass
+ * later, so that it tries again
+ * @param err - the error
+ * @returns its code and message, undefined when it must be masked
+ */
+export function toClientError(err: unknown): { code: string; message: string } | undefined {
+  if (err instanceof WebdaError.CodeError) {
+    const status = err.getResponseCode();
+    return (status >= 400 && status < 500) ||
+      err instanceof MarkdownTimeout ||
+      err instanceof WebdaError.SessionUnverified
+      ? { code: err.getCode(), message: err.message }
+      : undefined;
+  }
+  // The errors of the stores and of the queries (cost, scan, page token) are no WebdaError
+  const { getResponseCode, code } = (err ?? {}) as { getResponseCode?(): number; code?: unknown };
+  return err instanceof Error && getResponseCode?.call(err) === 400
+    ? { code: typeof code === "string" ? code : "BAD_REQUEST", message: err.message }
+    : undefined;
+}
+
+/**
+ * Convert an error into an MCP tool error result: what {@link toClientError} gives, anything else is logged and masked.
  * @param err - the error
  * @returns the tool error result
  */
@@ -273,11 +317,9 @@ export function errorToToolResult(err: unknown): CallToolResult {
   if (WebdaError.isNotFound(err)) {
     return { isError: true, content: [{ type: "text", text: `NOT_FOUND: ${err.message}` }] };
   }
-  if (err instanceof WebdaError.CodeError) {
-    const code = err.getResponseCode();
-    if ((code >= 400 && code < 500) || err instanceof MarkdownTimeout) {
-      return { isError: true, content: [{ type: "text", text: `${err.getCode()}: ${err.message}` }] };
-    }
+  const readable = toClientError(err);
+  if (readable) {
+    return { isError: true, content: [{ type: "text", text: `${readable.code}: ${readable.message}` }] };
   }
   useLog("ERROR", "MCP tool call failed", err);
   return { isError: true, content: [{ type: "text", text: "Internal error" }] };

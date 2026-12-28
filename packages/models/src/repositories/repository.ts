@@ -30,6 +30,27 @@ import type { ModelRefWithCreate } from "../relations.js";
 export const WEBDA_TEST = Symbol("webda_test");
 
 /**
+ * Most keys a repository reads with one request
+ */
+export const GET_MANY_SIZE = 100;
+
+/**
+ * Read objects one by one, for a store that cannot read several keys at once
+ *
+ * A few are read at the same time, and nothing more is read after one that fails.
+ * @param keys - the keys
+ * @param read - reads an object
+ * @returns the objects in the order of the keys
+ */
+export async function readOneByOne<K, V>(keys: K[], read: (key: K) => Promise<V>): Promise<V[]> {
+  const objects: V[] = [];
+  for (let i = 0; i < keys.length; i += 10) {
+    objects.push(...(await Promise.all(keys.slice(i, i + 10).map(read))));
+  }
+  return objects;
+}
+
+/**
  * Core repository interface - every repository must implement this
  *
  * Contains only the essential CRUD operations that work across
@@ -92,6 +113,15 @@ export interface CoreRepository<T extends ModelClass = ModelClass> {
    * @returns
    */
   get(primaryKey: PrimaryKeyType<InstanceType<T>>): Promise<Helpers<InstanceType<T>>>;
+
+  /**
+   * Get several objects by primary key
+   *
+   * The stores that can read them with one request per {@link GET_MANY_SIZE} keys, the others read them one by one.
+   * @param primaryKeys - the primary keys
+   * @returns the objects in the order of the keys, undefined for the ones that do not exist
+   */
+  getMany?(primaryKeys: PrimaryKeyType<InstanceType<T>>[]): Promise<(Helpers<InstanceType<T>> | undefined)[]>;
 
   /**
    * Create data in the store

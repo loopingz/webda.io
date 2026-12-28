@@ -82,6 +82,9 @@ The size and the number of the headers of a request are limited by Node.js (16 K
 send a heartbeat more often than that, as most proxies already require. It does not apply to a connection once it is
 upgraded to a WebSocket. Set `keepAliveTimeout` above the idle timeout of the load balancer in front of the server.
 
+`upgradeTimeout` covers the checks of a WebSocket that `ProxyService` forwards, then its backend has the `timeout` of the
+proxy to accept it.
+
 An HTTP/1 client can send requests without waiting for their answers (pipelining): they run one after the other. The
 server stops reading the connection while more than about 100 of them wait. Until it reads again it does not notice
 that the client left, and `headersTimeout` still runs: a client that pipelines more requests than that behind a long

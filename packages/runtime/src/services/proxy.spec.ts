@@ -884,10 +884,9 @@ class ProxyServiceTest extends WebdaApplicationTest {
     }
     assert.notStrictEqual(answer.headers["keep-alive"], "timeout=77");
     assert.strictEqual(answer.headers["access-control-allow-credentials"], undefined);
-    // The backend does not write the session cookie of the application
+    // The backend does not write the session cookie of the application, which has no session to write here
     const cookies = answer.headers["set-cookie"]!;
-    assert.deepStrictEqual(cookies.filter(c => !c.startsWith("webda=ey")).sort(), ["other=1; Path=/", "webdarling=1"]);
-    assert.strictEqual(cookies.length, 3);
+    assert.deepStrictEqual(cookies.sort(), ["other=1; Path=/", "webdarling=1"]);
     assert.match(String(answer.headers.vary), /Origin/);
     assert.match(String(answer.headers.vary), /Accept/);
     // A backend trusted with the credentials receives them and sets what it wants
@@ -1013,6 +1012,35 @@ class ProxyServiceTest extends WebdaApplicationTest {
       service.filterHeaders({ "set-cookie": ["=webda=nameless", " = x", "=", "novalue", "other=1"] }),
       { "set-cookie": ["novalue", "other=1"] }
     );
+  }
+
+  @test
+  async theBackendHasTheTimeOfTheProxyToAcceptAnUpgrade() {
+    const parameters = (useService("HttpServer" as any) as any).getParameters();
+    const { upgradeTimeout } = parameters;
+    parameters.upgradeTimeout = 60;
+    const proxy = useService("Proxy" as any) as any;
+    const authorize = proxy.authorize;
+    try {
+      assert.strictEqual(await upgrade("/proxy/ws/late"), "upgraded");
+      assert.strictEqual(((await upgrade("/slow/ws/hang")) as Answer).status, 504);
+      // Not the checks made before
+      proxy.authorize = () => new Promise(() => {});
+      await assert.rejects(() => upgrade("/proxy/ws/echo"), /socket hang up|ECONNRESET/);
+    } finally {
+      proxy.authorize = authorize;
+      parameters.upgradeTimeout = upgradeTimeout;
+    }
+  }
+
+  @test
+  async anUpgradeOfAnotherSiteIsRefusedWithoutSession() {
+    const before = this.upgrades.length;
+    const status = async (headers: http.OutgoingHttpHeaders) =>
+      ((await upgrade("/proxy/ws/echo", { ...UPGRADE, ...headers })) as Answer).status;
+    assert.strictEqual(await status({ origin: "http://other.example" }), 403);
+    assert.strictEqual(await status({ "sec-fetch-site": "cross-site" }), 403);
+    assert.strictEqual(this.upgrades.length, before);
   }
 
   @test

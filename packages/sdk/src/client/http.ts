@@ -418,7 +418,8 @@ export class HttpTransport implements Transport {
     socket.onopen = () => {
       for (const message of pending.splice(0)) socket.send(JSON.stringify(message));
     };
-    ctx.signal?.addEventListener("abort", () => socket.close());
+    // With a code of its own: a normal close tells the operation that its input is complete
+    ctx.signal?.addEventListener("abort", () => socket.close(4499, "Aborted"));
     return {
       closed,
       send: message => {

@@ -15,6 +15,9 @@ export const fixtureState = {
   ticksClosed: false,
   floodClosed: false,
   echoCalls: 0,
+  sums: [] as string[],
+  /** How the input of each Fixture.Connect ended */
+  connects: [] as string[],
   release: undefined as undefined | (() => void),
   /** Lets Fixture.Ticks yield past its first tick */
   open() {
@@ -100,13 +103,29 @@ export class GrpcFixtureService extends Service {
   }
 
   /**
+   * An operation whose whole input is optional
+   * @param text - the text
+   * @returns the text
+   */
+  touch(text?: string) {
+    fixtureState.echoCalls++;
+    return { text: text ?? "none", authorization: "" };
+  }
+
+  /**
    * Client stream
    * @param values - the values
    * @returns their sum
    */
   async sum(values: AsyncIterable<{ value: number }>) {
     let total = 0;
-    for await (const v of values) total += v.value;
+    try {
+      for await (const v of values) total += v.value;
+    } catch (err) {
+      fixtureState.sums.push(`cut after ${total}: ${(err as Error).name}`);
+      throw err;
+    }
+    fixtureState.sums.push(`complete ${total}`);
     return { total };
   }
 
@@ -116,6 +135,7 @@ export class GrpcFixtureService extends Service {
    * @returns outgoing frames
    */
   async *connect(frames: AsyncIterable<{ frame: string }>) {
+    let input = "left";
     try {
       yield { frame: `hello ${authorization()}` };
       for await (const f of frames) {
@@ -123,7 +143,12 @@ export class GrpcFixtureService extends Service {
         if (f.frame === "bye") return;
         yield { frame: `echo ${f.frame} ${authorization()}` };
       }
+      input = "complete";
+    } catch (err) {
+      input = (err as Error).name;
+      throw err;
     } finally {
+      fixtureState.connects.push(input);
       fixtureState.connectClosed = true;
     }
   }
@@ -146,6 +171,7 @@ export function registerGrpcFixture(): void {
     type: "object",
     properties: { text: { type: "string" }, authorization: { type: "string" } }
   });
+  schema("Fixture.Touch.input", { type: "object", properties: { text: { type: "string" } } });
   schema("Fixture.Ticks.input", { type: "object", properties: { n: { type: "number" } }, required: ["n"] });
   schema("Fixture.Tick", { type: "object", properties: { index: { type: "number" } }, "x-webda-stream": true });
   schema("Fixture.Value", {
@@ -160,6 +186,7 @@ export function registerGrpcFixture(): void {
   const op = (id: string, method: string, extra: any) =>
     registerOperation(id, { service: "Fixture", method, ...extra });
   op("Fixture.Echo", "echo", { input: "Fixture.Echo.input", output: "Fixture.Echo.output" });
+  op("Fixture.Touch", "touch", { input: "Fixture.Touch.input", output: "Fixture.Echo.output" });
   op("Fixture.Leak", "leak", { input: "Fixture.Echo.input", output: "Fixture.Echo.output" });
   op("Fixture.Flood", "flood", { input: "Fixture.Frame", output: "Fixture.FrameOut" });
   op("Fixture.Abort", "abort", { input: "Fixture.Echo.input", output: "Fixture.Echo.output" });

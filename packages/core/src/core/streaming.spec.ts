@@ -10,7 +10,12 @@ import { ServiceParameters } from "../services/serviceparameters.js";
 import { useApplication } from "../application/hooks.js";
 import { registerSchema } from "../schemas/hooks.js";
 import { useInstanceStorage } from "./instancestorage.js";
-import { registerOperationAuthorizer, unregisterOperationAuthorizer, type OperationAuthorizer } from "./operations.js";
+import {
+  registerOperationAuthorizer,
+  resolveArguments,
+  unregisterOperationAuthorizer,
+  type OperationAuthorizer
+} from "./operations.js";
 import { useCoreEvents } from "../events/events.js";
 import { Session } from "../session/session.js";
 import { InsufficientScope, scopeAuthorizer } from "../services/scopeauthorizer.js";
@@ -123,6 +128,49 @@ class StreamingOperationTest extends WebdaApplicationTest {
       ctx.setExtension("operationInputStream", queue);
     }
     return ctx;
+  }
+
+  @test
+  async aFailedQueueGivesItsItemsThenItsError() {
+    const queue = new AsyncQueue<string>({ size: item => item.length });
+    const waiting = queue.next();
+    queue.push("a");
+    queue.push("b");
+    queue.fail(new Error("cut"));
+    queue.push("dropped");
+    assert.strictEqual((await waiting).value, "a");
+    assert.strictEqual((await queue.next()).value, "b");
+    await assert.rejects(() => queue.next(), /cut/);
+    await assert.rejects(() => queue.next(), /cut/);
+    const discarded = new AsyncQueue<string>();
+    discarded.push("a");
+    discarded.fail(new Error("cut"), true);
+    await assert.rejects(() => discarded.next(), /cut/);
+    // An input that is over stays complete
+    const ended = new AsyncQueue<string>();
+    ended.end();
+    ended.fail(new Error("cut"));
+    assert.strictEqual((await ended.next()).done, true);
+  }
+
+  @test
+  async aCutInputNotAwaitedYetIsNoUnhandledRejection() {
+    const ctx = new StreamCtx();
+    const queue = new AsyncQueue<unknown>();
+    ctx.setExtension("operationInputStream", queue);
+    const [input] = await resolveArguments(ctx, { id: "Stream.Any", input: "void", streaming: "client" } as any);
+    const unhandled: unknown[] = [];
+    const listener = (error: unknown) => unhandled.push(error);
+    process.on("unhandledRejection", listener);
+    try {
+      const message = input.next();
+      queue.fail(new Error("cut"));
+      await new Promise(resolve => setTimeout(resolve, 20));
+      await assert.rejects(() => message, /cut/);
+    } finally {
+      process.off("unhandledRejection", listener);
+    }
+    assert.deepStrictEqual(unhandled, []);
   }
 
   @test

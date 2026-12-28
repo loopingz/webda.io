@@ -8,3 +8,11 @@ updates:
       # Ignore updates to @types/node as we want support for NodeJS LTS
       - dependency-name: "@types/node"
       - dependency-name: "typedoc"
+  # The actions are pinned by commit: without updates they would stay on versions with known vulnerabilities
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      actions:
+        patterns: ["*"]

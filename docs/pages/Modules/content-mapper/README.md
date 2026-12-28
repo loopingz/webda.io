@@ -59,6 +59,9 @@ Patch the installed native `tsc` binary so compound `.model.ts` and `.service.ts
 node node_modules/@webda/content-mapper/lib/patch-tsc.js
 ```
 
+Windows refuses to replace a `tsc.exe` that is running: the patch waits for a few seconds, then fails. Stop the builds in watch
+mode and the TypeScript server of the editor before you run it.
+
 Then register `.model.ts` and `.service.ts` in `tsconfig.json`:
 
 ```jsonc

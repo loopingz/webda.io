@@ -30,9 +30,7 @@ on:
         default: latest
 
 permissions:
-  contents: write
-  # OIDC token for the AWS role that publishes to S3 (no AWS key is stored in GitHub)
-  id-token: write
+  contents: read
 
 concurrency:
   group: docs-deploy-${{ inputs.lane || 'latest' }}
@@ -43,19 +41,24 @@ jobs:
     name: Build and deploy docs
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      # Push to gh-pages
+      contents: write
+      # OIDC token for the AWS role that publishes to S3 (no AWS key is stored in GitHub)
+      id-token: write
     env:
       FORCE_COLOR: 1
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: ${{ (inputs.lane || 'latest') != 'v3' }}
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # Every lane builds on Node 26: the v3 docs depend on mermaid 12, which needs Node 22.12 or newer
           node-version: 26

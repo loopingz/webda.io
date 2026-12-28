@@ -535,7 +535,8 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
     /** replay within the grace: the unused token it was exchanged for, to retire (undefined when never stored) */
     let retired: RefreshToken | undefined;
     /** replay within the reuse interval: another token of the family, the rotated record is left as is */
-    const sibling = !!stored.rotatedAt && now - stored.rotatedAt <= this.parameters.refreshReuseInterval * 1000;
+    const reuseInterval = this.parameters.refreshReuseInterval * 1000;
+    const sibling = reuseInterval > 0 && !!stored.rotatedAt && now - stored.rotatedAt <= reuseInterval;
     if (stored.rotatedAt && !sibling) {
       const unused = await this.unusedSuccessor(stored, now);
       if (!unused.ok) {

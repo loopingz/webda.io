@@ -1,4 +1,5 @@
 import type { Serializer, SerializerContext } from "../serializer";
+import { checkArray } from "./checks";
 
 /**
  * Built-in serializer for Array objects.
@@ -53,6 +54,7 @@ const ArraySerializer: Serializer<any[]> = {
     return { value: objArray, metadata: Object.keys(metadata).length > 0 ? metadata : undefined };
   },
   deserializer: (objArray: any[], metadata: any, context: SerializerContext): any[] => {
+    checkArray("array", objArray);
     const holes = new Set<number>(metadata?.__holes ?? []);
     // Pre-allocate with the correct length so all slots start as holes,
     // then only assign to non-hole indices.
@@ -65,7 +67,7 @@ const ArraySerializer: Serializer<any[]> = {
       let value = objArray[i];
       if (metadata?.[i]) {
         // If reference, postpone deserialization
-        if (context.isReference(value, (val: any) => (array[i] = val))) {
+        if (metadata[i].type === "ref" && context.isReference(value, (val: any) => (array[i] = val))) {
           // Placeholder will be replaced by the resolver after full deserialization
           array[i] = null;
           continue;

@@ -72,6 +72,10 @@ const json2 = serialize(a);          // no "Converting circular structure" error
 const restored3 = deserialize(json2); // restored3.self === restored3
 ```
 
+A plain object is stored as is, unless it has values JSON cannot express or a `$serializer` key of its own: it is then
+stored with its metadata, so it always comes back as itself. The value of a binary type or of a list must be an array:
+`deserialize` refuses anything else.
+
 ## Reference
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/serialize/`.

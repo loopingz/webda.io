@@ -1,4 +1,5 @@
 import type { Serializer, SerializerContext } from "../serializer";
+import { checkArray } from "./checks";
 
 /**
  * Built-in serializer for Map objects.
@@ -48,6 +49,7 @@ const MapSerializer: Serializer<Map<any, any>> = {
     };
   },
   deserializer: (entries: Array<{ k: any; v: any }>, metadata: any, context: SerializerContext): Map<any, any> => {
+    checkArray("Map", entries);
     const map = new Map();
     for (let i = 0; i < entries.length; i++) {
       const { k: rawKey, v: rawValue } = entries[i];
@@ -60,7 +62,7 @@ const MapSerializer: Serializer<Map<any, any>> = {
       }
 
       if (em.v) {
-        if (context.isReference(rawValue, val => map.set(key, val))) {
+        if (em.v.type === "ref" && context.isReference(rawValue, val => map.set(key, val))) {
           map.set(key, null); // placeholder — will be overwritten by resolver
           continue;
         }

@@ -140,6 +140,7 @@ export class ObjectSerializer implements Serializer<any> {
         continue;
       }
       if (
+        metadata[key].type === "ref" &&
         context.isReference(obj[key], (value: any) => {
           res[key] = value; // Assign to the result object
         })

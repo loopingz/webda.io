@@ -1,4 +1,5 @@
 import type { Serializer, SerializerContext } from "../serializer";
+import { checkArray } from "./checks";
 
 /**
  * Built-in serializer for Set objects.
@@ -31,12 +32,13 @@ const SetSerializer: Serializer<Set<any>> = {
     return { value: objSet, metadata: Object.keys(metadata).length > 0 ? metadata : undefined };
   },
   deserializer: (objSet: any[], metadata: any, context: SerializerContext): Set<any> => {
+    checkArray("Set", objSet);
     const set = new Set();
     let i = 0;
     for (let value of objSet) {
       if (metadata[i]) {
         // If reference, postpone deserialization
-        if (context.isReference(value, (val: any) => set.add(val))) {
+        if (metadata[i].type === "ref" && context.isReference(value, (val: any) => set.add(val))) {
           continue;
         }
         const serializer = context.getSerializer(metadata[i].type);

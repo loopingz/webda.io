@@ -1,4 +1,5 @@
 import type { Serializer } from "../serializer";
+import { checkBytes } from "./checks";
 
 /**
  * Built-in serializer for ArrayBuffer objects.
@@ -25,12 +26,7 @@ const ArrayBufferSerializer: Serializer = {
     return { value: Array.from(buffer) };
   },
   deserializer: (obj: any) => {
-    const res = new ArrayBuffer(obj.length);
-    const view = new Uint8Array(res);
-    for (let i = 0; i < obj.length; i++) {
-      view[i] = obj[i];
-    }
-    return res;
+    return Uint8Array.from(checkBytes("ArrayBuffer", obj)).buffer;
   }
 };
 

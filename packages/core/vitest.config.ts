@@ -83,6 +83,7 @@ export default defineConfig({
       "src/services/debugsmssender.spec.ts",
       "src/services/domainservice.spec.ts",
       "src/services/domainservice-behaviors.spec.ts",
+      "src/services/domainservice-exposure.spec.ts",
       "src/services/domainservice-permissions.spec.ts",
       "src/services/domainservice-sanitize.spec.ts",
       "src/services/domainservice-compositekey.spec.ts",

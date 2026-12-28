@@ -141,13 +141,11 @@ class Course extends DefaultTestModel {
   >;
 
   /**
-   * Allow all actions on courses.
+   * Allow all actions on courses: the static form, as the parent class decides with it.
    *
-   * @param ctx - the operation context
-   * @param _action - the action to check
    * @returns true
    */
-  async canAct(ctx: OperationContext<any, any>, _action: string): Promise<string | boolean> {
+  static canAct(): boolean {
     return true;
   }
 

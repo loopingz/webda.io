@@ -1477,14 +1477,14 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     }
     assert.ok("Me" in this.service.schema.getQueryType().getFields());
     // A model can be excluded
-    const excluded = (parameters as any).excludedModels;
-    (parameters as any).excludedModels = [...excluded, "WebdaDemo/Computer"];
+    const { models } = parameters;
+    parameters.models = [...models, "!WebdaDemo/Computer"];
     try {
       this.service.generateSchema();
       assert.ok(!("Computer" in this.service.schema.getQueryType().getFields()));
       assert.ok("Course" in this.service.schema.getQueryType().getFields());
     } finally {
-      (parameters as any).excludedModels = excluded;
+      parameters.models = models;
       this.service.generateSchema();
     }
     // Schemas that need a default type

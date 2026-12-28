@@ -1,5 +1,6 @@
 {
   "$schema": "https://webda.io/schemas/webda.module.v4.json",
+  "namespace": "Webda",
   "beans": {},
   "deployers": {},
   "moddas": {},
@@ -54,7 +55,8 @@
         "Aggregated"
       ],
       "PrimaryKey": [],
-      "Identifier": "Webda/Model"
+      "Identifier": "Webda/Model",
+      "Abstract": true
     },
     "Webda/UuidModel": {
       "Plural": "UuidModels",

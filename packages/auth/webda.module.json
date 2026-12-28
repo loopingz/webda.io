@@ -139,7 +139,7 @@
             "type": "boolean"
           },
           "cacheTtl": {
-            "default": 60000,
+            "default": 5000,
             "description": "How long a certificate resolved to a user is remembered, in milliseconds (0 disables the cache)",
             "type": "number"
           },

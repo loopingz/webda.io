@@ -104,8 +104,8 @@ class OAuthProviderTest extends AuthTest {
    * @param params - query parameters
    * @param https - https request
    * @param prefix - path prefix of the deployment (API Gateway stage, path-stripping proxy)
-   * @param sent - request headers
    * @param host - host of the request
+   * @param sent - request headers
    * @returns the redirect
    */
   async route(
@@ -114,8 +114,8 @@ class OAuthProviderTest extends AuthTest {
     params: any = {},
     https: boolean = false,
     prefix: string = "",
-    sent: Record<string, string> = {},
-    host: string = "localhost"
+    host: string = "localhost",
+    sent: Record<string, string> = {}
   ): Promise<RouteResult> {
     const path = `${prefix}${method === "login" ? "/auth/fake" : "/auth/fake/callback"}`;
     browser.paths ??= {};
@@ -171,6 +171,7 @@ class OAuthProviderTest extends AuthTest {
       { ...(redirect ? { redirect } : {}), link },
       false,
       "",
+      "localhost",
       from
     );
     assert.ok(location.startsWith("https://idp.example/authorize?"), location);
@@ -288,6 +289,59 @@ class OAuthProviderTest extends AuthTest {
     // An encoded slash in the query is not a path
     assert.ok(await this.start(await this.browser(), "https://app.example.com/after?next=%2Fhome"));
     assert.strictEqual(this.fake.calls.length, 0);
+  }
+
+  @test
+  async aNewLoginIsAskedOfTheProvider() {
+    const asked: any[] = [];
+    const original = this.fake.getAuthorizationUrl;
+    this.fake.getAuthorizationUrl = async (request: any) => {
+      asked.push(request.prompt);
+      return original.call(this.fake, request);
+    };
+    try {
+      for (const prompt of ["login", "none", undefined]) await this.route(await this.browser(), "login", { prompt });
+    } finally {
+      this.fake.getAuthorizationUrl = original;
+    }
+    assert.deepStrictEqual(asked, ["login", undefined, undefined]);
+    // A user already logged in who comes back from the provider has a new login
+    const browser = await this.browser();
+    const login = async () =>
+      this.route(browser, "callback", { code: "again,,0", state: (await this.start(browser)).state });
+    await login();
+    browser.ctx.getSession().authAt = Date.now() - 3600_000;
+    const before = Date.now();
+    await login();
+    assert.ok(browser.ctx.getSession().authAt! >= before);
+  }
+
+  @test
+  async anotherAccountOfTheProviderHasItsOwnSession() {
+    const known = await this.browser();
+    const visit = async (browser: Browser, sub: string) => {
+      const { state } = query((await this.route(browser, "login", { prompt: "login" })).location);
+      const { location } = await this.route(browser, "callback", { code: `${sub},${sub}@x.com,1`, state });
+      assert.strictEqual(location, OK, sub);
+      return browser.ctx.getCurrentUserId();
+    };
+    const other = await visit(known, "own2");
+    const browser = await this.browser();
+    const user = await visit(browser, "own1");
+    const idents = async () => (await Ident.query("_user = ?", [user])).results.map(i => i.getUUID()).sort();
+    const before = await idents();
+    for (const age of [0, 3600_000]) {
+      // Of nobody yet, then of another user; however old the login of the session is
+      for (const sub of [`own3${age}`, "own2"]) {
+        assert.strictEqual(await visit(browser, "own1"), user);
+        browser.ctx.getSession().authAt = Date.now() - age;
+        const chosen = await visit(browser, sub);
+        assert.notStrictEqual(chosen, user, sub);
+        if (sub === "own2") assert.strictEqual(chosen, other);
+        assert.ok(browser.ctx.getSession().authAt! > Date.now() - 1800_000);
+      }
+    }
+    assert.deepStrictEqual(await idents(), before);
   }
 
   @test
@@ -510,11 +564,11 @@ class OAuthProviderTest extends AuthTest {
   @test
   async theCallbackIsNeverBuiltFromTheHostOfTheRequest() {
     const login = async (host: string) =>
-      this.route(await this.browser(), "login", { redirect: "https://app.example.com/after" }, true, "", {}, host);
+      this.route(await this.browser(), "login", { redirect: "https://app.example.com/after" }, true, "", host);
     // The user is told, without the reason nor the address
     for (const host of ["other.example.com", "[::1", "other.example.com, localhost"]) {
       const refused = await login(host);
-      const callback = await this.route(await this.browser(), "callback", { code: "x" }, true, "", {}, host);
+      const callback = await this.route(await this.browser(), "callback", { code: "x" }, true, "", host);
       for (const res of [refused, callback]) {
         assert.strictEqual(res.location, undefined);
         assert.strictEqual(res.cookie, undefined, "no login is started");
@@ -854,10 +908,12 @@ class OAuthProviderTest extends AuthTest {
     assert.strictEqual(browser.ctx.getCurrentUserId(), userA);
     assert.strictEqual(await ownerOf("bc"), userA);
     // Another site, or nobody to link to
-    const refused = await this.route(browser, "login", { link: "1" }, false, "", { "sec-fetch-site": "cross-site" });
+    const refused = await this.route(browser, "login", { link: "1" }, false, "", "localhost", {
+      "sec-fetch-site": "cross-site"
+    });
     assert.strictEqual(refused.location, `${KO}?reason=LINK_NOT_ALLOWED`);
     assert.strictEqual(refused.cookie, undefined);
-    const other = await this.route(browser, "login", {}, false, "", { "sec-fetch-site": "cross-site" });
+    const other = await this.route(browser, "login", {}, false, "", "localhost", { "sec-fetch-site": "cross-site" });
     assert.ok(other.location.startsWith("https://idp.example/"));
     // An older browser says nothing: the page must be one of the application
     for (const [headers, allowed] of [
@@ -868,19 +924,21 @@ class OAuthProviderTest extends AuthTest {
       [{ referer: "http://localhost/profile" }, true],
       [{ origin: "https://evil.example", referer: "https://app.example.com/profile" }, false]
     ] as [Record<string, string>, boolean][]) {
-      const { location } = await this.route(browser, "login", { link: "1" }, false, "", headers);
+      const { location } = await this.route(browser, "login", { link: "1" }, false, "", "localhost", headers);
       assert.strictEqual(location.startsWith("https://idp.example/"), allowed, JSON.stringify(headers));
       if (!allowed) assert.strictEqual(location, `${KO}?reason=LINK_NOT_ALLOWED`);
     }
     const parameters: any = this.fake.getParameters();
     const { authorized_uris } = parameters;
     delete parameters.authorized_uris;
-    const own = await this.route(browser, "login", { link: "1" }, false, "", { referer: "http://localhost/" });
+    const own = await this.route(browser, "login", { link: "1" }, false, "", "localhost", {
+      referer: "http://localhost/"
+    });
     parameters.authorized_uris = authorized_uris;
     assert.ok(own.location.startsWith("https://idp.example/"));
     // No HTTP request, no other site
     assert.strictEqual((this.fake as any).isForeignLink({}, false), false);
-    const anonymous = await this.route(await this.browser(), "login", { link: "1" }, false, "", {
+    const anonymous = await this.route(await this.browser(), "login", { link: "1" }, false, "", "localhost", {
       "sec-fetch-site": "same-origin"
     });
     assert.strictEqual(anonymous.location, `${KO}?reason=LOGIN_REQUIRED`);

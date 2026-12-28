@@ -18,6 +18,7 @@ import { AzureFunctionServer, AzureFunctionServerParameters } from "./functionse
 import { createAzureHandlers, registerAzureFunctions } from "../deployers/functions-entrypoint.js";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { QueryCostError } from "@webda/ql";
 
 const runtime = vi.hoisted(() => ({
   execute: vi.fn(),
@@ -307,6 +308,8 @@ class FunctionServerTest extends AzureTest {
       [new WebdaError.Redirect("/redirect"), 302],
       [new WebdaError.NotFound("missing"), 404],
       [418, 418],
+      [new QueryCostError(50), 400],
+      [new WebdaError.ServiceUnavailable("later"), 503],
       [new Error("private"), 500]
     ]) {
       runtime.execute.mockRejectedValueOnce(error);

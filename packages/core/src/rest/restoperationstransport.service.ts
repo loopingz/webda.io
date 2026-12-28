@@ -440,7 +440,7 @@ export class RESTOperationsTransport<
         ws.close(code, reason);
         return;
       }
-      const status = typeof err?.getResponseCode === "function" ? err.getResponseCode() : undefined;
+      const status = WebdaError.getErrorStatus(err);
       if ((status >= 400 && status < 500) || err instanceof MarkdownTimeout) {
         ws.close(4000 + status, truncateUtf8(String(err.message ?? "Error"), 123));
         return;

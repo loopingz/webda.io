@@ -946,7 +946,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
     const path = this.getRequestPath(context);
     const operationId = meta.operationId ?? (context.getExtension?.("operation") as string | undefined);
     const statusCode = meta.error
-      ? ((meta.error as any).getResponseCode?.() ?? 500)
+      ? (WebdaError.getErrorStatus(meta.error) ?? 500)
       : ((context as WebContext).statusCode ?? 200);
     const errorCode = (meta.error as any)?.code as string | undefined;
 

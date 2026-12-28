@@ -809,10 +809,10 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       input.fail(new WebdaError.OperationCancelledError(), true);
       // The server is too busy, or cannot check the session: not an error of the operation
       const unavailable = err instanceof MarkdownTimeout || err instanceof WebdaError.SessionUnverified;
-      if (!unavailable && !(err?.getResponseCode?.() < 500)) useLog("ERROR", `[gRPC ${opId}] handler threw:`, err);
+      if (!unavailable && (WebdaError.getErrorStatus(err) ?? 500) >= 500)
+        useLog("ERROR", `[gRPC ${opId}] handler threw:`, err);
       // Only client errors (4xx) and an unavailable server carry their message: anything else may leak internals
-      const code = err?.getResponseCode?.();
-      const visible = unavailable || (typeof code === "number" && code >= 400 && code < 500);
+      const visible = unavailable || WebdaError.isClientError(err);
       stream.sendError(this.errorToGrpcStatus(err), visible ? err.message || "Bad request" : "Internal server error");
     } finally {
       deadlines.clear();
@@ -842,7 +842,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
    */
   private errorToGrpcStatus(err: any): number {
     if (err instanceof MarkdownTimeout) return GrpcStatus.UNAVAILABLE;
-    const code = err?.getResponseCode?.();
+    const code = WebdaError.getErrorStatus(err);
     switch (code) {
       case 400:
         return GrpcStatus.INVALID_ARGUMENT;

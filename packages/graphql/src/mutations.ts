@@ -101,15 +101,14 @@ export function operationError(err: unknown): GraphQLError {
       extensions: { code: "BAD_USER_INPUT", ...(err.details === undefined ? {} : { details: err.details }) }
     });
   }
-  if (err instanceof WebdaError.CodeError && err.getResponseCode() >= 400 && err.getResponseCode() < 500) {
-    return new GraphQLError(err.message, { extensions: { code: "OPERATION_REFUSED" } });
+  if (WebdaError.isClientError(err)) {
+    // The errors of the stores and of the queries (cost, scan, page token) are no WebdaError
+    const code =
+      err.getResponseCode() === 400 && !(err instanceof WebdaError.CodeError) ? "BAD_USER_INPUT" : "OPERATION_REFUSED";
+    return new GraphQLError(err.message, { extensions: { code } });
   }
   if (err instanceof MarkdownTimeout || err instanceof WebdaError.SessionUnverified) {
     return new GraphQLError(err.message, { extensions: { code: err.getCode() } });
-  }
-  // The errors of the stores and of the queries (cost, scan, page token) are no WebdaError
-  if (err instanceof Error && (err as { getResponseCode?(): number }).getResponseCode?.() === 400) {
-    return new GraphQLError(err.message, { extensions: { code: "BAD_USER_INPUT" } });
   }
   const id = randomUUID();
   useLog("ERROR", `GraphQL operation failed (error ${id}):`, err);

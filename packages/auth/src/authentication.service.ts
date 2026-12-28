@@ -1418,7 +1418,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
             upgraded = await upgradeIdent(ident, IdentModel);
           } catch (err) {
             // A refused record (conflict, invalid key) must not hide the others; a store failure is not a refusal
-            if (!(err instanceof WebdaError.HttpError) || err.getResponseCode() >= 500) throw err;
+            if (!WebdaError.isHttpError(err) || err.getResponseCode() >= 500) throw err;
             // Kept for the operator (`webda auth migrate` reports it): the account stays usable meanwhile
             this.log("WARN", `v3 ident ${ident.getLegacyUID()} cannot be upgraded: skipped (${err.message})`);
             continue;

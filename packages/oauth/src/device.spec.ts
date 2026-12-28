@@ -622,6 +622,19 @@ class DeviceFlowTest extends OAuthTest {
   }
 
   @test
+  async oneIPv6NetworkIsOneAddress() {
+    const start = () => this.form("/oauth/device_authorization", { client_id: "webda-cli", scope: "Task.*" });
+    for (let i = 1; i <= 20; i++) {
+      this.clientIp = `2001:db8:1:2::${i}`;
+      assert.strictEqual((await start()).status, 200);
+    }
+    this.clientIp = "2001:db8:1:2::21";
+    assert.strictEqual((await start()).status, 429);
+    this.clientIp = "2001:db8:1:3::1";
+    assert.strictEqual((await start()).status, 200);
+  }
+
+  @test
   async deletedUserGetsNoToken() {
     const users = new Set(["u1"]);
     registerUserResolver({ resolve: async (id: string) => (users.has(id) ? { id } : undefined) } as any);

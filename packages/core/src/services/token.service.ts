@@ -4,14 +4,13 @@ import * as WebdaError from "../errors/errors.js";
 import { Service } from "./service.js";
 import { ServiceParameters } from "./serviceparameters.js";
 import { useCrypto } from "./cryptoservice.service.js";
-import { readMany, useService } from "../core/hooks.js";
+import { runAsSystem } from "../contexts/execution.js";
+import { readMany, useService, useUserResolver } from "../core/hooks.js";
 import { RefreshToken } from "../models/refreshtoken.model.js";
 import { RevokedAccess } from "../models/revokedaccess.model.js";
 import { readInGroups } from "../session/groupedreads.js";
 import { covers, formatScope, InvalidScope, parseScope, type Scope } from "../session/scope.js";
-import { useUserResolver } from "../core/hooks.js";
 import { registerOperationAuthorizer } from "../core/operations.js";
-import { runAsSystem } from "../contexts/execution.js";
 import { scopeAuthorizer } from "./scopeauthorizer.js";
 import { MfaState, type MfaVerification, Session } from "../session/session.js";
 import { rememberUser } from "../session/user.js";
@@ -152,6 +151,8 @@ export interface AccessClaims {
   mfaVerifications?: Record<string, MfaVerification>;
   /** When the session was authenticated (ms): checked against the user's last password change */
   authAt?: number;
+  /** When the user logged in, seconds, in the tokens issued to an OAuth client (RFC 9068 §2.2.1) */
+  auth_time?: number;
   /** Whether the user has an object: the token ends with it, see {@link Session.hadUser} */
   usr?: boolean;
   /** Audience: the bound resource, or {@link ACCESS_AUDIENCE} */
@@ -359,7 +360,8 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
       iatMs: Date.now(),
       ...(session.hadUser ? { usr: true } : {}),
       ...(scope !== undefined ? { scope } : {}),
-      ...(options.clientId ? { client_id: options.clientId } : {})
+      ...(options.clientId ? { client_id: options.clientId } : {}),
+      ...(options.clientId && session.authAt !== undefined ? { auth_time: Math.floor(session.authAt / 1000) } : {})
     };
     const accessToken = await useCrypto().jwtSign(claims, {
       audience,

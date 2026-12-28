@@ -201,6 +201,7 @@ describe("Redactor strings", () => {
      * Tell if the time of a function grows faster than what it reads
      *
      * The time that counts is the one of the processor, the lowest of a few runs: other programs do not change it much
+     * Its clock can tick every 16 ms only, a shorter time says nothing
      * @param run - the function
      * @param text - what it reads
      * @returns true if four times the text takes more than eight times the time: sixteen is a square
@@ -216,9 +217,9 @@ describe("Redactor strings", () => {
         });
         return Math.min(...times);
       };
-      return [1, 2, 3, 4, 5].every(() => measure(text.length) > 8 * Math.max(measure(text.length / 4), 100));
+      return [1, 2, 3, 4, 5].every(() => measure(text.length) > 8 * Math.max(measure(text.length / 4), 16000));
     };
-    expect(isQuadratic(text => text.replace(/a+b/g, ""), "a".repeat(8e3))).toBe(true);
+    expect(isQuadratic(text => text.replace(/a+b/g, ""), "a".repeat(2.5e4))).toBe(true);
     for (const text of hostile) {
       expect(
         isQuadratic(part => all.redactString(part), text.substring(0, 1e5)),

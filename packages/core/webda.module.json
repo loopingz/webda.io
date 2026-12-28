@@ -3009,6 +3009,9 @@
         "_throttle": {
           "type": "IdentThrottle"
         },
+        "_lastRecoverySentAt": {
+          "type": "number"
+        },
         "_loginAttempts": {
           "type": "number"
         },
@@ -3041,10 +3044,6 @@
               "additionalProperties": false,
               "description": "Email sending throttle state of an ident (login failures are top-level `Ident` attributes)",
               "properties": {
-                "lastRecoverySentAt": {
-                  "description": "Timestamp of the last recovery link sent: a registration link never delays it",
-                  "type": "number"
-                },
                 "lastSentAt": {
                   "description": "Timestamp of the last email sent on a request anyone can make (registration, recovery)",
                   "type": "number"
@@ -3061,6 +3060,11 @@
           "properties": {
             "_lastLoginAttemptAt": {
               "description": "Timestamp (ms) of the last counted login attempt",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_lastRecoverySentAt": {
+              "description": "Timestamp (ms) of the last recovery link sent: a registration link never delays it\n\nTop-level so that a write can be conditioned on it: of concurrent requests, only one sends a mail",
               "readOnly": true,
               "type": "number"
             },
@@ -3130,10 +3134,6 @@
               "additionalProperties": false,
               "description": "Email sending throttle state of an ident (login failures are top-level `Ident` attributes)",
               "properties": {
-                "lastRecoverySentAt": {
-                  "description": "Timestamp of the last recovery link sent: a registration link never delays it",
-                  "type": "number"
-                },
                 "lastSentAt": {
                   "description": "Timestamp of the last email sent on a request anyone can make (registration, recovery)",
                   "type": "number"
@@ -3205,10 +3205,6 @@
               "additionalProperties": false,
               "description": "Email sending throttle state of an ident (login failures are top-level `Ident` attributes)",
               "properties": {
-                "lastRecoverySentAt": {
-                  "description": "Timestamp of the last recovery link sent: a registration link never delays it",
-                  "type": "number"
-                },
                 "lastSentAt": {
                   "description": "Timestamp of the last email sent on a request anyone can make (registration, recovery)",
                   "type": "number"
@@ -3229,6 +3225,11 @@
             },
             "_lastLoginAttemptAt": {
               "description": "Timestamp (ms) of the last counted login attempt",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_lastRecoverySentAt": {
+              "description": "Timestamp (ms) of the last recovery link sent: a registration link never delays it\n\nTop-level so that a write can be conditioned on it: of concurrent requests, only one sends a mail",
               "readOnly": true,
               "type": "number"
             },

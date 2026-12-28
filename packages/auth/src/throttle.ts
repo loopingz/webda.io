@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Ident, IdentThrottle } from "@webda/core";
 // Generic attempt counting lives in core, shared with the MFA behavior
-export { countAttempt, uncountAttempt, type ThrottleParameters } from "@webda/core";
+export { countAttempt, isConditionFailure, uncountAttempt, type ThrottleParameters } from "@webda/core";
 
 /** Login failure state of an ident: its top-level `_loginAttempts` / `_lastLoginAttemptAt` attributes */
 export type LoginAttempts = Pick<Ident, "_loginAttempts" | "_lastLoginAttemptAt">;

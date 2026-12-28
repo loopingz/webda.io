@@ -35,7 +35,7 @@ export function attemptDelay(attempts: number, params: ThrottleParameters = {}):
  * @param err - error thrown by the write
  * @returns true for a failed condition, false for any other failure
  */
-function isConditionFailure(err: any): boolean {
+export function isConditionFailure(err: any): boolean {
   return /condition/i.test(`${err?.name} ${err?.code} ${err?.message}`);
 }
 

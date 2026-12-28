@@ -20,8 +20,6 @@ export interface IdentThrottle {
   lastSentAt?: number;
   /** Timestamp of the last verification email sent on the request of a logged user */
   lastVerifySentAt?: number;
-  /** Timestamp of the last recovery link sent: a registration link never delays it */
-  lastRecoverySentAt?: number;
 }
 
 /** Raised for malformed ident keys (400 INVALID_IDENT) */
@@ -69,6 +67,13 @@ export class Ident extends Model {
    * @readOnly
    */
   _throttle: IdentThrottle = {};
+  /**
+   * Timestamp (ms) of the last recovery link sent: a registration link never delays it
+   *
+   * Top-level so that a write can be conditioned on it: of concurrent requests, only one sends a mail
+   * @readOnly
+   */
+  _lastRecoverySentAt?: number;
   /**
    * Login attempts counted since the last successful login
    *

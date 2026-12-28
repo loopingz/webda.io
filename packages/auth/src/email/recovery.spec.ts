@@ -419,6 +419,88 @@ class RecoveryTest extends EmailTest {
   }
 
   @test
+  async recoveryLinkNeverOutlivedByItsThrottle() {
+    const email = "again@x.com";
+    await this.op("Auth.Email.Register", { email, password: "longenough" });
+    await this.flush();
+    this.mailer.sent = [];
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now");
+    // Read before any of the concurrent requests writes
+    const provider: any = this.email;
+    const getIdent = provider.getIdent.bind(provider);
+    provider.getIdent = async (address: string) => {
+      const ident = await getIdent(address);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      return ident;
+    };
+    const mailsAt = async (minutes: number) => {
+      clock.mockReturnValue(start + minutes * 60000);
+      const ask = () => this.op("Auth.Password.StartRecovery", { email });
+      assert.deepStrictEqual(await Promise.all([ask(), ask(), ask()]), [undefined, undefined, undefined]);
+      await this.flush();
+      return this.mailer.sent.splice(0).length;
+    };
+    const { throttle } = this.email.getParameters();
+    try {
+      assert.strictEqual(await mailsAt(1), 1);
+      // The link still works: no other mail
+      assert.strictEqual(await mailsAt(60), 0);
+      // It is dead, long before the 4 hours of the other mails
+      assert.strictEqual(throttle.resendDelay, 14400000);
+      assert.strictEqual(await mailsAt(62), 1);
+      assert.strictEqual(await mailsAt(121), 0);
+      // A shorter delay is kept
+      throttle.resendDelay = 60000;
+      assert.strictEqual(await mailsAt(124), 1);
+      // A store that fails is not a concurrent request
+      const ident = await getIdent(email);
+      const ref = ident.ref();
+      ident.ref = () => ref;
+      ref.patch = async () => assert.fail("store unavailable");
+      provider.getIdent = async () => ident;
+      clock.mockReturnValue(start + 200 * 60000);
+      await assert.rejects(() => this.op("Auth.Password.StartRecovery", { email }), /store unavailable/);
+    } finally {
+      throttle.resendDelay = 14400000;
+      delete provider.getIdent;
+      clock.mockRestore();
+    }
+  }
+
+  @test
+  async closedRegistrationMailsNoRegisterLink() {
+    const parameters = this.auth.getParameters();
+    const start = () => this.op("Auth.Email.StartVerification", { email: "closed@x.com" });
+    parameters.registration = false;
+    const read = vi.spyOn(this.email as any, "getIdent");
+    try {
+      assert.strictEqual(await start(), undefined);
+      await this.flush();
+      assert.deepStrictEqual(this.mailer.sent, []);
+      // Same answer for every address, known or not: none is looked up
+      assert.strictEqual(read.mock.calls.length, 0);
+      // A logged user still verifies an address
+      const ctx = await this.ctx();
+      parameters.registration = true;
+      await this.op("Auth.Email.Register", { email: "open@x.com", password: "longenough" }, ctx);
+      parameters.registration = false;
+      await this.flush();
+      this.mailer.sent = [];
+      await this.op("Auth.Email.StartVerification", { email: "more@x.com" }, ctx);
+      assert.strictEqual(this.mailer.sent.length, 1);
+    } finally {
+      parameters.registration = true;
+      read.mockRestore();
+    }
+    // It did not count either
+    this.mailer.sent = [];
+    await start();
+    await this.flush();
+    assert.strictEqual(this.mailer.sent.length, 1);
+  }
+
+  @test
   async recoveryDoesNotLeak() {
     assert.strictEqual(await this.op("Auth.Password.StartRecovery", { email: "ghost@x.com" }), undefined);
     await this.flush();

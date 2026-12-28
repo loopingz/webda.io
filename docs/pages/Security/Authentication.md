@@ -216,7 +216,10 @@ logged-out browser, cannot verify anything.
 - `Auth.Email.Register` in `before` mode without a token answers `{ status: "verification_sent" }` and sends the
   register link like a logged-out `Auth.Email.StartVerification`: in the background, at most once per
   `throttle.resendDelay` per address (further calls are silently ignored), never for a verified email
-- the recovery mails have their own `throttle.resendDelay` count too: a register link asked by anybody never delays them
+- the recovery mails have their own count too: a register link asked by anybody never delays them. The next one is sent
+  after `throttle.resendDelay` or the hour the link lives, whichever is shorter
+- with `registration: false`, a logged-out `Auth.Email.StartVerification` answers the same and sends nothing
+
 - `Auth.Email.StartVerification` while logged in emails a link for the current account; the ident only becomes yours
   when `Auth.Email.Verify` is called by that same session. It is refused (`IDENT_LINKED_ELSEWHERE`) for an address
   another user verified. These mails have their own `throttle.resendDelay` count: they never delay a register link

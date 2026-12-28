@@ -45,8 +45,16 @@ import {
   Throttled,
   TokenInvalid
 } from "../errors.js";
-import { signEmailToken, verifyEmailToken } from "./tokens.js";
-import { canSend, countAttempt, markSent, NetworkShares, PhantomAttempts, uncountAttempt } from "../throttle.js";
+import { EMAIL_TOKEN_TTL, signEmailToken, verifyEmailToken } from "./tokens.js";
+import {
+  canSend,
+  countAttempt,
+  isConditionFailure,
+  markSent,
+  NetworkShares,
+  PhantomAttempts,
+  uncountAttempt
+} from "../throttle.js";
 
 /** When the email is verified relative to account creation */
 export type VerificationMode = "before" | "after" | "none";
@@ -1046,10 +1054,12 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
 
   /**
    * Logged-out link: a register link is emailed, without awaiting the mail, only for an email nobody proved and
-   * whose send throttle allows it; anything else is silently ignored
+   * whose send throttle allows it; anything else is silently ignored, and everything while the registration is closed
    * @param normalized - normalised email
    */
   protected async sendUnownedLink(normalized: string): Promise<void> {
+    // The link could only fail; same answer for every email, before reading anything about it
+    if (!useAuthentication().getParameters().registration) return;
     const link = await runAsSystem(() => this.prepareLink(normalized, undefined));
     if (!link) return;
     const { token, ...notes } = link;
@@ -1295,21 +1305,30 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       return !!ident?.getUser() && (await auth.isStale(ident));
     });
     if (stale) {
-      if (auth.getParameters().registration) await this.sendUnownedLink(normalized);
+      await this.sendUnownedLink(normalized);
       return;
     }
     await runAsSystem(async () => {
       const ident = await this.getIdent(normalized);
-      const { resendDelay } = this.parameters.throttle;
+      // A dead link never holds the next one back
+      const resendDelay = Math.min(this.parameters.throttle.resendDelay, EMAIL_TOKEN_TTL.recover * 1000);
+      const now = Date.now();
       // Counted apart: anybody can have a registration link sent, it must not hold the recovery back
-      if (!ident?.getUser() || !canSend(ident._throttle, resendDelay, undefined, "lastRecoverySentAt")) return;
+      const last = ident?._lastRecoverySentAt;
+      if (!ident?.getUser() || (last && last + resendDelay >= now)) return;
       const user: User | undefined = await useAuthentication()
         .getUserModel()
         .ref(ident.getUser().toString())
         .get()
         .catch(() => undefined);
       if (!user || !(user as any)?.password?.hasPassword()) return;
-      await ident.ref().patch({ _throttle: markSent(ident._throttle, undefined, "lastRecoverySentAt") } as any);
+      try {
+        await ident.ref().patch({ _lastRecoverySentAt: now } as any, "_lastRecoverySentAt" as any, last as any);
+      } catch (err) {
+        // A concurrent request sends the mail
+        if (isConditionFailure(err)) return;
+        throw err;
+      }
       const t = await signEmailToken("recover", {
         email: normalized,
         sub: user.getUUID(),

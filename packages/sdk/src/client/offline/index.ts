@@ -18,6 +18,7 @@ import type {
   WatchEvent,
   WatchRequest
 } from "@webda/offline/client";
+import { encodePrimaryKey } from "../primarykey.js";
 import type { OfflineExtension, WebdaClient } from "../client.js";
 import { Emitter } from "../emitter.js";
 import { SdkError } from "../errors.js";
@@ -414,7 +415,7 @@ export class OfflineSupport
   protected uidOf(model: string, key: string): string {
     const descriptor = this.client!.models[model];
     if (!descriptor || descriptor.primaryKey.length <= 1) return key;
-    return (JSON.parse(key) as string[]).join(descriptor.primaryKeySeparator ?? "_");
+    return encodePrimaryKey(JSON.parse(key) as string[], descriptor.primaryKeySeparator ?? "_");
   }
 
   /**

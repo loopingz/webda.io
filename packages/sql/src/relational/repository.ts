@@ -6,6 +6,7 @@ import {
   useApplication
 } from "@webda/core";
 import type { ModelClass } from "@webda/core";
+import { decodePrimaryKey, encodePrimaryKey } from "@webda/models";
 import * as WebdaQL from "@webda/ql";
 import { KEY_COLUMN, referenceIdentifier } from "@webda/sql-schema";
 import type {
@@ -374,8 +375,8 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
   protected targetKeyCondition(table: TablePlan, relation: RelationPlan, value: unknown): string {
     const targets = table.columns.filter(c => c.role === "target");
     const key = String(value);
-    const parts = targets.length === 1 ? [key] : key.split(relation.keySeparator ?? "_");
-    if (parts.length !== targets.length) {
+    const parts = targets.length === 1 ? [key] : decodePrimaryKey(key, targets.length, relation.keySeparator ?? "_");
+    if (!parts) {
       return "FALSE";
     }
     return targets.map((c, i) => `${this.junctionColumn(table, c.name)} = ${sqlString(parts[i])}`).join(" AND ");
@@ -438,10 +439,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     }
     const separator = relation.keySeparator!;
     const quoted = columns.map(c => this.q(c.name));
-    const parts = (value: unknown): string[] | undefined => {
-      const split = String(value).split(separator);
-      return split.length === columns.length ? split : undefined;
-    };
+    const parts = (value: unknown): string[] | undefined => decodePrimaryKey(String(value), columns.length, separator);
     const equals = (value: unknown): WebdaQL.Expression => {
       const values = parts(value);
       return values
@@ -634,7 +632,13 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     const seen = new Set<string>();
     for (const row of res.rows) {
       const ownerKey = links.map((_, i) => String(row[`_o${i}`])).join("\u0000");
-      const key = table.primaryKey.map(c => String(row[c])).join(table.primaryKeySeparator ?? "_");
+      const key =
+        table.primaryKey.length === 1
+          ? String(row[table.primaryKey[0]])
+          : encodePrimaryKey(
+              table.primaryKey.map(c => row[c]),
+              table.primaryKeySeparator ?? "_"
+            );
       // A map linking twice to the same owner (two keys) is one mapped row
       if (seen.has(`${ownerKey}\u0000\u0000${key}`)) {
         continue;

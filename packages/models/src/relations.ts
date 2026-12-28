@@ -1,4 +1,4 @@
-import { FilterAttributes, ArrayElement } from "@webda/utils";
+import { FilterAttributes, ArrayElement, encodePrimaryKey } from "@webda/utils";
 import {
   isStorable,
   PrimaryKeyType,
@@ -1375,7 +1375,7 @@ export class JunctionLink<T extends Storable, K extends Storable> implements Sto
    * @returns the combined UID string
    */
   getUUID(): string {
-    return `${this.linkA.getPrimaryKey()}_${this.linkB.getPrimaryKey()}`;
+    return encodePrimaryKey([this.linkA.getPrimaryKey(), this.linkB.getPrimaryKey()]);
   }
   /**
    * Return the proxied version of this model (identity for JunctionLink)

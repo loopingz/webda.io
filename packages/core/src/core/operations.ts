@@ -566,6 +566,66 @@ export function parseSubjectKey(
 }
 
 /**
+ * The primary key fields of a model
+ * @param model - the model class
+ * @returns the key fields, `["uuid"]` when the model declares none
+ */
+function primaryKeyFieldsOf(model: any): string[] {
+  let fields: string[] | undefined;
+  try {
+    fields = useModelMetadata(model)?.PrimaryKey;
+  } catch {
+    // A class the application does not know
+  }
+  return fields?.length ? fields : ["uuid"];
+}
+
+/**
+ * Read the primary key of a model as the object of its key fields, whatever form it was received in
+ *
+ * This is the input every transport hands to the operation authorizers for an operation on one object, so a rule
+ * written on a key field sees the same value under the same name on all of them.
+ * @param model - the model class
+ * @param key - a scalar key, an object holding the key fields (a relation, a `getPrimaryKey()` result), or the
+ * string form of a composite key as `getUUID()` writes it
+ * @returns the key fields, or undefined when `key` is not a key of the model
+ */
+export function modelKeyInput(model: any, key: unknown): Record<string, string> | undefined {
+  const pkFields = primaryKeyFieldsOf(model);
+  if (pkFields.length > 1 && typeof key === "string") {
+    try {
+      key = model.getRepository().parseUID(key);
+    } catch {
+      return undefined;
+    }
+  }
+  const parsed = parseSubjectKey(pkFields, key);
+  if (parsed === undefined) {
+    return undefined;
+  }
+  return typeof parsed === "object" ? parsed : { [pkFields[0]]: parsed };
+}
+
+/**
+ * The key of the object an operation is called on, from its leading arguments
+ *
+ * The key fields are the first arguments, one per field in primary key order. A key given whole as the first
+ * argument (an object of the key fields) is accepted too.
+ * @param pkFields - the model primary key fields
+ * @param args - the arguments of the operation
+ * @returns the key, and the arguments that follow it
+ */
+export function splitKeyArguments(pkFields: readonly string[], args: any[]): { key: any; rest: any[] } {
+  if (pkFields.length <= 1 || (typeof args[0] === "object" && args[0] !== null)) {
+    return { key: args[0], rest: args.slice(1) };
+  }
+  return {
+    key: Object.fromEntries(pkFields.map((field, i) => [field, args[i]])),
+    rest: args.slice(pkFields.length)
+  };
+}
+
+/**
  * Context extension holding the subject an operation declared with `setOperationSubject`
  */
 const DECLARED_SUBJECT = "operationSubject";
@@ -644,7 +704,7 @@ export function resolveOperationSubject(
   const pkFields: string[] = operation.context?.pkFields ?? useModelMetadata(model)?.PrimaryKey ?? ["uuid"];
   let key: string | undefined;
   if (instanceOperation) {
-    key = serializeSubjectKey(pkFields, args[0]);
+    key = serializeSubjectKey(pkFields, splitKeyArguments(pkFields, args).key);
   } else if (result instanceof model && typeof (result as any).getPrimaryKey === "function") {
     // Create: the saved object holds the real key (generated, or different from the input)
     key = serializeSubjectKey(pkFields, (result as any).getPrimaryKey());
@@ -1448,10 +1508,10 @@ async function executeOperation(
       if (opDef.static === false) {
         // Instance method — load the model instance as the caller (a missing object and an object the caller may
         // not read answer the same NotFound; a refused method is Forbidden) and call the method on it
-        // The first argument should be the primary key (uuid)
-        const uuid = callArgs[0];
-        const instance = await loadModelForAction(modelClass, uuid, context, method);
-        result = await instance[method](...callArgs.slice(1));
+        // The leading arguments are the primary key, one per key field
+        const { key, rest } = splitKeyArguments(primaryKeyFieldsOf(modelClass), callArgs);
+        const instance = await loadModelForAction(modelClass, key, context, method);
+        result = await instance[method](...rest);
       } else {
         // Static/class method — the model's static canAct is asked without object
         await checkStaticModelPermission(modelClass, context, method);

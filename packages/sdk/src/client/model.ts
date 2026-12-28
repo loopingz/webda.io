@@ -1,3 +1,4 @@
+import { encodePrimaryKey } from "./primarykey.js";
 import type { WebdaClient } from "./client.js";
 import type { ModelClient } from "./model-client.js";
 import type { CallOptions, PrimaryKeyInput, QueryOptions, QueryResult } from "./types.js";
@@ -67,7 +68,12 @@ export class Link<T extends SdkModel = SdkModel> {
 export function targetUid(client: WebdaClient<any>, model: string, data: Record<string, unknown>): string {
   const descriptor = client.models[model];
   const primaryKey = descriptor?.primaryKey ?? ["uuid"];
-  return primaryKey.map(key => String(data[key])).join(descriptor?.primaryKeySeparator ?? "_");
+  return primaryKey.length === 1
+    ? String(data[primaryKey[0]])
+    : encodePrimaryKey(
+        primaryKey.map(key => data[key]),
+        descriptor?.primaryKeySeparator ?? "_"
+      );
 }
 
 /**

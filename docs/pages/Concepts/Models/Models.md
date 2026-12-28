@@ -189,10 +189,21 @@ class ComposedModel {
 
 ### UID
 
-The UID is the concatenation of the PrimaryKey with a defined Separator. It is used by the REST API.
+The UID is the string form of the primary key: the value of a single key, the fields of a composite key joined with
+the separator of the model (`_` by default). It names the object in the stores, the binaries, the links between
+objects and the events.
 
 - `user@webda.io` would be a UID for our `User` model
 - `myid_19082934343` would be a UID for our `ComposedModel`
+
+Inside a field of a composite key, the characters of the separator and `%` are escaped (`%5F` for `_`, `%25` for `%`),
+so two different keys never have the same UID and a UID always gives back its fields: `("a_b", "c")` is `a%5Fb_c`.
+`encodePrimaryKey` and `decodePrimaryKey` of `@webda/utils` (also exported by `@webda/models`) are the only functions
+writing and reading this form; `repository.getUID()` and `repository.parseUID()` use them. A string that is not the UID
+of a key is refused (`Invalid UID`).
+
+The REST API, the operations, GraphQL, gRPC and MCP do not use the UID of a composite key: they take one value per key
+field (`/userFollows/{follower}/{following}`), all of them required, and hand these fields to the authorizers.
 
 ### UUID
 

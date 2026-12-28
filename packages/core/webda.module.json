@@ -64,7 +64,7 @@
           },
           "level": {
             "default": "all",
-            "description": "Audit level filter:\n - \"all\"     — audit everything (default)\n - \"write\"   — everything except read operations (Get, List, Query)\n - \"failure\" — only failed operations",
+            "description": "Audit level filter:\n - \"all\"     — audit everything (default)\n - \"write\"   — everything except read operations (Get, List, Query)\n - \"failure\" — only failed operations\n\nThe successful delete of an object (`<Model>.Delete`) is recorded at every level when the operation is\nincluded: it ends the history a later object with the same key can read.",
             "enum": [
               "all",
               "write",

@@ -551,10 +551,10 @@ export class MemoryRepository<
         if (offset >= count) {
           continue;
         }
-        const storageKey = this.getPrimaryKey(key as any).toString();
-        const raw = this.storage.get(storageKey);
+        // The storage key is read as stored: a key this model cannot parse must not fail the query of the others
+        const raw = this.storage.get(key);
         if (raw === undefined) {
-          throw new ModelNotFoundError(storageKey);
+          throw new ModelNotFoundError(key);
         }
         obj = this.deserialize(raw);
       } else {
@@ -579,13 +579,10 @@ export class MemoryRepository<
         if (offset >= count) {
           continue;
         }
-        const storageKey = this.getPrimaryKey(key as any).toString();
-        const itemRaw = storageKey === key ? raw : this.storage.get(storageKey);
-        if (itemRaw === undefined) {
-          throw new ModelNotFoundError(storageKey);
+        if (raw === undefined) {
+          throw new ModelNotFoundError(key);
         }
-        obj =
-          storageKey === key && isValidJson ? this.deserializeParsed(parsedRaw, itemRaw) : this.deserialize(itemRaw);
+        obj = isValidJson ? this.deserializeParsed(parsedRaw, raw) : this.deserialize(raw);
       }
 
       if (obj && query.filter.eval(obj)) {

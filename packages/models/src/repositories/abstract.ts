@@ -4,6 +4,7 @@ import { WEBDA_PRIMARY_KEY, WEBDA_EVENTS, WEBDA_LEGACY_UID } from "../storable.j
 import { ModelRefWithCreate } from "../relations.js";
 import { Repository } from "./repository.js";
 import type { ArrayElement } from "@webda/utils";
+import { decodePrimaryKey, encodePrimaryKey } from "@webda/utils";
 import {
   type AggregationQuery,
   type AggregationResult,
@@ -276,7 +277,8 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
   /**
    * Parse a serialized primary key
    *
-   * A composite key that does not split into the primary key fields is offered to the model's optional
+   * A composite key is read with {@link decodePrimaryKey}, the reverse of the encoding `getPrimaryKey()` and
+   * `getUID()` write. One that is not the string form of a key is offered to the model's optional
    * `static parseLegacyUID(uid)` hook (see `WEBDA_LEGACY_UID`): the returned key keeps the raw uid as its
    * string form so it addresses the legacy storage entry. Without a hook, or when the hook declines, the
    * uid is rejected.
@@ -288,8 +290,8 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
         ? ({ [this.pks[0]]: uid } as PrimaryKey<InstanceType<T>>)
         : (uid as PK<InstanceType<T>, InstanceType<T>[typeof WEBDA_PRIMARY_KEY][number]>);
     }
-    const parts = uid.split(this.separator);
-    if (parts.length !== this.pks.length) {
+    const parts = decodePrimaryKey(uid, this.pks.length, this.separator);
+    if (!parts) {
       const legacy = this.parseLegacyUID(uid);
       if (legacy) {
         return legacy;
@@ -396,11 +398,11 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
       (acc as any)[field] = object[field];
       return acc;
     }, {} as any);
-    key.toString = () => {
-      return Object.values(key)
-        .filter(v => typeof v !== "function")
-        .join(this.separator);
-    };
+    key.toString = () =>
+      encodePrimaryKey(
+        pkFields.map(field => key[field]),
+        this.separator
+      );
     return key;
   }
 

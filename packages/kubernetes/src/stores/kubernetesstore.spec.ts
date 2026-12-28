@@ -182,6 +182,34 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
   }
 
   @test
+  async compositeKeyNames() {
+    const resources = new CustomResources(getKubernetesApiClient({ config: this.config }, k8s.CustomObjectsApi), {
+      group: GROUP,
+      version: "v1",
+      plural: "items",
+      kind: "Item",
+      namespace: "default"
+    });
+    const repo: any = new KubernetesRepository(Row as any, ["a", "b"], resources, {}, ".").setTableRoot(Row as any);
+    await repo.create(new Row({ a: "x", b: "y", n: 1 }));
+    assert.ok(this.stored("x.y"));
+    // A resource created outside the store, whose name is not a key of the model
+    await resources.create({
+      apiVersion: `${GROUP}/v1`,
+      kind: "Item",
+      metadata: { name: "x.y.z" },
+      spec: { n: 2 }
+    } as any);
+    assert.deepStrictEqual(
+      (await repo.query("")).results.map((r: any) => [r.a, r.b]),
+      [["x", "y"]]
+    );
+    assert.throws(() => repo.parseUID("x.y.z"), /Invalid UID/);
+    // The separator inside a value is escaped, which is not a Kubernetes name: the write is refused
+    await assert.rejects(() => repo.create(new Row({ a: "x.1", b: "y" })), /Invalid key 'x%2E1.y'/);
+  }
+
+  @test
   params() {
     assert.throws(() => new KubernetesStoreParameters().load({}), /A group is required/);
     const params = new KubernetesStoreParameters().load({ group: GROUP });

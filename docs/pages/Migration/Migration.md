@@ -340,6 +340,33 @@ input is also asked before the input is read, with `probe: true` and no `input`:
 depends on the input, otherwise every call is refused. See
 [Order of the checks](../Concepts/Operations.md#order-of-the-checks).
 
+## Composite primary keys
+
+The string form of a composite key (`getUUID()`, `repository.getUID()`, the key of the record in a document store, the
+name of its binaries, the value of a link to it) now escapes, inside each field, the characters of the separator and
+`%`: `("a_b", "c")` is `a%5Fb_c` where it was `a_b_c`, which was also the key `("a", "b_c")`. A string is read back
+only when it is exactly what the encoding writes; anything else is `Invalid UID`.
+
+- Records whose key fields hold neither the separator nor `%` are unchanged.
+- A record whose key field holds `%` must be rewritten under its new storage key (`50%_x` becomes `50%25_x`): read it
+  with a query, which does not depend on the storage key, `create` it again and remove the old entry in the store.
+  Its sealed fields are bound to the old string and must be sealed again, its binaries moved.
+- A record whose key field holds the separator could not be read by its key before; rewrite it the same way. Such a
+  record no longer fails the queries of its model.
+- The relational stores (`PostgresRelationalStore`, `SQLiteRelationalStore`) keep one column per key field: nothing
+  to rewrite. A reference to a composite key is read and compared with the same encoding.
+- `GET` and `DELETE` of a composite-key model, on REST (`/userFollows/{follower}/{following}`) and by operation id,
+  use every key field. The joined form in the first field, which used to be accepted there, is not a key any more.
+- GraphQL: the read of one object and its subscriptions take one required argument per key field
+  (`UserFollow(follower:, following:)`) instead of the joined form in the first one; `update…` and `delete…` accept
+  the same arguments next to `uuid`. An operation authorizer receives the key under the names of the key fields on
+  every read (`{ slug }`, `{ follower, following }`): one that read `input.uuid` on GraphQL for a model keyed
+  otherwise must read the key field.
+- `@webda/sdk` clients and `pkFromUid()` use the same encoding: a uid that is not one throws.
+- `Audit.Subject`: without `readPermission`, the history of an object stops at the last delete of its key, so an
+  object created with the key of a deleted one does not show what happened to the previous one. The successful
+  delete of an object is recorded at every `level`.
+
 ## GraphQL checks the registered operation
 
 The first versions of Webda 4 named the operation of a GraphQL field after the class of the model, whatever the

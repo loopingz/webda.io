@@ -155,6 +155,8 @@ A refusal never reveals that an object exists:
 
 `Audit.Subject` takes the model name from the client. For a model the domain does not serve reads of (`@Restrict`, or `@Restrict("get")`, and the authentication models of `INTERNAL_MODELS`, even listed in the `models` of a DomainService) it answers exactly like an unknown model, whatever the key, unless the caller has the audit `readPermission`.
 
+The history read through `canAct("audit")` is the one of the object, not of its key: when an object was deleted and another one created with the same key (a natural key such as a slug), the new one shows the entries recorded since that delete only. The entries before it stay in the log for callers with `readPermission`. The successful delete of an object is recorded at every audit `level` for this reason.
+
 There is no separate 401 for "not logged in".
 
 ## Where permissions are enforced

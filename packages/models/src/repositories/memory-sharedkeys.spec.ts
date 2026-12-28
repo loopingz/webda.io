@@ -80,9 +80,10 @@ class MemoryRepositorySharedKeysTest {
     shared.set("broken", "{not json");
     await assert.rejects(() => single.query(""));
     shared.delete("broken");
-    // Envelope of the queried model whose key is invalid for it: the error must propagate
+    // A record of the queried model stored under a key that is not one of its keys does not fail the query
     shared.set("bad", JSON.stringify({ ...JSON.parse(shared.get("x:y")!), __type: "Test/Composite" }));
-    await assert.rejects(() => composite.query(""));
+    assert.strictEqual((await composite.query("")).results.length, 2);
+    assert.throws(() => composite.parseUID("bad"), /Invalid UID/);
   }
 
   @test
@@ -120,9 +121,10 @@ class MemoryRepositorySharedKeysTest {
     assert.strictEqual((await repo.query("")).results.length, 2);
     // A model without the hook still rejects the key
     assert.throws(() => plain.parseUID("a_b@x_c"), /Invalid UID/);
-    // Unrecognised keys still surface
+    // An unrecognised key is refused as a key and does not fail the query of the other records
     shared.set("nounderscore", JSON.stringify({ __type: "Test/LegacyComposite" }));
-    await assert.rejects(() => repo.query(""), /Invalid UID/);
+    assert.throws(() => repo.parseUID("nounderscore"), /Invalid UID/);
+    assert.strictEqual((await repo.query("")).results.length, 3);
     shared.delete("nounderscore");
     await repo.delete(repo.parseUID("a_b@x_c") as any);
     assert.strictEqual(shared.has("a_b@x_c"), false);

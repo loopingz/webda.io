@@ -87,7 +87,8 @@ A client that does not use `@webda/sealed-client` must authenticate the envelope
 
 - Field envelope: `modelType + "|" + uuid + "|" + fieldName + "|" + kid`, where
   - `modelType` is the model identifier (for example `"WebdaDemo/Note"`),
-  - `uuid` is the primary key (a composite key is joined with the model separator, `_` by default),
+  - `uuid` is the primary key (the [UID](./Models.md#uid): the fields of a composite key joined with the model
+    separator, `_` by default, the separator and `%` escaped inside a field),
   - `fieldName` is the attribute name (`"content"`),
   - `kid` is the `kid` of the envelope.
 - Keyring: `"webda-keyring|" + userId + "|" + kid + "|" + fingerprint(publicJwk)`, `fingerprint` being the base64url (no padding) SHA-256 of the raw uncompressed P-256 point.

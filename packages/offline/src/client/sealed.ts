@@ -69,7 +69,8 @@ export interface SealedOptions {
   vault: SealedOpener;
   /**
    * The record uuid of the AAD, `String(model.getPrimaryKey())` on the server: by default the single key field, or
-   * the fields of a composite key joined with `_` (the default model separator)
+   * the fields of a composite key joined with `_` (the default model separator), `%` and `_` inside a field written
+   * `%25` and `%5F` as the server does. A model with another separator needs its own function
    * @param model - model identifier
    * @param pkFields - primary key fields
    * @param object - the stored object
@@ -110,6 +111,20 @@ export function sealedFields(schema: { properties?: Record<string, any> }): stri
 }
 
 /**
+ * The record uuid of a model using the default key separator, as `encodePrimaryKey` of `@webda/utils` writes it
+ * @param _model - model identifier
+ * @param keys - primary key fields
+ * @param record - the stored object
+ * @returns the uuid
+ */
+function defaultUuidOf(_model: string, keys: readonly string[], record: any): string {
+  if (keys.length === 1) {
+    return String(record[keys[0]]);
+  }
+  return keys.map(field => String(record[field]).replace(/[%_]/g, char => (char === "%" ? "%25" : "%5F"))).join("_");
+}
+
+/**
  * Open the sealed fields of an object in place, with the vault of the options: a locked vault, or a value that does
  * not open (`onError`), keeps the stored envelope, which {@link isSealed} tells
  * @param options - decrypt-on-read options
@@ -128,7 +143,7 @@ export async function openSealed<T>(
 ): Promise<T> {
   const fields = options.fields[model];
   if (!fields?.length || !options.vault.isUnlocked) return object;
-  const uuidOf = options.uuidOf ?? ((_model, keys, record) => keys.map(field => String(record[field])).join("_"));
+  const uuidOf = options.uuidOf ?? defaultUuidOf;
   for (const field of fields) {
     const value = (object as any)[field];
     if (!isSealed(value)) continue;

@@ -53,6 +53,15 @@ export class AuditEntry extends CoreModel {
 }
 
 /**
+ * Whether a successful operation ends the life of its subject
+ * @param operationId - the operation identifier
+ * @returns true for the delete operation of a model (`<Model>.Delete`)
+ */
+function closesSubject(operationId: string): boolean {
+  return operationId.endsWith(".Delete");
+}
+
+/**
  * Parameters for the AuditService
  */
 export class AuditServiceParameters extends ServiceParameters {
@@ -68,6 +77,9 @@ export class AuditServiceParameters extends ServiceParameters {
    *  - "all"     — audit everything (default)
    *  - "write"   — everything except read operations (Get, List, Query)
    *  - "failure" — only failed operations
+   *
+   * The successful delete of an object (`<Model>.Delete`) is recorded at every level when the operation is
+   * included: it ends the history a later object with the same key can read.
    * @default "all"
    */
   level?: "all" | "write" | "failure";
@@ -265,7 +277,9 @@ export class AuditService extends Service<AuditServiceParameters> {
    */
   async addAuditEntry(operationId: string, userId?: string, err?: Error, subject?: OperationSubject): Promise<void> {
     const success = err === undefined;
-    if (!this.shouldAudit(operationId, success)) {
+    // The delete of an object ends the history of its key: it is recorded whatever the level
+    const closes = success && subject !== undefined && closesSubject(operationId);
+    if (!this.shouldAudit(operationId, success) && !(closes && this.parameters.isIncluded(operationId))) {
       return;
     }
     const entry = new AuditEntry();
@@ -369,6 +383,8 @@ export class AuditService extends Service<AuditServiceParameters> {
    *
    * Allowed when the model's `canAct(context, "audit", subject)` is true. When the object
    * does not exist (deleted or never created), `readPermission` is required, otherwise 404.
+   * Without `readPermission` the entries are those of the object itself: an object created with the key of a
+   * deleted one does not give access to what was recorded before that delete.
    * A model whose reads are kept out of the domain (`@Restrict`, or one of `INTERNAL_MODELS`) also requires
    * `readPermission`: without it the answer is the one of an unknown model, whether the key exists or not.
    * @param model - model identifier, e.g. `WebdaSample/Post`
@@ -418,11 +434,20 @@ export class AuditService extends Service<AuditServiceParameters> {
     } else if (!this.hasReadPermission(context)) {
       throw new WebdaError.NotFound("Object not found");
     }
-    return this.findEntries(
-      escape(["subjectModel = ", " AND subjectKey = ", ""], [modelId, serializeSubjectKey(pkFields, ref)]),
-      limit,
-      continuationToken
-    );
+    let filter = escape(
+      ["subjectModel = ", " AND subjectKey = ", ""],
+      [modelId, serializeSubjectKey(pkFields, ref)]
+    ) as string;
+    if (!this.hasReadPermission(context)) {
+      // The history belongs to the object, not to its key: what precedes the last delete of the key is the history
+      // of another object
+      const closed = (await this.findEntries(`${filter} AND success = TRUE AND operationId LIKE '%.Delete'`, 1))
+        .results[0]?.timestamp;
+      if (closed) {
+        filter += escape([" AND timestamp > ", ""], [new Date(closed).toISOString()]);
+      }
+    }
+    return this.findEntries(filter, limit, continuationToken);
   }
 
   /**

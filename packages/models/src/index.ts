@@ -10,6 +10,7 @@ export * from "./repositories/abstract.js";
 export * from "./repositories/memory.js";
 export * from "./repositories/event.js";
 export * from "./storable.js";
+export { decodePrimaryKey, encodePrimaryKey } from "@webda/utils";
 export * from "./visibility.js";
 export { toPublicForm } from "./dto.js";
 export * from "./timestamps.js";

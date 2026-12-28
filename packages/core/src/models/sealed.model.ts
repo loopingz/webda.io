@@ -58,7 +58,8 @@ export class SealedFieldParameters extends Parameters {
  *
  * A client opens it with `openValue(envelope, recipient, fieldAad(modelType, uuid, field, envelope.kid))` where:
  * - `modelType` is the model identifier (`useModelId(model)`, e.g. `"Webda/Note"`)
- * - `uuid` is `String(model.getPrimaryKey())` (composite keys are joined with the model separator, `_` by default)
+ * - `uuid` is `String(model.getPrimaryKey())` (the fields of a composite key joined with the model separator, `_` by
+ *   default, as `encodePrimaryKey` writes them)
  * - `field` is the attribute name (e.g. `"content"`)
  * - `kid` is the envelope `kid`
  *

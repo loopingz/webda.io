@@ -29,6 +29,17 @@ type InvitationAuthentication = IAuthenticationService & {
 import type { NotificationService } from "@webda/core";
 
 /**
+ * Mark a promise that is awaited after other work as handled: its rejection is then reported by that await only,
+ * and not as an unhandled rejection when it fails before
+ * @param promise - the promise
+ * @returns the same promise
+ */
+function awaitedLater<T>(promise: Promise<T>): Promise<T> {
+  promise.catch(() => {});
+  return promise;
+}
+
+/**
  * Invitation metadata stored on a model attribute, keyed by user uuid or by `user_`/`ident_` prefixed ids
  */
 type InvitationMap = Record<string, unknown>;
@@ -674,11 +685,13 @@ export class InvitationService<
           model[this.parameters.pendingAttribute][`user_${invitation.ident.getUser().toString()}`] = body.metadata;
         }
         promises.push(
-          (async () => {
-            const user = await this.authenticationService.getUserModel().get(invitation.ident.getUser().toString());
-            invitedUsers.push(user);
-            await this.addInvitationToUser(model, user, inviter, metadata, body.notification);
-          })()
+          awaitedLater(
+            (async () => {
+              const user = await this.authenticationService.getUserModel().get(invitation.ident.getUser().toString());
+              invitedUsers.push(user);
+              await this.addInvitationToUser(model, user, inviter, metadata, body.notification);
+            })()
+          )
         );
         continue;
       }
@@ -693,14 +706,18 @@ export class InvitationService<
       };
       if (await this.invitationStore.exists(invitUuid)) {
         promises.push(
-          this.invitationStore.setAttribute(invitUuid, <any>this.getInvitationAttribute(model.getUUID()), invitInfo)
+          awaitedLater(
+            this.invitationStore.setAttribute(invitUuid, <any>this.getInvitationAttribute(model.getUUID()), invitInfo)
+          )
         );
       } else {
         promises.push(
-          this.invitationStore.create(invitUuid, {
-            uuid: invitUuid,
-            [this.getInvitationAttribute(model.getUUID())]: invitInfo
-          })
+          awaitedLater(
+            this.invitationStore.create(invitUuid, {
+              uuid: invitUuid,
+              [this.getInvitationAttribute(model.getUUID())]: invitInfo
+            })
+          )
         );
       }
       // Notify ident

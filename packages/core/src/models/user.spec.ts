@@ -9,7 +9,9 @@ import { ResourceAcl } from "./aclmodel.js";
 import { EncryptedField } from "./encrypted.model.js";
 import { Ident, InvalidIdent } from "./ident.model.js";
 import { AbstractOwnerModel, OwnerModel } from "./ownermodel.model.js";
-import { checkModelParent, checkModelReparent, createModel } from "./permissions.js";
+import { checkModelParent, checkModelReparent, createModel, loadModelForAction } from "./permissions.js";
+import * as WebdaError from "../errors/errors.js";
+import { EventRepository, InvalidKeyError } from "@webda/models";
 import { RegistryEntry } from "./registry.model.js";
 import { RoleModel } from "./rolemodel.model.js";
 
@@ -48,6 +50,23 @@ class UserTest extends WebdaApplicationTest {
     user.removeRole("test");
     assert.strictEqual(user.hasRole("test"), false);
     user.removeRole("unknown");
+  }
+
+  @test
+  async invalidKeyIsNotAMissingObject() {
+    // A key no repository accepts is refused as such, a missing one is not found
+    const previous = User.getRepository();
+    registerRepository(User, new EventRepository(User, ["uuid"], new MemoryRepository(User, ["uuid"])) as any);
+    for (const key of ["a\nb", "a".repeat(600), { uuid: ["a"] }]) {
+      await assert.rejects(
+        () => loadModelForAction(User, key, {} as any, "get"),
+        (err: any) => err instanceof InvalidKeyError && WebdaError.isInvalidKey(err) && WebdaError.isHttpError(err)
+      );
+    }
+    await assert.rejects(() => loadModelForAction(User, "missing", {} as any, "get"), WebdaError.NotFound);
+    assert.strictEqual(WebdaError.isInvalidKey(new WebdaError.NotFound("x")), false);
+    assert.strictEqual(WebdaError.isHttpError(new Error("x")), false);
+    registerRepository(User, previous as any);
   }
 
   @test

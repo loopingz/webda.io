@@ -316,9 +316,21 @@ anonymous instance cannot start a child flow that is not public.
   { "event": "payment.done", "key": "order-42", "payload": {}, "launcher": "alice" }
   ```
 
-  Without a name, the signal is not delivered: the system gets `{ "delivered": 0, "needsName": true }`, and the log has a
-  warning with the event and the key. The signals of the launcher, and those to the instances launched by the system, do
-  not change.
+  Without a name, the signal is not delivered: the system and the users in `allow` get
+  `{ "delivered": 0, "needsName": true }`, and the log has a warning with the event and the key, not the
+  payload. The signals of the launcher, and those to the instances launched by the system, do not change. The cron of a stored workflow runs as its last saver: name this user.
+
+  The instances that wait during the update need a name too, and the signals kept before it have none:
+
+  1. update the senders before the workers, or with them: an older worker ignores the name;
+  2. fail when the answer has `needsName`, so that the provider of a webhook sends it again:
+
+     ```ts
+     const { needsName } = await workflowService.signal(event, key, payload, undefined, owner);
+     if (needsName) throw new WebdaError.BadRequest("The signal names nobody");
+     ```
+
+  3. send again, with a name, the signals of the warnings in the log: an instance keeps waiting until then.
 
 - **A flow needs a signed-in user or application.** Add `@Public()` to its method, or `public: true` to its definition, to let anybody
   launch it.
@@ -333,7 +345,8 @@ anonymous instance cannot start a child flow that is not public.
 - **Save again the stored workflows with crons**: those saved before keep all the rights of their last saver, and log a
   warning at each launch. `WorkflowService.storedRunAs()` returns the identity, not the user id.
 - **The output counts in `maxContextSize`**, with the input and the journal, an instance has at most `maxSteps`
-  steps, and a launch at most `maxDepth` levels and `maxDescendants` child flows. Raise the parameters for the flows that need more.
+  steps, and a launch at most `maxDepth` instances waiting for each other and
+  `maxDescendants` child flows not finished. Raise the parameters for the flows that need more.
 
 ## Input is validated against the model schema
 

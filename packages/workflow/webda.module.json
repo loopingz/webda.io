@@ -139,12 +139,12 @@
           },
           "maxDepth": {
             "default": 16,
-            "description": "Maximum number of flows between the first launch and a child flow, awaited or started",
+            "description": "Maximum number of instances that wait for each other: a flow, the child it awaits, the child of that one...\n\nA flow started by `Workflow.Start` is not awaited: it starts from zero.",
             "type": "number"
           },
           "maxDescendants": {
             "default": 1000,
-            "description": "Maximum number of child flows of a launch, awaited or started, those of its child flows included",
+            "description": "Maximum number of child flows of a launch that run or wait at the same time, awaited or started, those of its child\nflows included\n\nThe finished ones do not count.",
             "type": "number"
           },
           "maxSignalPayload": {
@@ -828,9 +828,6 @@
         "depth": {
           "type": "number"
         },
-        "descendants": {
-          "type": "number"
-        },
         "createdAt": {
           "type": "number"
         },
@@ -968,11 +965,7 @@
               "type": "number"
             },
             "depth": {
-              "description": "Number of flows between the first instance and this one",
-              "type": "number"
-            },
-            "descendants": {
-              "description": "Number of child flows of the whole tree, on its first instance",
+              "description": "Number of instances that wait for this one, one through the other",
               "type": "number"
             },
             "error": {
@@ -1309,11 +1302,7 @@
               "description": "The definition the instance runs, pinned at launch"
             },
             "depth": {
-              "description": "Number of flows between the first instance and this one",
-              "type": "number"
-            },
-            "descendants": {
-              "description": "Number of child flows of the whole tree, on its first instance",
+              "description": "Number of instances that wait for this one, one through the other",
               "type": "number"
             },
             "error": {
@@ -1650,11 +1639,7 @@
               "description": "The definition the instance runs, pinned at launch"
             },
             "depth": {
-              "description": "Number of flows between the first instance and this one",
-              "type": "number"
-            },
-            "descendants": {
-              "description": "Number of child flows of the whole tree, on its first instance",
+              "description": "Number of instances that wait for this one, one through the other",
               "type": "number"
             },
             "error": {

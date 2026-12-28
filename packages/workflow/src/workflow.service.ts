@@ -230,12 +230,17 @@ export class WorkflowServiceParameters extends ServiceParameters {
    */
   maxSteps: number;
   /**
-   * Maximum number of flows between the first launch and a child flow, awaited or started
+   * Maximum number of instances that wait for each other: a flow, the child it awaits, the child of that one...
+   *
+   * A flow started by `Workflow.Start` is not awaited: it starts from zero.
    * @default 16
    */
   maxDepth: number;
   /**
-   * Maximum number of child flows of a launch, awaited or started, those of its child flows included
+   * Maximum number of child flows of a launch that run or wait at the same time, awaited or started, those of its child
+   * flows included
+   *
+   * The finished ones do not count.
    * @default 1000
    */
   maxDescendants: number;
@@ -348,7 +353,7 @@ interface TreePlace {
    */
   root: string;
   /**
-   * Number of flows between the first instance and this one
+   * Number of instances that wait for this one, one through the other
    */
   depth: number;
 }
@@ -1190,7 +1195,6 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       ...(options.uuid ? { uuid: options.uuid } : {}),
       ...(options.parent ? { parent: options.parent } : {}),
       ...options.tree,
-      descendants: 0,
       flowId: def.id,
       version: def.version,
       definition: def,
@@ -1207,29 +1211,48 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
   }
 
   /**
+   * Count the child flows of a launch that are not finished
+   * @param root - uuid of its first instance
+   * @param max - stop there
+   * @returns their number, at most `max`
+   */
+  protected async countActive(root: string, max: number): Promise<number> {
+    const query = "root = ? AND (status = 'RUNNING' OR status = 'WAITING')";
+    try {
+      return (await WorkflowInstance.count(query, [root], { max })).value;
+    } catch (err) {
+      if ((err as any)?.code !== "AGGREGATION_NOT_NATIVE") throw err;
+    }
+    // The store has no count and is configured not to replace it: the limit still has to hold
+    let count = 0;
+    for await (const _instance of WorkflowInstance.iterate(query, [root])) {
+      if (++count >= max) break;
+    }
+    return count;
+  }
+
+  /**
    * Take a place for a new child flow in the tree of its parent
    *
-   * The child flows of a launch are counted together on its first instance, by an atomic increment: two workers never
-   * exceed the limit.
+   * The active instances are counted in the store: nothing has to be kept right when one ends, fails, is cancelled or
+   * resumes. Steps that run at the same time do not see the child of each other, and can go over the limit by as many.
    * @param parent - the instance awaiting or starting the child
+   * @param awaited - whether the parent waits for the child
    * @returns the place of the child
-   * @throws TaskError TreeLimit when the tree is too deep or has too many flows
+   * @throws TaskError TreeLimit when the tree is too deep or has too many flows running
    */
-  protected async placeInTree(parent: WorkflowInstance): Promise<TreePlace> {
-    return runAsSystem(async () => {
-      const depth = (parent.depth ?? 0) + 1;
-      if (depth > this.parameters.maxDepth) {
-        throw new TaskError("TreeLimit", `The child flows are over ${this.parameters.maxDepth} levels`, false);
-      }
-      // The first instance may have been removed since
-      const root = parent.root && (await WorkflowInstance.ref(parent.root).exists()) ? parent.root : parent.uuid;
-      await WorkflowInstance.ref(root).incrementAttribute("descendants" as any);
-      const { descendants } = (await WorkflowInstance.ref(root).get()) as WorkflowInstance;
-      if (descendants! > this.parameters.maxDescendants) {
-        throw new TaskError("TreeLimit", `A launch is over ${this.parameters.maxDescendants} child flows`, false);
-      }
-      return { root, depth };
-    });
+  protected async placeInTree(parent: WorkflowInstance, awaited: boolean): Promise<TreePlace> {
+    const { maxDepth, maxDescendants } = this.parameters;
+    const depth = awaited ? (parent.depth ?? 0) + 1 : 0;
+    if (depth > maxDepth) {
+      throw new TaskError("TreeLimit", `Over ${maxDepth} levels of flows wait for each other`, false);
+    }
+    const root = parent.root ?? parent.uuid;
+    const value = await runAsSystem(() => this.countActive(root, maxDescendants));
+    if (value >= maxDescendants) {
+      throw new TaskError("TreeLimit", `A launch has ${maxDescendants} child flows that are not finished`, false);
+    }
+    return { root, depth };
   }
 
   /**
@@ -1561,7 +1584,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
         // The same uuid for every attempt: a child started twice is created once
         const uuid = taskUuid(task.uuid, "start", 1);
         if (!(await runAsSystem(() => WorkflowInstance.ref(uuid).exists()))) {
-          const tree = await this.placeInTree(instance);
+          const tree = await this.placeInTree(instance, false);
           await runAsSystem(() => this.createInstance(def, input, launcher, { uuid, tree }));
         }
         return { uuid };
@@ -1824,28 +1847,34 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     const def = this.resolveFlow(scheduled.operation)!;
     // Created with the row: a worker resuming after a crash finds the same child
     const child = taskUuid(instance.uuid, `${scheduled.key}#child`, index);
+    let launcher: WorkflowLauncher;
+    let tree: TreePlace;
+    let refused: TaskError | undefined;
+    // Before the row: when the store fails, the sweep replays the instance and tries again
+    try {
+      launcher = await this.childLauncher(def, instance.launcher, scheduled.input ?? {});
+      tree = await this.placeInTree(instance, true);
+    } catch (err) {
+      if (!(err instanceof TaskError)) throw err;
+      refused = err;
+    }
     const task = await this.createTask(instance.uuid, scheduled, instance.launcher?.userId, NO_TIMEOUT, 1, index, {
       status: "WAITING_CHILD",
       child
     });
     if (!task) return false;
-    let launcher: WorkflowLauncher;
-    let tree: TreePlace;
-    try {
-      launcher = await this.childLauncher(def, instance.launcher, scheduled.input ?? {});
-      tree = await this.placeInTree(instance);
-    } catch (err) {
+    if (refused) {
       // Refused: the task fails like any task, the flow can catch it
-      if (await this.claim(task, { signaled: true, error: this.toFlowError(err, scheduled.operation) })) {
+      if (await this.claim(task, { signaled: true, error: this.toFlowError(refused, scheduled.operation) })) {
         await this.execute(task, false);
         return true;
       }
       return false;
     }
-    await this.createInstance(def, scheduled.input ?? {}, launcher, {
+    await this.createInstance(def, scheduled.input ?? {}, launcher!, {
       parent: { instance: instance.uuid, key: scheduled.key },
       uuid: child,
-      tree
+      tree: tree!
     });
     return ((await WorkflowTask.ref(task.uuid).get()) as WorkflowTask).status !== "WAITING_CHILD";
   }
@@ -2023,7 +2052,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
    * @param payload - the result of the waits
    * @param instance - uuid of the only instance it is for
    * @param launcher - user id of the only launcher it is for
-   * @returns the number of waits resolved; `needsName` tells the system that only waits that need a name are left
+   * @returns the number of waits resolved; `needsName` when only waits that accept the sender but need a name are left
    */
   @Operation({
     id: "Workflow.Signal",
@@ -2044,6 +2073,9 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     }
     if (Buffer.byteLength(JSON.stringify(payload ?? null)) > this.parameters.maxSignalPayload) {
       throw new WebdaError.BadRequest(`Workflow.Signal payload is over ${this.parameters.maxSignalPayload} bytes`);
+    }
+    if (instance === "" || launcher === "") {
+      throw new WebdaError.BadRequest("Workflow.Signal: the name of the instance or of the launcher is empty");
     }
     const target: SignalTarget = { instance: instance ?? undefined, launcher: launcher ?? undefined };
     const waits = await this.acceptedWaits(context, event, key, target);
@@ -2070,12 +2102,13 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
         `Workflow.Signal ${event}/${key} is not delivered: only instances launched by a user wait for it, name the launcher or the instance`
       );
     }
-    // Another sender than the system must not learn that somebody waits
-    return { delivered, ...(needsName && context.isGlobalContext() ? { needsName } : {}) };
+    return { delivered, ...(needsName ? { needsName } : {}) };
   }
 
   /**
    * Whether waits would take a signal of this sender if it named them
+   *
+   * The waits that refuse it are not told: it must not learn that somebody waits.
    * @param context - the sender
    * @param event - event name
    * @param key - business key

@@ -80,27 +80,40 @@ export class SignalTargetsTestBase extends WorkflowTestBase {
   }
 
   /**
-   * A launch that starts and awaits four child flows, two being allowed
+   * A launch that starts and awaits four child flows, two being allowed at the same time
    */
   async startsFour() {
-    const child = this.flow([{ kind: "return", id: "c/ret", value: { lit: 1 } }]);
+    const child = this.flow([task("c/wait", "Wait.ForEvent", { lit: { name: "go", key: "k" } })]);
+    const start = (id: string) => task(id, "Workflow.Start", { lit: { flow: child.id } });
     const parent = this.flow([
       {
         kind: "parallel",
         id: "p",
-        branches: [
-          [task("p/a", child.id)],
-          [task("p/b", "Workflow.Start", { lit: { flow: child.id } })],
-          [task("p/c", child.id)],
-          [task("p/d", "Workflow.Start", { lit: { flow: child.id } })]
-        ]
+        branches: [[task("p/a", child.id)], [start("p/b")], [task("p/c", child.id)], [start("p/d")]]
       }
     ]);
     const uuid = await this.launch(parent, {}, "alice");
     await this.drain();
     const instance = await this.instance(uuid);
     assert.strictEqual(instance.error?.code, "TreeLimit");
-    assert.ok((instance.descendants ?? 0) > 2);
-    assert.strictEqual((await WorkflowInstance.query(`flowId = '${child.id}'`)).results.length, 2);
+    const children = async () => (await WorkflowInstance.query(`flowId = '${child.id}'`)).results as WorkflowInstance[];
+    assert.strictEqual((await children()).length, 2);
+    // Ended, cancelled: each one leaves its place
+    const [first, second] = await children();
+    const one = this.flow([start("o")]);
+    const more = async () => {
+      const next = await this.launch(one, {}, "alice");
+      await WorkflowInstance.ref(next).patch({ root: uuid } as any);
+      await this.drain();
+      return (await this.instance(next)).error?.code;
+    };
+    // The instance that starts it is one of the tree
+    this.service.getParameters().maxDescendants = 3;
+    assert.strictEqual(await more(), "TreeLimit");
+    await this.signal("alice", "go", "k", 1, { instance: first.uuid });
+    assert.strictEqual(await more(), undefined);
+    await this.service["cancelTree"](second.uuid);
+    assert.strictEqual(await more(), undefined);
+    assert.strictEqual(await more(), "TreeLimit");
   }
 }

@@ -212,13 +212,9 @@ export interface WorkflowInstanceDTO {
    */
   root?: string;
   /**
-   * Number of flows between the first instance and this one
+   * Number of instances that wait for this one, one through the other
    */
   depth?: number;
-  /**
-   * Number of child flows of the whole tree, on its first instance
-   */
-  descendants?: number;
   /**
    * Creation time (ms)
    */
@@ -287,13 +283,9 @@ export default class WorkflowInstance extends CoreModel {
    */
   root?: string;
   /**
-   * Number of flows between the first instance and this one
+   * Number of instances that wait for this one, one through the other
    */
   depth?: number;
-  /**
-   * Number of child flows of the whole tree, on its first instance
-   */
-  descendants?: number;
   /**
    * Creation time (ms)
    */

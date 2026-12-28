@@ -64,7 +64,7 @@ early. An attempt that keeps running is ignored and the task may run again: oper
 
 ## Rights
 
-**Launch.** A flow needs a signed-in user or application (`Session.loginApplication`), or the system (a cron). The steps
+**Launch.** A flow needs a signed-in user or application (`Session.loginApplication`), or the system (the cron of a flow written in code). The steps
 of a flow launched by an application run without identity. `public: true` in its definition, or `@Public()` on
 its method, lets anybody launch it. A public flow does not open the flows it starts: each one has its own `public`.
 
@@ -72,6 +72,7 @@ its method, lets anybody launch it. A public flow does not open the flows it sta
 with `useSystem`. The crons of a stored `Workflow` run as the user who saved it last, with the scopes and the client of
 the session that saved it. A workflow saved before they were recorded, or by an older
 version of the application, runs with all the rights of that user, and a warning is logged at each launch: save it again.
+Their waits are those of a user: a signal names this user, or the instance.
 
 **Signals.** `Workflow.Signal(event, key, payload, instance?, launcher?)` resolves the waits on `(event, key)`:
 
@@ -82,8 +83,9 @@ version of the application, runs with all the rights of that user, and a warning
   sends it. The launcher does not need to name itself;
 - a signal that names nobody resolves the waits of the instances launched by the system, and those of its sender. It
   passes over the others: they neither take it nor refuse it. A user who sends it while both wait gets a `409`;
-- the answer is `{ delivered }`. The system also gets `needsName: true` when the only waits left are those that need a
-  name; a user only gets `delivered: 0`, and the log has a warning in both cases;
+- the answer is `{ delivered }`. It has `needsName: true` when the only waits left are those that need a
+  name, for the system and for a user in their `allow`, and the log has a warning. Fail on it: the signal is not delivered.
+  Another user only gets `delivered: 0`. An empty name is refused;
 - a signal that no wait takes is kept for `signalTtl`, under the same rules: a wait that comes later and needs a name does
   not take a signal without one, and logs a warning.
 
@@ -119,9 +121,14 @@ finish.
 
 A `try` of the flow does not catch these two errors.
 
-Both are for one instance. The child flows, awaited or started, have their own, and two limits are for all those of a
-launch: `maxDepth` (16 levels) and `maxDescendants` (1,000 child flows, those of the child flows included). The step that
-would go over one of them fails with `TreeLimit`.
+Both are for one instance. Two limits are for the child flows of a launch, and only count what is not finished:
+
+- `maxDepth` (16): the instances that wait for each other, a flow, the child it awaits, the child of that one;
+- `maxDescendants` (1,000): the child flows, awaited or started, those of the child flows included, that run or wait at
+  the same time. Steps that run at the same time can go over it by as many.
+
+A flow that starts its successor with `Workflow.Start` and ends goes on without limit, and so does a loop whose children
+end. The step that would go over one of them fails with `TreeLimit`.
 
 <!-- README_FOOTER -->
 

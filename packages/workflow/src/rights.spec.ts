@@ -283,11 +283,15 @@ class RightsTest extends SignalTargetsTestBase {
     const uuid = await this.launch(def, { order: "o1" }, "mallory");
     const log = vi.spyOn(this.service as any, "log");
     const warnings = () => log.mock.calls.filter(c => c[0] === "WARN").length;
-    // The answer says nothing of the waits to a user, the log does when the user would be accepted
+    // Only the answer to a user the waits accept tells of them
     assert.deepStrictEqual(await this.signal("bob", "paid", "o1", 1), { delivered: 0 });
     assert.strictEqual(warnings(), 0);
-    assert.deepStrictEqual(await this.signal("boss", "paid", "o1", 1), { delivered: 0 });
+    assert.deepStrictEqual(await this.signal("boss", "paid", "o1", 1), { delivered: 0, needsName: true });
     assert.strictEqual(warnings(), 1);
+    // An empty name is a mistake of the sender, not a name
+    for (const target of [{ launcher: "" }, { instance: "" }]) {
+      await assert.rejects(() => this.signal("boss", "paid", "o1", 1, target), /empty/);
+    }
     // Nor does a wait that comes later take it
     const later = await this.launch(def, { order: "o1" }, "mallory");
     assert.strictEqual(warnings(), 2);
@@ -340,42 +344,79 @@ class RightsTest extends SignalTargetsTestBase {
   async oneLaunchHasALimitedTreeOfFlows() {
     this.service.getParameters().maxDescendants = 2;
     await this.startsFour();
-    // A flow that awaits itself, one that starts itself twice
+    // The same on a store that refuses to count
+    const count = vi
+      .spyOn(WorkflowInstance, "count")
+      .mockRejectedValue(Object.assign(new Error("no count"), { code: "AGGREGATION_NOT_NATIVE" }));
+    this.service.getParameters().maxDescendants = 2;
+    await this.startsFour();
+    assert.ok(count.mock.calls.length > 0);
+    count.mockRestore();
+    // A flow that awaits itself
     this.service.getParameters().maxDescendants = 1000;
     this.service.getParameters().maxDepth = 3;
     const self = `Flows.Test${this.flowCount + 1}`;
-    let uuid = await this.launch(this.flow([task("s", self)]), {}, "alice");
-    const count = async (id: string) =>
-      (await WorkflowInstance.query(`flowId = '${id}'`)).results as WorkflowInstance[];
+    const uuid = await this.launch(this.flow([task("s", self)]), {}, "alice");
+    const tree = (await WorkflowInstance.query(`flowId = '${self}'`)).results as WorkflowInstance[];
     assert.strictEqual((await this.instance(uuid)).error?.code, "TreeLimit");
-    assert.deepStrictEqual((await count(self)).map(i => i.depth ?? 0).sort(), [0, 1, 2, 3]);
-    assert.strictEqual((await this.instance(uuid)).descendants, 3);
-    const twice = `Flows.Test${this.flowCount + 1}`;
-    const start = { lit: { flow: twice } };
-    uuid = await this.launch(
-      this.flow([task("a", "Workflow.Start", start), task("b", "Workflow.Start", start)]),
-      {},
-      "alice"
-    );
-    await this.drain();
-    const tree = await count(twice);
-    assert.strictEqual(tree.length, 1 + 2 + 4 + 8);
+    assert.deepStrictEqual(tree.map(i => i.depth ?? 0).sort(), [0, 1, 2, 3]);
     assert.ok(tree.every(i => i.uuid === uuid || i.root === uuid));
   }
 
   @test
-  async aTreeGoesOnWithoutItsFirstInstance() {
+  async finishedFlowsDoNotCount() {
+    this.service.getParameters().maxDescendants = 3;
+    this.service.getParameters().maxDepth = 2;
+    // A flow that launches its successor and ends
+    const next = `Flows.Test${this.flowCount + 1}`;
+    const turn = await this.launch(this.flow([task("s", "Workflow.Start", { lit: { flow: next } })]), {}, "alice");
+    const turns = async () => (await WorkflowInstance.query(`flowId = '${next}'`)).results as WorkflowInstance[];
+    for (let i = 0; i < 20; i++) await this.service["tick"]();
+    const chain = await turns();
+    assert.strictEqual(chain.length, 21);
+    assert.ok(chain.every(i => !i.error && (i.uuid === turn || i.root === turn)));
+    await this.service["cancelTree"](chain.find(i => i.status !== "SUCCESS")!.uuid);
+    // A loop of children, awaited then started
+    const child = this.flow([{ kind: "return", id: "c", value: { lit: 1 } }]);
+    const items = { lit: [1, 2, 3, 4, 5, 6, 7, 8] };
+    const loop = this.flow([
+      {
+        kind: "forOf",
+        id: "f",
+        item: "i",
+        items,
+        body: [task("f/a", child.id), task("f/s", "Workflow.Start", { lit: { flow: child.id } })]
+      }
+    ]);
+    const uuid = await this.launch(loop, {}, "alice");
+    await this.drain();
+    assert.strictEqual((await this.instance(uuid)).status, "SUCCESS");
+    assert.strictEqual((await WorkflowInstance.query(`flowId = '${child.id}'`)).results.length, 16);
+  }
+
+  @test
+  async aFailureOfTheStoreIsNotTheErrorOfTheStep() {
+    const child = this.flow([{ kind: "return", id: "c", value: { lit: 1 } }]);
+    const parent = this.flow([task("p", child.id, { lit: {} }, "r"), { kind: "return", id: "r", value: { var: "r" } }]);
+    const count = vi.spyOn(WorkflowInstance, "count").mockRejectedValueOnce(new Error("connection lost"));
+    await assert.rejects(() => this.launch(parent, {}, "alice"), /connection lost/);
+    count.mockRestore();
+    const [instance] = (await WorkflowInstance.query(`flowId = '${parent.id}'`)).results as WorkflowInstance[];
+    assert.strictEqual(instance.status, "RUNNING");
+    await WorkflowInstance.ref(instance.uuid).patch({ updatedAt: 1 } as any);
+    await this.service["sweep"]();
+    await this.drain();
+    assert.strictEqual((await this.instance(instance.uuid)).output, 1);
+  }
+
+  @test
+  async anotherAttemptFindsTheChild() {
     const child = this.flow([]);
     const uuid = await this.launch(this.flow([task("a", "Workflow.Start", { lit: { flow: child.id } })]), {}, "alice");
-    await WorkflowInstance.ref(uuid).patch({ root: "removed", depth: 1 } as any);
     const [row] = await this.tasks(uuid);
     await this.drain();
-    const [started] = (await WorkflowInstance.query(`flowId = '${child.id}'`)).results as WorkflowInstance[];
-    assert.strictEqual(started.root, uuid);
-    assert.strictEqual(started.depth, 2);
-    // Another attempt finds the child
     await this.service["runTask"](row, await this.instance(uuid), new AbortController());
-    assert.strictEqual((await this.instance(uuid)).descendants, 1);
+    assert.strictEqual((await WorkflowInstance.query(`flowId = '${child.id}'`)).results.length, 1);
   }
 
   @test

@@ -121,6 +121,36 @@ class ShellBuildTest {
   }
 
   @test
+  async aTypeDeclaredByTwoDependenciesFailsTheBuild() {
+    // The application would not start: same rule as when it loads its modules
+    this.write("export const value: number = 1;\n");
+    writeFileSync(
+      join(this.dir, "package.json"),
+      JSON.stringify({ name: "conflict", type: "module", dependencies: { first: "*", second: "*" } })
+    );
+    writeFileSync(join(this.dir, "webda.config.json"), JSON.stringify({ version: 4 }));
+    for (const name of ["first", "second"]) {
+      mkdirSync(join(this.dir, "node_modules", name), { recursive: true });
+      writeFileSync(join(this.dir, "node_modules", name, "package.json"), JSON.stringify({ name }));
+      writeFileSync(
+        join(this.dir, "node_modules", name, "webda.module.json"),
+        JSON.stringify({
+          $schema: "https://webda.io/schemas/webda.module.v4.json",
+          moddas: { "Shared/Service": { Import: "lib/index:Service" } }
+        })
+      );
+    }
+    const { output, code } = await this.run(
+      spawn(process.execPath, [SHELL, "build"], { cwd: this.dir, env: environment() })
+    );
+    assert.ok(
+      output.includes("The modda 'Shared/Service' is declared by the packages 'first' and 'second'"),
+      output.slice(-1000)
+    );
+    assert.strictEqual(code, 1);
+  }
+
+  @test
   async theWatchGoesOnAfterErrors() {
     // With a channel, there is one process to stop
     const child = fork(SHELL, ["build", "--watch"], { cwd: this.dir, env: environment(), silent: true });

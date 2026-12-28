@@ -838,7 +838,7 @@ class CliDashValuesTest {
       mkdirSync(dirname(join(this.app, file)), { recursive: true });
       writeFileSync(join(this.app, file), typeof content === "string" ? content : JSON.stringify(content));
     };
-    write("package.json", { name: "mini", version: "1.0.0", type: "module" });
+    write("package.json", { name: "mini", version: "1.0.0", type: "module", dependencies: { "@webda/core": "*" } });
     write("webda.config.json", { version: 4, parameters: { env: "base" }, services: {} });
     for (const name of ["raft", "prod"]) {
       write(`deployments/${name}.json`, { parameters: { env: name }, units: [], resources: {} });

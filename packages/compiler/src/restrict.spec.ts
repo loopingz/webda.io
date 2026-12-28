@@ -16,9 +16,14 @@ class RestrictTest {
     try {
       const dependency = join(appPath, "node_modules", "lib");
       mkdirSync(dependency, { recursive: true });
+      writeFileSync(join(appPath, "package.json"), JSON.stringify({ name: "app", dependencies: { lib: "*" } }));
+      writeFileSync(join(dependency, "package.json"), JSON.stringify({ name: "lib" }));
       writeFileSync(
         join(dependency, "webda.module.json"),
-        JSON.stringify({ behaviors: { "Lib/Lock": { Actions: { open: {}, close: {} } } } })
+        JSON.stringify({
+          $schema: "https://webda.io/schemas/webda.module.v4.json",
+          behaviors: { "Lib/Lock": { Actions: { open: {}, close: {} } } }
+        })
       );
       const errorsOf = (Restrict: any, behaviors: any = {}) =>
         checkRestrictedBehaviors(appPath, {
@@ -48,6 +53,25 @@ class RestrictTest {
       // Declared by the project itself: already checked by the content mapper
       assert.deepStrictEqual(errorsOf(["lock.brake"], { "Lib/Lock": { Actions: {} } }), []);
       assert.deepStrictEqual(checkRestrictedBehaviors(appPath, {}), []);
+      // Two dependencies declaring one behavior: the application would not start
+      const other = join(appPath, "node_modules", "other");
+      mkdirSync(other, { recursive: true });
+      writeFileSync(
+        join(appPath, "package.json"),
+        JSON.stringify({ name: "app", dependencies: { lib: "*", other: "*" } })
+      );
+      writeFileSync(join(other, "package.json"), JSON.stringify({ name: "other" }));
+      writeFileSync(
+        join(other, "webda.module.json"),
+        JSON.stringify({
+          $schema: "https://webda.io/schemas/webda.module.v4.json",
+          behaviors: { "Lib/Lock": { Actions: {} } }
+        })
+      );
+      assert.match(
+        errorsOf(["lock.brake"])[0],
+        /^The behavior 'Lib\/Lock' is declared by the packages 'lib' and 'other'/
+      );
     } finally {
       rmSync(appPath, { recursive: true, force: true });
     }

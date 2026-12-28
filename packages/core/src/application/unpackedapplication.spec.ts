@@ -102,17 +102,22 @@ class UnpackedApplicationTest extends WebdaApplicationTest {
       source: "code"
     });
     const modules = {
-      a: { schemas: {}, flows: { "A.Run": flow("A.Run"), "Shared.Run": flow("Shared.Run") } },
-      b: { schemas: {}, flows: { "B.Run": flow("B.Run"), "Shared.Run": flow("Shared.Run") } },
+      a: { schemas: {}, flows: { "A.Run": flow("A.Run") } },
+      b: { schemas: {}, flows: { "B.Run": flow("B.Run") } },
       c: { schemas: {} }
     };
     app.findModules = async () => ["a", "b", "c"];
     app.loadWebdaModule = (f: string) => structuredClone(modules[f]);
     app.loadModule = async () => {};
     const merged = await app.mergeModules({ cachedModules: { schemas: {}, moddas: {}, models: {}, beans: {} } });
-    assert.deepStrictEqual(Object.keys(merged.flows).sort(), ["A.Run", "B.Run", "Shared.Run"]);
-    // A flow is replaced whole, its statements are never concatenated
-    assert.deepStrictEqual(merged.flows["Shared.Run"], flow("Shared.Run"));
+    assert.deepStrictEqual(Object.keys(merged.flows).sort(), ["A.Run", "B.Run"]);
+    assert.deepStrictEqual(merged.flows["A.Run"], flow("A.Run"));
+    // A flow belongs to the package declaring it: its statements are never merged with the ones of another package
+    modules.b.flows["A.Run"] = flow("A.Run");
+    await assert.rejects(
+      () => app.mergeModules({ cachedModules: { schemas: {}, moddas: {}, models: {}, beans: {} } }),
+      (err: any) => err.code === "MODULE_CONFLICT" && err.message.includes("The flow 'A.Run' is declared by")
+    );
   }
 
   @test

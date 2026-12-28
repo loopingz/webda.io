@@ -60,6 +60,10 @@ class LambdaPackagerTest {
     return {
       applicationPath: this.root,
       getCurrentDeployment: () => "Production",
+      getLoadedModules: () => [],
+      getProductionModules() {
+        return this.getConfiguration().cachedModules;
+      },
       getDeployment: () => ({ units: [] }),
       getConfiguration: () => ({
         version: 4,

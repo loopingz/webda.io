@@ -289,6 +289,7 @@ function rewriteImport(value: string, appPath: string, realAppPath: string, plac
  * @param app - the loaded application
  * @param options - excluded services, import rewriting and inline marker
  * @returns the deployed configuration
+ * @throws CodeError MODULE_NOT_PACKAGED when a service comes from a development dependency
  */
 export function getDeployedConfiguration(app: Application, options: DeployedConfigurationOptions = {}): Configuration {
   const configuration: Configuration = JSON.parse(JSON.stringify(app.getConfiguration()));
@@ -306,6 +307,20 @@ export function getDeployedConfiguration(app: Application, options: DeployedConf
     delete persistence.key;
     persistence.keyEnv ??= REGISTRY_KEY_ENV;
     useLog("INFO", `The packaged Registry reads its persistence key from ${persistence.keyEnv}`);
+  }
+  // Only the modules of the production dependencies are packaged: the others are not installed with the package
+  const production = app.getProductionModules(configuration.services);
+  if (production && production !== app.getConfiguration().cachedModules) {
+    configuration.cachedModules = JSON.parse(JSON.stringify(production));
+  }
+  const packagedNames = new Set((production?.modules ?? []).map(module => module.name));
+  for (const { name, version, via } of app.getLoadedModules()) {
+    useLog(
+      "INFO",
+      packagedNames.has(name)
+        ? `Packaged module ${name}@${version} (${via.join(" > ")})`
+        : `Module ${name}@${version} is a development dependency of ${via[0]}: not packaged`
+    );
   }
   const modules: any = configuration.cachedModules ?? {};
   if (options.rewriteImport) {

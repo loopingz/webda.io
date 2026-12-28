@@ -425,6 +425,7 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
     getConnection?: (extra: { authInfo?: AuthInfo }) => McpConnection | undefined
   ): Server {
     const mcpSession = {};
+    const { parameters } = this;
     const pkg = useApplication().getPackageDescription?.() || ({} as any);
     return createMcpServer({
       info: {
@@ -433,15 +434,28 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
       },
       tools: this.tools,
       resources: this.resourceRegistry,
-      maxOutputBytes: this.parameters.maxOutputBytes,
+      // Read at each request: an open session follows the configuration
+      /**
+       * Limit of an answer
+       * @returns the number of bytes
+       */
+      get maxOutputBytes() {
+        return parameters.maxOutputBytes;
+      },
+      /**
+       * Whether the tools out of the scope of the token are listed
+       * @returns true to list them
+       */
+      get listOutOfScopeTools() {
+        return parameters.listOutOfScopeTools;
+      },
       getSession,
       getRequest,
       getSignal: extra => getConnection?.(extra)?.left,
       getCaller: getConnection,
       onCancel: extra => getConnection?.(extra)?.cancel(),
       startCall: (caller, operationId, signal) => this.calls.start(mcpSession, caller, operationId, signal),
-      beforeRequest: () => this.checkForChanges(),
-      listOutOfScopeTools: this.parameters.listOutOfScopeTools
+      beforeRequest: () => this.checkForChanges()
     });
   }
 
@@ -624,6 +638,7 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
       entry = await this.createHttpSession(ctx, userId, origin);
     }
     this.checkForChanges();
+    entry.allowedOrigins!.splice(0, Infinity, ...this.getAllowedOrigins(entry.origin));
     if (await this.challengeOutOfScope(ctx, entry, session, parsedBody)) {
       return;
     }
@@ -671,6 +686,15 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
   }
 
   /**
+   * Get the origins that a session accepts
+   * @param origin - the origin of the endpoint for the client of the session
+   * @returns this origin, and the ones of `allowedOrigins`
+   */
+  protected getAllowedOrigins(origin?: string): string[] {
+    return [...(origin ? [origin] : []), ...this.parameters.allowedOrigins];
+  }
+
+  /**
    * Create an SDK server + transport pair for a new MCP session
    * @param ctx - the initializing request
    * @param userId - caller user id
@@ -683,7 +707,7 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
     requestOrigin: URL | undefined = this.requestOrigin(ctx)
   ): Promise<McpSessionEntry> {
     const origin = requestOrigin?.origin;
-    const allowedOrigins = [...(origin ? [origin] : []), ...this.parameters.allowedOrigins];
+    const allowedOrigins = this.getAllowedOrigins(origin);
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       enableDnsRebindingProtection: true,
@@ -698,6 +722,7 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
       id: "",
       userId,
       lastSeen: Date.now(),
+      origin,
       allowedOrigins,
       transport,
       server: this.createServer(

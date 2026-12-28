@@ -26,9 +26,13 @@ export interface McpSessionEntry {
    */
   lastSeen: number;
   /**
-   * Origin header values the session transport accepts (empty: any)
+   * Origin header values the session transport accepts (empty: any). The transport holds this list: it is updated in place
    */
   allowedOrigins?: string[];
+  /**
+   * Origin of the endpoint for the client that created the session
+   */
+  origin?: string;
 }
 
 /**

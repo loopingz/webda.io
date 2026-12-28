@@ -5,11 +5,13 @@ import {
   registerOperation,
   useApplication,
   useCoreEvents,
+  useRouter,
   useService,
   WebContext,
   WebdaError
 } from "@webda/core";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
+import { changeParameters } from "@webda/core/lib/test/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -200,6 +202,50 @@ class McpHttpTest extends McpFixtureTest {
       body: JSON.stringify(INIT)
     });
     assert.strictEqual(res.status, 403);
+  }
+
+  @test
+  async anOpenSessionFollowsTheConfiguration() {
+    const origin = "https://app.example";
+    const url = await this.url();
+    let id: string | null = null;
+    const post = (body: any) =>
+      fetch(url, {
+        method: "POST",
+        headers: { ...HEADERS, origin, ...(id ? { "mcp-session-id": id } : {}) },
+        body: JSON.stringify(body)
+      });
+    const list = { jsonrpc: "2.0", id: 2, method: "tools/list" };
+    // The router lets the origins through: the MCP service checks them itself
+    const filter = { checkRequest: async () => true };
+    const router: any = useRouter();
+    router.registerCORSFilter(filter);
+    const { client } = await this.client();
+    const echo = () => client.callTool({ name: "Fixture.Echo", arguments: { text: "a".repeat(100) } });
+    try {
+      assert.deepStrictEqual(changeParameters({ Mcp: { allowedOrigins: [origin] } }), []);
+      const opened = await post(INIT);
+      assert.strictEqual(opened.status, 200);
+      await opened.text();
+      id = opened.headers.get("mcp-session-id");
+      const listed = await post(list);
+      assert.strictEqual(listed.status, 200);
+      await listed.text();
+      changeParameters({ Mcp: { allowedOrigins: ["https://other.example"] } });
+      assert.strictEqual((await post(list)).status, 403);
+      changeParameters({ Mcp: { allowedOrigins: [origin] } });
+      assert.strictEqual((await post(list)).status, 200);
+      // The limit of the answers too
+      const accepted = JSON.stringify(await echo());
+      assert.ok(accepted.includes("a".repeat(100)), accepted);
+      assert.deepStrictEqual(changeParameters({ Mcp: { maxOutputBytes: 50 } }), []);
+      const limited = JSON.stringify(await echo());
+      assert.ok(!limited.includes("a".repeat(100)), limited);
+    } finally {
+      changeParameters({});
+      router._requestCORSFilters.splice(router._requestCORSFilters.indexOf(filter), 1);
+      await client.close();
+    }
   }
 
   @test

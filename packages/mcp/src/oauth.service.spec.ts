@@ -576,6 +576,9 @@ class McpOAuthTest extends McpOAuthBase {
       assert.ok(names.includes("Fixture.Echo"));
       assert.ok(names.includes("Fixture.Version"), names.join(" "));
       assert.ok(!names.includes("Fixture.Secret"), names.join(" "));
+      // An open session follows the configuration
+      mcp.getParameters().listOutOfScopeTools = false;
+      assert.ok(!(await client.listTools()).tools.some(t => t.name === "Fixture.Version"));
       await client.close();
     } finally {
       mcp.getParameters().listOutOfScopeTools = false;

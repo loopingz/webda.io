@@ -5,7 +5,8 @@ import * as WebdaError from "../errors/errors.js";
 import { Throttled } from "../errors/mfa.js";
 import { Action } from "./decorator.js";
 import { useDynamicService } from "../core/hooks.js";
-import { countAttempt, uncountAttempt, type ThrottleParameters } from "../utils/throttle.js";
+import { useContext } from "../contexts/execution.js";
+import { countAttempt, networkPrefix, uncountAttempt, type ThrottleParameters } from "../utils/throttle.js";
 import type { User } from "./user.model.js";
 
 /** Rule a candidate password must satisfy */
@@ -51,12 +52,15 @@ export class PasswordPolicyError extends WebdaError.HttpError {
 }
 
 /**
- * Who asks for a password hash: decides which place it takes in the queue
+ * Who asks for a password hash: decides when it is computed
  */
 export interface PasswordCaller {
-  /** Client address, device or user: only `perSource` hashes of the same one wait at once */
-  source?: string;
-  /** The caller already logged in to the account: served first, and may use the reserved places */
+  /**
+   * Network of the client (see `networkPrefix`): the hashes of different networks are computed in turn, so a caller
+   * that asks for many only delays its own
+   */
+  network?: string;
+  /** The caller already logged in to the account: served first among the ones of its network */
   known?: boolean;
 }
 
@@ -98,17 +102,11 @@ export interface PasswordHashing {
    */
   queue: number;
   /**
-   * Places of the queue only given to the callers that already logged in to the account
-   * @default a quarter of `queue`
-   * @minimum 0
-   */
-  reserved: number;
-  /**
-   * Places of the queue the same source may take
+   * Hashes one network may have waiting
    * @default a quarter of `queue`, at least 1
    * @minimum 1
    */
-  perSource: number;
+  perNetwork: number;
 }
 
 /** Work factor of the bcrypt hashes, the one of the earlier versions */
@@ -127,14 +125,33 @@ function hashingOptions(options: Partial<PasswordHashing> = {}): PasswordHashing
     parallelization: options.parallelization ?? 3,
     concurrency: options.concurrency ?? 2,
     queue,
-    reserved: options.reserved ?? Math.floor(queue / 4),
-    perSource: options.perSource ?? Math.max(1, Math.floor(queue / 4))
+    perNetwork: options.perNetwork ?? Math.max(1, Math.floor(queue / 4))
   };
 }
 
 let hashing: PasswordHashing = hashingOptions();
+
+/** A hash waiting for its turn */
+interface WaitingHash {
+  /** Who asks for it */
+  known: boolean;
+  /** Computes it */
+  start: () => void;
+  /** Gives up */
+  refuse: (err: Error) => void;
+}
+
+/** Hashes of one network */
+interface NetworkQueue {
+  /** Hashes being computed */
+  running: number;
+  /** Hashes waiting, the ones of known callers first */
+  waiting: WaitingHash[];
+}
+
 let running = 0;
-let waiting: { caller: PasswordCaller; start: () => void }[] = [];
+/** Networks with a hash running or waiting: the first one that may run is the next one served */
+const networks = new Map<string, NetworkQueue>();
 let dummyHash: Promise<string> | undefined;
 
 /**
@@ -166,42 +183,76 @@ export class PasswordBusy extends WebdaError.ServiceUnavailable {
 }
 
 /**
- * Check whether a hash may wait for its turn
- * @param caller - who asks for it
- * @returns false when the queue has no place for this caller
+ * Start the hashes that may run, one network after the other. A network uses at most half of the slots (rounded up):
+ * with two slots or more, another one does not wait for its hashes to end
  */
-function mayWait(caller: PasswordCaller): boolean {
-  if (waiting.length >= hashing.queue - (caller.known ? 0 : hashing.reserved)) {
-    return false;
+function serve(): void {
+  const share = Math.max(1, Math.ceil(hashing.concurrency / 2));
+  while (running < hashing.concurrency) {
+    const next = [...networks].find(([, queue]) => queue.waiting.length && queue.running < share);
+    if (!next) {
+      return;
+    }
+    const [network, queue] = next;
+    // Served last from now on
+    networks.delete(network);
+    networks.set(network, queue);
+    running++;
+    queue.running++;
+    (queue.waiting.shift() as WaitingHash).start();
   }
-  return !caller.source || waiting.filter(w => w.caller.source === caller.source).length < hashing.perSource;
 }
 
 /**
- * Run a hash computation when one of the `concurrency` slots is free, the known callers first
+ * Refuse a waiting hash when there are too many: the one of the network that has the most, so a new network finds a
+ * place whatever another one asks for. Between networks with one each, a known caller stays
+ * @param newest - network of the last hash added
+ */
+function shed(newest: NetworkQueue): void {
+  const queues = [...networks.values()];
+  const total = queues.reduce((sum, queue) => sum + queue.waiting.length, 0);
+  let target: NetworkQueue | undefined;
+  if (newest.waiting.length > hashing.perNetwork) {
+    target = newest;
+  } else if (total > hashing.queue) {
+    // The newest first: at equality, what already waits is kept
+    target = [newest, ...queues].reduce((worst, queue) => {
+      const more = queue.waiting.length - worst.waiting.length;
+      return more > 0 || (more === 0 && worst.waiting.at(-1)?.known && !queue.waiting.at(-1)?.known) ? queue : worst;
+    });
+  }
+  target?.waiting.pop()?.refuse(new PasswordBusy());
+}
+
+/**
+ * Run a hash computation when its turn comes
  * @param work - the computation
  * @param caller - who asks for it
  * @returns its result
- * @throws PasswordBusy when the queue has no place for this caller
+ * @throws PasswordBusy when the queue has no place for this caller, or not anymore
  */
 async function whenFree<T>(work: () => Promise<T>, caller: PasswordCaller = {}): Promise<T> {
-  if (running < hashing.concurrency) {
-    running++;
-  } else if (!mayWait(caller)) {
-    throw new PasswordBusy();
-  } else {
-    // The slot of a finished computation is handed over: `running` does not change
-    await new Promise<void>(start => waiting.push({ caller, start }));
-  }
+  const network = caller.network ?? "";
+  const queue = networks.get(network) ?? { running: 0, waiting: [] };
+  networks.set(network, queue);
   try {
-    return await work();
-  } finally {
-    const next = waiting.find(w => w.caller.known) ?? waiting[0];
-    if (next) {
-      waiting = waiting.filter(w => w !== next);
-      next.start();
-    } else {
+    await new Promise<void>((start, refuse) => {
+      const hash = { known: !!caller.known, start, refuse };
+      const rank = hash.known ? queue.waiting.findIndex(other => !other.known) : -1;
+      queue.waiting.splice(rank < 0 ? queue.waiting.length : rank, 0, hash);
+      serve();
+      shed(queue);
+    });
+    try {
+      return await work();
+    } finally {
       running--;
+      queue.running--;
+      serve();
+    }
+  } finally {
+    if (!queue.running && !queue.waiting.length && networks.get(network) === queue) {
+      networks.delete(network);
     }
   }
 }
@@ -406,10 +457,11 @@ export class Password {
   }
 
   /**
-   * Set the change timestamp, on the owner too
+   * Set the change timestamp, on the owner too: the cookie sessions, device cookies and recovery links older than it
+   * end, even when the password stays the same (does not save the user)
    * @param changedAt - change timestamp
    */
-  protected stamp(changedAt: number): void {
+  stamp(changedAt: number): void {
     this.changedAt = changedAt;
     const user = this.getUser();
     if (user) {
@@ -428,6 +480,18 @@ export class Password {
    */
   @Action({ rest: { method: "PUT" } })
   async change(current: string, next: string): Promise<void> {
+    const ip = useContext<any>()?.getHttpContext?.()?.getClientIp?.();
+    await this.changeFrom(networkPrefix(ip), current, next);
+  }
+
+  /**
+   * {@link change} for a caller that is not the one of the current context
+   * @param network - network of the client (see `networkPrefix`)
+   * @param current - current password
+   * @param next - new password
+   * @throws Throttled when the current password was checked too many times
+   */
+  async changeFrom(network: string, current: string, next: string): Promise<void> {
     const user: any = this.getUser();
     const counted = { ...user };
     if (user) {
@@ -442,7 +506,7 @@ export class Password {
         throw new Throttled();
       }
     }
-    const caller = { known: true, source: user?.getUUID() };
+    const caller = { known: true, network };
     try {
       if (!(await this.verify(current, caller))) {
         throw new WebdaError.Forbidden("Invalid password");

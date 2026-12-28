@@ -281,13 +281,19 @@ class ProvenIdentityTest extends EmailTest {
     assert.ok(!(await this.ident(email)).isVerified());
     assert.ok((await this.reload(holder.ctx)).isLogged());
 
-    // Its password: the account is proven, with everything it has
+    // Its password: the account is proven, but somebody else may know the password and have opened it
+    await this.tick();
     const reg: any = await this.op("Auth.Email.Register", { email, password: "holder-password", token }, owner);
-    assert.strictEqual(reg.status, "mfa_required");
+    assert.strictEqual(reg.status, "ok");
+    assert.deepStrictEqual(reg.accountReset, { unlinked: ["google", "email"], mfaRemoved: true, keysArchived: true });
     assert.strictEqual(owner.getSession().userId, holder.uuid);
     assert.ok((await this.ident(email)).isVerified());
-    assert.strictEqual((await this.op<any[]>("Auth.Idents", {}, holder.ctx)).length, 3);
-    assert.deepStrictEqual(this.events, []);
+    assert.ok((await this.reload(owner)).isLogged());
+    assert.ok(!(await this.reload(holder.ctx)).isLogged());
+    assert.ok(!(await this.bearer(holder.accessToken)).isLogged());
+    assert.strictEqual((await this.op<any[]>("Auth.Idents", {}, owner)).length, 1);
+    assert.strictEqual(this.emitted("Authentication.SessionsRevoked")[0].reason, "verification");
+    assert.strictEqual(this.emitted("Authentication.AccountReset").length, 1);
 
     // The proof is used: the address now has a proven owner
     await rejectsWith(
@@ -367,7 +373,22 @@ class ProvenIdentityTest extends EmailTest {
     const email = "vouched@x.com";
     const holder = await this.holder(email, "vouched-other");
     const ctx = holder.ctx;
-    await this.inContext(ctx, () => this.auth.complete(google("vouched-sub", email)));
+    // The first proof: only this identity stays, in a new session
+    await this.tick();
+    const linked: any = await this.inContext(ctx, () => this.auth.complete(google("vouched-sub", email)));
+    assert.deepStrictEqual(linked.accountReset, {
+      unlinked: ["google", "email"],
+      mfaRemoved: true,
+      keysArchived: true
+    });
+    assert.strictEqual((await this.op<any[]>("Auth.Idents", {}, ctx)).length, 2);
+    assert.ok((await this.reload(ctx)).isLogged());
+    await runAsSystem(async () => {
+      const user: any = await this.user(holder.uuid);
+      user.keys.restoreArchive();
+      await user.save();
+    });
+    this.events = [];
     const unprove = () =>
       runAsSystem(async () => {
         // As an earlier version left it
@@ -385,7 +406,13 @@ class ProvenIdentityTest extends EmailTest {
     assert.deepStrictEqual(this.emitted("Authentication.AccountReset"), []);
     assert.ok((await this.user(holder.uuid)).keys.isSetup());
     assert.ok((await this.ident(email)).isVerified());
-    // So does a login through the vouching identity
+    // So does a registration that brings the link and the password
+    await unprove();
+    const link = await this.inContext(await this.ctx(), () => signEmailToken("register", { email }));
+    const reg: any = await this.op("Auth.Email.Register", { email, password: "owner-password", token: link });
+    assert.strictEqual(reg.accountReset, undefined);
+    assert.ok((await this.user(holder.uuid)).keys.isSetup());
+    // and a login through the vouching identity
     await unprove();
     await this.inContext(await this.ctx(), () => this.auth.complete(google("vouched-sub", email)));
     assert.ok((await this.ident(email)).isVerified());
@@ -511,6 +538,165 @@ class ProvenIdentityTest extends EmailTest {
   }
 
   @test
+  async knowingThePasswordProvesNothing() {
+    this.email.getParameters().verification = "after";
+    const email = "known@x.com";
+    // Somebody opens the account with the usual password of the owner, and adds an identity and an address
+    const holder = await this.holder(email, "known-holder");
+    await runAsSystem(async () => {
+      const added = new Ident({ ...Ident.key("holder@y.com", "email"), email: "holder@y.com" } as any);
+      added.setUser(holder.uuid);
+      added.verifiedAt = new Date();
+      await added.getRepository().create(added);
+      await User.ref(holder.uuid).patch({ email: "holder@y.com" } as any);
+    });
+    // The owner logs in with that password, and opens the verification link
+    const owner = await this.ctx();
+    await runAsSystem(async () => {
+      const user: any = await this.user(holder.uuid);
+      user.mfa.reset();
+      await user.save();
+    });
+    await this.op("Auth.Email.Login", { email, password: "holder-password" }, owner);
+    await this.op("Auth.Email.StartVerification", { email }, owner);
+    const before = owner.getSession();
+    await this.tick();
+    const token = this.tokenOf(this.lastMailUrl());
+    const verified: any = await this.op("Auth.Email.Verify", { token }, owner);
+    assert.strictEqual(verified.status, "verified");
+    assert.deepStrictEqual(verified.accountReset.unlinked.sort(), ["email", "google"]);
+    assert.notStrictEqual(owner.getSession(), before);
+    assert.ok((await this.reload(owner)).isLogged());
+    assert.ok(!(await this.reload(holder.ctx)).isLogged());
+    assert.strictEqual((await this.user(holder.uuid)).email, email);
+    // His identity opens another account
+    const back = await this.ctx();
+    await this.inContext(back, () => this.auth.complete(google("known-holder", "known-holder@gmail.com")));
+    assert.notStrictEqual(back.getSession().userId, holder.uuid);
+    // The proof happens once: what the owner adds now stays
+    await this.inContext(owner, () => this.auth.complete(google("known-owner", "owner@gmail.com")));
+    const again: any = await this.op("Auth.Email.Verify", { token }, owner);
+    assert.deepStrictEqual(again, { status: "verified" });
+    assert.deepStrictEqual((await this.op<any[]>("Auth.Idents", {}, owner)).map(i => i.providerUid).sort(), [
+      "known-owner",
+      email,
+      "owner@gmail.com"
+    ]);
+  }
+
+  @test
+  async identityLinkedBeforeTheProofIsLinkedAgain() {
+    this.email.getParameters().verification = "after";
+    const ctx = await this.ctx();
+    await this.op("Auth.Email.Register", { email: "usual@x.com", password: "longenough" }, ctx);
+    const token = this.tokenOf(this.lastMailUrl());
+    const link = () => this.inContext(ctx, () => this.auth.complete(google("usual-sub", "usual@gmail.com")));
+    await link();
+    await this.tick();
+    const c: any = Object.assign(ctx, { parameter: () => token });
+    await this.inContext(c, () => (this.email as any).verifyRedirect(c));
+    assert.strictEqual(
+      c.getResponseHeaders().Location,
+      "https://app/ok?validation=email&accountReset=true&unlinked=google%2Cemail"
+    );
+    assert.ok((await this.reload(ctx)).isLogged());
+    assert.strictEqual((await this.op<any[]>("Auth.Idents", {}, ctx)).length, 1);
+    assert.strictEqual(((await link()) as any).accountReset, undefined);
+    assert.strictEqual((await this.op<any[]>("Auth.Idents", {}, ctx)).length, 3);
+  }
+
+  @test
+  async identityLinkedToASessionProvesTheAccountToo() {
+    this.email.getParameters().verification = "after";
+    const ctx = await this.ctx();
+    await this.op("Auth.Email.Register", { email: "session@x.com", password: "longenough" }, ctx);
+    const link = (sub: string, address: string) =>
+      this.inContext(ctx, () => this.auth.linkIdentity(google(sub, address)));
+    assert.deepStrictEqual(await link("session-other", "other@gmail.com"), { status: "linked" });
+    await this.tick();
+    assert.deepStrictEqual(await link("session-sub", "session@x.com"), {
+      status: "linked",
+      accountReset: { unlinked: ["google"], mfaRemoved: false, keysArchived: false }
+    });
+    assert.ok((await this.ident("session@x.com")).isVerified());
+    assert.ok((await this.reload(ctx)).isLogged());
+    assert.strictEqual((await this.op<any[]>("Auth.Idents", {}, ctx)).length, 2);
+  }
+
+  @test
+  async knownIdentityThatVouchesLaterIsTheFirstProof() {
+    this.email.getParameters().verification = "after";
+    const ctx = await this.ctx();
+    await this.op("Auth.Email.Register", { email: "later@x.com", password: "longenough" }, ctx);
+    const login = (verified: boolean) =>
+      this.inContext(ctx, () => this.auth.complete(google("later-sub", "later@x.com", verified)));
+    assert.strictEqual(((await login(false)) as any).accountReset, undefined);
+    assert.ok(!(await this.ident("later@x.com")).isVerified());
+    await this.tick();
+    await login(true);
+    assert.ok((await this.ident("later@x.com")).isVerified());
+    assert.strictEqual(this.emitted("Authentication.AccountReset").length, 1);
+    assert.ok((await this.reload(ctx)).isLogged());
+  }
+
+  @test
+  async bearerCallerLogsInAgain() {
+    this.email.getParameters().verification = "after";
+    const ctx = await this.ctx();
+    const reg: any = await this.op("Auth.Email.Register", { email: "bearer@x.com", password: "longenough" }, ctx);
+    const token = this.tokenOf(this.lastMailUrl());
+    const caller = await this.ctx();
+    caller.setSession(await this.bearer(reg.accessToken));
+    const session = caller.getSession();
+    await this.tick();
+    assert.deepStrictEqual(await this.op("Auth.Email.Verify", { token }, caller), { status: "verified" });
+    assert.strictEqual(caller.getSession(), session);
+    assert.ok(!(await this.bearer(reg.accessToken)).isLogged());
+  }
+
+  @test
+  async providerMovesToTheAccountTheUserKeeps() {
+    this.email.getParameters().verification = "after";
+    const email = "moved@x.com";
+    await this.op("Auth.Email.Register", { email, password: "longenough" });
+    const second = await this.ctx();
+    const login: any = await this.inContext(second, () => this.auth.complete(google("moved-sub", email)));
+    assert.strictEqual(login.unverifiedAccount, true);
+    const target = { provider: "google", providerUid: "moved-sub" };
+    // Only on demand
+    await rejectsWith(() => this.op("Auth.Unlink", target, second), "LAST_LOGIN_METHOD");
+    const uuid = second.getSession().userId;
+    await this.tick();
+    await this.op("Auth.Unlink", { ...target, abandon: true }, second);
+    assert.ok(!second.getSession().isLogged());
+    assert.strictEqual(this.emitted("Authentication.SessionsRevoked")[0].reason, "abandon");
+    assert.ok(await this.user(uuid));
+    // Then it is linked to the other account
+    const kept = await this.ctx();
+    await this.op("Auth.Email.Login", { email, password: "longenough" }, kept);
+    const linked: any = await this.inContext(kept, () => this.auth.complete(google("moved-sub", email)));
+    assert.strictEqual(linked.status, "ok");
+    assert.notStrictEqual(kept.getSession().userId, uuid);
+    // The address of no other account: nobody would open this one again
+    const only = await this.ctx();
+    const last = async (sub: string, address: string, verified = true) => {
+      await this.inContext(only, () => this.auth.complete(google(sub, address, verified)));
+      await runAsSystem(async () => {
+        const ident = await Ident.ref(Ident.key(address, "email")).getOrNull();
+        if (ident?.getUser()?.toString() === only.getSession().userId) await ident.ref().delete();
+      });
+      await rejectsWith(
+        () => this.op("Auth.Unlink", { provider: "google", providerUid: sub, abandon: true }, only),
+        "LAST_LOGIN_METHOD"
+      );
+      only.newSession();
+    };
+    await last("only-sub", "only@x.com");
+    await this.op("Auth.Email.Register", { email: "unvouched@x.com", password: "longenough" });
+    await last("only-unverified", "unvouched@x.com", false);
+  }
+
+  @test
   async unlinkedAddressDoesNotComeBack() {
     const ctx = await this.ctx();
     await this.inContext(ctx, () => this.auth.complete(google("back-sub", "back@x.com")));
@@ -548,7 +734,10 @@ class ProvenIdentityTest extends EmailTest {
     const ident = await this.ident("self@x.com");
     assert.ok(ident.isVerified());
     assert.strictEqual(ident.getUser().toString(), reg.user.uuid);
-    assert.deepStrictEqual(this.emitted("Authentication.SessionsRevoked"), []);
+    assert.deepStrictEqual(
+      this.emitted("Authentication.SessionsRevoked").map(evt => evt.reason),
+      ["verification"]
+    );
     assert.ok((await this.reload(ctx)).isLogged());
   }
 

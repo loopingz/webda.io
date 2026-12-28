@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { AttemptLedger, Ident, Password, PasswordBusy, runAsSystem, useCrypto, usePasswordHashing } from "@webda/core";
 import { EmailTest } from "../test/emailtest.js";
-import { PhantomAttempts } from "../throttle.js";
+import { NetworkShares, PhantomAttempts } from "../throttle.js";
 import { signEmailToken } from "./tokens.js";
 
 let EMAIL = "owner@x.com";
@@ -56,6 +56,7 @@ class LoginThrottleTest extends EmailTest {
       (this.email as any)[ledger] = new AttemptLedger();
     }
     (this.email as any).phantoms = new PhantomAttempts();
+    (this.email as any).shares = new NetworkShares();
     EMAIL = `owner${accounts++}@x.com`;
   }
 
@@ -172,8 +173,11 @@ class LoginThrottleTest extends EmailTest {
       [true, false, "198.51.100.1"]
     ]);
     // The account count, filled by others: the address that is refused did nothing
-    assert.deepStrictEqual(await this.logins(2, EMAIL, "203.0.113.%"), [403, 429]);
-    assert.deepStrictEqual(reported(), [[false, true, "203.0.113.0"]]);
+    assert.deepStrictEqual(await this.logins(4, EMAIL, "203.0.113.%"), [403, 403, 403, 429]);
+    assert.deepStrictEqual(
+      reported(),
+      [0, 1, 2].map(i => [false, true, `203.0.113.${i}`])
+    );
     // Without address there is nobody to report
     this.email.getParameters().throttle.accountFailedBeforeDelay = 100;
     assert.deepStrictEqual(await this.logins(4, "nobody@x.com"), [403, 403, 403, 429]);
@@ -500,6 +504,52 @@ class LoginThrottleTest extends EmailTest {
   }
 
   @test
+  async oneNetworkCannotDelayAnAccount() {
+    await this.register();
+    const throttle = this.email.getParameters().throttle;
+    throttle.accountFailedBeforeDelay = 6;
+    const count = async () => (await Ident.ref(Ident.key(EMAIL, "email")).get())._loginAttempts;
+    for (const email of [EMAIL, "nobody@x.com"]) {
+      // Many subnetworks of one /48, then one address, for hours
+      const codes = await this.logins(8, email, "2001:db8:1:%::1");
+      assert.deepStrictEqual(codes, [403, 403, 429, 429, 429, 429, 429, 429]);
+      for (let i = 0; i < 6; i++) {
+        this.elapse(900001);
+        assert.strictEqual(await this.login(email, undefined, "2001:db8:1:99::1"), 403);
+      }
+      this.elapse(900001);
+      for (let i = 0; i < 6; i++) {
+        await this.login(email, undefined, "198.51.100.1");
+        this.elapse(900001);
+      }
+    }
+    assert.strictEqual(await count(), 4);
+    // A new browser from elsewhere is not delayed
+    assert.strictEqual(await this.login(EMAIL, PASSWORD, "192.0.2.10"), 200);
+    assert.strictEqual(await count(), 0);
+
+    // Many networks do reach the limit: each unknown one then waits
+    await this.logins(6, EMAIL, "203.0.113.%");
+    assert.strictEqual(await count(), 4 + 2);
+    assert.strictEqual(await this.login(EMAIL, PASSWORD, "192.0.2.200"), 429);
+    // The ones that used up their share do not take the turn of the others when the delay ends
+    this.elapse(900001);
+    assert.strictEqual(await this.login(EMAIL, undefined, "198.51.100.1"), 429);
+    assert.strictEqual(await this.login(EMAIL, PASSWORD, "192.0.2.200"), 200);
+  }
+
+  @test
+  async usedUpShareIsForgottenAfterADay() {
+    await this.register();
+    this.email.getParameters().throttle.accountFailedBeforeDelay = 3;
+    await this.logins(3, EMAIL, "198.51.100.%");
+    this.elapse(900001);
+    assert.strictEqual(await this.login(EMAIL, PASSWORD, "198.51.100.1"), 429);
+    this.elapse(86400000);
+    assert.strictEqual(await this.login(EMAIL, PASSWORD, "198.51.100.1"), 200);
+  }
+
+  @test
   async lastSourcesAreRemembered() {
     await this.register();
     this.clientIp = "192.0.2.1";
@@ -563,8 +613,7 @@ class LoginThrottleTest extends EmailTest {
       parallelization: 3,
       concurrency: 2,
       queue: 32,
-      reserved: 8,
-      perSource: 8
+      perNetwork: 8
     });
   }
 }

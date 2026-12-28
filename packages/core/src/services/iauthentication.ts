@@ -61,14 +61,35 @@ export interface ResolvedIdentity {
 }
 
 /**
+ * What was removed from an account by the first proof of its address: it was added before anybody proved to own the
+ * mailbox, so maybe by somebody else
+ */
+export interface AccountReset {
+  /**
+   * Providers of the identities removed: a user who linked one links it again
+   */
+  unlinked: string[];
+  /**
+   * Second factors were removed
+   */
+  mfaRemoved: boolean;
+  /**
+   * Encryption keys were set up on the account: they are archived, see `UserKeys.archive`
+   */
+  keysArchived: boolean;
+}
+
+/**
  * Result of an authentication completion
  *
  * `unverifiedAccount` is true when the provider vouches for an address that another account holds without having
  * proved it: its owner gets that account back with a password recovery
+ *
+ * `accountReset` is set when this login was the first proof of the address of the account
  */
 export type AuthResult =
-  | ({ status: "ok"; user: any; unverifiedAccount?: boolean } & IssuedTokens)
-  | { status: "mfa_required"; methods: string[]; unverifiedAccount?: boolean };
+  | ({ status: "ok"; user: any; unverifiedAccount?: boolean; accountReset?: AccountReset } & IssuedTokens)
+  | { status: "mfa_required"; methods: string[]; unverifiedAccount?: boolean; accountReset?: AccountReset };
 
 /**
  * Result of a second factor verified again on a logged session: tokens are only re-issued for first-party Bearer
@@ -250,18 +271,20 @@ export interface EventAuthenticationSessionsRevoked<T extends User = User> exten
    */
   userId: string;
   /**
-   * Why: the password was recovered by mail
+   * Why: the password was recovered by mail, the address of the account was proven for the first time, or the account
+   * was left without login method
    */
-  reason: "recovery";
+  reason: "recovery" | "verification" | "abandon";
 }
 
 /**
- * Emitted when a recovery was the first proof of the address of an account: what was added to it before is removed
+ * Emitted when somebody proved for the first time to own the address of an account (recovery, verification link,
+ * registration or provider vouching for it): what was added to it before is removed
  *
  * The account may have been opened by someone else: remove here what your application, or another module, attached to
- * it as a credential (API keys, remembered consents). The user is worth telling: their encryption keys are archived.
+ * it as a credential (API keys, remembered consents). The user is worth telling what they have to set up again.
  */
-export interface EventAuthenticationAccountReset<T extends User = User> extends EventWithContext {
+export interface EventAuthenticationAccountReset<T extends User = User> extends EventWithContext, AccountReset {
   /**
    * User
    */
@@ -270,10 +293,6 @@ export interface EventAuthenticationAccountReset<T extends User = User> extends 
    * User identifier
    */
   userId: string;
-  /**
-   * Encryption keys were set up on the account: they are archived, see `UserKeys.archive`
-   */
-  keysArchived: boolean;
 }
 
 /**

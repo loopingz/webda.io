@@ -179,8 +179,7 @@ class PasswordTest extends WebdaApplicationTest {
       parallelization: 3,
       concurrency: 2,
       queue: 32,
-      reserved: 8,
-      perSource: 8
+      perNetwork: 8
     });
     assert.ok(pwd.needsUpgrade());
     assert.ok(await pwd.verify("longenough"));
@@ -211,37 +210,81 @@ class PasswordTest extends WebdaApplicationTest {
   }
 
   @test
-  async queueIsShared() {
-    registerPasswordHashing({ cost: 10, concurrency: 1, queue: 6, reserved: 2, perSource: 2 });
+  async networksAreServedInTurn() {
+    registerPasswordHashing({ cost: 10, concurrency: 1, queue: 6, perNetwork: 2 });
     const pwd = new Password();
     await pwd.set("longenough");
-    const order: string[] = [];
-    const ask = async (name: string, caller?: any) => {
+    const served: string[] = [];
+    const refused: string[] = [];
+    const ask = async (name: string, network?: string, known?: boolean) => {
       try {
-        await pwd.verify("longenough", caller);
-        order.push(name);
+        await pwd.verify("longenough", { network, known });
+        served.push(name);
       } catch (err) {
         assert.ok(err instanceof PasswordBusy);
-        order.push(`${name} busy`);
+        refused.push(name);
       }
     };
     await Promise.all([
       ask("running"),
-      ask("a1", { source: "a" }),
-      ask("a2", { source: "a" }),
-      // The same source does not take more places
-      ask("a3", { source: "a" }),
-      ask("b1", { source: "b" }),
-      ask("anyone"),
-      // The last places are for the ones who logged in before
-      ask("c1", { source: "c" }),
-      ask("known1", { source: "k", known: true }),
-      ask("known2", { source: "k", known: true }),
-      ask("known3", { source: "other", known: true })
+      ask("a1", "a"),
+      ask("a2", "a"),
+      // The share of a network is full
+      ask("a3", "a"),
+      ask("b1", "b"),
+      ask("none"),
+      ask("c1", "c"),
+      ask("d1", "d"),
+      // The queue is full: the network with the most places gives one back, not the newcomer
+      ask("e1", "e"),
+      // Everybody has one place: the newcomer is refused, unless it is known and another one is not
+      ask("f1", "f"),
+      ask("g1", "g", true)
     ]);
-    const served = order.filter(name => !name.endsWith("busy"));
-    assert.deepStrictEqual(served, ["running", "known1", "known2", "a1", "a2", "b1", "anyone"]);
-    assert.deepStrictEqual(order.filter(name => name.endsWith("busy")).sort(), ["a3 busy", "c1 busy", "known3 busy"]);
+    assert.deepStrictEqual(refused, ["a3", "a2", "f1", "none"]);
+    assert.deepStrictEqual(served, ["running", "a1", "b1", "c1", "d1", "e1", "g1"]);
+
+    // One after the other, whatever a network has waiting; its known callers first
+    served.length = 0;
+    registerPasswordHashing({ cost: 10, concurrency: 1, queue: 32, perNetwork: 8 });
+    await Promise.all([
+      ask("a1", "a"),
+      ask("a2", "a"),
+      ask("a3", "a"),
+      ask("a4", "a"),
+      ask("a known", "a", true),
+      ask("a known 2", "a", true),
+      ask("b1", "b"),
+      ask("b2", "b")
+    ]);
+    assert.deepStrictEqual(served, ["a1", "a known", "b1", "a known 2", "b2", "a2", "a3", "a4"]);
+    // Nothing is kept of a network without hash
+    assert.ok(await pwd.verify("longenough", { network: "a" }));
+  }
+
+  @test
+  async oneNetworkLeavesSlotsToTheOthers() {
+    registerPasswordHashing({ cost: 10, concurrency: 2, queue: 8, perNetwork: 4 });
+    const pwd = new Password();
+    await pwd.set("longenough");
+    let running = 0;
+    let most = 0;
+    const compare = bcrypt.compare;
+    pwd.setHash(bcrypt.hashSync("longenough", 4));
+    (bcrypt as any).compare = async () => {
+      most = Math.max(most, ++running);
+      await new Promise(resolve => setImmediate(resolve));
+      running--;
+      return true;
+    };
+    try {
+      await Promise.all(["a", "a", "a"].map(network => pwd.verify("longenough", { network })));
+      assert.strictEqual(most, 1);
+      await Promise.all(["a", "a", "b"].map(network => pwd.verify("longenough", { network })));
+      assert.strictEqual(most, 2);
+    } finally {
+      (bcrypt as any).compare = compare;
+    }
   }
 
   @test

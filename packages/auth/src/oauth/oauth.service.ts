@@ -722,7 +722,8 @@ export abstract class OAuthProvider<
       const target = pending.redirect ?? this.parameters.redirects.success;
       const params = {
         ...(result.status === "mfa_required" ? { mfa: "required" } : {}),
-        ...(result.unverifiedAccount ? { unverifiedAccount: "true" } : {})
+        ...(result.unverifiedAccount ? { unverifiedAccount: "true" } : {}),
+        ...(result.accountReset ? { accountReset: "true" } : {})
       };
       this.redirect(ctx, Object.keys(params).length ? withQuery(target, params) : target);
     } catch (err) {

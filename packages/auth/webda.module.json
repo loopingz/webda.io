@@ -226,21 +226,15 @@
                 "minimum": 1,
                 "type": "number"
               },
-              "perSource": {
+              "perNetwork": {
                 "default": "a quarter of `queue`, at least 1",
-                "description": "Places of the queue the same source may take",
+                "description": "Hashes one network may have waiting",
                 "minimum": 1,
                 "type": "number"
               },
               "queue": {
                 "default": 32,
                 "description": "Hashes allowed to wait for their turn; one more is refused with {@link PasswordBusy}",
-                "minimum": 0,
-                "type": "number"
-              },
-              "reserved": {
-                "default": "a quarter of `queue`",
-                "description": "Places of the queue only given to the callers that already logged in to the account",
                 "minimum": 0,
                 "type": "number"
               }
@@ -910,6 +904,9 @@
         },
         "providerUid": {
           "type": "string"
+        },
+        "abandon": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -923,7 +920,8 @@
         "query": [],
         "body": [
           "provider",
-          "providerUid"
+          "providerUid",
+          "abandon"
         ]
       }
     },
@@ -951,6 +949,9 @@
             "accessToken": {
               "description": "Access token",
               "type": "string"
+            },
+            "accountReset": {
+              "$ref": "#/definitions/AccountReset"
             },
             "expiresIn": {
               "description": "Expires in",
@@ -990,6 +991,9 @@
         "#2": {
           "additionalProperties": false,
           "properties": {
+            "accountReset": {
+              "$ref": "#/definitions/AccountReset"
+            },
             "methods": {
               "items": {
                 "type": "string"
@@ -1021,6 +1025,33 @@
           },
           "required": [
             "status"
+          ],
+          "type": "object"
+        },
+        "AccountReset": {
+          "additionalProperties": false,
+          "description": "What was removed from an account by the first proof of its address: it was added before anybody proved to own the\nmailbox, so maybe by somebody else",
+          "properties": {
+            "keysArchived": {
+              "default": false,
+              "description": "Encryption keys were set up on the account: they are archived, see `UserKeys.archive`",
+              "type": "boolean"
+            },
+            "mfaRemoved": {
+              "default": false,
+              "description": "Second factors were removed",
+              "type": "boolean"
+            },
+            "unlinked": {
+              "description": "Providers of the identities removed: a user who linked one links it again",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "unlinked"
           ],
           "type": "object"
         }
@@ -1061,6 +1092,9 @@
               "description": "Access token",
               "type": "string"
             },
+            "accountReset": {
+              "$ref": "#/definitions/AccountReset"
+            },
             "expiresIn": {
               "description": "Expires in",
               "type": "number"
@@ -1092,11 +1126,14 @@
           "$ref": "#/definitions/%232"
         }
       ],
-      "description": "Result of an authentication completion\n\n`unverifiedAccount` is true when the provider vouches for an address that another account holds without having\nproved it: its owner gets that account back with a password recovery",
+      "description": "Result of an authentication completion\n\n`unverifiedAccount` is true when the provider vouches for an address that another account holds without having\nproved it: its owner gets that account back with a password recovery\n\n`accountReset` is set when this login was the first proof of the address of the account",
       "definitions": {
         "#2": {
           "additionalProperties": false,
           "properties": {
+            "accountReset": {
+              "$ref": "#/definitions/AccountReset"
+            },
             "methods": {
               "items": {
                 "type": "string"
@@ -1115,6 +1152,33 @@
           "required": [
             "methods",
             "status"
+          ],
+          "type": "object"
+        },
+        "AccountReset": {
+          "additionalProperties": false,
+          "description": "What was removed from an account by the first proof of its address: it was added before anybody proved to own the\nmailbox, so maybe by somebody else",
+          "properties": {
+            "keysArchived": {
+              "default": false,
+              "description": "Encryption keys were set up on the account: they are archived, see `UserKeys.archive`",
+              "type": "boolean"
+            },
+            "mfaRemoved": {
+              "default": false,
+              "description": "Second factors were removed",
+              "type": "boolean"
+            },
+            "unlinked": {
+              "description": "Providers of the identities removed: a user who linked one links it again",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "unlinked"
           ],
           "type": "object"
         }
@@ -1202,6 +1266,9 @@
       "$schema": "http://json-schema.org/draft-07/schema#",
       "additionalProperties": false,
       "properties": {
+        "accountReset": {
+          "$ref": "#/definitions/AccountReset"
+        },
         "status": {
           "const": "verified",
           "type": "string"
@@ -1210,7 +1277,36 @@
       "required": [
         "status"
       ],
-      "type": "object"
+      "type": "object",
+      "definitions": {
+        "AccountReset": {
+          "additionalProperties": false,
+          "description": "What was removed from an account by the first proof of its address: it was added before anybody proved to own the\nmailbox, so maybe by somebody else",
+          "properties": {
+            "keysArchived": {
+              "default": false,
+              "description": "Encryption keys were set up on the account: they are archived, see `UserKeys.archive`",
+              "type": "boolean"
+            },
+            "mfaRemoved": {
+              "default": false,
+              "description": "Second factors were removed",
+              "type": "boolean"
+            },
+            "unlinked": {
+              "description": "Providers of the identities removed: a user who linked one links it again",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "unlinked"
+          ],
+          "type": "object"
+        }
+      }
     },
     "EmailPasswordProvider.setPrimary.input": {
       "type": "object",

@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { AttemptLedger, attemptDelay, countAttempt, uncountAttempt } from "./throttle.js";
+import { AttemptLedger, attemptDelay, countAttempt, networkPrefix, uncountAttempt } from "./throttle.js";
 
 /**
  * In-memory record behind the reference interface countAttempt uses, each call resolving on a later tick as a store
@@ -208,6 +208,16 @@ class ThrottleTest {
     assert.strictEqual(ledger.size, 1);
     ledger.count("x".repeat(100000), params, 0);
     assert.ok([...(ledger as any).entries.keys()].every(key => key.length === 43));
+  }
+
+  @test
+  networks() {
+    assert.strictEqual(networkPrefix("192.0.2.1"), "192.0.2.1");
+    assert.strictEqual(networkPrefix(undefined), "");
+    assert.strictEqual(networkPrefix("2001:db8:1:2:3:4:5:6"), "2001:db8:1::/48");
+    assert.strictEqual(networkPrefix("2001:db8:1:2:3:4:5:6", 64), "2001:db8:1:2::/64");
+    assert.strictEqual(networkPrefix("2001:db8::1"), "2001:db8:0::/48");
+    assert.strictEqual(networkPrefix("::1", 64), "0:0:0:0::/64");
   }
 
   @test

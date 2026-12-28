@@ -600,6 +600,21 @@ class OAuthProviderTest extends AuthTest {
   }
 
   @test
+  async callbackTellsWhatTheFirstProofRemoved() {
+    const browser = await this.browser();
+    await this.op("Auth.Fake.Token", { token: "first1,first@y.com,1" }, browser.ctx);
+    const { userId } = browser.ctx.getSession();
+    const held = new Ident({ ...Ident.key("first@x.com", "email"), email: "first@x.com" } as any);
+    held.setUser(userId);
+    await runAsSystem(() => held.getRepository().create(held));
+    const q = await this.start(browser);
+    assert.strictEqual(
+      (await this.route(browser, "callback", { code: "sub-first,first@x.com,1", state: q.state })).location,
+      `${OK}?accountReset=true`
+    );
+  }
+
+  @test
   async tokenOperation() {
     const ctx = await this.ctx();
     const res: any = await this.op("Auth.Fake.Token", { token: "sub7,t@x.com,1" }, ctx);

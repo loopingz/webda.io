@@ -130,3 +130,51 @@ export class PhantomAttempts {
     };
   }
 }
+
+/**
+ * What each network added to the failed logins of each account, in memory: bounds the part of one network in a count
+ * that delays everybody. The least recently used entries are dropped past `capacity`.
+ */
+export class NetworkShares {
+  /** Attempts added, by digest of the network and account */
+  protected entries = new Map<string, number>();
+
+  /**
+   * Create a new NetworkShares
+   * @param capacity - entries kept
+   */
+  constructor(protected capacity: number = 10000) {}
+
+  /**
+   * Return what a key added, and keep it among the last used
+   * @param key - network and account
+   * @returns the number of attempts
+   */
+  get(key: string): number {
+    const id = createHash("sha256").update(key).digest("base64url");
+    const count = this.entries.get(id) ?? 0;
+    if (count) {
+      this.entries.delete(id);
+      this.entries.set(id, count);
+    }
+    return count;
+  }
+
+  /**
+   * Change what a key added
+   * @param key - network and account
+   * @param value - attempts added, negative to take them back
+   */
+  add(key: string, value: number): void {
+    const count = this.get(key) + value;
+    const id = createHash("sha256").update(key).digest("base64url");
+    if (count <= 0) {
+      this.entries.delete(id);
+      return;
+    }
+    if (!this.entries.has(id) && this.entries.size >= this.capacity) {
+      this.entries.delete(this.entries.keys().next().value as string);
+    }
+    this.entries.set(id, count);
+  }
+}

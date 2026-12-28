@@ -133,6 +133,25 @@ function ignoreConditionFailure(err: unknown): void {
   }
 }
 
+/**
+ * Return the network a client address belongs to: one caller holds many IPv6 addresses
+ * @param ip - client address
+ * @param bits - length of the IPv6 prefix, a multiple of 16: 48 by default, what one site is commonly given
+ * @returns the IPv4 address itself, the IPv6 network, "" without address
+ */
+export function networkPrefix(ip: string | undefined, bits: number = 48): string {
+  if (!ip?.includes(":")) {
+    return ip ?? "";
+  }
+  const [head, tail = ""] = ip.split("::");
+  const groups = head.split(":").filter(Boolean);
+  const last = tail.split(":").filter(Boolean);
+  while (groups.length + last.length < 8) {
+    groups.push("0");
+  }
+  return `${[...groups, ...last].slice(0, bits / 16).join(":")}::/${bits}`;
+}
+
 /** Count and timestamp of the last counted attempt of a key */
 interface LedgerEntry {
   /** Attempts counted */

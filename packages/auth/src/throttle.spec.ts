@@ -5,6 +5,7 @@ import {
   countAttempt,
   isLocked,
   markSent,
+  NetworkShares,
   PhantomAttempts,
   recordFailure,
   resetFailures,
@@ -78,5 +79,24 @@ class ThrottleTest {
     const params = { failedBeforeDelay: 1, lockout: 900000 };
     assert.strictEqual(await countAttempt(a, "_loginAttempts", "_lastLoginAttemptAt", params), false);
     assert.strictEqual(await countAttempt(a, "_loginAttempts", "_lastLoginAttemptAt", params), true);
+  }
+
+  @test
+  networkShares() {
+    const shares = new NetworkShares(2);
+    shares.add("a", 1);
+    shares.add("a", 1);
+    shares.add("b", 1);
+    assert.strictEqual(shares.get("a"), 2);
+    // The least recently used is dropped
+    shares.add("c", 1);
+    assert.strictEqual(shares.get("b"), 0);
+    assert.strictEqual(shares.get("a"), 2);
+    shares.add("a", -1);
+    assert.strictEqual(shares.get("a"), 1);
+    shares.add("a", -Infinity);
+    shares.add("never", -1);
+    assert.strictEqual(shares.get("a"), 0);
+    assert.strictEqual((shares as any).entries.size, 1);
   }
 }

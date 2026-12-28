@@ -82,6 +82,23 @@ failure is thrown.
 `WebdaError.isNotFound(err)` is true for a `ModelNotFoundError` and for a `WebdaError.NotFound`. A write on a missing
 key (`patch`, `incrementAttributes`, ...) throws `StoreNotFoundError`, as before.
 
+### Replacing one stored string
+
+`compareAndSet(key, path, expected, value)` replaces one string of a stored object, at any depth, only if the object
+still holds `expected`, in one atomic operation of the store. It answers `true` when it was replaced, `false` when the
+object is gone or holds something else, and `undefined` when the store cannot do it atomically for that path: nothing
+was written in the last two cases.
+
+```typescript
+await useRepository(Post).compareAndSet(id, ["settings", "token"], readToken, newToken);
+```
+
+It is meant for a rewrite that keeps the meaning of the object, such as encrypting a value again with another key: no
+event fires and the `@updatedAt` attribute does not move. The Memory, File, SQL, MongoDB, DynamoDB, Firestore, Cosmos DB
+and Kubernetes stores implement it. The FileStore is atomic within one process only. A `MigrationStore` answers
+`undefined`: finish the migration first. A store of your own that extends `MemoryRepository` or `AbstractRepository`
+answers `undefined` until it implements it.
+
 ### Bulk statements
 
 `deleteMany` and `updateMany` run a WebdaQL `DELETE` / `UPDATE` statement and return the number of objects

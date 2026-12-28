@@ -1,4 +1,11 @@
-import { DocumentReference, FieldValue, Firestore, OrderByDirection, Timestamp } from "@google-cloud/firestore";
+import {
+  DocumentReference,
+  FieldPath,
+  FieldValue,
+  Firestore,
+  OrderByDirection,
+  Timestamp
+} from "@google-cloud/firestore";
 import {
   EventRepository,
   InstanceCache,
@@ -355,6 +362,29 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
       }
       this.checkFirestoreCondition(docRef.id, doc.data()!, conditionField, condition);
       t.update(docRef, { [attribute]: FieldValue.delete(), ...this.updateDate() });
+    });
+  }
+
+  /** @override */
+  async compareAndSet(
+    primaryKey: any,
+    path: (string | number)[],
+    expected: string,
+    value: string
+  ): Promise<boolean | undefined> {
+    if (path.some(segment => typeof segment === "number")) {
+      // Firestore cannot update one item of an array
+      return undefined;
+    }
+    const docRef = this.getDocumentRef(primaryKey);
+    const field = new FieldPath(...(path as string[]));
+    return this.firestore.runTransaction(async t => {
+      const doc = await t.get(docRef);
+      if (!doc.exists || doc.get(field) !== expected) {
+        return false;
+      }
+      t.update(docRef, field, value);
+      return true;
     });
   }
 

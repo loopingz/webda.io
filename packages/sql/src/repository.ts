@@ -532,6 +532,31 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     }
   }
 
+  /**
+   * One UPDATE: the row is only written while it holds the expected string
+   * @override
+   */
+  async compareAndSet(
+    primaryKey: any,
+    path: (string | number)[],
+    expected: string,
+    value: string
+  ): Promise<boolean | undefined> {
+    const segments = path.map(String);
+    if (segments.some(segment => !/^[A-Za-z0-9_]+$/.test(segment))) {
+      // Not a path the dialects can write in a statement
+      return undefined;
+    }
+    const args: any[] = [];
+    const data = this.dialect.bulkAssign(this.table, [{ field: segments.join("."), value }], args);
+    args.push(this.getPrimaryKey(primaryKey).toString(), expected);
+    const res = await this.execute(
+      `UPDATE ${this.table} SET data = ${data} WHERE uuid=${this.dialect.placeholder(args.length - 1)} AND ${this.mapExpressionAttribute(segments)}=${this.dialect.placeholder(args.length)}`,
+      args
+    );
+    return res.rowCount === 1;
+  }
+
   /** @override */
   async incrementAttributes(primaryKey: any, info: any, _conditionField?: any, _condition?: any): Promise<void> {
     const key = this.getPrimaryKey(primaryKey).toString();

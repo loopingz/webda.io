@@ -53,6 +53,16 @@ export type FindResult<T> = {
   filter: boolean;
 };
 /**
+ * Whether a value holds a property itself, not through its prototype
+ * @param holder - the value
+ * @param key - the property name or array index
+ * @returns true for an own property of an object or array
+ */
+function isOwn(holder: any, key: string | number): boolean {
+  return holder !== null && typeof holder === "object" && Object.hasOwn(holder, key);
+}
+
+/**
  * This is a simple in-memory repository implementation
  * It is used for testing purposes only
  */
@@ -170,6 +180,39 @@ export class MemoryRepository<
     this.checkCondition(item, conditionField, condition);
     item.load(data);
     this.storage.set(item.getPrimaryKey().toString(), this.serialize(item));
+  }
+
+  /**
+   * Read, compare and write the stored JSON without yielding: the rest of the row is written back as it was
+   * @override
+   */
+  async compareAndSet(
+    primaryKey: PK<InstanceType<T>, InstanceType<T>[typeof WEBDA_PRIMARY_KEY][number]> | string,
+    path: (string | number)[],
+    expected: string,
+    value: string
+  ): Promise<boolean | undefined> {
+    if (this.get !== MemoryRepository.prototype.get) {
+      // A store extending this repository keeps its data elsewhere
+      return undefined;
+    }
+    const key = this.getPrimaryKey(primaryKey).toString();
+    const stored = this.storage.get(key);
+    if (!stored) {
+      return false;
+    }
+    const raw = JSON.parse(stored);
+    let holder: any = this.isPlainRow(raw) ? raw : raw.value;
+    const last = path[path.length - 1];
+    for (const segment of path.slice(0, -1)) {
+      holder = isOwn(holder, segment) ? holder[segment] : undefined;
+    }
+    if (!isOwn(holder, last) || holder[last] !== expected) {
+      return false;
+    }
+    holder[last] = value;
+    this.storage.set(key, JSON.stringify(raw));
+    return true;
   }
 
   /**
@@ -1000,10 +1043,12 @@ export class MemoryRepository<
   async removeAttribute<L extends PropertyPaths<InstanceType<T>>, K extends PropertyPaths<InstanceType<T>>>(
     primaryKey: PK<InstanceType<T>, InstanceType<T>[typeof WEBDA_PRIMARY_KEY][number]>,
     attribute: K,
-    _conditionField?: L | null,
-    _condition?: any
+    conditionField?: L | null,
+    condition?: any
   ): Promise<void> {
-    const obj = (await this.get(primaryKey)) as InstanceType<T>;
+    // Read, check and write without yielding: a concurrent write is never undone
+    const obj = this.getSync(primaryKey);
+    this.checkCondition(obj, conditionField as any, condition);
     delete (obj as any)[attribute as string];
     this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serialize(this.stampUpdate(obj)));
   }

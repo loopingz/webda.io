@@ -547,6 +547,39 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   }
 
   /** @override */
+  async compareAndSet(
+    primaryKey: any,
+    path: (string | number)[],
+    expected: string,
+    value: string
+  ): Promise<boolean | undefined> {
+    const names: Record<string, string> = {};
+    const target = path.reduce<string>((expression, segment, i) => {
+      if (typeof segment === "number") {
+        return `${expression}[${segment}]`;
+      }
+      names[`#p${i}`] = segment;
+      return expression ? `${expression}.#p${i}` : `#p${i}`;
+    }, "");
+    try {
+      await this.client.update({
+        TableName: this.table,
+        Key: { [KEY_ATTRIBUTE]: this.getKey(primaryKey) },
+        UpdateExpression: `SET ${target} = :value`,
+        ConditionExpression: `${target} = :expected`,
+        ExpressionAttributeNames: names,
+        ExpressionAttributeValues: { ":value": value, ":expected": expected }
+      });
+      return true;
+    } catch (err) {
+      if (err instanceof ConditionalCheckFailedException) {
+        return false;
+      }
+      throw err;
+    }
+  }
+
+  /** @override */
   async incrementAttributes(primaryKey: any, info: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getKey(primaryKey);
     const entries: Array<{ property: string; value: number }> = Array.isArray(info)

@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import { ModelNotFoundError, SecretString, useDynamicService, useModel, UpdateConditionFailError } from "@webda/core";
-import { checkCreateWithoutPrimaryKey, checkTimestamps } from "@webda/core/lib/test/index.js";
+import { checkCompareAndSet, checkCreateWithoutPrimaryKey, checkTimestamps } from "@webda/core/lib/test/index.js";
 import * as QL from "@webda/ql";
 import { expect, vi } from "vitest";
 import { addAzureModda, AzureTest } from "../../test/fixture.js";
@@ -107,6 +107,24 @@ class CosmosTest extends AzureTest {
       createIfNotExists: true,
       models: ["WebdaTest/Task"]
     };
+  }
+
+  @test async compareAndSet() {
+    const repo = useDynamicService<CosmosStore>("Cosmos").getRepository(useModel("WebdaTest/Task"));
+    await checkCompareAndSet(repo, { uuid: "cas" });
+    // Written meanwhile
+    await repo.patch("cas", { note: "one" } as any);
+    sdk.failWrite = true;
+    expect(await repo.compareAndSet!("cas", ["note"], "one", "two")).toBe(false);
+    expect(((await repo.get("cas")) as any).note).toBe("one");
+    // Any other failure is raised
+    sdk.patches.mockImplementationOnce(() => {
+      throw { code: 500 };
+    });
+    await expect(repo.compareAndSet!("cas", ["note"], "one", "two")).rejects.toEqual({ code: 500 });
+    const read = vi.spyOn((repo as any).repository, "read").mockRejectedValueOnce(new Error("Unavailable"));
+    await expect(repo.compareAndSet!("cas", ["note"], "one", "two")).rejects.toThrow("Unavailable");
+    read.mockRestore();
   }
 
   @test async timestamps() {

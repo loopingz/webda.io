@@ -430,6 +430,19 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     return this.patch(this.getPrimaryKey(primaryKey), { [attribute]: value } as any, conditionField, condition);
   }
 
+  /**
+   * A backend without its own atomic implementation writes nothing
+   * @override
+   */
+  async compareAndSet(
+    _primaryKey: PK<InstanceType<T>, InstanceType<T>[typeof WEBDA_PRIMARY_KEY][number]> | string,
+    _path: (string | number)[],
+    _expected: string,
+    _value: string
+  ): Promise<boolean | undefined> {
+    return undefined;
+  }
+
   /** @override */
   public ref(
     key: PK<InstanceType<T>, InstanceType<T>[typeof WEBDA_PRIMARY_KEY][number]>

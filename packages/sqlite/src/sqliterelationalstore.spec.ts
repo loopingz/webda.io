@@ -1,5 +1,5 @@
 import { EventRepository, WebdaError, useApplication, useCore, useModel, useRepository } from "@webda/core";
-import { WebdaApplicationTest } from "@webda/core/lib/test";
+import { checkCompareAndSet, WebdaApplicationTest } from "@webda/core/lib/test";
 import { RelationalRepository, SQLRepository, SchemaDriftError } from "@webda/sql";
 import {
   RELATIONAL_MODELS,
@@ -61,6 +61,19 @@ export class SQLiteRelationalStoreTest extends WebdaApplicationTest {
    */
   async columns(table: string, store: SQLiteRelationalStore = this.store): Promise<string[]> {
     return (await store.getClient()!.query(`PRAGMA table_info("${table}")`)).rows.map(r => r.name);
+  }
+
+  @test
+  async compareAndSet() {
+    const repo: any = useRepository(RelPost);
+    await checkCompareAndSet(repo, { uuid: "cas" }, "meta");
+    // An attribute without a column of its own
+    await repo.patch("cas", { other: { text: "one" } });
+    assert.strictEqual(await repo.compareAndSet("cas", ["other", "text"], "one", "two"), true);
+    assert.strictEqual((await repo.get("cas")).other.text, "two");
+    // Not part of a JSON column
+    assert.strictEqual(await repo.compareAndSet("cas", ["title"], "one", "two"), undefined);
+    assert.strictEqual(await repo.compareAndSet("cas", ["meta"], "one", "two"), undefined);
   }
 
   @test

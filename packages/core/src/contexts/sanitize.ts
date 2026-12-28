@@ -589,7 +589,7 @@ function sanitizeValue(
       } catch (err) {
         if (!(err instanceof MarkdownTooComplex)) throw err;
         const keys = frames.map(({ items, entries, next }) => (items ? next : entries[next][0]));
-        throw new MarkdownTooComplex(err.reason, keys.join("."));
+        throw new MarkdownTooComplex(err.reason, keys.join("."), err.shared);
       }
       replace(frame, text);
     } else {

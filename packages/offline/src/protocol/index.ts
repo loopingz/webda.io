@@ -171,7 +171,8 @@ export type MutationResult =
  */
 export interface PushResponse {
   /**
-   * Results
+   * Results, in the order of the mutations. A mutation without a result was not applied: it is to be sent again, with
+   * the same `mutationId`
    */
   results: MutationResult[];
 }

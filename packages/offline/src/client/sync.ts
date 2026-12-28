@@ -28,6 +28,25 @@ export class ResyncLoopError extends Error {
 }
 
 /**
+ * The server answered none of the mutations of a push: sending them again at once would never end
+ */
+export class PushStalledError extends Error {
+  /**
+   * A server fault, not a network failure: `OfflineClient` reports it as the `error` status and backs off
+   */
+  readonly status = 500;
+
+  /**
+   * Create a new PushStalledError instance
+   * @param mutations - the number of mutations sent
+   */
+  constructor(mutations: number) {
+    super(`Server answered none of the ${mutations} mutations of a push`);
+    this.name = "PushStalledError";
+  }
+}
+
+/**
  * Push / pull / resync logic of an OfflineClient
  */
 export class SyncEngine {
@@ -69,12 +88,17 @@ export class SyncEngine {
 
   /**
    * Push the pending records, re-pushing clean rebases up to PUSH_ROUNDS times
+   *
+   * The server can leave the last mutations of a batch without a result: they are sent again before the next batch.
+   * @throws PushStalledError when it answers none of them
    */
   async push(): Promise<void> {
-    for (let round = 0; round < PUSH_ROUNDS; round++) {
+    for (let round = 0; round < PUSH_ROUNDS;) {
       const pending = (await this.storage.scanPending()).filter(r => r.state !== "conflict" && r.state !== "error");
       if (pending.length === 0) return;
       let again = false;
+      let unanswered = false;
+      let settled = false;
       const size = Math.max(1, this.client.options.pushBatchSize);
       for (let i = 0; i < pending.length; i += size) {
         const batch = pending.slice(i, i + size);
@@ -87,9 +111,11 @@ export class SyncEngine {
         }
         await this.storage.putRecords(batch);
         const res = await this.transport.push({ mutations: batch.map(r => this.mutation(r)) });
+        const answered = new Set<string>();
         for (const result of res.results) {
           const sent = batch.find(r => r.pendingMutationId === result.mutationId);
           if (!sent) continue;
+          answered.add(sent.id);
           // Re-read: the app may have edited the record while the push was in flight
           const latest = await this.storage.getRecord(sent.id);
           if (latest) {
@@ -102,9 +128,19 @@ export class SyncEngine {
             ]);
             again = true;
           }
+          // Edited during the push, it can still be pending
+          const state = (await this.storage.getRecord(sent.id))?.state;
+          settled ||= state === undefined || state === "synced" || state === "conflict" || state === "error";
+        }
+        if (answered.size === 0) throw new PushStalledError(batch.length);
+        if (answered.size < batch.length) {
+          unanswered = true;
+          break;
         }
       }
-      if (!again) return;
+      if (!again && !unanswered) return;
+      // The mutations without a result do not count as a round, as long as fewer records are pending each time
+      if (!unanswered || !settled) round++;
     }
   }
 

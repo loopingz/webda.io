@@ -376,6 +376,11 @@ text is shortened. See [Input limits](../Concepts/Operations.md#input-limits).
 `Sync.Push` answers such a text, and any other bad request of a mutation, with the code `VALIDATION` and its message, for
 that mutation only; it was `INTERNAL`.
 
+When a text is refused only because the other mutations of the push used the shared limit, the push stops there: this
+mutation and the next ones have no result in the answer and are not applied. `@webda/offline` sends them again at once. A
+client of a previous version keeps them too, and sends them at its next sync. A client of your own must not take a missing
+result for a success.
+
 ## Bodies that cannot be read
 
 An operation used to run without input when its body could not be read. It now answers 400 (malformed JSON), 408, 413 or

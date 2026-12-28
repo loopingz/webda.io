@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { OfflineClient, type OfflineClientOptions } from "./client.js";
 import { FakeServer } from "./fake-transport.js";
 import { MemoryStorage } from "./storage/memory.js";
-import { ResyncLoopError } from "./sync.js";
+import { PushStalledError, ResyncLoopError } from "./sync.js";
 import { rebase } from "./conflicts.js";
 import type { LocalRecord } from "./record.js";
 
@@ -548,6 +548,89 @@ describe("server re-creates a key", () => {
     server.horizon = server.log.length + 1;
     await client.sync();
     expect((await tasks.get("a")).title).toBe("new");
+  });
+});
+
+describe("mutations without a result", () => {
+  /**
+   * Answer only the first mutations of each push, the others are not applied
+   * @param server - the server
+   * @param count - the mutations answered
+   */
+  const answerOnly = (server: FakeServer, count: number) => {
+    const push = server.push.bind(server);
+    server.push = req => push({ mutations: req.mutations.slice(0, count) });
+  };
+
+  it("are sent again in the same sync, in order and with the same id", async () => {
+    const { server, client, tasks } = await setup({ pushBatchSize: 5 });
+    const sent: string[][] = [];
+    answerOnly(server, 2);
+    const push = server.push;
+    server.push = async req => {
+      sent.push(req.mutations.map(m => m.mutationId));
+      return push(req);
+    };
+    for (let i = 0; i < 12; i++) await tasks.create({ uuid: `t${i}`, title: `T${i}`, archived: false });
+    await client.sync();
+    expect([...server.objects.keys()]).toEqual(Array.from({ length: 12 }, (_, i) => `App/Task|t${i}`));
+    // A batch starts with what the previous one left
+    for (let i = 1; i < sent.length; i++) expect(sent[i][0]).toBe(sent[i - 1][2]);
+    expect(sent.length).toBe(6);
+  });
+
+  it("keep the later changes of the record", async () => {
+    const { server, client, tasks } = await setup();
+    answerOnly(server, 1);
+    await tasks.create({ uuid: "a", title: "A", archived: false });
+    await tasks.create({ uuid: "b", title: "B", archived: false });
+    const push = server.push;
+    let edited = false;
+    server.push = async req => {
+      const res = await push(req);
+      if (!edited) {
+        edited = true;
+        await tasks.patch("a", { title: "A2" });
+        await tasks.patch("b", { title: "B2" });
+      }
+      return res;
+    };
+    await client.sync();
+    // What changed during the last push is for the next sync
+    await client.sync();
+    expect(server.objects.get("App/Task|a")!.object.title).toBe("A2");
+    expect(server.objects.get("App/Task|b")!.object.title).toBe("B2");
+    expect(server.received.map(({ mutations }) => mutations[0].op).filter(op => op === "create").length).toBe(2);
+  });
+
+  it("stop the push when there is no other", async () => {
+    const { server, client, tasks } = await setup();
+    let pushes = 0;
+    server.push = async () => {
+      pushes++;
+      return { results: [] };
+    };
+    await tasks.create({ uuid: "a", title: "A", archived: false });
+    await expect(client.sync()).rejects.toBeInstanceOf(PushStalledError);
+    expect(pushes).toBe(1);
+    expect((await tasks.get("a")).title).toBe("A");
+  });
+
+  it("do not make a push that always changes endless", async () => {
+    const { server, client, tasks } = await setup();
+    answerOnly(server, 1);
+    const push = server.push;
+    let pushes = 0;
+    server.push = async req => {
+      const res = await push(req);
+      // The first record changes again during each push
+      await tasks.patch("a", { title: `A${++pushes}` });
+      return res;
+    };
+    await tasks.create({ uuid: "a", title: "A", archived: false });
+    await tasks.create({ uuid: "b", title: "B", archived: false });
+    await client.sync();
+    expect(pushes).toBe(3);
   });
 });
 

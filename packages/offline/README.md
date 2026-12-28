@@ -221,6 +221,13 @@ mutation or unknown op), `INVALID_KEY`, `KEY_IN_USE` (create on an existing key 
 (an object the user cannot read: indistinguishable from a missing one), `FORBIDDEN`, `VALIDATION` (model validation
 failed) and `INTERNAL`.
 
+The server can also leave mutations without a result. The Markdown texts of a request share a
+[limit](https://webda.io/docs/Concepts/Operations#input-limits): the push stops at the first mutation that is refused
+only because the ones before it used this limit, and neither it nor the next ones are applied. The client keeps these
+changes and sends them again in the same sync, with the same `mutationId` and in the same order. A text that is over a
+limit by itself is a `VALIDATION` error. The first mutation of a push always has a result: when there is none, `sync()`
+fails with a `PushStalledError`, and a started client tries again after its `retry` delay.
+
 ### Storage and transport
 
 - `IndexedDBStorage(name, factory = globalThis.indexedDB)` persists the replica in an IndexedDB database (pass a

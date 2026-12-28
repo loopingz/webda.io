@@ -4,8 +4,10 @@ import {
   Service,
   ServiceParameters,
   WebdaError,
+  MarkdownTooComplex,
   assertFilterOnly,
   checkModelPermission,
+  getMarkdownBudget,
   isInstanceRestricted,
   isModelRestricted,
   assertVisibleFields,
@@ -616,8 +618,11 @@ export class SyncService extends Service<SyncServiceParameters> {
 
   /**
    * Apply client mutations, each on its own, in order
+   *
+   * It stops at the first mutation that only lacks what the ones before it used of the limits of the request. A
+   * mutation without a result is not applied: the client keeps it and sends it again. The first one always has a result.
    * @param mutations - the mutations
-   * @returns one result per mutation
+   * @returns one result per mutation handled, in order
    */
   @Operation({
     id: "Sync.Push",
@@ -634,7 +639,10 @@ export class SyncService extends Service<SyncServiceParameters> {
     }
     const results: MutationResult[] = [];
     for (const mutation of await this.withSentPatches(mutations)) {
-      results.push(await this.applyMutation(mutation));
+      const result = await this.applyMutation(mutation);
+      // Neither the next ones: they can depend on it
+      if (!result) break;
+      results.push(result);
     }
     return { results };
   }
@@ -760,9 +768,9 @@ export class SyncService extends Service<SyncServiceParameters> {
   /**
    * Apply one mutation
    * @param m - the mutation
-   * @returns its result
+   * @returns its result, undefined when it is not applied but could be in a request of its own
    */
-  protected async applyMutation(m: Mutation): Promise<MutationResult> {
+  protected async applyMutation(m: Mutation): Promise<MutationResult | undefined> {
     const mutationId = typeof m?.mutationId === "string" ? m.mutationId : "";
     if (!mutationId || !m.ref || typeof m.ref.key !== "string") {
       return this.rejected(mutationId, "INVALID", "mutationId and ref are required");
@@ -781,6 +789,8 @@ export class SyncService extends Service<SyncServiceParameters> {
       return this.rejected(mutationId, "INVALID_KEY", "Invalid key");
     }
     const context = useContext<OperationContext>();
+    // Read before the mutation: what it uses itself is not to blame on the others
+    const budgetShared = getMarkdownBudget(context).spent;
     const id = refId(m.ref);
     const keyFields = typeof pk === "object" ? pk : { [fields[0] ?? "uuid"]: pk };
     try {
@@ -874,6 +884,7 @@ export class SyncService extends Service<SyncServiceParameters> {
     } catch (err) {
       if (WebdaError.isNotFound(err)) return this.rejected(mutationId, "NOT_FOUND", "Object not found");
       if (err instanceof WebdaError.Forbidden) return this.rejected(mutationId, "FORBIDDEN", err.message);
+      if (budgetShared && err instanceof MarkdownTooComplex && err.shared) return undefined;
       // The client can correct it: a text that takes too much to parse, an input that nests too much...
       if (err instanceof WebdaError.BadRequest) return this.rejected(mutationId, "VALIDATION", err.message);
       this.log("ERROR", "Sync.Push mutation failed", err);

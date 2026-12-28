@@ -308,7 +308,7 @@ what the request holds:
   with 5,000 links, a list of 5,000 items. A single table with more than about 1,000 rows full of links and code is
   refused, and so is a text with thousands of nested lists or empty lines;
 - the texts of a request share the work, whatever the number of its operations (GraphQL mutations, `Sync.Push`). A text that is
-  refused takes nothing from the others. A text with raw HTML or an unsafe link counts twice or more, as it is parsed again
+  refused takes nothing from the others. `Sync.Push` puts off the mutations that only lack what the others used. A text with raw HTML or an unsafe link counts twice or more, as it is parsed again
   once it is corrected.
 
 The process answers nothing else while it parses. With these limits, the slowest requests we found take 0.75 second, the

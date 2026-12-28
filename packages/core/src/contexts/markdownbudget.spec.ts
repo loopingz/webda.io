@@ -227,7 +227,7 @@ class MarkdownBudgetTest {
         assert.deepStrictEqual(await sanitizeInput(input, { modes }), input);
         await assert.rejects(
           () => sanitizeInput(texts(1001), { modes }),
-          refused(/^t0: Markdown is longer than 1000 characters$/)
+          (err: any) => refused(/^t0: Markdown is longer than 1000 characters$/)(err) && !err.shared
         );
       },
       { maxMarkdownLength: 1000 }
@@ -252,7 +252,7 @@ class MarkdownBudgetTest {
       }
       await assert.rejects(
         () => sanitizeInput({ texts: Array(100000).fill("a") }, { modes }),
-        refused(/too long to parse together$/)
+        (err: any) => refused(/too long to parse together$/)(err) && err.shared
       );
     });
   }
@@ -302,6 +302,7 @@ class MarkdownBudgetTest {
       const { work } = measureMarkdown(text, MAX_MARKDOWN_DEPTH);
       assert.ok(work < MAX_MARKDOWN_WORK);
       const budget = new MarkdownBudget();
+      assert.strictEqual(budget.spent, false);
       let parsed = 0;
       const parse = () => ++parsed;
       assert.throws(
@@ -311,6 +312,7 @@ class MarkdownBudgetTest {
         refused(/^The Markdown texts of the request are too long to parse together$/)
       );
       assert.strictEqual(parsed, Math.floor(MAX_MARKDOWN_WORK / work));
+      assert.strictEqual(budget.spent, true);
       // A refused text spends nothing: the others are still parsed
       assert.strictEqual(budget.parse("a", parse), parsed);
     });

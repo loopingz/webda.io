@@ -680,7 +680,7 @@
       "description": "Push response interface",
       "properties": {
         "results": {
-          "description": "Results",
+          "description": "Results, in the order of the mutations. A mutation without a result was not applied: it is to be sent again, with\nthe same `mutationId`",
           "items": {
             "anyOf": [
               {

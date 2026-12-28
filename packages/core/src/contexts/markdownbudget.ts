@@ -51,10 +51,12 @@ export class MarkdownTooComplex extends BadRequest {
    * Create a new MarkdownTooComplex
    * @param reason - what is wrong with the text
    * @param attribute - the dotted path of the text in the input
+   * @param shared - it is refused on what is left of the budget of the request: it can pass in a request of its own
    */
   constructor(
     readonly reason: string,
-    readonly attribute?: string
+    readonly attribute?: string,
+    readonly shared: boolean = false
   ) {
     super(attribute ? `${excerpt(attribute)}: ${reason}` : reason);
   }
@@ -69,7 +71,7 @@ export class MarkdownTooComplex extends BadRequest {
     try {
       return await sanitize();
     } catch (err) {
-      throw err instanceof MarkdownTooComplex ? new MarkdownTooComplex(err.reason, attribute) : err;
+      throw err instanceof MarkdownTooComplex ? new MarkdownTooComplex(err.reason, attribute, err.shared) : err;
     }
   }
 }
@@ -126,6 +128,14 @@ export class MarkdownBudget {
   private time: number = this.maxTime;
 
   /**
+   * Whether the request already parsed a text: the next ones have less than the whole budget
+   * @returns true when it did
+   */
+  get spent(): boolean {
+    return this.work < MAX_MARKDOWN_WORK * this.scale;
+  }
+
+  /**
    * Parse a text, unless it takes too much
    *
    * It is refused before the parse on what it holds, so the answer is always the same. The clock only covers what the
@@ -148,7 +158,7 @@ export class MarkdownBudget {
     }
     // Nothing is spent by a text that is refused: the next ones of the request can still be parsed
     if (work > this.work) {
-      throw new MarkdownTooComplex("The Markdown texts of the request are too long to parse together");
+      throw new MarkdownTooComplex("The Markdown texts of the request are too long to parse together", undefined, true);
     }
     this.work -= work;
     // A timeout of `node:vm` is a positive integer
@@ -187,7 +197,11 @@ export class MarkdownBudget {
    * @returns the error
    */
   private outOfTime(): MarkdownTooComplex {
-    return new MarkdownTooComplex(`The Markdown texts of the request take more than ${this.maxTime} ms to parse`);
+    return new MarkdownTooComplex(
+      `The Markdown texts of the request take more than ${this.maxTime} ms to parse`,
+      undefined,
+      true
+    );
   }
 }
 

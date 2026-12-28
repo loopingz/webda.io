@@ -114,7 +114,14 @@ await runCli({ appPath: fileURLToPath(new URL("../", import.meta.url)) });
       assert.throws(() => writeCliBin(app, cli("bin/x.mjs")), /leads out of/);
       assert.ok(!existsSync(join(other, "x.mjs")));
       // The executable itself is never a link
-      assert.throws(() => writeCliBin(app, cli("bin")), /symbolic link/);
+      assert.throws(() => writeCliBin(app, cli("bin")), /leads out of/);
+      writeFileSync(join(app, "index.js"), "content");
+      symlinkSync(join(app, "index.js"), join(app, "link.mjs"), "file");
+      assert.throws(() => writeCliBin(app, cli("link.mjs")), /symbolic link/);
+      assert.strictEqual(readFileSync(join(app, "index.js"), "utf-8"), "content");
+      // Nor a folder
+      mkdirSync(join(app, "folder"));
+      assert.throws(() => writeCliBin(app, cli("folder")));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

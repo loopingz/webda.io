@@ -29,12 +29,10 @@ function getUsedMarker(folder: string, env: NodeJS.ProcessEnv): string {
 export function markFolderUsed(folder: string, env: NodeJS.ProcessEnv = process.env): void {
   try {
     const marker = getUsedMarker(folder, env);
-    if (!existsSync(marker)) {
-      mkdirSync(dirname(marker), { recursive: true });
-      writeFileSync(marker, "");
-    }
+    mkdirSync(dirname(marker), { recursive: true });
+    writeFileSync(marker, "", { flag: "wx" });
   } catch {
-    // Only the completion needs it: a read-only home does not prevent a command from running
+    // The folder is already known, or the home is read-only: only the completion needs it, the command runs
   }
 }
 

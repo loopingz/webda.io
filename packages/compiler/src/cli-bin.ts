@@ -1,7 +1,7 @@
 import {
   closeSync,
-  constants,
   fchmodSync,
+  fstatSync,
   ftruncateSync,
   lstatSync,
   mkdirSync,
@@ -67,6 +67,23 @@ function isDeclaredBin(packageDescription: PackageDescriptor, binPath: string): 
 }
 
 /**
+ * Open the executable to read and write it, its content is kept
+ *
+ * @param file - path of the executable
+ * @returns the file descriptor; a missing file is created, never through a link
+ */
+function openExecutable(file: string): number {
+  try {
+    return openSync(file, "r+");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
+    return openSync(file, "wx+", 0o755);
+  }
+}
+
+/**
  * Generate the executable of the `webda.cli` section of package.json
  *
  * The file is (re)written only when its content changes, with mode 755. A warning is logged
@@ -88,16 +105,16 @@ export function writeCliBin(
   if (!file.startsWith(resolve(appPath) + sep)) {
     throw new Error(`CLI bin path '${binPath}' must be inside application directory`);
   }
-  if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) {
-    throw new Error(`CLI bin path '${binPath}' is a symbolic link: remove it to generate the executable`);
-  }
   requireInside(appPath, file);
   const content = generateCliBin(binPath);
   mkdirSync(dirname(file), { recursive: true });
-  // O_NOFOLLOW is undefined on Windows, which adds no flag
-  const fd = openSync(file, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW, 0o755);
+  const fd = openExecutable(file);
   let written = false;
   try {
+    // The opened file is the one at this path, not the target of a link
+    if (lstatSync(file, { bigint: true }).ino !== fstatSync(fd, { bigint: true }).ino) {
+      throw new Error(`CLI bin path '${binPath}' is a symbolic link: remove it to generate the executable`);
+    }
     if (readFileSync(fd, "utf-8") !== content) {
       const bytes = Buffer.from(content);
       let offset = 0;

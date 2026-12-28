@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/utils"
 ---
+
 # utils
 
 <!-- webda-video:webda-utils -->
+
 [![Webda Utils](https://i.ytimg.com/vi/BizguOmklpE/hqdefault.jpg)](https://www.youtube.com/watch?v=BizguOmklpE)
 <!-- /webda-video -->
 
@@ -40,11 +42,11 @@ await throttler.wait();
 // At most 5 processItem() calls were running at any point in time
 
 // Duration — parse human-readable time strings (a plain number is seconds)
-const ms = new Duration("2m30s").toMs();     // → 150000
+const ms = new Duration("2m30s").toMs(); // → 150000
 const secs = new Duration("1h").toSeconds(); // → 3600
 
 // FileUtils — load JSON, JSONC, or YAML transparently
-const config = FileUtils.load("./webda.config.jsonc");  // plain data, comments ignored
+const config = FileUtils.load("./webda.config.jsonc"); // plain data, comments ignored
 const data = JSONUtils.loadFile("./data.json");
 
 // Opt into edit mode when saving JSONC back with its comments and formatting
@@ -60,10 +62,16 @@ const sorted = JSONUtils.sortObject({ b: 2, a: 1 });
 
 // WaitFor — poll until a condition is met with backoff
 import { WaitFor, WaitLinearDelay } from "@webda/utils";
-await WaitFor(async () => {
-  const status = await checkDeploymentStatus();
-  return status === "COMPLETE";
-}, 150 /* retries */, "deployment", undefined, WaitLinearDelay(200));
+await WaitFor(
+  async () => {
+    const status = await checkDeploymentStatus();
+    return status === "COMPLETE";
+  },
+  150 /* retries */,
+  "deployment",
+  undefined,
+  WaitLinearDelay(200)
+);
 ```
 
 JSONC loading and parsing now return plain objects and arrays by default. Code that
@@ -118,7 +126,7 @@ const { status, headers, body } = await outboundRequest(
 | Policy            | Default      | Description                                                                                      |
 | ----------------- | ------------ | ------------------------------------------------------------------------------------------------ |
 | `protocols`       | `["https:"]` | Schemes accepted, `http:` and `https:` are the only ones supported                               |
-| `allowedHosts`    | every host   | Exact names or addresses, `*.example.com` for the sub-domains of a name                          |
+| `allowedHosts`    | every host   | Exact names or addresses, `*.example.com` for sub-domains; case and a trailing dot do not matter |
 | `allowedNetworks` | none         | CIDR networks accepted on top of the public addresses: `10.0.0.0/8`                              |
 | `timeout`         | `10000`      | Milliseconds for the whole exchange                                                              |
 | `maxResponseSize` | `1048576`    | Bytes of response body read at most (`discardBody: true` on the request answers without reading) |

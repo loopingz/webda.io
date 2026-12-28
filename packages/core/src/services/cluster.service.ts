@@ -187,8 +187,11 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
 
   /** Whether this instance holds the lease */
   protected leading = false;
-  /** Time (ms) after which the lease may have expired for the others */
-  protected leadingUntil = 0;
+  /**
+   * Compare the clocks with the lease
+   * @returns whether the lease may have expired for the others
+   */
+  protected leaseExpired: () => boolean = () => true;
   /** Whether the election loop runs */
   protected running = false;
   /** Next attempt */
@@ -220,7 +223,7 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
 
   /** @override */
   isLeader(): boolean {
-    return this.leading && Date.now() < this.leadingUntil;
+    return !this.leaseExpired() && this.leading;
   }
 
   /** @override */
@@ -280,8 +283,11 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
    * The callbacks are not awaited: a long `fn` never delays the renewals.
    */
   protected async attempt(): Promise<void> {
-    const start = Date.now();
+    const start = performance.now();
     const deadline = start + this.getLeadingWindow();
+    const wallDeadline = Date.now() + this.getLeadingWindow();
+    // The first of both: the clock of the system can be moved back, the other one may not count a suspension
+    const expired = () => performance.now() >= deadline || Date.now() >= wallDeadline;
     let leading = false;
     try {
       leading = await this.withTimeout(this.acquireOrRenew());
@@ -293,18 +299,18 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
       if (leading) await this.release().catch(err => this.log("ERROR", "Cannot release the cluster lease", err));
       return;
     }
-    if (leading && Date.now() >= deadline) {
+    if (leading && expired()) {
       this.log("WARN", "Cluster lease acquired or renewed too late, not leading on it");
       leading = false;
     }
     clearTimeout(this.deadlineTimer);
     this.deadlineTimer = undefined;
     if (leading) {
-      this.leadingUntil = deadline;
+      this.leaseExpired = expired;
       this.deadlineTimer = setTimeout(() => {
         this.log("WARN", "Cluster lease not renewed in time, stop leading");
         void this.setLeading(false);
-      }, deadline - Date.now());
+      }, deadline - performance.now());
       this.deadlineTimer.unref?.();
     }
     void this.setLeading(leading);

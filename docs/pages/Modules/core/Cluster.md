@@ -51,6 +51,8 @@ async poll() {
 }
 ```
 
+No instance leads until the lease of a suspended leader expires: a tick in this period is lost, not delayed.
+
 A write already sent when the process is suspended can still arrive late: make it conditional on what was read when it
 must not happen twice.
 

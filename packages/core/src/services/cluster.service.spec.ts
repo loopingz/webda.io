@@ -144,6 +144,25 @@ class ClusterServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async aClockMovedBackDoesNotExtendTheLease() {
+    await this.withFakeTimers(async () => {
+      const cluster = fakeCluster();
+      cluster.result = true;
+      const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+      try {
+        await cluster.init();
+        vi.setSystemTime(Date.now() - 60000);
+        assert.strictEqual(cluster.isLeader(), true);
+        now.mockReturnValue(1000 + 3000);
+        assert.strictEqual(cluster.isLeader(), false);
+        await cluster.stop();
+      } finally {
+        now.mockRestore();
+      }
+    });
+  }
+
+  @test
   async registerWhileLeaderRunsNow() {
     await this.withFakeTimers(async () => {
       const cluster = fakeCluster();

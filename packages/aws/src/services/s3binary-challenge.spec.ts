@@ -210,6 +210,14 @@ class S3BinaryChallengeTest extends WebdaApplicationTest {
       (this.binary.getSignedUrl as any).mock.calls.at(-1)[2].ResponseContentDisposition,
       `attachment; filename="original.png"; filename*=UTF-8''original.png`
     );
+    // A lone surrogate has no UTF-8 form, and only a media type is served as such
+    assert.strictEqual(contentDisposition("a\ud800b"), `attachment; filename="a_b"; filename*=UTF-8''a%EF%BF%BDb`);
+    for (const mimetype of [undefined, "text/plain\u000b;a=b", "text/html\r\nX: 1"]) {
+      await this.binary.getSignedUrlFromMap({ hash: "a1", name: "a\udc00", mimetype } as any, 30, undefined as any);
+      const sent = (this.binary.getSignedUrl as any).mock.calls.at(-1)[2];
+      assert.strictEqual(sent.ResponseContentType, "application/octet-stream");
+      assert.match(sent.ResponseContentDisposition, /^attachment; filename="a_";/);
+    }
   }
 
   /**

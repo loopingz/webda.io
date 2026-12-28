@@ -1,5 +1,6 @@
 import { Bucket, File, Storage as GCS, GetSignedUrlConfig, StorageOptions } from "@google-cloud/storage";
 import {
+  attachmentDisposition,
   BinaryFile,
   BinaryFileInfo,
   BinaryMap,
@@ -18,6 +19,7 @@ import {
   normalizeHash,
   OperationContext,
   parseContentUrl,
+  safeMediaType,
   SecretString,
   toReadable,
   useModelId
@@ -68,6 +70,7 @@ export type SignedUrlParams = StorageObject & {
   contentType?: string;
   extensionHeaders?: { [key: string]: string };
   responseDisposition?: string;
+  responseType?: string;
   queryParams?: { [key: string]: string };
 };
 
@@ -324,7 +327,10 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
     return this.getSignedUrl({
       key: this._getKey(map.hash),
       expires,
-      action: "read"
+      action: "read",
+      // The stored content type and name were chosen by the uploader: always a download
+      responseDisposition: attachmentDisposition(map.name || map.originalname),
+      responseType: safeMediaType(map.mimetype)
     });
   }
 
@@ -608,7 +614,8 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
    */
   async store(object: CoreModel, property: string, file: BinaryFile): Promise<void> {
     this.checkMap(<any>object, property);
-    await file.getHashes();
+    // Computed from the bytes: a preset hash that does not match is rejected, the size is the one of the content
+    await this.verifiedHashes(file);
 
     const hash = file.hash;
     if (!hash) throw new WebdaError.BadRequest("Binary file has no hash");

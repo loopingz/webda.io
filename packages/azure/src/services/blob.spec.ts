@@ -159,6 +159,26 @@ class BlobTest extends AzureTest {
     const hash = hashes("file").hash;
     expect(await service.getSignedUrlFromMap({ hash } as any, 60, {} as any)).toContain("sig=test");
     expect(sdk.delegation).toHaveBeenCalled();
+    // The content type and the name come from the uploader: the link always downloads the binary
+    expect(sdk.sas.mock.calls.at(-1)![0]).toMatchObject({
+      permissions: "r",
+      contentDisposition: "attachment",
+      contentType: "application/octet-stream"
+    });
+    await service.getSignedUrlFromMap({ hash, name: 'a".html', mimetype: "text/html" } as any, 60, {} as any);
+    expect(sdk.sas.mock.calls.at(-1)![0]).toMatchObject({
+      contentDisposition: `attachment; filename="a_.html"; filename*=UTF-8''a%22.html`,
+      contentType: "text/html"
+    });
+    await service.getSignedUrlFromMap(
+      { hash, originalname: "o.txt", mimetype: "text/plain\u000b;a=b" } as any,
+      60,
+      {} as any
+    );
+    expect(sdk.sas.mock.calls.at(-1)![0]).toMatchObject({
+      contentDisposition: `attachment; filename="o.txt"; filename*=UTF-8''o.txt`,
+      contentType: "application/octet-stream"
+    });
     const shared = useDynamicService<AzureBlobBinary>("Shared");
     sdk.delegation.mockClear();
     await shared.getSignedUrl("content");

@@ -63,6 +63,27 @@ same object can exceed the limit by the number of requests in flight.
 
 `Binary.UploadSuccess` is emitted once for each newly linked item, whatever the path (server upload, challenge dedup or `complete`), with `{ object, service, target }`. Linking a hash that is already attached to the attribute does not emit it again. For an attribute declared as a `Binaries` collection (or any `BinariesImpl` subclass) the event fires per item.
 
+## Downloads
+
+The content type and the file name of a binary are chosen by its uploader. A binary is therefore always served as a
+download, never as a document of the application:
+
+- a service with download links (S3Binary, GCS Storage, Azure, `FileBinary` with `url`) redirects to a signed link,
+  which sets `Content-Disposition: attachment` and the content type;
+- otherwise the framework streams the content itself, with `Content-Disposition: attachment` and the stored file name
+  (RFC 6266, with an ASCII fallback), `X-Content-Type-Options: nosniff` and
+  `Content-Security-Policy: default-src 'none'; sandbox`. There is no `Content-Length`: the response is chunked, and
+  cut when the content cannot be read to its end.
+
+The content type is normalised when a binary is uploaded or announced: `video/webm;codecs=vp8,opus` is stored as
+`video/webm; codecs="vp8,opus"`, and a parameter that cannot be parsed is dropped. One without a valid `type/subtype` is
+refused with a 400; when it is already stored, the binary is sent as `application/octet-stream`.
+
+`streamBinary(context, { mimetype, name }, content)` from `@webda/core` sends a stored binary this way from an operation
+of yours, and `binaryDownloadHeaders({ mimetype, name })` only builds the headers.
+
+The size stored with a binary is the one of its content, whatever the client announced.
+
 ## Deleting a model
 
 Deleting a model deletes its binaries (the repository `Delete`/`Deleted` hooks run the cascade). A stored hash shared by several models is kept until its last usage is removed.

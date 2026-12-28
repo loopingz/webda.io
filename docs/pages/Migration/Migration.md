@@ -424,6 +424,11 @@ twice, an alias without anchor, or a text with braces that is not quoted (`name:
 
 `toJSON()` on a list or map of a YAML file loaded with `FileUtils.load` returns its value, without the name of its key.
 
+## Strings of the JSON files with comments
+
+In a `.jsonc` file with a comment, `\n`, `\t` and `\u0041` were read as the letters `n`, `t` and `u0041`. They are now read as in
+JSON. A string that JSON does not accept, with a line break or `\d`, is refused: write `\n` or `\\d`.
+
 ## Exclusions of the operations lists
 
 The `!` exclusions of the `operations` of a transport or of the `AuditService` were ignored once the application was

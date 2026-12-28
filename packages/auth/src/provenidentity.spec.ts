@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { Ident, runAsSystem, useModelMetadata, useRouter, useService, User } from "@webda/core";
+import { Ident, RevokedAccess, runAsSystem, useModelMetadata, useRouter, useService, User } from "@webda/core";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
 import { AuthTest } from "./test/authtest.js";
 import { EmailTest } from "./test/emailtest.js";
@@ -603,6 +603,34 @@ class ProvenIdentityTest extends EmailTest {
     assert.strictEqual((await this.op<any[]>("Auth.Idents", {}, ctx)).length, 1);
     assert.strictEqual(((await link()) as any).accountReset, undefined);
     assert.strictEqual((await this.op<any[]>("Auth.Idents", {}, ctx)).length, 3);
+  }
+
+  @test
+  async proofsAndRecoveriesDateTheRevocation() {
+    this.email.getParameters().verification = "after";
+    const email = "dated@x.com";
+    const ctx = await this.ctx();
+    await this.op("Auth.Email.Register", { email, password: "longenough" }, ctx);
+    const { userId } = ctx.getSession();
+    // What another service approved for the user before is refused on either of these times
+    const dated = async (action: () => Promise<unknown>) => {
+      await this.tick();
+      const approvedAt = Date.now();
+      await this.tick();
+      await action();
+      const entry = await runAsSystem(() => RevokedAccess.ref({ key: `user:${userId}` } as any).get());
+      assert.ok(entry.notBefore! > approvedAt);
+      assert.ok((await this.user(userId)).password.changedAt > approvedAt);
+    };
+    const token = this.tokenOf(this.lastMailUrl());
+    await dated(() => this.op("Auth.Email.Verify", { token }, ctx));
+    // Recovery of a proven address, then of one held unproven
+    for (const verifiedAt of [new Date(), null]) {
+      await runAsSystem(async () => (await this.ident(email)).ref().patch({ verifiedAt } as any));
+      const { changedAt: pwdAt } = (await this.user(userId)).password;
+      const link = await this.inContext(ctx, () => signEmailToken("recover", { email, sub: userId, pwdAt }));
+      await dated(() => this.op("Auth.Password.Recover", { token: link, password: "brandnewpass" }));
+    }
   }
 
   @test

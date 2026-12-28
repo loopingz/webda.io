@@ -770,6 +770,29 @@ string, with a pattern of at most 256 characters and a value of at most 65536. A
 refused, and an expression that fails on an event does not match it instead of throwing. All the filters of a definition
 share one budget of work for an event, and do not match when it runs out. See [Filters](../Modules/cloudevents/README.md#filters).
 
+## Email addresses
+
+An email that enters the system is exactly one address. `Ident.normalizeEmail()` threw nothing and returned the value
+trimmed and lower-cased; it now throws `InvalidEmail` (`INVALID_EMAIL`, 400) unless the value is a single
+`local@domain`, and returns the domain in ASCII (IDNA) form. Registration, email verification and the invitations by
+email answer the same error. The accounts you already have keep working:
+
+- The email of another provider (Google, OIDC...) that is not a single address is dropped, the user is still identified
+  by the id of the provider. With `allowedEmailDomains`, the sign-in is refused like one without an email.
+- An email ident stored under a value that is no longer accepted still logs in with that value, and its v3 record is
+  upgraded under it. Its owner gets no recovery mail: create an ident of the right address for them, verified, and
+  delete the old one. With `allowedEmailDomains` on the email provider, its login is refused.
+- An ident of an internationalised domain stored in its Unicode form is found under both forms, there is nothing to
+  rename.
+- `Auth.Idents` and `Auth.Unlink` skip, with a warning, a v3 ident that cannot be upgraded.
+
+What to change:
+
+- `Webda/Mailer` reads each string of `to`, `cc`, `bcc`, `from`, `sender` and `replyTo` as one mailbox: replace
+  `to: "a@example.com, b@example.com"` by `to: ["a@example.com", "b@example.com"]`. See
+  [Addresses](../Modules/core/Mailer.md#addresses).
+- `AbstractMailer.handleNotificationFor()` answers `false` for a user whose email is not a single address.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

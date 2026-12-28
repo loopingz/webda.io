@@ -4,9 +4,13 @@ import { Counter } from "../metrics/metrics.js";
 import type { User } from "../models/user.model.js";
 import type { Ident } from "../models/ident.model.js";
 import { ServiceParameters } from "./serviceparameters.js";
+import { type MailAddress, parseEmailAddress } from "../utils/email.js";
 
 /**
  * Transport-agnostic options to send an email
+ *
+ * Each address is exactly one mailbox (`local@domain`, `Name <local@domain>` or `{ name, address }`):
+ * several recipients are given as an array, never as one comma-separated string
  *
  * Mailer implementations can accept additional transport specific options
  * through the index signature
@@ -17,23 +21,23 @@ export interface MailerSendOptions {
    *
    * Implementations usually default it to their configured sender
    */
-  from?: string | string[];
+  from?: MailAddress | MailAddress[];
   /**
    * Recipients of the email
    */
-  to?: string | string[];
+  to?: MailAddress | MailAddress[];
   /**
    * Carbon copy recipients
    */
-  cc?: string | string[];
+  cc?: MailAddress | MailAddress[];
   /**
    * Blind carbon copy recipients
    */
-  bcc?: string | string[];
+  bcc?: MailAddress | MailAddress[];
   /**
    * Address to reply to
    */
-  replyTo?: string | string[];
+  replyTo?: MailAddress | MailAddress[];
   /**
    * Subject of the email
    */
@@ -132,10 +136,10 @@ export abstract class AbstractMailer<T extends ServiceParameters = ServiceParame
    * Check if notifications can be delivered to a user via email
    *
    * @param user - User or Ident to check for email availability
-   * @returns true if the user has an email address
+   * @returns true if the user has an email that is exactly one address
    */
   async handleNotificationFor(user: User | Ident): Promise<boolean> {
-    return user.getEmail() !== undefined;
+    return parseEmailAddress(user.getEmail()) !== undefined;
   }
 
   /**
@@ -151,7 +155,7 @@ export abstract class AbstractMailer<T extends ServiceParameters = ServiceParame
    * @override
    */
   async sendNotification(user: User | Ident, notification: string, replacements: any): Promise<void> {
-    const email = user.getEmail();
+    const email = parseEmailAddress(user.getEmail())?.address;
     if (!email) {
       throw new Error(`Cannot find a valid email for ${user}`);
     }

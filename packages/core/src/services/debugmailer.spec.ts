@@ -41,7 +41,12 @@ class DebugMailerTest extends WebdaInternalTest {
     // Only users with an email can be notified
     assert.strictEqual(await mailer.handleNotificationFor(user), false);
     await assert.rejects(() => mailer.sendNotification(user, "WELCOME", {}), /Cannot find a valid email for user/);
-    user.load({ email: "test@webda.io" });
+    // A value holding several addresses is not an email to notify
+    user.load({ email: "test@webda.io, other@webda.io" });
+    assert.strictEqual(await mailer.handleNotificationFor(user), false);
+    await assert.rejects(() => mailer.sendNotification(user, "WELCOME", {}), /Cannot find a valid email for user/);
+    assert.deepStrictEqual(mailer.sent, []);
+    user.load({ email: " Test@webda.io" });
     assert.strictEqual(await mailer.handleNotificationFor(user), true);
     const replacements = { name: "Bob" };
     await mailer.sendNotification(user, "WELCOME", replacements);

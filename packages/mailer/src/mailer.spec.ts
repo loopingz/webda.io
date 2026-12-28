@@ -13,6 +13,7 @@ import * as assert from "assert";
 import { readFileSync } from "fs";
 import juice from "juice";
 import { resolve } from "path";
+import * as nodemailer from "nodemailer";
 import * as sinon from "sinon";
 import { Mailer, MailerParameters } from "./index.js";
 
@@ -210,7 +211,62 @@ class MailerTest extends MailerTestBase {
     assert.notStrictEqual(this.lastOptions.subject, undefined);
     assert.notStrictEqual(this.lastOptions.html, undefined);
     assert.notStrictEqual(this.lastOptions.text, undefined);
-    assert.strictEqual(this.lastOptions.from, this.mailer.parameters.sender);
+    assert.deepStrictEqual(this.lastOptions.from, { address: this.mailer.parameters.sender });
+  }
+
+  @test
+  async addressesAreStructuredMailboxes() {
+    await this.mailer.send({
+      from: "App <App@webda.io>",
+      to: "Bob@x.com",
+      cc: ["c1@x.com", { name: "C2", address: "c2@x.com" }],
+      bcc: null,
+      replyTo: '"Support, Team" <help@webda.io>',
+      subject: " Welcome\r\nBcc: eve@y.io\u2028x "
+    });
+    assert.deepStrictEqual(this.lastOptions.from, { name: "App", address: "app@webda.io" });
+    assert.deepStrictEqual(this.lastOptions.to, { address: "bob@x.com" });
+    assert.deepStrictEqual(this.lastOptions.cc, [{ address: "c1@x.com" }, { name: "C2", address: "c2@x.com" }]);
+    assert.strictEqual(this.lastOptions.bcc, null);
+    assert.deepStrictEqual(this.lastOptions.replyTo, { name: "Support, Team", address: "help@webda.io" });
+    assert.strictEqual(this.lastOptions.subject, "Welcome Bcc: eve@y.io x");
+  }
+
+  @test
+  async oneStringIsNeverSeveralRecipients() {
+    const cases: any[] = [
+      { to: "bob@x.com, eve@y.io" },
+      { to: "bob@x.com eve@y.io" },
+      { to: ["bob@x.com", "Bob <bob@x.com>, Eve <eve@y.io>"] },
+      { to: "bob@x.com\r\nBcc: eve@y.io" },
+      { to: "bob@x.com", cc: "a@x.com;eve@y.io" },
+      { to: "bob@x.com", bcc: "a@x.com, eve@y.io" },
+      { to: "bob@x.com", replyTo: "r@x.com\r\nBcc: eve@y.io" },
+      { to: "bob@x.com", from: '"App\r\nBcc: eve@y.io" <app@webda.io>' },
+      { to: "bob@x.com", sender: "app@webda.io, eve@y.io" }
+    ];
+    for (const options of cases) {
+      this.lastOptions = undefined;
+      await assert.rejects(
+        () => this.mailer.send({ subject: "s", text: "t", ...options }),
+        (err: any) => err.code === "INVALID_EMAIL",
+        JSON.stringify(options)
+      );
+      assert.strictEqual(this.lastOptions, undefined);
+    }
+  }
+
+  @test
+  async transportReceivesOneRecipient() {
+    this.mailer._transporter = nodemailer.createTransport(<any>{ streamTransport: true, buffer: true });
+    const info = await this.mailer.send({
+      from: "App <app@webda.io>",
+      to: { name: "Bob, eve@y.io", address: "bob@x.com" },
+      subject: "s\r\nBcc: eve@y.io",
+      text: "t"
+    });
+    assert.deepStrictEqual(info.envelope, { from: "app@webda.io", to: ["bob@x.com"] });
+    assert.ok(!/^Bcc:/im.test(info.message.toString()));
   }
 
   @test

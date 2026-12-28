@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { Ident, useService } from "@webda/core";
+import { Ident, useService, WebdaError } from "@webda/core";
 import { registerRepository } from "@webda/models";
 import { EmailTest } from "../test/emailtest.js";
 import { seedV3, seedV3Ident, type RawWriter } from "../test/v3.js";
@@ -154,6 +154,46 @@ class V3UpgradeTest extends EmailTest {
     // Unlink sees the upgraded data
     await this.op("Auth.Unlink", { provider: "google", providerUid: "4242" }, ctx);
     assert.ok(!(await Ident.ref(Ident.key("4242", "google")).exists()));
+  }
+
+  @test
+  async identOfARefusedEmailIsKept() {
+    // An address the rule refuses keeps its stored form: its user logs in, lists and unlinks as before
+    const userId = await seedV3(this.write, "a..b@x.com", { validated: true, password: "v3password" });
+    seedV3Ident(this.write, "jösé@x.com", "email", userId);
+    seedV3Ident(this.write, "bob@bücher.example", "email", userId);
+    seedV3Ident(this.write, "5151", "google", userId, { email: "n/a" });
+    const ctx = await this.ctx();
+    await this.op("Auth.Email.Login", { email: "A..b@x.com", password: "v3password" }, ctx);
+    assert.strictEqual(ctx.getCurrentUserId(), userId);
+    const list = async () =>
+      ((await this.op("Auth.Idents", {}, ctx)) as any[]).map(i => `${i.providerUid}:${i.provider}`).sort();
+    assert.deepStrictEqual(await list(), [
+      "5151:google",
+      "a..b@x.com:email",
+      "bob@xn--bcher-kva.example:email",
+      "jösé@x.com:email"
+    ]);
+    // A record the model refuses is skipped, the others stay usable
+    seedV3Ident(this.write, "refused", "google", userId);
+    const key = Ident.key;
+    (Ident as any).key = (uid: string, provider: string) => {
+      if (uid === "refused") throw new WebdaError.BadRequest("Refused");
+      return key.call(Ident, uid, provider);
+    };
+    try {
+      assert.strictEqual((await list()).length, 4);
+      await this.op("Auth.Unlink", { provider: "google", providerUid: "5151" }, ctx);
+      assert.strictEqual((await list()).length, 3);
+    } finally {
+      (Ident as any).key = key;
+    }
+    assert.ok(this.storage.has("refused_google"));
+    // Login finds a v3 ident stored under the Unicode form of its domain
+    await seedV3(this.write, "zoe@bücher.example", { validated: true, password: "v3password", userId: "zoe" });
+    const zoe = await this.ctx();
+    await this.op("Auth.Email.Login", { email: "zoe@bücher.example", password: "v3password" }, zoe);
+    assert.strictEqual(zoe.getCurrentUserId(), "zoe");
   }
 
   @test

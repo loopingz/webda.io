@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { Ident } from "@webda/core";
+import { Ident, User } from "@webda/core";
 import { EmailTest } from "../test/emailtest.js";
 import { AccountExists, InvalidCredentials, PasswordPolicyError, Throttled } from "../errors.js";
 
@@ -105,6 +105,113 @@ class EmailLoginTest extends EmailTest {
       () => this.op("Auth.Email.Register", { email: "v@x.com", password: "longenough" }),
       AccountExists
     );
+  }
+
+  @test
+  async emailIsRequired() {
+    for (const input of [{}, { email: null }, { email: ["m@x.com"] }, { email: { a: "m@x.com" } }]) {
+      for (const [operation, args] of [
+        ["Auth.Email.Login", { ...input, password: "longenough" }],
+        ["Auth.Password.StartRecovery", input]
+      ] as const) {
+        await assert.rejects(() => this.op(operation, args), /InvalidInput: \/email must /, JSON.stringify(input));
+      }
+    }
+    // An empty email is no account
+    await rejectsWith(() => this.op("Auth.Email.Login", { email: " ", password: "longenough" }), InvalidCredentials);
+    await this.op("Auth.Password.StartRecovery", { email: " " });
+    await this.email.flushMails();
+    assert.strictEqual(this.mailer.sent.length, 0);
+  }
+
+  @test
+  async emailMustBeExactlyOneAddress() {
+    (this.email.getParameters() as any).allowedEmailDomains = ["x.com"];
+    const idents = (await Ident.query("")).results.length;
+    try {
+      const invalid = (fn: () => Promise<unknown>) => assert.rejects(fn, (err: any) => err.code === "INVALID_EMAIL");
+      for (const verification of ["before", "after", "none"] as const) {
+        this.email.getParameters().verification = verification;
+        for (const email of [
+          "eve@y.io, m@x.com",
+          "eve@y.io,m@x.com",
+          "eve@y.io m@x.com",
+          "Eve <m@x.com>",
+          "m@x.com\nBcc: eve@y.io"
+        ]) {
+          await invalid(() => this.op("Auth.Email.Register", { email, password: "longenough" }));
+          await invalid(() => this.op("Auth.Email.StartVerification", { email }));
+          // Login and recovery look for an existing ident: nothing is stored under this value
+          await assert.rejects(
+            () => this.op("Auth.Email.Login", { email, password: "longenough" }),
+            (err: any) => err.code === "INVALID_CREDENTIALS"
+          );
+          await this.op("Auth.Password.StartRecovery", { email });
+        }
+      }
+      await this.email.flushMails();
+      assert.strictEqual(this.mailer.sent.length, 0);
+      assert.strictEqual((await Ident.query("")).results.length, idents);
+    } finally {
+      delete (this.email.getParameters() as any).allowedEmailDomains;
+    }
+  }
+
+  @test
+  async identsStoredBeforeTheRuleStillLogIn() {
+    /**
+     * Store an account as it was before the emails were validated
+     * @param email - key of its ident
+     * @returns the user id
+     */
+    const seed = async (email: string): Promise<string> => {
+      const user: any = await User.create({ email } as any, false);
+      await user.password.set("longenough");
+      await user.save();
+      const ident = new Ident({ ...Ident.key(email, "email"), email, verifiedAt: new Date() } as any);
+      ident.setUser(user.getUUID());
+      await ident.getRepository().create(ident);
+      return user.getUUID();
+    };
+    // [stored, typed, recipient of a recovery]
+    for (const [stored, typed, recipient] of [
+      ["jösé@x.com", "JÖSÉ@x.com", "jösé@x.com"],
+      ["bob@bücher.example", "Bob@BÜCHER.example", "bob@xn--bcher-kva.example"],
+      ["ann@bücher.example", "ann@xn--bcher-kva.example", "ann@xn--bcher-kva.example"],
+      ["a..b@docomo.example", "A..b@docomo.example ", undefined],
+      ["eve@y.io, m@x.com", "eve@y.io, m@x.com", undefined]
+    ] as [string, string, string | undefined][]) {
+      const userId = await seed(stored);
+      const ctx = await this.ctx();
+      const res: any = await this.op("Auth.Email.Login", { email: typed, password: "longenough" }, ctx);
+      assert.strictEqual(res.status, "ok", stored);
+      assert.strictEqual(ctx.getCurrentUserId(), userId, stored);
+      this.mailer.sent.length = 0;
+      await this.op("Auth.Password.StartRecovery", { email: typed });
+      await this.email.flushMails();
+      assert.deepStrictEqual(
+        this.mailer.sent.map((mail: any) => mail.to),
+        recipient ? [recipient] : [],
+        stored
+      );
+      if (recipient) {
+        const { token } = this.mailer.sent[0].replacements;
+        await this.op("Auth.Password.Recover", { token, password: "another-one" });
+        await this.op("Auth.Email.Login", { email: typed, password: "another-one" });
+      }
+    }
+    // The same mailbox cannot be registered a second time under its other spelling
+    this.email.getParameters().verification = "none";
+    await assert.rejects(
+      () => this.op("Auth.Email.Register", { email: "bob@bücher.example", password: "longenough" }),
+      (err: any) => err.code === "ACCOUNT_EXISTS"
+    );
+    for (const email of ["", "a:b@x.com"]) {
+      await assert.rejects(
+        () => this.op("Auth.Email.Login", { email, password: "longenough" }),
+        (err: any) => err.code === "INVALID_CREDENTIALS"
+      );
+    }
   }
 
   @test

@@ -116,6 +116,9 @@ class CertificateProviderTest extends AuthTest {
     params.identityField = "san.email";
     assert.strictEqual(this.provider.getIdentity(this.alice)?.providerUid, "alice@example.com");
     assert.strictEqual(this.provider.getIdentity(this.bob), undefined);
+    // The value identifies the user, even when it is not an address to mail
+    const odd = { ...this.alice, san: ["email:A..b@Example.com"] } as any;
+    assert.strictEqual(this.provider.getIdentity(odd)?.providerUid, "a..b@example.com");
     params.identityField = "san.uri";
     // Ident uids cannot contain ":"
     assert.strictEqual(this.provider.getIdentity(this.alice)?.providerUid, "spiffe%3A//example.com/alice");

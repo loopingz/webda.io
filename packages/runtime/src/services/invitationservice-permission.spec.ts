@@ -93,4 +93,43 @@ describe("InvitationService permissions", () => {
     assert.strictEqual(await outcome(() => invited.service.invite(invited.ctx)), "ok");
     assert.strictEqual(invited.service.patched, 1);
   });
+
+  it("an email invitation targets exactly one address", async () => {
+    /**
+     * @param idents - idents to invite
+     * @returns the service after the request, and what the request answered
+     */
+    const invite = async (idents: string[]) => {
+      const { service, ctx } = setup({ ...model(async () => true), getUUID: () => "m1" }, "POST");
+      service.parameters = { ...service.parameters, mapFields: [], notification: "INVITE" };
+      service.getName = () => "invit";
+      service.authenticationService = { getIdentModel: () => ({ get: async () => undefined }) };
+      service.created = [];
+      service.invitationStore = {
+        exists: async () => false,
+        create: async (uuid: string) => service.created.push(uuid)
+      };
+      service.notified = [];
+      service.notificationService = { sendNotification: async (user: any) => service.notified.push(user.getEmail()) };
+      ctx.getCurrentUser = async () => ({ getUUID: () => "u1", toPublicEntry: () => ({}) });
+      ctx.getRequestBody = async () => ({ idents });
+      return { service, result: await outcome(() => service.invite(ctx)) };
+    };
+    for (const ident of [
+      "a@x.com, eve@y.io_email",
+      "a@x.com,eve@y.io_email",
+      "a@x.com eve@y.io_email",
+      "Eve <a@x.com>_email",
+      "_email"
+    ]) {
+      const { service, result } = await invite(["b@x.com_email", ident]);
+      assert.strictEqual(result.type, "BadRequest", ident);
+      assert.deepStrictEqual([service.notified, service.created, service.patched], [[], [], 0], ident);
+    }
+    // One address is mailed in its normalised form; another provider's ident has no email to notify
+    const { service, result } = await invite([" B@X.com_email", "1234_github"]);
+    assert.strictEqual(result, "ok");
+    assert.deepStrictEqual(service.notified, ["b@x.com", undefined]);
+    assert.strictEqual(service.patched, 1);
+  });
 });

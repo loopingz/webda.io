@@ -282,6 +282,15 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
   }
 
   /**
+   * Whether a field is held out of the spec: in the name of the resource or in its status
+   * @param field - the field
+   * @returns true when it is
+   */
+  isManaged(field: string): boolean {
+    return this.pks.includes(field) || this.statusFields.includes(field);
+  }
+
+  /**
    * Whether a field of the spec is read: neither a field of the status, nor the key, nor a name reserved to the storage
    * @param resource - the resource
    * @param field - the field
@@ -291,8 +300,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
     return (
       !RESERVED_FIELDS.includes(field) &&
       !isUnsafeKey(field) &&
-      !this.pks.includes(field) &&
-      (!this.statusFields.includes(field) || this.isFormerServerField(resource, field))
+      (!this.isManaged(field) || this.isFormerServerField(resource, field))
     );
   }
 

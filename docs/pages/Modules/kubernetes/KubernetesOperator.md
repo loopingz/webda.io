@@ -78,6 +78,10 @@ Run it with `webda kubernetes operator`, or set `autoStart: true` to start it wi
 - The status gets `observedGeneration` and a `Ready` condition: `True` with reason `Reconciled`, or `False` with reason
   `ReconcileError`. After a restart, objects reconciled successfully at their generation are not
   reconciled again until the next resync.
+- A resource is read as the input of a user. Its `spec` is checked with the input schema of the model before
+  `reconcile()`: an invalid one is not reconciled until it is corrected, `Ready` is `False` with reason
+  `InvalidResource` and what is wrong. The fields it [cannot give](./KubernetesStore.md#who-writes-what) are ignored and
+  named in the condition `FieldsAccepted`. `finalize()` runs on an invalid resource too.
 - The text of an error is only written in the status when it is made for the user: a `WebdaError.HttpError` with a 4xx
   status (`throw new WebdaError.BadRequest("The plan does not exist")`) or a missing object. For any other one, the
   message is `Internal error, see the log of the operator with the identifier <id>`, and the log has the error with this

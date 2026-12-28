@@ -339,6 +339,76 @@ class KubernetesOperatorTest extends WebdaApplicationTest {
   }
 
   @test
+  async resourceOfAUserIsChecked() {
+    const tenant: any = useModel("Test/Tenant");
+    const string = { type: "string" };
+    this.registerModel(tenant, "Test/Tenant", {
+      ...tenant.Metadata,
+      Schemas: {
+        Input: {
+          type: "object",
+          properties: { uuid: { ...string, format: "uuid" }, name: string, ready: { type: "boolean" } },
+          required: ["uuid", "name", "ready"],
+          additionalProperties: false
+        },
+        Stored: {
+          type: "object",
+          properties: { uuid: string, name: string, ready: { type: "boolean" }, _owner: { ...string, readOnly: true } }
+        }
+      }
+    });
+    const operator = await this.operator({ autoStart: true });
+    const logs: string[] = [];
+    this.stub(operator, "log").callsFake((level: any, ...args: any[]) => void logs.push([level, ...args].join(" ")));
+    const seen: any[] = [];
+    Tenant.behavior = async (object: any) => void seen.push(object._owner);
+    // As written by a user with kubectl
+    const external = (operator as any).controllers[0].resources;
+    const resource = (name: string, spec: any) => ({
+      apiVersion: `${GROUP}/v1`,
+      kind: "Tenant",
+      metadata: { name },
+      spec
+    });
+    const condition = (name: string, type: string) =>
+      this.resource(name)?.status?.conditions?.find((c: any) => c.type === type);
+    await external.create(resource("acme", { name: "Acme", _owner: "admin", ready: true }));
+    await until(() => this.ready("acme")?.status === "True");
+    assert.deepStrictEqual(seen, [undefined]);
+    assert.strictEqual(condition("acme", "FieldsAccepted").status, "False");
+    assert.strictEqual(
+      condition("acme", "FieldsAccepted").message,
+      'Only the application sets these fields, they are ignored: "_owner", "ready"'
+    );
+
+    await external.create(resource("bad", { name: 12, other: "x" }));
+    await until(() => this.ready("bad") !== undefined);
+    assert.strictEqual(this.ready("bad").reason, "InvalidResource");
+    assert.match(this.ready("bad").message, /\/name must be string/);
+    assert.match(this.ready("bad").message, /\/ must NOT have additional properties: "other"/);
+    assert.ok(!/uuid|ready/.test(this.ready("bad").message), "the key and the status fields are not in the spec");
+    await until(() => logs.some(line => line.startsWith("WARN Test/Tenant bad: ")));
+    await (operator as any).controllers[0].process("bad");
+    assert.strictEqual(logs.filter(line => line.includes("must be string")).length, 1);
+    assert.strictEqual(Tenant.calls.length, 1);
+    // Corrected
+    for (const name of ["acme", "bad"]) {
+      await external.replace({ ...this.resource(name), spec: { name: "Good" } });
+      await until(() => this.resource(name).status.observedGeneration === 2 && this.ready(name).status === "True");
+    }
+    assert.strictEqual(condition("acme", "FieldsAccepted").status, "True");
+    // Nothing required
+    tenant.Metadata.Schemas.Input = { type: "object", properties: { name: string }, additionalProperties: false };
+    assert.strictEqual((operator as any).controllers[0].validate(this.resource("bad"), "Test/Tenant"), undefined);
+    // An object that became invalid is still cleaned up
+    await external.replace({ ...this.resource("bad"), spec: { name: 12 } });
+    await until(() => this.ready("bad").reason === "InvalidResource");
+    await external.delete("bad");
+    await until(() => this.resource("bad") === undefined);
+    assert.deepStrictEqual(Tenant.finalized, ["bad"]);
+  }
+
+  @test
   async requeueAfter() {
     Tenant.behavior = async () => (Tenant.calls.length < 3 ? { requeueAfter: 10 } : undefined);
     await this.tenants.create({ uuid: "acme", name: "Acme" });

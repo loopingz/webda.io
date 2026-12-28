@@ -440,6 +440,13 @@ effect but a `ModelAccepted: False` condition. To change the model, delete the r
 definitions must be applied again for the status to keep it, else a warning says so. Two operators must not share a
 `finalizer`: a resource that has it is one of its own objects for each of them.
 
+### Validation of the reconciled resources
+
+The operator checks the `spec` of a resource with the input schema of its model, as `POST` and `PUT` do. An invalid one is
+not reconciled any more, even when the application wrote it: look for the `InvalidResource` reason after the upgrade. An
+invalid resource that is deleted is still finalized. A `@serverOnly` attribute inside an object of the model is not
+in the input schema: move it to an attribute of the model itself.
+
 ### Errors in the status of a resource
 
 The `Ready` condition had the text of any error of `reconcile()`. It now has a fixed text with an identifier, which the

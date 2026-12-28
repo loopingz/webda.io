@@ -1,4 +1,11 @@
-import { useModelId, WebdaError } from "@webda/core";
+import {
+  useModel,
+  useModelId,
+  useModelMetadata,
+  validateSchemaDefinition,
+  ValidationError,
+  WebdaError
+} from "@webda/core";
 import type { ModelClass } from "@webda/core";
 import type { KubernetesStore } from "../stores/kubernetesstore.service.js";
 import {
@@ -94,6 +101,8 @@ function isUserError(err: unknown): err is Error {
 
 /** Condition telling whether the model a resource names is the one it was created with */
 const MODEL_CONDITION = "ModelAccepted";
+/** Condition telling whether every field of the spec is used */
+const FIELDS_CONDITION = "FieldsAccepted";
 
 /**
  * Report a problem of a resource in a condition, `True` again once it is solved and absent as long as there was none
@@ -377,6 +386,13 @@ export class ModelController {
         return true;
       });
     }
+    const invalid = this.validate(resource, model);
+    if (invalid) {
+      // Not tried again before its author changes it
+      const condition = { type: "Ready", status: "False", reason: "InvalidResource", message: invalid } as const;
+      if (await this.writeStatus(name, generation, condition)) this.options.onWarning?.(name, invalid);
+      return;
+    }
     const start = Date.now();
     try {
       const object = this.filter.fromResource(resource, model) as unknown as Reconcilable;
@@ -389,6 +405,42 @@ export class ModelController {
       this.options.onReconciled?.("error", Date.now() - start);
       await this.writeFailure(name, generation, "ReconcileError", err);
       throw err;
+    }
+  }
+
+  /**
+   * Check the spec of a resource with the input schema of its model, as the body of a request
+   *
+   * The definition is checked by the API server, but it is a simplified schema, shared by the subclasses.
+   * @param resource - the resource
+   * @param model - its model
+   * @returns what is wrong, undefined for a valid resource
+   */
+  protected validate(resource: CustomResource, model: string): string | undefined {
+    const schema = useModelMetadata(useModel(model)).Schemas?.Input;
+    if (!schema) return undefined;
+    const input = this.filter.toInput(resource);
+    try {
+      validateSchemaDefinition(schema, input);
+      return undefined;
+    } catch (err) {
+      /* v8 ignore start */
+      if (!(err instanceof ValidationError)) throw err;
+      /* v8 ignore stop */
+      // The key is the name of the resource, the status fields are not in its spec
+      const errors = err.errors.filter(
+        ({ keyword, instancePath, params }) =>
+          !(keyword === "required" && !instancePath && this.filter.isManaged(params!.missingProperty))
+      );
+      const text = errors
+        .slice(0, 10)
+        .map(
+          ({ instancePath, message, params }) =>
+            `${instancePath || "/"} ${message}${params?.additionalProperty ? `: ${describeNames([params.additionalProperty])}` : ""}`
+        )
+        .join("; ")
+        .slice(0, MAX_MESSAGE);
+      return text || undefined;
     }
   }
 
@@ -412,7 +464,8 @@ export class ModelController {
   }
 
   /**
-   * Record the model of a resource in its status, and tell when the resource names another one since
+   * Record the model of a resource in its status, and tell when the resource names another one since or gives fields
+   * that are ignored
    * @param resource - the resource
    * @param model - its model
    */
@@ -427,10 +480,22 @@ export class ModelController {
             "Delete it and create another one to change its model"
         }
       : undefined;
+    const fields = this.filter.ignoredFields(resource);
+    const ignored = fields.length
+      ? {
+          reason: "FieldsIgnored",
+          message: `Only the application sets these fields, they are ignored: ${describeNames(fields)}`
+        }
+      : undefined;
     const written = await this.update(
       name,
       current => {
-        const conditions = reportCondition(current.status?.conditions, MODEL_CONDITION, generation!, problem);
+        const conditions = reportCondition(
+          reportCondition(current.status?.conditions, MODEL_CONDITION, generation!, problem),
+          FIELDS_CONDITION,
+          generation!,
+          ignored
+        );
         const status = { ...current.status, [TYPE_STATUS]: model, ...(conditions.length ? { conditions } : {}) };
         if (JSON.stringify(status) === JSON.stringify(current.status)) return false;
         current.status = status;

@@ -66,19 +66,23 @@ The JWKS published by the `CryptoService`:
 
 Each trusted issuer:
 
-| Field         | Default                    | Description                                                                                          |
-| ------------- | -------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `issuer`      | required                   | Compared **exactly** to the token `iss`                                                              |
-| `namespace`   | required for `application` | Short name of the issuer (letters, digits, `.`, `_`, `-`), unique. First segment of its principals   |
-| `jwksUri`     | discovered                 | Skip discovery, useful for issuers that are not URLs                                                 |
-| `audiences`   | `[audience]`               | Accepted audiences                                                                                   |
-| `algorithms`  | `["RS256", "ES256"]`       | Never `none` nor `HS*`                                                                               |
-| `claims`      | `{}`                       | Conditions on claims, all must match. Values are globs (`*` does not cross `/`), a list means any of |
-| `principal`   | `${sub}`                   | Template over the claims giving the name of the application inside the namespace                     |
-| `groups`      | `[]`                       | Static groups, seen by IAM as `app-group:<group>`                                                    |
-| `maxTokenAge` | the verifier `maxTokenAge` | Per-issuer max lifetime                                                                              |
-| `session`     | `application`              | `application` (workload tokens) or `user`, see [User sessions](#user-sessions)                       |
-| `userSpace`   |                            | Name of the users shared by several `user` issuers, see [User sessions](#user-sessions)              |
+| Field         | Default                    | Description                                                                                                                                    |
+| ------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `issuer`      | required                   | Compared **exactly** to the token `iss`                                                                                                        |
+| `namespace`   | required for `application` | Short name of the issuer (letters, digits, `.`, `_`, `-`), unique. First segment of its principals                                             |
+| `jwksUri`     | discovered                 | Skip discovery, useful for issuers that are not URLs                                                                                           |
+| `audiences`   | `[audience]`               | Accepted audiences                                                                                                                             |
+| `algorithms`  | `["RS256", "ES256"]`       | Never `none` nor `HS*`                                                                                                                         |
+| `claims`      | required for `application` | Conditions on claims, all must match. Values are globs (`*` does not cross `/`), a list means any of. `{}` accepts every subject of the issuer |
+| `principal`   | `${sub}`                   | Template over the claims giving the name of the application inside the namespace                                                               |
+| `groups`      | `[]`                       | Static groups, seen by IAM as `app-group:<group>`                                                                                              |
+| `maxTokenAge` | the verifier `maxTokenAge` | Per-issuer max lifetime                                                                                                                        |
+| `session`     | `application`              | `application` (workload tokens) or `user`, see [User sessions](#user-sessions)                                                                 |
+| `userSpace`   |                            | Name of the users shared by several `user` issuers, see [User sessions](#user-sessions)                                                        |
+
+The application does not start with an `application` issuer without `claims`: anybody with an account at a public issuer
+(a CI service, a cloud) gets tokens for the audience of their choice. Write `"claims": {}` for a private issuer whose
+subjects are all trusted; they all get its `groups`.
 
 The principal of an application is `<namespace>/<name>`. It always starts with the namespace of the issuer that
 signed the token, so an issuer can only produce principals of its own namespace, whatever subject it signs. In the
@@ -90,9 +94,9 @@ unique at the issuer, or a separator its claims cannot contain. Nothing is remov
 
 Discovery and JWKS documents are read up to `maxResponseSize` and within `requestTimeout`, and a redirect is never
 followed. An issuer that does not answer, or answers something invalid, is not contacted again before a delay that
-starts at 5 seconds and doubles at each failure, up to 5 minutes: its tokens are refused meanwhile, without a request
-per token. When keys were already fetched they are kept while the discovery fails. After a long failure, the valid tokens
-of an issuer that is back are therefore still refused until the next attempt, 5 minutes at most.
+starts at 5 seconds and doubles at each failure, up to 30 seconds, without a request per token. The keys already fetched
+are used until `jwksCacheTtl` (10 minutes by default) after their last fetch. Then the tokens of the issuer are refused,
+until the first attempt after it is back, 30 seconds at most.
 
 `useOIDCVerifier().verify(token)` returns the `AppIdentity` or `undefined`, `verifyOrFail(token)` throws an
 `OIDCTokenInvalid` (401).

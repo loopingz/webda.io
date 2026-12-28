@@ -53,7 +53,8 @@ export interface TrustedIssuer {
    */
   algorithms?: string[];
   /**
-   * Claim conditions, all must match: values are globs (`*` does not cross `/`)
+   * Claim conditions, all must match: values are globs (`*` does not cross `/`). Required for an `application` issuer:
+   * write `{}` to accept every subject that the issuer signs
    *
    * @example { "sub": "repo:loopingz/*:ref:refs/heads/main" }
    */
@@ -251,7 +252,7 @@ const FAILURE_RETRY = 5_000;
 /**
  * Longest delay before contacting again an issuer that did not answer, in milliseconds
  */
-const FAILURE_RETRY_MAX = 300_000;
+const FAILURE_RETRY_MAX = 30_000;
 
 /**
  * Accepted issuer namespaces
@@ -417,6 +418,16 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
         throw new OIDCConfigurationError(`${name} namespace ${namespace} is used by another issuer`);
       }
       namespaces.add(namespace);
+      const { claims } = trusted;
+      if ((claims ?? undefined) === undefined) {
+        if (session === "application") {
+          throw new OIDCConfigurationError(
+            `${name} requires claims, the conditions on its tokens: "claims": {} accepts every subject that it signs`
+          );
+        }
+      } else if (typeof claims !== "object" || Array.isArray(claims)) {
+        throw new OIDCConfigurationError(`${name} claims must be an object`);
+      }
       const algorithms = trusted.algorithms ?? ["RS256", "ES256"];
       if (!algorithms.length || algorithms.some(alg => FORBIDDEN_ALGORITHMS.test(alg))) {
         throw new OIDCConfigurationError(`${name} algorithms must be asymmetric`);
@@ -428,7 +439,7 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
           jwksUri: trusted.jwksUri,
           audiences,
           algorithms,
-          claims: trusted.claims ?? {},
+          claims: claims ?? {},
           principal: trusted.principal ?? "${sub}",
           groups: trusted.groups ?? [],
           maxTokenAge: trusted.maxTokenAge ?? maxTokenAge,
@@ -739,8 +750,12 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
       if (!state.keys) {
         throw this.unavailable(state, err);
       }
-      // Keep the previous keys, retry later
-      useLog("WARN", `${this.getName()} discovery of ${issuer} failed, keeping the previous keys: ${reason(err)}`);
+      // Keep the address of the keys, retry later: the key set itself forgets its keys after jwksCacheTtl
+      useLog(
+        "WARN",
+        `${this.getName()} discovery of ${issuer} failed, its last jwks_uri is still used. If the keys cannot be ` +
+          `fetched either, its tokens are refused ${this.parameters.jwksCacheTtl} s after the last fetch: ${reason(err)}`
+      );
       state.discoveredAt = Date.now() - this.parameters.jwksCacheTtl * 1000 + DISCOVERY_RETRY;
       return state.keys;
     }

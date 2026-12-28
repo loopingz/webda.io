@@ -2,7 +2,8 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { WebdaApplicationTest } from "../test/application.js";
 import { registerUserResolver, useUserResolver } from "./hooks.js";
-import { useModelStore } from "./hooks.js";
+import { useDynamicService, useModelStore } from "./hooks.js";
+import { useRepository } from "@webda/models";
 import { useModel } from "../application/hooks.js";
 
 @suite
@@ -78,6 +79,17 @@ class UserResolverTest extends WebdaApplicationTest {
     ctx2.getSession().login("u-real", "x:email");
     const user = await ctx2.getCurrentUser();
     assert.strictEqual(user?.displayName, "Real");
+  }
+
+  @test
+  async defaultResolverReadsTheStoreOfTheUsers() {
+    assert.strictEqual(useModelStore("User"), useDynamicService("AuthStore"));
+    // Written as the application does, through the repository of the model
+    await useRepository(useModel("User") as any).create({ uuid: "u-listed", displayName: "Listed" } as any);
+    const ctx = await this.newContext();
+    await ctx.init();
+    ctx.getSession().login("u-listed", "x:email");
+    assert.strictEqual((await ctx.getCurrentUser())?.displayName, "Listed");
   }
 
   @test

@@ -301,8 +301,7 @@ export class Core implements ICore {
   }
 
   /**
-   * Get the store assigned to this model
-   * @param model - the model to use
+   * Get the store that serves a model: the one that lists it or its closest ancestor, the `Registry` otherwise
    * @param modelOrConstructor - the model or its constructor
    * @returns the result
    */
@@ -318,36 +317,7 @@ export class Core implements ICore {
     if (!model) {
       throw new WebdaError.CodeError("MODEL_NOT_FOUND", "Model not found");
     }
-    return this.getModelStoreCached(model);
-  }
-
-  /**
-   * Get the model store for a specific model
-   * Leverage the Process cache
-   *
-   * @param model - the model to use
-   * @returns the result
-   */
-  @InstanceCache()
-  private getModelStoreCached<T extends Model>(model: ModelClass<T>): Store {
-    // @ts-ignore
-    const stores: { [key: string]: Store } = useApplication().getImplementations(Store);
-    let actualScore: number;
-
-    let actualStore: Store = this.getService(
-      this.applicationConfiguration?.application?.configurationService || "Registry"
-    );
-    for (const store in stores) {
-      const score = stores[store].handleModel(model);
-      // As 0 mean exact match we stop there
-      if (score === 0) {
-        return <Store>stores[store];
-      } else if (score > 0 && (actualScore === undefined || actualScore > score)) {
-        actualScore = score;
-        actualStore = stores[store];
-      }
-    }
-    return <Store>actualStore;
+    return Store.storeOf(model as unknown as ModelClass) as Store;
   }
 
   /**

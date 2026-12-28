@@ -335,6 +335,19 @@ and `http` on a TLS port with `http2: false`. An `h2c` port behind a proxy that 
 `trustedProxies` and its `X-Forwarded-Proto` header. Only the first value of `X-Forwarded-Host` and
 `X-Forwarded-Proto` is read, and a scheme that is neither `http` nor `https` is ignored.
 
+## Origin and size of a serverless request
+
+The `LambdaServer` and the `AzureFunctionServer` take the host, scheme, port and client address of a request from the
+platform. `CloudFront-Forwarded-Proto`, `X-Real-Ip` and the `X-Forwarded-*` headers a client can send are ignored, and
+the application does not receive the `X-Forwarded-*` ones. If a proxy or a CloudFront distribution in front of the
+gateway sets them, add its addresses to the new `trustedProxies` parameter, see
+[Requests of the LambdaServer](../Modules/aws/README.md#requests-of-the-lambdaserver). `getClientIp()` is undefined when
+the platform gives no address.
+
+Both servers have a `requestLimit` (10 MB by default) and answer 413 above it. A Lambda body sent as base64 is decoded,
+and a request without body has none: it used to be the text `null`. `getRawBody()` applies its limit to a body given
+whole to `HttpContext.setBody()` too, 10 MB when nothing sets it.
+
 ## Input declared in the URL
 
 A `POST`, `PUT` or `PATCH` operation whose whole input is declared in its URL (path and query) does not read values from

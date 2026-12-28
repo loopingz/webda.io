@@ -14,7 +14,7 @@ import type { Http2Server, Http2ServerResponse, ServerHttp2Stream } from "node:h
 import { getBodyTimeout, HttpContext } from "../contexts/httpcontext.js";
 import { Socket } from "node:net";
 import { createSubnetChecker } from "./subnetchecker.js";
-import { createHttpContext, requestConnection, resolveClientAddress } from "./forwarded.js";
+import { createHttpContext, parseTrustedProxies, requestConnection, resolveClientAddress } from "./forwarded.js";
 import { traceRequest, useRequestTracer } from "./requesttracer.js";
 import { useLog } from "@webda/workout";
 import { CancelablePromise, FileSize, State } from "@webda/utils";
@@ -205,10 +205,7 @@ export class HttpServerParameters extends ServiceParameters {
     super.load(params);
     this.requestLimit ??= 10 * 1024 * 1024;
     this.requestTimeout ??= 60000;
-    this.trustedProxies ??= [];
-    if (typeof params.trustedProxies === "string") {
-      this.trustedProxies = params.trustedProxies.split(",").map(n => n.trim());
-    }
+    this.trustedProxies = parseTrustedProxies(params.trustedProxies);
     this.clientAuth ??= this.clientCa ? "optional" : "none";
     this.clientCertHeaderFormat ??= "traefik";
     this.healthPath ??= process.env.WEBDA_HEALTH_PATH || undefined;

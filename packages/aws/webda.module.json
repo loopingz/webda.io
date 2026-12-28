@@ -1295,6 +1295,22 @@
             "description": "Header to add to the response with the Lambda request id",
             "type": "string"
           },
+          "requestLimit": {
+            "default": "10M",
+            "description": "Refuse to read a request bigger than this, once decoded (bytes, or a size string like `\"10M\"` / `\"10 MB\"`)\n\nThis parameter can be overriden by a direct call to\ngetHttpContext().getRawBody(xxx)\nGet the request size limit in bytes",
+            "returns": "the limit in bytes, or undefined",
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "trustedProxies": {
+            "description": "Proxies in front of the gateway (addresses or CIDRs), whose `X-Forwarded-*` headers describe the original request.\nFrom any other peer these headers are ignored",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "type": {
             "description": "Type of the service",
             "type": "string"
@@ -1310,6 +1326,7 @@
           }
         },
         "required": [
+          "trustedProxies",
           "type"
         ],
         "type": "object",

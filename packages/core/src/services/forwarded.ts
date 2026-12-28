@@ -44,6 +44,19 @@ export interface RequestOrigin {
 export const FORWARDED_HEADERS = ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port"];
 
 /**
+ * Read a `trustedProxies` parameter
+ * @param proxies - a list, or a comma-separated string, of addresses and CIDRs
+ * @returns the list, empty when nothing is configured
+ */
+export function parseTrustedProxies(proxies: string | string[] | undefined): string[] {
+  if (typeof proxies !== "string") return proxies ?? [];
+  return proxies
+    .split(",")
+    .map(n => n.trim())
+    .filter(n => n !== "");
+}
+
+/**
  * The first value of a header that may be repeated or hold a list
  * @param value - the header
  * @returns its first value, undefined when it is absent or empty

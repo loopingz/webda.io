@@ -63,6 +63,25 @@ pnpm add @webda/aws
 }
 ```
 
+## Requests of the `LambdaServer`
+
+| Parameter        | Default | Description                                                                                              |
+| ---------------- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `requestLimit`   | `"10M"` | Largest body, once decoded from base64: a bigger one is answered 413                                     |
+| `trustedProxies` | `[]`    | Proxies in front of the gateway (addresses or CIDRs), whose `X-Forwarded-*` headers describe the request |
+
+What a request is seen with (`getHttpContext()`, the absolute URLs, the `Secure` flag of the cookies) comes from the
+platform:
+
+- behind an API Gateway: `https`, the `domainName` and the `identity.sourceIp` of the `requestContext`;
+- behind an Application Load Balancer: the scheme, port and client address it writes in the `X-Forwarded-*` headers, and
+  the `Host` header. The balancer accepts any host by default: use host conditions in its rules.
+
+The other `X-Forwarded-*` headers, and `CloudFront-Forwarded-Proto`, are ignored and the `X-Forwarded-*` ones are not
+given to the application, unless the peer of the gateway is one of the `trustedProxies`. To use the headers of a
+CloudFront distribution in front of a regional API or a load balancer, list its
+[address ranges](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/LocationsOfEdgeServers.html).
+
 ## Reference
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/aws/`.

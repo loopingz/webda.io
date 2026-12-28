@@ -89,6 +89,7 @@ export default defineConfig({
       "src/services/featureflags.spec.ts",
       "src/services/httpserver.spec.ts",
       "src/services/forwarded.spec.ts",
+      "src/services/gateway.spec.ts",
       "src/services/request-body.spec.ts",
       "src/services/requesttracer.spec.ts",
       "src/services/clientcertificatefilter.spec.ts",

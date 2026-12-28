@@ -128,11 +128,25 @@ entry every `versionInterval` seconds, and the policies only when it changed: th
 to be shared by the instances, a warning is logged when it is in memory. The message of the `ClusterService` only asks to
 read the policies again, it never carries one.
 
-IAM does not see a change made directly in the database, by `updateMany` or `deleteMany`, or by a process without an
-`IAMService`.
+IAM does not see these changes:
 
-When the store does not answer, an ERROR is logged and the last policies are used for `maxStale` seconds (300, never less
-than two `versionInterval`). The operations in `scope` are then refused until it answers. `versionInterval: 0` disables
+- made directly in the database, by `updateMany` or `deleteMany`, or by a process without an `IAMService`;
+- made by an instance of a version of `@webda/iam` without this entry, during a rolling update;
+- made by an instance that is killed after it wrote the policy and before it wrote the version.
+
+A store with late reads (a read replica, eventually consistent queries) can answer with the former policies just after a
+change: the instance then keeps them until `reloadInterval`. Read the IAM models and the `Registry` from the primary, or
+lower `reloadInterval`. With a store in memory or in a local file, a change never reaches the other instances.
+
+Without changes, each instance reads one entry about 17,000 times a day, and the policies every `reloadInterval`.
+
+When the version cannot be read, a WARN is logged and the policies are read every 30 seconds instead: nothing is refused.
+
+When the store of the policies does not answer, an ERROR is logged and the last policies are used for `maxStale` seconds
+(300, never less than two `versionInterval`). The operations in `scope` are then refused until it answers. An application
+that had no stored policy or attachment at the last read is not refused: its configuration stays in force, and a policy
+added meanwhile applies once the store answers. The `healthPath` of the `HttpServer` still answers 200, with the service
+in `degraded`: `{"status":"ok","degraded":["IAM"]}`. `versionInterval: 0` disables
 the version: the other instances then see a change after `reloadInterval`, and `maxStale` is at least two of these. With
 both at 0, nothing is read again and the last policies are kept without a limit.
 

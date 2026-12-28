@@ -89,11 +89,23 @@ class IAMPropagationTest extends IAMTest {
   }
 
   /**
-   * Make the reads of the version fail
-   * @returns the stub to restore
+   * Make the stores of the version and of the policies fail for an instance
+   * @param service - the instance
+   * @returns the function that repairs them
    */
-  breakStore(): sinon.SinonStub {
-    return sinon.stub(useRegistry() as any, "ref").throws(new Error("store down"));
+  breakStores(service: any): () => void {
+    const stubs = ["readVersion", "build"].map(method => sinon.stub(service, method).rejects(new Error("store down")));
+    return () => stubs.forEach(stub => stub.restore());
+  }
+
+  /**
+   * Count the logs
+   * @param logger - the logger
+   * @param text - a part of the message
+   * @returns the number of messages with it
+   */
+  count(logger: MemoryLogger, text: string): number {
+    return logger.getLogs().filter(log => JSON.stringify(log).includes(text)).length;
   }
 
   @test
@@ -188,20 +200,96 @@ class IAMPropagationTest extends IAMTest {
   @test
   async aStoreThatDoesNotAnswerIsBounded() {
     const logger = new MemoryLogger(useWorkerOutput(), "INFO");
-    const count = (text: string) => logger.getLogs().filter(log => JSON.stringify(log).includes(text)).length;
     const service = await this.instance({ maxStale: 60 });
-    const stub = this.breakStore();
+    const repair = this.breakStores(service);
     await vi.advanceTimersByTimeAsync(55000);
     assert.strictEqual(await this.ask(service), true);
-    assert.strictEqual(count("keeping the previous policies for 60s"), 1);
+    assert.strictEqual(this.count(logger, "keeping the previous policies for 60s"), 1);
+    assert.strictEqual(service.isDegraded(), true);
     await vi.advanceTimersByTimeAsync(15000);
     assert.match(String(await this.ask(service)), /out of date/);
-    assert.strictEqual(count("are refused until their store answers"), 1);
-    stub.restore();
+    assert.strictEqual(this.count(logger, "are refused until their store answers"), 1);
+    repair();
     await vi.advanceTimersByTimeAsync(5000);
     assert.strictEqual(await this.ask(service), true);
-    assert.strictEqual(count("answers again"), 1);
+    assert.strictEqual(this.count(logger, "answers again"), 1);
+    assert.strictEqual(service.isDegraded(), false);
     logger.close();
+  }
+
+  @test
+  async theVersionAloneRefusesNothing() {
+    const logger = new MemoryLogger(useWorkerOutput(), "INFO");
+    const read = sinon.stub(useRegistry() as any, "ref").throws(new Error("registry down"));
+    // The start does not depend on it either
+    const service = await this.instance({}, true);
+    const build = sinon.spy(service, "build");
+    await vi.advanceTimersByTimeAsync(600000);
+    assert.strictEqual(await this.ask(service), true);
+    assert.strictEqual(service.isDegraded(), false);
+    assert.ok(build.callCount >= 15 && build.callCount <= 25, `${build.callCount} reads of the policies`);
+    assert.strictEqual(this.count(logger, "version of the IAM policies cannot be read"), 1);
+    // A change is still seen
+    await IAMPolicyAttachment.create({ principal: "user:u1", policy: "Deny" } as any);
+    await vi.advanceTimersByTimeAsync(35000);
+    assert.notStrictEqual(await this.ask(service), true);
+    read.restore();
+    await vi.advanceTimersByTimeAsync(5000);
+    assert.strictEqual(this.count(logger, "can be read again"), 1);
+    // The same with a store that never answers
+    sinon.stub(service, "readVersion").returns(new Promise(() => {}));
+    await vi.advanceTimersByTimeAsync(600000);
+    assert.strictEqual(service.isStale(), false);
+    logger.close();
+  }
+
+  @test
+  async aConfigurationAloneIsNeverRefused() {
+    for (const item of (await (IAMPolicyAttachment as any).query("")).results) await item.delete();
+    for (const item of (await (IAMPolicy as any).query("")).results) await item.delete();
+    const logger = new MemoryLogger(useWorkerOutput(), "ERROR");
+    const service = await this.instance({
+      policies: [{ name: "Configured", statements: statements("allow") }],
+      attachments: { "user:u1": ["Configured"] }
+    });
+    const repair = this.breakStores(service);
+    await vi.advanceTimersByTimeAsync(3600000);
+    assert.strictEqual(await this.ask(service), true);
+    assert.strictEqual(this.count(logger, "none was stored"), 1);
+    assert.strictEqual(service.isDegraded(), true);
+    repair();
+    // Once something is stored, it can be out of date
+    await IAMPolicyAttachment.create({ principal: "user:u1", policy: "Configured" } as any);
+    await vi.advanceTimersByTimeAsync(5000);
+    this.breakStores(service);
+    await vi.advanceTimersByTimeAsync(3600000);
+    assert.match(String(await this.ask(service)), /out of date/);
+    logger.close();
+  }
+
+  @test
+  async oneReadOfThePoliciesAtATime() {
+    const service = await this.instance({ versionInterval: 0 }, true);
+    const build = service.build.bind(service);
+    let running = 0;
+    let most = 0;
+    const slow = sinon.stub(service, "build").callsFake(async (partial: boolean) => {
+      most = Math.max(most, ++running);
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      running--;
+      return build(partial);
+    });
+    for (let i = 0; i < 1000; i++) {
+      await service.emit("PoliciesChanged", { emitterId: "other" });
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    // The last change is read
+    await IAMPolicyAttachment.create({ principal: "user:u1", policy: "Deny" } as any);
+    await service.emit("PoliciesChanged", { emitterId: "other" });
+    await vi.advanceTimersByTimeAsync(5000);
+    assert.strictEqual(most, 1);
+    assert.ok(slow.callCount <= 7, `${slow.callCount} reads`);
+    assert.notStrictEqual(await this.ask(service), true);
   }
 
   @test
@@ -222,8 +310,10 @@ class IAMPropagationTest extends IAMTest {
       .returns(new Promise((_, reject) => (fail = reject)))
       .callThrough();
     const late = service.reload();
-    await vi.advanceTimersByTimeAsync(0);
-    await service.reload();
+    const next = service.reload();
+    // Not held for ever by a read that does not answer
+    await vi.advanceTimersByTimeAsync(30000);
+    await next;
     fail!(new Error("store down"));
     await late;
     assert.strictEqual(service.outage, undefined);
@@ -232,15 +322,16 @@ class IAMPropagationTest extends IAMTest {
   @test
   async aReadThatNeverAnswersDoesNotPreventTheNext() {
     const service = await this.instance({ maxStale: 20 });
-    const read = sinon.stub(service, "readVersion").returns(new Promise(() => {}));
+    const build = sinon.stub(service, "build").returns(new Promise(() => {}));
+    await service.publishVersion();
     await vi.advanceTimersByTimeAsync(20000);
-    assert.strictEqual(read.callCount, 1, "one read at a time");
+    assert.strictEqual(build.callCount, 1, "one read at a time");
     assert.strictEqual(await this.ask(service), true);
     await vi.advanceTimersByTimeAsync(5000);
     assert.match(String(await this.ask(service)), /out of date/);
     assert.strictEqual(service.outage, "expired");
-    read.restore();
-    await vi.advanceTimersByTimeAsync(15000);
+    build.restore();
+    await vi.advanceTimersByTimeAsync(45000);
     assert.strictEqual(await this.ask(service), true);
   }
 
@@ -288,6 +379,7 @@ class IAMPropagationTest extends IAMTest {
   @test
   async withoutReadsThePoliciesAreKept() {
     const service = await this.instance({ versionInterval: 0, reloadInterval: 0 });
+    this.breakStores(service);
     await vi.advanceTimersByTimeAsync(3600000);
     assert.strictEqual(await this.ask(service), true);
   }
@@ -337,6 +429,17 @@ class IAMPropagationTest extends IAMTest {
       read.restore();
       reload.restore();
     }
+    // Policies read when the service stops are dropped
+    service.stopped = false;
+    const { engine } = service;
+    const build = service.build.bind(service);
+    sinon.stub(service, "build").callsFake(async () => {
+      const built = await build();
+      service.stopped = true;
+      return built;
+    });
+    await service.reload();
+    assert.strictEqual(service.engine, engine);
   }
 
   @test

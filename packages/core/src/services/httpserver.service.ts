@@ -831,12 +831,18 @@ export class HttpServer<
 
   /**
    * Answer a readiness or liveness probe: 200 when the application is ready, 503 otherwise
+   *
+   * The services in a reduced state are named in `degraded`: the answer is still 200, as the other instances are often
+   * in the same state
    * @param res - the response
    */
   protected answerHealth(res: ServerResponse): void {
     const status = this.getHealthStatus();
     res.writeHead(status === "ok" ? 200 : 503, { "content-type": "application/json", "cache-control": "no-store" });
-    res.end(JSON.stringify({ status }));
+    const degraded = Object.entries<any>(useCore().getServices())
+      .filter(([, service]) => service?.isDegraded?.())
+      .map(([name]) => name);
+    res.end(JSON.stringify(degraded.length > 0 ? { status, degraded } : { status }));
   }
 
   /**

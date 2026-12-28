@@ -1732,6 +1732,12 @@ class HttpServerTest extends WebdaApplicationTest {
     assert.strictEqual(res.statusCode, 200);
     assert.strictEqual(res.headers["cache-control"], "no-store");
     assert.deepStrictEqual(JSON.parse(res.body), { status: "ok" });
+    // A service in a reduced state is named, the instance still serves
+    const degraded = vi.spyOn(this.server, "isDegraded").mockReturnValue(true);
+    res = await probe("/healthz");
+    assert.strictEqual(res.statusCode, 200);
+    assert.deepStrictEqual(JSON.parse(res.body), { status: "ok", degraded: [this.server.getName()] });
+    degraded.mockRestore();
     // Other paths go through the router
     res = await probe("/healthz/other");
     assert.strictEqual(res.statusCode, 404);

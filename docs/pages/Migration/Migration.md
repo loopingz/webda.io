@@ -462,8 +462,9 @@ issuer that fails for 5 seconds, doubled at each failure up to 5 minutes.
 - A change of the `IAMPolicy` and `IAMPolicyAttachment` objects is applied by the other instances after 5 seconds
   (`versionInterval` of the `IAMService`) instead of 5 minutes. Each instance reads one entry of the `Registry` at this
   interval: its store has to be shared by the instances.
-- When this store does not answer for 5 minutes (`maxStale`), the operations in the `scope` of the `IAMService` are
-  refused until it does. The last policies were used without a limit before.
+- When the store of these objects does not answer for 5 minutes (`maxStale`), the operations in the `scope` of the
+  `IAMService` are refused until it does, unless it held none of them. The last policies were used without a limit
+  before. The health check still answers 200, and names the service in `degraded`.
 - An unlinked certificate is refused by the other instances after 5 seconds instead of one minute (`cacheTtl` of the
   `CertificateProvider`).
 

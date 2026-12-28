@@ -4,6 +4,7 @@ import {
   type ClientCertificate,
   createHttpContext,
   normalizeIp,
+  queueFlow,
   type HttpContext,
   OperationDefinition,
   OperationsTransport,
@@ -627,17 +628,37 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
     const streaming = getOperationStreaming(this.getOperations()[opId]);
     const streamed = streaming === "client" || streaming === "bidi";
     const ctx = new GrpcOperationContext(httpContext, stream, res);
-    const input = new AsyncQueue<unknown>();
+    const input = new AsyncQueue<unknown>({
+      flow: queueFlow(
+        this.parameters.maxQueuedMessages,
+        this.parameters.maxQueuedBytes,
+        () => req.pause?.(),
+        () => req.resume?.()
+      )
+    });
     // What a client sent before a streamed operation starts is not held against it
     let consumed = !streamed;
+    const isOver = () =>
+      !input.paused &&
+      (input.pendingBytes > this.parameters.maxQueuedBytes || input.pending > this.parameters.maxQueuedMessages);
     const checkQueue = () => {
-      const bytes = input.pendingBytes > this.parameters.maxQueuedBytes;
-      if ((bytes || input.pending > this.parameters.maxQueuedMessages) && !finished()) {
+      if (isOver() && !finished()) {
+        const bytes = input.pendingBytes > this.parameters.maxQueuedBytes;
         // The operation does not keep up: stop it rather than buffering without limit
         stream.sendError(GrpcStatus.RESOURCE_EXHAUSTED, bytes ? "Too many queued bytes" : "Too many queued messages");
         ctx.cancel();
         input.fail(new WebdaError.OperationCancelledError(), true);
       }
+    };
+    // The messages of a packet come all at once: an operation that keeps up reads them before this runs
+    let checking = false;
+    const scheduleCheck = () => {
+      if (checking || !isOver()) return;
+      checking = true;
+      setImmediate(() => {
+        checking = false;
+        checkQueue();
+      });
     };
     const deadlines = this.armDeadlines(req, streaming, message => {
       if (finished()) return;
@@ -651,7 +672,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       deadlines.received();
       deadlines.active();
       input.push(this.cleanMessage(message), size);
-      if (consumed) checkQueue();
+      if (consumed) scheduleCheck();
     });
     stream.onEnd(async () => {
       deadlines.received();

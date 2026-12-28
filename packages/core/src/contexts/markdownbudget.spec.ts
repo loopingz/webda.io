@@ -17,6 +17,8 @@ import {
   shareMarkdownBudget
 } from "./markdownbudget.js";
 import { measureMarkdown } from "./markdowncost.js";
+import { AsyncQueue } from "../core/asyncqueue.js";
+import { OperationCancelledError } from "../errors/errors.js";
 import { sanitizeInput, sanitizeMarkdown, sanitizeString } from "./sanitize.js";
 
 const SECTION =
@@ -363,7 +365,11 @@ class MarkdownBudgetTest {
   @test
   async aStreamIsSlowedDownInsteadOfRefused() {
     vi.useFakeTimers({ toFake: ["performance", "setTimeout"] });
-    const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    const advance = async (ms: number) => {
+      await vi.advanceTimersByTimeAsync(ms);
+      // The turns of the event loop are real
+      for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve));
+    };
     try {
       const context = {};
       const pace = new MarkdownPace(context);
@@ -375,13 +381,12 @@ class MarkdownBudgetTest {
        */
       const ask = () => {
         const asked = { came: false };
-        pace.next().then(() => (asked.came = true));
+        pace.run(async () => (asked.came = true));
         return asked;
       };
       // Each message has the budget of a request: the first two spend what was earned, and more
       for (let i = 0; i < 2; i++) {
-        await pace.next();
-        message();
+        await pace.run(async () => message());
         assert.ok(getMarkdownBudget(context).spent > 0.5);
         assert.throws(message, refused(/too long to parse together$/));
       }
@@ -407,17 +412,74 @@ class MarkdownBudgetTest {
   }
 
   @test
-  async aLongStreamLetsTheOthersWork() {
+  async theStreamsRunOneAtATime() {
+    // Wait for a turn: what another test left does not count
+    const spend = () => vi.advanceTimersByTime(11);
     vi.useFakeTimers({ toFake: ["performance"] });
     try {
-      const pace = new MarkdownPace({});
-      let turns = 0;
-      setImmediate(() => turns++);
-      await pace.next();
-      assert.strictEqual(turns, 0);
-      vi.advanceTimersByTime(11);
-      await pace.next();
-      assert.strictEqual(turns, 1);
+      const run = (order: string[], name: string) =>
+        new MarkdownPace({}).run(async () => {
+          order.push(name);
+          spend();
+        });
+      await run([], "warm up");
+      const order: string[] = [];
+      const runs = ["a", "b", "c"].map(name => run(order, name));
+      const turns = new Promise<void>(resolve => {
+        const turn = () => {
+          order.push("turn");
+          if (order.length < 7) setImmediate(turn);
+          else resolve();
+        };
+        setImmediate(turn);
+      });
+      await Promise.all([...runs, turns]);
+      // Never two streams in one turn of the event loop
+      assert.doesNotMatch(order.join(" "), /[abc] [abc]/);
+      assert.strictEqual(order.filter(name => name !== "turn").join(""), "abc");
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  @test
+  async aClientThatIsGoneIsNotWaitedFor() {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const context = { isCancelled: false };
+      const queue = new AsyncQueue<unknown>();
+      const text = fill("a\n=\n", 8000);
+      const spend = (pace: MarkdownPace) =>
+        pace.run(async () => getMarkdownBudget(context).parse(text, value => value));
+      // Cut while a message waits: it is not sanitized
+      const cut = new MarkdownPace(context, queue);
+      await spend(cut);
+      await spend(cut);
+      const waiting = assert.rejects(spend(cut), OperationCancelledError);
+      await new Promise(resolve => setImmediate(resolve));
+      queue.fail(new OperationCancelledError());
+      await waiting;
+      await assert.rejects(spend(cut), OperationCancelledError);
+      // Closed normally: its messages are received, unless they take long
+      const closed = new MarkdownPace(context, new AsyncQueue());
+      await spend(closed);
+      await spend(closed);
+      context.isCancelled = true;
+      let received = 0;
+      let ended: unknown;
+      const reading = (async () => {
+        for (;;) {
+          await spend(closed);
+          received++;
+        }
+      })().catch(err => (ended = err));
+      for (let i = 0; i < 200 && !ended; i++) {
+        await vi.advanceTimersByTimeAsync(100);
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      await reading;
+      assert.ok(ended instanceof OperationCancelledError);
+      assert.ok(received >= 1 && received <= 3, `${received} messages`);
     } finally {
       vi.useRealTimers();
     }

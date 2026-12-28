@@ -65,6 +65,7 @@ export default defineConfig({
       "src/rest/router-cors.spec.ts",
       "src/rest/router-prefix.spec.ts",
       "src/rest/websocket.spec.ts",
+      "src/rest/streambursts.spec.ts",
       "src/rest/reststream.spec.ts",
       "src/schemas/*.spec.ts",
       "src/sealed/*.spec.ts",

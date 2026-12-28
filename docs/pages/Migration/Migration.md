@@ -370,7 +370,8 @@ See [Open objects](../Concepts/Models/Models.md#open-objects).
 The messages of a client-streaming or bidirectional operation (gRPC and WebSocket) are now sanitized like the body of a
 request, they were only validated: the tags are removed and `&`, `<` and `>` are escaped, unless the attribute has a
 `@sanitize` tag. Tag with `@sanitize none` what the operation needs as it was sent, such as code. See
-[Operations](../Concepts/Operations.md#streaming-operations).
+[Operations](../Concepts/Operations.md#streaming-operations). When the client leaves, the messages with a text that still wait
+to be sanitized are dropped, and the input throws an `OperationCancelledError`.
 
 ## Markdown that takes long to parse
 

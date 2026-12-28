@@ -17,7 +17,7 @@ import { callOperation, canCallOperation, getOperationStreaming, readOperationBo
 import { DEFAULT_SANITIZE_OPTIONS } from "../contexts/sanitize.js";
 import { isOperationEnabled } from "../services/featureflags.js";
 import { runOperation } from "./streaming.js";
-import { AsyncQueue } from "../core/asyncqueue.js";
+import { AsyncQueue, queueFlow } from "../core/asyncqueue.js";
 import { WebContext } from "../contexts/webcontext.js";
 import { WebSocketOperationContext } from "../contexts/websocketcontext.js";
 import type { IncomingMessage, Server } from "node:http";
@@ -45,6 +45,9 @@ function rawLength(data: Buffer | ArrayBuffer | Buffer[]): number {
   if (Array.isArray(data)) return data.reduce((sum, chunk) => sum + chunk.length, 0);
   return data instanceof ArrayBuffer ? data.byteLength : data.length;
 }
+
+/** Milliseconds between two pings to the client of a WebSocket the server does not read for now */
+const WEBSOCKET_PROBE_INTERVAL = 1000;
 
 /**
  * Swagger static html
@@ -352,10 +355,27 @@ export class RESTOperationsTransport<
   protected async runWebSocketOperation(opId: string, httpContext: any, ws: WebSocket, session?: any): Promise<void> {
     const ctx = new WebSocketOperationContext(httpContext, ws, session);
     await ctx.init();
-    const input = new AsyncQueue<unknown>();
-    ctx.setExtension("operationInputStream", input);
     const maxQueued = this.parameters.webSocketMaxQueuedMessages;
     const maxQueuedBytes = this.parameters.webSocketMaxQueuedBytes;
+    let probe: NodeJS.Timeout | undefined;
+    const input = new AsyncQueue<unknown>({
+      flow: queueFlow(
+        maxQueued,
+        maxQueuedBytes,
+        () => {
+          ws.pause?.();
+          // A socket that is not read does not tell that its client left: only a write does
+          probe = setInterval(() => ws.ping?.(() => {}), WEBSOCKET_PROBE_INTERVAL).unref();
+        },
+        () => {
+          clearInterval(probe);
+          ws.resume?.();
+        }
+      )
+    });
+    ctx.setExtension("operationInputStream", input);
+    const isOver = () => !input.paused && (input.pending > maxQueued || input.pendingBytes > maxQueuedBytes);
+    let checking = false;
     // Nothing is read before the caller is authorized. The socket stays open on a refusal until its close is answered:
     // what still comes is dropped
     ws.pause?.();
@@ -369,13 +389,18 @@ export class RESTOperationsTransport<
         return;
       }
       input.push(message, rawLength(data));
-      if (input.pending > maxQueued || input.pendingBytes > maxQueuedBytes) {
+      if (!isOver() || checking) return;
+      // The messages of a packet come all at once: an operation that keeps up reads them before this runs
+      checking = true;
+      setImmediate(() => {
+        checking = false;
+        if (!isOver() || ws.readyState !== WebSocket.OPEN) return;
         // The operation does not keep up: stop it rather than buffering without limit
         const bytes = input.pendingBytes > maxQueuedBytes;
         ctx.cancel();
         input.fail(new WebdaError.OperationCancelledError(), true);
         ws.close(4413, bytes ? "Too many queued bytes" : "Too many queued messages");
-      }
+      });
     });
     ws.on("error", err => useLog("DEBUG", "WebSocket error", opId, err));
     // The client is gone: the operation's writes throw and its pending read ends so its finally blocks run
@@ -402,6 +427,7 @@ export class RESTOperationsTransport<
       useLog("ERROR", `[WebSocket ${opId}] operation threw:`, err);
       ws.close(status ? 4000 + status : 1011, "Internal server error");
     } finally {
+      clearInterval(probe);
       ws.resume?.();
     }
   }

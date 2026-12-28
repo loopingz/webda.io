@@ -8,6 +8,7 @@ import {
   type DryRunResult
 } from "./icore.js";
 import { OperationContext } from "../contexts/operationcontext.js";
+import { AsyncQueue } from "./asyncqueue.js";
 import { DEFAULT_SANITIZE_OPTIONS, getSanitizeModes, sanitizeInput, type SanitizeModes } from "../contexts/sanitize.js";
 import { MarkdownPace } from "../contexts/markdownbudget.js";
 import { WebContext } from "../contexts/webcontext.js";
@@ -478,10 +479,28 @@ export function validateOperationInput(operationId: string, schema: string, inpu
 }
 
 /**
+ * Whether a message has a text to sanitize
+ * @param message - the message
+ * @returns true when one of its values is a text that is not empty
+ */
+function hasText(message: unknown): boolean {
+  const values = [message];
+  while (values.length > 0) {
+    const value = values.pop();
+    if (typeof value === "string" && value !== "") return true;
+    if (typeof value === "object" && value !== null) {
+      for (const child of Object.values(value)) values.push(child);
+    }
+  }
+  return false;
+}
+
+/**
  * The streamed input of an operation, each message sanitized then validated as it is read, like the body of a request
  * ({@link readOperationBody}), whatever the transport
  *
- * A message waits when the Markdown texts of the previous ones took too much, see {@link MarkdownPace}.
+ * A message waits when the Markdown texts of the previous ones took too much, see {@link MarkdownPace}. One without a
+ * text never does. Once the client is gone, the messages with a text that are still waiting are dropped.
  * @param context - the context of the call
  * @param operation - the operation
  * @param source - the messages from the transport
@@ -494,10 +513,18 @@ async function* readStreamedInput(
   source: AsyncIterable<unknown>
 ): AsyncGenerator<unknown> {
   const modes = getInputSanitizeModes(operation);
-  const pace = new MarkdownPace(context);
+  const queue = source instanceof AsyncQueue ? source : new AsyncQueue();
+  const pace = new MarkdownPace(context, queue);
+  const sanitize = (item: unknown) => sanitizeInput(item, { modes }, context);
   for await (const item of source) {
-    await pace.next();
-    const message = await sanitizeInput(item, { modes }, context);
+    let message: unknown;
+    // The transport stops reading while the server is the one that is busy, so its client is not cut for it
+    queue.hold();
+    try {
+      message = await (hasText(item) ? pace.run(() => sanitize(item)) : sanitize(item));
+    } finally {
+      queue.release();
+    }
     if (operation.input && operation.input !== "void") {
       validateOperationInput(operation.id, operation.input, message);
     }

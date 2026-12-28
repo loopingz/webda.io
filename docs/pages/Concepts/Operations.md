@@ -135,7 +135,8 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
   every transport: a generator suspended on an external `await` stays suspended until it yields again. Output waits
   while the client cannot keep up.
 - An input cut before its end (the client left, the connection was lost, a message was refused or incomplete) throws an
-  `OperationCancelledError` once the messages received are read. Over a WebSocket, a close with the code 1000 or without
+  `OperationCancelledError` once the messages received are read; the ones with a text that still wait to be sanitized are
+  dropped. Over a WebSocket, a close with the code 1000 or without
   a code is the end of the input. Over gRPC this is a best effort: a client on Node.js 24 or older ends its stream just
   before it cancels, and the input looks complete when the cancellation arrives late, which a network can always cause.
   An operation that must not act on a cut input asks for an explicit last message, or a count, in its own protocol:
@@ -354,11 +355,18 @@ parser is stopped after 8 seconds. A lower value only shortens the texts: the li
 
 The messages of a streamed input are sanitized and validated one by one, like the body of a request: the same text is
 accepted or refused over gRPC, a WebSocket and REST. Each message can take as much Markdown work as a request, and the
-stream earns that much every 5 seconds: when its messages take more, the next one waits. A stream is never refused for its
-length, but a client that keeps sending faster than its messages are read reaches the limits of the queue
-(`webSocketMaxQueuedMessages`, `maxQueuedMessages`...) and is disconnected: about 2,000 short Markdown texts per second, or
-one large document every few seconds. A stream sending without pause takes 3 to 35% of a processor core for its Markdown (measured on a recent laptop).
-The limit is per stream: a gRPC connection can hold several. Messages without Markdown never wait.
+stream earns that much every 5 seconds: when its messages take more, the next one waits. A message without a text never
+waits. A stream is never refused for its length nor for its speed: while the server is busy with a message, it stops
+reading from the client. It takes about 2,000 short Markdown texts per second, or one large document every few seconds.
+
+An operation that does other work for each message can still be too slow for its client. A burst above
+`webSocketMaxQueuedMessages` or `maxQueuedMessages` (1,000 messages waiting) then disconnects it, as when the messages have
+no text: the client waits for an acknowledgement of the operation from time to time, or the limit is raised.
+
+A stream sending without pause takes 3 to 35% of a processor core for its Markdown (measured on a recent laptop). This is
+per stream: a gRPC connection can hold several, nothing limits the number of WebSockets, and 15 streams can fill a core. They
+are served in turn, so the other requests wait for one message at most. When the client leaves, nothing more is parsed; the
+messages sent before a normal close of a WebSocket are still received, unless they have to wait for more than 5 seconds.
 
 These limits do not apply to a value read with the `raw` option of `getInput()`.
 

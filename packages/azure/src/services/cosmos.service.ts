@@ -116,7 +116,14 @@ export function cosmosQuery(query: QL.Query): SqlQuerySpec {
       case "CONTAINS":
         return `ARRAY_CONTAINS(${attribute}, ${bind(value)})`;
       case "LIKE":
-        return `${attribute} LIKE ${bind(value)}`;
+        // Cosmos gives `[`, `]` and `^` a meaning in a pattern and has no default escape character
+        return `${attribute} LIKE ${bind(
+          QL.renderLikePattern(String(value), {
+            any: "%",
+            one: "_",
+            literal: char => ("%_[]^!".includes(char) ? `!${char}` : char)
+          })
+        )} ESCAPE '!'`;
       case "IS NULL":
         return `(NOT IS_DEFINED(${attribute}) OR IS_NULL(${attribute}))`;
       case "IS NOT NULL":

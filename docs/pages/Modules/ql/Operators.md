@@ -98,7 +98,31 @@ slug LIKE "%-tutorial"     -- ends with "-tutorial"
 username LIKE "a_ice"      -- five chars, second position any char
 ```
 
-In-memory evaluation (MemoryStore) converts the LIKE pattern to a JavaScript RegExp. Backend stores (MongoDB, PostgreSQL) use their native LIKE/regex support.
+The pattern matches the **whole value**, as in SQL: `role LIKE "admin"` matches only `admin`, and a value that
+contains the text needs `role LIKE "%admin%"`. The match is case-sensitive, `%` and `_` match line breaks too, and
+`_` is one Unicode character.
+
+The escape character is the backslash: `\%`, `\_` and `\\` in the pattern are a literal `%`, `_` and `\`. A backslash
+before any other character is a literal backslash. In a query string the backslash of a string literal is doubled
+first, so a literal backslash followed by any text is written `path LIKE 'C:\\\\%'`; binding the pattern as a
+[parameter](./Parameters.md) avoids the first level.
+
+```
+discount LIKE "100\%"       -- the text "100%"
+name LIKE "a\_%"            -- starts with "a_"
+```
+
+A pattern is at most 512 characters long.
+
+Every store answers the same for a text without a NUL character. `LIKE` is made for texts: on a number, a boolean, an
+array or an object, or on a text holding a NUL, the answer depends on the store.
+
+Where the filter is evaluated in the process (MemoryStore, FileStore, the filters
+DynamoDB and Firestore cannot run, permission queries, GraphQL filters), `WebdaQL.likeMatch` places each `%` once,
+from left to right: the cost of a match grows with the length of the value, not with the number of wildcards. SQLite,
+which runs in the process too, calls the same matcher for any pattern but a prefix (`"abc%"`). The matches of a query
+share its [budget](./Syntax.md#limits). PostgreSQL, Cosmos DB and MongoDB receive the same pattern in their own syntax,
+built from `WebdaQL.parseLikePattern`.
 
 ```typescript
 import * as WebdaQL from "@webda/ql";

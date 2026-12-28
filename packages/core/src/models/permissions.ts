@@ -3,6 +3,7 @@ import { isComparablePath, isOutputPath, isServerOnlyPath, Model, serverOnlySche
 import { useLog } from "@webda/workout";
 import { createHash } from "node:crypto";
 import { runWithContext } from "../contexts/execution.js";
+import { runWithQueryBudget } from "../contexts/querybudget.js";
 import type { IOperationContext } from "../contexts/icontext.js";
 import { toOperationOutput } from "../contexts/output.js";
 import * as WebdaError from "../errors/errors.js";
@@ -966,9 +967,14 @@ function permissionQueryCoversCanAct(model: any): boolean {
  * Count a prepared client query, when the store count matches what the caller can read
  * @param model - the model class
  * @param prepared - the checked queries
+ * @param context - the caller context
  * @returns the total, undefined when it cannot be given
  */
-async function countClientQuery(model: any, prepared: ClientQuery | undefined): Promise<QueryTotal | undefined> {
+async function countClientQuery(
+  model: any,
+  prepared: ClientQuery | undefined,
+  context: IOperationContext
+): Promise<QueryTotal | undefined> {
   // Rows are filtered with canAct after the store query: the store count only matches the readable rows when the
   // model states that its permission query alone decides (partial: false)
   if (
@@ -982,9 +988,9 @@ async function countClientQuery(model: any, prepared: ClientQuery | undefined): 
   }
   try {
     // The filter only: ORDER BY, LIMIT and OFFSET do not change a count
-    const { value, relation } = await model.count(prepared.merged.getExpression().toString(), undefined, {
-      max: MAX_QUERY_COUNT
-    });
+    const { value, relation } = await runWithQueryBudget(context, () =>
+      model.count(prepared.merged.getExpression().toString(), undefined, { max: MAX_QUERY_COUNT })
+    );
     return { value, relation };
   } catch (err) {
     if ((err as any)?.code === "AGGREGATION_NOT_NATIVE") {
@@ -1022,7 +1028,7 @@ export async function countModelWithPermissions(
   context: IOperationContext,
   options?: { condition?: string }
 ): Promise<QueryTotal | undefined> {
-  return countClientQuery(model, await prepareClientQuery(model, query, context, options?.condition));
+  return countClientQuery(model, await prepareClientQuery(model, query, context, options?.condition), context);
 }
 
 /**
@@ -1041,6 +1047,8 @@ export async function countModelWithPermissions(
  *   are replaced by continuing the scan (next store pages, asking only for the missing rows), within a budget of
  *   `SCAN_FACTOR` x LIMIT rows (between `MIN_SCANNED_ROWS` and `MAX_SCANNED_ROWS`) and {@link MAX_REFILL_PAGES}
  *   store pages. When the budget is spent, an empty page carries no token;
+ * - what the process evaluates of the query is bounded for the whole request ({@link runWithQueryBudget}): past it the
+ *   query is refused with a 400;
  * - the continuation token is sealed ({@link sealContinuationToken}): a store token counting or naming rows
  *   (Postgres/Firestore offsets, Dynamo keys, memory offsets) would otherwise reveal hidden matches. It is bound to
  *   the model, the query and the caller, expires after {@link CONTINUATION_TOKEN_TTL_MS}, and is sent back as is in
@@ -1088,7 +1096,7 @@ export async function queryModelWithPermissions<T = any>(
     offset = await unsealContinuationToken(offset, binding);
   }
   // Started before the first page: the latency is the longest of the two, not their sum
-  const counting = options?.count ? countClientQuery(model, prepared) : undefined;
+  const counting = options?.count ? countClientQuery(model, prepared, context) : undefined;
   // A failing page must not leave a failing count unhandled: its error is raised when it is awaited
   counting?.catch(() => {});
   /**
@@ -1103,7 +1111,8 @@ export async function queryModelWithPermissions<T = any>(
   const results: T[] = [];
   let scanned = 0;
   let pages = 1;
-  let res = await model.query(page(limit, offset));
+  const runPage = (count: number, token?: string) => runWithQueryBudget(context, () => model.query(page(count, token)));
+  let res = await runPage(limit, offset);
   let token: string | undefined;
   while (true) {
     const rows = res.results ?? [];
@@ -1123,7 +1132,7 @@ export async function queryModelWithPermissions<T = any>(
     }
     // Refill: continue after the last scanned row, asking only for the rows still missing
     pages++;
-    res = await model.query(page(Math.min(limit - results.length, budget - scanned), token));
+    res = await runPage(Math.min(limit - results.length, budget - scanned), token);
   }
   const total = await counting;
   const fields = client.getQuery().fields;

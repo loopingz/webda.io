@@ -104,7 +104,33 @@ status IN ['published', 'archived']
 title LIKE "Intro%"
 ```
 
-`_` matches exactly one character, `%` matches zero or more characters.
+`_` matches exactly one character, `%` matches zero or more characters, and the pattern matches the whole value.
+See [the LIKE operator](./Operators.md#like-operator) for the escape character.
+
+### Limits
+
+A query is refused with a `SyntaxError` before it is parsed when it is longer than 65,536 characters, nests
+parentheses deeper than 64 levels, or holds more than 1,024 terms (comparisons, values of `IN` lists, selected fields
+and assignments). `WebdaQL.setQueryLimits({ maxLength, maxDepth, maxTerms, maxSteps })` changes the limits of the
+process; `WebdaQL.getQueryLimits()` reads them.
+
+`maxSteps` (50,000,000) bounds what the process evaluates by itself: the filters of MemoryStore and FileStore, the ones
+DynamoDB and Firestore cannot run, the `LIKE` of SQLite, the scopes of the offline sync and the GraphQL filters. A
+comparison takes about ten steps, a `LIKE` two steps per character it searches (more with `_`), and the steps add up
+over the terms, the rows and, for a query sent by a client, all the queries of the request: the pages read to replace
+refused rows, the total, the fields of one GraphQL operation. Each event of a GraphQL subscription has the whole limit.
+Past the limit the query fails with a `WebdaQL.QueryCostError`, answered as a 400. The default is a few tenths of a second of processor time: 25 MB of text
+searched once.
+
+```typescript
+// Evaluate a filter on many rows with one budget
+const filter = new WebdaQL.QueryValidator(query).getExpression();
+const budget = WebdaQL.evaluationBudget();
+const matches = rows.filter(row => filter.eval(row, budget));
+```
+
+A service evaluating a client expression by itself wraps it in `runWithQueryBudget(context, () => ...)` of
+`@webda/core` to count it with the request.
 
 ### Array contains
 

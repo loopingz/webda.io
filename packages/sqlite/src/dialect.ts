@@ -1,5 +1,7 @@
 import type { JSONType, SQLDialect, UpdatedAt } from "@webda/sql";
 import { sqlString } from "@webda/sql";
+import * as WebdaQL from "@webda/ql";
+import { LIKE_FUNCTION } from "./connection.js";
 
 const KEY = /^[A-Za-z0-9_]+$/;
 
@@ -26,29 +28,29 @@ export function jsonPath(path: string[]): string {
 }
 
 /**
- * GLOB pattern of a LIKE pattern: `%` → `*`, `_` → `?`, `\%` / `\_` literal, GLOB metacharacters escaped
+ * GLOB pattern of a LIKE pattern: `%` → `*`, `_` → `?`, GLOB metacharacters escaped. The pattern is read by
+ * `WebdaQL.parseLikePattern`, as the in-memory matcher reads it.
  *
  * SQLite LIKE is case-insensitive for ASCII; GLOB is case-sensitive like the in-memory and PostgreSQL semantics.
  * @param like - the LIKE pattern
  * @returns the GLOB pattern
  */
 export function globPattern(like: string): string {
-  let out = "";
-  for (let i = 0; i < like.length; i++) {
-    const c = like[i];
-    if (c === "\\" && (like[i + 1] === "%" || like[i + 1] === "_")) {
-      out += like[++i];
-    } else if (c === "%") {
-      out += "*";
-    } else if (c === "_") {
-      out += "?";
-    } else if (c === "*" || c === "?" || c === "[") {
-      out += `[${c}]`;
-    } else {
-      out += c;
-    }
-  }
-  return out;
+  return WebdaQL.renderLikePattern(like, {
+    any: "*",
+    one: "?",
+    literal: char => (char === "*" || char === "?" || char === "[" ? `[${char}]` : char)
+  });
+}
+
+/**
+ * Whether GLOB matches a LIKE pattern in one comparison: a text, or a prefix followed by `%`
+ * @param like - the LIKE pattern
+ * @returns false when the pattern holds a `_`, or anything after a `%`
+ */
+function isPrefixPattern(like: string): boolean {
+  const tokens = WebdaQL.parseLikePattern(like);
+  return tokens.every((token, i) => token.type === "literal" || (token.type === "any" && i === tokens.length - 1));
 }
 
 /**
@@ -142,8 +144,14 @@ export class SQLiteDialect implements SQLDialect {
     return `(json_type(${json}) = 'array' AND EXISTS (SELECT 1 FROM json_each(${json}) WHERE value = ${literal} AND ${type}))`;
   }
 
-  /** @override */
+  /**
+   * A prefix is a GLOB, which can use an index; any other pattern is matched by {@link LIKE_FUNCTION}
+   * @override
+   */
   like(text: string, pattern: string): string {
+    if (!isPrefixPattern(pattern)) {
+      return `${LIKE_FUNCTION}(${text}, ${sqlString(pattern)})`;
+    }
     return `${text} GLOB ${sqlString(globPattern(pattern))}`;
   }
 

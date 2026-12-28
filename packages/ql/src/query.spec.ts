@@ -141,30 +141,38 @@ class QueryTest {
   }
 
   @test
-  likePatternsEscapeEveryRegexMetacharacter() {
-    for (const literal of ["a.b", "a+b", "a)b", "a]b", "a|b", "a$b", "a^b", "a{b", "a\\b", "a\\"]) {
-      const regex = WebdaQL.ComparisonExpression.likeToRegex(literal);
-      assert.ok(regex.test(literal), literal);
-      assert.ok(!regex.test("unrelated"), literal);
+  likePatternsKeepEveryOtherCharacterLiteral() {
+    const like = (pattern: string, value: string) =>
+      new WebdaQL.ComparisonExpression("LIKE", "v", pattern).eval({ v: value });
+    for (const literal of [
+      "a.b",
+      "a+b",
+      "a)b",
+      "a]b",
+      "a|b",
+      "a$b",
+      "a^b",
+      "a{b",
+      "a\\b",
+      "a\\",
+      "a*b",
+      "a?b",
+      "a[b"
+    ]) {
+      // A lone backslash is itself; the literal is its own and only match
+      assert.ok(like(literal, literal), literal);
+      assert.ok(!like(literal, "unrelated"), literal);
+      assert.ok(!like(literal, `x${literal}`), literal);
+      assert.ok(!like(literal, `${literal}x`), literal);
     }
-    assert.ok(!WebdaQL.ComparisonExpression.likeToRegex("a.b").test("axb"));
-    assert.ok(WebdaQL.ComparisonExpression.likeToRegex("a__b").test("axyb"));
-    assert.ok(WebdaQL.ComparisonExpression.likeToRegex("a%%b").test("axyzb"));
-    assert.ok(WebdaQL.ComparisonExpression.likeToRegex("100\\%").test("100%"));
-    assert.ok(!WebdaQL.ComparisonExpression.likeToRegex("100\\%").test("1000"));
-  }
-
-  @test
-  likeRegexp() {
-    assert.deepStrictEqual(WebdaQL.ComparisonExpression.likeToRegex("test"), /test/);
-    assert.deepStrictEqual(WebdaQL.ComparisonExpression.likeToRegex("t_est"), /t.{1}est/);
-    assert.deepStrictEqual(WebdaQL.ComparisonExpression.likeToRegex("_test"), /.{1}test/);
-    assert.deepStrictEqual(WebdaQL.ComparisonExpression.likeToRegex("t\\_est"), /t_est/);
-
-    assert.deepStrictEqual(WebdaQL.ComparisonExpression.likeToRegex("t%est"), /t.*est/);
-    assert.deepStrictEqual(WebdaQL.ComparisonExpression.likeToRegex("%te?st"), /.*te\?st/);
-    assert.deepStrictEqual(WebdaQL.ComparisonExpression.likeToRegex("t\\%est"), /t%est/);
-    assert.deepStrictEqual(WebdaQL.ComparisonExpression.likeToRegex("t\\eest"), /t\\eest/);
+    assert.ok(!like("a.b", "axb"));
+    assert.ok(like("a__b", "axyb"));
+    assert.ok(like("a%%b", "axyzb"));
+    assert.ok(like("100\\%", "100%"));
+    assert.ok(!like("100\\%", "1000"));
+    assert.ok(like("t\\_est", "t_est"));
+    assert.ok(!like("t\\_est", "txest"));
+    assert.ok(like("t\\eest", "t\\eest"));
   }
 
   @test
@@ -619,9 +627,12 @@ class QueryTest {
 
   @test
   securityHardening() {
-    assert.strictEqual(WebdaQL.ComparisonExpression.likeToRegex("%%%%a%%%b%%").source, ".*a.*b.*");
-    assert.throws(() => WebdaQL.ComparisonExpression.likeToRegex("a".repeat(513)), /maximum length/);
-    assert.throws(() => WebdaQL.ComparisonExpression.likeToRegex("%a".repeat(20)), /too many wildcards/);
+    assert.throws(() => new WebdaQL.QueryValidator(`a LIKE '${"a".repeat(513)}'`), /maximum length/);
+    assert.throws(() => new WebdaQL.PartialValidator(`a LIKE '${"a".repeat(513)}'`), /maximum length/);
+    assert.throws(
+      () => new WebdaQL.ComparisonExpression("LIKE", "a", "a".repeat(513)).eval({ a: "a" }),
+      /maximum length/
+    );
     assert.strictEqual(WebdaQL.ComparisonExpression.getAttributeValue({ a: 1 }, ["constructor", "name"]), undefined);
     assert.strictEqual(WebdaQL.ComparisonExpression.getAttributeValue({ a: 1 }, ["__proto__", "toString"]), undefined);
     const target: any = {};

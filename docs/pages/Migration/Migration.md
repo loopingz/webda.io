@@ -153,6 +153,43 @@ Where a missing object is an expected case (create on first use, optional parent
 `null` instead of throwing. Where the object must exist, drop the check: the `404` is already the answer. See
 [Missing keys](../Concepts/Stores/Repositories.md#missing-keys).
 
+## Queries from the code are not filtered
+
+In Webda 3, a query with a context (`store.query(query, context)`, `Model.query(query, true, context)`) only returned
+what the caller could read: the store added the `getPermissionQuery(context)` of the model, then dropped the objects
+refused by `canAct(context, "get")`. The filter was added even without a context.
+
+In Webda 4, `Model.query()`, `Model.iterate()` and the methods of a repository or a relation return **every** matching
+object. The second argument is no longer a context: with a query string, it is the values of the `?` and `:name`
+placeholders; with a JSON filter, which `Model.query()` and `Model.iterate()` accept too, it is the find options
+(`orderBy`, and `limit` for a query...). Removing the context to make the code compile removes the permission check with
+it. The generated operations (REST, GraphQL...) still filter.
+
+When the result goes to a caller, use `queryModelWithPermissions()`:
+
+```typescript
+import { queryModelWithPermissions, useContext } from "@webda/core";
+import { bind } from "@webda/ql";
+
+const { results } = await queryModelWithPermissions(Task, bind("project = ?", [project]), useContext());
+```
+
+It runs the query as a client would, which differs from Webda 3:
+
+- it takes a query string without placeholder values: `bind()` them first;
+- its `LIMIT` is lowered to 1000: read the next pages with the `continuationToken`;
+- a query reading an attribute that the model does not return is a `400`
+  ([rule](../Concepts/Models/Models.md#what-a-client-query-can-read));
+- the string literals are [sanitized like the client input](../Modules/models/Defining-Models.md#queries): a text the
+  server stored itself without sanitizing it may not be found;
+- `canAct` is checked on every object, even when the permission query returns `partial: false`, and a model without
+  `canAct` returns nothing;
+- the number of objects checked depends on the `LIMIT`: when most of them are refused, a page can be empty although
+  the caller can read other objects;
+- the context is required. For a query of the application itself, without a caller, use `Model.query()`.
+
+See [Query filtering](../Modules/models/Permissions.md#query-filtering).
+
 ## Unknown model in the `models` of a store
 
 The application does not start when an entry of the `models` of a store (or of the older `model` and

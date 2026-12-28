@@ -326,6 +326,8 @@ A query (`<Plural>.Query`, the GraphQL list query, relation sub-queries and quer
 - its `LIMIT` is capped at `MAX_QUERY_LIMIT` (1000);
 - a model defining neither `canAct` form gets an empty result: the store is not asked.
 
+These checks apply to the generated operations and to `queryModelWithPermissions(model, query, context)` of `@webda/core`. **`Model.query()`, `Model.iterate()` and the methods of a repository or a relation do not filter**: they return every matching object, whoever the caller is. Call `queryModelWithPermissions()` when a query of your code answers a caller.
+
 1. When the model class has a static `getPermissionQuery(context)` returning `{ query, partial }`, that filter is ANDed into the client query. Both sides are parsed and combined as expressions, so a client `OR` cannot escape the filter. The client `ORDER BY`, `LIMIT` and `OFFSET` are kept.
 2. Every result is checked with `canAct(ctx, "get", row)` and the refused ones are dropped. This also applies when the permission query is not `partial`, so a subclass that overrides `canAct` while inheriting `getPermissionQuery` never leaks objects.
 

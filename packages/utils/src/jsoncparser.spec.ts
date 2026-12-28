@@ -363,4 +363,20 @@ class JSONCParserTest {
       e: { nested: { type: "A", list: [1, 2] }, list: [1, 2] }
     });
   }
+
+  @test
+  async stringEscapes() {
+    // A comment in the file does not change how its strings are read
+    const json = '{"k\\u0041":"a\\nb\\u0041\\t\\\\ \\"q\\" \\/"}';
+    const expected = { kA: 'a\nbA\t\\ "q" /' };
+    assert.deepStrictEqual(JSONCParser.parse(json), expected);
+    assert.deepStrictEqual(JSONCParser.parse(`/* c */${json}`), expected);
+    const edited = JSONCParser.parse(`/* c */${json}`, { edit: true });
+    assert.strictEqual(edited.kA, expected.kA);
+    assert.deepStrictEqual(JSONCParser.parse(edited.toString()), expected);
+    // Invalid strings are refused as in JSON, without their text in the message
+    assert.throws(() => JSONCParser.parse('/* c */{"k":"secret\\x"}'), /^Error: Invalid string at position 12$/);
+    assert.throws(() => JSONCParser.parse('/* c */{"k":"secret'), /Expected '"' at position 19/);
+    assert.throws(() => JSONCParser.parse('/* c */{"k":"secret\\'), /Expected '"' at position 20/);
+  }
 }

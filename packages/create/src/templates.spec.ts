@@ -54,6 +54,10 @@ class TemplatesTest {
     ]) {
       assert.ok(files.has(path), `missing ${path}`);
     }
+    const ignored = files.get(".gitignore").split("\n");
+    for (const pattern of [".env", ".env.*", "!.env.example", "keys.json", "*.key", "*.pem", "!*.pub.pem"]) {
+      assert.ok(ignored.includes(pattern), `.gitignore has no ${pattern}`);
+    }
     assert.ok(files.get("README.md").startsWith("# demo-app\n"), "README.md title");
     assert.ok(files.get("AGENTS.md").startsWith("# demo-app\n"), "AGENTS.md title");
     for (const path of ["AGENTS.md", "README.md"]) {

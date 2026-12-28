@@ -1191,7 +1191,7 @@ static getRegExp(reg: string): RegExp
 **Parameters:**
 - `reg`: Regex pattern string
 
-**Returns:** RegExp with `^` and `$` anchors added
+**Returns:** RegExp that matches the entire string, for each alternative of the pattern
 
 ### RegExpStringValidator
 

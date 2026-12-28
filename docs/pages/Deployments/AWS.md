@@ -25,7 +25,7 @@ This can be restrict more and should, need to update the documentation
 
 ## Package
 
-The package is a zip of the application files, its production dependencies and the deployed configuration. Use `package.ignores` (top-level entries) and `package.excludePatterns` (regular expressions on the file paths) to leave files out, and `package.modules.includes` / `package.modules.excludes` to adjust the dependencies.
+The package is a zip of the application files, its production dependencies and the deployed configuration. Use `package.ignores` (top-level entries) and `package.excludePatterns` (regular expressions on the file paths) to leave files out, and `package.modules.includes` / `package.modules.excludes` to adjust the dependencies. The files that hold keys are left out, see [Files left out of a package](./Deployments.md#files-left-out-of-a-package).
 
 ## Lambda
 

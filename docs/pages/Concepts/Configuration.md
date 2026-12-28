@@ -10,6 +10,9 @@ DeploymentContext is `deployments/{name}.jsonc`
 
 Deployment can override service types and add new service. It allows you to define a different database between your deployment for example
 
+The objects of a deployment are merged with the ones of `webda.config`, and its lists replace them. The result does not
+depend on the format of the files, JSON or YAML.
+
 ## The runtime context:
 
 ConfigurationService based on the configuration service you can alter your services configuration from a filesystem, a kubernetes configmap or secrets, a database item, etc.

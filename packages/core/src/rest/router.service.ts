@@ -2,13 +2,13 @@ import uriTemplates from "uri-templates";
 import { HttpMethodType } from "../contexts/httpcontext.js";
 import type { IRouter, RequestFilter, CORSFilter, RouteInfo } from "./irest.js";
 
+import { mergeConfigurations } from "../application/configurationmerge.js";
 import { useApplication, useModelId } from "../application/hooks.js";
 import { Command } from "../services/command.js";
 import { useLog, useOutput } from "../loggers/hooks.js";
 import type { OpenAPIV3 } from "openapi-types";
 import { useParameters } from "../application/hooks.js";
 import { useDynamicService } from "../core/hooks.js";
-import { deepmerge } from "deepmerge-ts";
 import { JSONSchema7 } from "json-schema";
 import { IWebContext, IOperationContext } from "../contexts/icontext.js";
 import { Service } from "../services/service.js";
@@ -1471,7 +1471,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
     } else if (packageInfo.license) {
       license = packageInfo.license;
     }
-    const openapi: OpenAPIV3.Document = deepmerge(
+    const openapi: OpenAPIV3.Document = mergeConfigurations(
       {
         openapi: "3.0.3",
         info: {

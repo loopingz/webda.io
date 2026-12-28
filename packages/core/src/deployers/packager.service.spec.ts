@@ -1,6 +1,16 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { vi } from "vitest";
@@ -136,6 +146,22 @@ class ApplicationPackagerTest extends WebdaApplicationTest {
     // Another file is fine, even a webda.config.json shadowed by the active webda.config.jsonc
     write(join(this.appPath, "webda.config.jsonc"), { version: 4, parameters: {}, services: {} });
     await packager.package("webda.config.json", true);
+  }
+
+  // Windows has no permission for the group and the others
+  @test({ execution: process.platform === "win32" ? "skip" : "default" })
+  async configOnlyIsAsPrivateAsItsSource() {
+    const configurationFile = join(this.appPath, "webda.config.json");
+    write(configurationFile, { version: 4 });
+    chmodSync(configurationFile, 0o600);
+    const packager = this.getPackager();
+    // @ts-ignore protected
+    vi.spyOn(packager, "getApplication").mockReturnValue({ ...this.getApp(), configurationFile });
+    write(join(this.appPath, "old.json"), {});
+    for (const file of ["new.json", "old.json"]) {
+      await packager.package(file, true);
+      assert.strictEqual(statSync(join(this.appPath, file)).mode & 0o777, 0o600);
+    }
   }
 
   @test

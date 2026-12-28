@@ -271,12 +271,12 @@ class McpHttpTest extends McpFixtureTest {
 
   @test
   async acceptsIpv6LoopbackHost() {
-    // HttpServer cuts the Host at the first ':', so the hostname must be parsed from the header
     const port = (await this.url(), this.port);
     assert.strictEqual(await this.rawPost({ host: `[::1]:${port}` }, INIT), 200);
     assert.strictEqual(await this.rawPost({ host: `[::1]:${port}`, origin: `http://[::1]:${port}` }, INIT), 200);
     assert.strictEqual(await this.rawPost({ host: `[::2]:${port}` }, INIT), 403);
-    assert.strictEqual(await this.rawPost({ host: `localhost@evil.example:${port}` }, INIT), 403);
+    // Refused by HttpServer before the endpoint
+    assert.strictEqual(await this.rawPost({ host: `localhost@evil.example:${port}` }, INIT), 400);
   }
 
   @test
@@ -491,16 +491,20 @@ class McpHttpTest extends McpFixtureTest {
   async requestsWithoutUsableHost() {
     const mcp = useService<McpService>("Mcp");
     // No Host header at all: no origin, refused unless every host is allowed
-    const noHost: any = { getHttpContext: () => new HttpContext("localhost", "POST", "/mcp", "http", 8080, {}) };
-    assert.strictEqual((mcp as any).requestOrigin(noHost), undefined);
-    assert.strictEqual((mcp as any).isHostAllowed(noHost), false);
-    assert.strictEqual(await this.rawPost({ host: "bad:host:port" }, INIT), 403);
+    for (const headers of [{}, { host: "localhost@evil.example" }, { host: "bad:host:port" }]) {
+      const ctx: any = { getHttpContext: () => new HttpContext("localhost", "POST", "/mcp", "http", 8080, headers) };
+      assert.strictEqual((mcp as any).requestOrigin(ctx), undefined);
+      assert.strictEqual((mcp as any).isHostAllowed(ctx), false);
+    }
+    assert.strictEqual(await this.rawPost({ host: "bad:host:port" }, INIT), 400);
     const allowedHosts = mcp.getParameters().allowedHosts;
     mcp.getParameters().allowedHosts = ["*"];
     try {
-      // The session is created without any allowed origin of its own
-      assert.strictEqual(await this.rawPost({ host: "bad:host:port" }, INIT), 200);
+      // Without an origin of the request, the session is created without any allowed origin of its own
+      (mcp as any).requestOrigin = () => undefined;
+      assert.strictEqual(await this.rawPost({ host: "evil.example" }, INIT), 200);
     } finally {
+      delete (mcp as any).requestOrigin;
       mcp.getParameters().allowedHosts = allowedHosts;
     }
   }

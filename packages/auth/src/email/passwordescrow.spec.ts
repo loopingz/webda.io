@@ -1,6 +1,13 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { runAsSystem, SealedFormatError, WebdaError, type EscrowBlob } from "@webda/core";
+import {
+  runAsSystem,
+  SealedFormatError,
+  WebdaError,
+  type EscrowBlob,
+  registerUserResolver,
+  useUserResolver
+} from "@webda/core";
 import type { WebContext } from "@webda/core";
 import { EmailTest } from "../test/emailtest.js";
 
@@ -212,5 +219,31 @@ class PasswordEscrowTest extends EmailTest {
     // Without keys the change needs no escrow
     await this.op("Auth.Password.Change", { current: "longenough", next: "brandnewpass" }, ctx);
     assert.ok(await this.logsIn("nokeys@x.com", "brandnewpass"));
+  }
+
+  @test
+  async userModelWithoutKeys() {
+    const ctx = await this.ctx();
+    await this.op("Auth.Email.Register", { email: "nomodel@x.com", password: "longenough" }, ctx);
+    const resolver = useUserResolver();
+    registerUserResolver({
+      resolve: async (id: string) => {
+        const user: any = await resolver.resolve(id);
+        // What a model of the application without this attribute gives
+        delete user.keys;
+        return user;
+      }
+    });
+    try {
+      await assert.rejects(
+        () => this.op("Auth.Password.Change", { current: "longenough", next: "brandnewpass", escrow: escrow() }, ctx),
+        (err: any) => err instanceof WebdaError.BadRequest && /keys/.test(err.message)
+      );
+      await this.op("Auth.Password.Change", { current: "longenough", next: "brandnewpass" }, ctx);
+    } finally {
+      registerUserResolver(resolver);
+    }
+    assert.ok(await this.logsIn("nomodel@x.com", "brandnewpass"));
+    assert.strictEqual(await this.logsIn("nomodel@x.com", "longenough"), false);
   }
 }

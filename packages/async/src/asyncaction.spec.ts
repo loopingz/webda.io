@@ -24,26 +24,26 @@ class AsyncActionTest extends AsyncTest {
     const action = await AsyncAction.create(<any>{ uuid: "canact", __secretKey: "test" });
     const context = await this.newContext();
     await assert.rejects(
-      () => action.checkAct(context, "get"),
+      () => action.requireAct(context, "get"),
       /This model does not support any action: override canAct/
     );
-    await assert.rejects(() => action.checkAct(context, "status"), /Only Job runner can call this action/);
-    await assert.rejects(() => action.checkAct(context, "get_binary"), /Only Job runner can call this action/);
+    await assert.rejects(() => action.requireAct(context, "status"), /Only Job runner can call this action/);
+    await assert.rejects(() => action.requireAct(context, "get_binary"), /Only Job runner can call this action/);
     context.getHttpContext()!.headers["x-job-hash"] = "hash";
     context.getHttpContext()!.headers["x-job-time"] = "time";
-    await assert.rejects(() => action.checkAct(context, "get_binary"), /Invalid Job HMAC/);
+    await assert.rejects(() => action.requireAct(context, "get_binary"), /Invalid Job HMAC/);
     // The signature of the previous protocol covered the time only
     context.getHttpContext()!.headers["x-job-hash"] = crypto.createHmac("sha256", "test").update("time").digest("hex");
-    await assert.rejects(() => action.checkAct(context, "get_binary"), /Invalid Job HMAC/);
+    await assert.rejects(() => action.requireAct(context, "get_binary"), /Invalid Job HMAC/);
     const headers = jobHeaders(action, (await context.getHttpContext()!.getRawBody()) ?? "", "get_binary");
     context.getHttpContext()!.headers["x-job-hash"] = headers["X-Job-Hash"];
     context.getHttpContext()!.headers["x-job-time"] = headers["X-Job-Time"];
     // A signature is the one of a purpose
-    await assert.rejects(() => action.checkAct(context, "status"), /Invalid Job HMAC/);
-    await assert.rejects(() => action.checkAct(context, "attach_binary"), /Invalid Job HMAC/);
-    await action.checkAct(context, "get_binary");
+    await assert.rejects(() => action.requireAct(context, "status"), /Invalid Job HMAC/);
+    await assert.rejects(() => action.requireAct(context, "attach_binary"), /Invalid Job HMAC/);
+    await action.requireAct(context, "get_binary");
     // Asked again for the same request, it is not verified twice
-    await action.checkAct(context, "get_binary");
+    await action.requireAct(context, "get_binary");
     const verify = sinon.stub(action, "verifyJobRequest").rejects("non-error");
     verify.callsFake(async () => {
       throw "non-error";
@@ -53,7 +53,7 @@ class AsyncActionTest extends AsyncTest {
     // A refusal without reason is a plain Forbidden
     const canAct = sinon.stub(action, "canAct").resolves(false);
     await assert.rejects(
-      () => action.checkAct(context, "status"),
+      () => action.requireAct(context, "status"),
       (err: any) => err instanceof WebdaError.Forbidden && err.message === "Forbidden"
     );
     canAct.restore();
@@ -152,7 +152,7 @@ class AsyncActionTest extends AsyncTest {
     for (const offset of [-600_000, 600_000]) {
       const time = (Date.now() + offset).toString();
       const stale = await this.report(jobHeaders(action, report, "status", time), report);
-      await assert.rejects(() => action.checkAct(stale, "status"), /Invalid Job HMAC/);
+      await assert.rejects(() => action.requireAct(stale, "status"), /Invalid Job HMAC/);
     }
     // A report is an object
     for (const body of ["text", [1], null]) {
@@ -162,7 +162,10 @@ class AsyncActionTest extends AsyncTest {
 
     // Missing secret key is rejected
     action.__secretKey = "";
-    await assert.rejects(async () => action.checkAct(await this.report(headers, report), "status"), /Invalid Job HMAC/);
+    await assert.rejects(
+      async () => action.requireAct(await this.report(headers, report), "status"),
+      /Invalid Job HMAC/
+    );
   }
 
   @test
@@ -188,7 +191,7 @@ class AsyncActionTest extends AsyncTest {
     const other = await AsyncAction.create(<any>{ uuid: "other", __secretKey: "secret", status: "STARTING" });
     await assert.rejects(async () => other.statusAction(await this.report(fresh, report)), /Invalid Job HMAC/);
     await assert.rejects(
-      async () => (await stored()).checkAct(await this.report(fresh, report), "attach_binary"),
+      async () => (await stored()).requireAct(await this.report(fresh, report), "attach_binary"),
       /Invalid Job HMAC/
     );
     // A time that is not a timestamp in milliseconds, or an earlier one than the last accepted
@@ -221,15 +224,15 @@ class AsyncActionTest extends AsyncTest {
     // Two requests with the same valid signature reaching two replicas: one is accepted
     const [first, second] = [await stored(), await stored()];
     const results = await Promise.allSettled([
-      (async () => first.checkAct(await this.report(fresh, report), "status"))(),
-      (async () => second.checkAct(await this.report(fresh, report), "status"))()
+      (async () => first.requireAct(await this.report(fresh, report), "status"))(),
+      (async () => second.requireAct(await this.report(fresh, report), "status"))()
     ]);
     assert.deepStrictEqual(results.map(r => r.status).sort(), ["fulfilled", "rejected"]);
     // An action that was not prepared for a job has no signature
     const action = await stored();
     (action as any).__lastJobTime = undefined;
     await assert.rejects(
-      async () => action.checkAct(await this.report(jobHeaders(action, report), report), "status"),
+      async () => action.requireAct(await this.report(jobHeaders(action, report), report), "status"),
       /Invalid Job HMAC/
     );
   }

@@ -76,7 +76,8 @@ class FormerSettingsTest extends WebdaInternalSimpleTest {
   async oneWarningNamesTheFormerSettings() {
     const messages = await this.start({
       imports: ["./other.json"],
-      parameters: { configurationService: "Source" },
+      parameters: { configurationService: "Source", defaultStore: "Former" },
+      application: { defaultStore: "Former" },
       services: {
         Former: {
           type: "Webda/MemoryStore",
@@ -99,6 +100,8 @@ class FormerSettingsTest extends WebdaInternalSimpleTest {
         "services.Former.modelAliases",
         "services.Former.forceModel",
         "imports",
+        "parameters.defaultStore",
+        "application.defaultStore",
         "parameters.configurationService"
       ]
     );
@@ -112,7 +115,10 @@ class FormerSettingsTest extends WebdaInternalSimpleTest {
       services: { Current: { type: "Webda/MemoryStore", models: ["Webda/User"], strict: true } }
     });
     assert.deepStrictEqual(
-      messages.filter(message => /Settings of Webda 3|in the `models` of/.test(message)),
+      // The models of the framework are checked as the others: none declares a former hook
+      messages.filter(message =>
+        /Settings of Webda 3|in the `models` of|WARN Webda\/\S+ is a hook of Webda 3/.test(message)
+      ),
       []
     );
   }
@@ -161,6 +167,13 @@ class FormerSettingsTest extends WebdaInternalSimpleTest {
         "INFO Beans not started because of ignoreBeans: WebdaDemo/SecondBean"
       ]
     });
+    // A value that names nothing would start the beans it wants to keep out
+    for (const ignoreBeans of ["FirstBean", "true", { FirstBean: true }, [1]]) {
+      await assert.rejects(
+        () => started({ parameters: { ignoreBeans } }),
+        /ignoreBeans must be a boolean or a list of names/
+      );
+    }
     // The one the configuration declares runs
     assert.deepStrictEqual(
       (await started({ parameters: { ignoreBeans: true }, services: { myBean: { type: "WebdaDemo/FirstBean" } } }))

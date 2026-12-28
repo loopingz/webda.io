@@ -690,6 +690,7 @@ function timestampWarnings(declaration: ClassDeclaration, fileName: string): str
 export const FORMER_MODEL_HOOKS: Readonly<Record<string, string>> = {
   attributePermission: "getProtectedAttributes(context) for the writes and toDTO() for the reads",
   validate: "the schema, canAct(), or a listener of Create, Update and Patch that throws",
+  checkAct: "canAct()",
   _onSave: "a listener of Create, or prepareCreate(context) when a client creates the object",
   _onSaved: "a listener of Created",
   _onUpdate: "a listener of Update and Patch",

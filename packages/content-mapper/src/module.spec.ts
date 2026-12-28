@@ -491,6 +491,7 @@ describe("module model aliases", () => {
           "Use a listener of Create, or prepareCreate(context) when a client creates the object",
         "Note.attributePermission() is a hook of Webda 3 that is never called. " +
           "Use getProtectedAttributes(context) for the writes and toDTO() for the reads",
+        "Note.checkAct() is a hook of Webda 3 that is never called. Use canAct()",
         "Note.validate() is a hook of Webda 3 that is never called. " +
           "Use the schema, canAct(), or a listener of Create, Update and Patch that throws"
       ]);

@@ -267,14 +267,16 @@ What changes with it:
 
 Webda 3 called methods of a model when it was read, checked or written. Webda 4 never calls them: a model that still
 declares one compiles, and an attribute it hid, a write it refused or a value it filled no longer is. The build and the
-start of the application now warn about each one, with the model and what replaces it. Replace the ones that protect
-something before you deploy:
+start of the application now warn about each one, a method or an attribute that is a function
+(`validate = async () => {}`), with the model and what replaces it. Replace the ones that protect something before you
+deploy:
 
 | Webda 3                             | Webda 4                                                                                                                                          |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `attributePermission(..., "WRITE")` | static [`getProtectedAttributes(context)`](../Modules/models/Permissions.md#per-caller-field-rules): it knows the caller, not the object         |
 | `attributePermission(..., "READ")`  | [`toDTO()`](../Modules/models/Permissions.md#exposing-fields-conditionally--dto-pattern), or `@serverOnly` for an attribute that no client reads |
 | `validate()`                        | the schema, `canAct()`, or a listener of `Create`, `Update` and `Patch`: the write is refused when it throws                                     |
+| `checkAct()`                        | `canAct()`: it answers `true`, or why the action is refused, instead of throwing                                                                 |
 | `_onSave()`, `_onSaved()`           | listeners of `Create` and `Created`; `prepareCreate(context)` when a client creates the object                                                   |
 | `_onUpdate()`, `_onUpdated()`       | listeners of `Update` and `Patch`, of `Updated` and `Patched`                                                                                    |
 | `_onDelete()`, `_onDeleted()`       | listeners of `Delete` and `Deleted`                                                                                                              |
@@ -436,6 +438,7 @@ service and what replaces them; the application starts:
 | `modelAliases` of a store | the `@WebdaAlias` tag of the model for its former identifiers |
 | `forceModel` of a store | `strict` to refuse the other models, or the `@WebdaAlias` tag |
 | `imports` | `$import` |
+| `parameters.defaultStore`, `application.defaultStore` | `models` of that store, or name it `Registry`: this one stores the models that no store lists |
 | `parameters.configurationService` | `application.configurationService` |
 
 A store without `models` serves no model: its objects are read from the default store and written there. Correct the
@@ -452,9 +455,9 @@ the file. A deployment cannot remove a service this way: declare the service in 
 ## `ignoreBeans`
 
 `ignoreBeans` was read without effect: every bean started. The beans it names do not start anymore, `true` stops all of
-them, and the start logs their names. The list takes the names with their namespace or without. Before you upgrade, check
-that it does not name a bean the application needs, such as one that filters the requests. A bean that is also declared
-in `services` still runs.
+them, and the start logs their names. The list takes the names with their namespace or without; the start fails when the
+value is neither a boolean nor a list of names. Before you upgrade, check that it does not name a bean the application
+needs, such as one that filters the requests. A bean that is also declared in `services` still runs.
 
 ## Thrown HTTP statuses
 

@@ -1034,8 +1034,16 @@ export class Core implements ICore {
   registerBeans() {
     const appBeans = (this.application as any).beans || {};
     const { parameters, application } = this.applicationConfiguration;
-    const ignoreBeans = parameters?.ignoreBeans ?? application?.ignoreBeans;
-    const names: string[] = Array.isArray(ignoreBeans) ? ignoreBeans : [];
+    const ignoreBeans: unknown = parameters?.ignoreBeans ?? application?.ignoreBeans ?? false;
+    const isList = Array.isArray(ignoreBeans) && ignoreBeans.every(name => typeof name === "string");
+    if (typeof ignoreBeans !== "boolean" && !isList) {
+      // Starting the beans that it wanted to keep out would be silent
+      throw new WebdaError.CodeError(
+        "IGNORE_BEANS_INVALID",
+        `ignoreBeans must be a boolean or a list of names, not ${JSON.stringify(ignoreBeans)}`
+      );
+    }
+    const names: string[] = isList ? ignoreBeans : [];
     const isNamed = (name: string, bean: string) => name === bean || name === bean.split("/").pop();
     const unknown = names.filter(name => !Object.keys(appBeans).some(bean => isNamed(name, bean)));
     if (unknown.length) {

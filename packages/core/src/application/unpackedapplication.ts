@@ -114,7 +114,6 @@ export class UnpackedApplication extends Application {
       configuration.parameters.metrics.config ??= {};
       configuration.parameters.metrics.prefix ??= "";
     }
-    configuration.parameters.defaultStore ??= "Registry";
 
     configuration.services["Router"] ??= {
       type: "Webda/Router"

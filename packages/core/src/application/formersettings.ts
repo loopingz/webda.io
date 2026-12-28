@@ -14,6 +14,8 @@ export const FORMER_SETTINGS = {
     forceModel: "`strict` to refuse the other models, or the @WebdaAlias tag of the model for its former identifiers"
   },
   imports: "`$import`",
+  "parameters.defaultStore": "`models` of that store, or name it `Registry`: it stores the models that no store lists",
+  "application.defaultStore": "`models` of that store, or name it `Registry`: it stores the models that no store lists",
   "parameters.configurationService": "`application.configurationService`"
 } as const;
 
@@ -37,6 +39,11 @@ export function warnFormerSettings(
   }
   if (configuration.imports !== undefined) {
     found.push(`imports: use ${FORMER_SETTINGS.imports}`);
+  }
+  for (const section of ["parameters", "application"] as const) {
+    if (configuration[section]?.defaultStore !== undefined) {
+      found.push(`${section}.defaultStore: use ${FORMER_SETTINGS[`${section}.defaultStore`]}`);
+    }
   }
   const source = configuration.parameters?.configurationService;
   if (source !== undefined && source !== configuration.application?.configurationService) {

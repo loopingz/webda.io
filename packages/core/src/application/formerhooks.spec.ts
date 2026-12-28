@@ -57,10 +57,51 @@ class FormerModelHooksTest {
         return "computed";
       }
     }
-    class Framework {
-      static Metadata = { Identifier: "Webda/Framework" };
-      validate() {}
+    class Quiet {
+      static Metadata = { Identifier: "MyApp/Quiet" };
+      _onSave = "a text";
+      /* validate = () => {} */
+      check(value: any) {
+        // _onGet = () => {}
+        const _onDelete = () => value === this._onSave;
+        return _onDelete();
+      }
     }
-    assert.deepStrictEqual(warnings(Checked, Framework), []);
+    assert.deepStrictEqual(warnings(Checked, Quiet), []);
+  }
+
+  @test
+  defaultNamespace() {
+    // The one of an application that does not choose another
+    class Note {
+      static Metadata = { Identifier: "Webda/Note" };
+      checkAct() {}
+    }
+    const messages = warnings(Note);
+    assert.strictEqual(messages.length, 1);
+    assert.match(messages[0], /^WARN Webda\/Note\.checkAct\(\) .*Use canAct\(\)/);
+  }
+
+  @test
+  attributesThatAreFunctions() {
+    const names = (...models: any[]) => warnings(...models).map(message => message.match(/\.(\w+)\(\)/)![1]);
+    class Fields {
+      static Metadata = { Identifier: "MyApp/Fields" };
+      title = "a";
+      attributePermission = (_name: string, value: any) => value;
+      validate = async (context: any) => context;
+      _onGet = function () {};
+      _onSave: any;
+      constructor() {
+        this._onSave = async (value: any) => value;
+      }
+    }
+    assert.deepStrictEqual(names(Fields), ["attributePermission", "validate", "_onSave", "_onGet"]);
+    // What a compiler writes for a field when the target has none
+    const lowered = new Function(
+      "helper",
+      `return class Lowered { constructor() { helper(this, "toStoredJSON", () => ({})); helper(this, "_onSaved", 1); } }`
+    )(() => {});
+    assert.deepStrictEqual(names(lowered), ["toStoredJSON"]);
   }
 }

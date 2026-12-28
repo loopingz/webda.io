@@ -12,6 +12,7 @@ export class Note extends Model {
     return mode === "READ" && key === "secret" ? undefined : value;
   }
   async validate(): Promise<void> {}
+  async checkAct(): Promise<void> {}
   _onSave = async (): Promise<void> => {};
 }
 

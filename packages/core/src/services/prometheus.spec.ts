@@ -1,6 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import axios from "axios";
+import { PassThrough } from "node:stream";
 import { WebdaApplicationTest } from "../test/application.js";
 import { HttpContext } from "../contexts/httpcontext.js";
 import { UnpackedConfiguration } from "../application/iconfiguration.js";
@@ -10,7 +11,7 @@ import { useRouter } from "../rest/hooks.js";
 import { register } from "prom-client";
 import { WebContext } from "../contexts/webcontext.js";
 import { runWithContext } from "../contexts/execution.js";
-import { getRequestLabels, PrometheusService } from "./prometheus.service.js";
+import { getRequestLabels, PrometheusParameters, PrometheusService } from "./prometheus.service.js";
 import * as WebdaError from "../errors/errors.js";
 
 /**
@@ -227,6 +228,90 @@ class BoundedLabelsPrometheusTest extends WebdaInternalTest {
     for (const ip of ["8.8.8.8", "172.32.0.1", "2001:db8::1", "not an address", undefined]) {
       await assert.rejects(() => scrape(service, ip), WebdaError.Forbidden, `${ip} is refused`);
     }
+  }
+}
+
+@suite
+class AllowedNetworksPrometheusTest extends WebdaInternalTest {
+  getTestConfiguration(): string | Partial<UnpackedConfiguration> | undefined {
+    return {
+      services: {
+        PrometheusService: { includeNodeMetrics: false, allowedSubnets: "203.0.113.0/24, 198.51.100.7" as any }
+      }
+    };
+  }
+
+  @test
+  async aListCanBeAString() {
+    const service = this.webda.getService<PrometheusService>("PrometheusService");
+    assert.ok(service.isScraperAllowed("203.0.113.9"));
+    assert.ok(service.isScraperAllowed("198.51.100.7"));
+    assert.ok(!service.isScraperAllowed("127.0.0.1"));
+    // An empty value allows nobody
+    assert.deepStrictEqual(new PrometheusParameters().load({ allowedSubnets: "" }).allowedSubnets, []);
+  }
+
+  @test
+  async theNetworksAreParsedOnce() {
+    const service: any = this.webda.getService<PrometheusService>("PrometheusService");
+    const checker = service.getNetworkChecker();
+    service.isScraperAllowed("203.0.113.9");
+    assert.strictEqual(service.getNetworkChecker(), checker);
+    // A configuration update gives another list
+    service.getParameters().load({ allowedSubnets: ["10.0.0.0/8"] });
+    assert.ok(service.isScraperAllowed("10.1.1.1"));
+    assert.ok(!service.isScraperAllowed("203.0.113.9"));
+  }
+
+  @test
+  async anInvalidNetworkRefusesTheStart() {
+    for (const network of ["10.0.0.0/33", "foo", 12]) {
+      const service = new PrometheusService(
+        "Metrics",
+        new PrometheusParameters().load({ includeNodeMetrics: false, allowedSubnets: ["10.0.0.0/8", network] })
+      );
+      assert.throws(() => service.resolve(), {
+        message: `Metrics: allowedSubnets has an invalid network "${network}": use a CIDR or an IP address`
+      });
+    }
+  }
+}
+
+@suite
+class InFlightPrometheusTest extends WebdaInternalTest {
+  getTestConfiguration(): string | Partial<UnpackedConfiguration> | undefined {
+    return {
+      services: {
+        PrometheusService: { includeNodeMetrics: false, prefix: "inflight_" }
+      }
+    };
+  }
+
+  @test
+  async onlyTheRequestsWithAResultAreInFlight() {
+    const service = this.webda.getService<PrometheusService>("PrometheusService");
+    const inFlight = async () => (await service.metrics.http_request_in_flight.get()).values[0].value;
+    const request = async (headers: any, stream?: any) => {
+      const context = new WebContext(new HttpContext("localhost", "GET", "/", "http", 80, headers), stream);
+      await emitCoreEvent("Webda.Request", { context });
+      return context;
+    };
+    // Their transport never reports the end of these
+    await request({ Upgrade: "WebSocket", Connection: "Upgrade" });
+    await request({ "content-type": "application/grpc+proto" });
+    assert.strictEqual(await inFlight(), 0);
+    // The headers alone do not hide a request the HTTP server answers
+    const response = Object.assign(new PassThrough(), { writeHead: () => {} });
+    const contexts = [
+      await request({}),
+      await request({ Upgrade: "websocket" }, response),
+      await request({ "content-type": "application/grpc" }, response)
+    ];
+    assert.strictEqual(await inFlight(), 3);
+    for (const context of contexts) {
+      await emitCoreEvent("Webda.Result", { context });
+    }
+    assert.strictEqual(await inFlight(), 0);
   }
 }
 

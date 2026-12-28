@@ -2017,7 +2017,7 @@
         "description": "Parameters for the Prometheus metrics endpoint service",
         "properties": {
           "allowedSubnets": {
-            "description": "Networks (CIDR or address) the metrics are served to, on the application port and on the dedicated one\n\nThe address is the client address of the request (the socket peer, or the client reported by a trusted proxy)",
+            "description": "Networks (CIDR or address) the metrics are served to, on the application port and on the dedicated one\n\nA string is a comma-separated list. An invalid network refuses the start.\n\nThe address is the client address of the request (the socket peer, or the client reported by a trusted proxy)",
             "items": {
               "type": "string"
             },

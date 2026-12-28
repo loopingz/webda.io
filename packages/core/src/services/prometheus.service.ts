@@ -66,6 +66,22 @@ export function getRequestLabels(
   };
 }
 
+/**
+ * Tell whether the transport of a request reports its end with `Webda.Result`
+ *
+ * A WebSocket upgrade and a gRPC call only emit `Webda.Request`. Their context has no HTTP response, while the one of
+ * the HTTP server has: the headers of a request it answers change nothing.
+ * @param context - the context of the request
+ * @returns true when a `Webda.Result` follows
+ */
+function hasResult(context: WebContext): boolean {
+  if (typeof (context._stream as any)?.writeHead === "function") {
+    return true;
+  }
+  const { upgrade, "content-type": contentType } = context.getHttpContext().getHeaders();
+  return !/^websocket$/i.test(upgrade ?? "") && !/^application\/grpc/i.test(contentType ?? "");
+}
+
 /** Parameters for the Prometheus metrics endpoint service */
 export class PrometheusParameters extends ServiceParameters {
   /**
@@ -104,6 +120,8 @@ export class PrometheusParameters extends ServiceParameters {
   /**
    * Networks (CIDR or address) the metrics are served to, on the application port and on the dedicated one
    *
+   * A string is a comma-separated list. An invalid network refuses the start.
+   *
    * The address is the client address of the request (the socket peer, or the client reported by a trusted proxy)
    * @default loopback, private, shared and link-local networks
    */
@@ -135,6 +153,12 @@ export class PrometheusParameters extends ServiceParameters {
     this.includeRequestMetrics ??= true;
     this.prefix ??= "";
     this.allowedSubnets ??= PRIVATE_NETWORKS;
+    if (typeof this.allowedSubnets === "string") {
+      this.allowedSubnets = (<string>this.allowedSubnets)
+        .split(",")
+        .map(n => n.trim())
+        .filter(n => n !== "");
+    }
     return this;
   }
 }
@@ -175,6 +199,11 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
   protected unsubscribe: (() => void)[] = [];
 
   /**
+   * Matcher of the allowed networks, with the list it was built from
+   */
+  private networks?: { subnets: string[]; check: (ip: string) => boolean };
+
+  /**
    * @override
    */
   initMetrics(): void {
@@ -191,7 +220,7 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
           <Gauge>register.getSingleMetric(`${this.parameters.prefix}http_request_in_flight`) ||
           new Gauge({
             name: `${this.parameters.prefix}http_request_in_flight`,
-            help: "Requests being served"
+            help: "HTTP requests being served, without the WebSocket connections and the gRPC calls"
           }),
         http_request_duration_milliseconds:
           <Histogram>register.getSingleMetric(`${this.parameters.prefix}http_request_duration_milliseconds`) ||
@@ -236,6 +265,30 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
   }
 
   /**
+   * Get the matcher of the allowed networks, built again only when a configuration update gives another list
+   *
+   * @returns a function telling if an address is in `allowedSubnets`
+   * @throws Error when a network is invalid
+   */
+  protected getNetworkChecker(): (ip: string) => boolean {
+    const subnets = this.parameters.allowedSubnets!;
+    if (this.networks?.subnets !== subnets) {
+      for (const network of subnets) {
+        try {
+          createSubnetChecker([network]);
+        } catch (err) {
+          throw new Error(
+            `${this.getName()}: allowedSubnets has an invalid network "${network}": use a CIDR or an IP address`,
+            { cause: err }
+          );
+        }
+      }
+      this.networks = { subnets, check: createSubnetChecker(subnets) };
+    }
+    return this.networks!.check;
+  }
+
+  /**
    * Tell whether a scraper may read the metrics
    *
    * @param clientIp - the client address of the request
@@ -243,8 +296,8 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
    * @returns true when the address is in `allowedSubnets` and, with a `token`, the header carries it
    */
   isScraperAllowed(clientIp: string | undefined, authorization?: string): boolean {
-    const { allowedSubnets, token } = this.parameters;
-    if (!clientIp || !createSubnetChecker(allowedSubnets)(normalizeIp(clientIp))) {
+    const { token } = this.parameters;
+    if (!clientIp || !this.getNetworkChecker()(normalizeIp(clientIp))) {
       return false;
     }
     if (!token) {
@@ -316,6 +369,8 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
    */
   resolve() {
     super.resolve();
+    // Before the port opens: an invalid network must stop the application, not fail each scrape
+    this.getNetworkChecker();
     this.parameters.with(parameters => {
       register.setDefaultLabels(parameters.labels);
       if (!parameters.portNumber) {
@@ -337,7 +392,7 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
           return off;
         };
         on("Webda.Request", ({ context }) => {
-          if (context.getHttpContext().getRelativeUri() === parameters.url) {
+          if (context.getHttpContext().getRelativeUri() === parameters.url || !hasResult(<WebContext>context)) {
             return;
           }
           this.metrics.http_request_in_flight.inc();

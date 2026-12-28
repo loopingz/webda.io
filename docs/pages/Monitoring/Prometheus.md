@@ -37,7 +37,7 @@ declare the proxy, or use one of the options below.
 | --- | --- | --- |
 | `portNumber` | none | Serve the metrics on a dedicated port, not on the application one |
 | `bind` | every interface | Address the dedicated port listens on |
-| `allowedSubnets` | loopback, private, shared and link-local networks | Networks (CIDR or address) the metrics are served to |
+| `allowedSubnets` | loopback, private, shared and link-local networks | Networks (CIDR or address) the metrics are served to: a list, or a comma-separated string. An invalid one refuses the start |
 | `token` | none | When set, the scraper must also send `Authorization: Bearer <token>` |
 
 ```js title="webda.config.json"
@@ -66,6 +66,8 @@ With `includeRequestMetrics` (the default), the service records the requests of 
 | `http_request_in_flight` | Gauge | |
 | `http_request_duration_milliseconds` | Histogram | with `partitionHistogram`: `handler`, `method`, `statuscode` |
 | `http_request_sizes`, `http_response_sizes` | Histogram | with `partitionHistogram`: `handler`, `method`, `statuscode` |
+
+The WebSocket connections and the gRPC calls are in none of these metrics.
 
 Each label takes its values in a fixed set, so the number of series depends on the application and not on its clients:
 

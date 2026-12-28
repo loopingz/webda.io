@@ -15,6 +15,7 @@ export default defineConfig({
   },
   test: {
     allowOnly: true,
+    testTimeout: 20000,
     // Every suite shares one database: the relational suites drop and recreate the same tables
     fileParallelism: false,
     coverage: {

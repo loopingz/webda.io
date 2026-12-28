@@ -10,7 +10,7 @@ import {
 } from "crypto";
 import jwt from "jsonwebtoken";
 import * as util from "util";
-import { FileUtils, JSONUtils } from "@webda/utils";
+import { FileUtils, JSONUtils, YAMLProxy } from "@webda/utils";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
@@ -29,7 +29,13 @@ import { OperationContext } from "../contexts/operationcontext.js";
 import { Route } from "../rest/irest.js";
 import { useRegistry } from "../models/registry.model.js";
 import { useApplication } from "../application/hooks.js";
-import { findConfigurationSecrets, OPT_OUT_ENCRYPTER, secretPathExcluder, type SecretFinding } from "./secretscheck.js";
+import {
+  findConfigurationSecrets,
+  OPT_OUT_ENCRYPTER,
+  secretPathExcluder,
+  type SecretFinding,
+  classifySecret
+} from "./secretscheck.js";
 
 /**
  * Masked representation of a secret
@@ -235,6 +241,34 @@ export function parseEncryptedValue(value: string, defaultEncrypter?: string): E
   }
   return { plain, mode, encrypter: defaultEncrypter, data: match[3], explicit: false };
 }
+
+/**
+ * A value of a loaded configuration file
+ */
+interface WrittenValue {
+  /**
+   * Where it is written
+   */
+  readonly path: readonly (string | number)[];
+  /**
+   * The value, a change goes to the file
+   */
+  value: any;
+  /**
+   * Whether it is also the name of a key, so it cannot change
+   */
+  readonly isKey?: boolean;
+}
+
+/**
+ * An unencrypted secret with the values to change
+ */
+type WrittenSecret = SecretFinding & {
+  /**
+   * The values
+   */
+  values: WrittenValue[];
+};
 
 /**
  * Options of the configuration encryption and decryption
@@ -998,6 +1032,21 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     options: { migrate?: string | boolean; upgrade?: boolean } & ConfigurationEncryptionOptions = {},
     path: (string | number)[] = []
   ): Promise<any> {
+    return CryptoService.encryptValues(data, CryptoService.startEncryption(data, options, path), path);
+  }
+
+  /**
+   * Start to encrypt a configuration, see {@link encryptConfiguration}
+   * @param data - the configuration, or a single value
+   * @param options - options of encryptConfiguration
+   * @param path - the path of data
+   * @returns the pass
+   */
+  protected static startEncryption(
+    data: any,
+    options: { migrate?: string | boolean; upgrade?: boolean } & ConfigurationEncryptionOptions,
+    path: (string | number)[]
+  ): EncryptionPass {
     const pass = CryptoService.startPass(data, options, path, "encrypt");
     pass.migrate = typeof options.migrate === "string" ? options.migrate : undefined;
     pass.upgrade = options.upgrade || options.migrate === true;
@@ -1007,7 +1056,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
         throw new Error(`No default encrypter to migrate to, set ${SETTINGS_PATH}.default`);
       }
     }
-    return CryptoService.encryptValues(data, pass, path);
+    return pass;
   }
 
   /**
@@ -1274,8 +1323,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     for (const filename of files) {
       // Same report on every OS: forward slashes
       const file = (relative(app.getPath(), filename) || filename).replace(/\\/g, "/");
-      // Plain JSON: the comment-preserving loader returns wrapper objects
-      const findings = CryptoService.findFileSecrets(JSON.parse(JSON.stringify(FileUtils.load(filename))), exclude);
+      const findings = CryptoService.findWrittenSecrets(FileUtils.load(filename), exclude);
       for (const finding of findings) {
         const failure =
           finding.reason === "plain" ||
@@ -1288,9 +1336,9 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
         }[finding.reason];
         useLog(
           failure ? "ERROR" : "WARN",
-          `${failure ? "✗" : "!"} ${file}: ${finding.path} (${finding.type}): ${message}`
+          `${failure ? "✗" : "!"} ${file}: ${finding.path}${finding.writtenIn ? `, written in ${finding.writtenIn}` : ""} (${finding.type}): ${message}`
         );
-        const { location: _location, ...reported } = finding;
+        const { location: _location, values: _values, ...reported } = finding;
         (failure ? failures : warnings).push({ file, ...reported });
       }
     }
@@ -1344,16 +1392,98 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   }
 
   /**
+   * Find the unencrypted secrets of a loaded file where they are written
+   *
+   * In a YAML file, a secret field can get its value from an alias or a merge key. The value of a merged map is found
+   * too when the service overrides it: it is still in the file.
+   *
+   * @param data - the content, from `FileUtils.load`
+   * @param exclude - secret paths to leave out, comma-separated patterns, see {@link secretPathExcluder}
+   * @returns the findings, with the values to change
+   */
+  protected static findWrittenSecrets(data: any, exclude?: string | string[]): WrittenSecret[] {
+    // Plain JSON: the comment-preserving loader returns wrapper objects
+    const visible = CryptoService.findFileSecrets(JSON.parse(JSON.stringify(data)), exclude);
+    const written = YAMLProxy.getWritten(data);
+    if (!written) {
+      return visible.map(finding => ({ ...finding, values: [CryptoService.getValue(data, finding.location)] }));
+    }
+    // With each value unencrypted, the findings are all the secret fields: the check of a value then only depends on it
+    const fields = JSON.parse(JSON.stringify(written.toFull()), (key, value) =>
+      key !== "type" && (value === null || (typeof value !== "object" && classifySecret(value) !== "plain"))
+        ? "plain"
+        : value
+    );
+    const secrets = new Map<string, WrittenSecret>();
+    for (const finding of [...visible, ...CryptoService.findFileSecrets(fields, exclude)]) {
+      for (const value of written.at(finding.location)) {
+        const reason = classifySecret(value.value);
+        const writtenIn = value.path.join(".");
+        const key = JSON.stringify([finding.path, reason, writtenIn]);
+        if (!reason || secrets.has(key)) continue;
+        secrets.set(key, {
+          ...finding,
+          reason,
+          ...(writtenIn && writtenIn !== finding.location.join(".") ? { writtenIn } : {}),
+          values: [value]
+        });
+      }
+    }
+    return [...secrets.values()];
+  }
+
+  /**
+   * Get the access to a value of a configuration
+   * @param data - the configuration
+   * @param path - the path of the value
+   * @returns the value, to read or change it
+   */
+  protected static getValue(data: any, path: (string | number)[]): WrittenValue {
+    const parent = path.slice(0, -1).reduce((target, segment) => target[segment], data);
+    const key = path[path.length - 1];
+    return {
+      path,
+      /**
+       * Get the value
+       * @returns the value
+       */
+      get value() {
+        return parent[key];
+      },
+      /**
+       * Set the value
+       */
+      set value(value) {
+        parent[key] = value;
+      }
+    };
+  }
+
+  /**
+   * Get every value of a loaded file, once
+   * @param data - the content, from `FileUtils.load`
+   * @returns the values
+   */
+  protected static getWrittenValues(data: any): WrittenValue[] {
+    const list = (item: any, path: (string | number)[]): WrittenValue[] =>
+      item !== null && typeof item === "object"
+        ? Object.keys(item).flatMap(key => list(item[key], [...path, key]))
+        : [CryptoService.getValue(data, path)];
+    return YAMLProxy.getWritten(data)?.values ?? list(data, []);
+  }
+
+  /**
    * Encrypt the secrets of a configuration file, keeping its comments
    *
    * The values marked `encrypt:` or `sencrypt:`, and the plain values of the secret fields, with the default
-   * encrypter.
+   * encrypter. A value read through YAML aliases or merge keys is encrypted once, where it is written.
    *
    * @param file - the configuration file (json, jsonc or yaml) to update
    * @param migrate - re-encrypt the already encrypted values with this encrypter, the default one when empty
    * @param upgrade - re-encrypt the already encrypted values with their own encrypter, to its current format or key
    * @param exclude - secret paths not auto-encrypted, comma-separated patterns, see {@link secretPathExcluder}
    * @returns the number of values changed
+   * @throws if a secret would stay in clear text in the file, which is then not modified
    */
   static async encryptFile(
     file: string,
@@ -1363,39 +1493,48 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   ): Promise<number> {
     const filename = resolve(useApplication().getPath(), file);
     const data = FileUtils.load(filename, undefined, { edit: true });
-    const before = JSON.stringify(data);
+    const values = CryptoService.getWrittenValues(data).map(item => ({ item, before: item.value }));
     const settings = CryptoService.getEncryptionSettings(data);
-    const plain = CryptoService.findFileSecrets(JSON.parse(before), exclude).filter(f => f.reason === "plain");
+    const secrets = CryptoService.findWrittenSecrets(data, exclude);
+    const plain = secrets.filter(f => f.reason === "plain");
     if (plain.length && !settings.default) {
       throw new Error(
         `${plain.length} secret(s) are not encrypted in ${filename} (${plain.map(f => f.path).join(", ")}): ` +
           `set ${SETTINGS_PATH}.default or prefix them with encrypt:<encrypter>:`
       );
     }
-    for (const finding of plain) {
-      // The encrypter is explicit: a plain value starting with an encrypter name is not misread
-      const parent = finding.location.slice(0, -1).reduce((target, segment) => target[segment], data);
-      const key = finding.location[finding.location.length - 1];
-      parent[key] = `encrypt:${settings.default}:${parent[key]}`;
-      useLog("INFO", `Encrypting the plain secret ${finding.path}`);
-    }
-    let changes = 0;
-    await CryptoService.encryptConfiguration(data, {
-      migrate,
-      upgrade,
-      settings,
-      appPath: useApplication().getPath()
-    });
-    // Count the changed values without logging them
-    const count = (a: any, b: any) => {
-      if (a !== null && typeof a === "object") {
-        Object.keys(a).forEach(k => count(a[k], b?.[k]));
-      } else if (a !== b) {
-        changes++;
+    for (const secret of plain) {
+      for (const item of secret.values) {
+        // Another field can read the same value
+        if (item.isKey || classifySecret(item.value) !== "plain") continue;
+        // The encrypter is explicit: a plain value starting with an encrypter name is not misread
+        item.value = `encrypt:${settings.default}:${item.value}`;
+        useLog("INFO", `Encrypting the plain secret ${secret.writtenIn ?? secret.path}`);
       }
-    };
-    // Compare plain JSON: the comment-preserving arrays are wrapper objects
-    count(JSON.parse(JSON.stringify(data)), JSON.parse(before));
+    }
+    const pass = CryptoService.startEncryption(
+      data,
+      { migrate, upgrade, settings, appPath: useApplication().getPath() },
+      []
+    );
+    for (const { item } of values) {
+      // The encryption settings are never encrypted
+      if (item.isKey || (item.path[0] === "parameters" && item.path[1] === "configurationEncryption")) continue;
+      const encrypted = await CryptoService.encryptValues(item.value, pass, [...item.path]);
+      if (encrypted !== item.value) {
+        item.value = encrypted;
+      }
+    }
+    const left = secrets.filter(secret =>
+      secret.values.some(item => ["plain", "marked"].includes(classifySecret(item.value)))
+    );
+    if (left.length) {
+      throw new Error(
+        `Cannot encrypt ${left.map(f => f.path).join(", ")} in ${filename}, nothing is written: ` +
+          `the text is also the name of a key or an encryption setting, write the secret in its own field`
+      );
+    }
+    const changes = values.filter(({ item, before }) => item.value !== before).length;
     if (changes) {
       FileUtils.save(data, filename);
     }

@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
-import { getCommonJS } from "@webda/utils";
+import { FileUtils, getCommonJS } from "@webda/utils";
 import type { JSONSchema7 } from "json-schema";
 import { WebdaApplicationTest } from "../test/application.js";
 import { FakeService, TestApplication } from "../test/objects.js";
@@ -467,6 +467,132 @@ class EncryptCheckCommandTest extends WebdaApplicationTest {
     assert.ok(readFileSync(FILE, "utf-8").includes("secretOrPublicKey: hunter2-plain"));
     assert.strictEqual(await CryptoService.encryptFile(FILE), 1);
     assert.ok(!readFileSync(FILE, "utf-8").includes("hunter2-plain"));
+  }
+
+  /**
+   * Write the test file with the encryption settings, encrypt it, and check the result
+   * @param lines - the lines after the settings
+   * @returns the text of the file and the number of encrypted values
+   */
+  async encryptLines(...lines: string[]): Promise<{ text: string; changes: number }> {
+    writeFileSync(FILE, ["parameters:", "  configurationEncryption:", "    default: b64", ...lines, ""].join("\n"));
+    assert.strictEqual((await this.run(FILE, undefined, undefined, true)).code, 1, "the check finds the secret");
+    const decrypt = () =>
+      JSON.parse(
+        JSON.stringify(FileUtils.load(FILE)).replaceAll(/"crypt:b64:([^"]*)"/g, (_, data) =>
+          JSON.stringify(Buffer.from(data, "base64").toString())
+        )
+      );
+    const source = decrypt();
+    const changes = await CryptoService.encryptFile(FILE);
+    const text = readFileSync(FILE, "utf-8");
+    for (const plain of PLAIN) assert.ok(!text.includes(plain), `${plain} in clear in:\n${text}`);
+    assert.strictEqual((await this.run(FILE, undefined, undefined, true)).code, 0);
+    assert.deepStrictEqual(decrypt(), source, "the decrypted file is the original one");
+    assert.strictEqual(await CryptoService.encryptFile(FILE), 0);
+    return { text, changes };
+  }
+
+  @test
+  async encryptsASharedNodeOnce() {
+    const { text, changes } = await this.encryptLines(
+      "x-smtp: &smtp",
+      "  user: me",
+      "  pass: smtp-plain-pass # shared",
+      "services:",
+      "  SecretPath:",
+      "    auth: *smtp",
+      "  other:",
+      "    type: WebdaTest/SecretPathService",
+      "    auth: *smtp"
+    );
+    assert.strictEqual(changes, 1);
+    assert.ok(text.includes(`pass: crypt:b64:${b64("smtp-plain-pass")} # shared`));
+    assert.ok(text.includes("x-smtp: &smtp"));
+    assert.strictEqual(text.match(/auth: \*smtp/g).length, 2);
+    // A marked value is encrypted once too
+    writeFileSync(FILE, text.replace(/crypt:b64:\S+/, "encrypt:b64:hunter2-plain"));
+    assert.strictEqual(await CryptoService.encryptFile(FILE), 1);
+    assert.ok(readFileSync(FILE, "utf-8").includes(`crypt:b64:${b64("hunter2-plain")}`));
+  }
+
+  @test
+  async encryptsAMergedSecretWhereItIsWritten() {
+    const { text, changes } = await this.encryptLines(
+      "x-pass: &pass hunter2-plain",
+      "x-base: &base",
+      "  pass: smtp-plain-pass",
+      "x-smtp: &smtp",
+      "  <<: *base",
+      "  user: me",
+      "services:",
+      "  SecretPath:",
+      "    auth:",
+      "      <<: *smtp",
+      "      user: other",
+      "  scalar:",
+      "    type: WebdaTest/SecretPathService",
+      "    auth:",
+      "      pass: *pass"
+    );
+    assert.strictEqual(changes, 2);
+    assert.strictEqual(text.match(/pass: /g).length, 3, "nothing is added");
+    assert.ok(text.includes("pass: *pass"));
+  }
+
+  @test
+  async encryptsAMergedSecretThatIsOverridden() {
+    const { changes } = await this.encryptLines(
+      "x-auth: &auth",
+      "  auth:",
+      "    pass: smtp-plain-pass",
+      "x-smtp: &smtp",
+      "  pass: hunter2-plain",
+      "services:",
+      "  SecretPath:",
+      "    <<: *auth",
+      "    auth:",
+      "      <<: [*smtp, { pass: unit-plain-key }]",
+      `      pass: crypt:b64:${b64("own")}`
+    );
+    assert.strictEqual(changes, 3);
+  }
+
+  @test
+  async refusesASecretItCannotEncrypt() {
+    // The text is also the name of a key: encrypting it would rename the key
+    const source = [
+      "parameters:",
+      "  configurationEncryption:",
+      "    default: b64",
+      "x-names:",
+      "  &name hunter2-plain : 1",
+      "services:",
+      "  SecretPath:",
+      "    auth:",
+      "      pass: *name",
+      ""
+    ].join("\n");
+    writeFileSync(FILE, source);
+    await assert.rejects(
+      () => CryptoService.encryptFile(FILE),
+      (err: Error) => /services\.SecretPath\.auth\.pass/.test(err.message) && !err.message.includes("hunter2")
+    );
+    assert.strictEqual(readFileSync(FILE, "utf-8"), source);
+    const { code, written } = await this.run(FILE, undefined, undefined, true);
+    assert.strictEqual(code, 1);
+    assert.ok(!written.includes("hunter2-plain"));
+  }
+
+  @test
+  async checkNamesWhereASecretIsWritten() {
+    writeFileSync(
+      FILE,
+      "x-smtp: &smtp\n  pass: smtp-plain-pass\nservices:\n  SecretPath:\n    auth: { <<: *smtp, user: a }\n"
+    );
+    const { code, written } = await this.run(FILE, undefined, undefined, true);
+    assert.strictEqual(code, 1);
+    assert.ok(written.includes("services.SecretPath.auth.pass, written in x-smtp.pass (WebdaTest/SecretPathService)"));
   }
 
   @test

@@ -31,6 +31,10 @@ export interface SecretFinding {
    */
   location?: (string | number)[];
   /**
+   * Path where the value is written, when a YAML alias or merge key brings it from another place
+   */
+  writtenIn?: string;
+  /**
    * Service or deployment unit name
    */
   service?: string;
@@ -101,7 +105,7 @@ export function formatSecretPath(path: (string | number)[]): string {
  * @param value - the secret value
  * @returns the reason it fails, or undefined when it is fine
  */
-function classify(value: any): SecretFinding["reason"] | undefined {
+export function classifySecret(value: any): SecretFinding["reason"] | undefined {
   if (typeof value !== "string" || value === "") {
     return undefined;
   }
@@ -131,7 +135,7 @@ function checkLeaves(value: any, path: (string | number)[], findings: RawFinding
     }
     return;
   }
-  const reason = classify(value);
+  const reason = classifySecret(value);
   if (reason) {
     findings.push({ path, reason });
   }

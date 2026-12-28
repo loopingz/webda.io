@@ -419,6 +419,9 @@ The aliases (`*name`) and the merge keys (`<<`) of a YAML file were ignored with
 `operations: *ops` ran with the default value, every operation. They are now resolved, so **a parameter that had no effect
 applies after the upgrade**. Look for `*` and `<<` in your YAML files.
 
+`webda config encrypt` encrypts a secret that comes from an alias or a merge key where it is written, and `--check` reports
+it. A secret whose text is also the name of a key cannot be encrypted: the command fails and names it.
+
 A file that cannot be read entirely now stops the application, where it was read in part: a syntax error, a key written
 twice, an alias without anchor, or a text with braces that is not quoted (`name: {{ value }}`).
 

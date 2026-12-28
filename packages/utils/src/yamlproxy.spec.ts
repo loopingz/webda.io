@@ -390,4 +390,84 @@ class YAMLProxyTest {
     assert.deepStrictEqual(JSON.parse(JSON.stringify(obj)), expected);
     assert.deepStrictEqual(this.read(YAMLProxy.stringify(obj)), expected);
   }
+
+  @test
+  writtenValues() {
+    assert.strictEqual(YAMLProxy.getWritten({ a: 1 }), undefined);
+    assert.strictEqual(YAMLProxy.getWritten([]), undefined);
+    const doc = YAMLProxy.parse(
+      [
+        "x-a: &a { pass: one, list: [1, 2] }",
+        "x-b: &b { pass: two, list: [3], sub: { k: 1 }, __proto__: { z: 1 } }",
+        "&name text: 0",
+        "m:",
+        "  <<: [*a, *b]",
+        "  pass: 'own'",
+        "  sub:",
+        "  name: *name",
+        "  other: *a",
+        ""
+      ].join("\n")
+    );
+    const written = YAMLProxy.getWritten(doc)!;
+    assert.deepStrictEqual(
+      written.values.map(item => `${item.path.join(".")}=${item.value}`),
+      [
+        "x-a.pass=one",
+        "x-a.list.0=1",
+        "x-a.list.1=2",
+        "x-b.pass=two",
+        "x-b.list.0=3",
+        "x-b.sub.k=1",
+        "x-b.__proto__.z=1",
+        "text=0",
+        "m.pass=own",
+        "m.sub=null"
+      ]
+    );
+    const at = (...path: (string | number)[]) => written.at(path).map(item => item.value);
+    assert.deepStrictEqual(at("m", "pass"), ["own", "one", "two"]);
+    assert.deepStrictEqual(at("m", "list", 0), [1, 3]);
+    assert.deepStrictEqual(at("m", "list", 1), [2]);
+    assert.deepStrictEqual(at("m", "pass", "none"), []);
+    assert.deepStrictEqual(at("m", "other"), [], "a map is not a value");
+    assert.deepStrictEqual(
+      written.at(["m", "name"]).map(item => [item.value, item.isKey, item.path]),
+      [["text", true, []]]
+    );
+    assert.deepStrictEqual(written.toFull().m, {
+      list: [1, 2],
+      pass: "own",
+      sub: { k: 1 },
+      name: "text",
+      other: { pass: "one", list: [1, 2] }
+    });
+
+    written.at(["m", "pass"]).forEach(item => (item.value = `new ${item.value}`));
+    const saved = YAMLProxy.parse(YAMLProxy.stringify(doc));
+    assert.deepStrictEqual([saved.m.pass, saved.m.other.pass, saved["x-b"].pass], ["new own", "new one", "new two"]);
+
+    // An anchor used as the name of a key, and a key without value
+    const names = YAMLProxy.getWritten(YAMLProxy.parse("a: &a text\nb: { *a : 1, alone }\n"))!;
+    assert.deepStrictEqual(
+      names.values.map(item => [item.value, item.isKey]),
+      [
+        ["text", true],
+        [1, false]
+      ]
+    );
+    assert.deepStrictEqual(names.toFull(), { a: "text", b: { text: 1, alone: null } });
+
+    // Several documents have values, but no common path
+    const several = YAMLProxy.getWritten(YAMLProxy.parse("a: 1\n---\na: 2\n"))!;
+    assert.deepStrictEqual(
+      several.values.map(item => item.path),
+      [
+        ["0", "a"],
+        ["1", "a"]
+      ]
+    );
+    assert.deepStrictEqual(several.at(["a"]), []);
+    assert.deepStrictEqual(several.toFull(), {});
+  }
 }

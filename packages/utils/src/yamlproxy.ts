@@ -52,6 +52,20 @@ export class YAMLProxy {
   }
 
   /**
+   * Get the values of a document where they are written, before its aliases and merge keys are resolved
+   *
+   * @param data - what {@link YAMLProxy.parse} returned
+   * @returns the written values, undefined if data is not a YAML document
+   */
+  static getWritten(data: any): YAMLWritten | undefined {
+    const documents = Array.isArray(data) ? data : [data];
+    if (!documents.length || !documents.every(doc => doc?.["$$target"] instanceof YAMLDocument)) {
+      return undefined;
+    }
+    return new YAMLWritten(documents.map(doc => nodeOf(doc).contents));
+  }
+
+  /**
    * Serialize a value back to a YAML string.
    *
    * If `obj` is a `YAMLProxy` instance, its original formatting and comments are preserved.
@@ -73,6 +87,171 @@ export class YAMLProxy {
     }
     return yaml.stringify(obj);
   }
+}
+
+/**
+ * A value as it is written in a YAML document, once whatever the number of aliases that read it
+ */
+export class YAMLWrittenValue {
+  /**
+   * Create the access to a value
+   * @param node - the yaml.js Scalar node
+   * @param path - where the value is written
+   * @param isKey - whether it is also the name of a key: a new value would rename it
+   */
+  constructor(
+    protected node: yaml.Scalar<any>,
+    readonly path: string[],
+    readonly isKey: boolean
+  ) {}
+
+  /**
+   * Get the value
+   * @returns the value
+   */
+  get value(): any {
+    return this.node.value;
+  }
+
+  /**
+   * Set the value in the document, the objects already read from it are not updated
+   */
+  set value(value: any) {
+    this.node.value = value;
+    // The style of the previous text may not fit
+    delete this.node.type;
+    delete this.node.source;
+  }
+}
+
+/**
+ * The values of a YAML document where they are written
+ */
+export class YAMLWritten {
+  /**
+   * Every value, in the order of the document
+   */
+  readonly values: YAMLWrittenValue[];
+  /**
+   * Values by node
+   */
+  protected nodes = new Map<any, YAMLWrittenValue>();
+
+  /**
+   * Read the values
+   * @param contents - the root node of each document
+   */
+  constructor(protected contents: any[]) {
+    const names = new Set<any>();
+    const found: [any, string[]][] = [];
+    /**
+     * Collect the scalars below a node, an alias has none
+     * @param node - the node
+     * @param path - its path
+     */
+    const collect = (node: any, path: string[]) => {
+      if (yaml.isMap(node)) {
+        for (const pair of node.items as yaml.Pair<any, any>[]) {
+          names.add(dereference(pair.key));
+          collect(pair.value, [...path, keyOf(pair)]);
+        }
+      } else if (yaml.isSeq(node)) {
+        node.items.forEach((item, index) => collect(item, [...path, String(index)]));
+      } else if (yaml.isScalar(node)) {
+        found.push([node, path]);
+      }
+    };
+    contents.forEach((node, index) => collect(node, contents.length > 1 ? [String(index)] : []));
+    this.values = found.map(([node, path]) => {
+      const value = new YAMLWrittenValue(node, path, names.has(node));
+      this.nodes.set(node, value);
+      return value;
+    });
+    // The text of a key can have an anchor, its path would show this text
+    names.forEach(node => {
+      if (!this.nodes.has(node)) this.nodes.set(node, new YAMLWrittenValue(node, [], true));
+    });
+  }
+
+  /**
+   * Get the values that a path can read: the one it reads, and the ones of the merge keys it overrides
+   *
+   * @param path - the path, once the aliases and the merge keys are resolved
+   * @returns the values
+   */
+  at(path: (string | number)[]): YAMLWrittenValue[] {
+    let nodes = this.contents.length > 1 ? [] : this.contents;
+    for (const segment of path) {
+      nodes = [...new Set(nodes.flatMap(node => candidates(node, String(segment))))];
+    }
+    return nodes.map(node => this.nodes.get(node)).filter(value => value !== undefined);
+  }
+
+  /**
+   * Get the whole document with every key, including the ones hidden by another map
+   *
+   * Where {@link YAMLWritten.at} has several values, it holds the first one.
+   *
+   * @returns the plain value
+   */
+  toFull(): any {
+    /**
+     * Join nodes found at the same path
+     * @param nodes - the nodes
+     * @returns the plain value
+     */
+    const join = (nodes: any[]): any => {
+      const maps = nodes.filter(node => yaml.isMap(node));
+      if (maps.length) {
+        const keys = new Set(maps.flatMap(keysOf).filter(key => !IGNORED_KEYS.includes(key)));
+        return Object.fromEntries(
+          [...keys].map(key => [key, join([...new Set(maps.flatMap(map => candidates(map, key)))])])
+        );
+      }
+      const lists = nodes.filter(node => yaml.isSeq(node));
+      if (lists.length) {
+        const length = Math.max(...lists.map(list => list.items.length));
+        return Array.from({ length }, (_, index) => join(lists.flatMap(list => candidates(list, String(index)))));
+      }
+      return nodes[0]?.value ?? null;
+    };
+    return this.contents.length > 1 ? {} : join(this.contents);
+  }
+}
+
+/**
+ * Get the names of the keys of a map, with the ones it merges
+ *
+ * @param map - the yaml.js Map node
+ * @returns the names
+ */
+function keysOf(map: yaml.YAMLMap<any, any>): string[] {
+  return map.items.flatMap(pair => (isMerge(pair) ? mergeSources(pair).flatMap(keysOf) : [keyOf(pair)]));
+}
+
+/**
+ * Get the nodes that give a child of a node: its own one, then the ones of its merge keys, even when they are hidden
+ *
+ * @param node - the yaml.js node
+ * @param name - key, or index in a list
+ * @returns the nodes, aliases resolved
+ */
+function candidates(node: any, name: string): any[] {
+  if (yaml.isSeq(node)) {
+    const item = node.items[Number(name)];
+    return item === undefined ? [] : [dereference(item)];
+  }
+  if (!yaml.isMap(node)) {
+    return [];
+  }
+  const pairs = node.items as yaml.Pair<any, any>[];
+  return [
+    ...pairs.filter(pair => !isMerge(pair) && keyOf(pair) === name).map(pair => dereference(pair.value)),
+    ...pairs
+      .filter(isMerge)
+      .flatMap(mergeSources)
+      .flatMap(source => candidates(source, name))
+  ];
 }
 
 /**

@@ -17,5 +17,6 @@ export * from "./throttler.js";
 export * from "./types.js";
 export * from "./uuid.js";
 export * from "./waiter.js";
+export * from "./yamlproxy.js";
 export * from "./content.js";
 export * from "./content.contract.js";

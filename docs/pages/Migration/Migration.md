@@ -359,16 +359,25 @@ version of the integration to 1.0. A repeated query parameter or header keeps al
 ## `launch` events of a Lambda function
 
 The `LambdaServer` used to call any public method of any service for an event with `"command": "launch"`. It now refuses
-it, and the invocation fails with an error that gives the value to set, unless `allowedLaunchServices` lists the service:
+it, and the invocation fails, unless `allowedLaunchServices` allows the method. The log of the function has the value to set:
 
 ```json
-"LambdaServer": { "type": "Webda/LambdaServer", "allowedLaunchServices": ["Reports"] }
+"LambdaServer": { "type": "Webda/LambdaServer", "allowedLaunchServices": ["Reports.rebuild"] }
 ```
 
-A service that is not in a list you already have fails the invocation too: it was only logged. The value
-`"unsafe-any-service"` keeps the previous behaviour. `webda aws package` sets the parameter for the jobs a `LambdaCaller`
-runs: package the function again, before the applications that call it. See
-[Requests of the LambdaServer](../Modules/aws/README.md#requests-of-the-lambdaserver).
+- `"Reports"` still allows all the methods of a service. In a list you already have, replace the name of an
+  `AsyncJobService` by `"Jobs.runAsyncOperationAction"`: with its name alone, any method of any service can be called.
+- An event that is refused, or whose service or method does not exist, fails the invocation: it was only logged.
+- `"unsafe-any-service"` keeps the previous behaviour.
+
+If a `LambdaCaller` runs the jobs of the application, package the function again with `webda aws package`: it sets the
+parameter. **A function that runs the jobs of another application needs the parameter in its own configuration**: packaging
+it again is not enough. Its jobs would end in `ERROR`, or stay `STARTING`.
+
+`runAsyncOperationAction` called with the information of a job checks its secret in the store, and only accepts the hooks of
+the configuration: set `remoteHook` on the `AsyncJobService` that runs the jobs of another application through its status
+hook. See [Requests of the LambdaServer](../Modules/aws/README.md#requests-of-the-lambdaserver) and
+[Jobs run by another process](../Modules/async/README.md#jobs-run-by-another-process).
 
 ## Binary output
 

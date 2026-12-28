@@ -1,4 +1,7 @@
 import { suite, test } from "@webda/test";
+import { AsyncJobService } from "@webda/async";
+import { LambdaCaller } from "../services/lambdacaller.service.js";
+import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import * as assert from "assert";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -122,24 +125,47 @@ class LambdaPackagerTest {
 
   @test
   async packageAllowsTheJobsOfALambdaCaller() {
+    // Types of the application
+    class MyCaller extends LambdaCaller {}
+    class MyJobs extends AsyncJobService {}
+    const types = { "My/Caller": MyCaller, "My/Jobs": MyJobs, "My/Admin": LambdaPackagerTest };
     const jobs = {
       Caller: { type: "Webda/LambdaCaller", arn: "arn" },
       Local: { type: "Webda/LocalRunner" },
       Jobs: { type: "Webda/AsyncJobService", runners: ["Local", "Caller"] },
-      LocalJobs: { type: "Webda/AsyncJobService", runners: ["Local", "Missing"] }
+      LocalJobs: { type: "Webda/AsyncJobService", runners: ["Local", "Missing"] },
+      // Not a job service, whatever its parameters
+      Weird: { type: "My/Admin", runners: ["Caller"] },
+      Unknown: { type: "My/Unknown", runners: ["Caller"] }
     };
     const allowed = async (services: any, server: string) => {
-      const { zipPath } = await createLambdaPackage(this.getApp(services));
-      const config = readZip(zipPath)
-        .find(e => e.name === "webda.config.json")
-        .data.toString();
-      return JSON.parse(config).services[server].allowedLaunchServices;
+      const app = this.getApp(services);
+      app.getModda = (type: string) => {
+        if (!types[type]) throw new Error(`Undefined modda ${type}`);
+        return types[type];
+      };
+      const memory = new MemoryLogger(useWorkerOutput(), "INFO");
+      try {
+        const { zipPath } = await createLambdaPackage(app);
+        const config = readZip(zipPath)
+          .find(e => e.name === "webda.config.json")
+          .data.toString();
+        const logs = memory.getLogs().filter(m => String(m.log?.args[0]).startsWith("Lambda package:"));
+        return [JSON.parse(config).services[server].allowedLaunchServices, ...logs.map(m => m.log!.level)];
+      } finally {
+        memory.close();
+      }
     };
-    assert.deepStrictEqual(await allowed(jobs, "LambdaServer"), ["Jobs"]);
-    assert.deepStrictEqual(await allowed({ ...jobs, Api: { type: "LambdaServer" } }, "Api"), ["Jobs"]);
+    const list = ["Jobs.runAsyncOperationAction"];
+    assert.deepStrictEqual(await allowed(jobs, "LambdaServer"), [list, "INFO"]);
+    assert.deepStrictEqual(await allowed({ ...jobs, Api: { type: "LambdaServer" } }, "Api"), [list, "INFO"]);
+    const Mine = { Caller: { type: "My/Caller" }, Jobs: { type: "My/Jobs", runners: ["Caller"] } };
+    assert.deepStrictEqual(await allowed(Mine, "LambdaServer"), [list, "INFO"]);
+    // Maybe the jobs of another application: it has to say so
+    assert.deepStrictEqual(await allowed({ LocalJobs: jobs.LocalJobs }, "LambdaServer"), [undefined, "WARN"]);
     // Chosen by the application
     const Api = { type: "Webda/LambdaServer", allowedLaunchServices: [] };
-    assert.deepStrictEqual(await allowed({ ...jobs, Api }, "Api"), []);
+    assert.deepStrictEqual(await allowed({ ...jobs, Api }, "Api"), [[]]);
   }
 }
 

@@ -22,10 +22,11 @@ import type {
   Context as LambdaContext,
   S3Event
 } from "aws-lambda";
+import { AsyncJobService } from "@webda/async";
 import { useLog } from "@webda/workout";
 import { stringifySetCookie } from "cookie";
 import { isIP } from "node:net";
-import { LambdaCaller, type LambdaCommandEvent } from "./lambdacaller.service.js";
+import { LAMBDA_JOB_METHOD, type LambdaCommandEvent } from "./lambdacaller.service.js";
 
 /**
  * Handler for AWS Events definition
@@ -93,7 +94,8 @@ export class LambdaServerParameters extends GatewayServerParameters {
    */
   waitForEmptyEventLoop?: boolean;
   /**
-   * Services a `command: "launch"` invocation may call, any of their public methods: none by default
+   * What a `command: "launch"` invocation may call: `"Service.method"`, or `"Service"` for all the public methods of a
+   * service. Nothing by default.
    *
    * `"unsafe-any-service"` lets whoever may invoke the function call any public method of any service.
    */
@@ -147,42 +149,54 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
    */
   async init(): Promise<this> {
     await super.init();
-    const callers = this.getLambdaCallerOrchestrators();
-    if (this.parameters.allowedLaunchServices === undefined && callers.length > 0) {
+    const services = useCore().getServices();
+    const jobs = Object.keys(services)
+      .filter(name => services[name] instanceof AsyncJobService)
+      .map(name => `${name}.${LAMBDA_JOB_METHOD}`);
+    if (this.parameters.allowedLaunchServices === undefined && jobs.length > 0) {
       this.log(
         "WARN",
-        `The jobs a LambdaCaller sends to this function are refused, set "allowedLaunchServices": ${JSON.stringify(callers)} on the service "${this.getName()}"`
+        `This function refuses the jobs of a LambdaCaller, of this application or of another one. If it runs some, set "allowedLaunchServices": ${JSON.stringify(jobs)} on the service "${this.getName()}", else set it to []`
       );
     }
     return this;
   }
 
   /**
-   * Get the services of the application whose jobs run in a Lambda function, through a `launch` command
-   * @returns the names of the services that have a {@link LambdaCaller} in their `runners`
+   * Refuse a `launch` command that `allowedLaunchServices` does not allow
+   * @param command - the command
+   * @throws WebdaError.Forbidden, the value that would allow it is only in the log
    */
-  protected getLambdaCallerOrchestrators(): string[] {
-    const services: Record<string, any> = useCore().getServices();
-    return Object.keys(services).filter(name => {
-      const runners = services[name]?.getParameters?.()?.runners;
-      return Array.isArray(runners) && runners.some(runner => services[runner] instanceof LambdaCaller);
-    });
-  }
-
-  /**
-   * Refuse a `launch` command on a service that is not in `allowedLaunchServices`
-   * @param service - the service of the command
-   * @throws WebdaError.Forbidden with the value to set
-   */
-  protected checkLaunchService(service: unknown): void {
+  protected async checkLaunch(command: LambdaCommandEvent): Promise<void> {
+    const { service, method, args } = command;
+    if (typeof service !== "string" || typeof method !== "string") {
+      throw new WebdaError.Forbidden("The launch is not allowed");
+    }
     const allowed = this.parameters.allowedLaunchServices;
     if (allowed === LAUNCH_ANY_SERVICE) return;
     const names = Array.isArray(allowed) ? allowed : [];
-    if (names.includes(service as string)) return;
-    const name = excerpt(String(service));
-    throw new WebdaError.Forbidden(
-      `The launch of the service "${name}" is refused, to allow it set "allowedLaunchServices": ${JSON.stringify([...names, name])} on the service "${this.getName()}"`
+    const name = `${service}.${method}`;
+    if (names.includes(service) || names.includes(name)) return;
+    this.log(
+      "ERROR",
+      `The launch of ${excerpt(name)} is refused, to allow it set "allowedLaunchServices": ${JSON.stringify([...names, excerpt(name)])} on the service "${this.getName()}"`
     );
+    const reason = `The launch of ${excerpt(name)} is not allowed`;
+    const jobs = this.getLaunchedService(service);
+    if (method === LAMBDA_JOB_METHOD && jobs instanceof AsyncJobService) {
+      await jobs.refuseJob(args?.[0], reason);
+    }
+    throw new WebdaError.Forbidden(reason);
+  }
+
+  /**
+   * Get the service of a `launch` command
+   * @param name - its name
+   * @returns the service, undefined if there is none
+   */
+  protected getLaunchedService(name: string): any {
+    const services = useCore().getServices();
+    return Object.prototype.hasOwnProperty.call(services, name) ? services[name] : undefined;
   }
 
   /**
@@ -266,32 +280,24 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
   /**
    * Execute a `launch` command: call a method on a service
    * @param commandEvent - the command
-   * @throws WebdaError.Forbidden when its service is not in `allowedLaunchServices`: the invocation fails
+   * @throws WebdaError.Forbidden when it is not allowed, WebdaError.NotFound without such a method: the invocation fails
    */
   protected async handleLaunch(commandEvent: LambdaCommandEvent) {
-    this.checkLaunchService(commandEvent.service);
+    await this.checkLaunch(commandEvent);
+    const { service: name, method, args } = commandEvent;
     if (
-      typeof commandEvent.method !== "string" ||
-      commandEvent.method.startsWith("_") ||
-      ["constructor", "init", "resolve", "reinit", "stop", "destroy", "__proto__", "prototype"].includes(
-        commandEvent.method
-      )
+      method.startsWith("_") ||
+      ["constructor", "init", "resolve", "reinit", "stop", "destroy", "prototype"].includes(method)
     ) {
-      this.log("ERROR", "Forbidden method on launch", commandEvent.method);
-      return;
+      throw new WebdaError.Forbidden(`The launch of the method ${excerpt(method)} is not allowed`);
     }
-    const args = commandEvent.args || [];
-    this.log("INFO", "Executing", commandEvent.method, "on", commandEvent.service, "with", args);
-    const service = useCore().getServices()[commandEvent.service];
-    if (!service) {
-      this.log("ERROR", "Cannot find", commandEvent.service);
-      return;
+    const service = this.getLaunchedService(name);
+    if (typeof service?.[method] !== "function") {
+      throw new WebdaError.NotFound(`The launch found no method ${excerpt(`${name}.${method}`)}`);
     }
-    if (typeof service[commandEvent.method] !== "function") {
-      this.log("ERROR", "Cannot find method", commandEvent.method, "on", commandEvent.service);
-      return;
-    }
-    await service[commandEvent.method](...args);
+    // The arguments can hold the secret of a job
+    this.log("INFO", "Executing", method, "on", name);
+    await service[method](...(args || []));
     this.log("INFO", "Finished");
   }
 

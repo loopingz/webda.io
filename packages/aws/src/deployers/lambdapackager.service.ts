@@ -11,8 +11,12 @@ import {
   ServiceParameters,
   useApplication
 } from "@webda/core";
+import { AsyncJobService } from "@webda/async";
+import { useLog } from "@webda/workout";
 import { statSync } from "node:fs";
 import * as path from "node:path";
+import { LAMBDA_JOB_METHOD, LambdaCaller } from "../services/lambdacaller.service.js";
+import { LambdaServer } from "../services/lambdaserver.service.js";
 import { writeZip, ZipEntry } from "./zip.js";
 
 /**
@@ -73,12 +77,60 @@ export interface LambdaPackageResult {
 export const LAMBDA_DEFAULT_HANDLER = "node_modules/@webda/aws/lib/deployers/lambda-entrypoint.handler";
 
 /**
+ * Tells whether a configured service is of a class, or of one that extends it
+ * @param app - the application
+ * @param service - the configuration of the service
+ * @param type - the class
+ * @returns true when it is
+ */
+function isServiceOf(app: Application, service: any, type: abstract new (...args: any[]) => any): boolean {
+  if (!service?.type) return false;
+  if (service.type === `Webda/${type.name}` || service.type === type.name) return true;
+  try {
+    const modda: any = app.getModda(service.type);
+    return modda === type || modda?.prototype instanceof type;
+  } catch {
+    // Not a type of this application: the start of the function reports it
+    return false;
+  }
+}
+
+/**
+ * Allow the jobs a `LambdaCaller` runs in the function, unless `allowedLaunchServices` is set
+ * @param app - the application
+ * @param services - the services of the package, updated
+ */
+function allowLambdaJobs(app: Application, services: Record<string, any>): void {
+  const servers = Object.keys(services).filter(
+    name => isServiceOf(app, services[name], LambdaServer) && services[name].allowedLaunchServices === undefined
+  );
+  const jobs = Object.keys(services).filter(name => isServiceOf(app, services[name], AsyncJobService));
+  const launched = jobs.filter(
+    name =>
+      Array.isArray(services[name].runners) &&
+      services[name].runners.some((runner: string) => isServiceOf(app, services[runner], LambdaCaller))
+  );
+  const methods = (names: string[]) => names.map(name => `${name}.${LAMBDA_JOB_METHOD}`);
+  for (const server of servers) {
+    if (launched.length > 0) {
+      services[server].allowedLaunchServices = methods(launched);
+      useLog("INFO", `Lambda package: "${server}" allows the launch of ${methods(launched).join(", ")}`);
+    } else if (jobs.length > 0) {
+      useLog(
+        "WARN",
+        `Lambda package: "${server}" refuses the jobs of another application. If the function runs some, set its "allowedLaunchServices": ${JSON.stringify(methods(jobs))}, else set it to []`
+      );
+    }
+  }
+}
+
+/**
  * Create the Lambda zip of the application
  *
  * The package contains the application files, its production dependencies and the
  * configuration of the current deployment. A `LambdaServer` service is added to the
  * configuration if none is defined, as the default handler relies on it. Unless its `allowedLaunchServices` is set, it
- * allows the services whose jobs a `LambdaCaller` runs.
+ * allows the jobs a `LambdaCaller` runs.
  *
  * @param app - the application
  * @param options - the package options
@@ -101,21 +153,10 @@ export async function createLambdaPackage(
   const { files, configuration } = await packageApplication(app, packageOptions);
   configuration.services ??= {};
   const services: Record<string, any> = configuration.services;
-  const isType = (service: any, type: string) => service?.type === `Webda/${type}` || service?.type === type;
-  if (!Object.values(services).some(service => isType(service, "LambdaServer"))) {
+  if (!Object.values(services).some(service => isServiceOf(app, service, LambdaServer))) {
     services["LambdaServer"] = { type: LAMBDA_SERVER_TYPE };
   }
-  // A LambdaCaller runs the jobs of these services with a launch command
-  const launched = Object.keys(services).filter(
-    name =>
-      Array.isArray(services[name]?.runners) &&
-      services[name].runners.some((runner: string) => isType(services[runner], "LambdaCaller"))
-  );
-  if (launched.length > 0) {
-    for (const server of Object.values(services).filter(service => isType(service, "LambdaServer"))) {
-      server.allowedLaunchServices ??= launched;
-    }
-  }
+  allowLambdaJobs(app, services);
   const entries: ZipEntry[] = files.map(file =>
     file.target === PACKAGED_CONFIGURATION
       ? { target: file.target, content: JSON.stringify(configuration, undefined, 2) }

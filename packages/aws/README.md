@@ -86,19 +86,35 @@ version of the integration of an HTTP API to 1.0. An event that is not a request
 known source fails the invocation.
 
 The event `{ "command": "launch", "service": "Reports", "method": "rebuild", "args": [] }` calls a method of a service, without
-user nor permission check. It is refused, and the invocation fails, unless `allowedLaunchServices` lists the service:
+user nor permission check. It is refused, and the invocation fails, unless `allowedLaunchServices` allows it:
 
 ```json
 "LambdaServer": {
   "type": "Webda/LambdaServer",
-  "allowedLaunchServices": ["Reports"]
+  "allowedLaunchServices": ["Reports.rebuild"]
 }
 ```
 
-Any public method of a listed service can be called by whoever may invoke the function. `"unsafe-any-service"`, instead of
-the list, allows the public methods of every service. A `LambdaCaller` runs the jobs of an `AsyncJobService` with this
-event: `webda aws package` allows the services that have one in their `runners` when the parameter is not set. With another
-packaging, the start logs a warning with the value to set.
+- `"Reports.rebuild"` allows one method. Prefer it.
+- `"Reports"` allows **all the public methods** of the service, the ones it inherits included. For an `AsyncJobService`, that
+  is any method of any service: `executeAsAsyncAction` calls the one it is given.
+- `"unsafe-any-service"`, instead of the list, allows every public method of every service.
+
+The log of the function has the value that allows a refused event, the caller does not receive it.
+
+A `LambdaCaller` runs the jobs of an `AsyncJobService` with the event `Jobs.runAsyncOperationAction`, where `Jobs` is the
+name of the service. The function only runs a job that exists, see
+[Jobs run by another process](../../docs/pages/Modules/async/README.md#jobs-run-by-another-process).
+
+- `webda aws package` allows this method for the services that have a `LambdaCaller` in their `runners`, when the
+  parameter is not set, and logs what it allows. With another packaging, set it yourself.
+- **A function that runs the jobs of another application** has no `LambdaCaller`: neither the package nor the start can
+  know it. Both log a warning when the function has an `AsyncJobService` and the parameter is not set. Set it to
+  `["Jobs.runAsyncOperationAction"]`, or to `[]` if the function runs no job.
+- A job that is refused is set to `ERROR` when the function can reach its store or its status hook. If it cannot, or does
+  not have the service, the job stays `STARTING`: the `LambdaCaller` does not wait for the answer of the function. Set an alarm on the
+  errors of the function, or a dead-letter queue. Lambda sends a failed event twice again by default: the job runs if it is
+  allowed meanwhile.
 
 A response that is not text is sent as base64. A REST API only decodes it for the types in its `binaryMediaTypes`:
 the `CloudFormationDeployer` sets none, add them as `BinaryMediaTypes` in its `APIGateway`. Behind

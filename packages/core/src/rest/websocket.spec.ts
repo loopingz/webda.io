@@ -1,6 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { EventEmitter } from "node:events";
+import { connect } from "node:net";
 import WebSocket from "ws";
 import {
   type OperationAuthorizer,
@@ -342,6 +343,60 @@ class WebSocketOperationTest extends WebdaApplicationTest {
     await new Promise(r => invalid.on("open", r));
     invalid.send(JSON.stringify({ frame: 42 }));
     assert.strictEqual(await three.closed, 4400);
+  }
+
+  @test
+  async brokenConnectionsDoNotStopTheProcess() {
+    const url = await this.url();
+    const errors: string[] = [];
+    const previous = process.listeners("uncaughtException");
+    process.removeAllListeners("uncaughtException");
+    const collect = (err: Error) => errors.push(err.message);
+    process.on("uncaughtException", collect);
+    const router = useRouter();
+    const check = router.checkRequest;
+    let checking = false;
+    let release = false;
+    router.checkRequest = async () => {
+      checking = true;
+      await until(() => release);
+      return true;
+    };
+    const upgrade = (after: number[] = []) => {
+      const socket = connect(this.port, "127.0.0.1");
+      socket.on("error", () => {});
+      const request = [
+        "GET /ws/connect HTTP/1.1",
+        `Host: ${url}`,
+        "Connection: Upgrade",
+        "Upgrade: websocket",
+        "Sec-WebSocket-Version: 13",
+        `Sec-WebSocket-Key: ${Buffer.alloc(16).toString("base64")}`,
+        "\r\n"
+      ].join("\r\n");
+      socket.write(Buffer.concat([Buffer.from(request), Buffer.from(after)]));
+      return socket;
+    };
+    try {
+      // The client is gone while its request is checked
+      const reset = upgrade();
+      await until(() => checking);
+      reset.resetAndDestroy();
+      await new Promise(r => setTimeout(r, 100));
+      release = true;
+      // A malformed frame, received with the request
+      const received: Buffer[] = [];
+      const malformed = upgrade([0xf1, 0x80, 0, 0, 0, 0]);
+      malformed.on("data", data => received.push(data));
+      await until(() => Buffer.concat(received).includes(Buffer.from([0x88, 0x02, 0x03, 0xea])));
+      malformed.destroy();
+      await new Promise(r => setTimeout(r, 50));
+    } finally {
+      router.checkRequest = check;
+      process.off("uncaughtException", collect);
+      previous.forEach(listener => process.on("uncaughtException", listener));
+    }
+    assert.deepStrictEqual(errors, []);
   }
 
   @test

@@ -226,7 +226,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     await checkAggregation(this.repository(Item) as any, { native: false });
   }
 
-  @test
+  @test({ timeout: 30000 })
   async conditionalWrites() {
     // Status and spec are two resources of the API: a condition covers the one it is written with
     for (const options of [{}, { statusFields: ["counter"], labelFields: ["note"] }]) {

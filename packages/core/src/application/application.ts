@@ -1012,14 +1012,9 @@ export class Application {
         }
       }
     };
-    // Filter beans based on ignoreBeans configuration
-    if (info.beans) {
-      const ignoreBeans = this.baseConfiguration?.parameters?.ignoreBeans;
-      for (const f of Object.keys(info.beans)) {
-        if (ignoreBeans === true) continue;
-        if (Array.isArray(ignoreBeans) && ignoreBeans.includes(f)) continue;
-        this.baseConfiguration.cachedModules.beans[f] = info.beans[f];
-      }
+    // The ones of `ignoreBeans` too: a service of the configuration can have their type
+    for (const key in info.beans) {
+      this.baseConfiguration.cachedModules.beans[key] = info.beans[key];
     }
     // Behaviors are registered by metadata only — the runtime never imports
     // the Behavior class. The per-model `__hydrateBehaviors(rawData)` method

@@ -316,6 +316,11 @@ class CoreTest extends WebdaInternalTest {
     const application: any = core.application;
     const beans = application.beans;
     const configuration = core.configuration;
+    const { applicationConfiguration } = core;
+    core.applicationConfiguration = {
+      ...applicationConfiguration,
+      parameters: { ...applicationConfiguration.parameters, ignoreBeans: false }
+    };
     class Unfiltered {}
     try {
       // An application without beans
@@ -344,6 +349,7 @@ class CoreTest extends WebdaInternalTest {
       assert.strictEqual(core.configuration.Unfiltered.type, "WebdaTest/Unfiltered");
     } finally {
       application.beans = beans;
+      core.applicationConfiguration = applicationConfiguration;
       delete core.moddas.Unfiltered;
       core.configuration = configuration;
     }

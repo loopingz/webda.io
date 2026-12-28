@@ -1028,10 +1028,20 @@ export class Core implements ICore {
     return {
       configuration: this.configuration,
       application: this.application
+   * The ones of `ignoreBeans` are not declared: `true` for all of them, or a list of names, with their namespace or not.
     };
   }
 
   /* v8 ignore start */
+    const { parameters, application } = this.applicationConfiguration;
+    const ignoreBeans = parameters?.ignoreBeans ?? application?.ignoreBeans;
+    const names: string[] = Array.isArray(ignoreBeans) ? ignoreBeans : [];
+    const isNamed = (name: string, bean: string) => name === bean || name === bean.split("/").pop();
+    const unknown = names.filter(name => !Object.keys(appBeans).some(bean => isNamed(name, bean)));
+    if (unknown.length) {
+      this.log("WARN", `ignoreBeans names no bean of the application: ${unknown.join(", ")}`);
+    }
+    const ignored: string[] = [];
   /**
    * Deserialize a Core instance from a plain JSON object
    * @param json - the JSON data
@@ -1039,6 +1049,10 @@ export class Core implements ICore {
    */
   static deserialize(json: any): Core {
     const core = new Core();
+      if (ignoreBeans === true || names.some(name => isNamed(name, beanName))) {
+        ignored.push(beanName);
+        continue;
+      }
     if (json.configuration) {
       core.configuration = json.configuration;
     }
@@ -1046,3 +1060,6 @@ export class Core implements ICore {
   }
   /* v8 ignore stop */
 }
+    if (ignored.length) {
+      this.log("INFO", `Beans not started because of ignoreBeans: ${ignored.join(", ")}`);
+    }

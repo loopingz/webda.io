@@ -422,7 +422,9 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     }
     const current = path.reduce<any>(
       (holder, segment) =>
-        holder !== null && typeof holder === "object" && Object.hasOwn(holder, segment) ? holder[segment] : undefined,
+        holder !== null && typeof holder === "object" && Object.prototype.hasOwnProperty.call(holder, segment)
+          ? holder[segment]
+          : undefined,
       original.value
     );
     if (current !== expected) return false;

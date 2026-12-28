@@ -7,6 +7,7 @@ import { type HttpError, isHttpError, SessionEnded, SessionUnverified } from "..
 import { getSessionCredential, type Session, type SessionCredential } from "./session.js";
 import { inTime } from "./groupedreads.js";
 import type { SessionManager } from "./manager.model.js";
+import type { ClientCertificate } from "../contexts/clientcertificate.js";
 
 /**
  * Seconds between two checks of the session of an open connection, and for how long a session that cannot be checked
@@ -42,6 +43,11 @@ export interface SessionHolder {
    * @returns the session
    */
   getSession(): Session | undefined;
+  /**
+   * Get the request that opened the connection
+   * @returns the request, undefined without one
+   */
+  getHttpContext?(): { getClientCertificate(): ClientCertificate | undefined } | undefined;
 }
 
 /**
@@ -55,6 +61,35 @@ export type SessionEndListener = (error: HttpError) => void;
  * A session stays here once its connection is closed: what still runs for it is checked as before.
  */
 const liveSessions = new WeakMap<object, LiveSession>();
+
+/**
+ * Watched sessions of the connections opened with a client certificate
+ */
+const certifiedSessions = new Set<LiveSession>();
+
+/**
+ * What the certificates of a server were checked with, shared by all the ones checked with the same revocation lists
+ */
+export interface CertificateCheck {
+  /**
+   * Whether the lists changed since
+   */
+  outdated: boolean;
+}
+
+/**
+ * The check of each certificate presented on a connection
+ */
+const certificateChecks = new WeakMap<ClientCertificate, CertificateCheck>();
+
+/**
+ * Remember what a certificate was checked with
+ * @param certificate - the certificate of a request
+ * @param check - the check, given to {@link endCertifiedSessions} once it is outdated
+ */
+export function setCertificateCheck(certificate: ClientCertificate, check: CertificateCheck): void {
+  certificateChecks.set(certificate, check);
+}
 
 /**
  * When a check that failed was last logged: a store that does not answer fails the one of every connection
@@ -228,6 +263,10 @@ class LiveSession {
    */
   readonly credential?: SessionCredential;
   /**
+   * Certificate of the connection
+   */
+  private readonly certificate?: ClientCertificate;
+  /**
    * Checks the session
    */
   private readonly manager: SessionManager;
@@ -268,6 +307,7 @@ class LiveSession {
     private failingSince?: number
   ) {
     this.credential = getSessionCredential(session);
+    this.certificate = holder.getHttpContext?.()?.getClientCertificate();
     this.manager = useService("SessionManager");
     const userId = this.credential?.userId ?? session.userId;
     this.phase = userId === undefined ? Math.floor(Math.random() * 2 ** 32) : phaseOf(userId);
@@ -344,13 +384,17 @@ class LiveSession {
    * @returns a function that stops watching
    */
   watch(onEnd: SessionEndListener, renew?: () => Promise<void>): () => void {
-    if (this.error) {
-      onEnd(this.error);
+    // The request may have been accepted before the certificate had to be checked again
+    if (this.hasExpired()) {
+      onEnd(this.error!);
       return () => {};
     }
     const watcher: Watcher = { onEnd, renew };
     this.watchers.add(watcher);
     if (this.watchers.size === 1) {
+      if (this.certificate) {
+        certifiedSessions.add(this);
+      }
       this.schedule();
       this.awaitExpiry();
     }
@@ -363,6 +407,7 @@ class LiveSession {
    */
   private unwatch(watcher: Watcher): void {
     if (this.watchers.delete(watcher) && this.watchers.size === 0) {
+      certifiedSessions.delete(this);
       this.cancel?.();
       clearTimeout(this.expiry);
     }
@@ -386,7 +431,7 @@ class LiveSession {
    * End it
    * @param error - why
    */
-  private end(error: HttpError): void {
+  end(error: HttpError): void {
     this.error = error;
     for (const watcher of [...this.watchers]) {
       this.notify(watcher, error);
@@ -394,11 +439,12 @@ class LiveSession {
   }
 
   /**
-   * End it once its credential expired
+   * End it once its credential expired, or its certificate has to be checked again
    * @returns whether it is over
    */
-  private hasExpired(): boolean {
-    if (!this.error && this.credential?.expiresAt !== undefined && this.credential.expiresAt <= Date.now()) {
+  hasExpired(): boolean {
+    const expired = this.credential?.expiresAt !== undefined && this.credential.expiresAt <= Date.now();
+    if (!this.error && (expired || (this.certificate && certificateChecks.get(this.certificate)?.outdated))) {
       this.end(new SessionEnded());
     }
     return this.error !== undefined;
@@ -551,6 +597,18 @@ export function watchSession(
     liveSessions.set(session, live);
   }
   return live.watch(onEnd, renew);
+}
+
+/**
+ * End the sessions of the open connections whose client certificate has to be checked again, and the ones that a request
+ * already accepted starts to watch later: a certificate is only verified when its connection opens
+ * @param check - the check of these certificates
+ */
+export function endCertifiedSessions(check: CertificateCheck): void {
+  check.outdated = true;
+  for (const live of [...certifiedSessions]) {
+    live.hasExpired();
+  }
 }
 
 /**

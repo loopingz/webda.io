@@ -613,7 +613,11 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
     try {
       // Host, scheme and client address by the rule of the HTTP server: the connection, a trusted proxy excepted
       httpContext = createHttpContext(req, server);
-    } catch {
+    } catch (err) {
+      if (WebdaError.getErrorStatus(err) === 421) {
+        // The client certificate must be presented again: another connection does it
+        return refuse(GrpcStatus.UNAVAILABLE, "Connect again");
+      }
       // A malformed host, or a header only a proxy may set from an untrusted source
       return refuse(GrpcStatus.PERMISSION_DENIED, "Forbidden");
     }

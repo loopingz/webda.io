@@ -51,7 +51,13 @@ export interface ClientCertificate {
    */
   raw?: string;
   /**
-   * Whether the certificate chain was verified against a trusted CA (by the TLS stack or by the trusted proxy)
+   * PEM encoded certificates of its issuers, as presented with it or known by the TLS server: not verified by
+   * themselves, see {@link getCertificateIssuers}
+   */
+  chain?: string[];
+  /**
+   * Whether the certificate chain was verified against a trusted CA (by the TLS stack or by the trusted proxy), and the
+   * certificate is within its dates: a resumed TLS session or a proxy may not have checked them
    */
   verified: boolean;
   /**
@@ -153,19 +159,33 @@ export function parseSubjectAltName(san: string | undefined): string[] | undefin
 }
 
 /**
+ * Whether a certificate is within its dates
+ * @param cert - the certificate
+ * @returns false before its start or after its end
+ */
+export function isWithinValidity(cert: Pick<ClientCertificate, "validFrom" | "validTo">): boolean {
+  const now = Date.now();
+  return !(cert.validFrom?.getTime() > now) && !(cert.validTo?.getTime() < now);
+}
+
+/**
  * Describe a parsed X.509 certificate
  * @param x509 - the certificate
  * @param verified - whether its chain was verified
  * @param source - where it comes from
- * @returns the client certificate
+ * @param chain - certificates of its issuers presented with it
+ * @returns the client certificate, `verified` only within its dates
  */
 export function toClientCertificate(
   x509: X509Certificate,
   verified: boolean,
-  source: ClientCertificate["source"]
+  source: ClientCertificate["source"],
+  chain: X509Certificate[] = []
 ): ClientCertificate {
   const subject = parseDistinguishedName(x509.subject);
   const issuer = parseDistinguishedName(x509.issuer);
+  const validFrom = new Date(x509.validFrom);
+  const validTo = new Date(x509.validTo);
   return {
     subject: subject.attributes,
     subjectDN: subject.dn,
@@ -173,11 +193,12 @@ export function toClientCertificate(
     issuerDN: issuer.dn,
     serialNumber: x509.serialNumber,
     fingerprint256: x509.fingerprint256,
-    validFrom: new Date(x509.validFrom),
-    validTo: new Date(x509.validTo),
+    validFrom,
+    validTo,
     san: parseSubjectAltName(x509.subjectAltName),
     raw: x509.toString(),
-    verified,
+    ...(chain.length ? { chain: chain.map(issuer => issuer.toString()) } : {}),
+    verified: verified && isWithinValidity({ validFrom, validTo }),
     source
   };
 }
@@ -199,6 +220,77 @@ function parseCertificate(value: string): X509Certificate {
     }
   }
   return new X509Certificate(Buffer.from(value.replace(/\s/g, ""), "base64"));
+}
+
+/** Maximum number of issuers read from what a client presents */
+const MAX_CHAIN = 10;
+
+/**
+ * Parse the certificates of a PEM bundle
+ * @param pem - the bundle
+ * @returns the certificates, in order
+ * @throws Error when one of them is malformed
+ */
+export function parsePemCertificates(pem: string): X509Certificate[] {
+  return pem
+    .split("-----BEGIN CERTIFICATE-----")
+    .slice(1)
+    .map(block => parseCertificate(`-----BEGIN CERTIFICATE-----${block}`));
+}
+
+/**
+ * Get the issuers of a certificate among some certificates, up to the root: each signature is checked, so a certificate
+ * that only has the name of an issuer is not one
+ * @param cert - the certificate
+ * @param candidates - the certificates to search
+ * @returns the issuers, the closest ones first
+ */
+export function getCertificateIssuers(cert: X509Certificate, candidates: X509Certificate[]): X509Certificate[] {
+  const issuers: X509Certificate[] = [];
+  const queue = [cert];
+  for (let current = queue.shift(); current; current = queue.shift()) {
+    for (const candidate of candidates) {
+      if (issuers.some(issuer => issuer.fingerprint256 === candidate.fingerprint256)) {
+        continue;
+      }
+      if (current.checkIssued(candidate) && current.verify(candidate.publicKey)) {
+        issuers.push(candidate);
+        queue.push(candidate);
+      }
+    }
+  }
+  return issuers;
+}
+
+/**
+ * Parse the issuers forwarded by a proxy after the client certificate. They only help to find its CA: what cannot be
+ * read is left out
+ * @param value - the header value
+ * @param format - the header format
+ * @returns the certificates that follow the client certificate
+ */
+export function parseClientCertificateIssuers(
+  value: string,
+  format: ClientCertificateHeaderFormat = "traefik"
+): X509Certificate[] {
+  try {
+    if (format === "xfcc") {
+      const elements = splitOutsideQuotes(value, ",");
+      const chain = splitOutsideQuotes(elements[elements.length - 1] ?? "", ";").find(f => /^chain=/i.test(f));
+      // The chain starts with the client certificate
+      return chain ? parsePemCertificates(decodeURIComponent(unquote(chain.substring(6)))).slice(1, MAX_CHAIN + 1) : [];
+    }
+    const decoded = decodeURIComponent(value);
+    if (decoded.includes("-----BEGIN")) {
+      return parsePemCertificates(decoded).slice(1, MAX_CHAIN + 1);
+    }
+    return decoded
+      .split(",")
+      .slice(1, MAX_CHAIN + 1)
+      .map(der => parseCertificate(der));
+  } catch {
+    return [];
+  }
 }
 
 /**

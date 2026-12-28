@@ -22,6 +22,10 @@ type RolesRead = {
    * When the read started: what it returns may be as old as that. Undefined once forgotten
    */
   at?: number;
+  /**
+   * The value of {@link clears} when the read started
+   */
+  clears: number;
   result?: UserRoles;
   promise: Promise<UserRoles>;
 };
@@ -46,6 +50,12 @@ const CONTEXT_AGE = 10000;
 const cache = new Map<string, RolesRead>();
 const contexts = new WeakMap<object, { userId: string; read: RolesRead }>();
 let maxAge = 10000;
+
+/**
+ * How many times roles were forgotten: a read a context still holds is not in the cache anymore once dropped for more
+ * recent ones, so it is not used after the next time
+ */
+let clears = 0;
 
 /**
  * `getRoles` methods that define no role
@@ -81,6 +91,7 @@ export function setSessionRolesMaxAge(ms: number): void {
  * @param userId - the user, every user when omitted
  */
 export function clearSessionRoles(userId?: string): void {
+  clears++;
   for (const id of userId === undefined ? [...cache.keys()] : [userId]) {
     const read = cache.get(id);
     if (read) {
@@ -149,13 +160,24 @@ async function readRoles(context: { getCurrentUser(refresh?: boolean): Promise<a
 }
 
 /**
+ * Whether the roles of a user were forgotten since a read started
+ * @param userId - the user
+ * @param read - the read
+ * @returns true when the read must not be used
+ */
+function isForgotten(userId: string, read: RolesRead): boolean {
+  return read.at === undefined || (read.clears !== clears && cache.get(userId) !== read);
+}
+
+/**
  * Whether a read can still be used
+ * @param userId - the user
  * @param read - the read
  * @param sameContext - whether the context already used it
  * @returns true when the user does not have to be read again
  */
-function isUsable(read: RolesRead | undefined, sameContext: boolean): read is RolesRead {
-  if (read?.at === undefined) {
+function isUsable(userId: string, read: RolesRead | undefined, sameContext: boolean): read is RolesRead {
+  if (!read || isForgotten(userId, read)) {
     return false;
   }
   if (!read.result) {
@@ -177,10 +199,10 @@ function isUsable(read: RolesRead | undefined, sameContext: boolean): read is Ro
 async function getUserRoles(context: any, userId: string): Promise<UserRoles> {
   const known = contexts.get(context);
   let read = known?.userId === userId ? known.read : undefined;
-  if (!isUsable(read, true)) {
+  if (!isUsable(userId, read, true)) {
     read = cache.get(userId);
-    if (!isUsable(read, false)) {
-      read = { at: Date.now(), promise: readRoles(context) };
+    if (!isUsable(userId, read, false)) {
+      read = { at: Date.now(), clears, promise: readRoles(context) };
       // Last in the map: the oldest reads are dropped first
       cache.delete(userId);
       cache.set(userId, read);
@@ -192,7 +214,7 @@ async function getUserRoles(context: any, userId: string): Promise<UserRoles> {
   }
   read.result ??= await read.promise;
   // Forgotten while it was running: the user may have changed after it was read
-  return read.at === undefined ? getUserRoles(context, userId) : read.result;
+  return isForgotten(userId, read) ? getUserRoles(context, userId) : read.result;
 }
 
 /**

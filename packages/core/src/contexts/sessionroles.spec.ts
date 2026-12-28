@@ -312,6 +312,23 @@ class SessionRolesTest extends WebdaApplicationTest {
   }
 
   @test
+  async aContextWhoseReadWasDroppedForgetsToo() {
+    const ctx = await this.requestOf("admin1");
+    assert.deepStrictEqual(await refreshSessionRoles(ctx), ["admin"]);
+    const other = await this.requestOf("bob");
+    for (let i = 0; i < 1000; i++) {
+      other.getSession().login(`u${i}`, "email");
+      await refreshSessionRoles(other);
+    }
+    this.resolved = [];
+    assert.deepStrictEqual(await refreshSessionRoles(ctx), ["admin"]);
+    assert.deepStrictEqual(this.resolved, []);
+    this.roles.admin1 = [];
+    clearSessionRoles("admin1");
+    assert.deepStrictEqual(await refreshSessionRoles(ctx), []);
+  }
+
+  @test
   async onlyAFewUsersAreKept() {
     const ctx = await this.newContext();
     ctx.newSession();

@@ -415,7 +415,7 @@ An access token issued by the application follows the same rule: its `roles` cla
 
 A deleted user has no role. Neither has a user that cannot be read, or not within 5 seconds: a warning is logged, the next read is tried after one second, and the roles the session had come back with it.
 
-The application may also write `session.roles` itself, after `login()`. They are kept as long as the user model does not define its roles, that is when the user object has no `getRoles()` or only inherits the one of the framework `User`. Overriding `getRoles()` makes the user the only source of the roles.
+The application may also write `session.roles` itself, after `login()`. They are kept as long as the user model does not define its roles, that is when the user object has no `getRoles()` or only inherits the one of the framework `User`. Overriding `getRoles()` makes the user the only source of the roles. To take them all back, write `session.roles = []`: `undefined` is also what a session holds while its user cannot be read, and the roles it had come back after that.
 
 ### `ResourceAcl`
 

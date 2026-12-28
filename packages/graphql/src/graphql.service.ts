@@ -10,6 +10,7 @@ import {
   useApplication,
   useCore,
   useCoreEvents,
+  refreshSessionRoles,
   useModelMetadata,
   useRepository,
   isModelActionAllowed,
@@ -154,16 +155,26 @@ interface RepositoryEvent {
 
 /**
  * Make event listeners run as the subscriber: an event is emitted in the context of whoever changed the object
+ *
+ * The roles of the subscriber are the ones it has when the event comes, not when it connected. The events start in the
+ * order they come; one that waits for the roles only delays the next ones of the same listeners.
  * @param context - the subscriber context
  * @param listeners - the listeners, by event
  * @returns the listeners to register
  */
 function listenAs(
   context: WebContext,
-  listeners: Record<string, (evt: RepositoryEvent) => unknown>
-): Record<string, (evt: RepositoryEvent) => unknown> {
+  listeners: Record<string, (evt: any) => unknown>
+): Record<string, (evt: any) => unknown> {
+  let turn: Promise<unknown> = Promise.resolve();
   return Object.fromEntries(
-    Object.entries(listeners).map(([event, listener]) => [event, evt => runWithContext(context, () => listener(evt))])
+    Object.entries(listeners).map(([event, listener]) => [
+      event,
+      evt => {
+        turn = turn.then(() => runWithContext(context, () => refreshSessionRoles(context)));
+        return turn.then(() => runWithContext(context, () => listener(evt)));
+      }
+    ])
   );
 }
 
@@ -1402,6 +1413,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         subscribe: async (_source, args, context, info) => {
           const fieldsMap: Record<string, (evt: unknown) => unknown> = {};
           const authorized = (event: string) => (services[i] as any)?.authorizeClientEvent?.(event, context) !== false;
+          await refreshSessionRoles(context);
           (info.fieldNodes[0].selectionSet?.selections || [])
             .filter(node => node.kind === "Field")
             .map(n => (<FieldNode>n).name.value)
@@ -1413,7 +1425,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
                     ? undefined
                     : this.eventPayload(`${id}.${n}`, () => publicCopy(evt, context)))
             );
-          return new EventIterator(services[i], fieldsMap, id, {}).iterate();
+          return new EventIterator(services[i], listenAs(context, fieldsMap), id, {}).iterate();
         }
       };
     }

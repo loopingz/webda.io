@@ -134,7 +134,7 @@ function countKeywords(ajv: Ajv): void {
   const countBefore = (keywords: string[], work: (data: Name) => Code) => {
     for (const keyword of keywords) {
       changeKeyword(ajv, keyword, (cxt, generate) => {
-        if (!cxt.$data) cxt.gen.code(_`${cxt.gen.scopeValue("func", { ref: countWork })}(${work(cxt.data)})`);
+        cxt.gen.code(_`${cxt.gen.scopeValue("func", { ref: countWork })}(${work(cxt.data)})`);
         generate();
       });
     }
@@ -207,7 +207,7 @@ export function createAjv(code?: CodeOptions, allErrors: boolean = true): Ajv {
   ajv.addKeyword("$generated");
   addFormats.default(ajv);
   changeKeyword(ajv, "uniqueItems", (cxt, generate) => {
-    if (cxt.$data || !cxt.schema || areScalars(cxt.parentSchema.items)) {
+    if (!cxt.schema || areScalars(cxt.parentSchema.items)) {
       generate();
       return;
     }

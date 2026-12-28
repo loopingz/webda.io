@@ -16,6 +16,7 @@ import { withValidationClock } from "../test/validation.js";
 import type { DomainService } from "../services/domainservice.service.js";
 import { WebdaApplicationTest } from "../test/index.js";
 import { useCore, useDynamicService } from "./hooks.js";
+import { useInstanceStorage } from "./instancestorage.js";
 import { callOperation, registerOperation, validateOperationInput } from "./operations.js";
 
 /**
@@ -243,17 +244,27 @@ class OperationInputCostTest extends WebdaApplicationTest {
     const logs: any[] = [];
     const { log } = core;
     core.log = (...args: any[]) => logs.push(args);
+    // The same pattern in another schema is only reported once, with the first
+    const { operations } = useInstanceStorage();
+    const schemas = useApplication<Application>().getSchemas();
+    schemas["WebdaDemo/Same.input"] = { type: "string", pattern: "^([a-z]+)*$" };
+    operations["Same.Send"] = { ...operations["Map.Send"], id: "Same.Send", input: "WebdaDemo/Same.input" };
     try {
       core.checkInputPatterns();
       core.checkInputPatterns(false);
     } finally {
+      delete operations["Same.Send"];
+      delete schemas["WebdaDemo/Same.input"];
       core.log = log;
     }
     assert.strictEqual(logs.length, 3);
     assert.match(logs[1][1], /version of ajv is not known/);
     assert.deepStrictEqual(logs[0], logs[2]);
     assert.strictEqual(logs[0][0], "WARN");
-    assert.ok(logs[0][2].split(", ").includes("^([a-z]+)*$ (WebdaDemo/Map.input)"), logs[0][2]);
+    assert.deepStrictEqual(
+      logs[0][2].split(", ").filter((pattern: string) => pattern.startsWith("^([a-z]+)*$ ")),
+      ["^([a-z]+)*$ (WebdaDemo/Map.input)"]
+    );
   }
 
   /** The size of an error does not depend on the length of the names in the body */

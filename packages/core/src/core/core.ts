@@ -545,7 +545,7 @@ export class Core implements ICore {
       );
     }
     const application = useApplication();
-    const schemas = new Set<string>(Object.values(useInstanceStorage().operations ?? {}).map(({ input }) => input));
+    const schemas = new Set<string>(Object.values(useInstanceStorage().operations).map(({ input }) => input));
     // Written by other ways than the operations, like a synchronization
     for (const model of Object.keys(application.getModels())) schemas.add(model);
     const patterns = new Map<string, string>();

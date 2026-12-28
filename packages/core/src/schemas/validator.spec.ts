@@ -431,6 +431,14 @@ class ValidatorTest {
     assert.strictEqual(errorsOf([{ name: 1, count: "1" }]), 2);
     assert.strictEqual(errorsOf(list({ other: 1 })), 0);
     assert.strictEqual(errorsOf(list({ name: 1, count: "1" })), 1);
+    // Another schema uses the same instance
+    registerSchema("unitTexts", { type: "array", items: { $ref: "unitName" } }, true);
+    assert.strictEqual(errorsOf(list({ name: 1 })), 1);
+    assert.throws(
+      () => validateSchema("unitTexts", list(1)),
+      (err: any) => err instanceof ValidationError && err.errors.length === 1
+    );
+    assert.strictEqual(validateSchema("unitTexts", list("a")), true);
     // A schema registered later is known as well
     registerSchema("unitName", { type: "number" }, true);
     registerSchema(
@@ -537,6 +545,19 @@ class ValidatorTest {
     const unique = this.ajv.compile({ type: "array", uniqueItems: true });
     const dates = Array.from({ length: 1000 }, (_, i) => date(i));
     assert.ok(workOf(unique, dates) < 3 * dates.length);
+    // The values of a class are compared like Ajv does, not taken for equal because they are written the same way
+    class Point {
+      /** @param x - the place */
+      constructor(readonly x: number) {}
+    }
+    for (const [items, same] of [
+      [[new Point(1), new Point(2), { x: 1 }], undefined],
+      [[new Point(1), new Point(2), new Point(1)], { i: 2, j: 0 }]
+    ] as [unknown[], unknown][]) {
+      assert.deepStrictEqual(original(items) ? undefined : original.errors![0].params, same);
+      assert.deepStrictEqual(findDuplicates(items), same);
+      assert.strictEqual(this.run(unique, items) === undefined, same === undefined);
+    }
     // The levels of an item do not matter
     const deep = (leaf: unknown) => {
       let value = leaf;

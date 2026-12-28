@@ -16,8 +16,10 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { getMachineId } from "../core/hooks.js";
+import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import {
   getDeployedConfiguration,
+  getPackagedMode,
   PACKAGED_CONFIGURATION,
   REGISTRY_KEY_ENV,
   PACKAGED_INLINE_KEY,
@@ -399,5 +401,135 @@ class PackagerTest {
       const json = await packager.package(undefined, true);
       assert.ok(typeof json === "string" && json.includes("$packaged"));
     });
+  }
+
+  /**
+   * Package the application
+   * @param options - the package options
+   * @returns the paths in the package, and the warnings
+   */
+  async packagePaths(options = {}): Promise<{ targets: string[]; warnings: string[] }> {
+    const logger = new MemoryLogger(useWorkerOutput(), "WARN");
+    try {
+      const { files } = await packageApplication(this.getApp(), options);
+      return {
+        targets: files.map(file => file.target),
+        warnings: logger.getLogs().map(({ log }) => log?.args.join(" "))
+      };
+    } finally {
+      logger.close();
+    }
+  }
+
+  @test
+  async keyFilesAreLeftOut() {
+    const pem = (...types: string[]) =>
+      types.map(type => `-----BEGIN ${type}-----\nAA==\n-----END ${type}-----\n`).join("");
+    const left = ["keys.json", "conf/.env", "conf/.env.local", "conf/Server.KEY", "conf/deep/keys.json", "2026.pem"];
+    left.forEach(file => write(join(this.appPath, file), pem("PRIVATE KEY")));
+    // A certificate followed by its key, and a file that is not in the PEM format
+    write(join(this.appPath, "conf/both.pem"), pem("CERTIFICATE", "EC PRIVATE KEY"));
+    write(join(this.appPath, "conf/unknown.pem"), "AA==");
+    write(join(this.appPath, "conf/ca.pem"), pem("CERTIFICATE", "CERTIFICATE"));
+    write(join(this.appPath, "conf/2026.pub.pem"), pem("PUBLIC KEY"));
+    write(join(this.appPath, "conf/monkeys.json"), {});
+    // Another name in the project does not hide a key file
+    symlinkSync(join(this.appPath, "conf/.env"), join(this.appPath, "conf/settings.txt"));
+    // A workspace package has the same rules, the files of a published one are public
+    write(join(this.root, "packages/lib/lib/test.key"), "key");
+    write(join(this.appPath, "node_modules/a/keys.json"), {});
+    left.push("conf/both.pem", "conf/unknown.pem", "conf/settings.txt", "node_modules/lib/lib/test.key");
+
+    const { targets, warnings } = await this.packagePaths();
+    for (const file of [...left, ".env"]) {
+      assert.ok(!targets.includes(file), `${file} is packaged`);
+      assert.strictEqual(warnings.filter(w => w.startsWith(`${file} can hold a secret`)).length, 1, file);
+    }
+    assert.strictEqual(warnings.length, left.length + 1);
+    for (const file of ["conf/ca.pem", "conf/2026.pub.pem", "conf/monkeys.json", "node_modules/a/keys.json"]) {
+      assert.ok(targets.includes(file), `${file} is not packaged`);
+    }
+
+    // Named in the options
+    const named = await this.packagePaths({ keyFiles: ["./keys.json", ".env", "node_modules/lib/lib/test.key"] });
+    for (const file of ["keys.json", ".env", "node_modules/lib/lib/test.key"]) {
+      assert.ok(named.targets.includes(file), `${file} is not packaged`);
+    }
+    assert.ok(!named.targets.includes("conf/.env"));
+  }
+
+  @test
+  async keyFilesNamedInFiles() {
+    write(join(this.appPath, "conf/server.key"), "key");
+    write(join(this.appPath, "conf/other.key"), "key");
+    write(join(this.appPath, "keys.json"), {});
+    const description = JSON.parse(readFileSync(join(this.appPath, "package.json"), "utf-8"));
+    write(join(this.appPath, "package.json"), { ...description, files: ["conf/", "./conf/server.key"] });
+    const { targets } = await this.packagePaths();
+    assert.ok(targets.includes("conf/server.key"));
+    // Its folder is named, not the file
+    assert.ok(!targets.includes("conf/other.key"));
+    assert.ok(!targets.includes("keys.json"));
+    // An option can name a file that `files` does not have
+    assert.ok((await this.packagePaths({ keyFiles: ["keys.json"] })).targets.includes("keys.json"));
+    // A workspace package without `files` is packaged entirely, but its key files
+    write(join(this.root, "packages/lib/package.json"), { name: "lib", version: "1.0.0" });
+    write(join(this.root, "packages/lib/keys.json"), {});
+    const linked = (await this.packagePaths()).targets;
+    assert.ok(linked.includes("node_modules/lib/src/index.ts"));
+    assert.ok(!linked.includes("node_modules/lib/keys.json"));
+  }
+
+  @test
+  async linksOutOfTheProject() {
+    write(join(this.root, "outside/notes.txt"), "outside");
+    symlinkSync(join(this.root, "outside"), join(this.appPath, "lib/shared"));
+    const refused = err => err.code === "PACKAGE_OUTSIDE_PROJECT";
+    await assert.rejects(() => this.packagePaths(), refused);
+    rmSync(join(this.appPath, "lib/shared"));
+    symlinkSync(join(this.root, "outside/notes.txt"), join(this.appPath, "lib/notes.txt"));
+    await assert.rejects(() => this.packagePaths(), refused);
+    // A file the application excludes is not read
+    await this.packagePaths({ excludePatterns: ["notes\\.txt$"] });
+    rmSync(join(this.appPath, "lib/notes.txt"));
+    const description = JSON.parse(readFileSync(join(this.appPath, "package.json"), "utf-8"));
+    write(join(this.appPath, "package.json"), { ...description, files: ["lib", "lib/../../outside"] });
+    await assert.rejects(() => this.packagePaths(), refused);
+    // A link inside the project is followed, a name starting with dots is not a parent folder
+    write(join(this.appPath, "package.json"), description);
+    write(join(this.appPath, "lib/..data/file.txt"), "inside");
+    symlinkSync(join(this.appPath, "lib/..data"), join(this.appPath, "lib/link"));
+    const { targets } = await this.packagePaths();
+    assert.ok(targets.includes("lib/link/file.txt") || targets.includes("lib/..data/file.txt"));
+  }
+
+  @test
+  packagedMode() {
+    const modes = [undefined, 0o100644, 0o100664, 0o100600, 0o100640, 0o100444, 0o100755, 0o100775, 0o100700, 0o100744];
+    assert.deepStrictEqual(
+      modes.map(mode => getPackagedMode(mode).toString(8)),
+      ["644", "644", "644", "600", "640", "644", "755", "755", "700", "744"]
+    );
+  }
+
+  // Windows has no permission for the group and the others
+  @test({ execution: process.platform === "win32" ? "skip" : "default" })
+  async modesAreNotWidened() {
+    write(join(this.appPath, "lib/private.txt"), "private");
+    chmodSync(join(this.appPath, "lib/private.txt"), 0o600);
+    const output = join(this.root, "dist");
+    const mode = (file: string) => statSync(join(output, file)).mode & 0o777;
+    writeApplicationPackage(await packageApplication(this.getApp()), output);
+    assert.strictEqual(mode("lib/private.txt"), 0o600);
+    assert.strictEqual(mode("lib/app.js"), 0o644);
+    assert.strictEqual(mode(PACKAGED_CONFIGURATION), 0o644);
+    rmSync(output, { recursive: true });
+    // The deployed configuration is as private as the files it comes from
+    const app = this.getApp();
+    app.configurationFile = join(this.appPath, "webda.config.jsonc");
+    app.deploymentFile = join(this.appPath, "deployments/Prod.json");
+    chmodSync(app.deploymentFile, 0o600);
+    writeApplicationPackage(await packageApplication(app), output);
+    assert.strictEqual(mode(PACKAGED_CONFIGURATION), 0o600);
   }
 }

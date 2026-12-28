@@ -403,6 +403,16 @@ the command. Run your scripts once, and check the ones that pass a file as posit
 `-d <name>` selects the deployment before and after the command: `webda serve -d production` applies it, where the first
 versions of Webda 4 ignored it.
 
+## Key files are not packaged
+
+`webda package` and the container, Lambda and Azure packages no longer contain `keys.json`, `.env*`, `*.key` and the `*.pem`
+files that hold a private key. An application that reads one of them from its package must get it from the platform at
+runtime, or name it in the `files` of its `package.json` or in the `keyFiles` package option. A link that leaves the
+application stops the packaging, and a file that only its owner can read is not made readable by everybody. See
+[Files left out of a package](../Deployments/Deployments.md#files-left-out-of-a-package).
+
+If a package made before contains such a file, replace the keys: whoever could read the package has them.
+
 ## Exclusions of the operations lists
 
 The `!` exclusions of the `operations` of a transport or of the `AuditService` were ignored once the application was

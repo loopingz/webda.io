@@ -85,6 +85,32 @@ and the git information would be empty.
 `--config-only -o` refuses to overwrite the configuration file of the application (a source `webda.config.json`),
 which would also switch it to packaged mode: write it to another file, or add `--force`.
 
+### Files left out of a package
+
+The container, Lambda and Azure packages follow the same rules as `webda package`:
+
+- **Files that hold keys or passwords are not packaged**: `keys.json`, `.env*`, `*.key` and `*.pem`, in any folder of the
+  application and of its workspace packages. A warning names each of them. A `.pem` file with only public keys and
+  certificates is packaged. The files of the published dependencies are not checked.
+- **A link that leaves the application is refused** (`PACKAGE_OUTSIDE_PROJECT`), as is an entry of `files` out of it: copy
+  the files in the application as a step of the build. In a workspace package, a link must stay in that package.
+- **A mode is never widened**: a file that only its owner can read stays so. The packaged configuration is as private as the
+  configuration and deployment files. In a container that runs with another `user`, make the files it reads readable by
+  everybody (`chmod go+r`) before the build. A machine with a `umask` of `077` creates only private files.
+
+Give the keys to the application at runtime, as a [secret of the platform](../Concepts/Services/CryptoService.md). To package
+a key file anyway, name the file itself, not its folder, in the `files` of the `package.json`, or in the `package.keyFiles` of
+the deployment unit:
+
+```json
+{
+  "units": [{ "name": "image", "type": "Webda/ContainerDeployer", "package": { "keyFiles": ["certs/client.pem"] } }]
+}
+```
+
+Everything else in the folder of the application is packaged when its `package.json` has no `files`, a `data/` folder with
+local stores for example: declare `files`, or `package.ignores` in the unit.
+
 ### Registry key of a packaged application
 
 Unpacked, the default `Registry` (a `MemoryStore` persisted in `.registry`, holding the users, refresh tokens and

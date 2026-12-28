@@ -3,7 +3,6 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -11,7 +10,7 @@ import {
   statSync,
   writeFileSync
 } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Application } from "../application/application.js";
 import type { Configuration, PackagedInformation } from "../application/iconfiguration.js";
 import * as WebdaError from "../errors/errors.js";
@@ -55,6 +54,17 @@ const DEFAULT_IGNORES = [
 ];
 
 /**
+ * Names of the files holding keys or passwords, packaged only when they are named
+ */
+const KEY_FILES = /^(keys\.json|\.env.*|.*\.(pem|key))$/i;
+
+/**
+ * Types of the PEM blocks anybody can read
+ */
+const PUBLIC_PEM =
+  /^((TRUSTED |X509 )?CERTIFICATE|(NEW )?CERTIFICATE REQUEST|X509 CRL|(RSA )?PUBLIC KEY|(DH|EC) PARAMETERS)$/;
+
+/**
  * A file of the packaged application
  */
 export interface PackageEntry {
@@ -90,6 +100,13 @@ export interface PackageOptions {
    * @default ["\\.d\\.ts$"]
    */
   excludePatterns?: string[];
+  /**
+   * Key files to package, as paths within the package like `certs/client.pem`
+   *
+   * `keys.json`, `.env*`, `*.key` and `*.pem` (except a public key or certificate) are left out, unless they are
+   * named here or in the `files` of the `package.json`.
+   */
+  keyFiles?: string[];
   /**
    * Dependencies to add or remove from the application production dependencies
    */
@@ -180,18 +197,66 @@ function findDependency(name: string, from: string): string | undefined {
 }
 
 /**
+ * What can be packaged from a folder
+ */
+interface PackageRules {
+  /**
+   * Whether a file is included
+   */
+  accept: (source: string) => boolean;
+  /**
+   * Real path of the project the files belong to, undefined for a published dependency: its files are public and
+   * its links are the ones of the package manager
+   */
+  root?: string;
+  /**
+   * Key files to include, as paths within the package
+   */
+  named: Set<string>;
+}
+
+/**
+ * Whether a file holds a key or a password
+ * @param target - its path within the package
+ * @param source - the file
+ * @returns false for the other files, and for a `.pem` file with only public keys and certificates
+ */
+function isKeyFile(target: string, source: string): boolean {
+  const names = [basename(target), basename(source)].filter(name => KEY_FILES.test(name));
+  if (!names.length) {
+    return false;
+  }
+  if (!names.every(name => /\.pem$/i.test(name) && !name.toLowerCase().startsWith(".env"))) {
+    return true;
+  }
+  const blocks = [...readFileSync(source, "latin1").matchAll(/-----BEGIN ([^-\r\n]*)-----/g)];
+  return !blocks.length || !blocks.every(([, type]) => PUBLIC_PEM.test(type));
+}
+
+/**
+ * Warn that a key file is not packaged
+ * @param target - its path within the package
+ */
+function warnKeyFile(target: string) {
+  useLog(
+    "WARN",
+    `${target} can hold a secret: not packaged. To package it, name it in the 'files' of package.json or in the 'keyFiles' package option`
+  );
+}
+
+/**
  * Add the files of a folder, following symbolic links and skipping nested node_modules
  * @param dir - the folder
  * @param target - its target within the package
  * @param entries - the entries to complete
- * @param accept - whether a file is included
+ * @param rules - what can be packaged
  * @param visited - real folders already walked, to avoid cycles
  */
 function addFolder(
   dir: string,
   target: string,
   entries: PackageEntry[],
-  accept: (source: string) => boolean,
+  rules: PackageRules,
   visited: Set<string> = new Set()
 ) {
   const real = realpathSync(dir);
@@ -203,7 +268,7 @@ function addFolder(
     if (name === "node_modules" || name === ".git") {
       continue;
     }
-    addPath(join(real, name), target ? `${target}/${name}` : name, entries, accept, visited);
+    addPath(join(real, name), target ? `${target}/${name}` : name, entries, rules, visited);
   }
 }
 
@@ -212,25 +277,42 @@ function addFolder(
  * @param path - the path
  * @param target - its target within the package
  * @param entries - the entries to complete
- * @param accept - whether a file is included
+ * @param rules - what can be packaged
  * @param visited - real folders already walked
+ * @throws CodeError PACKAGE_OUTSIDE_PROJECT if the path leads out of the project
  */
 function addPath(
   path: string,
   target: string,
   entries: PackageEntry[],
-  accept: (source: string) => boolean,
+  rules: PackageRules,
   visited: Set<string> = new Set()
 ) {
   if (!existsSync(path)) {
     // Broken symbolic link or missing `files` entry
     return;
   }
-  const source = lstatSync(path).isSymbolicLink() ? realpathSync(path) : path;
+  const source = realpathSync(path);
   const stat = statSync(source);
+  if (stat.isFile() && !(rules.accept(path) && rules.accept(source))) {
+    return;
+  }
+  if (rules.root !== undefined) {
+    const inside = relative(rules.root, source);
+    if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
+      throw new WebdaError.CodeError(
+        "PACKAGE_OUTSIDE_PROJECT",
+        `${path} leads to ${source}, outside of ${rules.root}: copy it in the project to package it`
+      );
+    }
+  }
   if (stat.isDirectory()) {
-    addFolder(source, target, entries, accept, visited);
-  } else if (stat.isFile() && accept(source)) {
+    addFolder(source, target, entries, rules, visited);
+  } else if (stat.isFile()) {
+    if (rules.root !== undefined && !rules.named.has(target) && isKeyFile(target, source)) {
+      warnKeyFile(target);
+      return;
+    }
     entries.push({ target, source, mode: stat.mode });
   }
 }
@@ -242,17 +324,49 @@ function addPath(
  * @param target - its target within the package
  * @param entries - the entries to complete
  * @param accept - whether a file is included
+ * @param keyFiles - key files to include, as paths within the package
  */
-function addPackageFiles(dir: string, target: string, entries: PackageEntry[], accept: (source: string) => boolean) {
-  const files: string[] | undefined = readPackage(dir).files;
-  if (dir.split(sep).includes("node_modules") || !files) {
-    addFolder(dir, target, entries, accept);
+function addPackageFiles(
+  dir: string,
+  target: string,
+  entries: PackageEntry[],
+  accept: (source: string) => boolean,
+  keyFiles: string[]
+) {
+  if (dir.split(sep).includes("node_modules")) {
+    addFolder(dir, target, entries, { accept, named: new Set() });
     return;
   }
-  addPath(join(dir, "package.json"), `${target}/package.json`, entries, accept);
-  for (const file of files) {
-    addPath(join(dir, file), `${target}/${file.replace(/^\.\//, "")}`, entries, accept);
+  const files: string[] | undefined = readPackage(dir).files?.map(normalizeEntry);
+  const named = new Set([...keyFiles, ...(files ?? []).map(file => `${target}/${file}`)]);
+  const rules: PackageRules = { accept, root: dir, named };
+  if (!files) {
+    addFolder(dir, target, entries, rules);
+    return;
   }
+  addPath(join(dir, "package.json"), `${target}/package.json`, entries, rules);
+  for (const file of files) {
+    addPath(join(dir, file), `${target}/${file}`, entries, rules);
+  }
+}
+
+/**
+ * Normalize an entry of the `files` of a package.json
+ * @param entry - the entry
+ * @returns the entry without `./` before nor `/` after it
+ */
+function normalizeEntry(entry: string): string {
+  return entry.replace(/^\.\//, "").replace(/\/$/, "");
+}
+
+/**
+ * Mode of a file in a package: executable or not, whatever the umask of the machine, and readable by the group and
+ * the others only when its source is
+ * @param mode - the mode of the source, readable by everybody for a generated file
+ * @returns the permission bits
+ */
+export function getPackagedMode(mode: number = 0o644): number {
+  return mode & 0o111 ? 0o700 | (mode & 0o055) : 0o600 | (mode & 0o044);
 }
 
 /**
@@ -348,6 +462,17 @@ function getPackagedInformation(app: Application, configuration: Configuration):
 }
 
 /**
+ * Mode of a deployed configuration, which can hold the secrets of the files it comes from
+ * @param app - the loaded application
+ * @returns the permission bits the configuration file and the deployment file have in common
+ */
+export function getConfigurationMode(app: Application): number {
+  return [app.configurationFile, app.deploymentFile]
+    .filter(file => file && existsSync(file))
+    .reduce((mode, file) => mode & getPackagedMode(statSync(file).mode & 0o666), 0o644);
+}
+
+/**
  * Write a packaged application into a folder
  *
  * The folder is created if needed and must be empty: a previous package is never overwritten.
@@ -368,8 +493,8 @@ export function writeApplicationPackage(pkg: ApplicationPackage, output: string)
     } else {
       writeFileSync(target, file.content ?? "");
     }
-    // Only keep the executable bit, like the container layers
-    chmodSync(target, (file.mode ?? 0o644) & 0o111 ? 0o755 : 0o644);
+    // Same modes as the container layers
+    chmodSync(target, getPackagedMode(file.mode));
   }
 }
 
@@ -387,8 +512,11 @@ export function writeApplicationPackage(pkg: ApplicationPackage, output: string)
  * with the {@link PACKAGED_MARKER} file, the CLI loads it without scanning the modules.
  *
  * @param app - the loaded application
+ * The files holding keys are left out with a warning, unless they are named: see {@link PackageOptions.keyFiles}.
+ *
  * @param options - ignores, excludes and modules
  * @returns the files and configuration of the package
+ * @throws CodeError PACKAGE_OUTSIDE_PROJECT if a link or an entry of `files` leads out of the project
  */
 export async function packageApplication(app: Application, options: PackageOptions = {}): Promise<ApplicationPackage> {
   const appPath = app.applicationPath;
@@ -400,16 +528,30 @@ export async function packageApplication(app: Application, options: PackageOptio
 
   // Application files
   const ignores = [...DEFAULT_IGNORES, ...(options.ignores ?? [])];
-  const entries: string[] = description.files ?? readdirSync(realAppPath);
-  for (const entry of entries) {
-    const name = entry.replace(/^\.\//, "");
-    if (name.startsWith(".") || ignores.includes(name) || name.startsWith("webda.config.") || name === "package.json") {
+  const keyFiles = (options.keyFiles ?? []).map(normalizeEntry);
+  const entries: string[] = (description.files ?? readdirSync(realAppPath)).map(normalizeEntry);
+  const rules: PackageRules = {
+    accept,
+    root: realAppPath,
+    named: new Set([...keyFiles, ...(description.files ? entries : [])])
+  };
+  for (const name of entries) {
+    if (ignores.includes(name) || name.startsWith("webda.config.") || name === "package.json") {
       continue;
     }
-    addPath(join(realAppPath, name), name, files, accept);
+    if (name.startsWith(".")) {
+      if (KEY_FILES.test(name) && !keyFiles.includes(name)) {
+        warnKeyFile(name);
+      }
+      continue;
+    }
+    addPath(join(realAppPath, name), name, files, rules);
   }
-  addPath(join(realAppPath, "package.json"), "package.json", files, accept);
-  addPath(join(realAppPath, ".webda", "operations.json"), ".webda/operations.json", files, accept);
+  for (const name of keyFiles.filter(file => !file.startsWith("node_modules/"))) {
+    addPath(join(realAppPath, name), name, files, rules);
+  }
+  addPath(join(realAppPath, "package.json"), "package.json", files, rules);
+  addPath(join(realAppPath, ".webda", "operations.json"), ".webda/operations.json", files, rules);
 
   // Production dependencies, breadth first so the application dependencies are placed at the top
   const placed: PlacedPackage[] = [];
@@ -454,7 +596,7 @@ export async function packageApplication(app: Application, options: PackageOptio
       /* v8 ignore stop */
     }
     placed.push({ real, target });
-    addPackageFiles(real, target, files, accept);
+    addPackageFiles(real, target, files, accept, keyFiles);
     queue.push(...dependenciesOf(readPackage(real), false).map(dep => ({ ...dep, from: real, parent: target })));
   }
 
@@ -464,7 +606,11 @@ export async function packageApplication(app: Application, options: PackageOptio
     excludeServices: options.excludeServices,
     rewriteImport: value => rewriteImport(value, appPath, realAppPath, byLength)
   });
-  files.push({ target: PACKAGED_CONFIGURATION, content: JSON.stringify(configuration, undefined, 2) });
+  files.push({
+    target: PACKAGED_CONFIGURATION,
+    content: JSON.stringify(configuration, undefined, 2),
+    mode: getConfigurationMode(app)
+  });
   files.push({
     target: PACKAGED_MARKER,
     content: JSON.stringify(getPackagedInformation(app, configuration), undefined, 2)

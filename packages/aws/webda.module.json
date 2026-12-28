@@ -406,6 +406,13 @@
                 },
                 "type": "array"
               },
+              "keyFiles": {
+                "description": "Key files to package, as paths within the package like `certs/client.pem`\n\n`keys.json`, `.env*`, `*.key` and `*.pem` (except a public key or certificate) are left out, unless they are\nnamed here or in the `files` of the `package.json`.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "modules": {
                 "$ref": "#/definitions/LambdaPackager%24package%24modules",
                 "description": "Dependencies to add or remove from the application production dependencies"
@@ -1193,6 +1200,13 @@
               },
               "ignores": {
                 "description": "Additional top-level entries of the application to skip",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "keyFiles": {
+                "description": "Key files to package, as paths within the package like `certs/client.pem`\n\n`keys.json`, `.env*`, `*.key` and `*.pem` (except a public key or certificate) are left out, unless they are\nnamed here or in the `files` of the `package.json`.",
                 "items": {
                   "type": "string"
                 },

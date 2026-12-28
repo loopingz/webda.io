@@ -4,3 +4,9 @@ lib
 .registry
 data/
 .env
+.env.*
+!.env.example
+keys.json
+*.key
+*.pem
+!*.pub.pem

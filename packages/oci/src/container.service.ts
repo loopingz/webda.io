@@ -2,6 +2,7 @@ import {
   Command,
   type Deployer,
   getDeploymentVariables,
+  getPackagedMode,
   packageApplication,
   type PackageOptions,
   resolveDeploymentVariables,
@@ -213,8 +214,7 @@ export class ContainerDeployer<T extends ContainerDeployerParameters = Container
     return files.map(file => ({
       path: prefix ? `${prefix}/${file.target}` : file.target,
       type: "file",
-      // Only keep the executable bit, so the umask of the build machine does not change the digest
-      mode: (file.mode ?? 0o644) & 0o111 ? 0o755 : 0o644,
+      mode: getPackagedMode(file.mode),
       ...(file.source ? { source: file.source } : { content: Buffer.from(file.content ?? "") })
     }));
   }

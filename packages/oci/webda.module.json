@@ -37,6 +37,13 @@
                 },
                 "type": "array"
               },
+              "keyFiles": {
+                "description": "Key files to package, as paths within the package like `certs/client.pem`\n\n`keys.json`, `.env*`, `*.key` and `*.pem` (except a public key or certificate) are left out, unless they are\nnamed here or in the `files` of the `package.json`.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "modules": {
                 "$ref": "#/definitions/package%24modules%232",
                 "description": "Dependencies to add or remove from the application production dependencies"

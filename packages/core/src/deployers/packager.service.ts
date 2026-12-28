@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { FileUtils } from "@webda/utils";
 import type { Application } from "../application/application.js";
@@ -8,7 +8,12 @@ import { Command } from "../services/command.js";
 import { Service } from "../services/service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import * as WebdaError from "../errors/errors.js";
-import { getDeployedConfiguration, packageApplication, writeApplicationPackage } from "./packager.js";
+import {
+  getConfigurationMode,
+  getDeployedConfiguration,
+  packageApplication,
+  writeApplicationPackage
+} from "./packager.js";
 
 /**
  * Package the application with its deployment applied
@@ -85,7 +90,10 @@ export class ApplicationPackager<T extends ServiceParameters = ServiceParameters
           );
         }
         mkdirSync(dirname(target), { recursive: true });
-        writeFileSync(target, json);
+        const mode = getConfigurationMode(app);
+        writeFileSync(target, json, { mode });
+        // The mode above is only used for a new file
+        chmodSync(target, statSync(target).mode & mode);
         this.log("INFO", `Deployed configuration written to ${target}`);
       } else {
         useOutput(json);

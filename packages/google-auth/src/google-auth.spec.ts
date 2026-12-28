@@ -102,7 +102,7 @@ class GoogleAuthTest extends AuthTest {
       .join("; ");
     const path = method === "login" ? "/auth/google" : "/auth/google/callback";
     const call = await this.newWebContext<WebContext>(
-      new HttpContext("test.webda.io", "GET", path, "http", 80, cookie ? { cookie } : {})
+      new HttpContext("localhost", "GET", path, "http", 80, cookie ? { cookie } : {})
     );
     call.setSession(ctx.getSession());
     call.setParameters(params);

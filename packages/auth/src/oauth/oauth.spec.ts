@@ -37,7 +37,7 @@ interface RouteResult {
   /** Response headers */
   headers: any;
   /** Pending login cookie set by the response, if any */
-  cookie?: { name: string; value: string; options: any };
+  cookie?: { name: string; value: string; options: any; status: number; text: string };
 }
 
 @suite
@@ -104,6 +104,7 @@ class OAuthProviderTest extends AuthTest {
    * @param params - query parameters
    * @param https - https request
    * @param prefix - path prefix of the deployment (API Gateway stage, path-stripping proxy)
+   * @param host - host of the request
    * @returns the redirect
    */
   async route(
@@ -111,7 +112,8 @@ class OAuthProviderTest extends AuthTest {
     method: "login" | "callback",
     params: any = {},
     https: boolean = false,
-    prefix: string = ""
+    prefix: string = "",
+    host: string = "localhost"
   ): Promise<RouteResult> {
     const path = `${prefix}${method === "login" ? "/auth/fake" : "/auth/fake/callback"}`;
     browser.paths ??= {};
@@ -120,7 +122,7 @@ class OAuthProviderTest extends AuthTest {
       .map(([k, v]) => `${k}=${v}`)
       .join("; ");
     const http = new HttpContext(
-      "test.webda.io",
+      host,
       "GET",
       path,
       https ? "https" : "http",
@@ -133,7 +135,7 @@ class OAuthProviderTest extends AuthTest {
     call.setParameters(params);
     await this.inContext(call, () => (this.fake as any)[method](call));
     browser.ctx.setSession(call.getSession());
-    assert.strictEqual(call.statusCode, 302, `${method} must redirect`);
+    assert.ok([302, 503].includes(call.statusCode), `${method} must redirect, or show the page of a server not set up`);
     const set = (call.getResponseCookies() as any)?.[COOKIE];
     if (set) {
       if (set.value && set.options.maxAge > 0) {
@@ -145,7 +147,13 @@ class OAuthProviderTest extends AuthTest {
       }
     }
     const headers = call.getResponseHeaders();
-    return { location: headers.Location as string, headers, cookie: set };
+    return {
+      location: headers.Location as string,
+      headers,
+      cookie: set,
+      status: call.statusCode,
+      text: call.getResponseBody()?.toString() ?? ""
+    };
   }
 
   /**
@@ -488,6 +496,36 @@ class OAuthProviderTest extends AuthTest {
       assert.strictEqual(browser.jar[COOKIE], undefined);
       assert.ok(browser.ctx.getSession().isLogged());
     }
+  }
+
+  @test
+  async theCallbackIsNeverBuiltFromTheHostOfTheRequest() {
+    const login = async (host: string) =>
+      this.route(await this.browser(), "login", { redirect: "https://app.example.com/after" }, true, "", host);
+    // The user is told, without the reason nor the address
+    for (const host of ["other.example.com", "[::1", "other.example.com, localhost"]) {
+      const refused = await login(host);
+      const callback = await this.route(await this.browser(), "callback", { code: "x" }, true, "", host);
+      for (const res of [refused, callback]) {
+        assert.strictEqual(res.location, undefined);
+        assert.strictEqual(res.cookie, undefined, "no login is started");
+        assert.strictEqual(res.status, 503);
+        assert.match(res.text, /not configured for this address. Contact its administrator/);
+        assert.doesNotMatch(res.text, /other|redirect_uri/);
+      }
+    }
+    // A local development needs no configuration
+    for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
+      assert.strictEqual(new URL(query((await login(host)).location).redirect_uri).hostname, host);
+    }
+    const missing = await this.logsOf(() => this.fake.init());
+    assert.match(missing, /'redirect_uri' is not set/);
+    this.fake.getParameters().redirect_uri = "https://api.example.com/auth/fake/callback";
+    assert.strictEqual(
+      query((await login("other.example.com")).location).redirect_uri,
+      "https://api.example.com/auth/fake/callback"
+    );
+    assert.doesNotMatch(await this.logsOf(() => this.fake.init()), /'redirect_uri' is not set/);
   }
 
   @test

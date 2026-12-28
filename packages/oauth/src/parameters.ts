@@ -29,18 +29,30 @@ export interface OAuthClient {
   resources?: string[];
   /** Device authorization grant allowed */
   deviceFlow?: boolean;
+  /**
+   * Longest life (s) of a grant of the client: its refresh tokens stop being exchanged that long after the consent,
+   * and the user consents again. Unset, a grant lives as long as it is refreshed
+   */
+  maxSessionAge?: number;
   /** Loaded from a Client ID Metadata Document */
   metadataDocument?: boolean;
   /** Registered dynamically (RFC 7591) */
   registered?: boolean;
 }
 
-/** Built-in Webda CLI client */
+/** Id of the built-in Webda CLI client */
+export const WEBDA_CLI_CLIENT_ID = "webda-cli";
+
+/**
+ * Built-in Webda CLI client, used when the application lists `webda-cli` in its `clients`: the listed definition
+ * completes this one. It has no default scope: the CLI asks for the operations it needs, and the consent page shows
+ * them
+ */
 export const WEBDA_CLI_CLIENT: Omit<OAuthClient, "id"> = {
   name: "Webda CLI",
   redirect_uris: ["http://127.0.0.1/callback"],
   deviceFlow: true,
-  defaultScope: "* offline_access"
+  maxSessionAge: 30 * 24 * 3600
 };
 
 /**
@@ -66,6 +78,9 @@ export function validateClient(id: string, client: any): void {
   if (client.resources !== undefined && (!Array.isArray(client.resources) || !client.resources.every(isHttpUrl))) {
     fail("resources must be an array of absolute http(s) URLs");
   }
+  if (client.maxSessionAge !== undefined && !(typeof client.maxSessionAge === "number" && client.maxSessionAge > 0)) {
+    fail("maxSessionAge must be a positive number of seconds");
+  }
 }
 
 /**
@@ -90,8 +105,11 @@ export class OAuthServerParameters extends ServiceParameters {
    */
   url: string;
   /**
-   * Issuer; defaults to the request origin. When set, the access tokens carry it as `iss` with the RFC 9068
-   * `at+jwt` type, so another application can verify them (see `resources`)
+   * Public URL of the application, the issuer of the server: its metadata, its pages and the audience of its tokens
+   * are built from it, never from the `Host` header of a request. Required as soon as the server is reached on
+   * another host than a loopback one (`localhost`, `127.0.0.1`, `[::1]`), where the request origin is used when it
+   * is not set. When set, the access tokens carry it as `iss` with the RFC 9068 `at+jwt` type, so another
+   * application can verify them (see `resources`)
    */
   issuer?: string;
   /**
@@ -101,8 +119,11 @@ export class OAuthServerParameters extends ServiceParameters {
    * @default []
    */
   resources: string[];
-  /** Static clients by id; `null` removes a built-in client */
-  clients: Record<string, Omit<OAuthClient, "id"> | null>;
+  /**
+   * Static clients by id. The built-in `webda-cli` client (device flow) is only enabled when listed, `{}` for its
+   * built-in definition; a `null` entry is ignored
+   */
+  clients: Record<string, Partial<Omit<OAuthClient, "id">> | null>;
   /**
    * Whether client metadata documents is enabled
    * @default true
@@ -188,7 +209,13 @@ export class OAuthServerParameters extends ServiceParameters {
   load(params: any = {}): this {
     super.load(params);
     this.url ??= "/oauth";
-    this.clients = { "webda-cli": WEBDA_CLI_CLIENT, ...(this.clients ?? {}) };
+    this.clients = { ...(this.clients ?? {}) };
+    const cli = Object.prototype.hasOwnProperty.call(this.clients, WEBDA_CLI_CLIENT_ID)
+      ? this.clients[WEBDA_CLI_CLIENT_ID]
+      : undefined;
+    if (cli !== undefined && cli !== null && typeof cli === "object" && !Array.isArray(cli)) {
+      this.clients[WEBDA_CLI_CLIENT_ID] = { ...WEBDA_CLI_CLIENT, ...cli };
+    }
     for (const [id, client] of Object.entries(this.clients)) {
       if (client !== null) validateClient(id, client);
     }

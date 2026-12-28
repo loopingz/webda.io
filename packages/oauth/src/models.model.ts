@@ -35,6 +35,8 @@ export interface GrantIdentity {
    * MFA verifications
    */
   mfaVerifications?: Record<string, MfaVerification>;
+  /** Time of the consent (ms) */
+  consentedAt?: number;
 }
 
 /**
@@ -139,10 +141,12 @@ export class OAuthDeviceCode extends Model {
    * Name
    */
   name?: string;
-  /**
-   * Hostname
-   */
+  /** Name the device gave itself: chosen by the caller, never verified */
   hostname?: string;
+  /** Address the device authorization request came from, as seen by the server */
+  requestIp?: string;
+  /** Time of the device authorization request (ms since epoch) */
+  createdAt?: number;
   /** Other resources the family may mint access tokens for (RFC 8707 §2.2), from the client configuration */
   resources?: string[];
   /**

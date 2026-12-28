@@ -109,7 +109,7 @@ class PinnedFetchTest {
     const env = {
       HTTPS_PROXY: "http://proxy:3128",
       http_proxy: "http://plain:3128",
-      NO_PROXY: "exact.example, .suffix.example *.star.example,port.example:8443,"
+      NO_PROXY: "exact.example, .suffix.example *.star.example,port.example:8443,B\u00fccher.example,dotted.example.,"
     };
     const proxy = (url: string, variables: any = env) => getProxy(new URL(url), variables);
     // Node was not told to use the variables of the environment
@@ -119,6 +119,11 @@ class PinnedFetchTest {
     assert.strictEqual(proxy("http://a.example", { HTTPS_PROXY: "http://proxy:3128" }), undefined);
     for (const direct of [
       "https://exact.example",
+      "https://Exact.example.",
+      "https://a.suffix.example.",
+      "https://b\u00fccher.example",
+      "https://xn--bcher-kva.example.",
+      "https://dotted.example",
       "http://EXACT.example",
       "https://a.suffix.example",
       "https://a.star.example",
@@ -164,13 +169,14 @@ class PinnedFetchTest {
       }
       res.end();
     });
-    const LOCAL = `http://localhost:${PORT}/blob`;
+    let LOCAL = "";
     await new Promise<void>(ok => proxy.listen(22025, "127.0.0.1", ok));
     await new Promise<void>(ok => registry.listen(22026, "127.0.0.1", ok));
     const { proxyEnv } = globalAgent.options as any;
     (globalAgent.options as any).proxyEnv = {
       http_proxy: "http://127.0.0.1:22025",
-      https_proxy: "http://127.0.0.1:22025"
+      https_proxy: "http://127.0.0.1:22025",
+      no_proxy: "internal.corp"
     };
     try {
       const lookup = async () => assert.fail("a proxied name is not resolved here");
@@ -182,9 +188,33 @@ class PinnedFetchTest {
         "GET http://cdn.invalid/blob?sig=1"
       ]);
       assert.deepStrictEqual(agents, ["webda", "webda"]);
-      // `localhost` is never sent to the proxy, the name is checked before
-      const strict = new RegistryClient("127.0.0.1:22026", { lookup: async () => ["127.0.0.1"] });
-      await assert.rejects(() => strict.getBlob("direct", "sha256:1"), /'localhost' resolves to an address/);
+      // `localhost` is never sent to the proxy, the name is checked before, however it is written
+      const resolved: string[] = [];
+      const strict = new RegistryClient("127.0.0.1:22026", {
+        lookup: async host => {
+          resolved.push(host);
+          return ["127.0.0.1"];
+        }
+      });
+      for (const host of [
+        "localhost",
+        "localhost.",
+        "LocalHost..",
+        "a.localhost.",
+        "internal.corp",
+        "Internal.Corp."
+      ]) {
+        LOCAL = `http://${host}:${PORT}/blob`;
+        await assert.rejects(() => strict.getBlob("direct", "sha256:1"), /resolves to an address that is not allowed/);
+      }
+      assert.deepStrictEqual(resolved, [
+        "localhost",
+        "localhost",
+        "localhost",
+        "a.localhost",
+        "internal.corp",
+        "internal.corp"
+      ]);
       const other = new RegistryClient("127.0.0.1:22026", { lookup, allowedHosts: ["*.example.com"] });
       await assert.rejects(() => other.getBlob("a", "sha256:1"), /Host 'auth\.invalid' is not allowed/);
       assert.strictEqual(seen.length, 3);

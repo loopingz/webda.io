@@ -182,6 +182,8 @@ export {
   checkOutboundPolicy,
   checkOutboundUrl,
   isOutboundAddressAllowed,
+  normalizeOutboundHost,
+  normalizeOutboundUrl,
   outboundRequest,
   OutboundError
 } from "@webda/utils";

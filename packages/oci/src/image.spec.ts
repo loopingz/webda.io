@@ -550,6 +550,18 @@ class ImageTest {
       ]
     );
 
+    // An absolute name is the registry itself, and any other host is contacted as it was checked
+    c = client({
+      [start]: to("https://Registry.example.com./v2/a/blobs/moved"),
+      "https://registry.example.com/v2/a/blobs/moved": to("https://CDN.example.net./blob"),
+      "https://cdn.example.net/blob": () => new Response("dotted")
+    });
+    assert.strictEqual(await (await get(c)).text(), "dotted");
+    assert.deepStrictEqual(
+      calls.map(call => call.authorization),
+      ["Bearer secret", "Bearer secret", undefined]
+    );
+
     // Refused targets are never contacted
     const targets: [string, RegExp, any?][] = [
       ["https://internal.example.net/blob", /resolves to an address that is not allowed \(/],

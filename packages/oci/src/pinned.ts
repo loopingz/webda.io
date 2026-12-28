@@ -1,3 +1,4 @@
+import { normalizeOutboundHost } from "@webda/core";
 import { Agent as HttpAgent, request as httpRequest, type RequestOptions } from "node:http";
 import { Agent as HttpsAgent, globalAgent, request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
@@ -29,17 +30,19 @@ export type PinnedRoute = string[] | { proxy: string };
 /**
  * Whether an entry of `NO_PROXY` names a host
  * @param entry - `*`, a name, `.example.com` or `*.example.com`, with an optional port
- * @param host - the host, in lower case
+ * @param host - the normalised host
  * @param port - the port
  * @returns true when the entry excludes the host from the proxy
  */
 function isProxyExcluded(entry: string, host: string, port: string): boolean {
-  const [, name, only] = /^(.*?)(?::(\d+))?$/.exec(entry.toLowerCase()) as RegExpExecArray;
+  const [, name, only] = /^(.*?)(?::(\d+))?$/.exec(entry) as RegExpExecArray;
   if (only && only !== port) {
     return false;
   }
-  const suffix = name.replace(/^\*(?=\.)/, "");
-  return name === "*" || name === host || (suffix.startsWith(".") && host.endsWith(suffix));
+  const suffix = /^\*?\.(.+)$/.exec(name)?.[1];
+  return (
+    name === "*" || (suffix ? host.endsWith(`.${normalizeOutboundHost(suffix)}`) : host === normalizeOutboundHost(name))
+  );
 }
 
 /**
@@ -62,7 +65,9 @@ export function getProxy(
   const proxy = env[`${scheme}_proxy`] || env[`${scheme.toUpperCase()}_PROXY`];
   const port = url.port || (scheme === "https" ? "443" : "80");
   const excluded = `${env.no_proxy || env.NO_PROXY || ""}`.split(/[\s,]+/).filter(entry => entry);
-  return proxy && !excluded.some(entry => isProxyExcluded(entry, url.hostname.toLowerCase(), port)) ? proxy : undefined;
+  return proxy && !excluded.some(entry => isProxyExcluded(entry, normalizeOutboundHost(url.hostname), port))
+    ? proxy
+    : undefined;
 }
 
 /**

@@ -1,4 +1,11 @@
-import { checkOutboundPolicy, checkOutboundUrl, isOutboundAddressAllowed, WebdaError } from "@webda/core";
+import {
+  checkOutboundPolicy,
+  checkOutboundUrl,
+  isOutboundAddressAllowed,
+  normalizeOutboundHost,
+  normalizeOutboundUrl,
+  WebdaError
+} from "@webda/core";
 import { useLog } from "@webda/workout";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -134,7 +141,7 @@ export class RegistryClient {
     checkOutboundPolicy({ allowedNetworks: options.allowedNetworks });
     const host = getRegistryApiHost(registry);
     const insecure = options.insecure ?? /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
-    this.baseUrl = `${insecure ? "http" : "https"}://${host}`;
+    this.baseUrl = normalizeOutboundUrl(`${insecure ? "http" : "https"}://${host}`).origin;
     this.fetch = options.fetch ?? fetch;
   }
 
@@ -145,7 +152,7 @@ export class RegistryClient {
    * redirection, its token service, an upload location) must use https, or http when the registry itself does,
    * carry no credentials, be one of `allowedHosts` when the list is set, and resolve only to public addresses or
    * to `allowedNetworks`.
-   * @param url - the address
+   * @param url - the address, normalised ({@link normalizeOutboundUrl}): every decision and the connection use it
    * @param what - what names it, for the error
    * @returns the addresses that were checked, the only ones to connect to, or the proxy of the process, which
    * resolves the name itself; undefined for the registry and for an address
@@ -163,7 +170,7 @@ export class RegistryClient {
         allowedHosts,
         allowedNetworks
       });
-      const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
+      const host = normalizeOutboundHost(url.hostname);
       if (isIP(host)) {
         return undefined;
       }
@@ -206,6 +213,7 @@ export class RegistryClient {
     headers: (origin: string) => Record<string, string>,
     body?: string | Buffer | Readable
   ): Promise<{ response: Response; origin: string }> {
+    url = normalizeOutboundUrl(url);
     let route = await this.checkTarget(url, what);
     for (let redirections = 0; ;) {
       const init = { method, headers: headers(url.origin), body };
@@ -227,7 +235,7 @@ export class RegistryClient {
         throw new RegistryError(`Registry ${this.registry} redirects more than ${MAX_REDIRECTIONS} times`, 502);
       }
       try {
-        url = new URL(location, url);
+        url = normalizeOutboundUrl(new URL(location, url));
       } catch {
         throw new RegistryError(`Registry ${this.registry} sent an invalid redirection`, 502);
       }
@@ -282,7 +290,7 @@ export class RegistryClient {
       if (credentials?.username) {
         headers.authorization = `Basic ${Buffer.from(`${credentials.username}:${credentials.password ?? ""}`).toString("base64")}`;
       }
-      const tokenOrigin = url.origin;
+      const tokenOrigin = normalizeOutboundUrl(url).origin;
       ({ response } = await this.send("GET", url, "token service", origin => (origin === tokenOrigin ? headers : {})));
     }
     if (!response.ok) {
@@ -342,7 +350,7 @@ export class RegistryClient {
     init: { headers?: Record<string, string>; body?: () => any } = {}
   ): Promise<Response> {
     const registryOrigin = new URL(this.baseUrl).origin;
-    const url = new URL(path.startsWith("http") ? path : `${this.baseUrl}${path}`);
+    const url = normalizeOutboundUrl(path.startsWith("http") ? path : `${this.baseUrl}${path}`);
     for (let attempt = 0; ; attempt++) {
       const authorization = url.origin === registryOrigin ? await this.authorization(scopes) : undefined;
       const { response, origin } = await this.send(

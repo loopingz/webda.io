@@ -423,7 +423,13 @@ class DeclaredModulesTest extends WebdaApplicationTest {
       "app/webda.config.json": { version: 4 },
       "app/package.json": { name: "app", dependencies: { a: "*", b: "*", base: "*" } },
       ...this.modulePackage("app/node_modules/a", "a", {}, { dependencies: { base: "*" } }, schema("a")),
-      ...this.modulePackage("app/node_modules/b", "b", {}, { dependencies: { base: "*" } }, schema("b")),
+      ...this.modulePackage(
+        "app/node_modules/b",
+        "b",
+        {},
+        { dependencies: { base: "*" } },
+        { schemas: { "Base/File": {} } }
+      ),
       ...this.modulePackage("app/node_modules/base", "base", {}, {}, schema("base"))
     });
     const app = new UnpackedApplication(join(root, "app"));
@@ -432,8 +438,16 @@ class DeclaredModulesTest extends WebdaApplicationTest {
       await app.load();
       assert.strictEqual((app.getModules().schemas["Base/File"] as any).description, "base");
       const lines = logs.getMessages().map(m => m.log?.args.join(" "));
-      assert.ok(
-        lines.includes("The schema 'Base/File' written by the package 'a' is ignored: it belongs to 'base'"),
+      // Another description is not worth a warning
+      assert.deepStrictEqual(
+        logs
+          .getMessages()
+          .map(m => `${m.log?.level} ${m.log?.args.join(" ")}`)
+          .filter(line => line.includes(" The schema ")),
+        [
+          "WARN The schema 'Base/File' written by 'b' is ignored: the definition of 'base' is used",
+          "DEBUG The schema 'Base/File' written by 'a' is ignored: the definition of 'base' is used"
+        ],
         lines.join("\n")
       );
     } finally {
@@ -469,7 +483,7 @@ class DeclaredModulesTest extends WebdaApplicationTest {
           .getMessages()
           .map(m => m.log?.args.join(" "))
           .filter(line => line?.startsWith("The schema")),
-        ["The schema 'App/Company' written by the package 'careless' is ignored: it belongs to 'app'"]
+        ["The schema 'App/Company' written by 'careless' is ignored: the definition of 'app' is used"]
       );
     } finally {
       logs.close();

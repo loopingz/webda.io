@@ -314,11 +314,7 @@ class ModulesTest {
       assert.deepStrictEqual(merged.module.capabilities, { cap: "Dependent/Service" });
       assert.deepStrictEqual(merged.owners.capabilities, { cap: "dependent" });
     }
-    // Unrelated packages only agree on the same content
-    assert.throws(
-      () => mergeModuleSources([base, dependent]),
-      /The schema 'Shared' is declared by the packages 'base' and 'dependent'/
-    );
+    // Unrelated packages have to agree on a capability
     assert.throws(
       () => mergeModuleSources([source("base", { type: "string" }, "A"), source("other", { type: "string" }, "B")]),
       /The capability 'cap' is declared by the packages 'base' and 'other'/
@@ -334,7 +330,7 @@ class ModulesTest {
     ]) {
       let merged = mergeModuleSources(sources);
       assert.deepStrictEqual(merged.module.schemas, { Shared: { type: "boolean" } });
-      assert.deepStrictEqual(merged.ignored, [{ name: "Shared", from: "base", owner: "app", identical: false }]);
+      assert.deepStrictEqual(merged.ignored, [{ name: "Shared", from: ["base"], owner: "app", identical: false }]);
       assert.deepStrictEqual(merged.module.capabilities, { cap: "App/Service" });
       merged = mergeModuleSources(sources, { overrides: ["Shared"] });
       assert.deepStrictEqual(merged.module.schemas, { Shared: { type: "boolean" } });
@@ -355,10 +351,10 @@ class ModulesTest {
 
   @test
   schemasInAnyOrder() {
-    const source = (name: string, description: string, extra: Record<string, any> = {}): ModuleSource => ({
+    const source = (name: string, content: string): ModuleSource => ({
       name,
       folder: name,
-      module: { schemas: { "Core/File": { type: "object", description } }, ...extra }
+      module: { schemas: { "Core/File": { type: "string", const: content } } }
     });
     const onCore = (_: string, to: string) => to === "core";
     // Two packages written with other versions of core, sorted before and after it: core decides
@@ -370,11 +366,8 @@ class ModulesTest {
       const sources = [source("core", "core"), ...names.map(name => source(name, name))];
       for (const order of this.permutations(sources)) {
         const merged = mergeModuleSources(order, { dependsOn: onCore });
-        assert.deepStrictEqual(merged.module.schemas["Core/File"].description, "core");
-        assert.deepStrictEqual(
-          merged.ignored,
-          names.map(from => ({ name: "Core/File", from, owner: "core", identical: false }))
-        );
+        assert.deepStrictEqual(merged.module.schemas["Core/File"].const, "core");
+        assert.deepStrictEqual(merged.ignored, [{ name: "Core/File", from: names, owner: "core", identical: false }]);
       }
     }
     // The package declaring the type decides without any dependency between them, for its operations too
@@ -397,19 +390,18 @@ class ModulesTest {
         "Core/User.login.input": "owner"
       });
     }
-    // Nobody decides: the same content in another key order is accepted, another content is refused
-    const reordered = source("b", "a");
-    reordered.module.schemas["Core/File"] = { description: "a", type: "object" };
-    for (const order of this.permutations([source("a", "a"), reordered])) {
-      assert.deepStrictEqual(mergeModuleSources(order).owners.schemas, { "Core/File": "a" });
-      assert.deepStrictEqual(mergeModuleSources(order, { dependsOn: () => true }).owners.schemas, { "Core/File": "a" });
-    }
-    for (const order of this.permutations([source("a", "a"), source("b", "b")])) {
-      assert.throws(() => mergeModuleSources(order), {
-        message:
-          "The schema 'Core/File' is declared by the packages 'a' and 'b': a package cannot redefine what another " +
-          "package declares. Align their versions, so that both carry the same schema"
-      });
+    // Nobody owns it: the first package by name, with a single entry for the others
+    const reordered = source("c", "a");
+    reordered.module.schemas["Core/File"] = { const: "a", type: "string" };
+    for (const order of this.permutations([source("a", "a"), source("b", "b"), reordered, source("d", "d")])) {
+      for (const dependsOn of [() => false, () => true]) {
+        const merged = mergeModuleSources(order, { dependsOn });
+        assert.deepStrictEqual(merged.owners.schemas, { "Core/File": "a" });
+        assert.deepStrictEqual(merged.ignored, [
+          { name: "Core/File", from: ["b", "d"], owner: "a", identical: false },
+          { name: "Core/File", from: ["c"], owner: "a", identical: true }
+        ]);
+      }
     }
     // A capability: the packages depending on core decide, and have to agree
     const capability = (name: string, type: string): ModuleSource => ({
@@ -424,6 +416,62 @@ class ModulesTest {
       assert.throws(
         () => mergeModuleSources(order, { dependsOn: onCore }),
         /declared by the packages 'a' and 'b'.*Choose its service type in "webda.capabilities" in the package.json/
+      );
+    }
+  }
+
+  @test
+  schemaAnnotations() {
+    const identical = (a: any, b: any) =>
+      mergeModuleSources(
+        [a, b].map((schema, i) => ({ name: `${i}`, folder: `${i}`, module: { schemas: { "Free/Type": schema } } }))
+      ).ignored[0].identical;
+    const schema = (text: string, extra: any = {}) => ({
+      description: text,
+      title: text,
+      examples: [text],
+      $comment: text,
+      type: "object",
+      properties: { title: { type: "string", description: text }, list: { items: [{ title: text }, true] } },
+      definitions: { description: { type: "number", title: text } },
+      ...extra
+    });
+    assert.ok(identical(schema("a"), schema("b")));
+    // A property named like an annotation, and values containing one, are not annotations
+    assert.ok(!identical(schema("a"), schema("a", { properties: { list: { items: [{}, true] } } })));
+    assert.ok(!identical(schema("a"), schema("a", { definitions: {} })));
+    for (const keyword of ["const", "default"]) {
+      assert.ok(!identical({ [keyword]: { title: "a" } }, { [keyword]: { title: "b" } }), keyword);
+    }
+    assert.ok(!identical({ enum: [{ title: "a" }] }, { enum: [{ title: "b" }] }));
+    assert.ok(identical({ properties: null }, { properties: null }));
+  }
+
+  @test
+  schemasOfCore() {
+    const make = (name: string, module: Record<string, any>): ModuleSource => ({
+      name,
+      folder: name,
+      application: name === "app",
+      module
+    });
+    const file = (content: string) => ({
+      schemas: { "Webda/File": { const: content }, "Other/File": { const: content } }
+    });
+    const core = make("@webda/core", { ...file("core"), models: { "Webda/User": {} } });
+    core.module.schemas["Webda/User"] = {};
+    // A type core does not declare in a section is its own, also for the application
+    for (const order of this.permutations([core, make("@acme/a", file("a")), make("app", file("app"))])) {
+      assert.deepStrictEqual(mergeModuleSources(order).owners.schemas, {
+        "Webda/File": "@webda/core",
+        "Webda/User": "@webda/core",
+        "Other/File": "app"
+      });
+    }
+    for (const order of this.permutations([core, make("@acme/a", { flows: { "Webda/File": {} }, ...file("a") })])) {
+      assert.throws(
+        () => mergeModuleSources(order),
+        /The name 'Webda\/File' is declared by the packages '@acme\/a' \(flow\) and '@webda\/core' \(schema\)/
       );
     }
   }
@@ -450,7 +498,11 @@ class ModulesTest {
       this.permutations(sources).forEach(order =>
         assert.throws(() => mergeModuleSources(order, { overrides, dependsOn: from => from === "other" }), message)
       );
-    const schemas = (title: string) => ({ [T]: { title }, [`${T}.act.input`]: { title }, "Type.act.input": { title } });
+    const schemas = (title: string) => ({
+      [T]: { const: title },
+      [`${T}.act.input`]: { const: title },
+      "Type.act.input": { const: title }
+    });
 
     for (const owner of ["owner", "app"]) {
       for (const section of owner === "app" ? [...sections, "beans"] : sections) {
@@ -464,7 +516,7 @@ class ModulesTest {
           const copy = make(other, { schemas: schemas(other) });
           let merged = merge([declaring, copy, ...rest]);
           assert.deepStrictEqual(merged.module.schemas, schemas(owner), `${owner} ${section} ${other}`);
-          const ignored = Object.keys(schemas(other)).map(name => ({ name, from: other, owner, identical: false }));
+          const ignored = Object.keys(schemas(other)).map(name => ({ name, from: [other], owner, identical: false }));
           assert.deepStrictEqual(merged.ignored, ignored);
           merged = merge([silent, copy, ...rest]);
           assert.deepStrictEqual(merged.module.schemas, {}, `${owner} ${section} ${other}`);
@@ -519,18 +571,20 @@ class ModulesTest {
       { moddas: { [T]: { Schema: title } } }
     ]) {
       const merged = merge([make("owner", definition), make("other", { schemas: { [T]: { title: "owner" } } })]);
-      assert.deepStrictEqual(merged.ignored, [{ name: T, from: "other", owner: "owner", identical: true }]);
+      assert.deepStrictEqual(merged.ignored, [{ name: T, from: ["other"], owner: "owner", identical: true }]);
       assert.deepStrictEqual(merged.module.schemas, {});
     }
     // Two types of one short name: the application decides the operations of its own
     const operation = (name: string) =>
-      make(name, { moddas: { [`${name}/Type`]: {} }, schemas: { "Type.act.input": { title: name } } });
+      make(name, { moddas: { [`${name}/Type`]: {} }, schemas: { "Type.act.input": { const: name } } });
     assert.deepStrictEqual(merge([operation("app"), operation("owner")]).owners.schemas, { "Type.act.input": "app" });
+    for (const order of this.permutations([operation("other"), operation("owner")])) {
+      assert.throws(() => mergeModuleSources(order), /'other' and 'owner'.*Both have a type of this name: rename one/);
+    }
     // Nobody owns the type
-    const free = (name: string) => make(name, { schemas: { "Free/Type": { title: name } } });
+    const free = (name: string) => make(name, { schemas: { "Free/Type": { const: name } } });
     assert.deepStrictEqual(merge([free("other"), make("owner", {})]).owners.schemas, { "Free/Type": "other" });
     assert.deepStrictEqual(merge([free("app"), free("other"), free("owner")]).owners.schemas, { "Free/Type": "app" });
-    assert.throws(() => mergeModuleSources([free("other"), free("owner")]), ModuleConflictError);
   }
 
   @test

@@ -320,7 +320,7 @@ export interface ModuleOverride {
 }
 
 /**
- * A schema written by a package that does not own its type, see {@link mergeModuleSources}
+ * Copies of a schema that are not used, see {@link mergeModuleSources}
  */
 export interface IgnoredSchema {
   /**
@@ -328,15 +328,15 @@ export interface IgnoredSchema {
    */
   name: string;
   /**
-   * Package whose copy is ignored
+   * Packages whose copy is ignored
    */
-  from: string;
+  from: string[];
   /**
-   * Package owning the type
+   * Package whose definition of the type is used
    */
   owner: string;
   /**
-   * Whether the copy is the same as the schema of the owner
+   * Whether these copies accept the same values as the definition used: they only differ in their annotations
    */
   identical: boolean;
 }
@@ -358,7 +358,7 @@ export interface MergedModules {
    */
   overrides: ModuleOverride[];
   /**
-   * Schemas of the packages that do not own the type
+   * Copies of a schema that are not used
    */
   ignored: IgnoredSchema[];
 }
@@ -439,7 +439,7 @@ function conflictOf(
     if (a.application) {
       message += `To replace it with the definition of the application, add '${name}' to "webda.overrides" in its package.json`;
     } else if (section === "schemas") {
-      message += "Align their versions, so that both carry the same schema";
+      message += "Both have a type of this name: rename one of them, or remove one of the packages";
     } else if (section === "capabilities") {
       message += `Choose its service type in "webda.capabilities" in the package.json of the application`;
     } else {
@@ -447,6 +447,61 @@ function conflictOf(
     }
   }
   return new ModuleConflictError(section, name, [a.name, b.name], message);
+}
+
+/**
+ * Package of the framework: the schemas it writes in its namespace are its own, even without a declared type
+ */
+const CORE_PACKAGE = "@webda/core";
+
+/**
+ * Keywords of a JSON schema that do not change the values it accepts
+ */
+const ANNOTATIONS = ["description", "title", "examples", "$comment"];
+
+/**
+ * Keywords of a JSON schema whose value has names chosen by the author, each with a schema
+ */
+const NAMED_SCHEMAS = ["properties", "patternProperties", "definitions", "$defs", "dependentSchemas"];
+
+/**
+ * Copy a JSON schema without its annotations
+ * @param schema - the schema, or the value of one of its keywords
+ * @returns the copy
+ */
+function withoutAnnotations(schema: any): any {
+  if (Array.isArray(schema)) {
+    return schema.map(withoutAnnotations);
+  }
+  if (!schema || typeof schema !== "object") {
+    return schema;
+  }
+  return Object.fromEntries(
+    Object.entries<any>(schema)
+      .filter(([keyword]) => !ANNOTATIONS.includes(keyword))
+      .map(([keyword, value]) => {
+        if (["const", "enum", "default"].includes(keyword)) {
+          return [keyword, value];
+        }
+        if (NAMED_SCHEMAS.includes(keyword) && value && typeof value === "object") {
+          return [
+            keyword,
+            Object.fromEntries(Object.entries(value).map(([name, item]) => [name, withoutAnnotations(item)]))
+          ];
+        }
+        return [keyword, withoutAnnotations(value)];
+      })
+  );
+}
+
+/**
+ * Whether two JSON schemas are the same but for their annotations and the order of their keys
+ * @param a - a schema
+ * @param b - another schema
+ * @returns true when they are
+ */
+function sameSchema(a: any, b: any): boolean {
+  return isDeepStrictEqual(withoutAnnotations(a), withoutAnnotations(b));
 }
 
 /**
@@ -466,12 +521,13 @@ function enclosingNames(name: string): string[] {
  *
  * - the owner of a type is the package declaring it as a modda, deployer, model, bean, behavior or flow. A name has
  *   one owner across all these sections, and what is under it (`Webda/User.login`) belongs to it: a second package
- *   declaring it is refused. Beans are only read from the application.
+ *   declaring it is refused. Beans are only read from the application. The schemas that `@webda/core` writes in the
+ *   `Webda` namespace are owned by it too.
  * - the application replaces a definition of a dependency only for the names in `overrides`: it then owns the name.
  * - a schema counts only when the owner of its type writes it, the other ones are ignored. The schema of an operation
  *   (`Users.login.input`) belongs to the packages declaring a type of this short name (`Webda/Users`).
- * - the schema of a type nobody owns is the one of the application, or of the package the others depend on. Without
- *   such a package, different contents are refused.
+ * - the schema of a type nobody owns never conflicts: it is the one of the application, or of the package the others
+ *   depend on, or of the first package by name.
  * - a capability default is decided by the package depending on the others, and first by the application.
  * @param sources - the module of the application, if any, and its modules
  * @param options - names the application replaces, and whether a source depends on another one
@@ -518,6 +574,14 @@ export function mergeModuleSources(
       claims.set(name, claim);
     }
   }
+  const schemas = definitionsOf("schemas");
+  for (const [name, writers] of schemas) {
+    const core = writers.find(source => source.name === CORE_PACKAGE);
+    const claim = claims.get(name) ?? new Map<ModuleSource, string>();
+    if (core && name.startsWith("Webda/") && !claim.has(core)) {
+      claims.set(name, claim.set(core, "schemas"));
+    }
+  }
   const owners = new Map<string, ModuleSource>();
   const shortOwners = new Map<string, Set<ModuleSource>>();
   for (const [name, claim] of claims) {
@@ -533,6 +597,9 @@ export function mergeModuleSources(
       }
     }
     owners.set(name, first[0]);
+    if (first[1] === "schemas") {
+      continue;
+    }
     const short = name.substring(name.lastIndexOf("/") + 1);
     shortOwners.set(short, (shortOwners.get(short) ?? new Set()).add(first[0]));
   }
@@ -552,23 +619,17 @@ export function mergeModuleSources(
   // The application depends on each of its modules, none of them depends on it
   const dependsOn = (from: ModuleSource, to: ModuleSource) =>
     !to.application && (from.application || (options.dependsOn?.(from.folder!, to.folder!) ?? false));
-  // The writer no other one takes precedence over: two that depend on each other are equal
-  const decide = (
-    section: string,
-    name: string,
-    writers: ModuleSource[],
-    precedes: (a: ModuleSource, b: ModuleSource) => boolean
-  ): ModuleSource => {
-    const deciding = writers.filter(source => !writers.some(other => precedes(other, source)));
-    const content = (source: ModuleSource) => source.module[section][name];
-    const other = deciding.find(source => !isDeepStrictEqual(content(source), content(deciding[0])));
+  // The writers no other one takes precedence over: two that depend on each other are equal
+  const deciding = (writers: ModuleSource[], precedes: (a: ModuleSource, b: ModuleSource) => boolean) =>
+    writers.filter(source => !writers.some(other => precedes(other, source)));
+  const refuseDifferent = (section: string, name: string, [first, ...others]: ModuleSource[]) => {
+    const other = others.find(source => !sameSchema(source.module[section][name], first.module[section][name]));
     if (other) {
-      throw conflictOf(name, [deciding[0], section], [other, section]);
+      throw conflictOf(name, [first, section], [other, section]);
     }
-    return deciding[0];
   };
 
-  for (const [name, writers] of definitionsOf("schemas")) {
+  for (const [name, writers] of schemas) {
     if (writers[0].application && allowed.has(name)) {
       keep("schemas", name, writers[0]);
       writers.slice(1).forEach(({ name: from }) => result.overrides.push({ section: "schemas", name, from }));
@@ -581,30 +642,34 @@ export function mergeModuleSources(
       : [...(shortOwners.get(names.find(candidate => shortOwners.has(candidate)) ?? "") ?? [])];
     const legitimate = typeOwners.length ? writers.filter(source => typeOwners.includes(source)) : writers;
     // An application declaring the type, or writing the schema of a type nobody owns, decides
-    const kept = legitimate[0]?.application
-      ? legitimate[0]
-      : legitimate.length
-        ? decide("schemas", name, legitimate, (a, b) => dependsOn(b, a) && !dependsOn(a, b))
-        : undefined;
+    const candidates = legitimate[0]?.application
+      ? [legitimate[0]]
+      : deciding(legitimate, (a, b) => dependsOn(b, a) && !dependsOn(a, b));
+    const kept: ModuleSource | undefined = candidates[0];
     if (kept) {
+      if (typeOwners.length) {
+        refuseDifferent("schemas", name, candidates);
+      }
       keep("schemas", name, kept);
     }
     // Without a schema of its own, the owner has the one of the definition of the type
     const { models, moddas, beans } = (kept ?? typeOwners[0]).module;
     const reference =
       kept?.module.schemas[name] ?? models?.[name]?.Schemas?.Input ?? (moddas?.[name] ?? beans?.[name])?.Schema;
-    for (const source of writers.filter(writer => writer !== kept)) {
-      result.ignored.push({
-        name,
-        from: source.name,
-        owner: (kept ?? typeOwners[0]).name,
-        identical: isDeepStrictEqual(source.module.schemas[name], reference)
-      });
+    const ignored = writers.filter(source => source !== kept);
+    for (const identical of [false, true]) {
+      const from = ignored
+        .filter(source => sameSchema(source.module.schemas[name], reference) === identical)
+        .map(source => source.name);
+      if (from.length) {
+        result.ignored.push({ name, from, owner: (kept ?? typeOwners[0]).name, identical });
+      }
     }
   }
   for (const [name, writers] of definitionsOf("capabilities")) {
-    const kept = decide("capabilities", name, writers, (a, b) => dependsOn(a, b) && !dependsOn(b, a));
-    keep("capabilities", name, kept);
+    const candidates = deciding(writers, (a, b) => dependsOn(a, b) && !dependsOn(b, a));
+    refuseDifferent("capabilities", name, candidates);
+    keep("capabilities", name, candidates[0]);
   }
   return result;
 }

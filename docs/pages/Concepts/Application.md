@@ -64,7 +64,9 @@ Two sections are shared between packages:
 - `schemas`: the schema of a type counts only when the package owning the type writes it, and the schema of an operation
   (`Users.login.input`) when the package declares a type of this short name (`Webda/Users`). The others are ignored, with
   a warning naming the package, or a `DEBUG` line when they are identical. The schema of a type that no package declares
-  is the one of the application, or of the package the others depend on; without one, different contents are refused.
+  is the one of the application, or of the package the others depend on, or of the first package by name: it never stops
+  the start. Copies that only differ in their annotations (`description`, `title`, `examples`, `$comment`) are identical.
+  The schemas that `@webda/core` writes in the `Webda` namespace belong to it.
 - `capabilities`: the application decides over its modules (`webda.capabilities` of its `package.json`), and a module
   over the modules it depends on. Two modules that do not depend on each other must agree, or the application chooses.
 

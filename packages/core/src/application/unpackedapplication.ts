@@ -510,7 +510,7 @@ export class UnpackedApplication extends Application {
     for (const { name, from, owner, identical } of merged.ignored) {
       this.log(
         identical ? "DEBUG" : "WARN",
-        `The schema '${name}' written by the package '${from}' is ignored: it belongs to '${owner}'`
+        `The schema '${name}' written by '${from.join("', '")}' is ignored: the definition of '${owner}' is used`
       );
     }
     // `behaviors` and `flows` live outside SectionEnum: the classes of the first are not loaded by the application,

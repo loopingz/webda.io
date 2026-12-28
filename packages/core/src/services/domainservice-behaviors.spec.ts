@@ -713,6 +713,46 @@ class DomainServiceBehaviorOperationsTest extends WebdaApplicationTest {
   }
 
   @test
+  async modelsExposedUnderOneName() {
+    const ops = useInstanceStorage().operations!;
+    for (const k of Object.keys(ops)) delete ops[k];
+    const models: Record<string, any> = useApplication<Application>().getModels();
+    const { Metadata } = models["WebdaDemo/Brand"];
+    const added = {
+      // By the plural and by the identifier
+      "WebdaDemo/ZFirm": { ...Metadata, Identifier: "WebdaDemo/ZFirm", Plural: "Brands" },
+      "WebdaDemo/ZOther": { ...Metadata, Identifier: "WebdaDemo/Brand", Plural: "ZOthers" },
+      "WebdaDemo/ZAlone": { ...Metadata, Identifier: "WebdaDemo/ZAlone", Plural: "ZAlone" }
+    };
+    const service = new DomainService("DomainService", new DomainServiceParameters().load({}));
+    const warnings: string[] = [];
+    service.log = (level: string, ...args: any[]) => {
+      if (level === "WARN" && args.join(" ").includes("both exposed")) warnings.push(args.join(" "));
+    };
+    try {
+      service.initOperations();
+      assert.deepStrictEqual(warnings, []);
+      for (const [name, metadata] of Object.entries(added)) {
+        const model = class extends models["WebdaDemo/Brand"] {};
+        Object.defineProperty(model, "Metadata", { value: metadata });
+        models[name] = model;
+      }
+      // The same class under a second name is not another model
+      models["WebdaDemo/ZSame"] = models["WebdaDemo/ZAlone"];
+      service.initOperations();
+      const reason =
+        "one replaces the operations and the routes of the other, change the Identifier or the Plural of one of them";
+      assert.deepStrictEqual(warnings, [
+        `Models WebdaDemo/Brand and WebdaDemo/ZFirm are both exposed as 'Brands': ${reason}`,
+        `Models WebdaDemo/Brand and WebdaDemo/ZOther are both exposed as 'Brand': ${reason}`
+      ]);
+    } finally {
+      Object.keys(added).forEach(name => delete models[name]);
+      delete models["WebdaDemo/ZSame"];
+    }
+  }
+
+  @test
   async skipsModelsWithoutBehaviorRelation() {
     // Build a fresh DomainService without patching User. Brand has no
     // behaviors, so no User.*.Verify-style entry should appear, and the

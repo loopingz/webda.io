@@ -491,6 +491,11 @@ export class UnpackedApplication extends Application {
       application: file === appModule,
       module: this.loadWebdaModule(file)
     }));
+    // The entries of the application have the namespace of the build, the package.json may not tell it
+    const namespace = (sources.find(source => source.application)?.module as { namespace?: string })?.namespace;
+    if (namespace) {
+      module.project.webda = { ...module.project.webda, namespace };
+    }
     let merged: MergedModules;
     try {
       merged = mergeModuleSources(sources, {

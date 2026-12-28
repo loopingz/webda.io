@@ -1,5 +1,6 @@
 {
   "$schema": "https://webda.io/schemas/webda.module.v4.json",
+  "namespace": "Webda",
   "beans": {},
   "deployers": {},
   "moddas": {

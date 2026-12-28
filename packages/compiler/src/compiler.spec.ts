@@ -1165,6 +1165,27 @@ class CompilerTest {
     }
   }
 
+  /**
+   * The application reads the namespace of its models in the module, unless its package.json has it
+   */
+  @test
+  moduleKeepsTheNamespaceOfTheBuild() {
+    const dir = mkdtempSync(path.join(tmpdir(), "webdac-namespace-"));
+    const written = (description: any) => {
+      writeFileSync(path.join(dir, "package.json"), JSON.stringify({ version: "1.0.0", ...description }));
+      const module: any = { $schema: "https://webda.io/schemas/webda.module.v4.json", models: {} };
+      assert.ok(writeModule(new Compiler(new WebdaProject(dir)), { module, errors: [], namingViolations: [] } as any));
+      return JSON.parse(readFileSync(path.join(dir, "webda.module.json"), "utf-8"));
+    };
+    try {
+      assert.strictEqual(written({ name: "@acme/app" }).namespace, "Acme");
+      assert.strictEqual(written({ name: "app" }).namespace, "Webda");
+      assert.ok(!("namespace" in written({ name: "@acme/app", webda: { namespace: "Shop" } })));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
   @test
   unnamedProjectAndTsconfigWithoutInclude() {
     const dir = mkdtempSync(path.join(tmpdir(), "webdac-unnamed-"));

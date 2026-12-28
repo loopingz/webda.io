@@ -702,6 +702,12 @@ describe("module relations", () => {
   }, 120_000);
   afterAll(() => session?.dispose());
 
+  it("tells the abstract classes", () => {
+    expect(result.module.models["Rel/Owned"].Abstract).toBe(true);
+    // Their subclasses are not, and no key: the other modules stay the same
+    expect(result.module.models["Rel/Draft"]).not.toHaveProperty("Abstract");
+  });
+
   it("records polymorphic target constraints and reference schemas", () => {
     const report = result.module.models["Rel/Report"];
     expect(report.Relations.polymorphicLinks).toEqual([

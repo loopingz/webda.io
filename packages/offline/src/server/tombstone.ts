@@ -84,8 +84,11 @@ export class TombstoneGuard {
         return LANGUAGE_SYMBOLS.has(key) ? undefined : this.refuse(`'${String(key)}'`);
       },
       has: (_, key) => (this.isKept(key) ? Reflect.has(target, key) : this.refuse(`'${String(key)}'`)),
+      // What the class defines is not on the object: telling it says nothing of the attributes
       getOwnPropertyDescriptor: (_, key) =>
-        this.isKept(key) ? Reflect.getOwnPropertyDescriptor(target, key) : this.refuse(`'${String(key)}'`),
+        this.isKept(key) || this.isOfClass(target, key)
+          ? Reflect.getOwnPropertyDescriptor(target, key)
+          : this.refuse(`'${String(key)}'`),
       ownKeys: refuse("the list of the attributes"),
       set: refuse("a write"),
       defineProperty: refuse("a write"),

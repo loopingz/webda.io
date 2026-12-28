@@ -233,6 +233,31 @@ class UnpackedApplicationTest extends WebdaApplicationTest {
   }
 
   @test
+  async namespaceOfTheBuild() {
+    const root = mkdtempSync(join(tmpdir(), "webda-namespace-"));
+    const load = async (namespace?: string) => {
+      writeFileSync(
+        join(root, "webda.module.json"),
+        JSON.stringify({ $schema: "https://webda.io/schemas/webda.module.v4.json", namespace })
+      );
+      const app = new UnpackedApplication(root);
+      await app.load();
+      return app;
+    };
+    try {
+      writeFileSync(join(root, "webda.config.json"), JSON.stringify({ version: 4 }));
+      writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@acme/app", version: "1.0.0" }));
+      const app = await load("Acme");
+      assert.strictEqual(app.getNamespace(), "Acme");
+      assert.strictEqual(app.completeNamespace("Item"), "Acme/Item");
+      // A module built before the namespace was written
+      assert.strictEqual((await load()).getNamespace(), "Webda");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  @test
   async mergeModulesWithoutSchemas() {
     const { __dirname } = getCommonJS(import.meta.url);
     const app: any = new UnpackedApplication(join(__dirname, "..", "..", "test/config.json"));

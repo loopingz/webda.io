@@ -245,15 +245,15 @@ class OperationInputCostTest extends WebdaApplicationTest {
     core.log = (...args: any[]) => logs.push(args);
     try {
       core.checkInputPatterns();
+      core.checkInputPatterns(false);
     } finally {
       core.log = log;
     }
-    assert.deepStrictEqual(logs, [
-      [
-        "WARN",
-        "The pattern ^([a-z]+)*$ in the input of Map.Send can take seconds to refuse a short text: it can match the same text in several ways"
-      ]
-    ]);
+    assert.strictEqual(logs.length, 3);
+    assert.match(logs[1][1], /version of ajv is not known/);
+    assert.deepStrictEqual(logs[0], logs[2]);
+    assert.strictEqual(logs[0][0], "WARN");
+    assert.ok(logs[0][2].split(", ").includes("^([a-z]+)*$ (WebdaDemo/Map.input)"), logs[0][2]);
   }
 
   /** The size of an error does not depend on the length of the names in the body */

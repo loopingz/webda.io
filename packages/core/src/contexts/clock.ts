@@ -29,14 +29,16 @@ let clockContext: ReturnType<typeof createContext>;
 /**
  * Run a synchronous callback, stopped after a time: nothing else than `node:vm` can stop synchronous code
  *
- * It costs about 60 microseconds. The callback cannot use it in turn.
+ * It costs about 60 microseconds.
  * @param timeout - the milliseconds it can take, a positive integer
  * @param callback - the callback, which still runs in the current realm
  * @param expired - gives the error to throw when the time is over
  * @returns what the callback returns
+ * @throws Error when the callback uses it in turn: the clock of the first one would be lost
  */
 export function runWithin<T>(timeout: number, callback: () => T, expired: () => Error): T {
   clockContext ??= createContext({});
+  if (clockContext.run) throw new Error("A callback with a clock cannot start another one");
   clockContext.run = callback;
   try {
     return SCRIPT.runInContext(clockContext, { timeout });

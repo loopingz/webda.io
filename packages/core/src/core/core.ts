@@ -13,7 +13,7 @@ import { ICore, AbstractService, OperationDefinitionInfo } from "./icore.js";
 import { emitCoreEvent } from "../events/events.js";
 import { logOperationRules, verifyOperationRules, type OperationRule } from "./operationrules.js";
 import { matchesAnyPattern } from "./operations.js";
-import { findSlowPatterns } from "../schemas/hooks.js";
+import { findSlowPatterns, isValidationCounted } from "../schemas/hooks.js";
 import { getFeatureFlagRules } from "../services/featureflags.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import { useApplication, useModel, useModelId } from "../application/hooks.js";
@@ -534,21 +534,32 @@ export class Core implements ICore {
   }
 
   /**
-   * Warn about the patterns of the operation inputs that can hold the server: the clock of the validation stops them,
-   * but only the application can correct them
+   * Warn about what makes the clock of the validation the only protection of the server
+   * @param counted - whether the work of the validations is counted
    */
-  protected checkInputPatterns(): void {
-    const schemas = new Map<string, string>();
-    for (const [id, { input }] of Object.entries(useInstanceStorage().operations ?? {})) {
-      const schema = useApplication().getSchema(input);
-      for (const pattern of schema ? findSlowPatterns(schema) : []) {
-        if (!schemas.has(pattern)) schemas.set(pattern, id);
-      }
-    }
-    for (const [pattern, id] of schemas) {
+  protected checkInputPatterns(counted: boolean = isValidationCounted()): void {
+    if (!counted) {
       this.log(
         "WARN",
-        `The pattern ${pattern} in the input of ${id} can take seconds to refuse a short text: it can match the same text in several ways`
+        "The installed version of ajv is not known: each validation of an input has a clock, and is a bit slower"
+      );
+    }
+    const application = useApplication();
+    const schemas = new Set<string>(Object.values(useInstanceStorage().operations ?? {}).map(({ input }) => input));
+    // Written by other ways than the operations, like a synchronization
+    for (const model of Object.keys(application.getModels())) schemas.add(model);
+    const patterns = new Map<string, string>();
+    for (const name of schemas) {
+      const schema = application.getSchema(name);
+      for (const pattern of schema ? findSlowPatterns(schema) : []) {
+        if (!patterns.has(pattern)) patterns.set(pattern, name);
+      }
+    }
+    if (patterns.size > 0) {
+      this.log(
+        "WARN",
+        "These patterns repeat a group: check that a text can only match them in one way, or a short text can hold the server until the clock of the validation stops it:",
+        [...patterns].map(([pattern, name]) => `${pattern} (${name})`).join(", ")
       );
     }
   }

@@ -340,19 +340,20 @@ parameter over 1,024 characters too, and fewer errors are listed when they excee
 
 ### Time of the validation
 
-The process answers nothing else while it validates an input against its schema, so what the validations of a request can
-take is limited, all together, on every transport and in `Sync.Push` (each message of a streamed input has its own limits):
+The process answers nothing else while it validates an input against its schema. What is promised: the validations of the
+inputs of a request, on every transport and in `Sync.Push`, hold the process for `maxValidationTime` at most, 1 second by
+default. A clock stops them: the answer is a `503` with the code `BUSY` (`UNAVAILABLE` over gRPC). Each message of a streamed
+input has its own time.
 
-- the values checked against a definition (`$ref`) and the errors are counted, and an input that needs more than
-  10,000,000 of them is a `400` (`The input takes too much work to validate`). A recursive type with a union reaches it
-  with a few dozen levels, when several branches of the union each hold the type again: give them a property that tells
-  them apart, and put the recursion in one branch;
-- an input with more than 100,000 errors is a `400`;
-- a clock stops the validation after 1 second: a `503` with the code `BUSY` (`UNAVAILABLE` over gRPC). It is for the
-  patterns that backtrack, and for a server that is too slow. A short validation has no clock, and costs what it did.
+- Only a small input, checked by a schema that is proven to be fast, has no clock, and costs what it did. For the others the
+  clock costs less than a tenth of a millisecond.
+- The references (`$ref`) that are followed, the items, the names and the characters read are counted, and an input that needs
+  more than 10,000,000 of them is a `400` (`The input takes too much work to validate`). A recursive type with a union reaches
+  one of the two limits with about 20 levels, when several branches of the union each hold the type again: give them a property that
+  tells them apart, and put the recursion in one branch.
+- An input with tens of thousands of errors can be stopped by the clock before they are all listed.
 
-The parameters of the services, and the other values of the application, have no limit. Change the time, and the
-10,000,000 in proportion, with one parameter:
+Change the time, and the 10,000,000 in proportion, with one parameter:
 
 ```json
 {
@@ -362,12 +363,18 @@ The parameters of the services, and the other values of the application, have no
 }
 ```
 
+The parameters of the services have no limit. The values that a service validates itself (`validateSchema`,
+`validateModelSchema`) have the same limits: in a request, they share the time of its inputs.
+
 **Patterns.** Until the clock stops it, a `@pattern` that can match the same text in several ways holds the server with a
-text of 30 characters: `^([a-z]+)*$`, `^(\w+\s?)*$`. The start logs a warning with each such pattern found in the input of an
-operation. Write it so that each character can only be matched in one way: `^[a-z]*$`, `^\w+(\s\w+)*$`. The time of a
-pattern like `^[^@]+@[^@]+\.[^@]+$`, or of one without `^`, grows with the square of the text: there is no warning, and the clock
-stops it with a text of tens of thousands of characters. `@maxLength` does not protect a pattern: both are checked, to answer all
-the errors.
+text of 30 characters: `^([a-z]+)*$`, `^(\w+\s?)*$`. The start logs a warning with the patterns of the operation inputs and of the
+models that repeat a group, as these can: check that each character can only be matched in one way (`^[a-z]+(-[a-z]+)*$` is
+right), or write them so (`^[a-z]*$`, `^\w+(\s\w+)*$`). The time of a pattern like `^[^@]+@[^@]+\.[^@]+$`, or of one without
+`^`, grows with the square of the text or more: there is no warning, and the clock stops it with a text of tens of thousands of
+characters. `@maxLength` does not protect a pattern: both are checked, to answer all the errors.
+
+A pattern has no clock on a small text when it is made of characters and classes with their quantifiers, between `^` and `$`,
+with one repetition without limit: `^[a-zA-Z0-9_]+$`, `^\d{4}-\d{2}$`.
 
 ## Operation lifecycle and transactions
 

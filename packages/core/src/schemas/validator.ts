@@ -1,8 +1,8 @@
-import { _, Ajv, type KeywordCxt } from "ajv";
+import { _, Ajv, type Code, type CodeOptions, type KeywordCxt, type Name, type ValidateFunction } from "ajv";
 import addFormats from "ajv-formats";
 import equalModule from "ajv/dist/runtime/equal.js";
-import { measurePattern } from "./patterncost.js";
-import { countErrors, countPatternWork, countWork, escapeName } from "./validationbudget.js";
+import { isLinearPattern } from "./patterncost.js";
+import { countName, countWork, workOf } from "./validationbudget.js";
 
 /**
  * The comparison Ajv uses: the default export of a CommonJS module
@@ -10,94 +10,43 @@ import { countErrors, countPatternWork, countWork, escapeName } from "./validati
 const equal = ((equalModule as any).default ?? equalModule) as (a: unknown, b: unknown) => boolean;
 
 /**
- * Steps of a pattern that take as long as a unit of work
+ * The formats of `ajv-formats` that take a time in proportion with the text. The others are only checked with a clock
  */
-const STEPS_PER_WORK = 10;
+const LINEAR_FORMATS = new Set([
+  "date",
+  "time",
+  "date-time",
+  "uuid",
+  "email",
+  "int32",
+  "int64",
+  "float",
+  "double",
+  "password",
+  "binary"
+]);
 
 /**
- * Changes of the code Ajv generates: the first of them is needed for the limits to apply
+ * Levels of a value that are written to find the duplicates
  */
-const REWRITES: [RegExp, string][] = [
-  // Count the calls: the branches of a recursive union each validate the values below again
-  [/(function \w+\(data, \{.*?\}=\{\}\)\{)/g, "$1self.countWork(1);"],
-  // The path of an error, of a reference and of the branch of a union holds the names of the input
-  [/(\w+)\.replace\(\/~\/g, "~0"\)\.replace\(\/\\\/\/g, "~1"\)/g, "self.escapeName($1)"],
-  [
-    /if\(vErrors === null\)\{vErrors = \[(\w+)\];\}else \{vErrors\.push\(\1\);\}/g,
-    "vErrors = self.addError(vErrors, $1);"
-  ],
-  // Copied for each item of an array that has errors
-  [
-    /vErrors = vErrors === null \? ([\w.]+)\.errors : vErrors\.concat\(\1\.errors\);/g,
-    "vErrors = self.addErrors(vErrors, $1.errors);"
-  ],
-  [
-    /if\(vErrors !== null\)\{if\((\w+)\)\{vErrors\.length = \1;\}else \{vErrors = null;\}\}/g,
-    "vErrors = self.keepErrors(vErrors, $1);"
-  ]
-];
-
-/**
- * What the generated code calls
- */
-const RUNTIME = {
-  countWork,
-  countPatternWork,
-  escapeName,
-  /**
-   * Add an error
-   * @param errors - the errors, null when there is none
-   * @param error - the error
-   * @returns the errors
-   */
-  addError(errors: unknown[] | null, error: unknown): unknown[] {
-    countWork(1);
-    countErrors(1);
-    if (errors === null) return [error];
-    errors.push(error);
-    return errors;
-  },
-  /**
-   * Add the errors of a definition
-   * @param errors - the errors, null when there is none
-   * @param added - the ones to add, not used by the definition anymore
-   * @returns the errors
-   */
-  addErrors(errors: unknown[] | null, added: unknown[]): unknown[] {
-    if (errors === null) return added;
-    countWork(added.length);
-    for (const error of added) errors.push(error);
-    return errors;
-  },
-  /**
-   * Release the errors of the refused branches of a union
-   * @param errors - the errors, null when there is none
-   * @param length - the number of the ones to keep
-   * @returns the errors
-   */
-  keepErrors(errors: unknown[] | null, length: number): unknown[] | null {
-    if (errors === null) return null;
-    countErrors(length - errors.length);
-    if (length === 0) return null;
-    errors.length = length;
-    return errors;
-  },
-  findDuplicates
-};
+const MAX_CANONICAL_DEPTH = 100;
 
 /**
  * Write a value so that two equal ones, for Ajv, are written the same way
  * @param value - the value
- * @returns the text: values that do not come from JSON can share it without being equal
+ * @param depth - the levels above it
+ * @returns the text: values that do not come from JSON, or are deep, can share it without being equal
  */
-function canonical(value: unknown): string {
+function canonical(value: unknown, depth: number = 0): string {
   countWork(0.1);
   if (typeof value === "string") return JSON.stringify(value);
   if (typeof value !== "object" || value === null) return String(value === 0 ? 0 : value);
-  if (Array.isArray(value)) return `[${value.map(canonical).join()}]`;
+  if (depth === MAX_CANONICAL_DEPTH) return "...";
+  if (Array.isArray(value)) return `[${value.map(item => canonical(item, depth + 1)).join()}]`;
+  if (value instanceof Date) return `Date ${value.getTime()}`;
   if (![Object.prototype, null].includes(Object.getPrototypeOf(value))) return "{}";
   const keys = Object.keys(value).sort();
-  return `{${keys.map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join()}}`;
+  return `{${keys.map(key => `${JSON.stringify(key)}:${canonical(value[key], depth + 1)}`).join()}}`;
 }
 
 /**
@@ -141,70 +90,205 @@ function areScalars(items: any): boolean {
 }
 
 /**
- * Compile a pattern: one that can backtrack asks for a clock when its text is long
- * @param pattern - the compiled pattern
- * @returns the pattern itself when it takes a time in proportion with the text
+ * Change the code generated for a keyword
+ * @param ajv - the instance
+ * @param keyword - the keyword
+ * @param change - generates the code, given what generates the one of Ajv
  */
-function limitPattern(pattern: RegExp): { test(text: string): boolean; toString(): string } {
-  const { degree } = measurePattern(pattern.source, pattern.flags);
-  if (degree === 1) return pattern;
-  return {
-    test: (text: string) => {
-      // 1 ** Infinity is not a number
-      countPatternWork(degree === Infinity ? Infinity : text.length ** degree / STEPS_PER_WORK);
-      return pattern.test(text);
-    },
-    // Ajv keeps one pattern for each text
-    toString: () => pattern.toString()
-  };
+function changeKeyword(ajv: Ajv, keyword: string, change: (cxt: KeywordCxt, generate: () => void) => void): void {
+  const definition = ajv.getKeyword(keyword) as { code: (cxt: KeywordCxt, ...options: unknown[]) => void };
+  const { code } = definition;
+  definition.code = (cxt, ...options) => change(cxt, () => code(cxt, ...options));
 }
+
+/**
+ * Count the work of the keywords that read the input again, or the whole of it: the other ones, for a value, do not take
+ * longer than the schema is long
+ * @param ajv - the instance
+ */
+function countKeywords(ajv: Ajv): void {
+  /**
+   * Count a work before the one of some keywords
+   * @param keywords - the keywords
+   * @param work - gives the work, from the value
+   */
+  const countBefore = (keywords: string[], work: (data: Name) => Code) => {
+    for (const keyword of keywords) {
+      changeKeyword(ajv, keyword, (cxt, generate) => {
+        if (!cxt.$data) cxt.gen.code(_`${cxt.gen.scopeValue("func", { ref: countWork })}(${work(cxt.data)})`);
+        generate();
+      });
+    }
+  };
+  // The branches of a recursive union each validate the values below again
+  countBefore(["$ref"], () => _`1`);
+  countBefore(["items", "additionalItems", "contains", "uniqueItems"], data => _`${data}.length`);
+  countBefore(["pattern", "format", "maxLength", "minLength"], data => _`${data}.length / 8`);
+  for (const keyword of ["additionalProperties", "patternProperties", "propertyNames"]) {
+    changeKeyword(ajv, keyword, (cxt, generate) => {
+      const { gen } = cxt;
+      const { forIn } = gen;
+      const count = gen.scopeValue("func", { ref: countName });
+      gen.forIn = (name, value, body, kind) =>
+        forIn.call(
+          gen,
+          name,
+          value,
+          (key: Name) => {
+            gen.code(_`${count}(${key})`);
+            body(key);
+          },
+          kind
+        );
+      generate();
+      gen.forIn = forIn;
+    });
+  }
+}
+
+/**
+ * A schema with each keyword whose work is counted, and an input for it
+ */
+const SAMPLE = {
+  schema: {
+    properties: {
+      list: { type: "array", items: { $ref: "#/definitions/Text" }, contains: { type: "string" }, uniqueItems: true },
+      pair: { type: "array", items: [{ type: "number" }], additionalItems: { type: "number" } },
+      map: {
+        type: "object",
+        additionalProperties: { type: "number" },
+        patternProperties: { "^x": { type: "number" } },
+        propertyNames: { type: "string" }
+      }
+    },
+    definitions: {
+      Text: { type: "string", pattern: "a", format: "date", minLength: 1, maxLength: 9, not: { $ref: "#" } }
+    }
+  },
+  input: { list: ["12345678", "abcdefgh"], pair: [1, 2], map: { x: 1, y: 2 } },
+  work: 28.2
+};
+
+/**
+ * The instances that do not count all the work
+ */
+const uncounted = new WeakSet<Ajv>();
 
 /**
  * Create the Ajv instance of the client inputs, whose validation can be limited
  *
- * Some parts of the code Ajv generates take a time, or a memory, out of proportion with the input. They are replaced,
- * and the rest counts its work. The errors, and their order, are the same.
+ * It counts its work, and `uniqueItems` follows the size of the array. The errors, and their order, are the ones of Ajv.
+ * @param code - options of the generated code
  * @returns the instance
  */
-export function createAjv(): Ajv {
-  const ajv = new Ajv({
-    allErrors: true,
-    strict: false,
-    allowUnionTypes: true,
-    code: {
-      process: code => {
-        const [counted, ...others] = REWRITES;
-        const result = code.replace(...counted);
-        // Another version of Ajv: every validation has a clock
-        const start = result === code ? "self.countPatternWork(Infinity);" : "";
-        return others
-          .reduce((text, rewrite) => text.replace(...rewrite), result)
-          .replace("let vErrors = null;", `$&${start}`);
-      },
-      regExp: Object.assign((pattern: string, flags: string) => limitPattern(new RegExp(pattern, flags)) as RegExp, {
-        code: "new RegExp"
-      })
-    }
-  });
-  Object.assign(ajv, RUNTIME);
+export function createAjv(code?: CodeOptions): Ajv {
+  const ajv = new Ajv({ allErrors: true, strict: false, allowUnionTypes: true, code });
   // When content is generated
   ajv.addKeyword("$generated");
   addFormats.default(ajv);
-  for (const [name, format] of Object.entries(ajv.formats)) {
-    if (!(format instanceof RegExp)) continue;
-    const limited = limitPattern(format);
-    if (limited !== format) ajv.addFormat(name, text => limited.test(text));
-  }
-  const uniqueItems = ajv.getKeyword("uniqueItems") as { code: (cxt: KeywordCxt) => void };
-  const { code } = uniqueItems;
-  uniqueItems.code = cxt => {
+  changeKeyword(ajv, "uniqueItems", (cxt, generate) => {
     if (cxt.$data || !cxt.schema || areScalars(cxt.parentSchema.items)) {
-      code(cxt);
+      generate();
       return;
     }
-    const found = cxt.gen.const("found", _`self.findDuplicates(${cxt.data})`);
+    const found = cxt.gen.const("found", _`${cxt.gen.scopeValue("func", { ref: findDuplicates })}(${cxt.data})`);
     cxt.setParams({ i: _`${found}.i`, j: _`${found}.j` });
     cxt.fail(_`${found} !== undefined`);
-  };
+  });
+  countKeywords(ajv);
+  if (workOf(ajv.compile(SAMPLE.schema), SAMPLE.input).toFixed(1) !== SAMPLE.work.toFixed(1)) uncounted.add(ajv);
   return ajv;
+}
+
+/**
+ * Whether an instance counts its work. A version of Ajv that is not known can generate the code in another way: each
+ * validation then has a clock, that is its only sure limit
+ * @param ajv - the instance
+ * @returns true when it does
+ */
+export function countsWork(ajv: Ajv): boolean {
+  return !uncounted.has(ajv);
+}
+
+/**
+ * Whether a keyword can take a time that neither what is counted nor the size of the schema limits
+ * @param ajv - the instance
+ * @param keyword - the keyword
+ * @param value - its value
+ * @returns true when it is not proven that it cannot
+ */
+function canBeSlow(ajv: Ajv, keyword: string, value: unknown): boolean {
+  switch (keyword) {
+    case "pattern":
+      return typeof value === "string" && !isLinearPattern(value);
+    case "patternProperties":
+      return !Object.keys(Object(value)).every(isLinearPattern);
+    case "format":
+      return typeof value === "string" && value in ajv.formats && !LINEAR_FORMATS.has(value);
+    // They list the names of the value, for each object they compare it with
+    case "minProperties":
+    case "maxProperties":
+      return typeof value === "number";
+    case "const":
+      return typeof value === "object" && value !== null;
+    case "enum":
+      return Array.isArray(value) && value.some(item => typeof item === "object" && item !== null);
+    default:
+      return false;
+  }
+}
+
+/**
+ * The keywords whose value is a schema for each name, and not a schema
+ */
+const NAMED_SCHEMAS = ["properties", "definitions", "$defs"];
+
+/**
+ * Count the values a schema is made of, the ones of its definitions once for each reference: Ajv can write them there
+ * @param ajv - the instance that compiled it
+ * @param schema - the schema
+ * @returns their number; Infinity when a part of the schema can be slow
+ */
+function measureSchema(ajv: Ajv, schema: any): number {
+  const sizes = new Map<unknown, number>();
+  const references: string[] = [];
+  /**
+   * Count the values of a part of the schema
+   * @param part - the part
+   * @param named - whether its keys are names, and not keywords
+   * @returns their number
+   */
+  const measure = (part: unknown, named: boolean = false): number => {
+    if (typeof part !== "object" || part === null) return 1;
+    let size = 1;
+    for (const [keyword, value] of Object.entries(part)) {
+      if (!named && canBeSlow(ajv, keyword, value)) return Infinity;
+      if (typeof value === "string") {
+        if (keyword === "$ref") references.push(value);
+        // The references below are relative to it
+        if (keyword === "$id" && part !== schema) return Infinity;
+      }
+      size += measure(value, !named && NAMED_SCHEMAS.includes(keyword));
+    }
+    sizes.set(part, size);
+    return size;
+  };
+  let total = measure(schema);
+  for (const reference of references) {
+    if (reference === "#") continue;
+    const target = /^#\/(definitions|\$defs)\/([^/~%]+)$/.exec(reference);
+    // Anywhere else, it was not measured
+    total += (target && sizes.get(schema[target[1]]?.[target[2]])) || Infinity;
+  }
+  return total;
+}
+
+/**
+ * The most that a compiled schema does for each unit of work it counts
+ * @param ajv - the instance that compiled it
+ * @param validate - the compiled schema
+ * @returns the size of the schema, Infinity when it can be slow
+ */
+export function getSchemaSize(ajv: Ajv, validate: ValidateFunction): number {
+  return uncounted.has(ajv) ? Infinity : measureSchema(ajv, validate.schema);
 }

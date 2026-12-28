@@ -1,4 +1,4 @@
-import type { Ajv, ErrorObject } from "ajv";
+import type { Ajv, ErrorObject, ValidateFunction } from "ajv";
 import { useApplication, useModelId } from "../application/hooks.js";
 import type { Model } from "@webda/models";
 import { JSONUtils } from "@webda/utils";
@@ -6,9 +6,9 @@ import { JSONSchema7 } from "json-schema";
 import { useLog } from "@webda/workout";
 import { useContext } from "../contexts/execution.js";
 import { getMarkdownBudget } from "../contexts/markdownbudget.js";
-import { measurePattern } from "./patterncost.js";
+import { isLinearPattern, repeatsGroup } from "./patterncost.js";
 import { validateWithin } from "./validationbudget.js";
-import { createAjv } from "./validator.js";
+import { countsWork, createAjv, getSchemaSize } from "./validator.js";
 
 /**
  * No schema result type definition
@@ -37,6 +37,25 @@ function getAjv(): Ajv & { rawSchema: Record<string, JSONSchema7> } {
  * Number of validation errors listed in an error: an input can hold millions of them
  */
 export const MAX_VALIDATION_ERRORS = 100;
+
+/**
+ * A compiled schema, and its size
+ */
+type CompiledSchema = {
+  /**
+   * Validates a value
+   */
+  validate: ValidateFunction;
+  /**
+   * The most it does for each unit of work it counts
+   */
+  size: number;
+};
+
+/**
+ * The schemas already used, by name: finding them in Ajv takes longer than counting the work of a small input
+ */
+const compiledSchemas = new Map<string, CompiledSchema>();
 
 /**
  * Copy from https://github.com/ajv-validator/ajv/blob/master/lib/runtime/validation_error.ts
@@ -107,6 +126,8 @@ export function validateModelSchema(
  */
 export function registerSchema(name: string, schema: object, replace: boolean = false): void {
   const ajv = getAjv();
+  // The others can refer to it
+  compiledSchemas.clear();
   if (replace) {
     ajv.removeSchema(name);
     ajv.removeSchema(name + "?");
@@ -143,6 +164,8 @@ export function validateSchema(
     }
     schema += "?";
   }
+  const known = compiledSchemas.get(schema);
+  if (known) return validateCompiled(known, object);
   if (!ajv.rawSchema[schema]) {
     // Lazily register from the application schema registry
     const baseSchema = schema.endsWith("?") ? schema.slice(0, -1) : schema;
@@ -166,7 +189,23 @@ export function validateSchema(
   if (!ajv.rawSchema[schema]) {
     throw new Error(`Schema not found: ${schema}`);
   }
-  const errors = validateWithin(ajv.getSchema(schema), object, () => getMarkdownBudget(useContext()).validation);
+  const validate = ajv.getSchema(schema);
+  const compiled = { validate, size: getSchemaSize(ajv, validate) };
+  compiledSchemas.set(schema, compiled);
+  return validateCompiled(compiled, object);
+}
+
+/**
+ * Validate a value within the budget of the request
+ * @param compiled - the compiled schema
+ * @param compiled.validate - validates a value
+ * @param compiled.size - the size of the schema
+ * @param object - the value
+ * @returns true
+ * @throws ValidationError when the object does not match the schema
+ */
+function validateCompiled({ validate, size }: CompiledSchema, object: unknown): SchemaValidResult {
+  const errors = validateWithin(validate, size, object, () => getMarkdownBudget(useContext()).validation);
   if (errors) {
     throw new ValidationError(errors);
   }
@@ -186,7 +225,15 @@ export function validateSchemaDefinition(schema: JSONSchema7, object: any): void
 }
 
 /**
- * List the patterns of a schema that can take a time out of proportion with the text: more than its square
+ * Whether the work of the validations can be counted, with the installed version of Ajv
+ * @returns false when the clock is their only limit
+ */
+export function isValidationCounted(): boolean {
+  return countsWork(getAjv());
+}
+
+/**
+ * List the patterns of a schema that repeat a group: a short text can take them seconds
  * @param schema - the schema
  * @returns the patterns
  */
@@ -201,14 +248,7 @@ export function findSlowPatterns(schema: object): string[] {
     if (typeof pattern === "string") patterns.add(pattern);
     if (typeof patternProperties === "object") Object.keys(patternProperties).forEach(name => patterns.add(name));
   }
-  return [...patterns].filter(pattern => {
-    try {
-      return measurePattern(new RegExp(pattern, "u").source).degree > 2;
-    } catch {
-      // Not a pattern: Ajv says it with the first validation
-      return false;
-    }
-  });
+  return [...patterns].filter(pattern => !isLinearPattern(pattern) && repeatsGroup(pattern));
 }
 
 /**

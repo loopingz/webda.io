@@ -11,20 +11,24 @@ export const DEFAULT_MAX_VALIDATION_TIME = 1000;
 
 /**
  * Work the validation of the inputs of a request can take with the default time: the values checked against a
- * definition, the errors, the items compared. It takes less than half of the time on a recent laptop
+ * definition, the items compared. The clock comes first on a slow server
  */
 export const MAX_VALIDATION_WORK = 1e7;
 
 /**
- * Errors a validation can hold in memory
+ * Work of the validations that have no clock, which costs more than the validation of a small input
  */
-export const MAX_COLLECTED_ERRORS = 100_000;
+export const FREE_VALIDATION_WORK = 2000;
 
 /**
- * Work under which a validation has no clock, which costs more than the validation of a small input: less than a
- * millisecond
+ * The same, times the size of the schema: the most that is really done
  */
-export const FREE_VALIDATION_WORK = 10_000;
+const MAX_FREE_STEPS = 1e7;
+
+/**
+ * Characters of the names of the inputs that have no clock: they are in the path of each error below
+ */
+const MAX_FREE_NAME = 100;
 
 /**
  * The longest timeout `node:vm` takes, in milliseconds
@@ -65,113 +69,51 @@ const NEEDS_CLOCK = new Error("The validation needs a clock");
 const TOO_MUCH_WORK = new Error("The validation takes too much work");
 
 /**
- * What a validation does, and can do
+ * What the current validation, which is synchronous, does and can do. It has no limit outside of {@link validateWithin}:
+ * for the values of the application, and for the schemas, that Ajv validates when they are added
  */
-type Meter = {
-  /**
-   * The work done
-   */
-  work: number;
+const meter = {
   /**
    * The work it can do
    */
-  maxWork: number;
+  left: Infinity,
   /**
-   * The errors in memory: the ones of a refused branch of a union are released
+   * What is thrown once it is done
    */
-  errors: number;
-  /**
-   * The errors it can hold
-   */
-  maxErrors: number;
-  /**
-   * Whether it runs without clock
-   */
-  free: boolean;
+  over: TOO_MUCH_WORK
 };
-
-/**
- * The meter of the current validation, which is synchronous. It has no limit outside of {@link validateWithin}: for the
- * values of the application, and for the schemas, that Ajv validates when they are added
- */
-const meter: Meter = { work: 0, maxWork: Infinity, errors: 0, maxErrors: Infinity, free: false };
-
-/**
- * Length up to which escaping a name costs less than remembering it
- */
-const SHORT_NAME = 64;
-
-/**
- * The long names escaped by the current validation
- */
-const escapedNames = new Map<string, string>();
-
-/**
- * Give limits to the next validation
- * @param maxWork - the work it can do
- * @param maxErrors - the errors it can hold
- * @param free - whether it runs without clock
- */
-function startMeter(maxWork: number, maxErrors: number, free: boolean): void {
-  meter.work = 0;
-  meter.maxWork = maxWork;
-  meter.errors = 0;
-  meter.maxErrors = maxErrors;
-  meter.free = free;
-}
-
-/**
- * Remove the limits, and what the validation remembers. The clock does not let the validation it stops do it
- * @returns the work the validation did
- */
-function stopMeter(): number {
-  const { work } = meter;
-  if (escapedNames.size > 0) escapedNames.clear();
-  startMeter(Infinity, Infinity, false);
-  return work;
-}
 
 /**
  * Count the work of the current validation
  * @param work - the work it is about to do
  */
 export function countWork(work: number): void {
-  if ((meter.work += work) > meter.maxWork) throw meter.free ? NEEDS_CLOCK : TOO_MUCH_WORK;
+  if ((meter.left -= work) < 0) throw meter.over;
 }
 
 /**
- * Count the work of a pattern that can backtrack: an overestimate, that never refuses an input but asks for a clock
- * @param work - the most work it can do
- */
-export function countPatternWork(work: number): void {
-  if (meter.free) countWork(work);
-}
-
-/**
- * Count the errors the current validation adds, or releases when negative
- * @param errors - their number
- */
-export function countErrors(errors: number): void {
-  if ((meter.errors += errors) > meter.maxErrors) {
-    throw new ValidationTooComplex(`The input has more than ${meter.maxErrors} validation errors`);
-  }
-}
-
-/**
- * Escape a name for a JSON pointer: once in a validation when it is long, as each error and each reference below asks
- * for it
+ * Count the work of the current validation on a name of an object
  * @param name - the name
- * @returns the escaped name
  */
-export function escapeName(name: string): string {
-  if (name.length <= SHORT_NAME) return name.replace(/~/g, "~0").replace(/\//g, "~1");
-  let escaped = escapedNames.get(name);
-  if (escaped === undefined) {
-    countWork(name.length / 10);
-    escaped = /[~/]/.test(name) ? name.replace(/~/g, "~0").replace(/\//g, "~1") : name;
-    escapedNames.set(name, escaped);
+export function countName(name: string): void {
+  countWork(name.length > MAX_FREE_NAME ? Math.max(name.length / 8, meter.over === NEEDS_CLOCK ? Infinity : 0) : 1);
+}
+
+/**
+ * Measure the work a validation counts, without limit
+ * @param validate - the compiled schema
+ * @param value - the value to validate
+ * @returns the work
+ */
+export function workOf(validate: ValidateFunction, value: unknown): number {
+  const limit = 1e9;
+  meter.left = limit;
+  try {
+    validate(value);
+    return limit - meter.left;
+  } finally {
+    meter.left = Infinity;
   }
-  return escaped;
 }
 
 /**
@@ -188,8 +130,8 @@ function run(validate: ValidateFunction, value: unknown): Partial<ErrorObject>[]
     validate.errors = null;
     return errors;
   } catch (err) {
-    // A pattern keeps the places it can go back to on a stack, that a long text fills
-    if (err instanceof RangeError) throw new ValidationTooComplex("The input is too long to validate");
+    // Each level of the value takes a part of the stack, and so does each place a pattern can go back to in a long text
+    if (err instanceof RangeError) throw new ValidationTooComplex("The input is too deep or too long to validate");
     throw err;
   }
 }
@@ -197,7 +139,7 @@ function run(validate: ValidateFunction, value: unknown): Partial<ErrorObject>[]
 /**
  * What the validation of the inputs of a request can take, all together
  *
- * A short validation spends nothing: see {@link validateWithin}.
+ * A small input spends nothing: see {@link validateWithin}.
  */
 export class ValidationBudget {
   /**
@@ -221,7 +163,7 @@ export class ValidationBudget {
   private work: number = this.maxWork;
 
   /**
-   * Whether the request already validated something long: the next inputs have less than the whole budget
+   * Whether the request already validated something with a clock: the next inputs have less than the whole budget
    * @returns true when it did
    */
   get spent(): boolean {
@@ -249,7 +191,7 @@ export class ValidationBudget {
     if (timeout <= 0) throw this.outOfTime();
     const shared = this.spent;
     const start = performance.now();
-    startMeter(this.work, MAX_COLLECTED_ERRORS, false);
+    meter.left = this.work;
     try {
       return runWithin(
         timeout,
@@ -263,7 +205,8 @@ export class ValidationBudget {
         : new ValidationTooComplex("The input takes too much work to validate");
     } finally {
       this.time -= performance.now() - start;
-      this.work = Math.max(0, this.work - stopMeter());
+      this.work = Math.max(0, meter.left);
+      meter.left = Infinity;
     }
   }
 
@@ -281,9 +224,10 @@ export class ValidationBudget {
 /**
  * Validate a value that can come from a client
  *
- * It starts without clock, and starts again with the one of the request when it is not a short one: a validation changes
- * nothing.
+ * It has the clock of the request. Only a small input ends without, when nothing in the schema can be slow: it starts
+ * again with the clock past a small work, as a validation changes nothing.
  * @param validate - the compiled schema
+ * @param size - the most it does for each unit of work it counts, Infinity when it can be slow
  * @param value - the value to validate
  * @param getBudget - gives the budget of the request
  * @returns the errors, undefined when the value is valid
@@ -292,16 +236,21 @@ export class ValidationBudget {
  */
 export function validateWithin(
   validate: ValidateFunction,
+  size: number,
   value: unknown,
   getBudget: () => ValidationBudget
 ): Partial<ErrorObject>[] | undefined {
-  startMeter(FREE_VALIDATION_WORK, Infinity, true);
-  try {
-    return run(validate, value);
-  } catch (err) {
-    if (err !== NEEDS_CLOCK) throw err;
-  } finally {
-    stopMeter();
+  if (size * FREE_VALIDATION_WORK <= MAX_FREE_STEPS) {
+    meter.left = FREE_VALIDATION_WORK;
+    meter.over = NEEDS_CLOCK;
+    try {
+      return run(validate, value);
+    } catch (err) {
+      if (err !== NEEDS_CLOCK) throw err;
+    } finally {
+      meter.left = Infinity;
+      meter.over = TOO_MUCH_WORK;
+    }
   }
   return getBudget().validate(validate, value);
 }

@@ -3,20 +3,21 @@ import { Ajv, type ValidateFunction } from "ajv";
 import addFormats from "ajv-formats";
 import * as assert from "assert";
 import { runWithInstanceStorage } from "../core/instancestorage.js";
+import { runWithin } from "../contexts/clock.js";
 import { runWithContext } from "../contexts/execution.js";
 import { getMarkdownBudget } from "../contexts/markdownbudget.js";
 import { withValidationClock } from "../test/validation.js";
 import { registerSchema, validateSchema, validateSchemaDefinition, ValidationError } from "./hooks.js";
 import {
   FREE_VALIDATION_WORK,
-  MAX_COLLECTED_ERRORS,
   MAX_VALIDATION_WORK,
   ValidationBudget,
   ValidationTimeout,
   ValidationTooComplex,
-  validateWithin
+  validateWithin,
+  workOf
 } from "./validationbudget.js";
-import { createAjv, findDuplicates } from "./validator.js";
+import { countsWork, createAjv, findDuplicates, getSchemaSize } from "./validator.js";
 
 const NODE = {
   type: "object",
@@ -76,21 +77,42 @@ function budgetOf(time: number = 2 ** 31 - 1): ValidationBudget {
 }
 
 /**
- * The work of a validation
- * @param validate - the compiled schema
- * @param value - the value
- * @returns the work it spends
+ * A budget that must not be asked for
  */
-function workOf(validate: ValidateFunction, value: unknown): number {
-  const budget = budgetOf();
-  budget.validate(validate, value);
-  return MAX_VALIDATION_WORK - budget["work"];
-}
+const noClock = () => assert.fail("It has a clock");
 
 @suite
 class ValidatorTest {
   /** The instance of the test */
   ajv = createAjv();
+
+  /**
+   * Validate a value like the input of a request
+   * @param validate - the compiled schema
+   * @param value - the value
+   * @param getBudget - gives the budget of the request
+   * @returns the errors
+   */
+  run(validate: ValidateFunction, value: unknown, getBudget: () => ValidationBudget = () => budgetOf()) {
+    return validateWithin(validate, getSchemaSize(this.ajv, validate), value, getBudget);
+  }
+
+  /**
+   * Whether the validation of a value has a clock
+   * @param schema - the schema
+   * @param value - the value
+   * @param ajv - the instance
+   * @returns true when it does
+   */
+  hasClock(schema: any, value: unknown, ajv = this.ajv): boolean {
+    let clocks = 0;
+    const validate = ajv.compile(schema);
+    validateWithin(validate, getSchemaSize(ajv, validate), value, () => {
+      clocks++;
+      return budgetOf();
+    });
+    return clocks === 1;
+  }
 
   /** The errors, and their order, are the ones of Ajv */
   @test
@@ -142,7 +164,7 @@ class ValidatorTest {
       const errors = expected(value) ? undefined : expected.errors;
       const before = JSON.stringify(value);
       for (const actual of [
-        validateWithin(validate, value, () => budgetOf()),
+        this.run(validate, value),
         budgetOf().validate(validate, value),
         // Without limit
         validate(value) ? undefined : validate.errors
@@ -153,84 +175,131 @@ class ValidatorTest {
     }
   }
 
-  /** Every place Ajv generates that the limits need is replaced */
+  /** The work is counted whatever the form of the generated functions, or every validation has a clock */
   @test
-  generatedCode() {
-    const process = (this.ajv.opts.code as any).process as (code: string) => string;
-    let code = "";
-    (this.ajv.opts.code as any).process = (text: string) => {
-      const result = process(text);
-      code += result;
-      return result;
-    };
-    this.ajv.compile({
-      type: "object",
-      properties: { nodes: { ...NODES, uniqueItems: true } },
-      additionalProperties: { anyOf: [{ $ref: "#/definitions/Node" }, { type: "string" }] },
-      definitions: { Node: NODE }
-    });
-    assert.ok(code.includes("self.countWork(1)"));
-    for (const replaced of [".replace(/~/g", "vErrors.push(", ".concat(", "vErrors.length = ", "countPatternWork"]) {
-      assert.ok(!code.includes(replaced), replaced);
+  unknownGeneratedCode() {
+    const header = /function (\w+)\(data, \{.*?\}=\{\}\)\{/;
+    const start = "const {instancePath='',parentData,parentDataProperty,rootData=data}=options||{};";
+    let changed = 0;
+    for (const code of [
+      { es5: true },
+      { lines: true },
+      {
+        process: (text: string) =>
+          text.replace(header, (_, name) => {
+            changed++;
+            return `function ${name}(data, options){${start}`;
+          })
+      }
+    ]) {
+      const ajv = createAjv(code);
+      assert.ok(countsWork(ajv));
+      assert.strictEqual(workOf(ajv.compile(NODES), Array(10).fill({})), 20);
+      assert.strictEqual(this.hasClock(NODES, [{}], ajv), false);
+      assert.strictEqual(this.hasClock(NODES, Array(FREE_VALIDATION_WORK).fill({}), ajv), true);
     }
-    // A version of Ajv that starts its functions in another way: every validation has a clock
-    assert.strictEqual(
-      process("const validate = data => {let vErrors = null;}"),
-      "const validate = data => {let vErrors = null;self.countPatternWork(Infinity);}"
+    assert.ok(changed > 0);
+
+    // Without the count of the references: nothing runs without clock, and the clock stops it
+    const ajv = createAjv({ process: text => text.replace(/func\d+\(1\);/g, "") });
+    assert.strictEqual(countsWork(ajv), false);
+    assert.strictEqual(this.hasClock({ type: "number" }, 1, ajv), true);
+    const validate = ajv.compile(UNION);
+    assert.throws(
+      () => validateWithin(validate, getSchemaSize(ajv, validate), nested(60), () => budgetOf(50)),
+      ValidationTimeout
     );
   }
 
-  /** A short validation has no clock, whatever its result */
+  /** What the schema says is never taken for code */
   @test
-  shortValidationsHaveNoClock() {
-    const noClock = () => assert.fail("It has a clock");
-    const validate = this.ajv.compile({ type: "object", properties: { nodes: NODES }, definitions: { Node: NODE } });
-    assert.strictEqual(
-      validateWithin(validate, { nodes: Array(FREE_VALIDATION_WORK - 1).fill({}) }, noClock),
-      undefined
-    );
-    assert.strictEqual(validateWithin(validate, { nodes: [1] }, noClock)?.length, 1);
-    // A quadratic pattern neither, on a short text
-    const mail = this.ajv.compile({ type: "string", pattern: "^[^@]+@[^@]+\\.[^@]+$" });
-    assert.strictEqual(validateWithin(mail, "someone@webda.io", noClock), undefined);
-    // Nor a long list of values that is checked in place
-    const numbers = this.ajv.compile({ type: "array", items: { type: "number" } });
-    assert.strictEqual(validateWithin(numbers, Array(FREE_VALIDATION_WORK * 10).fill(1), noClock), undefined);
-
-    // The others do
-    let clocks = 0;
-    const clock = () => {
-      clocks++;
-      return budgetOf();
-    };
-    assert.strictEqual(validateWithin(validate, { nodes: Array(FREE_VALIDATION_WORK).fill({}) }, clock), undefined);
-    assert.strictEqual(clocks, 1);
-    assert.strictEqual(validateWithin(mail, `a@${"b".repeat(1000)}.c`, clock), undefined);
-    assert.strictEqual(clocks, 2);
-    assert.strictEqual(validateWithin(this.ajv.compile(BACKTRACKS), "abc", clock), undefined);
-    assert.strictEqual(clocks, 3);
+  literalsAreKept() {
+    const text = "function f(data, {x}={}){func0(1);}";
+    assert.strictEqual(this.run(this.ajv.compile({ const: text }), text, noClock), undefined);
   }
 
-  /** What was quadratic follows the size of the input */
+  /** Only a small input without anything slow has no clock, whatever its result */
+  @test
+  smallInputsHaveNoClock() {
+    const half = FREE_VALIDATION_WORK / 2;
+    const objects = { type: "object", properties: { nodes: NODES }, definitions: { Node: NODE } };
+    assert.strictEqual(this.hasClock(objects, { nodes: Array(half).fill({}) }), false);
+    assert.strictEqual(this.hasClock(objects, { nodes: Array(half + 1).fill({}) }), true);
+    assert.strictEqual(this.run(this.ajv.compile(objects), { nodes: [1] }, noClock)?.length, 1);
+
+    // Everything that is read again counts
+    const number = { type: "number" };
+    const long = "a".repeat(8 * FREE_VALIDATION_WORK + 8);
+    const list = Array(FREE_VALIDATION_WORK + 1).fill(1);
+    const map = Object.fromEntries(list.map((value, i) => [`k${i}`, value]));
+    for (const [schema, small, large] of [
+      [{ type: "array", items: number }, [1], list],
+      [{ type: "array", items: { enum: Array.from({ length: 500 }, (_, i) => i) } }, [1], list],
+      [{ type: "array", items: [number], additionalItems: number }, [1, 1], list],
+      [{ type: "array", contains: number }, [1], list],
+      [{ type: "array", items: number, uniqueItems: true }, [1], list],
+      [{ type: "object", additionalProperties: number }, { a: 1 }, map],
+      [{ type: "object", additionalProperties: false }, {}, map],
+      [{ type: "object", patternProperties: { "^k": number } }, { a: 1 }, map],
+      [{ type: "object", propertyNames: { maxLength: 9 } }, { a: 1 }, map],
+      [{ type: "object", additionalProperties: number }, { a: 1 }, { ["a".repeat(101)]: 1 }],
+      [{ type: "string", maxLength: 9 }, "a", long],
+      [{ type: "string", minLength: 1 }, "a", long],
+      [{ type: "string", pattern: "^[a-z]+$" }, "a", long],
+      [{ type: "string", format: "email" }, "a@b.c", long]
+    ] as [any, unknown, unknown][]) {
+      assert.strictEqual(this.hasClock(schema, small), false, JSON.stringify(schema).slice(0, 100));
+      assert.strictEqual(this.hasClock(schema, large), true, JSON.stringify(schema).slice(0, 100));
+    }
+  }
+
+  /** What is not proven to be fast has a clock, with the smallest input */
+  @test
+  schemasThatCanBeSlow() {
+    const definitions = { "a/b": { type: "string" }, Word: { type: "string", pattern: "^(a|a)*$" } };
+    for (const [schema, value] of [
+      [BACKTRACKS, ""],
+      [{ type: "object", properties: { mail: { type: "string", pattern: "^[^@]+@[^@]+$" } } }, {}],
+      [{ type: "object", patternProperties: { "^(a|b)*$": {} } }, {}],
+      [{ type: "string", format: "uri" }, "a"],
+      [{ type: "object", minProperties: 1 }, {}],
+      [{ type: "object", maxProperties: 1 }, {}],
+      [{ const: { a: 1 } }, 1],
+      [{ enum: [1, [2]] }, 1],
+      [{ $ref: "#/definitions/Word", definitions }, "a"],
+      [{ $ref: "#/definitions/a~1b", definitions }, "a"],
+      [{ items: { $id: "http://localhost/a", type: "number" } }, 1],
+      // The size of the schema counts as well
+      [{ enum: Array.from({ length: 5000 }, (_, i) => i) }, 1]
+    ] as [any, unknown][]) {
+      assert.strictEqual(this.hasClock(schema, value), true, JSON.stringify(schema).slice(0, 100));
+    }
+    // The names of the properties are not keywords, and an unknown format is ignored
+    const properties = {
+      pattern: { type: "string" },
+      format: { type: "string", format: "unknown" },
+      minProperties: { type: "number" },
+      const: { type: ["string", "null"], enum: ["a", null] },
+      self: { $ref: "#" }
+    };
+    assert.strictEqual(this.hasClock({ $id: "http://localhost/b", type: "object", properties }, { self: {} }), false);
+    assert.strictEqual(
+      this.hasClock({ $ref: "#/$defs/Name", $defs: { Name: { type: "string", format: "uuid" } } }, "a"),
+      false
+    );
+  }
+
+  /** What compares the items follows the size of the array */
   @test
   workFollowsTheSize() {
-    const validate = this.ajv.compile(NODES);
-    const name = "k".repeat(100_000);
-    const map = this.ajv.compile({ type: "object", additionalProperties: NODES, definitions: { Node: NODE } });
     const unique = this.ajv.compile({ type: "array", uniqueItems: true });
-    for (const work of [
-      (size: number) => workOf(validate, Array(size).fill(1)),
-      (size: number) => workOf(map, { [name]: Array(size).fill({}) }),
-      (size: number) => workOf(map, { [name]: Array(size).fill(1) }),
-      (size: number) =>
-        workOf(
-          unique,
-          [...Array(size).keys()].map(i => ({ i }))
-        )
-    ]) {
-      const ratio = work(20_000) / work(10_000);
-      assert.ok(ratio > 1.3 && ratio < 2.1, `${ratio}`);
-    }
+    const work = (size: number) =>
+      workOf(
+        unique,
+        [...Array(size).keys()].map(i => ({ i }))
+      );
+    const ratio = work(20_000) / work(10_000);
+    assert.ok(ratio > 1.3 && ratio < 2.1, `${ratio}`);
   }
 
   /** The same input is always refused, before the clock */
@@ -239,7 +308,8 @@ class ValidatorTest {
     const validate = this.ajv.compile(UNION);
     assert.ok(workOf(validate, nested(17)) > 1.9 * workOf(validate, nested(16)));
     // Less than the default one, for the slow machines
-    const newBudget = () => Object.assign(budgetOf(), { work: 200_000, maxWork: 200_000 }) as ValidationBudget;
+    const work = 1.5 * workOf(validate, nested(14));
+    const newBudget = () => Object.assign(budgetOf(), { work, maxWork: work }) as ValidationBudget;
     const budget = newBudget();
     const refused = (message: string, shared: boolean) => (err: any) => {
       assert.ok(err instanceof ValidationTooComplex, err);
@@ -250,36 +320,34 @@ class ValidatorTest {
     };
     const getBudget = () => budget;
     assert.strictEqual(budget.spent, false);
-    assert.strictEqual(validateWithin(validate, nested(14), getBudget), undefined);
+    assert.strictEqual(this.run(validate, nested(14), getBudget), undefined);
     assert.strictEqual(budget.spent, true);
     // It could pass in a request of its own
     assert.throws(
-      () => validateWithin(validate, nested(16), getBudget),
+      () => this.run(validate, nested(14), getBudget),
       refused("The inputs of the request take too much work to validate together", true)
     );
     // Nothing is left, but for the short ones
     assert.strictEqual(budget["work"], 0);
-    assert.strictEqual(validateWithin(validate, nested(3), getBudget), undefined);
+    assert.strictEqual(this.run(validate, nested(3), getBudget), undefined);
     assert.throws(
-      () => validateWithin(validate, nested(900), newBudget),
+      () => this.run(validate, nested(900), newBudget),
       refused("The input takes too much work to validate", false)
     );
   }
 
-  /** The errors in memory are limited: not the ones of the refused branch of a union */
+  /** A valid input is never refused for the errors of the branches of a union that it does not match */
   @test
-  errorsAreLimited() {
-    const strings = this.ajv.compile({ type: "array", items: { type: "string" } });
-    const run = (validate: ValidateFunction, value: unknown) => validateWithin(validate, value, () => budgetOf());
-    assert.strictEqual(run(strings, Array(MAX_COLLECTED_ERRORS).fill(1))?.length, MAX_COLLECTED_ERRORS);
-    const tooMany = (err: any) =>
-      err instanceof ValidationTooComplex && err.message === "The input has more than 100000 validation errors";
-    assert.throws(() => run(strings, Array(MAX_COLLECTED_ERRORS + 1).fill(1)), tooMany);
-    // Whatever the definitions that hold them
-    const names = Array(MAX_COLLECTED_ERRORS / 2 + 1).fill(1);
-    assert.throws(() => run(this.ajv.compile(NODES), [{ names }, { names }]), tooMany);
-    const union = this.ajv.compile({ type: "array", items: { anyOf: [{ type: "string" }, { type: "number" }] } });
-    assert.strictEqual(run(union, Array(MAX_COLLECTED_ERRORS + 1).fill(1)), undefined);
+  refusedBranchesAreForgotten() {
+    const numbers = Array(100_001).fill(1);
+    const list = (type: string) => ({ type: "array", items: { type } });
+    const map = (type: string) => ({ type: "object", additionalProperties: { type } });
+    assert.strictEqual(this.run(this.ajv.compile({ anyOf: [list("string"), list("number")] }), numbers), undefined);
+    assert.strictEqual(
+      this.run(this.ajv.compile({ oneOf: [map("string"), map("number")] }), Object.fromEntries(numbers.entries())),
+      undefined
+    );
+    assert.strictEqual(this.run(this.ajv.compile(list("string")), numbers)?.length, numbers.length);
   }
 
   /** The clock stops a pattern, and what comes after in the same request */
@@ -294,11 +362,11 @@ class ValidatorTest {
       assert.strictEqual(err.message, "The inputs of the request take more than 50 ms to validate");
       return true;
     };
-    assert.throws(() => validateWithin(validate, ENDLESS, () => budget), late);
-    assert.throws(() => validateWithin(validate, "abc", () => budget), late);
+    assert.throws(() => this.run(validate, ENDLESS, () => budget), late);
+    assert.throws(() => this.run(validate, "abc", () => budget), late);
     // The next requests, and the values of the application, are not limited by this one
     assert.strictEqual(
-      validateWithin(validate, "abc", () => budgetOf()),
+      this.run(validate, "abc", () => budgetOf()),
       undefined
     );
     assert.strictEqual(this.ajv.compile(NODES)(Array(FREE_VALIDATION_WORK * 2).fill({})), true);
@@ -315,11 +383,12 @@ class ValidatorTest {
         { errors: null }
       ) as unknown as ValidateFunction;
     const failure = new Error("format");
-    assert.throws(() => validateWithin(failing(failure), 1, budgetOf), failure);
+    assert.throws(() => validateWithin(failing(failure), 1, 1, budgetOf), failure);
     assert.throws(() => budgetOf().validate(failing(failure), 1), failure);
     assert.throws(
-      () => validateWithin(failing(new RangeError("Maximum call stack size exceeded")), 1, budgetOf),
-      (err: any) => err instanceof ValidationTooComplex && err.message === "The input is too long to validate"
+      () => validateWithin(failing(new RangeError("Maximum call stack size exceeded")), 1, 1, budgetOf),
+      (err: any) =>
+        err instanceof ValidationTooComplex && err.message === "The input is too deep or too long to validate"
     );
   }
 
@@ -354,6 +423,8 @@ class ValidatorTest {
       date(1),
       date(1),
       date(2),
+      [date(1)],
+      [date(NaN)],
       JSON.parse('{"__proto__":1}'),
       "{}",
       "[1]",
@@ -371,6 +442,21 @@ class ValidatorTest {
       assert.deepStrictEqual(findDuplicates(items), expected, JSON.stringify(items));
     }
     assert.ok(found > 100 && found < 450, `${found}`);
+
+    // Dates are told apart without comparing them
+    const unique = this.ajv.compile({ type: "array", uniqueItems: true });
+    const dates = Array.from({ length: 1000 }, (_, i) => date(i));
+    assert.ok(workOf(unique, dates) < 3 * dates.length);
+    // The levels of an item do not matter
+    const deep = (leaf: unknown) => {
+      let value = leaf;
+      for (let i = 0; i < 20_000; i++) value = [value];
+      return value;
+    };
+    assert.deepStrictEqual(findDuplicates([deep(1), 1, 1]), { i: 2, j: 1 });
+    assert.strictEqual(this.run(unique, [deep(1), 1]), undefined);
+    const nest = (leaf: unknown) => JSON.parse(`${"[".repeat(200)}${leaf}${"]".repeat(200)}`);
+    assert.deepStrictEqual(findDuplicates([nest(1), nest(2), nest(1)]), { i: 2, j: 0 });
   }
 
   /** A request has one budget, and the application chooses its time */
@@ -415,13 +501,34 @@ class ValidatorTest {
     }
   }
 
+  /** A schema that is registered again replaces the one that was used */
+  @test
+  registeredAgain() {
+    registerSchema("unitAgain", { type: "number" }, true);
+    assert.strictEqual(validateSchema("unitAgain", 1), true);
+    assert.strictEqual(validateSchema("unitAgain", 1), true);
+    registerSchema("unitAgain", { type: "string" }, true);
+    assert.throws(() => validateSchema("unitAgain", 1), ValidationError);
+  }
+
+  /** The clock of the first callback would be lost */
+  @test
+  clocksDoNotNest() {
+    const late = () => new Error("late");
+    assert.throws(() => runWithin(1000, () => runWithin(1000, () => 1, late), late), /cannot start another one/);
+    assert.strictEqual(
+      runWithin(1000, () => 1, late),
+      1
+    );
+  }
+
   /** The parameters of the services come from the application */
   @test
   theApplicationIsNotLimited() {
-    const names = Array(MAX_COLLECTED_ERRORS + 1).fill(1);
+    const names = Array(FREE_VALIDATION_WORK + 1).fill(1);
     assert.throws(
       () => validateSchemaDefinition({ type: "array", items: { type: "string" } }, names),
-      (err: any) => err instanceof ValidationError && err.errors.length === MAX_COLLECTED_ERRORS + 1
+      (err: any) => err instanceof ValidationError && err.errors.length === names.length
     );
   }
 }

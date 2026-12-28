@@ -24,7 +24,6 @@ import {
 } from "@webda/core";
 import { StorageFinder, Throttler } from "@webda/utils";
 import { GoogleAuth, PassThroughClient } from "google-auth-library";
-import { randomUUID } from "crypto";
 import { createReadStream } from "fs";
 import * as mime from "mime-types";
 import { Readable, Stream, Writable } from "node:stream";
@@ -569,8 +568,8 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
     await Promise.all(files.filter(f => removed.has(f.name)).map(f => f.delete()));
     // If no more usage, delete the data
     files = files.filter(f => !removed.has(f.name));
-    if (files.length === 1 && files[0].name === this._getKey(hash)) {
-      await this.deleteUnusedData(hash);
+    if (files.length == 1) {
+      await Promise.all(files.map(f => f.delete()));
     }
   }
 
@@ -590,8 +589,7 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
   /**
    * Whether the content of a hash is in the bucket
    *
-   * To attach it, ask once the usage marker is written: {@link deleteUnusedData} never removes a content whose marker
-   * exists.
+   * To attach it, ask once the usage marker is written: the content may have been removed until then.
    * @param hash - the hash
    * @returns true when it is there
    */
@@ -629,7 +627,7 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
     await upload();
     const model = useModelId(object.constructor)!;
     await this.putMarker(hash, this.usageMarker(model, property, object.getUUID()), model);
-    // Unused until the marker was written, the data may have been removed: from now on it cannot be
+    // Unused until the marker was written, the data may have been removed since the first check
     await upload();
     await this.uploadSuccess(<any>object, property, file.toBinaryFileInfo());
   }
@@ -702,9 +700,8 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
     }
     const model = useModelId(object.constructor)!;
     // Attaching existing data needs the proof of possession: the matching challenge
-    if (challenge !== undefined && challenge === body.challenge) {
+    if (challenge !== undefined && challenge === body.challenge && this.isStoredHash(data, body.hash)) {
       if (!this.isStoredSizeAllowed(data)) {
-        await this.deleteUnusedData(body.hash);
         throw new WebdaError.BadRequest("File too big");
       }
       await this.putMarker(body.hash, this.usageMarker(model, property, uuid), model);
@@ -768,42 +765,14 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
   }
 
   /**
-   * Remove the content of a hash when no object uses it
-   *
-   * An object can start to use it at any moment, and the bucket cannot check that and delete in one request: the
-   * content is moved aside, its usages are read again, and it is put back when there is one. The copy is under
-   * `_pending/`, so an interrupted removal loses nothing before the lifecycle rule of that folder.
-   * @param hash - the hash of the content
+   * Whether the md5 the bucket reports for an object is the announced hash
+   * @param data - the metadata of the object
+   * @param data.md5Hash - its md5 in base64, absent on a composite object
+   * @param hash - the announced hash
+   * @returns false when it is the md5 of another content
    */
-  protected async deleteUnusedData(hash: string): Promise<void> {
-    if ((await this.getUsageCount(hash)) > 0) {
-      return;
-    }
-    const bucket = this.getStorageBucket();
-    const data = bucket.file(this._getKey(hash));
-    let generation: string | number | undefined;
-    try {
-      generation = (await data.getMetadata())[0].generation;
-    } catch {
-      // Already removed
-      return;
-    }
-    const copy = bucket.file([this.parameters.prefix, "_pending", hash, randomUUID()].filter(part => part).join("/"));
-    await data.copy(copy);
-    try {
-      await data.delete({ ifGenerationMatch: generation });
-    } catch (err) {
-      this.log("DEBUG", `Content ${hash} not removed`, err);
-    }
-    if ((await this.getUsageCount(hash)) > 0) {
-      try {
-        await copy.copy(data, { preconditionOpts: { ifGenerationMatch: 0 } });
-      } catch (err: any) {
-        // Present: not removed, or uploaded again
-        if (err?.code !== 412) throw err;
-      }
-    }
-    await copy.delete();
+  protected isStoredHash(data: { md5Hash?: string }, hash: string): boolean {
+    return data.md5Hash === undefined || data.md5Hash === Buffer.from(hash, "hex").toString("base64");
   }
 
   /**
@@ -811,8 +780,8 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
    *
    * The upload must have been announced for this object attribute (404 otherwise) and its content must be in the
    * bucket (412 otherwise, the client can retry). The content is attached only when it carries the proof announced
-   * with it, has the announced hash and respects `maxUploadSize`: otherwise 400, and the announcement is forgotten. A
-   * content that is too large or has another hash is also removed from the bucket when no object uses it.
+   * with it, has the announced hash and respects `maxUploadSize`: otherwise 400, and the announcement is forgotten. The
+   * content stays in the bucket: another request may be attaching it.
    *
    * @override
    * @param object - the model owning the binary
@@ -846,12 +815,10 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
       // The stored content may be the upload of someone else: it is left as it is
       await refuse("Uploaded content does not match the challenge");
     }
-    if (data.md5Hash !== undefined && data.md5Hash !== Buffer.from(hash, "hex").toString("base64")) {
-      await this.deleteUnusedData(hash);
+    if (!this.isStoredHash(data, hash)) {
       await refuse("Uploaded content does not match the hash");
     }
     if (!this.isStoredSizeAllowed(data)) {
-      await this.deleteUnusedData(hash);
       await refuse("File too big");
     }
     await this.putMarker(hash, this.usageMarker(model, property, object.getUUID()), model);

@@ -204,7 +204,7 @@ class OIDCIssuerTest extends OIDCTest {
       // The verifier fetched the discovery document and the JWKS of orders
       assert.deepStrictEqual(calls, [`${ORDERS}/.well-known/openid-configuration`, `${ORDERS}/jwks`]);
 
-      // Key rotation: the old token still verifies, the new one uses the new kid
+      // Key rotation: the old token still verifies, the new kid signs once every cached JWKS can know it
       const crypto = useCrypto();
       const previous = crypto.current;
       this.stub(crypto, "getNextId").callsFake(() => {
@@ -212,6 +212,13 @@ class OIDCIssuerTest extends OIDCTest {
         return { age, id: age.toString(36) };
       });
       await crypto.rotate();
+      client.clearCache();
+      const overlapping = await client.getToken(AUDIENCE);
+      assert.strictEqual(jose.decodeProtectedHeader(overlapping).kid, `A${previous}`);
+      const overlap = crypto.getParameters().keysRefresh + crypto.getJWKSMaxAge();
+      for (const key of Object.values<any>(crypto["keys"])) {
+        key.created -= overlap + 10;
+      }
       client.clearCache();
       const rotated = await client.getToken(AUDIENCE);
       assert.strictEqual(jose.decodeProtectedHeader(rotated).kid, `A${crypto.current}`);

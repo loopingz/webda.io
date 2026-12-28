@@ -471,7 +471,7 @@ from the `Host` header of a request, which the caller chooses.
    (`https://app.example.com/after` allows `/after` and `/after/x`, not `/afterwards`); a path containing an encoded
    slash or backslash (`%2f`, `%5c`) or longer than 1024 characters is refused. Anything else redirects to `redirects.failure?reason=REDIRECT_NOT_ALLOWED`
    without starting a login. `&prompt=login` asks the provider for a new login (`OAuthServer` sends it): Google shows its
-   account chooser, it has no way to ask for the password.
+   account chooser, it has no way to ask for the password. As for any login, another account gets its own session.
 2. `GET <url>/callback?code=...&state=...` reads and clears that cookie (single use), compares the state in constant
    time, exchanges the code with the PKCE verifier and the `redirect_uri` of step 1 (an OpenID provider also checks
    the ID token `nonce`), and hands the identity to `Authentication.complete()`. It never answers an error: it
@@ -610,7 +610,7 @@ they come from, a second factor changes `mfaAt` only, and a client certificate, 
 MCP server have none. What needs a recent login (`reauthMaxAge`: linking an identity, enrolling a second factor, managing
 the encryption keys) therefore asks a mobile or single page client to log in again after a while, refreshed or not.
 Refresh tokens issued before the upgrade have no login time: they still refresh, and count as an old login. Code that
-rebuilds a session from a stored credential sets `session.authAt` to the time of the real login after `session.login()`, or deletes it. An OAuth client cannot ask for a new login: the authorization endpoint knows neither `prompt=login` nor `max_age`, the user logs out of the browser session first.
+rebuilds a session from a stored credential sets `session.authAt` to the time of the real login after `session.login()`, or deletes it. An OAuth client asks for a new login with `prompt=login` or `max_age`, see [the authorization request](../Modules/oauth/README.md#authorization-request).
 
 ### Lifetime and end of a cookie session
 

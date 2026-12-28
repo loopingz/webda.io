@@ -308,6 +308,34 @@ class OAuthProviderTest extends AuthTest {
   }
 
   @test
+  async anotherAccountOfTheProviderHasItsOwnSession() {
+    const known = await this.browser();
+    const visit = async (browser: Browser, sub: string) => {
+      const { state } = query((await this.route(browser, "login", { prompt: "login" })).location);
+      const { location } = await this.route(browser, "callback", { code: `${sub},${sub}@x.com,1`, state });
+      assert.strictEqual(location, OK, sub);
+      return browser.ctx.getCurrentUserId();
+    };
+    const other = await visit(known, "own2");
+    const browser = await this.browser();
+    const user = await visit(browser, "own1");
+    const idents = async () => (await Ident.query("_user = ?", [user])).results.map(i => i.getUUID()).sort();
+    const before = await idents();
+    for (const age of [0, 3600_000]) {
+      // Of nobody yet, then of another user; however old the login of the session is
+      for (const sub of [`own3${age}`, "own2"]) {
+        assert.strictEqual(await visit(browser, "own1"), user);
+        browser.ctx.getSession().authAt = Date.now() - age;
+        const chosen = await visit(browser, sub);
+        assert.notStrictEqual(chosen, user, sub);
+        if (sub === "own2") assert.strictEqual(chosen, other);
+        assert.ok(browser.ctx.getSession().authAt! > Date.now() - 1800_000);
+      }
+    }
+    assert.deepStrictEqual(await idents(), before);
+  }
+
+  @test
   async loginWithoutAllowList() {
     this.fake.getParameters().authorized_uris = [];
     const browser = await this.browser();

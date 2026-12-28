@@ -166,6 +166,18 @@ class PromptTest extends OAuthTest {
     await assert.rejects(() => this.op(this.user, "OAuth.Consent.Get"), /401/);
     await this.login(this.user, "u2");
     assert.strictEqual((await this.op(this.user, "OAuth.Consent.Get")).user.id, "u2");
+    // The consent u1 gave is not theirs: the page is shown, and the tokens are the ones of u2
+    const { code } = await this.decide();
+    const res = await this.tokenRequest({
+      grant_type: "authorization_code",
+      code,
+      code_verifier: this.user.verifier,
+      client_id: "app",
+      redirect_uri: WEB_CALLBACK
+    });
+    const claims: any = await useService("TokenService").verifyAccess(res.body.access_token);
+    assert.strictEqual(claims.sub, "u2");
+    assert.strictEqual(await this.ask({}), CONSENT);
   }
 
   @test

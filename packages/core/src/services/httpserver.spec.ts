@@ -1732,12 +1732,24 @@ class HttpServerTest extends WebdaApplicationTest {
     assert.strictEqual(res.statusCode, 200);
     assert.strictEqual(res.headers["cache-control"], "no-store");
     assert.deepStrictEqual(JSON.parse(res.body), { status: "ok" });
-    // A service in a reduced state is named, the instance still serves
+    // A service in a reduced state is told without its name, which is logged once: the instance still serves
+    const log = vi.spyOn(this.server, "log");
+    const logged = () =>
+      log.mock.calls.filter(([, message]) => /in a reduced state/.test(message)).map(args => args[1]);
     const degraded = vi.spyOn(this.server, "isDegraded").mockReturnValue(true);
-    res = await probe("/healthz");
-    assert.strictEqual(res.statusCode, 200);
-    assert.deepStrictEqual(JSON.parse(res.body), { status: "ok", degraded: [this.server.getName()] });
+    for (let i = 0; i < 2; i++) {
+      res = await probe("/healthz");
+      assert.strictEqual(res.statusCode, 200);
+      assert.deepStrictEqual(JSON.parse(res.body), { status: "ok", degraded: true });
+    }
     degraded.mockRestore();
+    res = await probe("/healthz");
+    assert.deepStrictEqual(JSON.parse(res.body), { status: "ok" });
+    assert.deepStrictEqual(logged(), [
+      `Services in a reduced state: ${this.server.getName()}`,
+      "No service in a reduced state"
+    ]);
+    log.mockRestore();
     // Other paths go through the router
     res = await probe("/healthz/other");
     assert.strictEqual(res.statusCode, 404);

@@ -262,6 +262,10 @@ export class HttpServer<
    */
   protected serving: Set<() => void> = new Set();
   /**
+   * Services in a reduced state named by the last log of the health path
+   */
+  protected degradedServices: string = "";
+  /**
    * Set while the server drains: it refuses new connections and answers 503 on the health path
    */
   protected draining = false;
@@ -832,8 +836,8 @@ export class HttpServer<
   /**
    * Answer a readiness or liveness probe: 200 when the application is ready, 503 otherwise
    *
-   * The services in a reduced state are named in `degraded`: the answer is still 200, as the other instances are often
-   * in the same state
+   * `degraded` tells that a service is in a reduced state: the answer is still 200, as the other instances are often in
+   * the same state. The path is public, so the services are only named in the log, each time they change
    * @param res - the response
    */
   protected answerHealth(res: ServerResponse): void {
@@ -842,7 +846,15 @@ export class HttpServer<
     const degraded = Object.entries<any>(useCore().getServices())
       .filter(([, service]) => service?.isDegraded?.())
       .map(([name]) => name);
-    res.end(JSON.stringify(degraded.length > 0 ? { status, degraded } : { status }));
+    const names = degraded.join(", ");
+    if (names !== this.degradedServices) {
+      this.degradedServices = names;
+      this.log(
+        names ? "WARN" : "INFO",
+        names ? `Services in a reduced state: ${names}` : "No service in a reduced state"
+      );
+    }
+    res.end(JSON.stringify(names ? { status, degraded: true } : { status }));
   }
 
   /**

@@ -258,6 +258,18 @@ class IAMPropagationTest extends IAMTest {
     assert.strictEqual(this.count(logger, "none was stored"), 1);
     assert.strictEqual(service.isDegraded(), true);
     repair();
+    // A new version tells that something was written, even when it cannot be read
+    await vi.advanceTimersByTimeAsync(5000);
+    const build = sinon.stub(service, "build").rejects(new Error("store down"));
+    await service.reload();
+    await vi.advanceTimersByTimeAsync(600000);
+    assert.strictEqual(await this.ask(service), true, "a failure alone is not a change");
+    await service.publishVersion();
+    await vi.advanceTimersByTimeAsync(10000);
+    assert.match(String(await this.ask(service)), /out of date/);
+    build.restore();
+    await vi.advanceTimersByTimeAsync(5000);
+    assert.strictEqual(await this.ask(service), true);
     // Once something is stored, it can be out of date
     await IAMPolicyAttachment.create({ principal: "user:u1", policy: "Configured" } as any);
     await vi.advanceTimersByTimeAsync(5000);

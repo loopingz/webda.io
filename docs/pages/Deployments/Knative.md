@@ -71,8 +71,8 @@ Nothing specific is needed in the application:
   its `port` parameter is not set (the configuration always wins over the environment).
 - **Readiness**: the deployer sets `WEBDA_HEALTH_PATH` in the container to `healthPath` (`/healthz`), which
   enables the probe route of the `HttpServer`. It answers `200 {"status":"ok"}` once `Core` finished `init()`,
-  `503 {"status":"starting"}` before, and `503 {"status":"stopping"}` while the server drains. A service that
-  runs in a reduced state is named in `degraded`, still with a `200`. The route is
+  `503 {"status":"starting"}` before, and `503 {"status":"stopping"}` while the server drains. A service in a
+  reduced state adds `"degraded":true`, still with a `200`, and is named in the log. The route is
   answered before the routing and needs no authentication. Set `healthPath` to `""` for a TCP probe instead.
 - **Graceful shutdown**: on `SIGTERM`, the CLI stops the `HttpServer`: it refuses new connections, answers
   `503` on the health path and waits for the requests in the web pipeline up to `shutdownGracePeriod` (10s),

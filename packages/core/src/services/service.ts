@@ -336,7 +336,7 @@ abstract class Service<
 
   /**
    * Whether the service runs in a reduced state that an operator should look at, such as with data that it cannot
-   * refresh. The health check of the `HttpServer` names it, and still answers 200
+   * refresh. The health check of the `HttpServer` tells it without its name, and still answers 200
    * @returns true when it does
    */
   isDegraded(): boolean {

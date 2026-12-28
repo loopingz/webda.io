@@ -336,6 +336,14 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
    */
   protected stored = false;
   /**
+   * Version that the policies in force were compared to, null when it could not be read
+   */
+  protected knownVersion: string | undefined | null = null;
+  /**
+   * True when another version was read since: the policies in force are known to be old
+   */
+  protected outdated = false;
+  /**
    * Start of the last build
    */
   protected rebuiltAt: number = 0;
@@ -484,6 +492,8 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
       this.installed = generation;
       this.install(built);
       this.version = version;
+      this.knownVersion = version;
+      this.outdated = false;
       this.confirm(startedAt);
     }
     return this;
@@ -1162,10 +1172,14 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
 
   /**
    * Whether the policies in force are too old to be used
-   * @returns true when their store has not confirmed them for `maxStale`, never when it held none
+   * @returns true when their store has not confirmed them for `maxStale`, never when it held none and nothing changed
    */
   protected isStale(): boolean {
-    return this.stored && this.confirmedAt !== undefined && this.elapsed(this.confirmedAt) > this.getStaleLimit();
+    return (
+      (this.stored || this.outdated) &&
+      this.confirmedAt !== undefined &&
+      this.elapsed(this.confirmedAt) > this.getStaleLimit()
+    );
   }
 
   /**
@@ -1200,7 +1214,7 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
       this.log(
         "ERROR",
         "IAM rebuild failed, keeping the previous policies" +
-          (this.stored ? ` for ${this.getStaleLimit() / 1000}s at most` : ": none was stored"),
+          (this.stored || this.outdated ? ` for ${this.getStaleLimit() / 1000}s at most` : ": none was stored"),
         err
       );
     }
@@ -1310,6 +1324,10 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
     this.rebuiltAt = startedAt;
     // Read before the policies: a change made meanwhile has another version, and is read at the next check
     const version = await this.tryReadVersion();
+    if (version !== null) {
+      this.outdated ||= this.knownVersion !== null && version !== this.knownVersion;
+      this.knownVersion = version;
+    }
     try {
       const built = await this.build(this.engine !== undefined);
       // Stopped or replaced meanwhile
@@ -1319,6 +1337,8 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
       this.installed = generation;
       this.install(built);
       this.version = version;
+      this.knownVersion = version;
+      this.outdated = false;
       this.confirm(startedAt);
       for (const { message } of built.faults) {
         useLog(

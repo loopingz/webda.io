@@ -138,10 +138,14 @@ Without changes, each instance reads one entry about 17,000 times a day, and the
 When the version cannot be read, a WARN is logged and the policies are read every 30 seconds instead: nothing is refused.
 
 When the store of the policies does not answer, an ERROR is logged and the last policies are used for `maxStale` seconds
-(300, never less than two `versionInterval`). The operations in `scope` are then refused until it answers. An application
-that had no stored policy or attachment at the last read is not refused: its configuration stays in force, and a policy
-added meanwhile applies once the store answers. The `healthPath` of the `HttpServer` still answers 200, with the service
-in `degraded`: `{"status":"ok","degraded":["IAM"]}`. `versionInterval: 0` disables
+(300, never less than two `versionInterval`). The operations in `scope` are then refused until it answers. A running
+application that had no stored policy or attachment at the last read is not refused, unless the version tells that one
+was added. When the store does not answer at the start, the service does not start and these operations are refused.
+
+The `healthPath` of the `HttpServer` still answers 200, with `"degraded": true`; the log names the service. When the
+`Registry` never answers, saving a policy takes up to 10 seconds more.
+
+`versionInterval: 0` disables
 the version: the other instances then see a change after `reloadInterval`, and `maxStale` is at least two of these. With
 both at 0, nothing is read again and the last policies are kept without a limit.
 

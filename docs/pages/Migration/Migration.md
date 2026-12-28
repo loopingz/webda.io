@@ -464,7 +464,7 @@ issuer that fails for 5 seconds, doubled at each failure up to 5 minutes.
   interval: its store has to be shared by the instances.
 - When the store of these objects does not answer for 5 minutes (`maxStale`), the operations in the `scope` of the
   `IAMService` are refused until it does, unless it held none of them. The last policies were used without a limit
-  before. The health check still answers 200, and names the service in `degraded`.
+  before. The health check still answers 200, with `"degraded": true`.
 - An unlinked certificate is refused by the other instances after 5 seconds instead of one minute (`cacheTtl` of the
   `CertificateProvider`).
 

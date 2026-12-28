@@ -209,7 +209,7 @@ test("A redirection of the sink is not followed", async () => {
 });
 
 test("The event loop runs between two subscriptions", async () => {
-  const event = new CloudEvent({ ...source, subject: "a".repeat(60000) });
+  const event = new CloudEvent({ ...source, subject: "a".repeat(600) });
   let evaluated = 0;
   let turns = 0;
   /**

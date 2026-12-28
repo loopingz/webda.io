@@ -388,6 +388,11 @@ container, or to call it from another device, run `webda debug --bind 0.0.0.0`. 
 the values. The debug dashboard and API mask the same fields, and the deployers log the size of the input of a command
 instead of its content.
 
+## Shell completion in a new folder
+
+Tab completes the `webda` commands only in a folder where you already ran one, as completing runs the code of the
+application. See [Shell completion](../Modules/core/CLI.md#shell-completion).
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below

@@ -257,6 +257,13 @@ it, `--service` and `--watch` by an operation command, `--watch` and `--devMode`
 A command or an option of Webda 3 that was removed is answered with its replacement, see the
 [migration guide](../../Migration/Migration.md#command-line).
 
+## Shell completion
+
+`webda completion` prints the script to add to your shell profile. To complete a command, the CLI loads the application
+of the current folder, which runs its code. So Tab only completes in a folder where you already ran a `webda` command;
+it does nothing in a project you have just cloned or opened. The launcher keeps the list of these folders, as hashes of
+their paths, in `~/.local/state/webda/folders` (or `$XDG_STATE_HOME/webda/folders`): remove it to start over.
+
 ## Compile cache
 
 The launcher enables the [Node compile cache](https://nodejs.org/api/module.html#module-compile-cache) (Node >= 22.1)
@@ -264,6 +271,7 @@ for the CLI: the compiled code of the loaded modules is kept in `.webda/compile-
 compilation of the unchanged modules (about 8% of the blog-system cold boot, 13% of the framework import). Node
 invalidates the entries of modified files.
 
+- The folder is only created in a project with a local `@webda/core`.
 - `NODE_COMPILE_CACHE=<folder>` uses another folder.
 - `WEBDA_COMPILE_CACHE=false` (or `NODE_DISABLE_COMPILE_CACHE=1`) disables it.
 - Running `node node_modules/@webda/core/lib/bin/cli.js` directly (the default container entrypoint) does not enable

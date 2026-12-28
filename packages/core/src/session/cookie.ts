@@ -97,7 +97,7 @@ export class CookieOptions implements Omit<CookieSerializeOptions, "domain"> {
  * @param name - the cookie name
  * @returns the purpose
  */
-function cookiePurpose(name: string): string {
+export function cookiePurpose(name: string): string {
   return `cookie:${name}`;
 }
 

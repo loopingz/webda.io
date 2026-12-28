@@ -1,8 +1,9 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
+import jwt from "jsonwebtoken";
 import { MemoryRepository, ModelNotFoundError, registerRepository } from "@webda/models";
 import { Session } from "./session.js";
-import { CookieOptions } from "./cookie.js";
+import { CookieOptions, cookiePurpose } from "./cookie.js";
 import { CookieSessionParameters, SessionManager, SessionModel } from "./manager.model.js";
 import { WebdaApplicationTest } from "../test/application.js";
 import { useService } from "../core/hooks.js";
@@ -258,7 +259,7 @@ class SessionLifetimeTest extends WebdaApplicationTest {
     // The cookie signature alone does not extend it
     const { iat, exp, ...content } = this.claims(long.cookie);
     assert.ok(exp > iat);
-    const forged = await useCrypto().jwtSign(content);
+    const forged = await useCrypto().jwtSign(content, { purpose: cookiePurpose("webda") });
     this.elapse(2 * DAY);
     assert.ok(!(await this.load(forged)).isLogged());
   }
@@ -267,13 +268,17 @@ class SessionLifetimeTest extends WebdaApplicationTest {
   async cookieOfAnEarlierVersion() {
     const legacy = { userId: "u1", identUsed: "a@b.c:email", mfa: "none", amr: ["pwd"] };
     // No expiry and no identifier: accepted while it is younger than the idle lifetime, then given both
-    const cookie = await useCrypto().jwtSign(legacy);
+    const crypto = useCrypto();
+    delete crypto.keys[crypto.current].v;
+    const { id, keys } = await crypto.getCurrentKeys();
+    const sign = (claims: object) => jwt.sign(claims, keys.symetric, { algorithm: "HS256", keyid: `S${id}` });
+    const cookie = sign(legacy);
     const next = await this.request(cookie);
     assert.ok(next.session.isLogged());
     assert.ok(next.session.sid);
     assert.ok(next.session.authAt);
     assert.ok(this.claims(next.cookie).exp);
-    const old = await useCrypto().jwtSign({ ...legacy, iat: Math.floor((Date.now() - 8 * DAY) / 1000) });
+    const old = sign({ ...legacy, iat: Math.floor((Date.now() - 8 * DAY) / 1000) });
     assert.ok(!(await this.load(old)).isLogged());
   }
 

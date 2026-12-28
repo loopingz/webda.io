@@ -143,7 +143,7 @@ class EngineTest {
   async conditionErrorIsARefusal() {
     const writer = ["user:w1", "group:writers"];
     const user = { uuid: "w1", groups: ["writers"], roles: [] };
-    // r.ctx.input.meta is undefined: reading .owner throws inside the matcher
+    // r.ctx.input.meta is absent: the condition cannot be evaluated and the allow does not apply
     const decision = await this.engine.decide(writer, "Notes.Edit", ctx("Notes.Edit", { user, input: {} }));
     assert.notStrictEqual(decision, true);
   }
@@ -220,32 +220,65 @@ class EngineTest {
   }
 
   @test
-  async nonBooleanDenyConditions() {
+  async aDenyThatIsNotABooleanApplies() {
     const engine = await this.nonBooleanEngine();
     const run = (input: any) => engine.decide(["user:a"], "Ops.Run", ctx("Ops.Run", { input }));
-    for (const force of [2, 4, 1, "yes"]) {
-      assert.notStrictEqual(await run({ force }), true, `force=${force}`);
+    for (const input of [{ force: true }, { force: 2 }, { force: "yes" }, { force: 0 }, { force: null }, {}]) {
+      assert.match(String(await run(input)), /denied by/, JSON.stringify(input));
     }
-    for (const input of [{ force: 0 }, { force: false }, {}]) {
-      assert.strictEqual(await run(input), true, JSON.stringify(input));
+    assert.strictEqual(await run({ force: false }), true);
+    const flag = (input: any) => engine.decide(["user:a"], "Ops.Flag", ctx("Ops.Flag", { input }));
+    assert.strictEqual(await flag({ amount: 1, flag: false }), true);
+    for (const input of [{ amount: 1, flag: 2 }, { amount: 1 }, { flag: false }, { amount: "5000", flag: false }]) {
+      assert.match(String(await flag(input)), /denied by/, JSON.stringify(input));
     }
-    assert.notStrictEqual(
-      await engine.decide(["user:a"], "Ops.Flag", ctx("Ops.Flag", { input: { amount: 1, flag: 2 } })),
-      true
-    );
-    assert.strictEqual(
-      await engine.decide(["user:a"], "Ops.Flag", ctx("Ops.Flag", { input: { amount: 1, flag: 0 } })),
-      true
-    );
   }
 
   @test
-  async nonBooleanAllowCondition() {
+  async anAllowThatIsNotABooleanDoesNotApply() {
     const engine = await this.nonBooleanEngine();
     const num = (n: any) => engine.decide(["user:b"], "Num.Do", ctx("Num.Do", { input: { n } }));
-    assert.strictEqual(await num(3), true);
-    assert.strictEqual(await num(2), true);
-    assert.notStrictEqual(await num(0), true);
+    assert.strictEqual(await num(true), true);
+    for (const n of [3, 0, "yes", [true], {}, null, undefined, false]) {
+      assert.strictEqual(await num(n), "implicit deny", JSON.stringify(n));
+    }
+  }
+
+  @test
+  async anAllowThatCannotBeEvaluatedLeavesOtherStatementsDecide() {
+    const docs: PolicyDocument[] = [
+      {
+        name: "Local",
+        statements: [{ effect: "allow", operations: ["*"], condition: "ipMatch(r.ctx.http.ip, '10.0.0.0/8')" }]
+      },
+      {
+        name: "Staff",
+        statements: [{ effect: "allow", operations: ["*"], condition: "includes(r.ctx.user.groups, 'staff')" }]
+      }
+    ];
+    const { rows } = compileAttachments(
+      [
+        { principal: "authenticated", policy: "Local" },
+        { principal: "authenticated", policy: "Staff" }
+      ],
+      new Set(docs.map(d => d.name))
+    );
+    const engine = await PolicyEngine.build(compilePolicies(docs), rows);
+    const user = (groups: string[]) => ({ uuid: "u", groups, roles: [] });
+    // No HTTP request: the first statement cannot be evaluated, the second one decides
+    assert.strictEqual(await engine.decide(["authenticated"], "A.B", ctx("A.B", { user: user(["staff"]) })), true);
+    assert.strictEqual(await engine.decide(["authenticated"], "A.B", ctx("A.B", { user: user([]) })), "implicit deny");
+  }
+
+  @test
+  async anEnforcerFailureIsARefusal() {
+    const stub = sinon.stub((this.engine as any).enforcer, "enforceEx");
+    stub.onFirstCall().rejects(new Error("broken"));
+    stub.onSecondCall().callsFake(async () => {
+      throw "text";
+    });
+    assert.strictEqual(await this.engine.decide(["user:root"], "A.B", ctx("A.B")), "condition error: broken");
+    assert.strictEqual(await this.engine.decide(["user:root"], "A.B", ctx("A.B")), "condition error: text");
   }
 
   @test
@@ -256,7 +289,7 @@ class EngineTest {
       "Billing.Refund",
       ctx("Billing.Refund", { input: undefined })
     );
-    assert.match(String(refused), /condition error/);
+    assert.match(String(refused), /denied by/);
     assert.strictEqual(
       await this.engine.decide(["user:root"], "Tasks.Update", ctx("Tasks.Update", { input: undefined })),
       true

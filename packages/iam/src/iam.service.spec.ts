@@ -519,7 +519,10 @@ class IAMServiceTest extends IAMTest {
       assert.notStrictEqual(await service.authorize(editor, "Tasks.Update", { input: {}, probe: false }), true);
       await IAMPolicy.ref("Broken").delete();
       await service.reload();
-      assert.strictEqual(await service.authorize(editor, "Tasks.Update", { input: {}, probe: false }), true);
+      assert.strictEqual(
+        await service.authorize(editor, "Tasks.Update", { input: { status: "draft" }, probe: false }),
+        true
+      );
     } finally {
       await service.stop();
       unregisterOperationAuthorizer((service as any).authorizer);
@@ -532,7 +535,7 @@ class IAMServiceTest extends IAMTest {
     const ctx = new IAMContext(user);
     await ctx.init();
     const ask = (options: any = {}) =>
-      this.service.authorize(ctx, "Tasks.Update", { input: {}, probe: false, ...options });
+      this.service.authorize(ctx, "Tasks.Update", { input: { status: "draft" }, probe: false, ...options });
     assert.strictEqual(await ask(), true);
     user.groups = [];
     assert.strictEqual(await ask(), true, "the user is cached during a call");

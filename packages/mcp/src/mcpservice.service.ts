@@ -5,6 +5,8 @@ import {
   OperationDefinition,
   Session,
   useApplication,
+  requestHost,
+  type RequestHeaders,
   useService,
   watchSession,
   WebContext
@@ -21,6 +23,7 @@ import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
 import { McpAuthenticator, SessionAuthenticator } from "./auth.js";
 import { jsonRpcError, jsonRpcErrorResponse, toRequest, writeResponse } from "./bridge.js";
+import { RunningCalls, type Caller } from "./calls.js";
 import { sessionContext, type McpRequestInfo } from "./invoke.js";
 import { ResourceRegistry } from "./resources.js";
 import { challengeScope, createMcpServer, INSUFFICIENT_SCOPE, toolAccess } from "./server.js";
@@ -72,10 +75,33 @@ export class McpServiceParameters extends OperationsTransportParameters {
    */
   maxSessions: number;
   /**
-   * Larger tool/resource outputs are truncated
+   * Larger tool/resource outputs are truncated, and a streaming operation is stopped
    * @default 1048576
    */
   maxOutputBytes: number;
+  /**
+   * Maximum number of operations (tool calls and resource reads) running at the same time
+   * for one MCP session
+   * @default 16
+   */
+  maxSessionCalls: number;
+  /**
+   * Maximum number of operations running at the same time for one user, whatever its sessions, or
+   * for the anonymous callers of one network (an IPv4 address or an IPv6 /64)
+   * @default 25
+   */
+  maxCallerCalls: number;
+  /**
+   * Seconds after which an operation that was stopped but still runs only counts for its caller,
+   * and that a client has to read each 64 KB of its answer before it is disconnected
+   * @default 30
+   */
+  abandonDelay: number;
+  /**
+   * Maximum number of operations running at the same time for all the anonymous callers together
+   * @default 100
+   */
+  maxAnonymousCalls: number;
   /**
    * Server name announced to clients (defaults to the application package name)
    */
@@ -130,11 +156,29 @@ export class McpServiceParameters extends OperationsTransportParameters {
     this.allowedHosts ??= ["localhost", "127.0.0.1", "::1"];
     this.maxSessions ??= 1000;
     this.maxOutputBytes ??= 1048576;
+    this.maxSessionCalls ??= 16;
+    this.maxCallerCalls ??= 25;
+    this.maxAnonymousCalls ??= 100;
+    this.abandonDelay ??= 30;
     this.stdio ??= {};
     this.listOutOfScopeTools ??= false;
     this.forwardHeaders ??= [];
     return this;
   }
+}
+
+/**
+ * The HTTP connection that waits for the answer of a call
+ */
+interface McpConnection extends Omit<Caller, "userId"> {
+  /**
+   * Aborted when the client leaves before the end of the answer
+   */
+  left: AbortSignal;
+  /**
+   * Called when the client cancels a call: nothing more is written, unless other requests wait for their answer
+   */
+  cancel: () => void;
 }
 
 /**
@@ -194,6 +238,10 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
    * Sessions
    */
   protected sessions: McpSessionManager;
+  /**
+   * Running calls
+   */
+  protected calls: RunningCalls;
   /**
    * Fingerprint
    */
@@ -269,6 +317,14 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
       : undefined;
     await this.sessions?.closeAll();
     this.sessions = new McpSessionManager(this.parameters.sessionTimeout * 1000);
+    this.calls = new RunningCalls(
+      {
+        session: this.parameters.maxSessionCalls,
+        caller: this.parameters.maxCallerCalls,
+        anonymous: this.parameters.maxAnonymousCalls
+      },
+      this.parameters.abandonDelay * 1000
+    );
     this.refreshRegistries();
     if (this.parameters.url !== false) {
       this.addRoute(this.parameters.url, ["GET", "POST", "DELETE"], this.handleHttp, { hidden: true } as any);
@@ -312,12 +368,15 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
    * Create server
    * @param getSession - caller session resolution
    * @param getRequest - the request of a call reduced to its forwarded headers (none over stdio)
+   * @param getConnection - the connection of a call (none over stdio)
    * @returns a new SDK server over this service's registries
    */
   createServer(
     getSession: (extra: { authInfo?: AuthInfo }) => Session,
-    getRequest?: (extra: { authInfo?: AuthInfo }) => McpRequestInfo | undefined
+    getRequest?: (extra: { authInfo?: AuthInfo }) => McpRequestInfo | undefined,
+    getConnection?: (extra: { authInfo?: AuthInfo }) => McpConnection | undefined
   ): Server {
+    const mcpSession = {};
     const pkg = useApplication().getPackageDescription?.() || ({} as any);
     return createMcpServer({
       info: {
@@ -329,6 +388,10 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
       maxOutputBytes: this.parameters.maxOutputBytes,
       getSession,
       getRequest,
+      getSignal: extra => getConnection?.(extra)?.left,
+      getCaller: getConnection,
+      onCancel: extra => getConnection?.(extra)?.cancel(),
+      startCall: (caller, operationId, signal) => this.calls.start(mcpSession, caller, operationId, signal),
       beforeRequest: () => this.checkForChanges(),
       listOutOfScopeTools: this.parameters.listOutOfScopeTools
     });
@@ -402,7 +465,7 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
    */
   protected requestOrigin(ctx: WebContext): URL | undefined {
     const http = ctx.getHttpContext();
-    const host = (http.getUniqueHeader("x-forwarded-host") || http.getUniqueHeader("host") || "").split(",")[0].trim();
+    const host = requestHost(http.getHeaders() as RequestHeaders);
     // a Host header is only host[:port]: reject anything that smuggles a path, credentials, etc.
     if (!host || /[/\\@?#\s]/.test(host)) {
       return undefined;
@@ -517,30 +580,45 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
       return;
     }
     const bearer = (http.getUniqueHeader("authorization") ?? "").replace(/^Bearer\s+/i, "");
+    const left = new AbortController();
+    let deliver: () => void;
+    const delivered = new Promise<void>(resolve => (deliver = resolve));
+    const over = new AbortController();
+    const connection: McpConnection = {
+      left: left.signal,
+      delivered,
+      address: http.getClientIp(),
+      cancel: () => {
+        if (!Array.isArray(parsedBody)) over.abort();
+      }
+    };
     const authInfo: AuthInfo = {
       token: bearer,
       clientId: session?.clientId ?? userId ?? "anonymous",
       scopes: session?.scopes ?? [],
-      extra: { session, request: this.forwardedRequest(ctx) }
+      extra: { session, request: this.forwardedRequest(ctx), connection }
     };
-    const response = await (entry.transport as WebStandardStreamableHTTPServerTransport).handleRequest(
-      toRequest(ctx, body, origin),
-      {
-        parsedBody,
-        authInfo
-      }
-    );
-    if (http.getMethod() !== "GET") {
-      await writeResponse(ctx, response);
-      return;
-    }
-    // The notifications of the MCP session, open until the client leaves
-    const over = new AbortController();
-    const stop = watchSession({ getSession: () => session, getHttpContext: () => http }, () => over.abort());
+    const stallDelay = this.parameters.abandonDelay * 1000;
+    const isStream = http.getMethod() === "GET";
+    // Known with its client certificate, for the calls of this request too: they answer the end of their session
+    const stop = watchSession({ getSession: () => session, getHttpContext: () => http }, () => {
+      if (isStream) over.abort();
+    });
     try {
-      await writeResponse(ctx, response, over.signal);
+      const response = await (entry.transport as WebStandardStreamableHTTPServerTransport).handleRequest(
+        toRequest(ctx, body, origin),
+        {
+          parsedBody,
+          authInfo
+        }
+      );
+      // Sessions cannot be resumed: an answer has nowhere to go once this connection is closed. A stream has the
+      // notifications of the MCP session, and is open until the client leaves
+      const onLeave = isStream ? undefined : () => left.abort();
+      await writeResponse(ctx, response, { signal: over.signal, onLeave, stallDelay });
     } finally {
       stop();
+      deliver!();
     }
   }
 
@@ -576,7 +654,8 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
       transport,
       server: this.createServer(
         extra => extra.authInfo?.extra?.session as Session,
-        extra => extra.authInfo?.extra?.request as McpRequestInfo | undefined
+        extra => extra.authInfo?.extra?.request as McpRequestInfo | undefined,
+        extra => extra.authInfo?.extra?.connection as McpConnection | undefined
       )
     };
     await entry.server.connect(transport);

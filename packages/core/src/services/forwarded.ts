@@ -62,7 +62,7 @@ export function parseTrustedProxies(proxies: string | string[] | undefined): str
  * @param value - the header
  * @returns its last value, undefined when it is absent or empty
  */
-function lastValue(value: string | string[] | undefined): string | undefined {
+export function lastForwardedValue(value: string | string[] | undefined): string | undefined {
   const last = (Array.isArray(value) ? value.join(",") : (value ?? "")).split(",").pop()!.trim();
   return last === "" ? undefined : last;
 }
@@ -81,7 +81,7 @@ function hostName(host: string): string {
  */
 const HOST = /^(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::(\d{1,5}))?$/i;
 
-/** Scheme for each value of `X-Forwarded-Proto`: some proxies (Traefik) send the WebSocket one on an upgrade */
+/** Scheme for each value of `X-Forwarded-Proto`: some proxies send the WebSocket one on an upgrade */
 const FORWARDED_SCHEMES = new Map<string, "http" | "https">([
   ["http", "http"],
   ["https", "https"],
@@ -103,12 +103,22 @@ function parseHost(value: string): { hostname: string; port?: number } | undefin
 }
 
 /**
+ * The host a request was sent to, as its headers write it: the one the closest proxy forwards, else its `Host` header. The
+ * servers refuse the header of a proxy that is not trusted
+ * @param headers - the headers of the request
+ * @returns the host with its port when there is one, undefined without host
+ */
+export function requestHost(headers: RequestHeaders): string | undefined {
+  return lastForwardedValue(headers["x-forwarded-host"]) ?? (headers.host as string | undefined);
+}
+
+/**
  * Read the scheme a proxy forwards
  * @param value - the `X-Forwarded-Proto` header
  * @returns the scheme, undefined when it is absent or unknown
  */
 export function forwardedScheme(value: string | string[] | undefined): "http" | "https" | undefined {
-  return FORWARDED_SCHEMES.get(lastValue(value)?.toLowerCase() ?? "");
+  return FORWARDED_SCHEMES.get(lastForwardedValue(value)?.toLowerCase() ?? "");
 }
 
 /**
@@ -176,14 +186,14 @@ export function resolveRequestOrigin(
   if (!host) {
     refuseOrigin("Malformed Host header", connection);
   }
-  const hostHeader = lastValue(headers["x-forwarded-host"]);
-  const portHeader = lastValue(headers["x-forwarded-port"]);
+  const hostHeader = lastForwardedValue(headers["x-forwarded-host"]);
+  const portHeader = lastForwardedValue(headers["x-forwarded-port"]);
   const proxyHost = hostHeader === undefined ? undefined : parseHost(hostHeader);
   const proxyScheme = forwardedScheme(headers["x-forwarded-proto"]);
   // What a trusted proxy forwards ends up in the URLs the application builds
   if (
     (hostHeader !== undefined && !proxyHost) ||
-    (lastValue(headers["x-forwarded-proto"]) !== undefined && !proxyScheme) ||
+    (lastForwardedValue(headers["x-forwarded-proto"]) !== undefined && !proxyScheme) ||
     (portHeader !== undefined && !(/^\d{1,5}$/.test(portHeader) && Number(portHeader) <= 65535))
   ) {
     refuseOrigin("Malformed X-Forwarded-* headers", connection);

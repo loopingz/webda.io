@@ -15,6 +15,7 @@ import { TestApplication } from "@webda/core/lib/test/objects.js";
 import { request as httpRequest } from "node:http";
 import { Duplex } from "node:stream";
 import type { McpAuthenticator } from "../src/auth.js";
+import type { McpOperationContext } from "../src/invoke.js";
 
 /**
  * Create an in-memory Duplex socket pair connected to an HTTP server
@@ -106,6 +107,24 @@ export const fixtureGate = {
    */
   open() {
     this.release?.();
+  }
+};
+
+/**
+ * What the streaming fixtures did, in order
+ */
+export const fixtureTrace = {
+  /** Chunks produced by Fixture.Endless */
+  produced: 0,
+  /** Steps of Fixture.Endless and Fixture.Wait */
+  steps: [] as string[],
+  /** Called when the generator of Fixture.Wait is closed */
+  closed: undefined as undefined | (() => void),
+  /** Forget what happened */
+  reset() {
+    this.produced = 0;
+    this.steps = [];
+    this.closed = undefined;
   }
 };
 
@@ -203,6 +222,40 @@ export class McpFixtureService extends Service {
     yield { step: 1 };
     await new Promise<void>(resolve => (fixtureGate.release = resolve));
     yield { step: 2 };
+  }
+
+  /**
+   * Yields far more than any output limit of the tests
+   * @yields chunks of 111 bytes of JSON
+   */
+  async *endless() {
+    try {
+      while (fixtureTrace.produced < 5000) {
+        fixtureTrace.produced++;
+        yield { data: "x".repeat(100) };
+      }
+      fixtureTrace.steps.push("completed");
+    } finally {
+      fixtureTrace.steps.push("closed");
+    }
+  }
+
+  /**
+   * Yields once, then only goes on when its call is aborted
+   * @yields two steps
+   */
+  async *wait() {
+    const { signal } = useContext<McpOperationContext>();
+    try {
+      yield { step: 1 };
+      await new Promise(resolve => signal!.addEventListener("abort", resolve));
+      fixtureTrace.steps.push("aborted");
+      yield { step: 2 };
+      fixtureTrace.steps.push("resumed");
+    } finally {
+      fixtureTrace.steps.push("closed");
+      fixtureTrace.closed?.();
+    }
   }
 
   /**
@@ -357,6 +410,8 @@ export function registerFixture(): void {
   op("Fixture.Secret", "secret", { permission: "userId = 'alice'" });
   op("Fixture.Count", "count", { input: "Fixture.Count" });
   op("Fixture.Gate", "gate");
+  op("Fixture.Endless", "endless");
+  op("Fixture.Wait", "wait");
   op("Fixture.Private", "priv");
   op("Fixture.PrivateStream", "privStream");
   op("Fixture.Fail", "fail", { input: "Fixture.Fail" });

@@ -1,7 +1,18 @@
-import { closeSync, constants, fchmodSync, ftruncateSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fchmodSync,
+  ftruncateSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  writeSync
+} from "node:fs";
 import { dirname, normalize, posix, relative, resolve, sep } from "node:path";
 import { useLog, useWorkerOutput } from "@webda/workout";
 import type { PackageDescriptor } from "./definition.js";
+import { requireInside } from "./inside.js";
 
 /**
  * Path of the executable generated for the `webda.cli` section, relative to the package root
@@ -77,9 +88,14 @@ export function writeCliBin(
   if (!file.startsWith(resolve(appPath) + sep)) {
     throw new Error(`CLI bin path '${binPath}' must be inside application directory`);
   }
+  if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new Error(`CLI bin path '${binPath}' is a symbolic link: remove it to generate the executable`);
+  }
+  requireInside(appPath, file);
   const content = generateCliBin(binPath);
   mkdirSync(dirname(file), { recursive: true });
-  const fd = openSync(file, constants.O_RDWR | constants.O_CREAT, 0o755);
+  // O_NOFOLLOW is undefined on Windows, which adds no flag
+  const fd = openSync(file, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW, 0o755);
   let written = false;
   try {
     if (readFileSync(fd, "utf-8") !== content) {

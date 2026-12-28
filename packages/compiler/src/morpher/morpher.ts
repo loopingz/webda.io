@@ -14,6 +14,8 @@ import { migrateCron } from "./cron.js";
 import { replaceThrownStatus } from "./throwStatus.js";
 import { useLog, useWorkerOutput } from "@webda/workout";
 import { diffLines } from "diff";
+import { dirname } from "node:path";
+import { isInside } from "../inside.js";
 
 // TODO Replace this.metrics to this[WEBDA_METRICS] in Services
 // TODO Ensure tsconfig.json does not have experimentalDecorators true
@@ -113,11 +115,16 @@ export class WebdaMorpher {
     // A module can rename a file, update its importers or load more files:
     // what to write is only known once every file is processed
     const p: Promise<void>[] = [];
+    const outside: string[] = [];
     for (const sourceFile of this.project.getSourceFiles().filter(f => !f.isSaved())) {
       const path = sourceFile.getFilePath();
       const origin = origins.get(sourceFile) ?? { path, text: this.project.getFileSystem().readFileSync(path) };
       const update = sourceFile.getFullText();
       if (origin.path === path && origin.text === update) {
+        continue;
+      }
+      if (!this.isInProject(sourceFile, origin.path)) {
+        outside.push(origin.path);
         continue;
       }
       if (this.options.pretend) {
@@ -151,10 +158,25 @@ export class WebdaMorpher {
       reportImports(this.project);
       reportTestHooks(this.project);
     }
+    if (outside.length) {
+      useLog("WARN", `Outside the application, not migrated:\n${outside.map(path => `  ${path}`).join("\n")}`);
+    }
     if (skipped.length) {
       useLog("WARN", `Excluded by tsconfig.json, not migrated:\n${skipped.map(path => `  ${path}`).join("\n")}`);
     }
     return result;
+  }
+
+  /**
+   * Whether a file can be written: the application only imports the other ones
+   * @param sourceFile - the updated file
+   * @param path - its path before the migration
+   * @returns false for a file, or a link to a file, out of the folder of the tsconfig, and for a dependency
+   */
+  protected isInProject(sourceFile: SourceFile, path: string): boolean {
+    const { configFilePath } = this.project.getCompilerOptions();
+    const root = typeof configFilePath === "string" ? dirname(configFilePath) : undefined;
+    return !sourceFile.isInNodeModules() && (root === undefined || isInside(root, path));
   }
 
   /**

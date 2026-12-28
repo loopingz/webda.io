@@ -1,9 +1,18 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { suite, test, expect } from "vitest";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { WebdaMorpher } from "./morpher.js";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 suite(import.meta.dirname, () => {
   const morpher = new WebdaMorpher();
@@ -79,6 +88,59 @@ suite(import.meta.dirname, () => {
       expect(errMorpher.incomplete).toBe(true);
       const errors = logger.getLogs().filter(l => l.log?.level === "ERROR");
       expect(errors.map(l => l.log!.args.slice(0, 2))).toEqual([["Error saving", sf.getFilePath()]]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("check() saves only the files of the application", async () => {
+    const root = mkdtempSync(join(tmpdir(), "morpher-outside-"));
+    try {
+      const app = join(root, "app");
+      const source = `import { FileStore } from "@webda/core";\nexport const y = FileStore;\n`;
+      const files = [
+        join(app, "src", "a.ts"),
+        join(root, "shared", "b.ts"),
+        join(root, "linked", "c.ts"),
+        join(app, "node_modules", "dep", "d.ts")
+      ];
+      for (const file of files) {
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, source);
+      }
+      symlinkSync(join(root, "linked"), join(app, "src", "linked"), "junction");
+      const tsConfigFilePath = join(app, "tsconfig.json");
+      writeFileSync(
+        tsConfigFilePath,
+        JSON.stringify({ files: ["src/a.ts", "src/linked/c.ts", "../shared/b.ts", "node_modules/dep/d.ts"] })
+      );
+      const logger = new MemoryLogger(useWorkerOutput());
+      await new WebdaMorpher({ project: { tsConfigFilePath }, modules: ["updateImports"] }).check();
+      logger.close();
+      expect(files.map(file => readFileSync(file, "utf-8") === source)).toEqual([false, true, true, true]);
+      const warning = logger
+        .getLogs()
+        .filter(l => l.log?.level === "WARN")
+        .map(l => l.log!.args.join(" "))
+        .find(message => message.startsWith("Outside the application"));
+      expect(warning).toContain("shared/b.ts");
+      expect(warning).toContain("c.ts");
+      expect(warning).toContain("d.ts");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("check() saves the files added to a project without tsconfig", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "morpher-no-tsconfig-"));
+    try {
+      const file = join(tmp, "a.ts");
+      writeFileSync(file, "export const a = 1;\n");
+      const morpher = new WebdaMorpher({ modules: ["updateImports"] });
+      morpher.project.addSourceFileAtPath(file);
+      morpher.modules = { updateImports: sourceFile => sourceFile.addStatements("export const b = 2;") };
+      await morpher.check();
+      expect(readFileSync(file, "utf-8")).toContain("const b");
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

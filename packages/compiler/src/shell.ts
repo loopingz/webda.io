@@ -14,6 +14,7 @@ import { WebdaMorpher } from "./morpher/morpher.js";
 import { shouldDispatchBuildHooks, spawnWebdaBuild, WEBDA_BUILD_DISPATCH_ENV } from "./shell-build-dispatch.js";
 import { writeCliBinForBuild } from "./cli-bin.js";
 import { lintProject, mergeDependencyModules } from "./linter.js";
+import { requireInside } from "./inside.js";
 
 /**
  * Arguments interface
@@ -319,6 +320,7 @@ Fork(
             try {
               const operations = generateOperations(mod);
               const webdaDir = project.getAppPath(".webda");
+              requireInside(project.getAppPath(), join(webdaDir, "operations.json"));
               if (!existsSync(webdaDir)) {
                 mkdirSync(webdaDir, { recursive: true });
               }

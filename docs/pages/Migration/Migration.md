@@ -393,6 +393,13 @@ instead of its content.
 Tab completes the `webda` commands only in a folder where you already ran one, as completing runs the code of the
 application. See [Shell completion](../Modules/core/CLI.md#shell-completion).
 
+## Files written by `webdac`
+
+`webdac build` does not write a generated file through a symbolic link that leads out of the application, and never
+replaces the target of a link with the executable of `webda.cli`: remove the link. The migration of the code only saves the
+files under the folder of `tsconfig.json`, outside `node_modules`: it lists the other files it would have changed, run it
+in their project.
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below

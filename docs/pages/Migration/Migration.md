@@ -335,6 +335,18 @@ and `http` on a TLS port with `http2: false`. An `h2c` port behind a proxy that 
 `trustedProxies` and its `X-Forwarded-Proto` header. Only the first value of `X-Forwarded-Host` and
 `X-Forwarded-Proto` is read, and a scheme that is neither `http` nor `https` is ignored.
 
+## gRPC deadlines and forwarded metadata
+
+A gRPC call now ends with `DEADLINE_EXCEEDED` when its request message does not arrive within a minute, when a stream
+stays 5 minutes without a message in either direction, after one hour, or at the `grpc-timeout` of the client. A stream
+that is silent for longer by design needs a higher `streamIdleTimeout` on the `GrpcService` (see
+[Deadlines and limits](../Modules/grpc/README.md#deadlines-and-limits)). An HTTP/2 connection holds at most 250
+requests in progress (`maxConcurrentStreams` of the `HttpServer`) and the service 10 000 calls (`maxConcurrentCalls`).
+
+The `x-forwarded-*` metadata of a call is refused (`PERMISSION_DENIED`) unless the peer is one of the `trustedProxies`
+of the `HttpServer`, as over HTTP: list the proxy that sits in front of a gRPC port. `getClientIp()` now returns the
+client address of a call, and the port of its context is the one the server listens on, not the one of `:authority`.
+
 ## Input declared in the URL
 
 A `POST`, `PUT` or `PATCH` operation whose whole input is declared in its URL (path and query) does not read values from

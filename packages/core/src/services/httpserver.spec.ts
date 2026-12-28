@@ -5,6 +5,7 @@ import * as https from "node:https";
 import * as nodeFs from "node:fs";
 import * as nodeOs from "node:os";
 import * as nodePath from "node:path";
+import { once } from "node:events";
 import { PassThrough } from "node:stream";
 import { WebdaApplicationTest } from "../test/index.js";
 import { HttpServer, HttpServerParameters } from "./httpserver.service.js";
@@ -901,6 +902,31 @@ class HttpServerTest extends WebdaApplicationTest {
     assert.ok(this.server.server?.listening, "h2c server should be listening");
     assert.strictEqual((this.server as any).isHttp2, true, "h2c server sets isHttp2");
     assert.strictEqual(this.server.server!.constructor.name, "Http2Server");
+  }
+
+  @test
+  async http2ConnectionsLimitTheirStreams() {
+    assert.strictEqual(new HttpServerParameters().load({}).maxConcurrentStreams, 250);
+    await this.server.stop();
+    this.server = new HttpServer(
+      "HttpServerH2c",
+      new HttpServerParameters().load({ port: 0, h2c: true, maxConcurrentStreams: 7 })
+    );
+    this.registerService(this.server);
+    await this.server.start("127.0.0.1", 0);
+    await new Promise<void>(resolve => {
+      const check = () => (this.server.server?.listening ? resolve() : setTimeout(check, 10));
+      check();
+    });
+    // A client is told how many requests the connection takes at the same time
+    const session = http2.connect(`http://127.0.0.1:${(this.server.server!.address() as any).port}`);
+    try {
+      session.on("error", () => {});
+      const [settings] = (await once(session, "remoteSettings")) as any[];
+      assert.strictEqual(settings.maxConcurrentStreams, 7);
+    } finally {
+      session.destroy();
+    }
   }
 
   @test

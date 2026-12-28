@@ -47,12 +47,16 @@ pnpm add @webda/grpc
 }
 ```
 
-| Parameter           | Type   | Default              | Required | Description                                                                                                                   |
-| ------------------- | ------ | -------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `protoFile`         | string | `".webda/app.proto"` | No       | Path where the generated `.proto` file is written and loaded from                                                             |
-| `packageName`       | string | `"webda"`            | No       | Protobuf package name used in the generated `.proto`                                                                          |
-| `maxQueuedMessages` | number | `1000`               | No       | Most unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED`          |
-| `maxQueuedBytes`    | number | `16777216`           | No       | Most bytes of unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED` |
+| Parameter            | Type   | Default              | Required | Description                                                                                                                   |
+| -------------------- | ------ | -------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `protoFile`          | string | `".webda/app.proto"` | No       | Path where the generated `.proto` file is written and loaded from                                                             |
+| `packageName`        | string | `"webda"`            | No       | Protobuf package name used in the generated `.proto`                                                                          |
+| `maxQueuedMessages`  | number | `1000`               | No       | Most unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED`          |
+| `maxQueuedBytes`     | number | `16777216`           | No       | Most bytes of unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED` |
+| `requestTimeout`     | number | `60000`              | No       | Milliseconds a unary or server-streaming call has to send its request message; `0` disables                                   |
+| `streamIdleTimeout`  | number | `300000`             | No       | Milliseconds a streaming call may stay without a message received or sent; `0` disables                                       |
+| `maxCallDuration`    | number | `3600000`            | No       | Longest a call may last, in milliseconds; a shorter `grpc-timeout` of the client applies; `0` only applies the client's       |
+| `maxConcurrentCalls` | number | `10000`              | No       | Most calls served at the same time on all connections; above it a call fails with `RESOURCE_EXHAUSTED`                        |
 
 ## Usage
 
@@ -128,6 +132,31 @@ a model is sent as its `toDTO()`, without its `@serverOnly` attributes. A compre
 `INTERNAL`: an incomplete message is never handed to the operation. When
 the client cancels, the generator's `return()` is called so its `finally` runs; an operation that throws
 `OperationCancelledError` while the client is still connected ends with `CANCELLED`.
+
+## Deadlines and limits
+
+A call never waits forever. It ends with `DEADLINE_EXCEEDED` when:
+
+- a unary or server-streaming call has not sent its request message after `requestTimeout` (1 minute);
+- a streaming call has neither received nor sent a message for `streamIdleTimeout` (5 minutes): a stream that is
+  legitimately silent for longer needs a higher value, or an application-level heartbeat;
+- it lasts longer than `maxCallDuration` (1 hour), or than the `grpc-timeout` the client sent when it is shorter.
+
+The operation is cancelled as when the client leaves: the context is cancelled and the generator's `finally` runs when
+it resumes. The HTTP/2 stream of an answered call stays open until the client ends its side: it only counts in the
+streams of its connection.
+
+`maxConcurrentCalls` (10 000) bounds the calls in progress on the whole service; above it a call is refused with
+`RESOURCE_EXHAUSTED`. One connection may hold `maxConcurrentStreams` calls (250, a parameter of the `HttpServer`): a
+client is told the limit and queues its calls above it.
+
+## Client address, host and scheme
+
+The context of a call (`useContext().getHttpContext()`) is built by the rule of the `HttpServer` that received it:
+the client address is the peer of the connection, the scheme is `https` on a TLS port and `http` otherwise. The
+`x-forwarded-for`, `x-forwarded-host`, `x-forwarded-proto` and `x-forwarded-port` metadata are only read when the peer
+is one of the `trustedProxies` of the `HttpServer`; from any other peer the call is refused with `PERMISSION_DENIED`,
+as the same request is refused with a 400 over HTTP.
 
 ## Reference
 

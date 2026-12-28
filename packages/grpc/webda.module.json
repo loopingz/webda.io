@@ -10,6 +10,16 @@
         "additionalProperties": false,
         "description": "Parameters for the gRPC service",
         "properties": {
+          "maxCallDuration": {
+            "default": 3600000,
+            "description": "Longest a call may last, in milliseconds; after it the call fails with DEADLINE_EXCEEDED. A client asking for\nless in `grpc-timeout` gets its own deadline. 0 only applies the deadline of the client",
+            "type": "number"
+          },
+          "maxConcurrentCalls": {
+            "default": 10000,
+            "description": "Most calls served at the same time, on all connections; above it a call fails with RESOURCE_EXHAUSTED. The\nstreams of one connection are limited by `maxConcurrentStreams` of the HttpServer",
+            "type": "number"
+          },
           "maxQueuedBytes": {
             "default": 16777216,
             "description": "Most bytes of unconsumed messages a client or bidirectional operation may have queued; above it the call fails\nwith RESOURCE_EXHAUSTED",
@@ -39,6 +49,16 @@
             "default": ".webda/app.proto",
             "description": "Path to the generated .proto file",
             "type": "string"
+          },
+          "requestTimeout": {
+            "default": 60000,
+            "description": "Time a unary or server-streaming call has to send its request message, in milliseconds; after it the call fails\nwith DEADLINE_EXCEEDED. 0 never fails it",
+            "type": "number"
+          },
+          "streamIdleTimeout": {
+            "default": 300000,
+            "description": "Time a streaming call may stay without a message received or sent, in milliseconds; after it the call fails with\nDEADLINE_EXCEEDED. 0 never fails it",
+            "type": "number"
           },
           "type": {
             "description": "Type of the service",

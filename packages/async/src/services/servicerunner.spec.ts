@@ -7,7 +7,8 @@ import {
   SimpleOperationContext,
   useApplication,
   useContext,
-  useSystem
+  useSystem,
+  useWorkerOutput
 } from "@webda/core";
 import { suite, test } from "@webda/test";
 import assert from "assert";
@@ -15,7 +16,7 @@ import { stub } from "sinon";
 import { AsyncTest } from "../../test/fixture.js";
 import { AsyncOperationAction, AsyncWebdaAction } from "../asyncaction.model.js";
 import { Runner, RunnerParameters } from "./runner.service.js";
-import { ServiceRunner, ServiceRunnerParameters } from "./servicerunner.service.js";
+import { ActionMemoryLogger, ServiceRunner, ServiceRunnerParameters } from "./servicerunner.service.js";
 
 /**
  * Runner used as the target of the actions
@@ -100,6 +101,19 @@ class ServiceRunnerTest extends AsyncTest {
       assert.strictEqual(action.status, "ERROR");
       assert.strictEqual(action.errorMessage, message);
     }
+  }
+
+  @test
+  async logsThatCannotBeSaved() {
+    const output = useWorkerOutput();
+    const target = { patch: stub().rejects(new Error("store unavailable")) };
+    const logger = new ActionMemoryLogger(output, "INFO", 10, target, 1);
+    for (let count = 1; count < 3; count++) {
+      output.log("INFO", "message");
+      for (let i = 0; i < 500 && target.patch.callCount < count; i++) await this.sleep(10);
+      assert.strictEqual(target.patch.callCount, count);
+    }
+    await assert.rejects(() => logger.saveAndClose(), /store unavailable/);
   }
 
   @test

@@ -768,6 +768,23 @@ the configuration: set `remoteHook` on the `AsyncJobService` that runs the jobs 
 hook. See [Requests of the LambdaServer](../Modules/aws/README.md#requests-of-the-lambdaserver) and
 [Jobs run by another process](../Modules/async/README.md#jobs-run-by-another-process).
 
+## Messages of the job queue
+
+The worker of an `AsyncJobService` launches a job once, even if the queue delivers its message several times:
+
+- a message must have the `__secretKey` of its job, as `launchAction` sends it. Use `launchAction` if your code writes to
+  the queue itself: other messages are acknowledged without a launch;
+- a job that is already `STARTING`, `RUNNING` or finished is not launched again. A job of the `ServiceRunner` whose worker
+  stopped ends in `ERROR`: it used to be launched again. See
+  [Jobs that run in the worker](../Modules/async/README.md#jobs-that-run-in-the-worker) to launch it yourself;
+- **stop the workers of the previous version before you start the new ones**. A former worker that receives the message of a
+  job of a new one launches it a second time. The former workers have no heartbeat either: their jobs that are still
+  `RUNNING` can be set to `ERROR`, and keep the error message when they succeed;
+- a runner of your own whose jobs run in the worker must return `true` in `runsInWorker()`, the others
+  `false`. The service warns when it starts about a runner that does not define it;
+- a runner must throw when it cannot launch a job. The queue then delivers the message again, and the job ends in `ERROR`
+  after 5 attempts. The `LocalRunner` throws when its command cannot run, it used to return `-1` as `pid`.
+
 ## Binary output
 
 `context.write(buffer)` keeps the bytes of a buffer that is not UTF-8 text, they used to be decoded and lost.

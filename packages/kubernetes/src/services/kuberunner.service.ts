@@ -116,6 +116,13 @@ export default class KubeRunner<T extends KubeRunnerParameters = KubeRunnerParam
   client: k8s.KubernetesObjectApi;
 
   /**
+   * @override
+   */
+  runsInWorker(): boolean {
+    return false;
+  }
+
+  /**
    * Return the created job reference
    * @inheritdoc
    * @param _action - the action to launch

@@ -86,6 +86,17 @@ class ExceptionExecutor extends Service {
   /**
    * @param ctx - the context
    */
+  @Route("/route/binary/{mode}")
+  async onBinary(ctx: WebContext) {
+    const bytes = Buffer.from([0x89, 0x50, 0xff, 0x00, 0xc3]);
+    ctx.setHeader("Content-Type", "image/png");
+    if (ctx.getParameters().mode === "stream") (await ctx.getOutputStream()).write(bytes);
+    else ctx.write(bytes);
+  }
+
+  /**
+   * @param ctx - the context
+   */
   @Route("/route/param/{uuid}{?test?}")
   async onParamString(ctx: WebContext) {
     ctx.write(`CodeCoverage${ctx.getParameters().uuid}${ctx.getParameters().test || ""}`);
@@ -343,6 +354,69 @@ class LambdaHandlerTest extends WebdaApplicationTest {
     const res = await this.handler.handleRequest(this.evt);
     assert.strictEqual(res.statusCode, 200);
     assert.strictEqual(res.body, "CodeCoverage");
+  }
+
+  @test
+  async eventsOfAnotherFormatAreRefused() {
+    const log = vi.spyOn(this.handler, "log");
+    const refused = async (event: any) => {
+      log.mockClear();
+      const res = await this.handler.handleRequest(event, this.context);
+      assert.ok(log.mock.calls.some(([level, message]) => level === "ERROR" && /payload format 1\.0/.test(message)));
+      return res;
+    };
+    // Payload format 2.0 of an HTTP API or a function URL, then a WebSocket API
+    assert.deepStrictEqual(
+      await refused({
+        version: "2.0",
+        routeKey: "$default",
+        rawPath: "/route/string",
+        rawQueryString: "",
+        headers: { host: "api.example.com" },
+        requestContext: { http: { method: "POST", path: "/route/string", sourceIp: "203.0.113.9" } }
+      }),
+      { statusCode: 501, headers: {} }
+    );
+    assert.strictEqual((await refused({ requestContext: { connectionId: "a" }, body: "{}" })).statusCode, 501);
+    await assert.rejects(() => this.handler.handleRequest({ unknown: true }, this.context), /not a request/);
+    vi.restoreAllMocks();
+  }
+
+  @test
+  async binaryResponsesAreEncoded() {
+    this.ensureGoodCSRF();
+    for (const mode of ["write", "stream"]) {
+      this.evt.path = `/route/binary/${mode}`;
+      this.evt.resource = undefined;
+      const res = await this.handler.handleRequest(this.evt, this.context);
+      assert.strictEqual(res.statusCode, 200);
+      assert.strictEqual(res.isBase64Encoded, true, mode);
+      assert.deepStrictEqual([...Buffer.from(res.body, "base64")], [0x89, 0x50, 0xff, 0x00, 0xc3]);
+      assert.strictEqual(res.headers["Content-Type"], "image/png");
+    }
+  }
+
+  @test
+  async loadBalancerEvents() {
+    const event = { httpMethod: "GET", path: "/route/param/a", requestContext: { elb: {} } };
+    // The load balancer gives the query as it was sent, still encoded
+    let res = await this.handler.handleRequest(
+      { ...event, headers: { host: "api.example.com" }, queryStringParameters: { test: "a%20%26b" } },
+      this.context
+    );
+    assert.strictEqual(res.body, "CodeCoverageaa &b");
+    assert.ok(res.headers["Strict-Transport-Security"]);
+    // With lists of values in the request, it only reads the lists of the response
+    res = await this.handler.handleRequest(
+      {
+        ...event,
+        multiValueHeaders: { host: ["api.example.com"] },
+        multiValueQueryStringParameters: { test: ["a%20%26b"] }
+      },
+      this.context
+    );
+    assert.strictEqual(res.body, "CodeCoverageaa &b");
+    assert.strictEqual(res.multiValueHeaders["Strict-Transport-Security"]?.length, 1);
   }
 
   @test

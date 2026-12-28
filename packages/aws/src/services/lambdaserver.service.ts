@@ -67,6 +67,10 @@ export interface LambdaServerResult {
    * Body
    */
   body?: any;
+  /**
+   * Whether the body is the base64 form of a binary one
+   */
+  isBase64Encoded?: boolean;
 }
 
 /**
@@ -271,6 +275,10 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
       return;
     }
 
+    if (!sourceEvent.httpMethod && typeof sourceEvent.path !== "string") {
+      return this.refuseEvent(sourceEvent);
+    }
+
     const event: APIGatewayProxyEvent = <APIGatewayProxyEvent>sourceEvent;
     if (context) {
       context.callbackWaitsForEmptyEventLoop = this.parameters.waitForEmptyEventLoop;
@@ -279,12 +287,11 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
     const headers = this.lowercaseHeaders(event.headers || event.multiValueHeaders || {});
     const method = event.httpMethod || "GET";
     let resourcePath = event.path || "/";
-    // Rebuild query string
+    // Rebuild query string: a load balancer gives it as it was sent, still encoded
+    const encode = this.isLoadBalancerEvent(event) ? String : encodeURIComponent;
     const query = event.queryStringParameters ?? event.multiValueQueryStringParameters ?? {};
     const search = Object.entries(query)
-      .flatMap(([name, value]) =>
-        [value].flat().map(v => `${encodeURIComponent(name)}=${encodeURIComponent(String(v))}`)
-      )
+      .flatMap(([name, value]) => [value].flat().map(v => `${encode(name)}=${encode(String(v))}`))
       .join("&");
     if (search) {
       resourcePath += `?${search}`;
@@ -381,7 +388,40 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
         }
       }
     );
-    return this.handleLambdaReturn(ctx);
+    const result = await this.handleLambdaReturn(ctx);
+    if (this.isLoadBalancerEvent(event) && !event.headers) {
+      // It only reads the lists of values in the answer to a request it sent with lists of values
+      for (const [name, value] of Object.entries(result.headers)) {
+        result.multiValueHeaders[name] = [value].flat().map(String);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Tells whether a request comes from an application load balancer
+   * @param event - the event
+   * @returns true for a load balancer, false for an API Gateway
+   */
+  protected isLoadBalancerEvent(event: APIGatewayProxyEvent): boolean {
+    return Boolean((event.requestContext as { elb?: unknown } | undefined)?.elb);
+  }
+
+  /**
+   * Refuse an event that is neither handled nor a request in the payload format 1.0
+   * @param event - the event
+   * @returns a 501 for a request in another format: payload format 2.0 (HTTP API, function URL) or WebSocket API
+   * @throws Error when it is not a request
+   */
+  protected refuseEvent(event: any): LambdaServerResult {
+    if (!event.requestContext) {
+      throw new Error("The event is not a request, a command or an event of a known source");
+    }
+    this.log(
+      "ERROR",
+      "Only the requests in the payload format 1.0 are supported: set it on the integration of the HTTP API"
+    );
+    return { statusCode: 501, headers: {} };
   }
 
   /**
@@ -421,9 +461,9 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
    * @returns the peer, scheme, host and port of the request
    */
   protected getConnection(event: APIGatewayProxyEvent, headers: Record<string, string | undefined>): RequestConnection {
-    const context = event.requestContext as (Partial<APIGatewayEventRequestContext> & { elb?: unknown }) | undefined;
+    const context = event.requestContext as Partial<APIGatewayEventRequestContext> | undefined;
     const address = (value: string | undefined) => (isIP(normalizeIp(value) ?? "") ? normalizeIp(value) : undefined);
-    if (!context?.elb) {
+    if (!this.isLoadBalancerEvent(event)) {
       return {
         peer: address(context?.identity?.sourceIp),
         scheme: "https",
@@ -515,7 +555,12 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
     }
     const body = context.getResponseBody();
     if (body !== undefined && body !== false && body !== "") {
-      result.body = body.toString();
+      if (Buffer.isBuffer(body)) {
+        result.body = body.toString("base64");
+        result.isBase64Encoded = true;
+      } else {
+        result.body = body.toString();
+      }
     }
     return result;
   }

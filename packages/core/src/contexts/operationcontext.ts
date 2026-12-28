@@ -6,7 +6,7 @@ import { NotEnumerable, JSONUtils } from "@webda/utils";
 import { DEFAULT_SANITIZE_OPTIONS, sanitizeInputWith, type SanitizeInputOptions } from "./sanitize.js";
 import { useLog } from "../loggers/hooks.js";
 import { runAsSystem } from "./execution.js";
-import { toOperationOutput } from "./output.js";
+import { textOrBytes, toOperationOutput } from "./output.js";
 import { IUser } from "../models/types.js";
 import { useUserResolver } from "../core/hooks.js";
 
@@ -49,7 +49,7 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
   /**
    * Output
    */
-  protected _body: string;
+  protected _body: string | Buffer;
 
   /**
    * Loaded user if exist
@@ -151,7 +151,7 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
     if (this._stream instanceof WritableStreamBuffer && (<WritableStreamBuffer>this._stream).size()) {
       return (<WritableStreamBuffer>this._stream).getContents().toString();
     }
-    return this._body;
+    return Buffer.isBuffer(this._body) ? this._body.toString() : this._body;
   }
 
   /**
@@ -341,7 +341,7 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
       }
       this._body += output;
     } else {
-      this._body = output.toString();
+      this._body = Buffer.isBuffer(output) ? textOrBytes(output) : output.toString();
     }
     return true;
   }

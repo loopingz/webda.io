@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { toPublicForm } from "@webda/models";
 
 /**
@@ -13,4 +14,13 @@ import { toPublicForm } from "@webda/models";
  */
 export function toOperationOutput(value: any): any {
   return toPublicForm(value);
+}
+
+/**
+ * Take the content of a response as text when it is text
+ * @param content - the content
+ * @returns a string, or the content itself when it is not UTF-8: decoding it would lose bytes
+ */
+export function textOrBytes(content: Buffer): string | Buffer {
+  return isUtf8(content) ? content.toString() : content;
 }

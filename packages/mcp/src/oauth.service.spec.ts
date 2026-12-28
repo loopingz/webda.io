@@ -1,14 +1,18 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import {
+  callOperation,
+  checkModelPermission,
   HttpContext,
   listOperationAuthorizers,
   listProtectedResources,
   registerOperation,
   registerOperationAuthorizer,
+  registerUserResolver,
   RevokedAccess,
   Session,
   unregisterOperationAuthorizer,
+  useContext,
   useInstanceStorage,
   useService
 } from "@webda/core";
@@ -266,6 +270,82 @@ class McpOAuthTest extends McpOAuthBase {
       assert.ok(events !== "still open" && !events.includes("data:"), events);
     } finally {
       fixtureGate.open();
+      parameters.connectionCheckInterval = connectionCheckInterval;
+      tokens.revocationCacheTtl = revocationCacheTtl;
+    }
+  }
+
+  @test({ timeout: 90000 })
+  async whatStillRunsIsRefusedOnceTheSessionIsOver() {
+    const parameters: any = useService("SessionManager").getParameters();
+    const tokens = useService("TokenService").getParameters();
+    const fixture: any = useService("Fixture" as any);
+    const operations: any = useInstanceStorage().operations;
+    const { connectionCheckInterval } = parameters;
+    const { revocationCacheTtl } = tokens;
+    const { gate } = fixture;
+    parameters.connectionCheckInterval = 1;
+    tokens.revocationCacheTtl = 1;
+    const document = { canAct: () => true };
+    let work: string[] = [];
+    fixture.gate = async function* gated() {
+      const mine = work;
+      const context = useContext<any>();
+      const attempt = (call: () => Promise<unknown>) =>
+        call().then(
+          () => "accepted",
+          (error: any) => error.message
+        );
+      while (mine === work) {
+        mine.push(await attempt(() => callOperation(context, "Fixture.Noop")));
+        mine.push(await attempt(() => checkModelPermission(document, context, "get")));
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+    };
+    const until = async (check: () => boolean) => {
+      for (let i = 0; i < 1000 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.ok(check());
+    };
+    const call = async (user: string) =>
+      this.rawCall(await this.bearer(["Fixture.*"], undefined, user), this.callRequest("Fixture.Gate")).then(res =>
+        res.text()
+      );
+    try {
+      const user = `mcp-work-${Date.now()}`;
+      const answer = call(user);
+      await until(() => work.length > 4);
+      assert.ok(work.every(result => result === "accepted"));
+      await RevokedAccess.create({
+        key: `user:${user}`,
+        notBefore: Date.now() + 1,
+        expiresAt: Date.now() + 3600000
+      } as any);
+      assert.ok((await answer).includes("Session ended"));
+      work.length = 0;
+      await until(() => work.length > 20);
+      assert.deepStrictEqual([...new Set(work)], ["Session ended"]);
+
+      // A tool that sends nothing ends with the right to call it
+      let current = ["admin"];
+      registerUserResolver({
+        resolve: async () => {
+          const roles = current;
+          return { getRoles: () => roles } as any;
+        }
+      });
+      work = [];
+      const refused = call(`mcp-role-${Date.now()}`);
+      await until(() => work.length > 4);
+      // Each request registers the fixture again
+      operations["Fixture.Gate"] = { ...operations["Fixture.Gate"], permission: "roles CONTAINS 'admin'" };
+      current = [];
+      const text = await refused;
+      assert.ok(text.includes("Fixture.Gate PermissionDenied"), text);
+    } finally {
+      work = [];
+      fixture.gate = gate;
+      delete operations["Fixture.Gate"].permission;
+      registerUserResolver(undefined);
       parameters.connectionCheckInterval = connectionCheckInterval;
       tokens.revocationCacheTtl = revocationCacheTtl;
     }

@@ -14,6 +14,7 @@ import {
   checkLiveSession,
   toSocketClose,
   watchSession,
+  whileSessionLives,
   useModelMetadata,
   useRepository,
   isModelActionAllowed,
@@ -1743,7 +1744,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     ) {
       throw operationError(new WebdaError.Forbidden(`${id} PermissionDenied`));
     }
-    callOperation(ctx, id).then(
+    whileSessionLives(ctx, () => callOperation(ctx, id)).then(
       () => ctx.finish(),
       err => ctx.fail(err)
     );

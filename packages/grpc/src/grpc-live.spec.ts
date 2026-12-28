@@ -16,11 +16,16 @@ import {
   type WebContext,
   WebdaError,
   registerFeatureFlagProvider,
+  callOperation,
+  checkModelPermission,
+  registerOperation,
   registerOperationAuthorizer,
+  registerUserResolver,
   unregisterFeatureFlagProvider,
   unregisterOperationAuthorizer,
   useContext,
   useCoreEvents,
+  useInstanceStorage,
   useRouter,
   useService
 } from "@webda/core";
@@ -624,6 +629,115 @@ class GrpcLiveTest extends WebdaApplicationTest {
     } finally {
       clearTimeout(timer!);
       call.cancel();
+    }
+  }
+
+  @test({ timeout: 90000 })
+  async whatStillRunsIsRefusedOnceTheSessionIsOver() {
+    const client = await this.connect();
+    const fixture: any = useService("Fixture" as any);
+    const parameters: any = useService("SessionManager").getParameters();
+    const tokens = useService("TokenService").getParameters();
+    const { connectionCheckInterval } = parameters;
+    const { revocationCacheTtl } = tokens;
+    const { ticks, connect } = fixture;
+    parameters.connectionCheckInterval = 1;
+    tokens.revocationCacheTtl = 1;
+    fixture.nested = async () => {};
+    registerOperation("Fixture.Nested", { service: "Fixture", method: "nested", input: "void", output: "void" });
+    const document = { canAct: () => true };
+    let work: string[] = [];
+    const run = (first: any) =>
+      async function* running() {
+        const mine = work;
+        const context = useContext<any>();
+        yield first;
+        const attempt = (call: () => Promise<unknown>) =>
+          call().then(
+            () => "accepted",
+            (error: any) => error.message
+          );
+        while (mine === work) {
+          mine.push(await attempt(() => callOperation(context, "Fixture.Nested")));
+          mine.push(await attempt(() => checkModelPermission(document, context, "get")));
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }
+      };
+    fixture.ticks = run({ index: 1 });
+    fixture.connect = run({ frame: "ready" });
+    try {
+      for (const method of ["Ticks", "Connect"]) {
+        for (const first of ["session", "client"]) {
+          const { user, metadata } = await this.login("bearer");
+          work = [];
+          const call = method === "Ticks" ? client.Ticks({ n: 1 }, metadata) : client.Connect(metadata);
+          if (first === "session") {
+            assert.strictEqual((await this.endOf(call, user)).code, grpc.status.UNAUTHENTICATED);
+          } else {
+            call.on("error", () => {});
+            call.on("data", () => {});
+            await until(() => work.length > 4);
+            call.cancel();
+            await new Promise(resolve => setTimeout(resolve, 100));
+            assert.ok(work.every(result => result === "accepted"));
+            await RevokedAccess.create({
+              key: `user:${user}`,
+              notBefore: Date.now() + 1,
+              expiresAt: Date.now() + 3600000
+            } as any);
+          }
+          await until(() => work.at(-1) === "Session ended" && work.at(-2) === "Session ended");
+          work.length = 0;
+          await until(() => work.length > 20);
+          assert.deepStrictEqual([...new Set(work)], ["Session ended"], `${method}, ${first} first`);
+        }
+      }
+    } finally {
+      work = [];
+      Object.assign(fixture, { ticks, connect });
+      delete fixture.nested;
+      delete useInstanceStorage().operations!["Fixture.Nested"];
+      parameters.connectionCheckInterval = connectionCheckInterval;
+      tokens.revocationCacheTtl = revocationCacheTtl;
+    }
+  }
+
+  @test({ timeout: 90000 })
+  async aQuietStreamEndsWithTheRightToCallIt() {
+    const client = await this.connect();
+    const parameters: any = useService("SessionManager").getParameters();
+    const { connectionCheckInterval } = parameters;
+    const operations: any = useInstanceStorage().operations;
+    const names = ["Fixture.Ticks", "Fixture.Connect"];
+    let current = ["admin"];
+    registerUserResolver({
+      resolve: async () => {
+        const roles = current;
+        return { getRoles: () => roles } as any;
+      }
+    });
+    parameters.connectionCheckInterval = 1;
+    try {
+      names.forEach(name => (operations[name] = { ...operations[name], permission: "roles CONTAINS 'admin'" }));
+      fixtureState.connectClosed = false;
+      const calls = [
+        client.Ticks({ n: 3 }, (await this.login("cookie")).metadata),
+        client.Connect((await this.login("bearer")).metadata)
+      ];
+      const ends = calls.map(call => new Promise<any>(resolve => call.on("error", resolve)));
+      await Promise.all(calls.map(call => new Promise(resolve => call.once("data", resolve))));
+      current = [];
+      for (const [i, end] of ends.entries()) {
+        const { code, details } = await end;
+        assert.strictEqual(code, grpc.status.PERMISSION_DENIED);
+        assert.strictEqual(details, `${names[i]} PermissionDenied`);
+      }
+      // The operation that was waiting for a message is over too
+      await until(() => fixtureState.connectClosed);
+    } finally {
+      names.forEach(name => delete operations[name].permission);
+      parameters.connectionCheckInterval = connectionCheckInterval;
+      registerUserResolver(undefined);
     }
   }
 

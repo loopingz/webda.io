@@ -404,6 +404,12 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     const res = await this.repository.get(primaryKey);
     return res;
   }
+
+  /** @override */
+  async getMany(primaryKeys: PrimaryKeyType<InstanceType<T>>[]): Promise<(Helpers<InstanceType<T>> | undefined)[]> {
+    return this.repository.getMany(primaryKeys);
+  }
+
   /**
    * Create with event emission (emits Create before and Created after)
    * @override

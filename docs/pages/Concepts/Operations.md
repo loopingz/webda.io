@@ -134,7 +134,10 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
   `drained()` call, on every transport: a generator suspended on an external `await` stays suspended until it yields
   again. Output waits while the client cannot keep up.
 - When the session of the caller is revoked or expires, the call ends the same way, with an error for the client
-  (`UNAUTHENTICATED`, WebSocket close `4401`, last event of the response with the code `401`). See
+  (`UNAUTHENTICATED`, WebSocket close `4401`, last event of the response with the code `401`). When the caller loses the
+  right to call the operation, such as a role, it ends within the same delay with the error of a refused call
+  (`PERMISSION_DENIED`, `4403`, `403`): the authorizers are asked again with `renewal: true`. The operations that the
+  generator calls after the end of the session are refused. See
   [Open connections](../Security/CookieConfiguration.md#open-connections).
 - `grpc: { streaming }` in `@Operation` still overrides the mode.
 

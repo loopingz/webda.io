@@ -180,6 +180,10 @@ class MigrationStoreTest extends WebdaApplicationTest {
     assert.strictEqual(await targetUserRepo.exists("u1"), false);
     assert.strictEqual(await repo.exists("u1"), true);
     assert.strictEqual((await repo.get("u1")).displayName, "Alice");
+    assert.deepStrictEqual(
+      (await repo.getMany(["u3", "u9", "u1"])).map(user => user?.displayName),
+      ["Charlie", undefined, "Alice"]
+    );
     assert.strictEqual((await repo.count()).value, 3);
     assert.strictEqual((await repo.query("displayName = 'Alice'")).results.length, 1);
 

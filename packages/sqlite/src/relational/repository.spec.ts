@@ -196,6 +196,39 @@ export class SQLiteRelationalRepositoryTest extends WebdaApplicationTest {
   }
 
   @test
+  async getManyReadsTheRowsTogether() {
+    await this.seedPosts();
+    const { client } = this;
+    const reads: string[] = [];
+    this.client = <any>{
+      query: (q: string, values?: any[]) => {
+        if (/FROM "rel_(post|pair)" /.test(q)) reads.push(q);
+        return client.query(q, values);
+      }
+    };
+    const posts: any[] = await this.repo(RelPost).getMany(["p2", "zz", { uuid: "p1" }, "p2"]);
+    assert.deepStrictEqual(
+      posts.map(post => post?.title),
+      ["Beta", undefined, "Alpha", "Beta"]
+    );
+    assert.deepStrictEqual(posts[2].tags, ["t1", "t2"]);
+    assert.strictEqual(reads.length, 1);
+    const pairs = this.repo(RelPair);
+    await pairs.create({ a: "1", b: "2", label: "first" });
+    await pairs.create({ a: "1", b: "3", label: "second" });
+    const found: any[] = await pairs.getMany([
+      { a: "1", b: "3" },
+      { a: "2", b: "2" },
+      { a: "1", b: "2" }
+    ]);
+    assert.deepStrictEqual(
+      found.map(pair => pair?.label),
+      ["second", undefined, "first"]
+    );
+    assert.strictEqual(reads.length, 2);
+  }
+
+  @test
   async queryOnColumnsJsonAndExtra() {
     await this.seedPosts();
     const repo = this.repo(RelPost);

@@ -4,7 +4,7 @@ import * as WebdaError from "../errors/errors.js";
 import { Service } from "./service.js";
 import { ServiceParameters } from "./serviceparameters.js";
 import { useCrypto } from "./cryptoservice.service.js";
-import { useService } from "../core/hooks.js";
+import { readMany, useService } from "../core/hooks.js";
 import { RefreshToken } from "../models/refreshtoken.model.js";
 import { RevokedAccess } from "../models/revokedaccess.model.js";
 import { covers, formatScope, InvalidScope, parseScope, type Scope } from "../session/scope.js";
@@ -412,6 +412,36 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
       this.revocationMisses.set(key, now + this.parameters.revocationCacheTtl * 1000);
     }
     return undefined;
+  }
+
+  /**
+   * Read together the denylist entries of several sessions: the lookups that follow find them in the caches
+   *
+   * Nothing is read when the caches are disabled.
+   * @param sessions - the sessions
+   */
+  async readRevocations(sessions: Partial<Pick<Session, "sid" | "refreshFamily" | "userId">>[]): Promise<void> {
+    const ttl = this.parameters.revocationCacheTtl;
+    if (!this.parameters.revocationCheck || !(ttl > 0)) return;
+    const now = Date.now();
+    const keys = new Set<string>();
+    for (const { sid, refreshFamily, userId } of sessions) {
+      if (sid) keys.add(`sid:${sid}`);
+      if (refreshFamily) keys.add(`fam:${refreshFamily}`);
+      if (userId) keys.add(`user:${userId}`);
+    }
+    const missing = [...keys].filter(
+      key => !(this.revocationHits.get(key)?.until > now) && !(this.revocationMisses.get(key) > now)
+    );
+    if (missing.length === 0) return;
+    const entries: RevokedAccess[] = await readMany(RevokedAccess.getRepository(), missing);
+    entries.forEach((entry, i) => {
+      if (entry && entry.expiresAt > now) {
+        this.cacheHit(missing[i], entry);
+      } else if (!(this.revocationHits.get(missing[i])?.until > now)) {
+        this.revocationMisses.set(missing[i], now + ttl * 1000);
+      }
+    });
   }
 
   /**

@@ -9,7 +9,7 @@ import {
 } from "./icore.js";
 import { OperationContext } from "../contexts/operationcontext.js";
 import { DEFAULT_SANITIZE_OPTIONS, getSanitizeModes, type SanitizeModes } from "../contexts/sanitize.js";
-import { refreshSessionRoles } from "../contexts/sessionroles.js";
+import { areRolesUnread, refreshSessionRoles } from "../contexts/sessionroles.js";
 import { WebContext } from "../contexts/webcontext.js";
 import * as WebdaError from "../errors/errors.js";
 import { MAX_VALIDATION_ERRORS, validateSchema, ValidationError } from "../schemas/hooks.js";
@@ -24,7 +24,8 @@ import type { Service } from "../services/service.js";
 import type { Model } from "@webda/models";
 import { runWithContext, useContext } from "../contexts/execution.js";
 import { toOperationOutput } from "../contexts/output.js";
-import { checkStaticModelPermission, loadModelForAction } from "../models/permissions.js";
+import { checkStaticModelPermission, isModelActionAllowed, loadModelForAction } from "../models/permissions.js";
+import { OPERATION_RENEWAL } from "../session/live.js";
 import { MfaRequired, MfaStepUpRequired } from "../errors/mfa.js";
 import { Duration } from "@webda/utils";
 import { bindRestInput, resolveInputSchema, type RestBinding } from "../rest/binding.js";
@@ -231,6 +232,7 @@ export function getAuthorizerOptions(
  * @param options - input and probe mode
  * @param options.input - the operation input
  * @param options.probe - true to ask whether some input could be allowed
+ * @param options.renewal - true to ask again for a call still delivering
  * @param step - the authorizers to ask, all of them by default
  * @returns true when every authorizer allows, otherwise the refusal reason
  * @throws WebdaError.HttpError thrown by an authorizer
@@ -239,7 +241,7 @@ async function runAuthorizers(
   context: OperationContext,
   operationId: string,
   operation: OperationDefinition,
-  options: { input?: any; probe: boolean },
+  options: { input?: any; probe: boolean; renewal?: boolean },
   step?: AuthorizationStep
 ): Promise<true | string> {
   for (const authorizer of useAuthorizers()) {
@@ -974,6 +976,41 @@ async function checkStaticAction(context: OperationContext, operation: Operation
 }
 
 /**
+ * Ask again whether the caller of a running stream may call its operation, with the roles it has now
+ *
+ * The input was accepted when the call started, and so was the second factor: its freshness is not asked again.
+ * @param context - the execution context
+ * @param operationId - the operation identifier
+ * @param input - the validated input of the call
+ * @param instance - the object the method runs on, undefined when there is none
+ * @throws Forbidden when it lost the right
+ * @throws Error when its user cannot be read
+ */
+async function renewAuthorization(
+  context: OperationContext,
+  operationId: string,
+  input: any,
+  instance: any
+): Promise<void> {
+  const operation = useInstanceStorage().operations[operationId];
+  const manager = useService("SessionManager");
+  await refreshSessionRoles(context, userId => manager.getRecentUser?.(userId));
+  if (areRolesUnread(context.getSession())) {
+    throw new Error("Cannot read the roles of the user");
+  }
+  if (!checkOperationPermission(context, operationId, operation)) {
+    throw new WebdaError.Forbidden(`${operationId} PermissionDenied`);
+  }
+  const options = { input, probe: false, renewal: true };
+  assertAuthorized(operationId, await runAuthorizers(context, operationId, operation, options));
+  if (instance === undefined) {
+    await checkStaticAction(context, operation);
+  } else if (!(await isModelActionAllowed(instance, context, operation.method, useModel(operation.model)))) {
+    throw new WebdaError.Forbidden(`Action ${operation.method} not allowed`);
+  }
+}
+
+/**
  * Run authorization checks, reporting a refusal as `Webda.OperationRefused`
  * @param context - the execution context
  * @param operationId - the operation identifier
@@ -1365,6 +1402,9 @@ async function executeOperation(
   useLog("DEBUG", "Call operation", operationId);
   let callArgs: any[] = [];
   let result: any;
+  let instance: any;
+  // The one of the outermost operation: a transport watches the call it started
+  let renewed = false;
   // A nested operation declares its own subject; restore the caller's after
   const callerSubject = context.getExtension(DECLARED_SUBJECT);
   context.setExtension(DECLARED_SUBJECT, undefined);
@@ -1386,6 +1426,13 @@ async function executeOperation(
     context.setExtension("operation", operationId);
     await checkOperation(context, operationId, options.prepareInput);
     context.setExtension("operationContext", operations[operationId].context || {});
+    if (!context.getExtension(OPERATION_RENEWAL)) {
+      const input = context.getExtension("operationResolvedInput");
+      renewed = true;
+      context.setExtension(OPERATION_RENEWAL, () =>
+        runWithContext(context, () => renewAuthorization(context, operationId, input, instance))
+      );
+    }
     if (transaction) {
       transaction.operation = operations[operationId];
       for (const participant of participants) {
@@ -1453,7 +1500,7 @@ async function executeOperation(
         // not read answer the same NotFound; a refused method is Forbidden) and call the method on it
         // The first argument should be the primary key (uuid)
         const uuid = callArgs[0];
-        const instance = await loadModelForAction(modelClass, uuid, context, method);
+        instance = await loadModelForAction(modelClass, uuid, context, method);
         result = await instance[method](...callArgs.slice(1));
       } else {
         // Static/class method — the model's static canAct is asked without object
@@ -1511,6 +1558,9 @@ async function executeOperation(
     }
     throw err;
   } finally {
+    if (renewed) {
+      context.setExtension(OPERATION_RENEWAL, undefined);
+    }
     context.setExtension("operationDisabled", undefined);
     context.setExtension("event", undefined);
     context.setExtension(DECLARED_SUBJECT, callerSubject);

@@ -11,6 +11,7 @@ import { useApplication, useModel } from "../application/hooks.js";
 import { useDynamicService, useModelMetadata } from "../core/hooks.js";
 import { getModelSanitizeModes, getSanitizeMode, sanitizeString } from "../contexts/sanitize.js";
 import { isInstanceRestricted, isModelRestricted } from "./restrict.js";
+import { checkLiveSession } from "../session/live.js";
 import type { CryptoService } from "../services/cryptoservice.service.js";
 
 /**
@@ -132,6 +133,7 @@ async function askPermission(
   object?: any
 ): Promise<any> {
   try {
+    await checkLiveSession(context);
     const allowed = await check(context, action, object);
     if (allowed === true) {
       return true;
@@ -209,6 +211,7 @@ export const NOT_FOUND_MESSAGE = "Object not found";
  * @param context - the caller context
  * @param action - the action ("get" to only read)
  * @returns the object
+ * @throws SessionEnded or SessionUnverified when the session of an open connection is over
  */
 export async function loadModelForAction<T = any>(
   model: any,
@@ -216,6 +219,7 @@ export async function loadModelForAction<T = any>(
   context: IOperationContext,
   action: string
 ): Promise<T> {
+  await checkLiveSession(context);
   let object: any;
   try {
     object = await model.ref(key).get();
@@ -303,6 +307,7 @@ export async function checkModelReparent(model: any, object: any, input: any, co
  * @param operation - the operation `@Restrict` names, when it is not the action (`patch` asks for `update`)
  * @throws WebdaError.NotFound when the caller may not read the object
  * @throws WebdaError.Forbidden when the caller may read the object but not perform the action
+ * @throws SessionEnded or SessionUnverified when the session of an open connection is over
  */
 export async function checkModelPermission(
   object: any,
@@ -311,6 +316,7 @@ export async function checkModelPermission(
   model?: any,
   operation: string = action
 ): Promise<void> {
+  await checkLiveSession(context);
   if (isInstanceRestricted(object, operation, model)) {
     throw new WebdaError.NotFound(NOT_FOUND_MESSAGE);
   }
@@ -340,6 +346,7 @@ export async function checkModelPermission(
  * @throws WebdaError.Forbidden when refused
  */
 export async function checkStaticModelPermission(model: any, context: IOperationContext, action: string) {
+  await checkLiveSession(context);
   const allowed = await askPermission(staticCanAct(model), context, action, undefined);
   if (allowed === true) {
     return;
@@ -878,6 +885,7 @@ async function prepareClientQuery(
   context: IOperationContext,
   condition?: string
 ): Promise<ClientQuery | undefined> {
+  await checkLiveSession(context);
   const client = checkClientQuery(model, query);
   if (!hasModelPermissionCheck(model)) {
     return undefined;

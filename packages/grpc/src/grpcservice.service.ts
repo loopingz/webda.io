@@ -489,8 +489,9 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
         stream.sendError(GrpcStatus.CANCELLED, err.message || "Operation cancelled");
         return;
       }
+      // The operation may still be waiting for a message, when its caller lost its session or its rights
+      input.end(true);
       const unverified = err instanceof WebdaError.SessionUnverified;
-      if (unverified || err instanceof WebdaError.SessionEnded) input.end(true);
       if (!unverified && !(err?.getResponseCode?.() < 500)) useLog("ERROR", `[gRPC ${opId}] handler threw:`, err);
       // Only client errors (4xx) carry their message: anything else may leak internals
       const code = err?.getResponseCode?.();

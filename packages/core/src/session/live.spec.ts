@@ -9,23 +9,52 @@ import { ServiceParameters } from "../services/serviceparameters.js";
 import { useApplication } from "../application/hooks.js";
 import { registerSchema } from "../schemas/hooks.js";
 import { useInstanceStorage } from "../core/instancestorage.js";
-import { callOperation, registerOperation } from "../core/operations.js";
-import { registerCertificateResolver, registerUserResolver, useService } from "../core/hooks.js";
-import { useContext } from "../contexts/execution.js";
+import {
+  callOperation,
+  registerOperation,
+  registerOperationAuthorizer,
+  unregisterOperationAuthorizer
+} from "../core/operations.js";
+import { readMany, registerCertificateResolver, registerUserResolver, useService } from "../core/hooks.js";
+import { runAsSystem, useContext } from "../contexts/execution.js";
+import {
+  checkModelPermission,
+  checkStaticModelPermission,
+  countModelWithPermissions,
+  isModelActionAllowed,
+  loadModelForAction,
+  queryModelWithPermissions
+} from "../models/permissions.js";
 import { HttpContext } from "../contexts/httpcontext.js";
 import { WebContext } from "../contexts/webcontext.js";
 import { RevokedAccess } from "../models/revokedaccess.model.js";
-import { SessionEnded, SessionUnverified } from "../errors/errors.js";
+import { Forbidden, SessionEnded, SessionUnverified } from "../errors/errors.js";
 import { refreshSessionRoles } from "../contexts/sessionroles.js";
 import { SimpleOperationContext } from "../contexts/simplecontext.js";
-import { checkLiveSession, toSocketClose, watchSession } from "./live.js";
+import { checkLiveSession, OPERATION_RENEWAL, toSocketClose, watchSession } from "./live.js";
 import { type BearerTokenResolver, registerBearerResolver, unregisterBearerResolver } from "./manager.model.js";
 import { getSessionCredential, Session, setSessionCredential } from "./session.js";
 
 /** Longest wait of a test, far above the one second between two checks */
 const PATIENCE = 15000;
 
-const state = { streamed: 0, ended: 0 };
+const state = { streamed: 0, ended: 0, work: [] as string[] };
+
+/** A model everybody may read */
+class LiveDocument {
+  static reads = 0;
+  static canAct() {
+    return true;
+  }
+  static ref() {
+    return {
+      get: async () => {
+        LiveDocument.reads++;
+        return new LiveDocument();
+      }
+    };
+  }
+}
 
 class LiveFixtureService extends Service {
   static createConfiguration(params: any) {
@@ -51,6 +80,29 @@ class LiveFixtureService extends Service {
 
   /** The operation started on an open connection */
   async who() {}
+
+  /** Sends nothing after its first chunk, but goes on calling an operation and reading a model as its caller */
+  async *work() {
+    yield { frame: "ready" };
+    const context = useContext<any>();
+    const attempt = (run: () => Promise<any>) =>
+      run().then(
+        () => "accepted",
+        error => error.message
+      );
+    const { work } = state;
+    while (state.work === work) {
+      work.push(await attempt(() => callOperation(context, "Live.Who")));
+      work.push(await attempt(() => loadModelForAction(LiveDocument, "one", context, "get")));
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  }
+
+  /** Sends nothing after its first chunk */
+  async *quiet() {
+    yield { frame: "ready" };
+    await new Promise(() => {});
+  }
 
   /** Streams until its client leaves */
   async *ticks() {
@@ -158,11 +210,25 @@ class LiveConnectionTest extends WebdaApplicationTest {
         streaming: "server",
         rest: { method: "get", path: "live/ticks" }
       } as any);
+      const streams = ["Live.Connect", "Live.Ticks"];
+      for (const method of ["work", "quiet"]) {
+        for (const transport of ["http", "socket"]) {
+          const id = `Live.${method === "work" ? "Work" : "Quiet"}${transport === "http" ? "" : "Socket"}`;
+          streams.push(id);
+          registerOperation(id, {
+            service: "Live",
+            method,
+            input: transport === "http" ? "void" : "Live.Frame",
+            output: transport === "http" ? "void" : "Live.Frame",
+            ...(method === "quiet" ? { permission: "roles CONTAINS 'admin'" } : {}),
+            ...(transport === "http" ? { streaming: "server", rest: { method: "get", path: `live/${method}` } } : {})
+          } as any);
+        }
+      }
       const operations = useInstanceStorage().operations;
-      (useService("RESTService" as any) as any).exposeServiceOperations({
-        "Live.Connect": operations["Live.Connect"],
-        "Live.Ticks": operations["Live.Ticks"]
-      });
+      (useService("RESTService" as any) as any).exposeServiceOperations(
+        Object.fromEntries(streams.map(id => [id, operations[id]]))
+      );
       const http = useService("HttpServer" as any) as any;
       await http.start("127.0.0.1", 0);
       await until(() => http.server?.listening);
@@ -238,6 +304,118 @@ class LiveConnectionTest extends WebdaApplicationTest {
       return await ends(read());
     } finally {
       controller.abort();
+    }
+  }
+
+  /**
+   * Open a stream that sends one chunk
+   * @param transport - how
+   * @param operation - "work" or "quiet"
+   * @param headers - headers of the request
+   * @returns its end, and a function that leaves
+   */
+  async start(
+    transport: string,
+    operation: string,
+    headers: any
+  ): Promise<{ over: Promise<string>; leave: () => void }> {
+    if (transport === "WebSocket") {
+      const ws = new WebSocket(`ws://${await this.url()}/live/${operation}socket`, { headers });
+      const over = new Promise<string>(resolve =>
+        ws.on("close", (code, reason) => resolve(JSON.stringify({ message: String(reason), code: code - 4000 })))
+      );
+      await new Promise<void>((resolve, reject) => {
+        ws.once("message", () => resolve());
+        void over.then(reject);
+      });
+      return { over, leave: () => ws.terminate() };
+    }
+    const controller = new AbortController();
+    const response = await fetch(`http://${await this.url()}/live/${operation}`, {
+      headers: { ...headers, accept: transport },
+      signal: controller.signal
+    });
+    assert.strictEqual(response.status, 200);
+    const reader = response.body.getReader();
+    await reader.read();
+    const read = async () => {
+      let body = "";
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+        body += Buffer.from(chunk.value).toString();
+      }
+      return body;
+    };
+    const over = read();
+    over.catch(() => undefined);
+    return { over, leave: () => controller.abort() };
+  }
+
+  @test({ timeout: 90000 })
+  async whatStillRunsIsRefusedOnceTheSessionIsOver() {
+    for (const transport of ["WebSocket", "text/event-stream", "application/x-ndjson"]) {
+      for (const first of ["the session", "the client"]) {
+        const { user, headers } = await this.login("bearer");
+        state.work = [];
+        try {
+          const { over, leave } = await this.start(transport, "work", headers);
+          await until(() => state.work.length > 4);
+          assert.ok(state.work.every(result => result === "accepted"));
+          if (first === "the client") {
+            leave();
+            await new Promise(resolve => setTimeout(resolve, 100));
+          }
+          await this.revokeElsewhere(`user:${user}`);
+          if (first === "the session") {
+            assert.ok((await ends(over)).includes("Session ended"));
+          }
+          await until(() => state.work.at(-1) === "Session ended");
+          state.work.length = 0;
+          const { reads } = LiveDocument;
+          await until(() => state.work.length > 20);
+          assert.deepStrictEqual([...new Set(state.work)], ["Session ended"], `${transport}, ${first} first`);
+          assert.strictEqual(LiveDocument.reads, reads, "nothing is read");
+        } finally {
+          state.work = [];
+        }
+      }
+    }
+  }
+
+  @test({ timeout: 90000 })
+  async aStreamThatOnlySendsFollowsTheRightsOfItsUser() {
+    const users = new Map<string, string[]>();
+    registerUserResolver({
+      resolve: async id => {
+        const roles = users.get(id);
+        return roles && ({ getRoles: () => roles } as any);
+      }
+    });
+    try {
+      const open: Promise<void>[] = [];
+      for (const transport of ["WebSocket", "text/event-stream", "application/x-ndjson"]) {
+        for (const credential of ["cookie", "bearer"] as const) {
+          for (const change of ["role", "user"]) {
+            const { user, headers } = await this.login(credential);
+            users.set(user, ["admin"]);
+            const { over } = await this.start(transport, "quiet", headers);
+            if (change === "role") {
+              users.set(user, ["member"]);
+            } else {
+              users.delete(user);
+            }
+            const expected =
+              change === "role"
+                ? `"message":"Live.Quiet${transport === "WebSocket" ? "Socket" : ""} PermissionDenied","code":403`
+                : '"message":"Session ended","code":401';
+            open.push(
+              ends(over).then(end => assert.ok(end.includes(expected), `${transport} ${credential} ${change}: ${end}`))
+            );
+          }
+        }
+      }
+      await Promise.all(open);
+    } finally {
+      registerUserResolver(undefined);
     }
   }
 
@@ -718,10 +896,468 @@ class LiveSessionTest extends WebdaApplicationTest {
     assert.strictEqual(errors.length, 1);
     assert.deepStrictEqual(others, []);
     assert.deepStrictEqual(toSocketClose(errors[0]), { code: 4401, reason: "Session ended" });
-    // A normal request, and a context without session, are not concerned
+    // What still runs once the connection is closed is refused, and so is a new watch
     this.stops.splice(0).forEach(done => done());
-    await checkLiveSession(context);
+    await assert.rejects(checkLiveSession(context), SessionEnded);
+    const late: any[] = [];
+    watchSession(context, error => late.push(error))();
+    assert.deepStrictEqual(late, errors);
+    // A context without session is not concerned
     watchSession({ getSession: () => undefined }, () => assert.fail("nothing to end"))();
     await checkLiveSession(new SimpleOperationContext());
+  }
+
+  @test
+  async aSessionThatCouldNotBeCheckedIsCheckedByTheNextConnection() {
+    const parameters: any = useService("SessionManager").getParameters();
+    const tokens: any = useService("TokenService");
+    const { headers } = await this.bearer();
+    const { context, errors } = await this.connect(headers);
+    parameters.connectionGrace = 0;
+    tokens.lookupRevoked = () => Promise.reject(new Error("store is down"));
+    await assert.rejects(checkLiveSession(context), SessionUnverified);
+    assert.strictEqual(errors.length, 1);
+    parameters.connectionGrace = 300;
+    // Still down: there is no grace left
+    const again: any[] = [];
+    this.stops.push(watchSession(context, error => again.push(error)));
+    await assert.rejects(checkLiveSession(context), SessionUnverified);
+    assert.strictEqual(again.length, 1);
+    delete tokens.lookupRevoked;
+    this.stops.push(watchSession(context, error => again.push(error)));
+    await checkLiveSession(context);
+    assert.strictEqual(again.length, 1);
+  }
+
+  @test
+  async theModelsRefuseASessionThatIsOver() {
+    const { user, headers } = await this.bearer();
+    const { context } = await this.connect(headers);
+    const document = new LiveDocument();
+    await checkModelPermission(document, context, "get", LiveDocument);
+    await checkStaticModelPermission(LiveDocument, context, "list");
+    assert.strictEqual(await isModelActionAllowed(document, context, "get", LiveDocument), true);
+    this.elapse(1000);
+    await useService("TokenService").revokeUser(user);
+    await assert.rejects(checkModelPermission(document, context, "get", LiveDocument), SessionEnded);
+    await assert.rejects(checkStaticModelPermission(LiveDocument, context, "list"), SessionEnded);
+    await assert.rejects(loadModelForAction(LiveDocument, "one", context, "get"), SessionEnded);
+    await assert.rejects(queryModelWithPermissions(LiveDocument, "", context), SessionEnded);
+    await assert.rejects(countModelWithPermissions(LiveDocument, "", context), SessionEnded);
+    assert.strictEqual(await isModelActionAllowed(document, context, "get", LiveDocument), false);
+    // What the application does as itself goes on
+    await runAsSystem(async () => checkModelPermission(document, useContext<any>(), "get", LiveDocument));
+  }
+
+  /**
+   * Count what the checks ask the stores
+   * @param run - runs the checks
+   * @returns the size of each group read, by store, and the number of single reads
+   */
+  async countReads(run: () => Promise<void>) {
+    const denylist: any = RevokedAccess.getRepository();
+    const { ref } = RevokedAccess;
+    const reads = { denylist: [] as number[], users: [] as number[], single: 0 };
+    const getMany = denylist.getMany;
+    denylist.getMany = (keys: string[]) => {
+      reads.denylist.push(keys.length);
+      return getMany.call(denylist, keys);
+    };
+    (RevokedAccess as any).ref = function countedRef(...args: any[]) {
+      reads.single++;
+      return (ref as any).apply(this, args);
+    };
+    registerUserResolver({
+      resolve: async () => {
+        reads.single++;
+        return {} as any;
+      },
+      resolveMany: async ids => {
+        reads.users.push(ids.length);
+        return ids.map(() => ({}) as any);
+      }
+    });
+    try {
+      await run();
+    } finally {
+      delete denylist.getMany;
+      RevokedAccess.ref = ref;
+      registerUserResolver(undefined);
+    }
+    return reads;
+  }
+
+  @test
+  async theConnectionsOfAUserAreCheckedTogether() {
+    const parameters: any = useService("SessionManager").getParameters();
+    const first = await this.bearer();
+    const second = await this.cookie();
+    const contexts: any[] = [];
+    // More than a second between the first and the last: they still share the same one
+    parameters.connectionCheckInterval = 2;
+    for (let i = 0; i < 5; i++) {
+      contexts.push(await this.connect(first.headers), await this.connect(second.headers));
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    this.elapse(11000);
+    const manager: any = useService("SessionManager");
+    let checked = 0;
+    const { isActive } = manager;
+    manager.isActive = async (...args: any[]) => {
+      checked++;
+      return isActive.apply(manager, args);
+    };
+    try {
+      const reads = await this.countReads(() => until(() => checked >= 10));
+      assert.strictEqual(reads.single, 0);
+      // The user of the token, then the identifier and the user of the cookie, whatever the order
+      assert.strictEqual(
+        reads.denylist.reduce((total, size) => total + size, 0),
+        (await this.familyOf(first.headers)) + 3
+      );
+      assert.ok(reads.denylist.length <= 2);
+      assert.strictEqual(
+        reads.users.reduce((total, size) => total + size, 0),
+        2
+      );
+    } finally {
+      delete manager.isActive;
+    }
+  }
+
+  /**
+   * @param headers - headers of a request with an access token
+   * @returns 1 when the token has a refresh family, 0 otherwise
+   */
+  async familyOf(headers: any): Promise<number> {
+    const claims = await useService("TokenService").verifyAccess(headers.authorization.substring(7));
+    return claims.fam ? 1 : 0;
+  }
+
+  @test
+  async theStoresAreReadTogetherWhenTheyCan() {
+    const manager: any = useService("SessionManager");
+    const tokens = useService("TokenService");
+    const { user, headers } = await this.cookie();
+    const { session } = await this.connect(headers);
+    const credential = getSessionCredential(session);
+    assert.strictEqual(credential.reads.userId, user);
+    this.elapse(11000);
+    // Known for a while, whatever asked
+    let reads = await this.countReads(async () => {
+      await manager.prepareChecks([credential, credential, { isActive: async () => true }]);
+      await manager.prepareChecks([credential]);
+      assert.ok(await credential.isActive());
+    });
+    assert.deepStrictEqual(reads, { denylist: [2], users: [1], single: 0 });
+    // Without any cache, there is nothing to prepare
+    tokens.getParameters().revocationCacheTtl = 0;
+    this.elapse(11000);
+    reads = await this.countReads(() => manager.prepareChecks([credential]));
+    assert.deepStrictEqual(reads.denylist, []);
+    tokens.getParameters().revocationCacheTtl = 10;
+
+    // What was read says that the session is over
+    await this.revokeKey(`user:${user}`);
+    this.elapse(11000);
+    await manager.prepareChecks([credential]);
+    assert.strictEqual(await credential.isActive(), false);
+
+    // A revocation made by this instance while the group is read
+    const denylist: any = RevokedAccess.getRepository();
+    const getMany = denylist.getMany;
+    denylist.getMany = async (keys: string[]) => {
+      await tokens.revokeUser("meanwhile");
+      return keys.map(() => undefined);
+    };
+    try {
+      await tokens.readRevocations([{ userId: "meanwhile" }, { sid: "anonymous" }]);
+    } finally {
+      denylist.getMany = getMany;
+    }
+    assert.ok(await tokens.isSessionRevoked({ userId: "meanwhile", authAt: Date.now() - 1000 } as any));
+
+    // A resolver that only reads one user, and a repository that only reads one object
+    registerUserResolver({ resolve: async () => undefined });
+    await manager.prepareChecks([credential]);
+    const repository = { exists: async (key: string) => key === "a", get: async (key: string) => ({ key }) };
+    assert.deepStrictEqual(await readMany(repository, ["a", "b"]), [{ key: "a" }, undefined]);
+  }
+
+  /**
+   * Revoke like another instance does
+   * @param key - denylist key
+   */
+  async revokeKey(key: string) {
+    await RevokedAccess.create({ key, notBefore: Date.now() + 60000, expiresAt: Date.now() + 3600000 } as any);
+  }
+
+  @test
+  async theRecordsOfTheSessionsAreReadTogether() {
+    const manager: any = useService("SessionManager");
+    const records = new Map<string, any>();
+    let single = 0;
+    const groups: string[][] = [];
+    manager.sessionModel = {
+      exists: async (uuid: string) => records.has(uuid),
+      get: async (uuid: string) => {
+        single++;
+        return records.get(uuid);
+      },
+      getMany: async (uuids: string[]) => {
+        groups.push(uuids);
+        return uuids.map(uuid => records.get(uuid));
+      },
+      create: async (data: any) => records.set(data.uuid, JSON.parse(JSON.stringify(data)))
+    };
+    const { session, headers } = await this.cookie();
+    const connections = [await this.connect(headers), await this.connect(headers)];
+    single = 0;
+    this.elapse(11000);
+    await manager.prepareChecks(connections.map(connection => getSessionCredential(connection.session)));
+    for (const { context } of connections) await checkLiveSession(context);
+    assert.deepStrictEqual(groups, [[session.uuid]]);
+    assert.strictEqual(single, 0);
+    records.clear();
+    this.elapse(11000);
+    await manager.prepareChecks(connections.map(connection => getSessionCredential(connection.session)));
+    await assert.rejects(checkLiveSession(connections[0].context), SessionEnded);
+    assert.strictEqual(single, 0);
+  }
+
+  @test
+  async aGroupThatCannotBeReadIsAFailedCheck() {
+    const parameters: any = useService("SessionManager").getParameters();
+    const manager: any = useService("SessionManager");
+    parameters.connectionCheckInterval = 1;
+    parameters.connectionGrace = 2;
+    let groups = 0;
+    manager.prepareChecks = async () => {
+      groups++;
+      // Whatever a store throws
+      throw undefined;
+    };
+    let asked = 0;
+    manager.isActive = async () => {
+      asked++;
+      return true;
+    };
+    try {
+      const { errors } = await this.connect((await this.bearer()).headers);
+      await until(() => errors.length === 1);
+      assert.ok(errors[0] instanceof SessionUnverified);
+      assert.ok(groups >= 3);
+      assert.strictEqual(asked, 0, "the store is not asked for each connection");
+    } finally {
+      delete manager.prepareChecks;
+      delete manager.isActive;
+    }
+  }
+
+  @test
+  async aFarExpiryDoesNotEndTheConnection() {
+    const parameters: any = useService("SessionManager").getParameters();
+    parameters.connectionCheckInterval = 3600 * 24 * 365;
+    const manager: any = useService("SessionManager");
+    let checks = 0;
+    manager.prepareChecks = async () => checks++;
+    try {
+      const session = new Session();
+      session.login("far", "far");
+      setSessionCredential(session, {
+        userId: "far",
+        expiresAt: Date.now() + 3600000 * 24 * 365,
+        isActive: async () => true
+      });
+      const errors: any[] = [];
+      this.stops.push(watchSession({ getSession: () => session }, error => errors.push(error)));
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      assert.deepStrictEqual(errors, []);
+      assert.strictEqual(checks, 0);
+    } finally {
+      delete manager.prepareChecks;
+    }
+  }
+
+  @test
+  async aTimerThatFiresBeforeTheExpiryWaitsAgain() {
+    const session = new Session();
+    session.login("early", "early");
+    const credential = { userId: "early", expiresAt: Date.now() + 50, isActive: async () => true };
+    setSessionCredential(session, credential);
+    const errors: any[] = [];
+    this.stops.push(watchSession({ getSession: () => session }, error => errors.push(error)));
+    // Like a delay longer than a timer can wait
+    credential.expiresAt = Date.now() + 2000;
+    await new Promise(resolve => setTimeout(resolve, 500));
+    assert.deepStrictEqual(errors, []);
+    await until(() => errors.length === 1);
+    assert.ok(errors[0] instanceof SessionEnded);
+  }
+
+  @test
+  async aRightThatCannotBeAskedIsKeptForAWhile() {
+    const parameters: any = useService("SessionManager").getParameters();
+    parameters.connectionCheckInterval = 1;
+    parameters.connectionGrace = 3;
+    const { context, errors } = await this.connect((await this.bearer()).headers);
+    let asked = 0;
+    let answer = async () => {
+      throw new Error("store is down");
+    };
+    const ends: any[] = [];
+    this.stops.push(
+      watchSession(
+        context,
+        error => ends.push(error),
+        () => {
+          asked++;
+          return answer();
+        }
+      )
+    );
+    await until(() => asked === 1);
+    assert.deepStrictEqual(ends, []);
+    await until(() => ends.length === 1);
+    assert.ok(ends[0] instanceof SessionUnverified);
+    assert.deepStrictEqual(errors, [], "the other watchers of the session go on");
+    // Refused, then nothing is asked anymore
+    answer = async () => {
+      throw new Forbidden("not anymore");
+    };
+    this.stops.push(
+      watchSession(
+        context,
+        error => ends.push(error),
+        () => answer()
+      )
+    );
+    await until(() => ends.length === 2);
+    assert.ok(ends[1] instanceof Forbidden);
+    assert.deepStrictEqual(errors, []);
+    // Closed while it is asked
+    let refused = false;
+    const stop = watchSession(
+      context,
+      error => ends.push(error),
+      async () => {
+        stop();
+        refused = true;
+        throw new Forbidden("not anymore");
+      }
+    );
+    await until(() => refused);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.strictEqual(ends.length, 2);
+  }
+
+  @test
+  async aCredentialThatExpiresWhileTheStoresAreDownEndsTheConnection() {
+    const parameters: any = useService("SessionManager").getParameters();
+    parameters.connectionCheckInterval = 1;
+    const manager: any = useService("SessionManager");
+    const session = new Session();
+    session.login("expiring", "expiring");
+    const credential = { userId: "expiring", expiresAt: Date.now() + 3600000, isActive: async () => true };
+    setSessionCredential(session, credential);
+    manager.prepareChecks = async () => {
+      credential.expiresAt = Date.now() - 1;
+      throw new Error("store is down");
+    };
+    const errors: any[] = [];
+    try {
+      this.stops.push(watchSession({ getSession: () => session }, error => errors.push(error)));
+      await until(() => errors.length === 1);
+      assert.ok(errors[0] instanceof SessionEnded);
+    } finally {
+      delete manager.prepareChecks;
+    }
+  }
+
+  @test
+  async aRunningOperationIsAskedAgain() {
+    const roles = { current: ["admin"] as string[] | undefined, failing: false };
+    registerUserResolver({
+      resolve: async () => {
+        if (roles.failing) throw new Error("store is down");
+        const { current } = roles;
+        return { getRoles: () => current } as any;
+      }
+    });
+    const { context } = await this.connect((await this.bearer()).headers);
+    const id = "Live.Renewed";
+    const operations: any = useInstanceStorage().operations;
+    const calls: any[] = [];
+    let allowed = true;
+    const authorizer: any = async (_ctx: any, operation: string, _def: any, options: any) => {
+      if (operation === id) calls.push({ ...options });
+      return allowed || operation !== id;
+    };
+    registerOperationAuthorizer(authorizer);
+    let running: () => void;
+    let done: () => void;
+    class Renewed extends LiveDocument {
+      static act = true;
+      static canAct() {
+        return Renewed.act;
+      }
+      static ref(): any {
+        return { get: async () => new Renewed() };
+      }
+      static async all() {
+        running();
+        await new Promise<void>(resolve => (done = resolve));
+      }
+      async one() {
+        await Renewed.all();
+      }
+    }
+    const getModel = useApplication().getModel;
+    (useApplication() as any).getModel = function patched(...args: any[]) {
+      return args[0] === "Test/Renewed" ? Renewed : (getModel as any).apply(this, args);
+    };
+    try {
+      for (const method of ["all", "one"]) {
+        operations[id] = {
+          id,
+          model: "Test/Renewed",
+          method,
+          static: method === "all",
+          input: "void",
+          output: "void",
+          permission: "roles CONTAINS 'admin'"
+        };
+        roles.current = ["admin"];
+        this.elapse(11000);
+        const started = new Promise<void>(resolve => (running = resolve));
+        const call = callOperation(context, id);
+        await Promise.race([started, call]);
+        const renew = context.getExtension<() => Promise<void>>(OPERATION_RENEWAL);
+        calls.length = 0;
+        await renew();
+        assert.strictEqual(calls[0].renewal, true);
+        assert.strictEqual(calls[0].probe, false);
+        allowed = false;
+        await assert.rejects(renew(), /PermissionDenied/);
+        allowed = true;
+        Renewed.act = false;
+        await assert.rejects(renew(), /not allowed/);
+        Renewed.act = true;
+        roles.failing = true;
+        this.elapse(11000);
+        await assert.rejects(renew(), /Cannot read the roles/);
+        roles.failing = false;
+        this.elapse(11000);
+        roles.current = [];
+        await assert.rejects(renew(), /PermissionDenied/);
+        done();
+        await call;
+        assert.strictEqual(context.getExtension(OPERATION_RENEWAL), undefined);
+      }
+    } finally {
+      delete operations[id];
+      (useApplication() as any).getModel = getModel;
+      unregisterOperationAuthorizer(authorizer);
+    }
   }
 }

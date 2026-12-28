@@ -51,7 +51,15 @@ export class McpOperationContext extends SimpleOperationContext {
   private sessionError?: Error;
 
   /**
-   * The session of the caller is over: the next chunk throws
+   * Whether the client cancelled the call
+   * @returns true when nobody waits for the result
+   */
+  get isCancelled(): boolean {
+    return this.signal?.aborted === true;
+  }
+
+  /**
+   * The session of the caller is over, or its right to call the operation: the next chunk throws
    * @param error - why
    */
   endSession(error: Error): void {

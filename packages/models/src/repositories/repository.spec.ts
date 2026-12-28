@@ -1,4 +1,5 @@
 import { test, suite } from "@webda/test";
+import { EventRepository } from "./event";
 import { MemoryRepository } from "./memory";
 import { SubClassModel, TestModel } from "../model.spec";
 import * as assert from "assert";
@@ -85,6 +86,23 @@ export class RepositoryTest {
     // A request reading it answers 404, not 500
     assert.strictEqual(err.getResponseCode(), 404);
     await assert.rejects(() => SubClassModel.ref("missing-key" as any).get(), ModelNotFoundError);
+  }
+
+  @test
+  async getManyKeepsTheOrderOfTheKeys() {
+    const memory: any = new MemoryRepository(SubClassModel, ["uuid"]);
+    const repo: any = new EventRepository(SubClassModel, ["uuid"], memory);
+    for (const uuid of ["a", "b"]) await repo.create({ uuid, name: uuid });
+    const objects = await repo.getMany(["b", "missing", "a", "b"]);
+    assert.deepStrictEqual(
+      objects.map((object: any) => object?.name),
+      ["b", undefined, "a", "b"]
+    );
+    assert.deepStrictEqual(await repo.getMany([]), []);
+    memory.get = async () => {
+      throw new Error("store is down");
+    };
+    await assert.rejects(() => repo.getMany(["a"]), /store is down/);
   }
 
   @test

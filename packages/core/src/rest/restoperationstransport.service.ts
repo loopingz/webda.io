@@ -393,9 +393,9 @@ export class RESTOperationsTransport<
     } catch (err: any) {
       // Only a client that went away is a silent cancel: an operation raising it while connected is an error
       if (ctx.isCancelled) return;
+      // The operation may still be waiting for a message, when its caller lost its session or its rights
+      input.end(true);
       if (err instanceof WebdaError.SessionEnded || err instanceof WebdaError.SessionUnverified) {
-        // The operation may be waiting for a message: what is queued was not handled in time
-        input.end(true);
         const { code, reason } = toSocketClose(err);
         ws.close(code, reason);
         return;

@@ -59,6 +59,11 @@ let maxAge = 10000;
 let clears = 0;
 
 /**
+ * When roles were last forgotten (ms)
+ */
+let clearedAt = 0;
+
+/**
  * `getRoles` methods that define no role
  */
 const undefinedRoles = new WeakSet<object>();
@@ -93,6 +98,7 @@ export function setSessionRolesMaxAge(ms: number): void {
  */
 export function clearSessionRoles(userId?: string): void {
   clears++;
+  clearedAt = Date.now();
   for (const id of userId === undefined ? [...cache.keys()] : [userId]) {
     const read = cache.get(id);
     if (read) {
@@ -137,27 +143,37 @@ function hasAssertedRoles(session: Session): boolean {
 async function readRoles(context: { getCurrentUser(refresh?: boolean): Promise<any> }): Promise<UserRoles> {
   let timer: NodeJS.Timeout;
   try {
-    const user = await Promise.race([
-      // The context may hold the user as it was when a long connection started
-      context.getCurrentUser(true),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`No answer after ${READ_TIMEOUT}ms`)), READ_TIMEOUT);
-        timer.unref();
-      })
-    ]);
-    if (!user) {
-      return { from: "user" };
-    }
-    if (typeof user.getRoles !== "function") {
-      return { from: "session" };
-    }
-    return { from: undefinedRoles.has(user.getRoles) ? "session" : "user", roles: user.getRoles() };
+    return rolesOf(
+      await Promise.race([
+        // The context may hold the user as it was when a long connection started
+        context.getCurrentUser(true),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`No answer after ${READ_TIMEOUT}ms`)), READ_TIMEOUT);
+          timer.unref();
+        })
+      ])
+    );
   } catch (err) {
     useLog("WARN", "Cannot read the roles of the user, request continues without roles", err?.message);
     return { from: "failed" };
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * What a user says of its roles
+ * @param user - the user, undefined when it does not exist
+ * @returns its roles
+ */
+function rolesOf(user: any): UserRoles {
+  if (!user) {
+    return { from: "user" };
+  }
+  if (typeof user.getRoles !== "function") {
+    return { from: "session" };
+  }
+  return { from: undefinedRoles.has(user.getRoles) ? "session" : "user", roles: user.getRoles() };
 }
 
 /**
@@ -195,11 +211,16 @@ function isUsable(userId: string, read: RolesRead | undefined, sameContext: bool
  * The roles of a user: from the read the context used, from the one other requests share, or from a new one
  * @param context - the execution context
  * @param userId - the user
+ * @param recent - a read of the user another check just did
  * @returns what the user says
  */
-async function getUserRoles(context: any, userId: string): Promise<UserRoles> {
+async function getUserRoles(context: any, userId: string, recent?: RecentUser): Promise<UserRoles> {
   const known = contexts.get(context);
   let read = known?.userId === userId ? known.read : undefined;
+  if (recent && recent.at > clearedAt && !(read?.at >= recent.at)) {
+    read = { at: recent.at, clears, promise: recent.value.then(rolesOf) };
+    contexts.set(context, { userId, read });
+  }
   if (!isUsable(userId, read, true)) {
     read = cache.get(userId);
     if (!isUsable(userId, read, false)) {
@@ -239,6 +260,31 @@ export function restoreSessionRoles(session: Session): void {
 }
 
 /**
+ * A user that was just read
+ */
+type RecentUser = {
+  /**
+   * When the read started (ms)
+   */
+  at: number;
+  value: Promise<any>;
+};
+
+/**
+ * Sessions whose user could not be read
+ */
+const unread = new WeakSet<object>();
+
+/**
+ * Whether the roles of a session are missing because its user could not be read
+ * @param session - the session, after {@link refreshSessionRoles}
+ * @returns true when nothing can be decided from its roles
+ */
+export function areRolesUnread(session: Session | undefined): boolean {
+  return session !== undefined && unread.has(session);
+}
+
+/**
  * Set the roles of the session from its user
  *
  * The roles of a session are a copy of `user.getRoles()`: they are read again from the user once older than
@@ -249,10 +295,14 @@ export function restoreSessionRoles(session: Session): void {
  *
  * On a connection that stays open, the session itself is checked first.
  * @param context - the execution context
+ * @param recent - gives a read of the user another check just did, instead of a new one
  * @returns the roles of the session
  * @throws SessionEnded or SessionUnverified when the session of an open connection is over
  */
-export async function refreshSessionRoles(context: IOperationContext): Promise<string[] | undefined> {
+export async function refreshSessionRoles(
+  context: IOperationContext,
+  recent?: (userId: string) => RecentUser | undefined
+): Promise<string[] | undefined> {
   const session = context.getSession?.();
   if (!session) {
     return undefined;
@@ -262,7 +312,12 @@ export async function refreshSessionRoles(context: IOperationContext): Promise<s
   if (!userId || hasAssertedRoles(session) || typeof context.getCurrentUser !== "function") {
     return session.roles;
   }
-  const { from, roles: read } = await getUserRoles(context, userId);
+  const { from, roles: read } = await getUserRoles(context, userId, recent?.(userId));
+  if (from === "failed") {
+    unread.add(session);
+  } else {
+    unread.delete(session);
+  }
   if (from !== "failed") {
     restoreSessionRoles(session);
   } else if (session.roles) {

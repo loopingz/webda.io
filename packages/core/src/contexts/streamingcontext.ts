@@ -61,7 +61,7 @@ export abstract class StreamingOperationContext extends WebContext {
   }
 
   /**
-   * The session of the caller is over: the next write or drain throws
+   * The session of the caller is over, or its right to call the operation: the next write or drain throws
    * @param error - why
    */
   endSession(error: Error): void {

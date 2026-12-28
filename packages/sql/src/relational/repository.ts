@@ -767,6 +767,20 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
   }
 
   /** @override */
+  async getMany(primaryKeys: any[]): Promise<any[]> {
+    return this.getByGroups(primaryKeys, async (_, group) => {
+      const args: unknown[] = [];
+      const conditions = group.map(key => `(${this.pkCondition(key, args)})`).join(" OR ");
+      const { rows } = await this.execute(
+        `SELECT ${this.selectList()} FROM ${this.q(this.table)} WHERE ${conditions}`,
+        args
+      );
+      const objects = await this.toInstances(rows);
+      return new Map(objects.map(object => [this.getPrimaryKey(object).toString(), object]));
+    });
+  }
+
+  /** @override */
   async exists(primaryKey: any): Promise<boolean> {
     const args: unknown[] = [];
     const condition = this.pkCondition(primaryKey, args);

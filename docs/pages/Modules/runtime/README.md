@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/runtime"
 ---
+
 # runtime
 
 <!-- webda-video:webda-runtime -->
+
 [![Webda Runtime](https://i.ytimg.com/vi/mxvBtsk26qo/hqdefault.jpg)](https://www.youtube.com/watch?v=mxvBtsk26qo)
 <!-- /webda-video -->
 
@@ -73,6 +75,13 @@ this application. Set `forwardCredentials: true` only when the backend must rece
   "forwardCredentials": true
 }
 ```
+
+### ProxyService connections
+
+A proxied upgrade (WebSocket) is one connection with the client and one with the backend: when either closes, the other
+is closed too. With `requireAuthentication`, both are cut when the session of the caller is over, and so is a response
+that is still running (server-sent events, long download). See
+[Open connections](../../Security/CookieConfiguration.md#open-connections).
 
 ## Reference
 

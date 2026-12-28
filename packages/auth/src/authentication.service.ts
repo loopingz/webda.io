@@ -16,6 +16,7 @@ import {
   Operation,
   type ProviderInfo,
   type ResolvedIdentity,
+  readMany,
   registerUserResolver,
   runAsSystem,
   Service,
@@ -214,7 +215,8 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     registerUserResolver({
       resolve: async (id: string) => {
         return (await (this.getUserModel() as any).ref(id).getOrNull()) ?? undefined;
-      }
+      },
+      resolveMany: (ids: string[]) => readMany((this.getUserModel() as any).getRepository(), ids)
     });
     return this;
   }

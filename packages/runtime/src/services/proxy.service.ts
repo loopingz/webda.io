@@ -406,14 +406,24 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
     });
 
     const onError = (err: Error) => {
-      this.log("ERROR", err);
+      if (!socket.destroyed) {
+        this.log("ERROR", err);
+      }
       socket.end();
     };
 
     proxyReq.on("error", onError);
 
+    // The backend connection never outlives the one of the client, even when it is still being opened
+    socket.once("close", () => proxyReq.destroy());
+    if (socket.destroyed) {
+      proxyReq.destroy();
+    }
+
     proxyReq.on("upgrade", (proxyRes, proxySocket, proxyHead) => {
       proxySocket.on("error", onError);
+      socket.once("close", () => proxySocket.destroy());
+      proxySocket.once("close", () => socket.end(() => socket.destroy()));
 
       // Allow us to listen when the websocket has completed
       proxySocket.on("end", () => {
@@ -457,7 +467,10 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
     }
     this.log("DEBUG", "Proxying to", `${ctx.getHttpContext().getMethod()} ${host} ${url}`);
     this.metrics.http_request_in_flight.inc();
+    let stop = () => {};
     await new Promise<void>((resolve, reject) => {
+      let answered = false;
+      let over = false;
       const labels = {
         method: ctx.getHttpContext().getMethod(),
         host,
@@ -465,6 +478,8 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
       };
       const onError = (e: unknown) => {
         this.metrics.http_request_in_flight.dec();
+        // Closed by this service
+        if (over) return;
         this.metrics.http_errors.inc({ ...labels, statuscode: -1 });
         this.onError(e);
         resolve();
@@ -486,6 +501,7 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
             ...lowercaseHeaders(headers)
           },
           res => {
+            answered = true;
             res.on("end", () => {
               this.metrics.http_request_in_flight.dec();
               resolve();
@@ -503,10 +519,23 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
         );
         req.on("error", onError);
         ctx.getHttpContext().getRawStream().pipe(req);
+        if (this.parameters.requireAuthentication) {
+          stop = watchSession(ctx, error => {
+            over = true;
+            req.destroy();
+            if (!answered) {
+              reject(error);
+              return;
+            }
+            // Cut: a response that ends normally would look complete
+            ctx.getOutputStream().then(output => output.destroy());
+            resolve();
+          });
+        }
       } catch (e) {
         onError(e);
       }
-    });
+    }).finally(() => stop());
   }
 
   /**

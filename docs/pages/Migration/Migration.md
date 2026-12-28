@@ -421,7 +421,20 @@ What to check: a client that keeps a connection open longer than its access toke
 gets the close code `4401`, the gRPC status `UNAUTHENTICATED` or an error event with the code `401`: `graphql-ws` treats
 `4401` as fatal and does not retry by itself. The HTTP client of `@webda/sdk` now reports a WebSocket closed with an error
 code as an `SdkError` with its status, where it ended the stream normally. gRPC calls failing with a 503 answer
-`UNAVAILABLE` instead of `INTERNAL`. See [Open connections](../Security/CookieConfiguration.md#open-connections).
+`UNAVAILABLE` instead of `INTERNAL`. The GraphQL guide has a [client that renews its
+token](../Modules/graphql/Subscriptions.md#renew-the-token) and reads what it missed.
+
+Also:
+
+- A stream ends when its caller loses the right to call it (a role removed, an authorizer that now refuses) and every
+  connection of a user ends when the user is deleted. The operation authorizers are called again during a stream, with
+  `renewal: true`: one that counts the calls must ignore these.
+- What a handler still does as its caller after the session ended is refused with `Session ended`: calls of operations and
+  accesses to models that check permissions. Run a cleanup that must succeed as the system (`runAsSystem`).
+- `ProxyService` closes the backend connection with the one of the client, and with `requireAuthentication` cuts a
+  response that is still running when the session ends.
+
+See [Open connections](../Security/CookieConfiguration.md#open-connections).
 
 ## Command line
 

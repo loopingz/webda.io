@@ -141,6 +141,25 @@ export interface UserResolver {
    * @returns the user or undefined
    */
   resolve(userId: string): Promise<IUser | undefined>;
+  /**
+   * Resolve several users at once, for the checks of the open connections: they are resolved one by one without it
+   * @param userIds - user ids
+   * @returns the users in the same order, undefined for the ones that do not exist
+   */
+  resolveMany?(userIds: string[]): Promise<(IUser | undefined)[]>;
+}
+
+/**
+ * Read objects by key: together when the repository can, one by one otherwise
+ * @param repository - the repository
+ * @param keys - the keys
+ * @returns the objects in the same order, undefined for the ones that do not exist
+ */
+export async function readMany(repository: any, keys: string[]): Promise<any[]> {
+  if (typeof repository.getMany === "function") {
+    return repository.getMany(keys);
+  }
+  return Promise.all(keys.map(async key => ((await repository.exists(key)) ? repository.get(key) : undefined)));
 }
 
 const defaultUserResolver: UserResolver = {
@@ -151,7 +170,9 @@ const defaultUserResolver: UserResolver = {
       return undefined;
     }
     return <IUser>(<unknown>await repo.get(userId));
-  }
+  },
+  resolveMany: async (userIds: string[]) =>
+    readMany((useModelStore("User") as any).getRepository(useModel("User")), userIds)
 };
 let userResolver: UserResolver = defaultUserResolver;
 

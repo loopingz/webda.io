@@ -324,6 +324,12 @@ export class MigrationRepository<T extends ModelClass> extends AbstractRepositor
   }
 
   /** @override */
+  async getMany(primaryKeys: PrimaryKeyType<InstanceType<T>>[]): Promise<(Helpers<InstanceType<T>> | undefined)[]> {
+    const repo = await this.activeReadRepo();
+    return repo.getMany(primaryKeys);
+  }
+
+  /** @override */
   async exists(uuid: PrimaryKeyType<InstanceType<T>>): Promise<boolean> {
     const repo = await this.activeReadRepo();
     return repo.exists(uuid);

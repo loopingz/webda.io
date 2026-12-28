@@ -72,6 +72,16 @@ export interface ApplicationIdentity {
 }
 
 /**
+ * What the check of a session reads
+ */
+export interface SessionReads extends Partial<Pick<Session, "sid" | "refreshFamily" | "userId" | "authAt">> {
+  /**
+   * Key of its record, with a session model
+   */
+  record?: string;
+}
+
+/**
  * What a session was loaded from, to check it again on a connection that stays open
  */
 export interface SessionCredential {
@@ -83,6 +93,10 @@ export interface SessionCredential {
    * When it expires (ms)
    */
   expiresAt?: number;
+  /**
+   * What {@link isActive} looks for in the stores, so that the checks of many connections read it together
+   */
+  reads?: SessionReads;
   /**
    * Whether a new request carrying it would still get the session, its expiry apart
    *

@@ -224,7 +224,7 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
         this._sanitized = sanitizedOptions.defaultValue;
         return this._sanitized;
       }
-      this._sanitized = await sanitizeInputWith(JSON.parse(data), sanitizedOptions);
+      this._sanitized = await sanitizeInputWith(JSON.parse(data), sanitizedOptions, this);
     } catch (err) {
       // A body that cannot be read is never taken for an absent one
       if (!(err instanceof SyntaxError)) {

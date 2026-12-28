@@ -713,6 +713,45 @@ class PushTest extends SyncTest {
   }
 
   @test
+  async pushRefusesTheMarkdownThatTakesTooMuch() {
+    // Note.summary is `@sanitize markdown`
+    const logs: any[] = [];
+    const log = this.sync.log;
+    this.sync.log = (...args: any[]) => logs.push(args);
+    const create = (id: number, summary: string) => ({
+      mutationId: `m${id}`,
+      ref: { model: "Test/Note", key: `55555555-5555-4555-8555-${String(id).padStart(12, "0")}` },
+      baseRev: 0,
+      op: "create" as const,
+      patch: { title: "t", summary }
+    });
+    try {
+      const nested = await this.push([create(1, "a *b*"), create(2, ">".repeat(10000)), create(3, "a *b*")]);
+      assert.deepStrictEqual(
+        nested.map((result: any) => result.status),
+        ["ok", "rejected", "ok"]
+      );
+      assert.deepStrictEqual(nested[1].error, {
+        code: "VALIDATION",
+        message: "summary: Markdown nests more than 100 block quotes and lists on a line"
+      });
+      // The mutations share the work of the request, and the short texts are still accepted
+      const heavy = "a\n=\n".repeat(4500);
+      const shared = await this.push([...Array(12).keys()].map(id => create(10 + id, id < 11 ? heavy : "a *b*")));
+      const refused = shared.filter((result: any) => result.status === "rejected");
+      assert.ok(refused.length > 0 && refused.length < 11, `${refused.length}`);
+      assert.deepStrictEqual(refused[0].error, {
+        code: "VALIDATION",
+        message: "summary: The Markdown texts of the request are too long to parse together"
+      });
+      assert.strictEqual(shared[11].status, "ok");
+      assert.deepStrictEqual(logs, []);
+    } finally {
+      this.sync.log = log;
+    }
+  }
+
+  @test
   async patchReplacingTheWholeObject() {
     // A delta can replace the object by a value that is not one: there is no attribute to sanitize then
     const sync: any = this.sync;

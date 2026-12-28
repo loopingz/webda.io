@@ -9,7 +9,7 @@ import * as WebdaError from "../errors/errors.js";
 import { excerpt } from "../errors/excerpt.js";
 import { useApplication, useModel } from "../application/hooks.js";
 import { useDynamicService, useModelMetadata } from "../core/hooks.js";
-import { getModelSanitizeModes, getSanitizeMode, MarkdownTime, sanitizeString } from "../contexts/sanitize.js";
+import { getModelSanitizeModes, getSanitizeMode, sanitizeString } from "../contexts/sanitize.js";
 import { isInstanceRestricted, isModelRestricted } from "./restrict.js";
 import type { CryptoService } from "../services/cryptoservice.service.js";
 
@@ -817,12 +817,12 @@ function checkClientQuery(model: any, query: string): QueryValidator {
  * compares with the stored values as they are: nothing is rewritten.
  * @param model - the model class the query is run on
  * @param query - the parsed client query, modified in place
+ * @param context - the context of the request, whose Markdown texts share a budget (default the current one)
  * @returns true when a literal was changed
  * @throws SanitizerUnavailable when a literal is compared with a `markdown` attribute and micromark is not installed
- * @throws MarkdownTooComplex when the Markdown literals take more than `parameters.maxMarkdownTime` to parse
+ * @throws MarkdownTooComplex when a Markdown literal takes too much to parse, naming its attribute
  */
-export async function sanitizeQueryLiterals(model: any, query: QueryValidator): Promise<boolean> {
-  const time = new MarkdownTime();
+export async function sanitizeQueryLiterals(model: any, query: QueryValidator, context?: object): Promise<boolean> {
   const modes = getModelSanitizeModes(model);
   let changed = false;
   /**
@@ -835,7 +835,7 @@ export async function sanitizeQueryLiterals(model: any, query: QueryValidator): 
     if (typeof value !== "string") {
       return value;
     }
-    const sanitized = await sanitizeString(value, getSanitizeMode(modes, path), time);
+    const sanitized = await sanitizeString(value, getSanitizeMode(modes, path), path.join("."), context);
     changed ||= sanitized !== value;
     return sanitized;
   };
@@ -886,7 +886,7 @@ async function prepareClientQuery(
   }
   // Before the permission query is merged (its literals are the application's) and before the query is bound to
   // the continuation token: the same client query always gives the same sanitized query
-  const sanitized = (await sanitizeQueryLiterals(model, client)) ? client.toString() : (query ?? "");
+  const sanitized = (await sanitizeQueryLiterals(model, client, context)) ? client.toString() : (query ?? "");
   const text = condition ? new QueryValidator(sanitized).merge(condition).toString() : sanitized;
   const permission: PermissionQuery | null | undefined =
     typeof model.getPermissionQuery === "function" ? model.getPermissionQuery(context) : undefined;

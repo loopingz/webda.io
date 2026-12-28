@@ -88,10 +88,12 @@ export function sanitizeModelInput<T = any>(model: ModelClass<any>, input: T, co
  * {@link sanitizeModelInput} to remove the attributes a client cannot write.
  * @param model - the model class
  * @param input - the client input, as received (not sanitized yet); it is not modified
+ * @param context - the context of the request, whose Markdown texts share a budget (default the current one)
  * @returns a copy of the input, its texts sanitized
+ * @throws MarkdownTooComplex when a Markdown text takes too much to parse, naming its attribute
  */
-export async function sanitizeModelText<T = any>(model: ModelClass<any>, input: T): Promise<T> {
-  return sanitizeInput(input, { modes: getModelSanitizeModes(model) });
+export async function sanitizeModelText<T = any>(model: ModelClass<any>, input: T, context?: object): Promise<T> {
+  return sanitizeInput(input, { modes: getModelSanitizeModes(model) }, context);
 }
 
 /**

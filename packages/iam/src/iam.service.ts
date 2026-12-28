@@ -359,6 +359,8 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
     apply: boolean = false
   ): Promise<number> {
     if (policy !== undefined || from !== undefined || to !== undefined || remove || apply) {
+      // Another instance, or an operation, may have written since the start
+      await this.build();
       const statements = this.correctStatements(policy, from, remove ? undefined : to, remove);
       if (apply) {
         await useRepository(IAMPolicy).patch(policy as any, { statements } as any);
@@ -424,6 +426,13 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
         throw new Error(`${label} would leave ${left.join(", ")}: name it in --to${remove ? ", not --remove" : ""}`);
       }
       this.log("INFO", `${label}: ${statement.operations.join(", ")} becomes ${operations.join(", ") || "nothing"}`);
+      if (statement.effect === "deny" && remove) {
+        this.log(
+          "WARN",
+          `${label} no longer refuses ${from}: this application has no such operation, but another one that shares the ` +
+            `store, or a module that is not loaded, may have it`
+        );
+      }
       return operations.length > 0 ? [{ ...statement, operations }] : [];
     });
   }

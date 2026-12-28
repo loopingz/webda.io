@@ -167,10 +167,11 @@ export type UnpackedConfiguration = {
      */
     maxInputDepth?: number;
     /**
-     * Milliseconds the Markdown texts (`@sanitize markdown`) of a client input can take to parse, all together:
-     * beyond it, the request is refused with a 400
+     * Milliseconds the Markdown texts (`@sanitize markdown`) of a client request can take to parse, all together:
+     * beyond it, they are refused with a 400. A last resort: a text that takes long is refused before, on what it
+     * holds
      *
-     * @default 1000
+     * @default 10000
      */
     maxMarkdownTime?: number;
     /**

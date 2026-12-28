@@ -297,10 +297,19 @@ later, half-way through. Change the limit with `parameters.maxInputDepth`:
 }
 ```
 
-The Markdown texts of an input (`@sanitize markdown`) can take 1,000 ms to parse, all together: beyond it, the parser is
-stopped and the request is refused with a `400` (`Markdown takes more than 1000 ms to parse`). The time does not only depend
-on the size: a deeply nested text takes much longer than an ordinary one. Change the limit with
-`parameters.maxMarkdownTime`, in milliseconds: the process answers nothing else while it parses.
+A Markdown text (`@sanitize markdown`) that would take too much to parse is refused with a `400` that names its attribute
+(`notes: Markdown nests more than 100 block quotes and lists on a line`), before it is parsed. The answer only depends on
+what the request holds:
+
+- a line can be in 100 block quotes and list items;
+- the work and the memory a text takes are estimated from its lists, its underlined headings, its number of paragraphs and
+  the delimiters of each paragraph (`*`, `_`, `[`, `` ` ``, `<`...). An ordinary document of 1 MB is accepted. A single
+  paragraph with 7,000 emphasis markers is refused, and so is a text with thousands of nested lists;
+- the texts of a request share twice the work of one, whatever the number of its operations (GraphQL mutations, `Sync.Push`). A
+  text that is refused takes nothing from the others.
+
+As a last resort, the parser is stopped when the texts of a request take more than `parameters.maxMarkdownTime`, 10,000 ms
+by default. The process answers nothing else while it parses.
 
 The messages of a streamed input are not sanitized, so these limits do not apply to them, nor to a value read with the
 `raw` option of `getInput()`.

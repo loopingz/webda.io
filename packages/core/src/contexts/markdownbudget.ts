@@ -1,0 +1,216 @@
+import { createContext, Script } from "node:vm";
+import { useParameters } from "../application/hooks.js";
+import { BadRequest } from "../errors/errors.js";
+import { excerpt } from "../errors/excerpt.js";
+import type { Context } from "./icontext.js";
+import { measureMarkdown } from "./markdowncost.js";
+
+/**
+ * Block quotes and list items a line of Markdown can be in: real documents have less than 10
+ */
+export const MAX_MARKDOWN_DEPTH = 100;
+
+/**
+ * Work of the parser for one Markdown text, in the units of `measureMarkdown`: about 3 seconds at most. The
+ * documentation of a large project, 1 MB in one text, is a third of it
+ */
+export const MAX_MARKDOWN_WORK = 5e8;
+
+/**
+ * Bytes the parser can keep for one Markdown text: past the heap of the process, it would stop
+ */
+export const MAX_MARKDOWN_MEMORY = 8e8;
+
+/**
+ * Work of the parser for all the Markdown texts of a request. A text is parsed again after it is edited, so one text
+ * can take it alone
+ */
+export const MAX_REQUEST_MARKDOWN_WORK = 1e9;
+
+/**
+ * Milliseconds the Markdown texts of a request can take to parse when `parameters.maxMarkdownTime` does not say
+ * otherwise: a last resort, far above what the limits on the work accept
+ */
+export const DEFAULT_MAX_MARKDOWN_TIME = 10000;
+
+/**
+ * Length under which a text is parsed directly: `node:vm` would take longer than the parse, which cannot last
+ */
+const SHORT_MARKDOWN = 1024;
+
+/**
+ * A Markdown text of a client input takes too much work to parse
+ */
+export class MarkdownTooComplex extends BadRequest {
+  /**
+   * Create a new MarkdownTooComplex
+   * @param reason - what is wrong with the text
+   * @param attribute - the dotted path of the text in the input
+   */
+  constructor(
+    readonly reason: string,
+    readonly attribute?: string
+  ) {
+    super(attribute ? `${excerpt(attribute)}: ${reason}` : reason);
+  }
+
+  /**
+   * Run the sanitization of a text, and name its attribute when it is refused
+   * @param attribute - gives the dotted path of the text in the input
+   * @param sanitize - the sanitization
+   * @returns the sanitized text
+   */
+  static async at<T>(attribute: string | undefined, sanitize: () => Promise<T>): Promise<T> {
+    try {
+      return await sanitize();
+    } catch (err) {
+      throw err instanceof MarkdownTooComplex ? new MarkdownTooComplex(err.reason, attribute) : err;
+    }
+  }
+}
+
+/**
+ * A limit on the client input, read from the parameters of the application
+ * @param name - the parameter
+ * @param defaultValue - the limit without application, or when the parameter is not a positive number
+ * @returns the limit
+ */
+export function getInputLimit(name: "maxInputDepth" | "maxMarkdownTime", defaultValue: number): number {
+  let configured: unknown;
+  try {
+    configured = useParameters()?.[name];
+  } catch {
+    // Outside an application
+  }
+  return typeof configured === "number" && configured > 0 ? configured : defaultValue;
+}
+
+/**
+ * Calls the parse in the context below, which holds nothing else
+ */
+const PARSE_SCRIPT = new Script("parse()");
+
+/**
+ * The context {@link PARSE_SCRIPT} runs in, created with the first long Markdown text
+ */
+let parseContext: ReturnType<typeof createContext>;
+
+/**
+ * What the Markdown texts of a request can take to parse, all together
+ */
+export class MarkdownBudget {
+  /**
+   * The work left, in the units of `measureMarkdown`
+   */
+  private work: number = MAX_REQUEST_MARKDOWN_WORK;
+  /**
+   * The milliseconds the texts can take
+   */
+  private readonly maxTime: number = getInputLimit("maxMarkdownTime", DEFAULT_MAX_MARKDOWN_TIME);
+  /**
+   * The milliseconds left
+   */
+  private time: number = this.maxTime;
+
+  /**
+   * Parse a text, unless it takes too much
+   *
+   * It is refused before the parse on what it holds, so the answer is always the same. The clock only covers what the
+   * estimate misses.
+   * @param value - the text
+   * @param parse - the synchronous parser
+   * @returns what the parser returns
+   * @throws MarkdownTooComplex when the text, or the request with it, takes too much
+   */
+  parse<T>(value: string, parse: (value: string) => T): T {
+    const { depth, work, memory } = measureMarkdown(value, MAX_MARKDOWN_DEPTH);
+    if (depth > MAX_MARKDOWN_DEPTH) {
+      throw new MarkdownTooComplex(`Markdown nests more than ${MAX_MARKDOWN_DEPTH} block quotes and lists on a line`);
+    }
+    if (work > MAX_MARKDOWN_WORK || memory > MAX_MARKDOWN_MEMORY) {
+      throw new MarkdownTooComplex(
+        "Markdown is too long, or has too many lists or delimiters: split it in several texts"
+      );
+    }
+    // Nothing is spent by a text that is refused: the next ones of the request can still be parsed
+    if (work > this.work) {
+      throw new MarkdownTooComplex("The Markdown texts of the request are too long to parse together");
+    }
+    this.work -= work;
+    // A timeout of `node:vm` is a positive integer
+    const timeout = Math.ceil(this.time);
+    if (timeout <= 0) {
+      throw this.outOfTime();
+    }
+    const start = performance.now();
+    try {
+      return value.length < SHORT_MARKDOWN ? parse(value) : this.parseWithin(timeout, () => parse(value));
+    } finally {
+      this.time -= performance.now() - start;
+    }
+  }
+
+  /**
+   * Run a synchronous parse, stopped after a time: nothing else than `node:vm` can stop synchronous code
+   * @param timeout - the milliseconds it can take
+   * @param parse - the parse, which still runs in the current realm
+   * @returns what it returns
+   */
+  private parseWithin<T>(timeout: number, parse: () => T): T {
+    parseContext ??= createContext({});
+    parseContext.parse = parse;
+    try {
+      return PARSE_SCRIPT.runInContext(parseContext, { timeout });
+    } catch (err) {
+      throw err?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT" ? this.outOfTime() : err;
+    } finally {
+      parseContext.parse = undefined;
+    }
+  }
+
+  /**
+   * The error of a request without time left
+   * @returns the error
+   */
+  private outOfTime(): MarkdownTooComplex {
+    return new MarkdownTooComplex(`The Markdown texts of the request take more than ${this.maxTime} ms to parse`);
+  }
+}
+
+// Test are transpiling and creating several instances of this file
+process["webdaMarkdownBudgets"] ??= new WeakMap<object, MarkdownBudget>();
+const budgets: WeakMap<object, MarkdownBudget> = process["webdaMarkdownBudgets"];
+
+/**
+ * The budget of the request a context runs
+ * @param context - the context
+ * @returns the budget, created on first use; a new one each time for a global context, which outlives the requests
+ */
+export function getMarkdownBudget(context: object): MarkdownBudget {
+  if ((context as Partial<Context>).isGlobalContext?.()) {
+    return new MarkdownBudget();
+  }
+  let budget = budgets.get(context);
+  if (!budget) {
+    budget = new MarkdownBudget();
+    budgets.set(context, budget);
+  }
+  return budget;
+}
+
+/**
+ * Make a context spend the Markdown budget of another one: the context of an operation run for a wider client request
+ * @param context - the context of the operation
+ * @param parent - the context of the client request
+ */
+export function shareMarkdownBudget(context: object, parent: object): void {
+  budgets.set(context, getMarkdownBudget(parent));
+}
+
+/**
+ * Give a context a new Markdown budget: a context that outlives a request (a subscription) starts another unit of work
+ * @param context - the context
+ */
+export function renewMarkdownBudget(context: object): void {
+  budgets.delete(context);
+}

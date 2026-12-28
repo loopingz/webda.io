@@ -391,6 +391,30 @@ class IAMOperationRulesTest extends IAMTest {
   }
 
   @test
+  async theCommandReadsThePolicyAgain() {
+    const deny = (...operations: string[]) => ({ effect: "deny", operations });
+    Seeder.policies = [{ name: "P", statements: [deny("Gone.Run")] }];
+    const logs: string[] = [];
+    const { error } = await this.launch(
+      async service => {
+        service.log = (level: string, message: string) => level === "WARN" && logs.push(message);
+        // Written by another instance since the start of the command
+        await IAMPolicy.ref("P").patch({ statements: [deny("Gone.Run"), deny("IAMPolicies.*")] } as any);
+        assert.strictEqual(await service.repairPolicies("P", "Gone.Run", undefined, true, true), 0);
+        assert.deepStrictEqual((await IAMPolicy.ref("P").get()).statements, [deny("IAMPolicies.*")]);
+      },
+      { repair: true }
+    );
+    assert.strictEqual(error, undefined);
+    // The operation may be the one of another application
+    assert.strictEqual(logs.length, 1);
+    assert.match(
+      logs[0],
+      /statement 0 of the stored IAM policy P no longer refuses Gone\.Run: .* another one that shares/
+    );
+  }
+
+  @test
   async theCommandCompletesADenyOnly() {
     const deny = (...operations: string[]) => ({ effect: "deny", operations });
     const statements = [deny("IAMPolicy.*"), { effect: "allow", operations: ["IAMPolicy.*"] }];

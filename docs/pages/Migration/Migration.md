@@ -194,7 +194,8 @@ See [Query filtering](../Modules/models/Permissions.md#query-filtering).
 
 The application does not start when an entry of the `models` of a store (or of the older `model` and
 `additionalModels`) names no model: a removed model, a wrong namespace, or a pattern such as `MyApp/*`, which stores have
-never supported. The entry was ignored, and the objects were written in the default store. The error names the store and
+never supported. So does the model of a module that is not loaded: applications with different modules that share one
+configuration need their own `models`, in a deployment for example. The entry was ignored, and the objects were written in the default store. The error names the store and
 the entries: write the identifier of each model.
 
 Before you correct an entry in production, look for the objects already written in the default store: once the entry
@@ -366,9 +367,12 @@ See [Open objects](../Concepts/Models/Models.md#open-objects).
 
 ## Markdown that takes long to parse
 
-The attributes tagged `@sanitize markdown` of one input can take 1 second to parse, all together: beyond it, the request is
-a `400`. An ordinary document of 100 KB takes about a quarter of it. An application that receives larger ones can raise
-`parameters.maxMarkdownTime`, see [Input limits](../Concepts/Operations.md#input-limits).
+A text tagged `@sanitize markdown` is a `400` when a line is in more than 100 block quotes and lists, or when it holds too
+many lists, or too many delimiters in one paragraph. Ordinary documents of 1 MB are accepted. The texts of a request also
+share a limit. See [Input limits](../Concepts/Operations.md#input-limits).
+
+`Sync.Push` answers such a text, and any other bad request of a mutation, with the code `VALIDATION` and its message, for
+that mutation only; it was `INTERNAL`.
 
 ## Bodies that cannot be read
 

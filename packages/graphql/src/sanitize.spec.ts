@@ -399,6 +399,27 @@ class GraphQLSanitizeTest extends WebdaApplicationTest {
   }
 
   @test
+  async markdownThatTakesTooMuch() {
+    const heavy = "a\n=\n".repeat(4500);
+    const message = "body: The Markdown texts of the request are too long to parse together";
+    // The mutations of a request share the work
+    const mutations = Array.from({ length: 9 }, (_, i) => `m${i}: createArticle(Article: $input) { uuid }`).join(" ");
+    const { data, errors } = await this.send("POST", "/graphql", {
+      query: `mutation ($input: ArticleInput) { ${mutations} }`,
+      variables: { input: { title: "t", body: heavy } }
+    });
+    assert.ok(errors?.length > 0, JSON.stringify({ data, errors }).slice(0, 500));
+    assert.strictEqual(errors[0].message, message);
+    assert.strictEqual(errors[0].extensions.code, "BAD_USER_INPUT");
+    // The same error without the operation of the model
+    const context = await this.newContext<WebContext>();
+    await assert.rejects(
+      () => createFromInput(Article, { title: "t", body: ">".repeat(10000) }, context),
+      (err: any) => err.extensions.code === "BAD_USER_INPUT" && /^body: Markdown nests more than 100/.test(err.message)
+    );
+  }
+
+  @test
   async modelMutationsStoreWhatRestStores() {
     const create = `mutation ($article: ArticleInput) { createArticle(Article: $article) { ${FIELDS} } }`;
     const update = `mutation ($article: ArticleInput, $uuid: String) { updateArticle(Article: $article, uuid: $uuid) { ${FIELDS} } }`;

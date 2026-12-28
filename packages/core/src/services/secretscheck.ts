@@ -1,5 +1,6 @@
 import type { JSONSchema7 } from "json-schema";
 import type { Application } from "../application/application.js";
+import { copyConfiguration, isConfigurationObject } from "../application/configurationobject.js";
 import { getDeploymentUnitServices, type DeploymentUnit } from "../application/deployment.js";
 
 /**
@@ -65,40 +66,6 @@ interface RawFinding {
  * Limit of `$ref` followed without going down the value, protects from a reference cycle
  */
 const MAX_REF_DEPTH = 32;
-
-/**
- * Check if a value is an object of a configuration: its children are parameters
- *
- * The maps of a YAML file are not plain objects, they keep a link to the document. The other class instances
- * (SecretString, Duration...) are values.
- *
- * @param value - the value to test
- * @returns true for a plain object, an object without prototype, or a map of a document
- */
-export function isConfigurationObject(value: any): value is Record<string, any> {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return false;
-  }
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null || value["$$target"] !== undefined;
-}
-
-/**
- * Copy a configuration to JSON data, without its link to the YAML document it comes from
- * @param configuration - the configuration
- * @returns the copy
- */
-export function copyConfiguration<T>(configuration: T): T {
-  const copy = (value: any): any => {
-    if (Array.isArray(value)) {
-      return Array.from(value, copy);
-    }
-    return isConfigurationObject(value)
-      ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, copy(item)]))
-      : value;
-  };
-  return JSON.parse(JSON.stringify(copy(configuration)));
-}
 
 /**
  * Format a configuration path: `services.db.keys[0]`
@@ -493,7 +460,7 @@ export function maskConfigurationSecrets<T extends SecretsCheckConfiguration>(
   configuration: T,
   options: Parameters<typeof findConfigurationSecrets>[1]
 ): { configuration: T; masked: number; unknownTypes: string[] } {
-  const copy = copyConfiguration(configuration);
+  const copy: T = JSON.parse(JSON.stringify(copyConfiguration(configuration)));
   // A password made of digits can be written as a number
   const texts = JSON.parse(JSON.stringify(copy), (_, value) => (typeof value === "number" ? String(value) : value));
   const { findings, unknownTypes } = findConfigurationSecrets(texts, options);

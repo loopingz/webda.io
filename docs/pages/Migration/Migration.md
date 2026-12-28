@@ -384,8 +384,42 @@ container, or to call it from another device, run `webda debug --bind 0.0.0.0`. 
 ## Encrypted values of a YAML configuration
 
 The `crypt:` and `scrypt:` values below a service of a `webda.config.yaml` were not decrypted: the service used the
-encrypted text as its secret. They are now decrypted as in a JSON file. If a service ran with such a text, a session key
-for example, what it signed or encrypted with it is no longer valid: the users sign in again.
+encrypted text as its secret. They are now decrypted as in a JSON file, so **the secret of the service changes** and what it
+protected with the former one is refused or unreadable:
+
+- the sessions and the tokens signed with it: the users sign in again;
+- the persistence file of a `MemoryStore`, the default `Registry` included: the application does not start, see below;
+- the data that a service encrypted with it in a store.
+
+**The former secret is the `crypt:` text itself, so whoever could read the configuration file has it**, and could sign a
+session with it. Do not keep it for the sessions. To read a file or data written with it, encrypt this text again, for the time
+of the migration only:
+
+```yaml
+persistence:
+  path: ./data/registry
+  # The text that was in the file, after sencrypt:<encrypter>:
+  key: "sencrypt:local:scrypt:local:v2:..."
+```
+
+Run `webda config encrypt`, start the application, move the data to a store with a new key, then remove the former one. A
+field that accepts a `SecretString` takes `encrypt:local:<former text>` too.
+
+Two other effects of the decryption:
+
+- a `crypt:` value becomes a `SecretString`. A service that only accepts a text needs `scrypt:`, encrypted from `sencrypt:`;
+- a value encrypted with a key that the machine does not have stops the start: `Cannot decrypt the value at
+  services.Mailer.auth.pass with encrypter 'local'`. Encrypt it again with an encrypter that every machine can read.
+
+## Persistence file of a `MemoryStore`
+
+A `MemoryStore` that could not read its persistence file started empty, then replaced the file. **The application now does not
+start**, and the file is left as it is. The error gives its path: set `persistence.key`, or the variable of
+`persistence.keyEnv`, to the key that wrote the file, or move the file to start with an empty store. It also happens when
+you add a key to a file that is not encrypted, or start with the `.registry` file of another machine: its default key is the id of
+the machine.
+
+`persistence.key` accepts a `SecretString`, and `webda config encrypt --check` reports a key that is not encrypted.
 
 ## Secrets masked in the outputs
 

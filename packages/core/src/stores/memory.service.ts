@@ -3,6 +3,8 @@ import { createReadStream, createWriteStream, existsSync, mkdirSync, rmSync } fr
 import { open, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Readable, Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { StringDecoder } from "node:string_decoder";
 import { createGzip } from "node:zlib";
 import { GunzipConditional } from "@webda/utils";
 import { Store, StoreParameters } from "./store.js";
@@ -11,6 +13,7 @@ import { InstanceCache } from "../cache/cache.js";
 import { useModelMetadata } from "../core/hooks.js";
 import * as WebdaError from "../errors/errors.js";
 import { Command } from "../services/command.js";
+import { SecretString } from "../services/cryptoservice.service.js";
 import type { MigratableStore } from "./capability.js";
 import { mapRawPage, mapRawPatch, type RawPage, type RawPatch, type RawTable } from "./migration.js";
 
@@ -31,12 +34,14 @@ export class MemoryStoreParameters extends StoreParameters {
   persistence?: {
     /**
      * File path to save to
+     *
+     * The application does not start when this file exists and cannot be read, with another key for example.
      */
     path: string;
     /**
      * Encryption key for AES encryption
      */
-    key?: string;
+    key?: string | SecretString;
     /**
      * Environment variable holding the encryption key, read when the store starts
      *
@@ -125,6 +130,10 @@ class LDJSONMemoryStreamReader extends Writable {
    * Whether first bytes is enabled
    */
   firstBytes: boolean = true;
+  /**
+   * A character can be cut between two chunks
+   */
+  private decoder = new StringDecoder("utf8");
   /** Create a new LDJSONMemoryStreamReader
    * @param data - the map to populate from the stream
    */
@@ -149,18 +158,23 @@ class LDJSONMemoryStreamReader extends Writable {
       }
     }
     if (this.oldFormat !== undefined) {
-      this.oldFormat += chunk.toString();
+      this.oldFormat += this.decoder.write(chunk);
       callback();
       return;
     }
 
     // Split by new line
-    const res = chunk.toString().split("\n");
+    const res = this.decoder.write(chunk).split("\n");
     // First chunk is the end of the last line
     res[0] = this.current + res[0];
     for (let i = 0; i < res.length - 1; i++) {
       const info = res[i];
       const split = info.indexOf("\t");
+      // The values are JSON objects: anything else was not written by a store, or not with this key
+      if (split < 1 || info[split + 1] !== "{") {
+        callback(new Error("unknown format"));
+        return;
+      }
       this.data.set(info.substring(0, split), info.substring(split + 1));
     }
     this.current = res[res.length - 1];
@@ -169,16 +183,26 @@ class LDJSONMemoryStreamReader extends Writable {
   }
 
   /**
-   * Finalize parsing, handling legacy JSON format conversion
+   * Finalize parsing, handling legacy JSON format conversion, and check that the file is complete
    * @param callback - the callback function
    */
   _final(callback: (error?: Error) => void): void {
     // Parse the content if old format
     if (this.oldFormat !== undefined) {
-      const data = JSON.parse(this.oldFormat);
-      for (const i in data) {
-        this.data.set(i, data[i]);
+      let data: any;
+      try {
+        data = JSON.parse(this.oldFormat);
+      } catch {
+        // The message of JSON.parse quotes the text
+        callback(new Error("unknown format"));
+        return;
       }
+      for (const i in data) {
+        this.data.set(i, typeof data[i] === "string" ? data[i] : JSON.stringify(data[i]));
+      }
+    } else if (this.current !== "") {
+      callback(new Error("unknown format, or incomplete file"));
+      return;
     }
     callback();
   }
@@ -233,6 +257,10 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    * AES encryption key
    */
   private key: Buffer;
+  /**
+   * The persistence file was read, or did not exist: it can be replaced
+   */
+  private persistenceLoaded: boolean = false;
 
   /**
    * Persist inmemory storage to file
@@ -241,16 +269,23 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    *
    * We use stream to avoid consuming high memory
    * The objects are already in memory the JSON.parse/stringify would duplicate memory
+   *
+   * @throws CodeError PERSISTENCE_NOT_LOADED when the file exists and the store did not read it
    */
   async persist() {
     if (this.persistenceTimeout) {
       clearTimeout(this.persistenceTimeout);
       this.persistenceTimeout = null;
     }
-    const source = new LDJSONMemoryStreamWriter(this.storage);
-    let pipeline: Readable = source;
+    if (!this.persistenceLoaded && existsSync(this.parameters.persistence.path)) {
+      throw new WebdaError.CodeError(
+        "PERSISTENCE_NOT_LOADED",
+        `${this.parameters.persistence.path} was not loaded by ${this.getName()}: it is not replaced`
+      );
+    }
+    let output: Readable = new LDJSONMemoryStreamWriter(this.storage);
     if (this.parameters.persistence.compressionLevel > 0) {
-      pipeline = pipeline.pipe(
+      output = output.pipe(
         createGzip({
           level: this.parameters.persistence.compressionLevel
         })
@@ -268,10 +303,10 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
         new Uint8Array(this.key),
         new Uint8Array(iv)
       );
-      pipeline = pipeline.pipe(cipher);
+      output = output.pipe(cipher);
       dest.write(iv);
     }
-    pipeline.pipe(dest);
+    output.pipe(dest);
     await new Promise<void>((resolve, reject) => {
       dest.on("finish", async () => {
         try {
@@ -298,62 +333,85 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    * Load a persisted memory data
    */
   async load() {
-    let pipeline: Readable;
+    const { path, cipher } = this.parameters.persistence;
+    const steps: NodeJS.ReadWriteStream[] = [];
+    let start = 0;
     if (this.key) {
-      const fh = await open(this.parameters.persistence.path, "r");
-      const ivBuf = Buffer.alloc(16);
-      await fh.read(new Uint8Array(ivBuf.buffer, ivBuf.byteOffset, ivBuf.byteLength), 0, 16);
-      const iv = new Uint8Array(ivBuf);
-      const decipher = crypto.createDecipheriv(
-        this.parameters.persistence.cipher,
-        new Uint8Array(this.key),
-        new Uint8Array(iv)
-      );
-      pipeline = fh.createReadStream({ start: 16 }).pipe(decipher);
-    } else {
-      pipeline = createReadStream(this.parameters.persistence.path);
+      const iv = new Uint8Array(16);
+      const file = await open(path, "r");
+      let bytesRead: number;
+      try {
+        ({ bytesRead } = await file.read(iv, 0, iv.length));
+      } finally {
+        await file.close();
+      }
+      // An empty file holds nothing
+      if (bytesRead === 0) {
+        return;
+      }
+      if (bytesRead < iv.length) {
+        throw new Error("incomplete file");
+      }
+      start = iv.length;
+      steps.push(crypto.createDecipheriv(cipher, new Uint8Array(this.key), iv));
     }
     // Uncompress if needed
-    pipeline = pipeline.pipe(new GunzipConditional());
-
-    const dest = new LDJSONMemoryStreamReader(this.storage);
-    pipeline.pipe(dest);
-    await new Promise<void>((resolve, reject) => {
-      dest.on("finish", () => {
-        this.log("DEBUG", "Load memory data");
-        resolve();
-      });
-      /* v8 ignore start */
-      dest.on("error", err => {
-        reject(err);
-      });
-      /* v8 ignore stop */
-    });
+    await pipeline(
+      createReadStream(path, { start }),
+      ...steps,
+      new GunzipConditional(),
+      new LDJSONMemoryStreamReader(this.storage)
+    );
+    this.log("DEBUG", "Load memory data");
   }
 
   /**
+   * Compute the AES key of the persistence file
+   * @returns the key, or undefined when the file is not encrypted
+   */
+  protected getPersistenceKey(): Buffer | undefined {
+    const { keyEnv } = this.parameters.persistence;
+    const key = keyEnv ? process.env[keyEnv] : SecretString.unwrap(this.parameters.persistence.key);
+    if (keyEnv && !key) {
+      throw new WebdaError.CodeError(
+        "PERSISTENCE_KEY_MISSING",
+        `${this.getName()} persistence is encrypted with the key of the ${keyEnv} environment variable: set it`
+      );
+    }
+    return key
+      ? crypto
+          .createHash("sha256")
+          .update(<string>key)
+          .digest()
+      : undefined;
+  }
+
+  /**
+   * Load the persistence file
+   *
+   * @throws FatalInitError when the file exists and cannot be read: the application would replace it by an empty one
    * @override
    */
   async init(): Promise<this> {
     if (this.parameters.persistence) {
-      const { keyEnv } = this.parameters.persistence;
-      const key = keyEnv ? process.env[keyEnv] : this.parameters.persistence.key;
-      if (keyEnv && !key) {
-        throw new WebdaError.CodeError(
-          "PERSISTENCE_KEY_MISSING",
-          `${this.getName()} persistence is encrypted with the key of the ${keyEnv} environment variable: set it`
-        );
-      }
-      if (key) {
-        this.key = crypto.createHash("sha256").update(key).digest();
-      }
+      const { path, keyEnv } = this.parameters.persistence;
       try {
-        if (existsSync(this.parameters.persistence.path)) {
+        this.key = this.getPersistenceKey();
+        if (existsSync(path)) {
           await this.load();
         }
       } catch (err) {
-        this.log("INFO", "Cannot loaded persisted memory data", err);
+        if (!existsSync(path)) {
+          throw err;
+        }
+        throw new WebdaError.FatalInitError(
+          `${this.getName()} cannot read its persistence file ${path} (${err.message}). Set ${
+            keyEnv ? `the ${keyEnv} environment variable` : "persistence.key"
+          } to the key that wrote it, or move the file to start with an empty store`,
+          { cause: err }
+        );
       }
+      this.persistenceLoaded = true;
       this.setPersistence();
     }
     return super.init();
@@ -389,10 +447,10 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
   }
 
   /**
-   * Ensure the store is saved if persistence is on
+   * Ensure the store is saved if persistence is on, unless it did not start
    */
   async stop(): Promise<void> {
-    if (this.parameters.persistence) {
+    if (this.persistenceLoaded) {
       await this.persist();
     }
   }

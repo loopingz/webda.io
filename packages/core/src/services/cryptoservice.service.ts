@@ -29,10 +29,10 @@ import { OperationContext } from "../contexts/operationcontext.js";
 import { Route } from "../rest/irest.js";
 import { useRegistry } from "../models/registry.model.js";
 import { useApplication } from "../application/hooks.js";
+import { isConfigurationObject } from "../application/configurationobject.js";
 import {
   findConfigurationSecrets,
   getSecretSchemas,
-  isConfigurationObject,
   MASKED_SECRET,
   OPT_OUT_ENCRYPTER,
   secretPathExcluder,

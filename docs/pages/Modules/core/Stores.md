@@ -100,6 +100,11 @@ Optional file persistence:
 }
 ```
 
+`persistence.key` encrypts the file; it can be an encrypted value, see
+[Configuration Secrets](../../Security/ConfigurationSecrets.md). The application does not start when the file exists and cannot be
+read, with another key for example, and the store never replaces such a file: set the key that wrote it, or move the file to
+start with an empty store.
+
 ## Using a model in a service
 
 ```typescript

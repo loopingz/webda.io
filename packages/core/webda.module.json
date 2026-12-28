@@ -1583,14 +1583,15 @@
               },
               "key": {
                 "description": "Encryption key for AES encryption",
-                "type": "string"
+                "type": "string",
+                "x-webda-secret": true
               },
               "keyEnv": {
                 "description": "Environment variable holding the encryption key, read when the store starts\n\nIt replaces `key`, and the store does not start if the variable is unset. `webda package` sets it to\n`WEBDA_REGISTRY_KEY` on the default Registry, whose unpacked key is the id of the packaging machine.",
                 "type": "string"
               },
               "path": {
-                "description": "File path to save to",
+                "description": "File path to save to\n\nThe application does not start when this file exists and cannot be read, with another key for example.",
                 "type": "string"
               }
             },

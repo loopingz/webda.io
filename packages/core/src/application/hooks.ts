@@ -1,6 +1,6 @@
 import { useInstanceStorage } from "../core/instancestorage.js";
 import type { Configuration } from "./iconfiguration.js";
-import type { Model } from "@webda/models";
+import { type Model, type ModelClass, replaceModel } from "@webda/models";
 import { ModelDefinition } from "../models/types.js";
 import type { Application } from "./application.js";
 
@@ -43,6 +43,21 @@ export function useModel<T extends Model = Model>(name: string | T): ModelDefini
     throw new Error(`Cannot resolve model identifier from ${name}`);
   }
   return <ModelDefinition<T>>useApplication().getModel(id);
+}
+
+/**
+ * Get the model an application configures in place of a framework one
+ *
+ * It reaches the records of the model it replaces, those written before the application had its own included. Another
+ * subclass of the framework model does not.
+ * @param name - the identifier found in the configuration
+ * @param replaced - the framework model
+ * @returns the configured model
+ */
+export function useModelInPlaceOf<T extends ModelClass>(name: string, replaced: T): T {
+  const model = useModel(name) as unknown as T;
+  replaceModel(model, replaced);
+  return model;
 }
 
 /**

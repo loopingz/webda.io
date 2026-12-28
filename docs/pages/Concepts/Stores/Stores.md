@@ -27,10 +27,9 @@ Application code listens to the typed [Repository events](./Repositories.md#even
 ## Models sharing a store
 
 Several models can share a store, and even a table: each repository only reaches the records of its model and of its
-subclasses. The key itself is shared, an object cannot be created under a key another model uses. The memory and file
-stores keep the framework models (registry, idents, sessions, tokens) in a namespace that application models cannot
-write to. With the other stores, keep the framework models in a store of their own when clients choose the keys of your
-models. The application logs a warning at startup when they collide.
+subclasses. The key itself is shared: an object cannot be created under a key another model uses. The framework models
+(registry, idents, sessions, tokens) are not blocked by an application record holding their key: their record is then
+written under a second key, starting with `$Webda.`, which no model can create.
 
 ## DynamoDB configuration
 

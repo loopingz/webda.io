@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { useRepository } from "@webda/models";
 import { WebdaApplicationTest } from "../test/application.js";
-import { useApplication, useModel } from "../application/hooks.js";
+import { useApplication } from "../application/hooks.js";
 import { useRegistry } from "../models/registry.model.js";
 import { User } from "../models/user.model.js";
 import { Ident } from "../models/ident.model.js";
@@ -117,18 +117,29 @@ class MigrationStoreTest extends WebdaApplicationTest {
   }
 
   @test
-  async viewAsTableRoot() {
-    const { source, target, migration } = await this.createStores();
-    const row = JSON.stringify({ uuid: "old", __type: "Webda/User", displayName: "Old" });
-    source.storage.set("old", row);
-    target.storage.set("old", row);
-    // A row typed as the parent is not one of the subclass, unless asked as the owner of the storage
-    const repository: any = migration.getRepository(useModel("Webda/SimpleUser"));
-    assert.strictEqual(await repository.exists("old"), false);
-    const view = repository.asTableRoot();
-    assert.strictEqual((await view.get("old")).displayName, "Old");
-    await view.delete("old");
-    assert.deepStrictEqual([source.storage.has("old"), target.storage.has("old")], [false, false]);
+  async frameworkRecordsOnTakenKeys() {
+    const { source, target, migration } = await this.createStores({ autoStart: false });
+    const [users, idents] = [User, Ident].map(model => migration.getRepository(model as any) as any);
+    const data = (email: string) => ({ providerUid: "a", provider: "email", email });
+    // The keys are taken in the source, in the target, or in none of them
+    source.storage.set("a:email", JSON.stringify({ uuid: "a:email", __type: "Webda/User" }));
+    await idents.create(data("one"));
+    assert.deepStrictEqual([...source.storage.keys()].sort(), ["$Webda.Ident$a:email", "a:email"]);
+    assert.deepStrictEqual([...target.storage.keys()], ["a:email"]);
+    await idents.patch("a:email", { email: "two" });
+    assert.strictEqual((await idents.get("a:email")).email, "two");
+    assert.strictEqual((await users.get("a:email")).uuid, "a:email");
+
+    // The copy of the records finds them, and keeps their dates
+    target.storage.clear();
+    target.storage.set("a:email", JSON.stringify({ uuid: "a:email", __type: "Webda/User" }));
+    await migration.runMigration();
+    assert.strictEqual((await idents.get("a:email")).email, "two");
+    assert.deepStrictEqual([...target.storage.keys()].sort(), ["$Webda.Ident$a:email", "a:email"]);
+    await idents.delete("a:email");
+    for (const store of [source, target]) {
+      assert.deepStrictEqual([...store.storage.keys()], ["a:email"]);
+    }
   }
 
   @test

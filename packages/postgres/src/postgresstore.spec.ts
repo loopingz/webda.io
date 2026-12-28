@@ -9,6 +9,7 @@ import {
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
+  checkSecondKeys,
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
@@ -167,6 +168,7 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
     await checkModelIsolation(a as any, b as any, {
       data: index => ({ uuid: `iso${index}` })
     });
+    await checkSecondKeys(a as any, b as any, { data: index => ({ uuid: `second${index}` }) });
   }
 
   @test

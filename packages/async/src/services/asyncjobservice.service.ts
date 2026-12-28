@@ -19,7 +19,7 @@ import {
   useApplication,
   useCore,
   useDynamicService,
-  useModel,
+  useModelInPlaceOf,
   useParameters,
   useSystem,
   validateSchema,
@@ -297,13 +297,35 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
   protected operationsQueries: { [key: string]: WebdaQL.QueryValidator } = {};
 
   /**
+   * Get the configured model of the actions running an operation
+   * @returns the model
+   */
+  protected getOperationModel(): any {
+    return useModelInPlaceOf<any>(this.parameters.asyncOperationModel, AsyncOperationAction);
+  }
+
+  /**
+   * Find a job by id, whatever its model: a service method, an operation or an action of the application
+   * @param uuid - the job id
+   * @returns the reference of the job, undefined when there is none
+   */
+  protected async findJob(uuid: string): Promise<any> {
+    // The configured models first: they may have a store of their own
+    for (const model of [this.model, this.operationModel as any, AsyncAction]) {
+      const ref = model?.ref(uuid);
+      if (await ref?.exists()) return ref;
+    }
+    return undefined;
+  }
+
+  /**
    * Resolve operation
    * @inheritdoc
    * @returns this
    */
   resolve(): this {
     super.resolve();
-    this.model = <any>useModel(this.parameters.asyncActionModel)!;
+    this.model = useModelInPlaceOf<any>(this.parameters.asyncActionModel, AsyncWebdaAction);
     this.queue = this.parameters.queue
       ? useDynamicService<Queue<AsyncActionQueueItem>>(this.parameters.queue)
       : undefined;
@@ -326,7 +348,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       this.log("INFO", "Loading operations", this.parameters.asyncOperationDefinition);
       this.addRoute(`${this.parameters.url}{?full?}`, ["GET"], this.listOperations);
       this.addRoute(`${this.parameters.url}/{operationId}{?schedule?}`, ["PUT"], this.launchOperation);
-      this.operationModel = <any>useModel(this.parameters.asyncOperationModel);
+      this.operationModel = this.getOperationModel();
       this.registerOperations(FileUtils.load(this.parameters.asyncOperationDefinition));
     }
 
@@ -429,11 +451,11 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       throw new WebdaError.NotFound("X-Job-Id header required");
     }
     const jobId = context.getHttpContext().getUniqueHeader("X-Job-Id");
-    if (!(await this.model.ref(jobId).exists())) {
+    const job = await this.findJob(jobId);
+    if (!job) {
       throw new WebdaError.NotFound(`Unknown Job Id '${jobId}'`);
     }
-    const action = await this.model.ref(jobId).get();
-    await action.statusAction(context);
+    await (await job.get()).statusAction(context);
   }
 
   /**
@@ -470,7 +492,8 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    */
   protected async handleEvent(event: AsyncActionQueueItem): Promise<void> {
     // Acknowledge events of deleted actions, throwing would leave the message in the queue forever
-    if (!(await this.model.ref(event.uuid).exists())) {
+    const job = await this.findJob(event.uuid);
+    if (!job) {
       this.log("ERROR", `Action ${event.uuid} not found, skipping event`);
       return;
     }
@@ -488,20 +511,20 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     }
     if (selectedRunner === undefined) {
       this.log("ERROR", `Cannot find a runner for action ${event.uuid}`);
-      await this.model.ref(event.uuid).patch({
+      await job.patch({
         status: "ERROR",
         errorMessage: `No runner found for the job`
       });
       return;
     }
     this.log("INFO", `Starting action ${event.uuid}`);
-    await this.model.ref(event.uuid).patch({
+    await job.patch({
       status: "STARTING"
     });
-    const action = await this.model.ref(event.uuid).get();
-    const job = await selectedRunner.launchAction(action, this.getJobInfo(action));
-    await action.patch({ job });
-    return job.promise || Promise.resolve();
+    const action = await job.get();
+    const launched = await selectedRunner.launchAction(action, this.getJobInfo(action));
+    await action.patch({ job: launched });
+    return launched.promise || Promise.resolve();
   }
 
   /**
@@ -723,7 +746,9 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       ).data;
     } else if (jobInfo.JOB_HOOK === "store") {
       // If executor and orchestrator runs within same privilege it simplify the infrastructure
-      return <Promise<AsyncWebdaAction>>(await this.model.ref(jobInfo.JOB_ID).get()).update(message);
+      return <Promise<AsyncWebdaAction>>(
+        (await ((await this.findJob(jobInfo.JOB_ID)) ?? this.model.ref(jobInfo.JOB_ID)).get()).update(message)
+      );
     }
     throw new WebdaError.BadRequest(`Unsupported job hook: ${jobInfo.JOB_HOOK}`);
   }
@@ -859,7 +884,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     return async () => {
       try {
         this.log("INFO", `Execute cron ${cron.toString()} as an AsyncOperationAction`);
-        const model = this.operationModel ?? <any>useModel(this.parameters.asyncOperationModel);
+        const model = this.operationModel ?? this.getOperationModel();
         await this.launchAction(new model(cron.operationId, useSystem(cron.input)));
       } catch (err) {
         this.log("ERROR", `Execution error cron ${cron.toString()} - ${err}`);

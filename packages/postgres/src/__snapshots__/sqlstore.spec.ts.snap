@@ -7,13 +7,13 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     "values": undefined,
   },
   {
-    "q": "SELECT data FROM animals WHERE uuid=$1 AND (lower(data->>'__type') IN ('test/dog'))",
+    "q": "SELECT data FROM animals WHERE uuid=$1 AND (lower(data->>'__type') IN ('test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel'))",
     "values": [
       "a",
     ],
   },
   {
-    "q": "SELECT uuid FROM animals WHERE uuid=$1 AND (lower(data->>'__type') IN ('test/dog'))",
+    "q": "SELECT uuid FROM animals WHERE uuid=$1 AND (lower(data->>'__type') IN ('test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel'))",
     "values": [
       "a",
     ],
@@ -26,7 +26,7 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     ],
   },
   {
-    "q": "UPDATE animals SET data = CASE WHEN data ? '__type' THEN $1::jsonb || jsonb_build_object('__type', COALESCE($3::jsonb -> lower(data->>'__type'), data->'__type')) ELSE $1::jsonb END WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '')",
+    "q": "UPDATE animals SET data = CASE WHEN data ? '__type' THEN $1::jsonb || jsonb_build_object('__type', COALESCE($3::jsonb -> lower(data->>'__type'), data->'__type')) ELSE $1::jsonb END WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel'))",
     "values": [
       "{"uuid":"a","n":2}",
       "a",
@@ -34,7 +34,7 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     ],
   },
   {
-    "q": "UPDATE animals SET data=$1 WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '') AND data->>'n'=$3",
+    "q": "UPDATE animals SET data=$1 WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel')) AND data->>'n'=$3",
     "values": [
       "{"uuid":"a","n":2,"__type":"Test/Dog"}",
       "a",
@@ -42,7 +42,7 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     ],
   },
   {
-    "q": "UPDATE animals SET data = CASE WHEN data ? '__type' THEN (data || $1::jsonb) || jsonb_build_object('__type', COALESCE($3::jsonb -> lower(data->>'__type'), data->'__type')) ELSE data || $1::jsonb END WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '')",
+    "q": "UPDATE animals SET data = CASE WHEN data ? '__type' THEN (data || $1::jsonb) || jsonb_build_object('__type', COALESCE($3::jsonb -> lower(data->>'__type'), data->'__type')) ELSE data || $1::jsonb END WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel'))",
     "values": [
       "{"n":3,"tags":["x"]}",
       "a",
@@ -50,7 +50,7 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     ],
   },
   {
-    "q": "UPDATE animals SET data = CASE WHEN data ? '__type' THEN (data || $1::jsonb) || jsonb_build_object('__type', COALESCE($3::jsonb -> lower(data->>'__type'), data->'__type')) ELSE data || $1::jsonb END WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '') AND data->>'n'=$4",
+    "q": "UPDATE animals SET data = CASE WHEN data ? '__type' THEN (data || $1::jsonb) || jsonb_build_object('__type', COALESCE($3::jsonb -> lower(data->>'__type'), data->'__type')) ELSE data || $1::jsonb END WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel')) AND data->>'n'=$4",
     "values": [
       "{"n":3}",
       "a",
@@ -59,27 +59,27 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     ],
   },
   {
-    "q": "DELETE FROM animals WHERE uuid=$1 AND (lower(data->>'__type') IN ('test/dog'))",
+    "q": "DELETE FROM animals WHERE uuid=$1 AND (lower(data->>'__type') IN ('test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel'))",
     "values": [
       "a",
     ],
   },
   {
-    "q": "DELETE FROM animals WHERE uuid=$1 AND (lower(data->>'__type') IN ('test/dog')) AND data->>'n'=$2",
+    "q": "DELETE FROM animals WHERE uuid=$1 AND (lower(data->>'__type') IN ('test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel')) AND data->>'n'=$2",
     "values": [
       "a",
       3,
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(data - $1, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/dog'))",
+    "q": "UPDATE animals SET data = jsonb_set(data - $1, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel'))",
     "values": [
       "n",
       "a",
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(data - $1, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/dog')) AND data->>'n'=$3",
+    "q": "UPDATE animals SET data = jsonb_set(data - $1, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel')) AND data->>'n'=$3",
     "values": [
       "n",
       "a",
@@ -87,7 +87,7 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::int + $1)::text::jsonb)::jsonb, '{other}', (COALESCE(data->>'other','0')::int + $2)::text::jsonb)::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$3 AND (lower(data->>'__type') IN ('test/dog'))",
+    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::int + $1)::text::jsonb)::jsonb, '{other}', (COALESCE(data->>'other','0')::int + $2)::text::jsonb)::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$3 AND (lower(data->>'__type') IN ('test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel'))",
     "values": [
       2,
       -1,
@@ -95,21 +95,21 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::int + $1)::text::jsonb)::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/dog'))",
+    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::int + $1)::text::jsonb)::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel'))",
     "values": [
       1,
       "a",
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(data::jsonb, array['files'],COALESCE((data->'files')::jsonb, '[]'::jsonb) || jsonb_build_array($1::jsonb))::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/dog'))",
+    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(data::jsonb, array['files'],COALESCE((data->'files')::jsonb, '[]'::jsonb) || jsonb_build_array($1::jsonb))::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel'))",
     "values": [
       "{"name":"l'été.png"}",
       "a",
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(data::jsonb, array['files'],jsonb_set(COALESCE((data->'files')::jsonb, '[]'::jsonb), '{1}', $1::jsonb)::jsonb), '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/dog')) AND (data#>>'{files, 1}')::jsonb->>'hash'=$3",
+    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(data::jsonb, array['files'],jsonb_set(COALESCE((data->'files')::jsonb, '[]'::jsonb), '{1}', $1::jsonb)::jsonb), '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel')) AND (data#>>'{files, 1}')::jsonb->>'hash'=$3",
     "values": [
       "{"name":"x"}",
       "a",
@@ -117,41 +117,41 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(data::jsonb, array['files'], COALESCE(((data->'files')::jsonb - 0), '[]'::jsonb))::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$1 AND (lower(data->>'__type') IN ('test/dog'))",
+    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(data::jsonb, array['files'], COALESCE(((data->'files')::jsonb - 0), '[]'::jsonb))::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$1 AND (lower(data->>'__type') IN ('test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel'))",
     "values": [
       "a",
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(data::jsonb, array['files'], COALESCE(((data->'files')::jsonb - 0), '[]'::jsonb))::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$1 AND (lower(data->>'__type') IN ('test/dog')) AND (data#>>'{files, 0}')::jsonb->>'hash'=$2",
+    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(data::jsonb, array['files'], COALESCE(((data->'files')::jsonb - 0), '[]'::jsonb))::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$1 AND (lower(data->>'__type') IN ('test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel')) AND (data#>>'{files, 0}')::jsonb->>'hash'=$2",
     "values": [
       "a",
       "h2",
     ],
   },
   {
-    "q": "UPDATE animals SET data = data - $1 WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '')",
+    "q": "UPDATE animals SET data = data - $1 WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel'))",
     "values": [
       "n",
       "a",
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::int + $1)::text::jsonb)::jsonb WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '')",
+    "q": "UPDATE animals SET data = jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::int + $1)::text::jsonb)::jsonb WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel'))",
     "values": [
       2,
       "a",
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(data::jsonb, array['files'],COALESCE((data->'files')::jsonb, '[]'::jsonb) || jsonb_build_array($1::jsonb))::jsonb WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '')",
+    "q": "UPDATE animals SET data = jsonb_set(data::jsonb, array['files'],COALESCE((data->'files')::jsonb, '[]'::jsonb) || jsonb_build_array($1::jsonb))::jsonb WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel'))",
     "values": [
       "{"name":"x"}",
       "a",
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(data::jsonb, array['files'], COALESCE(((data->'files')::jsonb - 0), '[]'::jsonb))::jsonb WHERE uuid=$1 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '')",
+    "q": "UPDATE animals SET data = jsonb_set(data::jsonb, array['files'], COALESCE(((data->'files')::jsonb - 0), '[]'::jsonb))::jsonb WHERE uuid=$1 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel'))",
     "values": [
       "a",
     ],

@@ -722,6 +722,51 @@ class TypesMigrationTest extends WebdaApplicationTest {
     assert.strictEqual(store.storage.get("zz-broken"), "{not json");
   }
 
+  /**
+   * A store whose earlier versions wrote no type, with several models in the table
+   */
+  @test
+  async untypedRowsOfASharedTableAreReported() {
+    registerLegacyTypeFixtures();
+    const store: MemoryStore = await this.addService(MemoryStore, { models: LEGACY_TYPE_MODELS } as any, "typesShared");
+    const models = ["Webda/V3Dog", ...LEGACY_TYPE_MODELS].map(id => useModel(id) as any);
+    store.getRawTables = () => [{ name: "typesShared", root: models[0], models }];
+    const rows = { none: undefined, base: "UuidModel", animal: "Webda/V3Animal", old: "V3Plant", gone: "Gone/Model" };
+    for (const [uuid, __type] of Object.entries(rows)) store.storage.set(uuid, JSON.stringify({ uuid, __type }));
+    const types = () => Object.keys(rows).map(key => JSON.parse(store.storage.get(key)!).__type);
+    const errors: string[] = [];
+    (store as any).log = (level: string, ...args: any[]) => level === "ERROR" && errors.push(args.join(" "));
+
+    const summary = (await store.checkStoredTypes())!;
+    assert.deepStrictEqual([summary.untyped, summary.legacy, summary.unknown], [2, 1, 1]);
+    assert.match(summary.message!, /untyped, model not known: 1, .*'UuidModel', model not known: 1.*--untyped-model/);
+
+    const report = await store.migrateTypes();
+    assert.deepStrictEqual(report.tables.typesShared, {
+      scanned: 5,
+      updated: 1,
+      byChange: { "V3Plant → Webda/V3Plant": 1 },
+      unknown: { "(untyped)": 1, UuidModel: 1, "Gone/Model": 1 }
+    });
+    assert.deepStrictEqual(types(), [undefined, "UuidModel", "Webda/V3Animal", "Webda/V3Plant", "Gone/Model"]);
+    assert.strictEqual(await store.migrateCommand(), 1);
+    assert.match(errors[0], /--untyped-model/);
+
+    // Named by the operator
+    await assert.rejects(
+      () => store.migrateTypes({ untypedModel: "Webda/User" }),
+      (err: any) => err.code === "UNKNOWN_UNTYPED_MODEL"
+    );
+    assert.strictEqual(await store.migrateCommand(false, 500, true, "Webda/V3Plant"), 0);
+    assert.deepStrictEqual(types(), [
+      "Webda/V3Plant",
+      "Webda/V3Plant",
+      "Webda/V3Animal",
+      "Webda/V3Plant",
+      "Gone/Model"
+    ]);
+  }
+
   @test
   async untypedRowsWithoutARootAreLeftAlone() {
     const store: MemoryStore = await this.addService(MemoryStore, { models: [] } as any, "typesNoRoot");

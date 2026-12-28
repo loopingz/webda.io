@@ -34,7 +34,6 @@ export * from "./cache/cache.js";
 export * from "./stores/memory.service.js";
 export {
   MemoryRepository,
-  namespacedStorage,
   EventRepository,
   useRepository,
   registerRepository,
@@ -46,7 +45,9 @@ export {
   acceptedTypes,
   belongsToModel,
   ModelNotFoundError,
-  ReservedKeyError
+  ReservedKeyError,
+  SECOND_KEY_PREFIX,
+  secondKeyPrefix
 } from "@webda/models";
 export type {
   CountOptions,

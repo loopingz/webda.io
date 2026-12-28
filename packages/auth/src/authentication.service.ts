@@ -22,10 +22,10 @@ import {
   ServiceParameters,
   useContext,
   useCore,
-  useModel,
+  useModelInPlaceOf,
   useModelMetadata,
   useService,
-  type User,
+  User,
   V3_PASSWORD_MAPPED,
   WebdaError
 } from "@webda/core";
@@ -39,14 +39,7 @@ import {
   MfaNotPending,
   RegistrationDisabled
 } from "./errors.js";
-import {
-  isLegacyIdent,
-  legacyIdents,
-  legacyKey,
-  legacyRepository,
-  splitLegacyKey,
-  upgradeIdent
-} from "./compat/upgrade.js";
+import { isLegacyIdent, legacyIdents, legacyKey, splitLegacyKey, upgradeIdent } from "./compat/upgrade.js";
 import { type AuthProvider, applyEmailPolicy, isAuthProvider, type ProviderEmailPolicy } from "./provider.js";
 
 /** Account linking policy for unauthenticated logins matching an existing email */
@@ -180,7 +173,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
    * @returns the configured user model
    */
   getUserModel(): ModelClass<User> {
-    return useModel(this.parameters.userModel) as unknown as ModelClass<User>;
+    return useModelInPlaceOf(this.parameters.userModel, User);
   }
 
   /**
@@ -188,7 +181,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
    * @returns the configured ident model
    */
   getIdentModel(): ModelClass<Ident> {
-    return useModel(this.parameters.identModel) as unknown as ModelClass<Ident>;
+    return useModelInPlaceOf(this.parameters.identModel, Ident);
   }
 
   /** @override */
@@ -196,6 +189,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     super.resolve();
     this.discoverProviders();
     const userModel = this.getUserModel();
+    this.getIdentModel();
     const metadata = useModelMetadata(userModel);
     const loginAttributes = (metadata.Relations?.behaviors ?? []).filter(
       relation =>
@@ -364,13 +358,12 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     if (!this.parameters.compatibility?.v3) {
       return undefined;
     }
-    const legacy = legacyRepository(IdentModel);
-    const v3Key = legacyKey(providerUid, provider);
-    if (!(await legacy.exists(v3Key))) {
+    const legacy = IdentModel.ref(legacyKey(providerUid, provider) as any);
+    if (!(await legacy.exists())) {
       return undefined;
     }
     // The v3-looking key of a shared store may hold another model's row: only a v3 ident is upgraded
-    const v3 = await legacy.get(v3Key).catch(() => undefined);
+    const v3 = await legacy.get().catch(() => undefined);
     if (!isLegacyIdent(v3, IdentModel)) {
       this.log("WARN", `Ignoring a non-ident row stored under a v3 '${provider}' ident key`);
       return undefined;
@@ -1100,11 +1093,10 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
         }
         // Load through the ident model: a row found via the core repository hydrates as the ident model, a row
         // its store cannot reach or refuses (another model's row) is not this application's v3 ident
-        const row = await legacyRepository(IdentModel)
-          .get(uid)
-          .catch((err: any) =>
-            this.log("WARN", `v3 ident ${uid} not readable through the ident model: ${err?.message}`)
-          );
+        const ref = IdentModel.ref(uid as any);
+        const row = await ref
+          .get()
+          .catch(err => this.log("WARN", `v3 ident ${uid} not readable through the ident model: ${err?.message}`));
         if (!isLegacyIdent(row, IdentModel)) {
           status.set(uid, "skipped");
           continue;

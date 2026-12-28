@@ -39,7 +39,7 @@ export interface GrantIdentity {
  */
 export class OAuthCode extends Model {
   /**
-   * Storage namespace: no application record takes a key of these ones
+   * Storage namespace: an application record holding the key of one of these does not prevent its creation
    */
   static StorageNamespace = "OAuthCode";
   /**
@@ -96,7 +96,7 @@ export class OAuthCode extends Model {
  */
 export class OAuthDeviceCode extends Model {
   /**
-   * Storage namespace: no application record takes a key of these ones
+   * Storage namespace: an application record holding the key of one of these does not prevent its creation
    */
   static StorageNamespace = "OAuthDeviceCode";
   /**
@@ -159,7 +159,7 @@ export class OAuthDeviceCode extends Model {
  */
 export class OAuthGrant extends Model {
   /**
-   * Storage namespace: no application record takes a key of these ones
+   * Storage namespace: an application record holding the key of one of these does not prevent its creation
    */
   static StorageNamespace = "OAuthGrant";
   /**
@@ -200,7 +200,7 @@ export class OAuthGrant extends Model {
  */
 export class OAuthRegisteredClient extends Model {
   /**
-   * Storage namespace: no application record takes a key of these ones
+   * Storage namespace: an application record holding the key of one of these does not prevent its creation
    */
   static StorageNamespace = "OAuthRegisteredClient";
   /**

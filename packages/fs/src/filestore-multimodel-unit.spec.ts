@@ -56,7 +56,6 @@ class FileStoreMultiModelTest extends WebdaApplicationTest {
   @test
   async operationsByKeyOnlyReachOwnRecords() {
     const store: any = useService("Files" as any);
-    // A record written before the framework models had their own keys
     fs.writeFileSync(path.join(folder, "old.json"), JSON.stringify({ uuid: "old", __type: "Webda/Ident" }));
     const users: any = User.getRepository();
     await assert.rejects(() => users.get("old"), /Not found/);
@@ -64,15 +63,24 @@ class FileStoreMultiModelTest extends WebdaApplicationTest {
     await assert.rejects(() => users.patch("old", { displayName: "x" }));
     await users.delete("old");
     assert.ok(fs.existsSync(path.join(folder, "old.json")));
-    // The new ones have their own file names, no user can be created there
-    await Ident.getRepository().create(new Ident({ ...Ident.key("a@x.com", "email") } as any));
-    const key = [...store.getStorage().keys()].find((k: string) => k.startsWith("$webda$Ident$"));
-    assert.ok(key);
+    // Nor does a user take the file of an ident by changing its key
+    await users.create({ uuid: "mover" });
+    await assert.rejects(() => users.patch("mover", { uuid: "old" }), /Already exists/);
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(folder, "old.json"), "utf-8")).__type, "Webda/Ident");
+
+    // An ident keeps the file name of the earlier versions, unless a user has it
+    const idents: any = Ident.getRepository();
+    await idents.create(new Ident({ ...Ident.key("a@x.com", "email"), email: "a@x.com" } as any));
+    assert.ok([...store.getStorage().keys()].includes("a@x.com:email"));
+    await users.create({ uuid: "b@x.com:email" });
+    await idents.create(new Ident({ ...Ident.key("b@x.com", "email"), email: "b@x.com" } as any));
+    assert.strictEqual((await idents.get("b@x.com:email")).email, "b@x.com");
+    assert.strictEqual((await users.get("b@x.com:email")).email, undefined);
+    assert.ok([...store.getStorage().keys()].includes("$Webda.Ident$b@x.com:email"));
     await assert.rejects(
-      () => users.create({ uuid: key }),
+      () => users.create({ uuid: "$Webda.Ident$c@x.com:email" }),
       (err: any) => err.code === "RESERVED_KEY"
     );
-    assert.deepStrictEqual(store.checkKeys(), []);
   }
 
   @test
@@ -115,6 +123,6 @@ class FileStoreMultiModelTest extends WebdaApplicationTest {
     assert.ok(await Ident.ref("o_ld@x.com_email" as any).exists());
     await Ident.ref("o_ld@x.com_email" as any).delete();
     assert.ok(!fs.existsSync(path.join(folder, "o_ld@x.com_email.json")));
-    assert.ok(fs.existsSync(path.join(folder, "$webda$Ident$123:google.json")));
+    assert.ok(fs.existsSync(path.join(folder, "123:google.json")));
   }
 }

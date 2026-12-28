@@ -110,7 +110,7 @@ describe("SQLiteDialect writes", () => {
     await repo.patch("a", { n: 3, tags: ["x"], gone: null, skipped: undefined });
     const merge = "json_set(data, '$.n', json(?1), '$.tags', json(?2), '$.gone', json(?3))";
     expect(last().q).toBe(
-      `UPDATE items SET data = CASE WHEN json_type(data, '$.__type') IS NOT NULL THEN json_set((${merge}), '$.__type', COALESCE(json(?5) ->> lower(data ->> '$.__type'), data ->> '$.__type')) ELSE ${merge} END WHERE uuid=?4`
+      `UPDATE items SET data = CASE WHEN json_type(data, '$.__type') IS NOT NULL THEN json_set((${merge}), '$.__type', COALESCE(json(?5) ->> NULLIF(lower(data ->> '$.__type'), ''), data ->> '$.__type')) ELSE ${merge} END WHERE uuid=?4`
     );
     expect(last().values).toEqual(["3", '["x"]', "null", "a", "{}"]);
   });
@@ -121,7 +121,7 @@ describe("SQLiteDialect writes", () => {
     for (const data of [{}, { __type: "X" } as any]) {
       await repo.patch("a", data);
       expect(last().q).toBe(
-        "UPDATE items SET data = CASE WHEN json_type(data, '$.__type') IS NOT NULL THEN json_set((data), '$.__type', COALESCE(json(?2) ->> lower(data ->> '$.__type'), data ->> '$.__type')) ELSE data END WHERE uuid=?1"
+        "UPDATE items SET data = CASE WHEN json_type(data, '$.__type') IS NOT NULL THEN json_set((data), '$.__type', COALESCE(json(?2) ->> NULLIF(lower(data ->> '$.__type'), ''), data ->> '$.__type')) ELSE data END WHERE uuid=?1"
       );
       expect(last().values).toEqual(["a", "{}"]);
     }

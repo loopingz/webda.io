@@ -10,6 +10,7 @@ import {
   checkConditionalWrites,
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
+  checkSecondKeys,
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
@@ -255,6 +256,7 @@ class FireStoreTest extends WebdaApplicationTest {
     const owner = this.sharedRepository("Test/Owner");
     const other = this.sharedRepository("Test/Other");
     await checkModelIsolation(owner, other, { data: index => ({ uuid: `iso${index}` }) });
+    await checkSecondKeys(owner, other, { data: index => ({ uuid: `second${index}` }) });
     // The pages are filled with the documents of the model, whatever the other ones in between
     for (let i = 0; i < 6; i++) {
       await (i % 2 ? owner : other).create({ uuid: `page${i}`, note: "page", order: i });

@@ -162,21 +162,24 @@ parent model to reach both.
 
 - The `__type` of a record comes from its class. A `__type` in the data given to `create`, `update` or `patch` is
   dropped.
+- A record that tells no model (no type, or the Webda 3 `CoreModel`) stays reachable by its key from every model of its
+  table. Queries list it for the first model of the store only.
 - A record whose stored type no model resolves is not found by its key either. Declare a `@WebdaAlias` on the model
   that replaces it, see [Stores](./Stores-v3-to-v4.md).
-- A subclass does not reach the records typed as its parent. Webda 3 idents keep working with a custom ident model:
-  the login and `webda auth migrate` read them on purpose. For your own models, list the subclass first in the `models`
-  of its store, or read these records with `repository.asTableRoot()` and check what you get.
+- A subclass does not reach the records typed as its parent. The exception is a model used in place of a framework
+  one: the model named by a parameter such as `identModel` or `userModel`, or `MyApp/User` extending `Webda/User`. It
+  reaches the records of the model it replaces, so existing accounts keep working. For your own models, list the
+  subclass first in the `models` of its store.
 - `incrementAttributes` and `incrementAttribute` check their condition in every store, and fail with an
   `UpdateConditionFailError` when it does not hold; the SQL and Firestore stores ignored it.
 - An `undefined` or `null` expected value means that the attribute is absent, in every write. A condition on a
   collection item needs the index of an existing item: an append with a condition is refused.
 - `FireStore` keeps an item appended twice twice, as the other stores do.
 
-The memory and file stores keep the records of the framework models (registry, idents, sessions, tokens) under keys
-starting with `$webda$`, which no application model can create. The records written before keep their key and need no
-migration. The other stores have no such namespace: give the framework models a store or a table of their own, the
-startup check warns when they share one with application models whose keys come from the client.
+The records of the framework models (registry, idents, sessions, tokens) keep their keys. When an application record
+already has the key of a framework record, the framework record is written under a second key, starting with `$Webda.`
+and naming its model. No model can create a key with this prefix. An earlier Webda 4 version does not find by key the
+records written under a second key; every other record is where it expects it, so going back to it needs no migration.
 
 ## Thrown HTTP statuses
 

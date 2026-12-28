@@ -60,6 +60,22 @@ const NOT_FOUND = 5;
  * Firestore error code for an already existing document
  */
 const ALREADY_EXISTS = 6;
+/**
+ * Firestore error code for a query it cannot run, for example with too many combinations of values
+ */
+const INVALID_ARGUMENT = 3;
+/**
+ * Firestore error code for a query without its composite index
+ */
+const FAILED_PRECONDITION = 9;
+/**
+ * Values Firestore accepts in one `in`
+ */
+const MAX_IN_VALUES = 30;
+/**
+ * Time the types stored in a shared collection are kept, in ms
+ */
+const STORED_TYPES_TTL = 10000;
 
 /**
  * Firebase parameters
@@ -273,15 +289,115 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
 
   /**
    * The type a written document keeps: the stored one, or its current identifier when it is a legacy form. A
-   * document without type gets the one of the model owning the collection.
+   * document without type gets the one of the model owning the collection, unless several models share it.
    * @param data - the stored document
    * @returns the type, undefined when it is not known
    */
   protected keptType(data: any): string | undefined {
     const type = storedType(data);
-    return type
-      ? (this.legacyTypeRewrites()[type.toLowerCase()] ?? type)
-      : (this.getTableRoot() as any)?.Metadata?.Identifier;
+    if (type) {
+      return this.legacyTypeRewrites()[type.toLowerCase()] ?? type;
+    }
+    return this.isShared() ? undefined : (this.getTableRoot() as any)?.Metadata?.Identifier;
+  }
+
+  /**
+   * Whether several models keep their documents in the collection, set by the store
+   * @returns true when nothing tells the model of an untyped document
+   */
+  isShared: () => boolean = () => true;
+
+  /**
+   * Types stored in the collection, see {@link storedTypes}
+   */
+  private types?: { until: number; value: Promise<{ types: string[]; untyped: boolean }> };
+
+  /**
+   * Queries already reported as missing an index
+   */
+  private readonly missingIndexes = new Set<string>();
+
+  /**
+   * The distinct types stored in the collection, read one document each, and whether some documents have none
+   *
+   * Kept for a few seconds: meanwhile a document written without type by an earlier version is not listed.
+   * @returns the types
+   */
+  protected storedTypes(): Promise<{ types: string[]; untyped: boolean }> {
+    if (!this.types || this.types.until < Date.now()) {
+      const read = async () => {
+        const collection = this.firestore.collection(this.collection);
+        const typed = collection.orderBy(TYPE_FIELD);
+        const [all, some] = await Promise.all([collection.count().get(), typed.count().get()]);
+        const types: string[] = [];
+        let untyped = all.data().count !== some.data().count;
+        for (let page = await typed.limit(1).get(); page.docs.length;) {
+          const type = page.docs[0].data()[TYPE_FIELD];
+          if (storedType({ [TYPE_FIELD]: type })) types.push(type);
+          else untyped = true;
+          page = await typed.startAfter(type).limit(1).get();
+        }
+        return { types, untyped };
+      };
+      const types = { until: Date.now() + STORED_TYPES_TTL, value: read() };
+      types.value.catch(() => (this.types = undefined));
+      this.types = types;
+    }
+    return this.types.value;
+  }
+
+  /**
+   * Stored types a query of this model has to match in a shared collection
+   * @param force - whether to leave out the documents without type, as the previous page did
+   * @returns the types, undefined when Firestore cannot filter on them: an untyped document is never found this way
+   */
+  protected async queriedTypes(force: boolean): Promise<string[] | undefined> {
+    const current = this.buildClassFilterIdentifiers();
+    if (!current || (!force && !this.isShared())) {
+      return undefined;
+    }
+    const { types, untyped } = await this.storedTypes();
+    if (!force && untyped && this.belongsToModel(undefined)) {
+      return undefined;
+    }
+    const queried = [...new Set([...current, ...types.filter(type => this.belongsToModel(type))])];
+    return queried.length <= MAX_IN_VALUES ? queried : undefined;
+  }
+
+  /**
+   * Read the documents of this model, page by page: each document of the query is read once at most
+   * @param query - the Firestore query
+   * @param offset - documents of the query to skip
+   * @param limit - documents to return
+   * @returns the documents, and the number of documents read or skipped when there may be more
+   */
+  protected async readDocuments(
+    query: FirebaseFirestore.Query<FirebaseFirestore.DocumentData>,
+    offset: number,
+    limit: number
+  ): Promise<{ docs: any[]; next?: number }> {
+    const docs: any[] = [];
+    let read = offset;
+    let page = await (offset ? query.offset(offset) : query).limit(limit).get();
+    let size = limit;
+    for (;;) {
+      for (const doc of page.docs) {
+        read++;
+        const data = doc.data();
+        if (this.belongsToModel(storedType(data)) && docs.push(data) >= limit) {
+          return { docs, next: read };
+        }
+      }
+      if (page.docs.length < size) {
+        return { docs };
+      }
+      // A small limit does not read the other models a few documents at a time
+      size = Math.max(limit, 100);
+      page = await query
+        .startAfter(page.docs[page.docs.length - 1])
+        .limit(size)
+        .get();
+    }
   }
 
   /**
@@ -302,7 +418,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     await this.firestore.runTransaction(async t => {
       const data = (await t.get(ref)).data();
       // The document of another model sharing the collection is not found
-      if (!data || !this.belongsToModel(storedType(data))) {
+      if (!data || !this.reachesRow(storedType(data))) {
         throw new StoreNotFoundError(ref.id as any, this.collection);
       }
       if (conditionField && !this.matchesCondition(giveDatesBack(data), String(conditionField), condition)) {
@@ -316,7 +432,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
   async get(primaryKey: any): Promise<any> {
     const ref = this.getDocumentRef(primaryKey);
     const doc = (await ref.get()).data();
-    if (!doc || !this.belongsToModel(storedType(doc))) {
+    if (!doc || !this.reachesRow(storedType(doc))) {
       throw new ModelNotFoundError(String(ref.id));
     }
     return this.fromFirestore(doc);
@@ -325,7 +441,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
   /** @override */
   async exists(primaryKey: any): Promise<boolean> {
     const doc = (await this.getDocumentRef(primaryKey).get()).data();
-    return doc !== undefined && this.belongsToModel(storedType(doc));
+    return doc !== undefined && this.reachesRow(storedType(doc));
   }
 
   /** @override */
@@ -500,15 +616,18 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
    * Firestore has strong limitations on what can be queried natively, the part of the
    * query that cannot be translated is applied in memory and returned as `filter`
    *
-   * The documents of the other models of the collection are left out before the limit applies: the pages are read
-   * until enough documents of this model are found. Firestore could only filter on `__type` with a composite index
-   * per sort order, and never finds a document without it.
+   * The documents of the other models of the collection are left out before the limit applies. Firestore filters on
+   * `__type`, which takes a composite index for a query with a range or a sort. Without the index, or while untyped
+   * documents belong to this model, pages are read until enough documents of this model are found.
    *
    * @param parsedQuery - the parsed WebdaQL query
    * @returns the results, the in-memory filter and the continuation token
    */
   async find(parsedQuery: WebdaQL.Query): Promise<FireStoreFindResult<InstanceType<T>>> {
-    const offset: number = parseInt(parsedQuery.continuationToken || "0");
+    // A page goes on with the filter of the previous one: the offset of a query filtered on the type starts with `t`
+    const token = parsedQuery.continuationToken || "";
+    const typedToken = token.startsWith("t");
+    const offset: number = parseInt((typedToken ? token.slice(1) : token) || "0");
     const limit = parsedQuery.limit || 1000;
     let query: FirebaseFirestore.Query<FirebaseFirestore.DocumentData> = this.firestore.collection(this.collection);
     const filter = new WebdaQL.AndExpression([]);
@@ -600,23 +719,21 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     // OrderBy have quite some complexity with FireStore
     query = this.handleOrderBy(query, parsedQuery.orderBy, rangeAttribute);
 
-    const docs: any[] = [];
-    let read = offset;
-    let size = limit;
-    let last = false;
-    while (docs.length < limit && !last) {
-      const page = await (read ? query.offset(read) : query).limit(size).get();
-      last = page.docs.length < size;
-      for (const doc of page.docs) {
-        read++;
-        const data = doc.data();
-        if (this.belongsToModel(storedType(data)) && docs.push(data) >= limit) {
-          break;
+    const types = !token || typedToken ? await this.queriedTypes(typedToken) : undefined;
+    let page: { docs: any[]; next?: number } | undefined;
+    if (types) {
+      try {
+        page = await this.readDocuments(query.where(TYPE_FIELD, "in", types), offset, limit);
+      } catch (err: any) {
+        // The offset of a typed page has no meaning without the filter
+        if (typedToken || ![FAILED_PRECONDITION, INVALID_ARGUMENT].includes(err?.code)) {
+          throw err;
         }
+        this.reportMissingIndex(parsedQuery, err);
       }
-      // A small limit does not read the other models a few documents at a time
-      size = Math.max(limit, 100);
     }
+    const prefix = page ? "t" : "";
+    const { docs, next } = page ?? (await this.readDocuments(query, offset, limit));
     let results = docs.map(data => this.fromFirestore(data));
     if (filter.children.length) {
       results = results.filter(r => filter.eval(r));
@@ -624,8 +741,28 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     return {
       results,
       filter: filter.children.length ? filter : true,
-      continuationToken: docs.length >= limit ? read.toString() : undefined
+      continuationToken: next === undefined ? undefined : `${prefix}${next}`
     };
+  }
+
+  /**
+   * Warn once per kind of query that Firestore cannot filter on the type
+   * @param query - the query
+   * @param err - the error of Firestore, with the link creating the index
+   */
+  protected reportMissingIndex(query: WebdaQL.Query, err: any): void {
+    const fields = [TYPE_FIELD, ...(query.orderBy ?? []).map(({ field, direction }) => `${field} ${direction}`)];
+    const key = fields.join(", ");
+    if (this.missingIndexes.has(key)) {
+      return;
+    }
+    this.missingIndexes.add(key);
+    this.log(
+      "WARN",
+      `Collection ${this.collection} is shared by several models and cannot be filtered on ${TYPE_FIELD} for a query: ` +
+        `the documents of the other models are read too. Create the composite index (${key}, and the fields of the ` +
+        `filter) or give the model its own collection: ${err.message}`
+    );
   }
 
   /**
@@ -833,6 +970,7 @@ export default class FireStore<K extends FireStoreParameters = FireStoreParamete
       (level, ...args) => this.log(level, ...args),
       meta.PrimaryKeySeparator
     );
+    inner.isShared = () => this.getCollectionModels(inner.getCollection()).length > 1;
     // Wrap in EventRepository so typed CRUD events fire; consumers reach them
     // via useRepository(model).on(...).
     return new EventRepository<T>(model, meta.PrimaryKey, inner, meta.PrimaryKeySeparator).setTableRoot(
@@ -850,6 +988,30 @@ export default class FireStore<K extends FireStoreParameters = FireStoreParamete
   }
 
   /**
+   * Models of the store kept in a collection, subclasses included: the versions before `__type` wrote the documents of
+   * all of them the same way
+   * @param collection - the collection
+   * @returns the models
+   */
+  protected getCollectionModels(collection: string): ModelClass[] {
+    return this.getStoredModels().filter(model => this.resolveCollection(model) === collection);
+  }
+
+  /**
+   * Models handled by the store, subclasses included
+   * @returns the models known to the application
+   */
+  protected getStoredModels(): ModelClass[] {
+    return Object.keys(this._modelsHierarchy ?? {}).flatMap(id => {
+      try {
+        return [useModel(id) as unknown as ModelClass];
+      } catch {
+        return [];
+      }
+    });
+  }
+
+  /**
    * The collections of the models of the store
    * @override
    */
@@ -858,7 +1020,11 @@ export default class FireStore<K extends FireStoreParameters = FireStoreParamete
     if (!names.size && this.parameters.collection) {
       names.add(this.parameters.collection);
     }
-    return [...names].map(name => ({ name, root: this.getCollectionRoot(name) }));
+    return [...names].map(name => ({
+      name,
+      root: this.getCollectionRoot(name),
+      models: this.getCollectionModels(name)
+    }));
   }
 
   /**
@@ -905,10 +1071,12 @@ export default class FireStore<K extends FireStoreParameters = FireStoreParamete
 
   /**
    * Stamp the type of the documents written before `__type`, and rewrite the Webda 3 types to their Webda 4
-   * identifiers
+   * identifiers. The untyped documents of a collection shared by several models are reported, unless their model is
+   * named.
    * @param dryRun - only count the documents to migrate, write nothing
    * @param batch - documents per page
    * @param allowUnknown - exit with 0 even when documents keep an unknown or ambiguous type
+   * @param untypedModel - model of the untyped documents of the shared collections
    * @returns the exit code
    */
   @Command("migrate", {
@@ -921,9 +1089,11 @@ export default class FireStore<K extends FireStoreParameters = FireStoreParamete
     /** @description Rows per page */
     batch: number = 500,
     /** @description Exit with 0 even when rows keep an unknown or ambiguous type */
-    allowUnknown: boolean = false
+    allowUnknown: boolean = false,
+    /** @description Model of the documents without type, in a collection shared by several models */
+    untypedModel?: string
   ): Promise<number> {
-    return this.migrateCommand(dryRun, batch, allowUnknown);
+    return this.migrateCommand(dryRun, batch, allowUnknown, untypedModel);
   }
 
   /**
@@ -931,23 +1101,10 @@ export default class FireStore<K extends FireStoreParameters = FireStoreParamete
    * @returns the per-model FireStoreRepository instances
    */
   getRepositories(): FireStoreRepository<any>[] {
-    const repos: FireStoreRepository<any>[] = [];
-    for (const modelId of Object.keys(this._modelsHierarchy ?? {})) {
-      let model: ModelClass | undefined;
-      try {
-        model = useModel(modelId);
-      } catch {
-        continue;
-      }
-      /* v8 ignore start */
-      if (!model) {
-        continue;
-      }
-      /* v8 ignore stop */
+    return this.getStoredModels().map(model => {
       const repo: any = this.getRepository(model);
-      repos.push((repo.repository ?? repo) as FireStoreRepository<any>);
-    }
-    return repos;
+      return (repo.repository ?? repo) as FireStoreRepository<any>;
+    });
   }
 
   /**

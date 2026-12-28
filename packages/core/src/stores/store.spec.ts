@@ -9,7 +9,7 @@ import { UuidModel, registerRepository, useRepository } from "@webda/models";
 import { checkAggregation, checkCount } from "../test/index.js";
 import { useCore } from "../core/hooks.js";
 import { queryModelWithPermissions } from "../models/permissions.js";
-import { useApplication, useModel, useModelId, useParameters } from "../application/hooks.js";
+import { useApplication, useModelId, useParameters } from "../application/hooks.js";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { Counter, useMetric } from "../metrics/metrics.js";
 
@@ -303,19 +303,6 @@ class StoreFieldsMigrationTest extends WebdaApplicationTest {
       assert.deepStrictEqual(shared.checkKeys([NoKey, NoAncestors, Article] as any), [
         { keyspace: "shared", models: ["WebdaTest/KeyArticle", "WebdaTest/KeyBare"] }
       ]);
-
-      // The memory store keeps the framework records under their own keys; a store that does not reports the
-      // application models that can take them, not the framework models alone
-      const framework = [useModel("Webda/RegistryEntry"), useModel("Webda/Ident")];
-      assert.deepStrictEqual(shared.checkKeys([...framework, Article] as any), []);
-      (shared as any).hasNamespaces = (Store.prototype as any).hasNamespaces;
-      assert.deepStrictEqual(shared.checkKeys(framework as any), []);
-      assert.deepStrictEqual(
-        shared
-          .checkKeys([...framework, useModel("Webda/User"), Article] as any)
-          .map(({ models }) => [...models].sort()),
-        [["Webda/Ident", "Webda/RegistryEntry", "WebdaTest/KeyArticle"]]
-      );
     } finally {
       for (const id of ["KeyArticle", "KeyLabel", "KeyFeatured"]) delete models[`WebdaTest/${id}`];
       Store.computeStores();

@@ -11,6 +11,9 @@ import {
   type LegacyTypesHarness
 } from "@webda/core/lib/test";
 import { randomUUID } from "node:crypto";
+import { Query } from "@google-cloud/firestore";
+import { useModel } from "@webda/core";
+import { vi } from "vitest";
 import FireStore, { FireStoreParameters } from "./firestore.service.js";
 
 /**
@@ -26,6 +29,8 @@ class FireStoreLegacyTypesTest extends WebdaApplicationTest {
   }
 
   harness: LegacyTypesHarness = {
+    // The models share one collection: the model of the untyped documents is named
+    untypedModel: "Webda/V3Animal",
     createStore: async (name, models, parameters = {}) => {
       const collection = `legacy-${name.toLowerCase()}-${randomUUID()}`;
       const store = new FireStore(
@@ -93,12 +98,12 @@ class FireStoreLegacyTypesTest extends WebdaApplicationTest {
 
   @test
   async rawAccess() {
-    const store = (await this.harness.createStore("LegacyTypesRaw", ["Webda/V3Animal"])) as FireStore;
+    const store = (await this.harness.createStore("LegacyTypesRaw", ["Webda/V3Plant"])) as FireStore;
     const table = store.getRawTables()[0].name;
     const collection = store.firestore.collection(table);
-    await collection.doc("k1").set({ uuid: "k1", __type: "V3Animal" });
+    await collection.doc("k1").set({ uuid: "k1", __type: "V3Plant" });
     await collection.doc("k2").set({ uuid: "k2", name: "untyped" });
-    await collection.doc("k3").set({ uuid: "k3", __type: "V3Animal" });
+    await collection.doc("k3").set({ uuid: "k3", __type: "V3Plant" });
     const seen: string[] = [];
     let token: string | undefined;
     do {
@@ -107,18 +112,18 @@ class FireStoreLegacyTypesTest extends WebdaApplicationTest {
       token = page.continuationToken;
     } while (token);
     assert.deepStrictEqual(seen, ["k1", "k2", "k3"]);
-    await store.rawPatch(table, "k1", { __type: "Webda/V3Animal", "a.b": 1 } as any);
+    await store.rawPatch(table, "k1", { __type: "Webda/V3Plant", "a.b": 1 } as any);
     assert.deepStrictEqual((await collection.doc("k1").get()).data(), {
       uuid: "k1",
-      __type: "Webda/V3Animal",
+      __type: "Webda/V3Plant",
       "a.b": 1
     });
     await assert.rejects(() => store.rawPatch(table, "missing", { __type: "X" }), /not found/);
     await assert.rejects(() => store.rawPatch(table, "k1", {}));
     await assert.rejects(() => store.rawPages("other", 2), /Unknown table/);
-    // A document written before the types were stamped gets the one of the model owning the collection
+    // A document written before the types were stamped gets the one of the only model of the collection
     await store.getRepositories()[0].patch("k2", { name: "patched" });
-    assert.strictEqual((await collection.doc("k2").get()).data()!.__type, "Webda/V3Animal");
+    assert.strictEqual((await collection.doc("k2").get()).data()!.__type, "Webda/V3Plant");
   }
 
   @test
@@ -132,13 +137,166 @@ class FireStoreLegacyTypesTest extends WebdaApplicationTest {
 
   @test
   async migrateCommand() {
-    const store = (await this.harness.createStore("LegacyTypesMigrate", ["Webda/V3Animal"])) as FireStore;
+    const store = (await this.harness.createStore("LegacyTypesMigrate", ["Webda/V3Plant"])) as FireStore;
     const ref = store.firestore.collection(store.getRawTables()[0].name).doc("m1");
     const typeOf = async () => (await ref.get()).data()!.__type;
     await ref.set({ uuid: "m1" });
     assert.strictEqual(await store.migrate(true, 10, true), 0);
     assert.strictEqual(await typeOf(), undefined, "a dry run writes nothing");
     assert.strictEqual(await store.migrate(), 0);
-    assert.strictEqual(await typeOf(), "Webda/V3Animal");
+    assert.strictEqual(await typeOf(), "Webda/V3Plant");
+  }
+
+  /**
+   * Several models share the collection, a subclass included: nothing tells which one wrote an untyped document
+   */
+  @test
+  async untypedDocumentsOfASharedCollection() {
+    for (const models of [["Webda/V3Animal", "Webda/V3Plant"], ["Webda/V3Animal"]]) {
+      const store = (await this.harness.createStore(`LegacyTypesShared${models.length}`, models)) as FireStore;
+      const other = models[1] ?? "Webda/V3Dog";
+      const collection = store.firestore.collection(store.getRawTables()[0].name);
+      const typeOf = async (key: string) => (await collection.doc(key).get()).data()!.__type;
+      for (const key of ["one", "two"]) await collection.doc(key).set({ uuid: key, name: key });
+      const logs: string[] = [];
+      (store as any).log = (level: string, ...args: any[]) => logs.push(`${level} ${args.join(" ")}`);
+
+      // Reported, never given to the first model
+      const summary = (await store.checkStoredTypes())!;
+      assert.strictEqual(summary.untyped, 2);
+      assert.match(summary.message!, /untyped, model not known: 2.*--untyped-model/);
+      assert.ok(!summary.message!.includes("→"), summary.message);
+      assert.strictEqual(await store.migrate(), 1);
+      assert.match(logs.join("\n"), /ERROR 2 rows .*--untyped-model/);
+      assert.strictEqual(await store.migrate(false, 500, true), 0);
+      assert.deepStrictEqual([await typeOf("one"), await typeOf("two")], [undefined, undefined]);
+
+      // Each model reaches them by key and leaves them as they are, unless it saves the whole object
+      const [owner, writer] = [models[0], other].map(id => store.getRepository(useModel(id)) as any);
+      for (const repository of [owner, writer]) {
+        await repository.patch("one", { name: "patched" });
+        assert.strictEqual((await repository.get("one")).name, "patched");
+        assert.strictEqual(await typeOf("one"), undefined);
+      }
+      await writer.update(await writer.get("one"));
+      assert.strictEqual(await typeOf("one"), other);
+
+      // The operator names a model of the collection
+      await assert.rejects(
+        () => store.migrate(false, 500, false, "Webda/User"),
+        (err: any) => err.code === "UNKNOWN_UNTYPED_MODEL"
+      );
+      assert.strictEqual(await store.migrate(false, 500, false, other), 0);
+      assert.deepStrictEqual([await typeOf("one"), await typeOf("two")], [other, other]);
+      delete (store as any).log;
+    }
+  }
+
+  @test
+  async unknownModelsAndManyTypes() {
+    const store = (await this.harness.createStore("LegacyTypesMany", ["Webda/V3Animal", "Webda/V3Plant"])) as FireStore;
+    (store as any)._modelsHierarchy["Gone/Model"] = 0;
+    const known = store.getRepositories().map(repository => (repository.getRootModel() as any).Metadata.Identifier);
+    assert.ok(known.includes("Webda/V3Plant") && !known.includes("Gone/Model"), known.join());
+    // More types than an `in` accepts: nothing to filter on
+    const plants: any = (store.getRepository(useModel("Webda/V3Plant") as any) as any).repository;
+    plants.buildClassFilterIdentifiers = () => Array.from({ length: 31 }, (_, i) => `Webda/Plant${i}`);
+    await plants.create({ uuid: "p", name: "rose" });
+    assert.deepStrictEqual(
+      (await plants.query("LIMIT 1")).results.map((plant: any) => plant.name),
+      ["rose"]
+    );
+  }
+
+  @test
+  async sharedCollectionCost() {
+    const store = (await this.harness.createStore("LegacyTypesCost", ["Webda/V3Animal", "Webda/V3Plant"])) as FireStore;
+    const table = store.getRawTables()[0].name;
+    const count = 450;
+    const batch = store.firestore.batch();
+    for (let i = 0; i < count; i++) {
+      const uuid = `a${String(i).padStart(4, "0")}`;
+      batch.set(store.firestore.collection(table).doc(uuid), { uuid, order: i, __type: "Webda/V3Animal" });
+    }
+    await batch.commit();
+    const plants: any = store.getRepository(useModel("Webda/V3Plant") as any);
+    const animals: any = store.getRepository(useModel("Webda/V3Animal") as any);
+    for (const uuid of ["z1", "z2", "z3"]) await plants.create({ uuid, name: "last", order: 1000 });
+
+    let read = 0;
+    const get = Query.prototype.get;
+    const spy = vi.spyOn(Query.prototype, "get").mockImplementation(async function countedGet(this: any) {
+      const snapshot = await get.call(this);
+      read += (this._queryOptions.offset ?? 0) + snapshot.docs.length;
+      return snapshot;
+    } as any);
+    const cost = async (repository: any, query: string) => {
+      read = 0;
+      const result = await repository.query(query);
+      return { read, keys: result.results.map((item: any) => item.uuid), token: result.continuationToken };
+    };
+    try {
+      // One document per type stored, then the ones returned
+      const first = await cost(plants, "LIMIT 1");
+      assert.deepStrictEqual(first, { read: 3, keys: ["z1"], token: "t1" });
+      assert.deepStrictEqual(await cost(plants, "ORDER BY order DESC LIMIT 1"), { read: 1, keys: ["z3"], token: "t1" });
+      const second = await cost(plants, "LIMIT 2 OFFSET 't1'");
+      assert.deepStrictEqual(second, { read: 3, keys: ["z2", "z3"], token: "t3" });
+
+      // Without the index, each document is read once at most, whatever the limit
+      const where = Query.prototype.where;
+      const refused = vi.spyOn(Query.prototype, "where").mockImplementation(function refusedWhere(
+        this: any,
+        ...args: any[]
+      ) {
+        const query = (where as any).apply(this, args);
+        if (args[0] === "__type") {
+          query.get = async () => {
+            throw Object.assign(new Error("The query requires an index"), { code: 9 });
+          };
+          query.limit = () => query;
+          query.offset = () => query;
+        }
+        return query;
+      } as any);
+      const logs: string[] = [];
+      const backend = plants.repository;
+      const log = backend.log;
+      backend.log = (level: string, message: string) => logs.push(`${level} ${message}`);
+      try {
+        for (let i = 0; i < 2; i++) {
+          const { read: all, keys } = await cost(plants, "LIMIT 1");
+          assert.deepStrictEqual(keys, ["z1"]);
+          assert.ok(all <= count + 3, `${all} documents read`);
+        }
+        assert.strictEqual(logs.filter(message => /WARN .*index/.test(message)).length, 1, "reported once");
+        assert.deepStrictEqual((await cost(plants, "ORDER BY order DESC LIMIT 1")).keys, ["z3"]);
+        assert.match(logs.at(-1)!, /composite index \(__type, order DESC/);
+        // The offset of a filtered page cannot go on without the filter
+        await assert.rejects(() => plants.query("LIMIT 1 OFFSET 't1'"), /requires an index/);
+      } finally {
+        refused.mockRestore();
+        backend.log = log;
+      }
+
+      // Untyped documents are listed by the first model: it reads the collection, without the filter
+      await store.firestore.collection(table).doc("a0000x").set({ uuid: "a0000x", order: 0 });
+      animals.repository.types = plants.repository.types = undefined;
+      const listed = await cost(animals, "LIMIT 2");
+      assert.deepStrictEqual([listed.keys, listed.token], [["a0000", "a0000x"], "2"]);
+      assert.deepStrictEqual((await cost(animals, "LIMIT 1 OFFSET '2'")).keys, ["a0001"]);
+      assert.strictEqual((await cost(plants, "LIMIT 1")).token, "t1");
+      // Neither does a type that is not a text tell the model
+      await store.firestore.collection(table).doc("a0000x").update({ __type: 12 });
+      animals.repository.types = undefined;
+      assert.strictEqual((await cost(animals, "LIMIT 1")).token, "1");
+      // A failed reading of the types is not kept
+      animals.repository.types = undefined;
+      spy.mockRejectedValueOnce(new Error("Unavailable"));
+      await assert.rejects(() => animals.query("LIMIT 1"), /Unavailable/);
+      assert.strictEqual((await cost(animals, "LIMIT 1")).keys[0], "a0000");
+    } finally {
+      spy.mockRestore();
+    }
   }
 }

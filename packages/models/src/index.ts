@@ -9,7 +9,7 @@ export * from "./repositories/repository.js";
 export * from "./repositories/abstract.js";
 export * from "./repositories/memory.js";
 export * from "./repositories/event.js";
-export * from "./repositories/namespacedmap.js";
+export { SECOND_KEY_PREFIX, secondKeyPrefix } from "./repositories/secondkey.js";
 export * from "./storable.js";
 export * from "./visibility.js";
 export { toPublicForm } from "./dto.js";

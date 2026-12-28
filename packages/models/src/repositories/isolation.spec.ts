@@ -1,7 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { UuidModel } from "../model.model.js";
-import { checkConditionalWrites, checkModelIsolation } from "./conformance.js";
+import { checkConditionalWrites, checkModelIsolation, checkSecondKeys } from "./conformance.js";
 import { EventRepository } from "./event.js";
 import { MemoryRepository } from "./memory.js";
 import { TypeIndexedMap } from "./typeindexedmap.js";
@@ -83,18 +83,123 @@ class ModelIsolationTest {
   }
 
   @test
-  async viewAsTableRoot() {
-    const storage = new TypeIndexedMap();
+  async frameworkRecordOnATakenKey() {
+    for (const storage of [new TypeIndexedMap(), new Map<string, string>()]) {
+      await checkSecondKeys(this.repo(Note, storage), this.repo(Secret, storage), { data: i => ({ uuid: `k${i}` }) });
+    }
+  }
+
+  @test
+  async frameworkRecordWithoutEvents() {
+    const storage = new Map<string, string>();
+    const [notes, secrets] = [Note, Secret].map(model => new MemoryRepository<any>(model, ["uuid"], "_", storage));
+    await checkSecondKeys(notes, secrets, { data: () => ({ uuid: "raw" }) });
+    assert.throws(
+      () => (notes as any).hydratePlainRow({ uuid: "x", __type: "Iso/Gone" }),
+      /Row of type 'Iso\/Gone' does not belong to Iso\/Note/
+    );
+  }
+
+  @test
+  async raceOnAFreedKey() {
+    const taken = JSON.stringify({ uuid: "k", __type: "Iso/Note" });
+    const ours = JSON.stringify({ uuid: "k", __type: "Iso/Secret" });
+    const storage = new Map<string, string>();
+    /** A storage where another process creates the record under the freed key, during a creation */
+    class Racy extends MemoryRepository<any> {
+      freed?: "first" | "second";
+      /** @override */
+      async create(data: any, save?: boolean): Promise<any> {
+        try {
+          return await super.create(data, save);
+        } finally {
+          if (this.freed === (String(this.getPrimaryKey(data)) === "k" ? "first" : "second")) storage.set("k", ours);
+        }
+      }
+    }
+    (Secret as any).StorageNamespace = "Race";
+    try {
+      const backend = new Racy(Secret, ["uuid"], "_", storage);
+      const repo = new EventRepository<any>(Secret, ["uuid"], backend);
+      for (const freed of ["first", "second"] as const) {
+        storage.set("k", taken);
+        backend.freed = freed;
+        await assert.rejects(() => repo.create({ uuid: "k" }), /Already exists/);
+        assert.deepStrictEqual([...storage.entries()], [["k", ours]], "one record only");
+      }
+      // Another error of the storage is not a taken key
+      backend.create = async () => {
+        throw new Error("Unavailable");
+      };
+      await assert.rejects(() => repo.create({ uuid: "other" }), /Unavailable/);
+    } finally {
+      delete (Secret as any).StorageNamespace;
+    }
+  }
+
+  @test
+  async storeWithoutSecondKeys() {
+    /** A store naming its rows by the fields of the key */
+    class ByFields extends MemoryRepository<any> {
+      secondKeys = false;
+    }
+    (Secret as any).StorageNamespace = "None";
+    try {
+      const storage = new Map([["k", JSON.stringify({ uuid: "k", __type: "Iso/Note" })]]);
+      const repo = new EventRepository<any>(Secret, ["uuid"], new ByFields(Secret, ["uuid"], "_", storage));
+      await assert.rejects(() => repo.create({ uuid: "k" }), /Already exists/);
+      await repo.delete("k");
+      assert.strictEqual(storage.size, 1);
+    } finally {
+      delete (Secret as any).StorageNamespace;
+    }
+  }
+
+  @test
+  async rowsTellingNoModelAreReachedByKey() {
+    const storage = new Map<string, string>();
     storage.set("old", JSON.stringify({ uuid: "old", note: "untyped" }));
+    storage.set("base", JSON.stringify({ uuid: "base", note: "base", __type: "Webda/CoreModel" }));
     storage.set("s", JSON.stringify({ uuid: "s", __type: "Iso/Secret" }));
-    const memos = this.repo(Memo, storage).setTableRoot(Note as any);
-    assert.strictEqual(await memos.exists("old"), false);
-    const view = memos.asTableRoot();
-    assert.strictEqual(((await view.get("old")) as any).note, "untyped");
-    assert.strictEqual(await view.exists("s"), false, "a row of an unrelated model stays out");
-    assert.strictEqual(await memos.exists("old"), false, "the repository itself is not changed");
-    await view.delete("old");
-    assert.strictEqual(storage.has("old"), false);
+    storage.set("gone", JSON.stringify({ uuid: "gone", __type: "Iso/Gone" }));
+    // The rows without type are listed by the model owning the storage: any model may have written them
+    const memos = this.repo(Memo, storage).setTableRoot(Secret as any);
+    assert.deepStrictEqual((memos as any).undeterminedTypes(), [
+      "",
+      "Webda/CoreModel",
+      "webda/coremodel",
+      "CoreModel",
+      "coremodel"
+    ]);
+    assert.deepStrictEqual((await memos.query("")).results, []);
+    assert.strictEqual(((await memos.get("old")) as any).note, "untyped");
+    assert.strictEqual(((await memos.get("base")) as any).note, "base");
+    await memos.patch("old", { note: "patched" });
+    assert.strictEqual(((await memos.get("old")) as any).note, "patched");
+    assert.strictEqual(await memos.exists("s"), false);
+    assert.strictEqual(await memos.exists("gone"), false);
+  }
+
+  @test
+  async patchWithAnotherKey() {
+    const storage = new Map<string, string>();
+    const repo = this.repo(Note, storage);
+    await this.repo(Secret, storage).create({ uuid: "secret", note: "mine" });
+    await repo.create({ uuid: "a", note: "a" });
+    await repo.create({ uuid: "b", note: "b" });
+    for (const uuid of ["secret", "b"]) {
+      await assert.rejects(() => repo.patch("a", { uuid, note: "taken" }), /Already exists/);
+    }
+    await assert.rejects(
+      () => repo.patch("a", { uuid: "$Webda.Ident$x" }),
+      (err: any) => err.getCode() === "RESERVED_KEY" && err.getResponseCode() === 400
+    );
+    assert.strictEqual(JSON.parse(storage.get("secret")!).value.note, "mine");
+    assert.strictEqual(((await repo.get("b")) as any).note, "b");
+    await repo.patch("a", { uuid: "a", note: "same" });
+    await repo.patch("a", { uuid: "c", note: "copy" });
+    assert.strictEqual(((await repo.get("a")) as any).note, "same");
+    assert.strictEqual(((await repo.get("c")) as any).note, "copy");
   }
 
   @test

@@ -1,5 +1,7 @@
 import * as assert from "node:assert";
 import type { Repository } from "./repository.js";
+import { EventRepository } from "./event.js";
+import { SECOND_KEY_PREFIX } from "./secondkey.js";
 
 /**
  * Options of {@link checkCreateWithoutPrimaryKey}
@@ -941,4 +943,82 @@ export async function checkModelIsolation(
   assert.strictEqual(((await owner.get(typed)) as any)[attribute], "updated");
   assert.strictEqual(await other.exists(typed), false, "a record should not change its model from its data");
   assert.deepStrictEqual(await notes(other, ""), ["mine"]);
+}
+
+/**
+ * Check a record of the application never prevents the creation of a framework one under the same key
+ *
+ * Both models must share the same storage and none extend the other: `framework` is given a `StorageNamespace` for the
+ * duration of the check. Without collision its records are under their own key. With one, every operation works on
+ * its record, and the one of the application is left as it was.
+ *
+ * @param application - the repository of a model of the application
+ * @param framework - the repository of the other model, on the same storage
+ * @param options - the attributes to write
+ */
+export async function checkSecondKeys(
+  application: Repository<any>,
+  framework: Repository<any>,
+  options: WriteCheckOptions = {}
+): Promise<void> {
+  const attribute: any = options.attribute ?? "note";
+  const counter: any = options.counter ?? "counter";
+  const backend = (framework as any).repository ?? framework;
+  const model: any = framework.getRootModel();
+  model.StorageNamespace = "Check";
+  try {
+    const records = new EventRepository<any>(model, backend.pks, backend);
+    const data = (note: string) => ({ ...options.data?.(1000), [attribute]: note, [counter]: 1 });
+    const note = async (repo: Repository<any>, at: any) => ((await repo.get(at)) as any)[attribute];
+
+    // Free key: the record is where an earlier version reads it
+    const key = records.getPrimaryKey(await records.create(data("free")));
+    assert.strictEqual(await note(backend, key), "free");
+    await assert.rejects(() => records.create(data("again")), /already exists/i);
+    await records.delete(key);
+
+    // Taken key
+    await application.create(data("application"));
+    assert.strictEqual(await records.exists(key), false);
+    await assert.rejects(() => records.get(key), /Not found/);
+    await records.create(data("framework"));
+    assert.strictEqual(await records.exists(key), true);
+    await assert.rejects(() => records.create(data("again")), /already exists/i);
+    await records.patch(key, { [attribute]: "patched" });
+    await assert.rejects(() => records.patch(key, { [attribute]: "no" }, attribute, "framework" as never));
+    await records.patch(key, { [attribute]: "conditional" }, attribute, "patched" as never);
+    await records.incrementAttributes(key, [counter]);
+    const read: any = await records.get(key);
+    assert.deepStrictEqual([read[attribute], Number(read[counter])], ["conditional", 2]);
+    assert.strictEqual(records.getPrimaryKey(read).toString(), key.toString(), "the record holds its own key");
+    await records.update(Object.assign(read, { [attribute]: "updated" }));
+    const { results } = await records.query(`${attribute} = 'updated'`);
+    assert.deepStrictEqual(
+      results.map(item => records.getPrimaryKey(item).toString()),
+      [key.toString()]
+    );
+    assert.strictEqual(await note(application, key), "application");
+
+    await assert.rejects(() => records.delete(key, attribute, "framework" as never));
+    await records.delete(key, attribute, "updated" as never);
+    assert.strictEqual(await records.exists(key), false);
+    assert.strictEqual(await note(application, key), "application");
+
+    // The key is freed: still one record, then none
+    await records.create(data("updated"));
+    await application.delete(key);
+    assert.strictEqual(await note(records, key), "updated");
+    await assert.rejects(() => records.create(data("again")), /already exists/i);
+    await backend.create(data("earlier version"));
+    await records.delete(key);
+    assert.strictEqual(await records.exists(key), false);
+
+    // Nobody takes a second key
+    const fields = Object.keys((records as any).getPrimaryKey(key, true));
+    const taken = Object.fromEntries(fields.map(field => [field, `${SECOND_KEY_PREFIX}Check$${key}`]));
+    const reserved = new EventRepository<any>(application.getRootModel(), fields, application as any);
+    await assert.rejects(() => reserved.create({ ...data("reserved"), ...taken }), /Reserved primary key/);
+  } finally {
+    delete model.StorageNamespace;
+  }
 }

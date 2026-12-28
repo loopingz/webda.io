@@ -84,6 +84,12 @@ class PlainMemoryRepository<T extends ModelClass> extends MemoryRepository<T> {
  */
 export class KubernetesRepository<T extends ModelClass> extends MemoryRepository<T> {
   /**
+   * Unrelated models have their own custom resources: a record of another one never holds the key of a framework record
+   * @override
+   */
+  protected readonly secondKeys: boolean = false;
+
+  /**
    * Status fields
    */
   protected statusFields: string[];
@@ -235,7 +241,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
       if (isApiStatus(err, 404)) throw new ModelNotFoundError(key);
       throw err;
     }
-    if (!this.belongsToModel(this.typeOf(resource))) throw new ModelNotFoundError(key);
+    if (!this.reachesRow(this.typeOf(resource))) throw new ModelNotFoundError(key);
     return resource;
   }
 

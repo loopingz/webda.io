@@ -241,8 +241,7 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
   protected async read(primaryKey: any): Promise<CosmosDocument> {
     try {
       const { resource } = await this.item(primaryKey).read<CosmosDocument>();
-      if (!resource || !this.belongsToModel(resource.__type))
-        throw new StoreNotFoundError(primaryKey, this.container().id);
+      if (!resource || !this.reachesRow(resource.__type)) throw new StoreNotFoundError(primaryKey, this.container().id);
       return resource;
     } catch (error) {
       this.translateError(primaryKey, error);
@@ -327,13 +326,10 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
   ): Promise<void> {
     const original = await this.read(primaryKey);
     this.checkWriteCondition(primaryKey, original, conditionField, condition);
-    const key = this.getPrimaryKey(primaryKey).toString();
-    const memory = new MemoryRepository(
-      this.model,
-      this.pks,
-      this.separator,
-      new Map([[key, this.serialize(this.fromDocument(original))]])
-    );
+    const storage = new Map<string, string>();
+    const memory = new MemoryRepository(this.model, this.pks, this.separator, storage);
+    // The key of the object, which is not the one of its document for a second key
+    storage.set(memory.getPrimaryKey(primaryKey).toString(), this.serialize(this.fromDocument(original)));
     await change(memory);
     const updated = this.document((await memory.get(primaryKey)) as InstanceType<T>);
     if (updated.id !== original.id) throw new WebdaError.BadRequest("Cannot change a Cosmos primary key");

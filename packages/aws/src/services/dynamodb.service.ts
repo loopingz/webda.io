@@ -12,6 +12,7 @@ import {
   InstanceCache,
   MemoryRepository,
   SecretString,
+  secondKeyPrefix,
   Store,
   ModelNotFoundError,
   StoreNotFoundError,
@@ -279,6 +280,12 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     const model: any = (typed && this.findModelClass(type)) || this.model;
     if (!this.pks.includes(KEY_ATTRIBUTE)) {
       delete data[KEY_ATTRIBUTE];
+    } else {
+      // The item of a framework model stored under its second key: the object holds its own
+      const prefix = secondKeyPrefix(this.model);
+      if (prefix && String(data[KEY_ATTRIBUTE]).startsWith(prefix)) {
+        data[KEY_ATTRIBUTE] = data[KEY_ATTRIBUTE].slice(prefix.length);
+      }
     }
     const instance = new model({}) as InstanceType<T>;
     if (typeof (instance as any).load === "function") {
@@ -369,11 +376,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       return undefined;
     }
     return [
-      ...new Set([
-        ...ids,
-        ...this.acceptedTypes(),
-        ...(this.belongsToModel(undefined) ? ["", ...this.tableRootAncestorTypes()] : [])
-      ])
+      ...new Set([...ids, ...this.acceptedTypes(), ...this.undeterminedTypes(), ...this.tableRootAncestorTypes()])
     ];
   }
 
@@ -396,7 +399,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     for (let i = 0; i < names.length; i += 100) {
       conditions.push(`#type IN (${names.slice(i, i + 100).join(", ")})`);
     }
-    if (stored === null || (stored === undefined && this.belongsToModel(undefined))) {
+    if (stored === null || stored === undefined) {
       conditions.push("attribute_not_exists(#type)");
     }
     return {
@@ -439,7 +442,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       }
       const found = rawType((err as any).Item);
       const tried = stored === undefined ? (this.conditionTypes() ?? [found]).includes(found!) : stored === found;
-      if (typeof found === "string" && !tried && this.belongsToModel(found)) {
+      if (typeof found === "string" && !tried && this.reachesRow(found)) {
         return this.writeItem(operation, build, refused, found);
       }
       throw refused();
@@ -486,7 +489,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
         Key: { [KEY_ATTRIBUTE]: key }
       })
     ).Item;
-    if (!item || !this.belongsToModel(storedType(item))) {
+    if (!item || !this.reachesRow(storedType(item))) {
       throw new ModelNotFoundError(String(key));
     }
     return this.fromItem(item);
@@ -495,7 +498,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   /** @override */
   async exists(primaryKey: any): Promise<boolean> {
     const item = await this.readType(this.getKey(primaryKey), false);
-    return item !== undefined && this.belongsToModel(storedType(item));
+    return item !== undefined && this.reachesRow(storedType(item));
   }
 
   /**
@@ -561,7 +564,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       // Plain data (ModelRef.update) keeps the stored type: a write through a parent repository never re-types a
       // subclass item. A put replaces the whole item, so the type is read first and the write conditioned on it.
       const item = await this.readType(key, true);
-      if (!item || !this.belongsToModel(storedType(item))) {
+      if (!item || !this.reachesRow(storedType(item))) {
         throw refused();
       }
       stored = rawType(item) ?? null;

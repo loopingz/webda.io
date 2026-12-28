@@ -9,7 +9,7 @@ import { CoreModel } from "@webda/core";
  */
 export class SyncChange extends CoreModel {
   /**
-   * Storage namespace: no application record takes a key of these ones
+   * Storage namespace: an application record holding the key of one of these does not prevent its creation
    */
   static StorageNamespace = "SyncChange";
   /**

@@ -170,7 +170,7 @@ export class SQLiteDialect implements SQLDialect {
 
   /** @override */
   keptType(mapParam: number): string {
-    return `COALESCE(json(?${mapParam}) ->> lower(data ->> '$.__type'), data ->> '$.__type')`;
+    return `COALESCE(json(?${mapParam}) ->> NULLIF(lower(data ->> '$.__type'), ''), data ->> '$.__type')`;
   }
 
   /** @override */

@@ -23,6 +23,7 @@ import type {
   MetricSpec
 } from "../aggregation.js";
 import { ModelTypeResolver, useTypeResolver, WEBDA3_ROOT_IDENTIFIER } from "../types-resolver.js";
+import { SECOND_KEY, secondKeyPrefix } from "./secondkey.js";
 import { isServerOnlyPath, serverOnlySchemas } from "../visibility.js";
 import { getTimestamps } from "../timestamps.js";
 import type { QueryExecutionInfo, QueryMonitorOptions, QueryOperation } from "./monitoring.js";
@@ -125,20 +126,6 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
   }
 
   /**
-   * View of this repository where its model owns the storage: it also reaches the rows without type and the ones
-   * typed as an ancestor of the model, written before the application extended it
-   *
-   * For a caller reading such rows on purpose, which must check what it gets: the storage may hold untyped rows of
-   * other models. This repository is not changed.
-   * @returns the view
-   */
-  asTableRoot(): this {
-    const view = Object.create(this);
-    view.tableRoot = this.model;
-    return view;
-  }
-
-  /**
    * Resolver of the stored `__type`: the installed application one when it knows the model, else the model's own
    * hierarchy with exact identifiers only
    * @returns the resolver
@@ -176,6 +163,59 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
       return true;
     }
     return this.typeResolver().belongsToModel(this.model, stored, this.tableRoot);
+  }
+
+  /**
+   * Whether an operation by key reaches a stored row: a row of this model, or one whose type tells no model (see
+   * {@link undeterminedTypes}). Only the record of another model is not found.
+   * @param stored - the stored `__type`, undefined for an untyped row
+   * @returns true when the row is reachable
+   */
+  reachesRow(stored?: string): boolean {
+    return this.belongsToModel(stored) || this.typeResolver().isUndetermined(stored);
+  }
+
+  /**
+   * Stored types that tell no model, for stores checking the row of a key in their query language
+   *
+   * Such a row was written by an earlier version. Any model may have, so each one still reaches it by key, and the
+   * queries of the table root alone list it.
+   * @returns the types, the empty one included
+   */
+  protected undeterminedTypes(): string[] {
+    const names = [WEBDA3_ROOT_IDENTIFIER, "CoreModel"].flatMap(name => [name, name.toLowerCase()]);
+    return ["", ...names.filter(name => this.typeResolver().isUndetermined(name))];
+  }
+
+  /**
+   * Whether the store can keep a record of its framework models under a second key, see {@link secondKeyView}
+   */
+  protected readonly secondKeys: boolean = true;
+
+  /**
+   * View of this repository addressing its records by their second key: the one of a framework record whose own key is
+   * taken by a record of the application (see `StorageNamespace`)
+   * @returns the view, undefined for a model without namespace
+   */
+  secondKeyView(): this | undefined {
+    const prefix = secondKeyPrefix(this.model);
+    if (!prefix || !this.secondKeys) {
+      return undefined;
+    }
+    const view = Object.create(this);
+    view.getPrimaryKey = (object: any): any => {
+      if (object?.[SECOND_KEY]) {
+        return object;
+      }
+      const key: any = this.getPrimaryKey(object, true);
+      const uid = prefix + key.toString();
+      return Object.defineProperties(Object.fromEntries(this.pks.map(pk => [pk, key[pk]])), {
+        [SECOND_KEY]: { value: true },
+        [WEBDA_LEGACY_UID]: { value: uid },
+        toString: { value: () => uid }
+      });
+    };
+    return view;
   }
 
   /**

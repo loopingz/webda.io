@@ -143,7 +143,6 @@
         "title": "FireStore"
       },
       "Configuration": "lib/services/firestore.service:FireStoreParameters",
-      "operations": {},
       "capabilities": [
         "store"
       ],
@@ -166,11 +165,16 @@
               "type": "boolean",
               "default": false,
               "description": "Exit with 0 even when rows keep an unknown or ambiguous type"
+            },
+            "untypedModel": {
+              "type": "string",
+              "description": "Model of the documents without type, in a collection shared by several models"
             }
           },
           "phase": "initialized"
         }
-      }
+      },
+      "operations": {}
     },
     "Webda/GoogleCloudKMS": {
       "Import": "lib/services/kms.service:GCPKMSService",

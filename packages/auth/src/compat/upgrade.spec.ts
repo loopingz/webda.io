@@ -363,10 +363,7 @@ class V3UpgradeTest extends EmailTest {
       const ident = await CustomIdent.ref(Ident.key("sub_class@x.com", "email")).get();
       assert.ok(ident instanceof CustomIdent);
       assert.ok(ident.isVerified());
-      assert.strictEqual(
-        JSON.parse(this.storage.get("$webda$Ident$sub_class@x.com:email")).__type,
-        "WebdaTest/CustomIdent"
-      );
+      assert.strictEqual(JSON.parse(this.storage.get("sub_class@x.com:email")).__type, "WebdaTest/CustomIdent");
       assert.strictEqual(this.storage.has("sub_class@x.com_email"), false);
       // An unrelated row under a v3 key is still refused
       const row = { uuid: "victim3@x_email", __type: "Webda/User", email: "victim3@x", _user: "attacker" };
@@ -384,21 +381,6 @@ class V3UpgradeTest extends EmailTest {
         (err: any) => err.code === "INVALID_CREDENTIALS"
       );
       assert.deepStrictEqual(JSON.parse(this.storage.get("victim4@x_email")), current);
-      // And a record removed between the check and the read
-      const repository: any = CustomIdent.getRepository();
-      const view = Object.create(repository.asTableRoot(), {
-        exists: { value: async () => true },
-        get: { value: () => Promise.reject(new Error("Not found")) }
-      });
-      repository.asTableRoot = () => view;
-      try {
-        await assert.rejects(
-          () => this.op("Auth.Email.Login", { email: "victim5@x", password: "whatever1" }),
-          (err: any) => err.code === "INVALID_CREDENTIALS"
-        );
-      } finally {
-        delete repository.asTableRoot;
-      }
     } finally {
       this.auth.getParameters().identModel = "Webda/Ident";
     }

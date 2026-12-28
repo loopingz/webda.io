@@ -53,13 +53,16 @@ stamps the namespaced identifier (`MyApp/Transaction`). Webda 4 resolves a store
 A row loads as the class its type resolves to, so a subclass row loads as the subclass. Queries, counts,
 aggregations and bulk statements of a model see its rows and the rows of its subclasses, whatever form their type
 has. When such a row is saved, it gets the current identifier. A row without `__type` belongs to the first model of
-the store's `models`, the table root, and is seen by that model and its ancestors. When the store lists no model,
+the store's `models`, the table root, and is seen by the queries of that model and its ancestors. When the store lists no model,
 as a default store does, there is no table root and every model sees it.
 
 The operations by key follow the same rule as the queries: `get`, `exists`, `update`, `patch`, `delete`, the
 increments and the collection writes of a model only reach the rows of this model and of its subclasses, and answer
-as for a missing key otherwise. A row typed as a strict ancestor of a model is one of its rows only as the root of its
-table: list the model in the `models` of its store, or run `webda migrate`.
+as for a missing key otherwise. There are two additions. A row without type, or typed `CoreModel`, tells no model:
+every model of the table reaches it by key. A model used in place of a framework one (`identModel`, `userModel`,
+`MyApp/User` extending `Webda/User`) reaches the rows of the model it replaces. Any other row typed as a strict
+ancestor of a model is one of its rows only when the model is the root of its table: list the model first in the
+`models` of its store, or run `webda migrate`.
 
 A row whose type resolves to an ancestor of the table root is handled like a row without `__type`: in a store whose
 first model is `MyApp/User extends Webda/User`, a row stored as `webda/user` or `CoreModel` loads as `MyApp/User`,
@@ -78,14 +81,25 @@ A `MongoStore` keeps every model of the store in its `collection`. A `DynamoStor
 collection or table. MongoDB matches the stored types in the query itself, case-insensitively. DynamoDB cannot compare
 case-insensitively, so it filters the scanned items in memory, as it already did for the subclasses.
 
-A `FireStore` stamps `__type` on the documents it writes, and gives it to a document without type when a model updates
-or patches it. Every model has its own collection, except the first one of `models` (kept in `collection`) and the ones
-`collections` maps. The documents written before are untyped and need no change while one model uses the collection.
-When several models share it, the untyped documents belong to the first of them in `models`, and the other models do
-not see their old documents any more. Before upgrading such a store, set `__type` to the identifier of their model on
-the documents of the other models, then run `webda migrate`, which stamps the first model on the remaining ones. The
-queries of a shared collection read the documents of the other models to leave them out: give a large model its own
-collection.
+A `FireStore` stamps `__type` on the documents it writes. Every model has its own collection, except the first one of
+`models` (kept in `collection`) and the ones `collections` maps. The documents written before are untyped and need no
+change while one model, without subclasses, uses the collection: they get its type when they are updated or by
+`webda migrate`.
+
+When several models share the collection, subclasses included, nothing tells which one wrote an untyped document. Each
+model still reaches it by key, and only the queries of the first model list it. The startup check and `webda migrate`
+report these documents and leave them as they are. Set `__type` on the documents of the other models, then name the
+model of the remaining ones:
+
+```bash
+webda migrate --dry-run
+webda migrate --untyped-model MyApp/Task
+```
+
+The queries of a shared collection filter on `__type`. A query that also filters or sorts on other fields needs a
+composite index starting with `__type`. Without it, the query still answers but reads the documents of the other models
+too, and the log gives the link creating the index. The first model cannot use this filter while the collection holds
+untyped documents.
 
 Saving a document of a legacy type writes its current identifier: MongoDB in the same update, DynamoDB with a second
 update conditioned on the type it replaces.

@@ -10,6 +10,7 @@ import {
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
+  checkSecondKeys,
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
@@ -332,17 +333,32 @@ export class MongoStoreTest extends WebdaApplicationTest {
     }
     const other = new MongoRepository(Other as any, ["uuid"], () => this.store._connect());
     await checkModelIsolation(this.repo as any, other as any, { data: index => ({ uuid: `iso${index}` }) });
+    await checkSecondKeys(this.repo as any, other as any, { data: index => ({ uuid: `second${index}` }) });
   }
 
   @test
-  async viewAsTableRoot() {
-    // A record typed as the parent is not one of the subclass, unless asked as the owner of the collection
-    await this.repo.create({ uuid: "old" } as any);
-    assert.strictEqual(await this.sub.exists("old"), false);
-    const view = this.sub.asTableRoot();
-    assert.strictEqual(((await view.get("old")) as any).uuid, "old");
-    await view.delete("old");
-    assert.strictEqual(await this.repo.exists("old"), false);
+  async rowsTellingNoModel() {
+    // Any model may have written them: each one reaches them by key
+    const collection = (await this.store._connect()) as any;
+    const sub: any = this.sub;
+    const root = sub.getTableRoot();
+    sub.setTableRoot(this.repo.getRootModel());
+    try {
+      await collection.insertMany([
+        { _id: "old", uuid: "old" },
+        { _id: "base", uuid: "base", __type: "Webda/CoreModel" },
+        { _id: "item", uuid: "item", __type: "Test/Item" }
+      ]);
+      for (const uuid of ["old", "base"]) {
+        assert.strictEqual((await sub.get(uuid)).uuid, uuid);
+        await sub.patch(uuid, { name: "patched" });
+        assert.strictEqual((await sub.get(uuid)).name, "patched");
+      }
+      assert.strictEqual(await sub.exists("item"), false, "a document of the parent stays out");
+      assert.strictEqual((await sub.query("")).results.length, 0);
+    } finally {
+      sub.setTableRoot(root);
+    }
   }
 
   @test

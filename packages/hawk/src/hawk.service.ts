@@ -9,14 +9,14 @@ import {
   WebContext,
   WebdaError,
   useCoreEvents,
-  useModel,
+  useModelInPlaceOf,
   useRegistry,
   useRepository
 } from "@webda/core";
 import { CacheStorage } from "@webda/cache";
 import { createHash, randomBytes } from "node:crypto";
 import * as Hawk from "hawk";
-import type { ApiKey } from "./apikey.model.js";
+import { ApiKey } from "./apikey.model.js";
 
 /**
  * Reject regular expressions that are overly long or contain nested quantifiers (ReDoS)
@@ -250,7 +250,7 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
    */
   async init(): Promise<this> {
     await super.init();
-    this.model = this.parameters.keyModel ? <any>useModel(this.parameters.keyModel) : undefined;
+    this.model = this.parameters.keyModel ? <any>useModelInPlaceOf(this.parameters.keyModel, ApiKey) : undefined;
     if (!this.model && !this.parameters.dynamicSessionKey) {
       throw new Error("Model must exists or dynamic session key must be defined");
     }

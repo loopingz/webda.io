@@ -10,7 +10,7 @@ import { canActInIAMOperation } from "./active.js";
  */
 export class IAMPolicyAttachment extends CoreModel {
   /**
-   * Storage namespace: no application record takes a key of these ones
+   * Storage namespace: an application record holding the key of one of these does not prevent its creation
    */
   static StorageNamespace = "IAMPolicyAttachment";
   /**

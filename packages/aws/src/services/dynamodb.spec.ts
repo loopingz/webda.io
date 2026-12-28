@@ -11,6 +11,7 @@ import {
   checkConditionalWrites,
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
+  checkSecondKeys,
   checkTimestamps
 } from "@webda/core/lib/test/index.js";
 import * as WebdaQL from "@webda/ql";
@@ -196,6 +197,9 @@ class DynamoDBTest extends WebdaAwsTest {
   async modelIsolation() {
     await checkModelIsolation(this.sharedRepository("Test/Owner"), this.sharedRepository("Test/Other"), {
       data: index => ({ uuid: `iso${index}` })
+    });
+    await checkSecondKeys(this.sharedRepository("Test/Owner"), this.sharedRepository("Test/Other"), {
+      data: index => ({ uuid: `second${index}` })
     });
     // Many subclasses: a condition takes 100 types at most
     const wide = this.sharedRepository("Test/Wide");

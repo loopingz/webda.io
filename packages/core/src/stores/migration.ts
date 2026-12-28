@@ -1,6 +1,6 @@
 import { getTypeResolver, type ModelClass, type ModelTypeResolver } from "@webda/models";
 import * as WebdaError from "../errors/errors.js";
-import { classifyStoredType, UNTYPED } from "../application/model-types.js";
+import { classifyStoredType, type StoredTypeClassification, UNTYPED } from "../application/model-types.js";
 
 /**
  * A row as the backend stores it, read without type filter nor hydration
@@ -56,6 +56,11 @@ export interface RawTable {
    * Model owning the untyped rows of the table (the first model of the store or of the table)
    */
   root?: ModelClass;
+  /**
+   * Models keeping their rows in the table, for a store whose earlier versions wrote no type: with several of them,
+   * nothing tells which one wrote an untyped row. It is reported, never given to the root.
+   */
+  models?: ModelClass[];
 }
 
 /**
@@ -181,6 +186,10 @@ export interface MigrationOptions {
    * Run the patchers and count, write nothing: no row, no progress, no lease
    */
   dryRun?: boolean;
+  /**
+   * Model to give to the untyped rows of a table shared by several models, for the `types` migration
+   */
+  untypedModel?: string;
   /**
    * Lease duration in ms, renewed every page
    *
@@ -461,7 +470,7 @@ export interface StoredTypeCounts {
 export interface TypeCheckSummary {
   /** Rows with a legacy type */
   legacy: number;
-  /** Untyped rows that would be stamped */
+  /** Untyped rows, that would be stamped unless they are in a table shared by several models */
   untyped: number;
   /** Rows with an unknown, ambiguous or unreadable type */
   unknown: number;
@@ -472,10 +481,44 @@ export interface TypeCheckSummary {
 }
 
 /**
+ * Classify the stored `__type` of a row of a table
+ *
+ * In a table shared by several models (see {@link RawTable.models}), a row whose type is absent, or is an ancestor of
+ * them that is not one of them, tells no model: it is `unowned` unless a model is named.
+ * @param stored - the stored value
+ * @param table - the table
+ * @param untypedModel - the model named for these rows
+ * @param resolver - the resolver
+ * @returns the classification
+ */
+export function classifyRow(
+  stored: unknown,
+  table: RawTable | undefined,
+  untypedModel?: ModelClass,
+  resolver: ModelTypeResolver = getTypeResolver()
+): Omit<StoredTypeClassification, "kind"> & { kind: StoredTypeClassification["kind"] | "unowned" } {
+  const models = table?.models ?? [];
+  if (models.length < 2) {
+    return classifyStoredType(stored, table?.root, resolver);
+  }
+  const type = classifyStoredType(stored, undefined, resolver);
+  const model = type.from === UNTYPED ? undefined : resolver.resolveStoredType(type.from);
+  if (
+    type.kind !== "untyped" &&
+    !(model && !models.includes(model) && models.some(shared => resolver.isTableRootAncestor(shared, model)))
+  ) {
+    return type;
+  }
+  return untypedModel && models.includes(untypedModel)
+    ? classifyStoredType(stored, untypedModel, resolver)
+    : { kind: "unowned", from: type.from };
+}
+
+/**
  * Summarize stored type counts into the startup WARN
  * @param store - store name
  * @param counts - the counts
- * @param roots - root model of each table
+ * @param tables - the tables
  * @param maxRows - the scan limit, for the message
  * @param resolver - the resolver
  * @returns the summary
@@ -483,16 +526,28 @@ export interface TypeCheckSummary {
 export function summarizeStoredTypes(
   store: string,
   counts: StoredTypeCounts,
-  roots: Map<string, ModelClass | undefined>,
+  tables: RawTable[],
   maxRows: number,
   resolver: ModelTypeResolver = getTypeResolver()
 ): TypeCheckSummary {
   const summary: TypeCheckSummary = { legacy: 0, untyped: 0, unknown: 0, truncated: counts.truncated };
   const parts: string[] = [];
+  let unowned = false;
   for (const [table, types] of Object.entries(counts.tables)) {
     const entries: string[] = [];
     for (const [type, n] of sortedEntries(types)) {
-      const kind = classifyStoredType(type === UNTYPED ? undefined : type, roots.get(table), resolver);
+      const kind = classifyRow(
+        type === UNTYPED ? undefined : type,
+        tables.find(({ name }) => name === table),
+        undefined,
+        resolver
+      );
+      if (kind.kind === "unowned") {
+        unowned = true;
+        summary.untyped += n;
+        entries.push(`${type === UNTYPED ? "untyped" : `'${type}'`}, model not known: ${n}`);
+        continue;
+      }
       if (kind.kind === "current" || (kind.kind === "untyped" && !kind.to)) continue;
       if (kind.kind === "legacy") {
         summary.legacy += n;
@@ -511,7 +566,11 @@ export function summarizeStoredTypes(
     summary.message =
       `Store ${store} holds rows with legacy, untyped or unknown types: ${parts.join("; ")}` +
       `${counts.truncated ? ` — at least: the check stopped after ${maxRows} rows` : ""}. ` +
-      "Run `webda migrate` to rewrite them.";
+      "Run `webda migrate` to rewrite them." +
+      (unowned
+        ? " Several models share the collection of the rows whose model is not known: name it with " +
+          "`webda migrate --untyped-model <model>` when a single model wrote them, or save each one with its model."
+        : "");
   }
   return summary;
 }

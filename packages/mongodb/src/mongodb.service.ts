@@ -261,7 +261,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
    * @returns the filter
    */
   protected getFilter(key: string, conditionField?: any, condition?: any): any {
-    const classFilter = this.getClassFilter();
+    const classFilter = this.getClassFilter(true);
     const filter: any = classFilter ? { _id: key, $and: [classFilter] } : { _id: key };
     if (conditionField) {
       const field = String(conditionField);
@@ -531,9 +531,11 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
    *
    * Documents without `__type` (written before stamping) and documents typed as a strict ancestor of the table root
    * belong to the table root and its ancestors; to every model when the table root is not known
+   * @param byKey - whether the document is selected by its key: one whose type tells no model is then reached by any
+   *   model
    * @returns the class filter or undefined if the model has no metadata
    */
-  protected getClassFilter(): any {
+  protected getClassFilter(byKey: boolean = false): any {
     const ids = this.buildClassFilterIdentifiers();
     if (!ids) {
       return undefined;
@@ -543,9 +545,9 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
       __type: { $in: this.typeResolver().exactOnly ? names : matchIgnoreCase(names) }
     });
     const conditions: any[] = [typed([...new Set([...ids, ...this.acceptedTypes()])])];
-    if (this.belongsToModel(undefined)) {
+    if (byKey || this.belongsToModel(undefined)) {
       conditions.push({ __type: null }, { __type: "" });
-      const ancestors = this.tableRootAncestorTypes();
+      const ancestors = [...this.tableRootAncestorTypes(), ...(byKey ? this.undeterminedTypes().filter(Boolean) : [])];
       if (ancestors.length) {
         conditions.push(typed(ancestors));
       }

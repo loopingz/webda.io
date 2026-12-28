@@ -6,6 +6,7 @@ import {
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
+  checkSecondKeys,
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
@@ -140,20 +141,23 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
   }
 
   @test
-  async viewAsTableRoot() {
-    // The rows typed as the parent, which owns the table, are not the ones of the subclass
-    const animals = this.repo(Animal);
+  async rowsTellingNoModel() {
+    // Any model may have written them: each one reaches them by key, the queries of the table model list them
     const dogs = this.repo(Dog, "smoke_idents", "Test/Animal");
-    await animals.create({ uuid: "old" });
-    await this.repo(Cat).create({ uuid: "cat" });
-    assert.strictEqual(await dogs.exists("old"), false);
-    const view = dogs.asTableRoot();
-    assert.strictEqual(((await view.get("old")) as any).uuid, "old");
-    assert.strictEqual(await view.exists("cat"), false, "a sibling stays out");
-    assert.strictEqual(await dogs.exists("old"), false, "the repository itself is not changed");
-    await view.delete("old");
-    assert.strictEqual(await animals.exists("old"), false);
-    assert.strictEqual(await animals.exists("cat"), true);
+    const rows = { old: undefined, empty: "", base: "Webda/CoreModel", animal: "Test/Animal" };
+    for (const [uuid, __type] of Object.entries(rows)) {
+      await this.client().query(
+        `INSERT INTO smoke_idents(uuid, data) VALUES('${uuid}', '${JSON.stringify({ uuid, __type })}')`
+      );
+    }
+    for (const uuid of ["old", "empty", "base"]) {
+      assert.strictEqual(((await dogs.get(uuid)) as any).uuid, uuid);
+      await dogs.patch(uuid, { name: "patched" } as any);
+      await dogs.delete(uuid);
+      assert.strictEqual(await dogs.exists(uuid), false);
+    }
+    assert.strictEqual(await dogs.exists("animal"), false, "a row of the parent stays out");
+    assert.strictEqual((await dogs.query("")).results.length, 0);
   }
 
   @test
@@ -180,6 +184,13 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
   async modelIsolation() {
     await checkModelIsolation(this.repo(AggA) as any, this.repo(AggB) as any, {
       data: index => ({ uuid: `iso${index}` })
+    });
+  }
+
+  @test
+  async secondKeys() {
+    await checkSecondKeys(this.repo(AggA) as any, this.repo(AggB) as any, {
+      data: index => ({ uuid: `second${index}` })
     });
   }
 

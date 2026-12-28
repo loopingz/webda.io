@@ -80,6 +80,12 @@ export interface RelationalRepositoryOptions {
  */
 export class RelationalRepository<T extends ModelClass> extends SQLRepository<T> {
   /**
+   * Unrelated models have their own table: a record of another one never holds the key of a framework record
+   * @override
+   */
+  protected readonly secondKeys: boolean = false;
+
+  /**
    * Mapping
    */
   readonly mapping: TableMapping;
@@ -501,7 +507,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
         return `${this.q(column)} = ${this.dialect.placeholder(args.length)}`;
       }),
       // A relational model always carries metadata
-      this.getClassCondition()
+      this.getClassCondition(true)
     ].join(" AND ");
   }
 

@@ -160,6 +160,11 @@ export interface LegacyTypesHarness {
    */
   tableOf?(store: Store, model: ModelClass): string;
   /**
+   * Set when the store reports the untyped rows of a shared table instead of giving them to its root: the model the
+   * migrations name for them
+   */
+  untypedModel?: string;
+  /**
    * Lease duration of the lease check, in ms: raise it for slow (remote) backends
    *
    * @default 1000
@@ -274,7 +279,6 @@ export async function checkLegacyTypeVisibility(harness: LegacyTypesHarness): Pr
     [V3Animal, "u1"],
     [V3Animal, "g1"],
     [V3Plant, "p1"],
-    [V3Plant, "a4"],
     [V3Dog, "a5"]
   ] as [any, string][]) {
     await assert.rejects(() => model.ref(key).get(), /Not found/, `${model.name} should not see ${key}`);
@@ -282,6 +286,9 @@ export async function checkLegacyTypeVisibility(harness: LegacyTypesHarness): Pr
     await assert.rejects(() => model.ref(key).patch({ name: "changed" }), `${model.name} should not write ${key}`);
     await model.ref(key).delete();
   }
+  // An untyped row tells no model: only the table root lists it, any model may have written it and reaches it by key
+  assert.strictEqual(await (V3Plant as any).ref("a4").exists(), true);
+  assert.strictEqual((await (V3Plant as any).ref("a4").get()).uuid, "a4");
   assert.strictEqual((await (V3Animal as any).ref("p1").get()).name, "upper puppy");
   assert.strictEqual((await (V3Plant as any).ref("g1").get()).name, "alias plant");
   // Bulk statements only touch the rows of the model
@@ -342,12 +349,12 @@ export async function checkLegacyTypeMigration(harness: LegacyTypesHarness): Pro
     unknown: { ...LEGACY_TYPE_REPORT.unknown, [LEGACY_TYPE_AMBIGUOUS_ROW.data.__type]: 1 }
   };
   const before = await readRawRows(store, table);
-  const dry = await store.migrateTypes({ dryRun: true, batchSize: 4 });
+  const dry = await store.migrateTypes({ dryRun: true, batchSize: 4, untypedModel: harness.untypedModel });
   assert.strictEqual(dry.dryRun, true);
   assert.deepStrictEqual(sumMigrationReport(dry), expected);
   assert.deepStrictEqual(await readRawRows(store, table), before, "a dry run writes no row");
   assert.strictEqual(await store.getMigrationProgress("types"), undefined, "a dry run writes no progress");
-  const report = await store.migrateTypes({ batchSize: 4 });
+  const report = await store.migrateTypes({ batchSize: 4, untypedModel: harness.untypedModel });
   assert.strictEqual(report.resumed, false);
   assert.deepStrictEqual(sumMigrationReport(report), expected);
   assert.ok(
@@ -374,7 +381,7 @@ export async function checkLegacyTypeMigration(harness: LegacyTypesHarness): Pro
   const progress = (await store.getMigrationProgress("types"))!;
   assert.strictEqual(progress.done, true);
   assert.strictEqual(progress.leaseUntil, 0);
-  const again = await store.migrateTypes({ batchSize: 4 });
+  const again = await store.migrateTypes({ batchSize: 4, untypedModel: harness.untypedModel });
   assert.deepStrictEqual(sumMigrationReport(again), {
     scanned: expected.scanned,
     updated: 0,
@@ -388,7 +395,7 @@ export async function checkLegacyTypeMigration(harness: LegacyTypesHarness): Pro
   const envelope = (await readRawRows(store, table)).e1;
   assert.ok(envelope, "e1 was written");
   await harness.seedRaw(store, table, [{ key: "e1", data: { ...structuredClone(envelope), __type: "V3Animal" } }]);
-  const enveloped = await store.migrateTypes({ batchSize: 4 });
+  const enveloped = await store.migrateTypes({ batchSize: 4, untypedModel: harness.untypedModel });
   assert.deepStrictEqual(sumMigrationReport(enveloped), {
     scanned: expected.scanned + 1,
     updated: 1,
@@ -415,7 +422,7 @@ export async function checkLegacyTypeResume(harness: LegacyTypesHarness): Promis
     return page;
   };
   try {
-    await assert.rejects(() => store.migrateTypes({ batchSize: 4 }), /Interrupted/);
+    await assert.rejects(() => store.migrateTypes({ batchSize: 4, untypedModel: harness.untypedModel }), /Interrupted/);
   } finally {
     delete (store as any).rawPages;
   }
@@ -423,7 +430,7 @@ export async function checkLegacyTypeResume(harness: LegacyTypesHarness): Promis
   assert.strictEqual(interrupted.done, false);
   assert.strictEqual(interrupted.scanned, 4);
   assert.strictEqual(interrupted.leaseUntil, 0);
-  const resumed = await store.migrateTypes({ batchSize: 4 });
+  const resumed = await store.migrateTypes({ batchSize: 4, untypedModel: harness.untypedModel });
   assert.strictEqual(resumed.resumed, true);
   assert.deepStrictEqual(sumMigrationReport(resumed), LEGACY_TYPE_REPORT);
 }
@@ -503,14 +510,16 @@ export async function checkLegacyTypeStartup(harness: LegacyTypesHarness): Promi
     const summary = (await store.checkStoredTypes())!;
     assert.deepStrictEqual(
       { legacy: summary.legacy, untyped: summary.untyped, unknown: summary.unknown, truncated: summary.truncated },
-      { legacy: 7, untyped: 1, unknown: 1, truncated: false }
+      harness.untypedModel
+        ? { legacy: 6, untyped: 2, unknown: 1, truncated: false }
+        : { legacy: 7, untyped: 1, unknown: 1, truncated: false }
     );
     assert.strictEqual(warnings.length, 1, warnings.join("\n"));
     for (const part of [
       "'V3Animal' → Webda/V3Animal: 1",
-      "untyped → Webda/V3Animal: 1",
+      harness.untypedModel ? "untyped, model not known: 1" : "untyped → Webda/V3Animal: 1",
       "'Flora' → Webda/V3Plant: 1",
-      "'UuidModel' → Webda/V3Animal: 1",
+      harness.untypedModel ? "'UuidModel', model not known: 1" : "'UuidModel' → Webda/V3Animal: 1",
       "unknown 'Gone/Model': 1",
       "webda migrate"
     ]) {

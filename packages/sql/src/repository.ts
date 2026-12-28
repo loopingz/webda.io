@@ -69,16 +69,6 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   protected readonly tableModel?: string;
 
   /**
-   * The owner of the unstamped rows is the table model here
-   * @override
-   */
-  asTableRoot(): this {
-    return Object.defineProperty(super.asTableRoot(), "tableModel", {
-      value: (this.model as any).Metadata?.Identifier
-    });
-  }
-
-  /**
    * The client the statements run on
    *
    * Resolved on every access: a repository handed out before its store connected (Store.computeStores asks every
@@ -216,9 +206,10 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
    * SQL condition restricting rows to this model and its subclasses, whatever form their `__type` has (Webda 3 short,
    * lower-case and aliased types included); rows without a stamp (written before stamping) and rows typed as a
    * strict ancestor of the table model belong to the table model and its ancestors
+   * @param byKey - whether the row is selected by its key: a row whose type tells no model is then reached by any model
    * @returns the condition, undefined for a model without metadata
    */
-  protected getClassCondition(): string | undefined {
+  protected getClassCondition(byKey: boolean = false): string | undefined {
     const ids = this.buildClassFilterIdentifiers();
     if (!ids) {
       return undefined;
@@ -228,12 +219,16 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     const typeText = this.typeText();
     const typed = `lower(${typeText}) IN (${accepted.map(sqlString).join(", ")})`;
     // Unstamped rows belong to the table model: its repository and its ancestors' see them, a subclass never does
-    if (!this.tableModel || !ids.includes(this.tableModel)) {
+    const ancestors = new Set(byKey ? this.undeterminedTypes().filter(Boolean) : []);
+    if (this.tableModel && ids.includes(this.tableModel)) {
+      Object.keys(this.rootAncestorTypes()).forEach(type => ancestors.add(type));
+    } else if (!byKey) {
       return `(${typed})`;
     }
-    const ancestors = Object.keys(this.rootAncestorTypes());
     return `(${typed} OR ${typeText} IS NULL OR ${typeText} = ''${
-      ancestors.length ? ` OR lower(${typeText}) IN (${ancestors.map(sqlString).join(", ")})` : ""
+      ancestors.size
+        ? ` OR lower(${typeText}) IN (${[...new Set([...ancestors].map(type => type.toLowerCase()))].map(sqlString).join(", ")})`
+        : ""
     })`;
   }
 
@@ -364,7 +359,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
    */
   protected rowCondition(key: string, args: any[]): string {
     args.push(key);
-    const classCondition = this.getClassCondition();
+    const classCondition = this.getClassCondition(true);
     return `uuid=${this.dialect.placeholder(args.length)}${classCondition ? ` AND ${classCondition}` : ""}`;
   }
 

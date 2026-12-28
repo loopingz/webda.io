@@ -4,6 +4,7 @@ import {
   checkConditionalWrites,
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
+  checkSecondKeys,
   checkTimestamps
 } from "@webda/core/lib/test/index.js";
 import * as QL from "@webda/ql";
@@ -159,6 +160,7 @@ class CosmosTest extends AzureTest {
         // The user has no such field to assign; see bulkStatementsGoThroughThePerKeyPrimitives
         skip: ["updateMany"]
       });
+      await checkSecondKeys(owner, other, { data: index => ({ uuid: `second${index}`, name: "second" }) });
     } finally {
       sdk.filter = undefined;
       sdk.documents.clear();

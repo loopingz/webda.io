@@ -6,6 +6,7 @@ import {
   acceptedTypes,
   belongsToModel,
   getTypeResolver,
+  replaceModel,
   resolveStoredType,
   setTypeResolver,
   useTypeResolver
@@ -164,7 +165,14 @@ class ModelTypeResolverTest {
       "myapp/user",
       "user"
     ]);
-    assert.deepStrictEqual(this.resolver.acceptedTypes(AppUser), ["MyApp/User", "User", "myapp/user", "user"]);
+    assert.deepStrictEqual(this.resolver.acceptedTypes(AppUser), [
+      "MyApp/User",
+      "User",
+      "myapp/user",
+      "user",
+      "Webda/User",
+      "webda/user"
+    ]);
   }
 
   @test
@@ -207,8 +215,9 @@ class ModelTypeResolverTest {
     // Not to a subclass of the root, nor to an unrelated model
     assert.strictEqual(r.belongsToModel(Fee, "MyApp/Transaction", Card), false);
     assert.strictEqual(r.belongsToModel(Extra, "MyApp/Transaction", Card), false);
-    // Without a known table root, the type alone decides
-    assert.strictEqual(r.belongsToModel(AppUser, "Webda/User"), false);
+    // Without a known table root, the type alone decides: the application user replaces the framework one
+    assert.strictEqual(r.belongsToModel(Card, "MyApp/Transaction"), false);
+    assert.strictEqual(r.belongsToModel(AppUser, "Webda/User"), true);
   }
 
   @test
@@ -351,5 +360,56 @@ class TypeResolverRegistryTest {
     class UnregisteredBare extends Base {}
     assert.strictEqual(r.isTableRootAncestor(Keyed, UnregisteredV3CoreModel), true);
     assert.strictEqual(r.isTableRootAncestor(Keyed, UnregisteredBare), false);
+  }
+
+  @test
+  modelUsedInPlaceOfAFrameworkOne() {
+    class Middle extends FwIdent {}
+    class Login extends Middle {}
+    class Ordinary extends FwIdent {}
+    stamp(Middle, "MyApp/Middle", [Login]);
+    stamp(Login, "MyApp/Login");
+    stamp(Ordinary, "MyApp/Ordinary");
+    const r = new ModelTypeResolver(
+      {
+        "Webda/User": FwUser,
+        "MyApp/User": AppUser,
+        "Webda/Ident": FwIdent,
+        "MyApp/Middle": Middle,
+        "MyApp/Login": Login,
+        "MyApp/Ordinary": Ordinary
+      },
+      { namespace: "MyApp" }
+    );
+    // By name: `User` is the one of the application
+    assert.deepStrictEqual(r.replacedModels(AppUser), [FwUser]);
+    assert.deepStrictEqual(r.identifiersOf(AppUser), ["MyApp/User", "Webda/User"]);
+    assert.ok(r.acceptedTypes(AppUser).includes("webda/user"));
+    assert.strictEqual(r.belongsToModel(AppUser, "Webda/User", FwUser), true);
+    assert.strictEqual(r.belongsToModel(AppUser, undefined, FwUser), true);
+    // By configuration
+    assert.strictEqual(r.belongsToModel(Login, "Webda/Ident"), false);
+    replaceModel(Login, FwIdent);
+    assert.deepStrictEqual(r.replacedModels(Login), [Middle, FwIdent]);
+    assert.strictEqual(r.belongsToModel(Login, "Webda/Ident", FwIdent), true);
+    assert.strictEqual(r.belongsToModel(Login, "MyApp/Middle"), true);
+    assert.strictEqual(r.belongsToModel(Login, "MyApp/Ordinary"), false, "a sibling stays out");
+    // An ordinary subclass does not reach the records of its parent, nor does a model replace an unrelated one
+    assert.strictEqual(r.belongsToModel(Ordinary, "Webda/Ident", FwIdent), false);
+    replaceModel(Ordinary, FwUser);
+    assert.deepStrictEqual(r.replacedModels(Ordinary), []);
+    assert.deepStrictEqual(r.replacedModels(FwUser), []);
+  }
+
+  @test
+  typesTellingNoModel() {
+    const r = new ModelTypeResolver({ "MyApp/Keyed": Keyed, "Webda/CoreModel": V3CoreModel });
+    for (const resolver of [r, new ModelTypeResolver(MODELS, { namespace: "MyApp" })]) {
+      for (const type of [undefined, null, "", "Webda/CoreModel", "CoreModel", "coremodel"]) {
+        assert.strictEqual(resolver.isUndetermined(type), true, String(type));
+      }
+      assert.strictEqual(resolver.isUndetermined("MyApp/Keyed"), false);
+      assert.strictEqual(resolver.isUndetermined("Gone/Model"), false);
+    }
   }
 }

@@ -730,6 +730,29 @@ export class MongoStoreTest extends WebdaApplicationTest {
   }
 
   @test
+  async stoppedWhileConnecting() {
+    const clients: any[] = [];
+    const { connect } = MongoClient.prototype;
+    MongoClient.prototype.connect = function recordClient(this: MongoClient) {
+      clients.push(this);
+      return connect.call(this);
+    };
+    const store = new MongoStore("Stopped", this.store.getParameters());
+    try {
+      const connecting = store._connect().catch(() => undefined);
+      await store.stop();
+      await connecting;
+      // As the Core does once the service it stopped ends its init()
+      await store.stop();
+      assert.strictEqual(clients.length, 1);
+      assert.strictEqual(clients[0].topology, undefined);
+      assert.strictEqual(store._client, undefined);
+    } finally {
+      MongoClient.prototype.connect = connect;
+    }
+  }
+
+  @test
   async stopAndReconnect() {
     await this.store.stop();
     assert.strictEqual(this.store._client, undefined);

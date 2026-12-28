@@ -592,6 +592,15 @@ class TokenServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async anotherInitReplacesTheTimer() {
+    const service: any = this.service;
+    const { sweepTimer: first } = service;
+    await service.init();
+    assert.notStrictEqual(service.sweepTimer, first);
+    assert.strictEqual(first._destroyed, true);
+  }
+
+  @test
   async logoutClearsScopes() {
     const session = this.session();
     session.scopes = ["*"];

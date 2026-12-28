@@ -131,8 +131,30 @@ export default class PostgresPubSubService<
       reconnectDelay: this.parameters.reconnectDelay!,
       onNotification: payload => this.dispatch(payload)
     });
-    await listener.connect();
+    // Kept before it connects: it reconnects by itself, even after a first failure
     this.listener = listener;
+    await listener.connect();
+  }
+
+  /**
+   * Replace the listener of the failed `init()`: with both, each message would arrive twice. The subscriptions made
+   * meanwhile are kept
+   *
+   * @override
+   * @returns this service
+   */
+  async retryInit(): Promise<this> {
+    await this.stopListener();
+    return this.init();
+  }
+
+  /**
+   * Close the LISTEN connection
+   */
+  protected async stopListener(): Promise<void> {
+    const listener = this.listener;
+    this.listener = undefined;
+    await listener?.stop();
   }
 
   /**
@@ -224,11 +246,7 @@ export default class PostgresPubSubService<
    */
   async stop(): Promise<void> {
     this.callbacks.clear();
-    if (this.listener) {
-      const listener = this.listener;
-      this.listener = undefined;
-      await listener.stop();
-    }
+    await this.stopListener();
     if (this.publishPool) {
       this.publishPool = undefined;
       await releasePool(this.parameters.postgresqlServer as PoolConfig);

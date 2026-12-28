@@ -44,6 +44,10 @@ export class KubernetesConfigurationService<
    * Source paths
    */
   sourcePaths: Record<string, string> = {};
+  /**
+   * Watched files and their listeners
+   */
+  protected watched: { path: string; callback: () => void }[] = [];
 
   /**
    * Resolve the Kubernetes-mounted file path for a configuration source
@@ -75,11 +79,26 @@ export class KubernetesConfigurationService<
         `Kubernetes configuration source not found: ${this.sourcePaths[id]}`
       );
     }
-    fs.watchFile(path.join(this.sourcePaths[id], "..data"), { interval: 500 }, () => {
-      this.log("DEBUG", "Configuration source changed", id, this.sourcePaths[id]);
-      callback();
-    });
+    const watched = {
+      path: path.join(this.sourcePaths[id], "..data"),
+      callback: () => {
+        this.log("DEBUG", "Configuration source changed", id, this.sourcePaths[id]);
+        callback();
+      }
+    };
+    fs.watchFile(watched.path, { interval: 500 }, watched.callback);
+    this.watched.push(watched);
     return true;
+  }
+
+  /**
+   * Stop watching the configuration sources
+   * @override
+   */
+  async stop(): Promise<void> {
+    this.watched.forEach(({ path: file, callback }) => fs.unwatchFile(file, callback));
+    this.watched = [];
+    return super.stop();
   }
 
   /**

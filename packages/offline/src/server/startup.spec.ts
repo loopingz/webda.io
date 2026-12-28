@@ -44,6 +44,24 @@ class SyncStartupTest extends SyncTest {
   async afterEach(): Promise<void> {}
 
   @test
+  async anotherInitReplacesTheListeners() {
+    this.models = ["Test/Note"];
+    const core = await this.buildWebda();
+    try {
+      await core.init();
+      const sync: any = Object.values(core.getServices()).find((service: any) => service?.pruneTimer);
+      const { pruneTimer } = sync;
+      const listeners = sync.unsubscribers.length;
+      assert.ok(listeners > 0);
+      await sync.init();
+      assert.strictEqual(pruneTimer._destroyed, true);
+      assert.strictEqual(sync.unsubscribers.length, listeners);
+    } finally {
+      await core.stop();
+    }
+  }
+
+  @test
   async stopsTheStart() {
     for (const [model, message] of <[string, RegExp][]>[
       ["Test/PrivateNote", /Test\/PrivateNote cannot be synced, its @Restrict covers get and query/],

@@ -318,8 +318,7 @@ export default class PostgresQueueService<
   /**
    * Open the LISTEN connection if not already done
    *
-   * It stays open until {@link stop}. If it cannot be opened, the consumers keep polling and the next
-   * {@link consume} tries again.
+   * It stays open until {@link stop}. If it cannot be opened, the consumers keep polling while it reconnects.
    */
   protected listen(): void {
     if (this.listening) return;
@@ -337,10 +336,6 @@ export default class PostgresQueueService<
     this.listener = listener;
     this.listening = listener.connect().catch(err => {
       useLog("WARN", `PostgresQueue cannot LISTEN, falling back to polling: ${(err as Error).message}`);
-      if (this.listener === listener) {
-        this.listener = undefined;
-        this.listening = undefined;
-      }
     });
   }
 

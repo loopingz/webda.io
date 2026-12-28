@@ -154,6 +154,9 @@ the audit is down.
   }
 ```
 
+Keep a client in the service **before** it connects: one that reconnects by itself survives its failed `connect()`, and only
+`stop()` can close it. `stop()` is called a second time when the application stops during an attempt, once `init()` ends.
+
 Throw a `WebdaError.FatalInitError` for a mistake that waiting cannot correct, such as a missing parameter.
 
 ### Probes

@@ -435,7 +435,7 @@ answers `503` on its health check, see
   restart the application in a loop while its database is down. On Cloud Run the `KnativeDeployer` now emits a TCP
   `startupProbe`.
 - **`init()` can run again**: the one of every service that failed, until it succeeds. Release first what a failed one
-  leaves open (a connection, a listener) in `retryInit()`.
+  leaves open (a connection, a listener) in `retryInit()`, including what reconnects by itself.
 - **Your own protections**: override `isCritical()` in a service that protects without filtering the requests, and throw a
   `WebdaError.FatalInitError` from `init()` for a configuration mistake.
 
@@ -447,10 +447,16 @@ A service filters the requests when its class, **or a class it extends**, implem
 - **A class extending `HawkService`, `ClientCertificateFilter`, `AsyncJobService` or another filter** now filters: it was
   ignored without a message by the first Webda 4 versions, unless it declared the interface again. Requests that passed are
   refused with a `403` when no filter accepts them. Build the application again, then try its public routes.
+- **The same class beside another filter** now also **accepts** on its own, as one acceptance is enough: next to
+  `HawkService`, a subclass of `ClientCertificateFilter` without `paths` lets every verified certificate in without a Hawk
+  signature. Give it `paths`, or remove it.
+- **A filter that throws** refuses the request even when another one would accept it: two `HawkService` with separate keys can
+  refuse the clients of each other.
 - **A `checkRequest()` that redefines the one of such a class** no longer accepts origins unless the class declares
   `implements RequestFilter, CORSFilter`.
 - **A service with a `checkRequest()` and neither interface** stops the start: add `implements RequestFilter`, or rename the
-  method if it is something else.
+  method if it is something else. One that registers itself in `init()` and can fail there for a passing reason must also
+  return `true` from `isCritical()`: the application then answers `503` until it is registered, instead of not starting.
 
 ## Node.js
 

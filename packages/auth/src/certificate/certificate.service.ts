@@ -132,6 +132,7 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
   /** @override */
   async init(): Promise<this> {
     await super.init();
+    this.unsubscribers.splice(0).forEach(unsubscribe => unsubscribe());
     const auth = useAuthentication();
     if (auth) {
       // An unlinked certificate stops authenticating at once on this instance (after cacheTtl on the others)

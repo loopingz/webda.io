@@ -769,11 +769,15 @@ export class MongoStore<K extends MongoParameters = MongoParameters> extends Sto
    */
   async _connect(): Promise<Collection<Document>> {
     this._connectPromise ??= (async () => {
-      this._client = await new MongoClient(
+      const client = new MongoClient(
         SecretString.unwrap(this.parameters.mongoUrl) as string,
         SecretString.unwrap(this.parameters.options)
-      ).connect();
-      this._db = this._client.db(this.parameters.database, this.parameters.databaseOptions);
+      );
+      // Kept before it connects, and again after: stop() may have run meanwhile, and runs again after a late init()
+      this._client = client;
+      await client.connect();
+      this._client = client;
+      this._db = client.db(this.parameters.database, this.parameters.databaseOptions);
       this._collection = this._db.collection(this.parameters.collection);
       return this._collection;
     })();
@@ -792,13 +796,12 @@ export class MongoStore<K extends MongoParameters = MongoParameters> extends Sto
    * @override
    */
   async stop(): Promise<void> {
-    if (this._connectPromise) {
-      this._connectPromise = undefined;
-      await this._client?.close();
-      this._client = undefined;
-      this._db = undefined;
-      this._collection = undefined;
-    }
+    const client = this._client;
+    this._connectPromise = undefined;
+    this._client = undefined;
+    this._db = undefined;
+    this._collection = undefined;
+    await client?.close();
     await super.stop();
   }
 

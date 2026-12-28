@@ -217,7 +217,8 @@ class RevisionsTest extends SyncTest {
       delete schemas["Test/Tag"];
       service.getParameters().models = models;
       hook.mockRestore();
-      clearInterval(service.pruneTimer);
+      // The refused init() released the hooks of the running service
+      await service.init();
     }
   }
 

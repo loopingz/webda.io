@@ -475,6 +475,7 @@ export class Core implements ICore {
       const service = this.services[name];
       try {
         await service.retryInit();
+        this.checkFilters([service]);
         delete this.initErrors[name];
         recovered = true;
         this.log("INFO", `Service ${name} is initialized`);
@@ -622,7 +623,13 @@ export class Core implements ICore {
     }
     this.checkOperationRules();
     await emitCoreEvent("Webda.Init.Services", this.services);
-    this.checkFilters();
+    // A critical service that failed may register its filter once initialized: the application answers 503 meanwhile
+    const { critical } = this.getFailedServices();
+    this.checkFilters(
+      Object.entries(this.services)
+        .filter(([name]) => !critical.includes(name))
+        .map(([, service]) => service)
+    );
     this.scheduleRetry();
   }
 
@@ -693,11 +700,12 @@ export class Core implements ICore {
   /**
    * Refuse to start with a service whose `checkRequest()` is never called: its author expects it to protect the
    * application
+   * @param services - the services to check, initialized
    * @throws FatalInitError with every such service, unless a command corrects the application
    */
-  protected checkFilters(): void {
+  protected checkFilters(services: AbstractService[]): void {
     const ignored = useInstanceStorage()
-      .router?.getIgnoredFilters(Object.values(this.services) as unknown as Service[])
+      .router?.getIgnoredFilters(services as unknown as Service[])
       .map(service => `${service.getName()} (${this.configuration[service.getName()]?.type})`);
     if (!ignored?.length) return;
     const message =

@@ -250,6 +250,7 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
    */
   async init(): Promise<this> {
     await super.init();
+    this.unsubscribers.splice(0).forEach(unsubscribe => unsubscribe());
     try {
       this.model = this.parameters.keyModel ? <any>useModel(this.parameters.keyModel) : undefined;
     } catch (err) {

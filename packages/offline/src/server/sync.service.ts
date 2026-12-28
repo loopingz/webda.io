@@ -205,6 +205,7 @@ export class SyncService extends Service<SyncServiceParameters> {
    */
   async init(): Promise<this> {
     await super.init();
+    this.unsubscribers.splice(0).forEach(unsubscribe => unsubscribe());
     for (const id of this.parameters.models) {
       let model: any;
       try {
@@ -231,6 +232,7 @@ export class SyncService extends Service<SyncServiceParameters> {
       // Retention keeps working: the hourly prune retries, pulls compute their horizon from the clock
       this.log("ERROR", "SyncService: startup prune failed", err);
     }
+    clearInterval(this.pruneTimer);
     this.pruneTimer = setInterval(() => this.prune().catch(err => this.log("ERROR", "Prune failed", err)), 3600000);
     this.pruneTimer.unref?.();
     return this;

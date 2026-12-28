@@ -226,6 +226,27 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
         () => kubeSvc.canTriggerConfiguration("gone", () => {}),
         /Kubernetes configuration source not found/
       );
+      // A second source mounted later: the first one is watched once, and not after stop()
+      mkdirSync(join(root, "first"));
+      const lateSvc = new KubernetesConfigurationService(
+        "KubeLate",
+        new KubernetesConfigurationParameters().load({ sources: [join(root, "first"), join(root, "late")] })
+      );
+      const watched = () => (lateSvc as any).watched.length;
+      for (let i = 0; i < 3; i++) {
+        await assert.rejects(() => lateSvc.retryInit(), /source not found/);
+        assert.strictEqual(watched(), 1);
+      }
+      mkdirSync(join(root, "late"));
+      await lateSvc.retryInit();
+      assert.strictEqual((lateSvc as any).sources.length, 2);
+      assert.strictEqual(watched(), 2);
+      let changes = 0;
+      lateSvc.canTriggerConfiguration(join(root, "first"), () => changes++);
+      (lateSvc as any).watched[2].callback();
+      assert.strictEqual(changes, 1);
+      await lateSvc.stop();
+      assert.strictEqual(watched(), 0);
       const emptyKubeDir = join(root, "empty-kube");
       mkdirSync(emptyKubeDir, { recursive: true });
       await assert.rejects(() => kubeSvc.getConfiguration(emptyKubeDir), /Kubernetes configuration source not valid/);

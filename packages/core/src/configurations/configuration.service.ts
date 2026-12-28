@@ -166,11 +166,22 @@ class ConfigurationService<
   }
 
   /**
+   * Stop watching the sources that answered before the one that failed
+   * @override
+   * @returns this
+   */
+  async retryInit(): Promise<this> {
+    await this.stop();
+    return this.init();
+  }
+
+  /**
    * @override
    */
   async init(): Promise<this> {
     // Check interval by default every hour
     // Initialize sources
+    this.sources = [];
     this.parameters.sources.forEach(source => {
       if (source.includes(":")) {
         const [serviceName, sourceId] = source.split(":");

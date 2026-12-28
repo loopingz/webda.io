@@ -59,7 +59,11 @@ class HawkStartupTest extends WebdaApplicationTest {
     const core = await this.buildWebda();
     try {
       await core.init();
-      assert.strictEqual(core.getService<any>("Hawk").isCritical(), true);
+      const hawk = core.getService<any>("Hawk");
+      assert.strictEqual(hawk.isCritical(), true);
+      // Initialized again, after a subclass failed: one listener for the keys, one for the responses
+      await hawk.init();
+      assert.strictEqual(hawk.unsubscribers.length, 2);
     } finally {
       await core.stop();
     }

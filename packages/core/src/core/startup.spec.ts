@@ -122,6 +122,13 @@ class Protection extends Service {
 
 /** A service whose filter its module does not declare */
 class UndeclaredFilter extends Service {
+  static error: Error | undefined;
+
+  /** @override */
+  isCritical(): boolean {
+    return (this.parameters as any).critical ?? super.isCritical();
+  }
+
   /** @returns true if the service registers itself */
   get registering(): boolean {
     return (this.parameters as any).registering;
@@ -129,6 +136,7 @@ class UndeclaredFilter extends Service {
 
   /** @override */
   async init(): Promise<this> {
+    if (UndeclaredFilter.error) throw UndeclaredFilter.error;
     if (this.registering) {
       useRouter().registerRequestFilter(this);
       useRouter().registerCORSFilter(this);
@@ -191,6 +199,7 @@ class StartupTest extends WebdaApplicationTest {
     RemoteStore.error = () => new Error("connection refused");
     Accessory.error = undefined;
     Accessory.inits = 0;
+    UndeclaredFilter.error = undefined;
     Protection.attempts = 0;
     Protection.stops = 0;
     Protection.onInit = undefined;
@@ -408,6 +417,34 @@ class StartupTest extends WebdaApplicationTest {
     await this.startWith({ Quota: { type: "WebdaTest/DisabledFilter" } }, async core => {
       await core.init();
       assert.strictEqual((useRouter() as any)._requestFilters.length, 0);
+    });
+  }
+
+  @test
+  async aFilterRegisteredOnceInitializedIsWaitedFor() {
+    UndeclaredFilter.error = new Error("connection refused");
+    const filter = { type: "WebdaTest/UndeclaredFilter", registering: true };
+    // Nothing refuses the requests meanwhile
+    await this.startWith({ Quota: filter }, core => assert.rejects(() => core.init(), /never called:\n - Quota/));
+    const HttpServer = { type: "Webda/HttpServer", healthPath: "/healthz" };
+    await this.startWith({ Quota: { ...filter, critical: true }, HttpServer }, async core => {
+      await core.init();
+      clearTimeout(core.retryTimer);
+      assert.strictEqual((await this.health(core)).code, 503);
+      UndeclaredFilter.error = undefined;
+      await core.retryFailedServices();
+      assert.deepStrictEqual(core.getFailedServices(), { critical: [], accessory: [] });
+      assert.strictEqual((useRouter() as any)._requestFilters.length, 1);
+    });
+    // Initialized, but still not a filter
+    UndeclaredFilter.error = new Error("connection refused");
+    await this.startWith({ Quota: { ...filter, registering: false, critical: true }, HttpServer }, async core => {
+      await core.init();
+      clearTimeout(core.retryTimer);
+      UndeclaredFilter.error = undefined;
+      await core.retryFailedServices();
+      assert.match(core.initErrors.Quota.message, /never called:\n - Quota/);
+      assert.strictEqual((await this.health(core)).code, 503);
     });
   }
 

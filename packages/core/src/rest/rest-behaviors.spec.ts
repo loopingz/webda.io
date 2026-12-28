@@ -214,6 +214,7 @@ class RESTBehaviorsTest extends WebdaApplicationTest {
       await transport.init();
 
       const fakeUser: any = {
+        company: "company-1",
         isDeleted: () => false,
         canAct: async (_ctx: any, action: string) => action === "mfa.verify",
         mfa: new FakeMFA()
@@ -221,9 +222,17 @@ class RESTBehaviorsTest extends WebdaApplicationTest {
       refStub = this.stubModelRef(User, fakeUser);
 
       // User is nested under Company in sample-app; the transport's tree walk
-      // produces `/api/companies/{pid.0}/users/{uuid}/mfa.verify`. The parent
-      // company id is not consulted by the dispatcher (we stub User.ref) so any
-      // string is fine.
+      // produces `/api/companies/{pid.0}/users/{uuid}/mfa.verify`. The user is
+      // only found under its own company.
+      await assert.rejects(
+        () =>
+          this.routerHttp({
+            method: "PUT",
+            url: "/api/companies/company-2/users/user-1/mfa.verify",
+            body: { totp: "123456" }
+          }),
+        WebdaError.NotFound
+      );
       const result = await this.routerHttp<{ verified: boolean; totp: string }>({
         method: "PUT",
         url: "/api/companies/company-1/users/user-1/mfa.verify",
@@ -288,6 +297,7 @@ class RESTBehaviorsTest extends WebdaApplicationTest {
       await transport.init();
 
       const fakeUser: any = {
+        company: "company-1",
         isDeleted: () => false,
         canAct: async () => true,
         mfa: new FakeMFA()

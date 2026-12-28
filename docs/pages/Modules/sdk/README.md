@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/sdk"
 ---
+
 # sdk
 
 <!-- webda-video:webda-sdk -->
+
 [![Webda SDK](https://i.ytimg.com/vi/wK7jrqwiN4k/hqdefault.jpg)](https://www.youtube.com/watch?v=wK7jrqwiN4k)
 <!-- /webda-video -->
 
@@ -89,7 +91,8 @@ const off = api.Task.on("change", () => rerender()); // per-model change events
 A model with a `ModelParent` is served under its parent (`/companies/{pid.0}/users/{uuid}`). The parent ids are taken
 from the object's data (`create`), from the cached object (`get`, `patch`, `delete` after a query or a get) or given
 explicitly: `api.User.get(uuid, { parents: [companyId] })`. A `Related` relation whose target is nested under the
-object passes the parent ids itself.
+object passes the parent ids itself. The server answers `404` when the parents are not the ones
+of the object: to move an object that was never loaded, give its current `parents`.
 
 ### Cache
 

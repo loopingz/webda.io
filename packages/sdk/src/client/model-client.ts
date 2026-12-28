@@ -446,6 +446,19 @@ export class ModelClient<T extends SdkModel = SdkModel> extends Emitter<{ change
   }
 
   /**
+   * The parents an existing object has on the server: the ones of the cached object, before the ones in the data sent,
+   * that can move it to another parent
+   * @param options - call options
+   * @param uid - the object's uid
+   * @param data - the data sent
+   * @returns the options with `parents` when they could be found
+   */
+  protected withStoredParents(options: CallOptions, uid: string, data: RawObject): CallOptions {
+    const stored = this.withParents(options, uid);
+    return stored.parents ? stored : this.withParents(options, uid, data);
+  }
+
+  /**
    * Return the object
    * @param pk - the primary key
    * @param options - call options
@@ -520,7 +533,7 @@ export class ModelClient<T extends SdkModel = SdkModel> extends Emitter<{ change
    */
   async update(pk: PrimaryKeyInput, data: RawObject, options: CallOptions = {}): Promise<T> {
     const uid = this.uid(pk);
-    return this.hydrate(await this.backend.update(uid, data, this.withParents(options, uid, data)));
+    return this.hydrate(await this.backend.update(uid, data, this.withStoredParents(options, uid, data)));
   }
 
   /**
@@ -532,7 +545,7 @@ export class ModelClient<T extends SdkModel = SdkModel> extends Emitter<{ change
    */
   async patch(pk: PrimaryKeyInput, data: RawObject, options: CallOptions = {}): Promise<T> {
     const uid = this.uid(pk);
-    return this.hydrate(await this.backend.patch(uid, data, this.withParents(options, uid, data)));
+    return this.hydrate(await this.backend.patch(uid, data, this.withStoredParents(options, uid, data)));
   }
 
   /**

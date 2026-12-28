@@ -351,6 +351,9 @@ describe("GraphQL mutations", () => {
     const costErr = operationError(new QueryCostError(50));
     assert.strictEqual(costErr.extensions.code, "BAD_USER_INPUT");
     assert.match(costErr.message, /more than 50 steps/);
+    const unverified = operationError(new WebdaError.SessionUnverified());
+    assert.strictEqual(unverified.extensions.code, "SESSION_UNVERIFIED");
+    assert.strictEqual(unverified.message, "Session cannot be verified");
     const conflictErr = operationError(new WebdaError.Conflict("already exists"));
     assert.strictEqual(conflictErr.extensions?.code, "OPERATION_REFUSED");
 

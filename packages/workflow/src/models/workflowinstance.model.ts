@@ -21,6 +21,10 @@ export interface WorkflowLauncher {
    */
   identId?: string;
   /**
+   * Whether the launcher has a user object: the flow then stops running as them once it is deleted
+   */
+  hadUser?: boolean;
+  /**
    * Granted scopes of the launcher session, when restricted
    */
   scopes?: string[];

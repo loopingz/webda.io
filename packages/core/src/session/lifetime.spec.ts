@@ -6,7 +6,7 @@ import { Session } from "./session.js";
 import { CookieOptions, cookiePurpose } from "./cookie.js";
 import { CookieSessionParameters, SessionManager, SessionModel } from "./manager.model.js";
 import { WebdaApplicationTest } from "../test/application.js";
-import { useService } from "../core/hooks.js";
+import { registerUserResolver, useService } from "../core/hooks.js";
 import { useCrypto } from "../services/cryptoservice.service.js";
 import { HttpContext } from "../contexts/httpcontext.js";
 import { WebContext } from "../contexts/webcontext.js";
@@ -614,6 +614,66 @@ class SessionLifetimeTest extends WebdaApplicationTest {
     });
     await tokens.revokeFamily("fam-1");
     assert.ok(!(await this.load(family.cookie)).isLogged());
+  }
+
+  @test
+  async sessionEndsWithItsUser() {
+    const users = new Set(["d1"]);
+    let down = false;
+    registerUserResolver({
+      resolve: async (id: string) => {
+        if (down) throw new Error("store down");
+        return users.has(id) ? { id } : undefined;
+      }
+    } as any);
+    try {
+      const login = (user: string) => (s: Session) => {
+        s.login(user, "a@b.c:email");
+        s.authAt = Date.now();
+      };
+      for (const model of [false, true]) {
+        if (model) this.useSessionModel();
+        users.add("d1");
+        const { cookie, session } = await this.request(undefined, login("d1"));
+        assert.strictEqual(session.hadUser, true);
+        const tokens = await useService("TokenService").issue(session);
+        const bearer = async (): Promise<Session> => {
+          const ctx = await this.newContext<WebContext>();
+          ctx.getHttpContext().headers["authorization"] = `Bearer ${tokens.accessToken}`;
+          return this.manager().load(ctx);
+        };
+        assert.ok((await this.load(cookie)).isLogged());
+        assert.ok((await bearer()).isLogged());
+        // Ignored while the users cannot be read, not ended
+        down = true;
+        assert.ok(!(await this.load(cookie)).isLogged());
+        down = false;
+        assert.ok((await this.load(cookie)).isLogged());
+        users.delete("d1");
+        assert.ok(!(await this.load(cookie)).isLogged());
+        assert.ok(!(await bearer()).isLogged());
+
+        // An application without user objects
+        const free = await this.request(undefined, login("d2"));
+        assert.strictEqual(free.session.hadUser, undefined);
+        assert.ok((await this.load(free.cookie)).isLogged());
+        // Seen later, as for a session of an earlier version: the next cookie knows it
+        users.add("d2");
+        const learned = await this.request(free.cookie);
+        users.delete("d2");
+        assert.ok(!(await this.load(learned.cookie)).isLogged());
+      }
+      // Neither a logout nor another login keeps it
+      const other = new Session();
+      other.hadUser = true;
+      other.login("d3", "x:y");
+      assert.strictEqual(other.hadUser, undefined);
+      other.hadUser = true;
+      other.logout();
+      assert.strictEqual(other.hadUser, undefined);
+    } finally {
+      registerUserResolver(undefined);
+    }
   }
 
   @test

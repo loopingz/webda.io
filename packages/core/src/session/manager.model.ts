@@ -9,6 +9,7 @@ import { Context, isWebContext } from "../contexts/icontext.js";
 import { Duration, getUuid } from "@webda/utils";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { getSessionCredential, Session, type SessionCredential, setSessionCredential } from "./session.js";
+import { rememberUser } from "./user.js";
 import { useCertificateResolver, useService, useUserResolver } from "../core/hooks.js";
 import type { IUser } from "../models/types.js";
 import { runAsSystem } from "../contexts/execution.js";
@@ -281,6 +282,7 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
     session.roles = claims.roles;
     session.refreshFamily = claims.fam;
     session.authAt = claims.authAt;
+    session.hadUser = claims.usr;
     if (typeof claims.scope === "string") {
       session.scopes = claims.scope.split(" ").filter(Boolean);
     }
@@ -362,25 +364,29 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
   }
 
   /**
-   * Whether the user of an authenticated session changed their password after the session was authenticated
+   * Whether the user of an authenticated session changed their password after the session was authenticated, or was
+   * deleted: a user that was never seen is the one of an application without user objects, its session goes on
    *
-   * Costs one user read (through the registered user resolver) per load of a session carrying `authAt`. A failing
-   * read counts as outdated: the session is then anonymous for that request.
+   * Costs one user read (through the registered user resolver) per load of a session carrying `authAt` or `hadUser`. A
+   * failing read counts as outdated: the session is then anonymous for that request.
    * @param session - loaded session
    * @returns true when the session must be treated as anonymous
    */
   protected async isOutdated(session: Session): Promise<boolean> {
     const startedAt = session.startedAt();
-    if (session.userId === undefined || typeof startedAt !== "number") {
+    const dated = typeof startedAt === "number";
+    if (session.userId === undefined || (!dated && !session.hadUser)) {
       return false;
     }
     try {
       const at = Date.now();
       const user = await this.readUser(session.userId);
-      if (user) {
-        this.knownUsers.set(session, { userId: session.userId, at });
+      if (!user) {
+        return session.hadUser === true;
       }
-      return isNewer(user?.password?.changedAt, startedAt);
+      session.hadUser = true;
+      this.knownUsers.set(session, { userId: session.userId, at });
+      return dated && isNewer(user.password?.changedAt, startedAt);
     } catch (err) {
       this.log("WARN", "Cannot check the session against the user password, session ignored", err?.message);
       return true;
@@ -430,7 +436,8 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
     userId: string | undefined,
     authAt: number | undefined
   ): Promise<boolean> {
-    if (userId === undefined || typeof authAt !== "number") {
+    const hadUser = session.hadUser === true && session.userId === userId;
+    if (userId === undefined || (typeof authAt !== "number" && !hadUser)) {
       return false;
     }
     let at = Date.now();
@@ -441,9 +448,10 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
       user = await recent.value;
     }
     const known = this.knownUsers.get(session);
-    const existed = known?.userId === userId;
+    const knownAt = known?.userId === userId ? known.at : undefined;
+    const existed = hadUser || knownAt !== undefined;
     // Another connection may have looked for the user before it was created
-    if (!recent || (!user && existed && at <= known.at)) {
+    if (!recent || (!user && existed && !(at > knownAt))) {
       at = Date.now();
       user = await this.users.add(userId, this.readUser(userId));
     }
@@ -451,7 +459,7 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
       return existed;
     }
     this.knownUsers.set(session, { userId, at });
-    return isNewer(user.password?.changedAt, authAt);
+    return typeof authAt === "number" && isNewer(user.password?.changedAt, authAt);
   }
 
   /**
@@ -755,11 +763,15 @@ export class CookieSessionManager<
     // Only bearer sessions carry a token scope: a browser session is never restricted
     delete session.scopes;
     delete session.clientId;
+    const { hadUser } = session;
     // The cookie of a session that is over is left as it is: the browser may have got another one since
     if (iat === undefined || (await this.isEnded(session))) {
       session.logout();
       delete session.uuid;
       renewAt = Infinity;
+    } else if (session.hadUser !== hadUser) {
+      // Learned now: written at once, or the session would outlive its user
+      renewAt = 0;
     }
     if (session.userId !== undefined) {
       const expiresAt = (exp ?? iat + this.parameters.cookie.maxAge) * 1000;
@@ -844,7 +856,7 @@ export class CookieSessionManager<
 
   /**
    * Whether an authenticated session reached its longest lifetime, was revoked (logout, login or second factor that
-   * replaced it, revocation of its user) or is older than the last password change of its user
+   * replaced it, revocation of its user), is older than the last password change of its user, or outlived its user
    *
    * Costs the cached denylist lookups of {@link TokenService.isSessionRevoked} and the user read of
    * {@link SessionManager.isOutdated}
@@ -999,6 +1011,7 @@ export class CookieSessionManager<
       // Authenticated without Session.login, or by an earlier version: its lifetime starts now
       session.firstSeenAt = Date.now();
     }
+    await rememberUser(session);
     const ttl = this.remainingTtl(session);
     if (this.sessionModel) {
       // A login, a second factor or a logout never keeps the identifier the browser already had

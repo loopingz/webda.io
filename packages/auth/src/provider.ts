@@ -1,4 +1,5 @@
 import {
+  type Ident,
   parseEmailAddress,
   type ProviderInfo,
   type ResolvedIdentity,
@@ -28,6 +29,12 @@ export interface AuthProvider extends Service {
    * @param to - proven address of the owner of the account
    */
   addressReleased?(email: string, to: string): void;
+  /**
+   * Called on the email provider when an identity is added to an account
+   * @param ident - linked ident
+   * @param to - address of the owner of the account
+   */
+  identityLinked?(ident: Ident, to: string): void;
 }
 
 /** Per-provider rules on asserted emails; read from the provider service parameters */

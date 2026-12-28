@@ -8,7 +8,6 @@ import {
   registerOperation,
   Route,
   SecretString,
-  runAsSystem,
   runWithContext,
   SecureCookie,
   Service,
@@ -20,7 +19,7 @@ import {
   WebdaError
 } from "@webda/core";
 import { type AuthProvider, useAuthentication } from "../provider.js";
-import { IdentLinkedElsewhere, TokenInvalid, UnsupportedMediaType } from "../errors.js";
+import { TokenInvalid, UnsupportedMediaType } from "../errors.js";
 
 /**
  * Credentials as returned by an OAuth token endpoint (google-auth-library `Credentials` shape): `id_token`,
@@ -45,6 +44,10 @@ export interface OAuthTokenRequest {
    * Credentials obtained by the client from the provider (v3 body; its `id_token` is verified)
    */
   tokens?: OAuthTokens;
+  /**
+   * Add the identity to the logged user, instead of logging its own user in
+   */
+  link?: boolean;
 }
 
 /** Parameters of an authorization request */
@@ -157,6 +160,8 @@ interface PendingLogin {
   redirect?: string;
   /** redirect_uri sent to the provider: the code exchange must use the same */
   redirectUri: string;
+  /** The identity is added to the user of that session, instead of logging its own user in */
+  link?: boolean;
   /** User ID of the session that started the login, if any */
   userId?: string;
   /**
@@ -296,13 +301,13 @@ function randomSecret(bytes: number): string {
  * Base of the OAuth 2.0 / OpenID Connect login providers
  *
  * Exposes, under `url` (default `/auth/<providerName>`):
- * - `GET <url>{?redirect}`: starts a login with a random `state`, a PKCE (S256) verifier and an OpenID `nonce`, kept
+ * - `GET <url>{?redirect,link}`: starts a login, or adds an identity to the logged user with `link=1`, with a random `state`, a PKCE (S256) verifier and an OpenID `nonce`, kept
  *   in a dedicated encrypted cookie (10 min, HttpOnly, SameSite=Lax, path `url`), then redirects to the provider;
  *   `redirect` must match `authorized_uris`
  * - `GET <url>/callback`: consumes that cookie, checks the state, exchanges the code (`handleCallback`) and hands
  *   the identity to `Authentication.complete()`; never throws, failures go to `redirects.failure?reason=<CODE>`
  * - operation `Auth.<Provider>.Token` (`POST auth/<providerName>/token`, JSON body `{ token }` or `{ tokens }`) for
- *   non-browser clients; it never links an identity to the session user
+ *   non-browser clients; `link: true` adds the identity to the session user
  *
  * Subclasses implement `providerName`, `getAuthorizationUrl`, `handleCallback` and `handleToken`; the provider of the
  * returned identities is always forced to `providerName`.
@@ -372,7 +377,7 @@ export abstract class OAuthProvider<
 
   /**
    * Get the name of the pending login cookie
-   * @returns the name of the pending login cookie
+   * @returns the name of the pending login cookie, without the prefix it has over https
    */
   protected getCookieName(): string {
     return `webda_oauth_${this.providerName}`;
@@ -429,7 +434,7 @@ export abstract class OAuthProvider<
     if (!id) return;
     registerOperation(id, {
       service: this.getName(),
-      method: "token",
+      method: "tokenRequest",
       // Schemas are compiled per class: a shared named schema serves every provider
       input: "Webda/OAuthTokenRequest",
       summary: `Log in with a ${name} token`,
@@ -447,18 +452,32 @@ export abstract class OAuthProvider<
   }
 
   /**
-   * Log in with a token obtained by the client from the provider
-   *
-   * Requires a JSON request (a cross-site form or `text/plain` POST is refused). A request carrying a logged-in
-   * session never links the identity to that user: an identity owned by another user is refused
-   * (IDENT_LINKED_ELSEWHERE), a new or unowned one gets a fresh session.
-   * @param token - token (an ID token for OpenID Connect providers)
-   * @param tokens - credentials obtained from the provider (v3 body)
+   * Body of the operation `Auth.<Provider>.Token`: its arguments are the fields of the schema, in alphabetical order
+   * @param link - see {@link token}
+   * @param token - see {@link token}
+   * @param tokens - see {@link token}
    * @returns the auth result
    */
-  async token(token?: string, tokens?: OAuthTokens): Promise<AuthResult> {
+  tokenRequest(link?: boolean, token?: string, tokens?: OAuthTokens): Promise<AuthResult> {
+    return this.token(token, tokens, link);
+  }
+
+  /**
+   * Log in with a token obtained by the client from the provider
+   *
+   * Requires a JSON request (a cross-site form or `text/plain` POST is refused). It replaces the session of a logged
+   * user, unless `link` asks to add the identity to that user.
+   * @param token - token (an ID token for OpenID Connect providers)
+   * @param tokens - credentials obtained from the provider (v3 body)
+   * @param link - add the identity to the logged user
+   * @returns the auth result
+   */
+  async token(token?: string, tokens?: OAuthTokens, link?: boolean): Promise<AuthResult> {
     const ctx = useContext<any>();
     this.requireJson(ctx);
+    if (link === true && this.isForeignLink(ctx, true)) {
+      throw new WebdaError.Forbidden("Another site cannot link an identity");
+    }
     if (token !== undefined && (typeof token !== "string" || !token)) {
       throw new WebdaError.BadRequest("token must be a non-empty string");
     }
@@ -479,8 +498,7 @@ export abstract class OAuthProvider<
       this.log("WARN", `${this.providerName} token verification failed:`, safeErrorReason(err));
       throw new TokenInvalid();
     }
-    await this.leaveForeignSession(ctx, identity);
-    const result = await useAuthentication().complete(identity);
+    const result = await useAuthentication().complete(identity, { link: link === true });
     await this.onAuthenticated(identity, result, "token", { token, tokens });
     return result;
   }
@@ -501,24 +519,28 @@ export abstract class OAuthProvider<
   }
 
   /**
-   * The token operation never links: with a logged-in session, an identity owned by another user is refused and a
-   * new or unowned one starts a fresh session
-   * @param ctx - operation context
-   * @param identity - verified identity
-   * @throws IdentLinkedElsewhere when the identity belongs to another user than the session one
+   * Whether nothing shows that the application itself asks to link an identity
+   *
+   * An older browser does not send `Sec-Fetch-Site`: the `Origin`, or the `Referer`, must then be the API or one of the
+   * `authorized_uris`. A JSON request with none of them does not come from a page: browsers add an `Origin` to it.
+   * @param ctx - context
+   * @param json - the request was checked to be JSON
+   * @returns true when the link must be refused
    */
-  protected async leaveForeignSession(ctx: any, identity: ResolvedIdentity): Promise<void> {
-    if (!ctx?.getSession?.()?.isLogged()) return;
-    const current = ctx.getCurrentUserId();
-    const ident = await runAsSystem(() =>
-      (useAuthentication() as any).findIdent(identity.provider, identity.providerUid)
+  protected isForeignLink(ctx: any, json: boolean): boolean {
+    const http = ctx?.getHttpContext?.();
+    if (!http) return false;
+    const site = http.getUniqueHeader("sec-fetch-site");
+    if (site) return site === "cross-site";
+    const from = http.getUniqueHeader("origin") || http.getUniqueHeader("referer");
+    if (!from) return !json;
+    const origin = parseHttpUrl(from)?.origin;
+    return (
+      !origin ||
+      ![http.getAbsoluteUrl("/"), ...(this.parameters.authorized_uris ?? [])].some(
+        uri => parseHttpUrl(uri)?.origin === origin
+      )
     );
-    const owner = ident?.getUser()?.toString();
-    if (owner === current) return;
-    if (owner) {
-      throw new IdentLinkedElsewhere();
-    }
-    ctx.newSession();
   }
 
   /**
@@ -597,19 +619,21 @@ export abstract class OAuthProvider<
   }
 
   /**
-   * Set (or clear, without value) the pending login cookie, scoped to the callback path: the path of the effective
+   * Attributes of the pending login cookie, scoped to the callback path: the path of the effective
    * redirect_uri, which includes any deployment prefix (API Gateway stage, path-stripping proxy) the routes do not see
+   *
+   * Over https its name has the `__Secure-` prefix: a page served over http cannot set it
    * @param ctx - web context
    * @param redirectUri - callback url
-   * @param value - encrypted pending login
+   * @returns the cookie options, its name included
    */
-  protected sendPendingCookie(ctx: WebContext, redirectUri: string, value?: string): void {
+  protected getPendingCookie(ctx: WebContext, redirectUri: string): CookieOptions {
     const callback = parseHttpUrl(redirectUri);
     const options = new CookieOptions(
       {
         name: this.getCookieName(),
         path: callback?.pathname || "/",
-        maxAge: value ? PENDING_TTL : 0,
+        maxAge: PENDING_TTL,
         sameSite: "lax",
         httpOnly: true
       },
@@ -617,11 +641,8 @@ export abstract class OAuthProvider<
     );
     // Secure when the request or the callback is https
     options.secure = options.secure || callback?.protocol === "https:";
-    if (value) {
-      SecureCookie.sendCookie(ctx, this.getCookieName(), value, options);
-    } else {
-      ctx.cookie(this.getCookieName(), "", options);
-    }
+    if (options.secure) options.name = `__Secure-${options.name}`;
+    return options;
   }
 
   /**
@@ -630,9 +651,11 @@ export abstract class OAuthProvider<
    * @returns the pending login, undefined when absent, invalid, expired or of another provider
    */
   protected async consumePending(ctx: WebContext): Promise<PendingLogin | undefined> {
-    const raw = ctx.getHttpContext()?.getCookies?.()?.[this.getCookieName()];
+    const options = this.getPendingCookie(ctx, this.getRedirectUri(ctx));
+    const raw = ctx.getHttpContext()?.getCookies?.()?.[options.name!];
     // Always cleared, on the path it was set on (the callback): single use
-    this.sendPendingCookie(ctx, this.getRedirectUri(ctx));
+    options.maxAge = 0;
+    ctx.cookie(options.name!, "", options);
     if (typeof raw !== "string" || !raw) return undefined;
     let pending: PendingLogin;
     try {
@@ -703,10 +726,11 @@ export abstract class OAuthProvider<
    * Start a login: redirect the browser to the provider
    * @param ctx - web context
    */
-  @Route(".{?redirect?}", ["GET"], {
+  @Route(".{?redirect?,link?}", ["GET"], {
     get: {
       summary: "Start an OAuth login",
-      description: "Redirects to the provider; `redirect` must match the provider authorized_uris",
+      description:
+        "Redirects to the provider; `redirect` must match the provider authorized_uris; `link=1` adds the identity to the logged user instead of logging its own user in",
       responses: {
         "302": { description: "Redirect to the provider, or to redirects.failure" },
         "503": { description: "The server is not configured for the address of the request" }
@@ -725,8 +749,18 @@ export abstract class OAuthProvider<
           return;
         }
       }
+      const link = ["1", "true"].includes(`${ctx.parameter("link")}`);
+      if (link && this.isForeignLink(ctx, false)) {
+        this.fail(ctx, "LINK_NOT_ALLOWED");
+        return;
+      }
+      if (link && !ctx.getSession()?.isLogged()) {
+        this.fail(ctx, "LOGIN_REQUIRED");
+        return;
+      }
       const pending: PendingLogin = {
         provider: this.providerName,
+        link,
         state: randomSecret(32),
         verifier: randomSecret(32),
         nonce: randomSecret(24),
@@ -745,8 +779,9 @@ export abstract class OAuthProvider<
         codeChallengeMethod: "S256",
         nonce: pending.nonce
       });
+      const cookie = this.getPendingCookie(ctx, pending.redirectUri);
       const value = await useCrypto().encrypt(pending, this.getPendingContext(), { shortLived: true });
-      this.sendPendingCookie(ctx, pending.redirectUri, value);
+      SecureCookie.sendCookie(ctx, cookie.name!, value, cookie);
       this.redirect(ctx, url);
     } catch (err) {
       this.log("ERROR", `Cannot start ${this.providerName} login:`, safeErrorReason(err));
@@ -793,7 +828,8 @@ export abstract class OAuthProvider<
             })
           )
         );
-        const res = await useAuthentication().complete(identity, { startedAt: pending.startedAt });
+        const { startedAt, link } = pending;
+        const res = await useAuthentication().complete(identity, { startedAt, link });
         await this.onAuthenticated(identity, res, "callback");
         return res;
       });

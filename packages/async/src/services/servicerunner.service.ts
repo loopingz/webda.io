@@ -11,6 +11,7 @@ import {
   AsyncAction,
   AsyncOperationAction,
   AsyncWebdaAction,
+  checkActionUser,
   getActionOperationContext
 } from "../asyncaction.model.js";
 import type { AsyncJobService, JobInfo } from "./asyncjobservice.service.js";
@@ -206,6 +207,7 @@ export default class ServiceRunner<T extends ServiceRunnerParameters = ServiceRu
         } else {
           if (!action.operationId) throw new Error("Operation id is required");
           const ctx = this.getOperationContext(action.context, action.system);
+          await checkActionUser(ctx);
           await callOperation(ctx, action.operationId);
           results = ctx.getOutput();
         }

@@ -57,7 +57,8 @@ export class Collection<T = any> {
           current: object,
           state: existing.base === null ? "created" : "dirty",
           // pendingMutationId / sent are kept: the delete may be in flight or already applied, its result must still be matched
-          error: undefined
+          error: undefined,
+          busy: undefined
         };
       } else {
         record = { id, ref: { model: this.model, key }, base: null, baseRev: 0, current: object, state: "created" };
@@ -85,6 +86,7 @@ export class Collection<T = any> {
         throw new Error(`Object ${record.id} has an open conflict: resolve it first`);
       }
       record.current = { ...record.current, ...clone(data) };
+      record.busy = undefined;
       if (record.base === null) {
         // Never confirmed by the server: still a create
         record.state = "created";
@@ -114,7 +116,9 @@ export class Collection<T = any> {
       } else {
         // A create in flight (or whose response was lost) may already exist on the server: keep a tombstone,
         // the next push replays the create then deletes the object
-        await this.client.storage.putRecords([{ ...record, current: null, state: "deleted", conflict: undefined }]);
+        await this.client.storage.putRecords([
+          { ...record, current: null, state: "deleted", conflict: undefined, busy: undefined }
+        ]);
       }
       this.client.notify({ ref: record.ref, object: null, origin: "local" });
     });

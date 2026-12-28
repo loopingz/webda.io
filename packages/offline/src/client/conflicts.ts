@@ -112,7 +112,14 @@ function chosen(resolution: Resolution, conflict: Conflict): unknown {
  */
 export function settleConflict(record: LocalRecord, resolutions: Map<string, Resolution>): LocalRecord | null {
   const { result } = record.conflict!;
-  const settled = { ...record, conflict: undefined, error: undefined, pendingMutationId: undefined, sent: undefined };
+  const settled = {
+    ...record,
+    conflict: undefined,
+    error: undefined,
+    pendingMutationId: undefined,
+    sent: undefined,
+    busy: undefined
+  };
   const root = result.conflicts.find(c => c.path === "");
   if (root) {
     const resolution = resolutions.get("");

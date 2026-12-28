@@ -747,7 +747,7 @@ class PushTest extends SyncTest {
       assert.strictEqual((await Note.query("title = 't' LIMIT 100")).results.length, 2 + shared.length);
       const [next] = await withoutMarkdownClock(() => this.push([create(10 + shared.length, heavy)]));
       assert.strictEqual(next.status, "ok");
-      // The first one had everything: it is refused for good
+      // The first one had everything: the server is busy, and nothing after it is applied
       const parse = MarkdownBudget.prototype.parse;
       const late = async (mutations: any[]) => {
         // The clock expires with the text of the second note
@@ -771,10 +771,15 @@ class PushTest extends SyncTest {
         again.map((result: any) => [result.mutationId, result.status]),
         [["m41", "rejected"]]
       );
-      assert.deepStrictEqual(again[0].error, {
-        code: "VALIDATION",
-        message: "summary: The Markdown texts of the request take more than 2000 ms to parse"
-      });
+      // A client that does not know the code has an answer like any other refusal: it does not send it again and again
+      assert.deepStrictEqual(again, [
+        {
+          mutationId: "m41",
+          status: "rejected",
+          error: { code: "BUSY", message: "summary: The Markdown texts of the request take more than 2000 ms to parse" }
+        }
+      ]);
+      assert.strictEqual((await this.push([mutations[1]]))[0].status, "ok");
       assert.strictEqual((await this.push([mutations[2]]))[0].status, "ok");
       assert.deepStrictEqual(logs, []);
     } finally {

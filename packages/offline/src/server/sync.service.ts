@@ -4,6 +4,7 @@ import {
   Service,
   ServiceParameters,
   WebdaError,
+  MarkdownTimeout,
   MarkdownTooComplex,
   assertFilterOnly,
   checkModelPermission,
@@ -31,7 +32,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
 import { SyncChange } from "./syncchange.model.js";
 import { parseDuration } from "./duration.js";
-import { refId } from "../protocol/index.js";
+import { BUSY, refId } from "../protocol/index.js";
 import type {
   Mutation,
   MutationResult,
@@ -643,6 +644,8 @@ export class SyncService extends Service<SyncServiceParameters> {
       // Neither the next ones: they can depend on it
       if (!result) break;
       results.push(result);
+      // No time is left for the next ones
+      if (result.status === "rejected" && result.error.code === BUSY) break;
     }
     return { results };
   }
@@ -885,6 +888,10 @@ export class SyncService extends Service<SyncServiceParameters> {
       if (WebdaError.isNotFound(err)) return this.rejected(mutationId, "NOT_FOUND", "Object not found");
       if (err instanceof WebdaError.Forbidden) return this.rejected(mutationId, "FORBIDDEN", err.message);
       if (budgetShared && err instanceof MarkdownTooComplex && err.shared) return undefined;
+      if (err instanceof MarkdownTimeout) {
+        // Alone, it must have a result: the client would send it first, and nothing after it, forever
+        return budgetShared ? undefined : this.rejected(mutationId, BUSY, err.message);
+      }
       // The client can correct it: a text that takes too much to parse, an input that nests too much...
       if (err instanceof WebdaError.BadRequest) return this.rejected(mutationId, "VALIDATION", err.message);
       this.log("ERROR", "Sync.Push mutation failed", err);

@@ -1,11 +1,12 @@
 import { diff, merge3 } from "@webda/versioning";
-import { refId, type Mutation, type MutationResult, type SyncedObject, type SyncRef } from "../protocol/index.js";
+import { BUSY, refId, type Mutation, type MutationResult, type SyncedObject, type SyncRef } from "../protocol/index.js";
 import type { OfflineClient } from "./client.js";
 import { rebase } from "./conflicts.js";
 import { clone, deepEqual, type LocalRecord } from "./record.js";
 
 const PUSH_ROUNDS = 3;
 const REBASE_RETRIES = 3;
+const BUSY_ATTEMPTS = 5;
 
 /**
  * The server asked for a second resync within one pull: the cursor it handed back with the first one is itself
@@ -43,6 +44,25 @@ export class PushStalledError extends Error {
   constructor(mutations: number) {
     super(`Server answered none of the ${mutations} mutations of a push`);
     this.name = "PushStalledError";
+  }
+}
+
+/**
+ * The server was too busy to apply some changes: they are kept, and sent again by a later sync
+ */
+export class ServerBusyError extends Error {
+  /**
+   * Not a network failure: `OfflineClient` reports it as the `error` status and backs off
+   */
+  readonly status = 503;
+
+  /**
+   * Create a new ServerBusyError instance
+   * @param changes - the number of changes kept
+   */
+  constructor(changes: number) {
+    super(`Server is too busy to apply ${changes} change(s): they are kept for a later sync`);
+    this.name = "ServerBusyError";
   }
 }
 
@@ -89,12 +109,27 @@ export class SyncEngine {
   /**
    * Push the pending records, re-pushing clean rebases up to PUSH_ROUNDS times
    *
-   * The server can leave the last mutations of a batch without a result: they are sent again before the next batch.
+   * The server can leave the last mutations of a batch without a result: they are sent again before the next batch. The
+   * changes it is too busy to apply wait for a later sync, once the others are sent.
    * @throws PushStalledError when it answers none of them
+   * @throws ServerBusyError when changes wait for a later sync
    */
   async push(): Promise<void> {
+    const busy = new Set<string>();
+    await this.pushRounds(busy);
+    if (busy.size > 0) throw new ServerBusyError(busy.size);
+  }
+
+  /**
+   * Push the pending records but the ones the server is too busy to apply
+   * @param busy - collects the ids of these ones
+   * @throws PushStalledError when the server answers none of the mutations of a push
+   */
+  protected async pushRounds(busy: Set<string>): Promise<void> {
     for (let round = 0; round < PUSH_ROUNDS;) {
-      const pending = (await this.storage.scanPending()).filter(r => r.state !== "conflict" && r.state !== "error");
+      const pending = (await this.storage.scanPending()).filter(
+        r => r.state !== "conflict" && r.state !== "error" && !busy.has(r.id)
+      );
       if (pending.length === 0) return;
       let again = false;
       let unanswered = false;
@@ -111,8 +146,9 @@ export class SyncEngine {
           answered.add(sent.id);
           if (await this.settle(sent, result)) again = true;
           // Edited during the push, it can still be pending
-          const state = (await this.storage.getRecord(sent.id))?.state;
-          settled ||= state === undefined || state === "synced" || state === "conflict" || state === "error";
+          const latest = await this.storage.getRecord(sent.id);
+          if (latest?.busy) busy.add(sent.id);
+          settled ||= !latest || busy.has(sent.id) || ["synced", "conflict", "error"].includes(latest.state);
         }
         if (answered.size === 0) throw new PushStalledError(batch.length);
         if (answered.size < batch.length) {
@@ -176,7 +212,7 @@ export class SyncEngine {
       const latest = await this.storage.getRecord(sent.id);
       // Settled or discarded meanwhile
       if (latest?.pendingMutationId !== result.mutationId) return undefined;
-      const record = { ...latest, pendingMutationId: undefined, sent: undefined };
+      const record = { ...latest, pendingMutationId: undefined, sent: undefined, busy: undefined };
       await this.storage.putRecords([record]);
       return record;
     });
@@ -200,8 +236,8 @@ export class SyncEngine {
     // Settled or discarded meanwhile
     if (record.pendingMutationId !== result.mutationId) return false;
     const editedMeanwhile = !deepEqual(record.current, record.sent);
+    const settled = { pendingMutationId: undefined, sent: undefined, error: undefined, busy: undefined };
     if (result.status === "ok") {
-      const settled = { pendingMutationId: undefined, sent: undefined, error: undefined };
       if (record.sent === null) {
         // A delete was acknowledged
         if (record.current === null) {
@@ -229,9 +265,21 @@ export class SyncEngine {
         this.client.notify({ ref: record.ref, object: clone(current), origin: "remote" });
       return false;
     }
-    await this.storage.putRecords([
-      { ...record, state: "error", error: result.error, pendingMutationId: undefined, sent: undefined }
-    ]);
+    if (editedMeanwhile) {
+      // The refusal is about what was sent, not about what the record holds now
+      if (record.base === null && record.current === null) {
+        await this.storage.deleteRecords([record.id]);
+        return false;
+      }
+      await this.storage.putRecords([{ ...record, ...settled }]);
+      return true;
+    }
+    const attempts = (record.busy ?? 0) + 1;
+    if (result.error.code === BUSY && attempts < BUSY_ATTEMPTS) {
+      await this.storage.putRecords([{ ...record, ...settled, busy: attempts }]);
+      return false;
+    }
+    await this.storage.putRecords([{ ...record, ...settled, state: "error", error: result.error }]);
     return false;
   }
 

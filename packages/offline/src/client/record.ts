@@ -32,6 +32,8 @@ export interface LocalRecord {
   sent?: any;
   /** Open conflict: the merge result and the common ancestor it was computed from */
   conflict?: { result: MergeResult<any>; ancestor: any | null };
+  /** Times the server was too busy to apply the change, since its last edit */
+  busy?: number;
   /** Server refusal of the last push */
   error?: { code: string; message: string };
 }

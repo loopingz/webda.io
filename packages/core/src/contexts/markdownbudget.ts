@@ -1,6 +1,6 @@
 import { createContext, Script } from "node:vm";
 import { useParameters } from "../application/hooks.js";
-import { BadRequest } from "../errors/errors.js";
+import { BadRequest, ServiceUnavailable } from "../errors/errors.js";
 import { excerpt } from "../errors/excerpt.js";
 import type { Context } from "./icontext.js";
 import { measureMarkdown } from "./markdowncost.js";
@@ -71,9 +71,40 @@ export class MarkdownTooComplex extends BadRequest {
     try {
       return await sanitize();
     } catch (err) {
-      throw err instanceof MarkdownTooComplex ? new MarkdownTooComplex(err.reason, attribute, err.shared) : err;
+      throw atMarkdownAttribute(err, attribute);
     }
   }
+}
+
+/**
+ * The clock stopped the parse of a Markdown text that the estimate accepts: the server is slow, the text is not wrong.
+ * The same request can pass later
+ */
+export class MarkdownTimeout extends ServiceUnavailable {
+  /**
+   * Create a new MarkdownTimeout
+   * @param reason - what took too long
+   * @param attribute - the dotted path of the text in the input
+   */
+  constructor(
+    readonly reason: string,
+    readonly attribute?: string
+  ) {
+    super(attribute ? `${excerpt(attribute)}: ${reason}` : reason);
+    this.code = "BUSY";
+  }
+}
+
+/**
+ * Name the attribute of a Markdown text that was not parsed
+ * @param err - what the sanitization threw
+ * @param attribute - the dotted path of the text in the input
+ * @returns the same error with the attribute, any other error as it is
+ */
+export function atMarkdownAttribute(err: unknown, attribute: string | undefined): unknown {
+  if (err instanceof MarkdownTooComplex) return new MarkdownTooComplex(err.reason, attribute, err.shared);
+  if (err instanceof MarkdownTimeout) return new MarkdownTimeout(err.reason, attribute);
+  return err;
 }
 
 /**
@@ -144,6 +175,7 @@ export class MarkdownBudget {
    * @param parse - the synchronous parser
    * @returns what the parser returns
    * @throws MarkdownTooComplex when the text, or the request with it, takes too much
+   * @throws MarkdownTimeout when the clock expires first
    */
   parse<T>(value: string, parse: (value: string) => T): T {
     if (value.length > this.maxLength) {
@@ -196,12 +228,8 @@ export class MarkdownBudget {
    * The error of a request without time left
    * @returns the error
    */
-  private outOfTime(): MarkdownTooComplex {
-    return new MarkdownTooComplex(
-      `The Markdown texts of the request take more than ${this.maxTime} ms to parse`,
-      undefined,
-      true
-    );
+  private outOfTime(): MarkdownTimeout {
+    return new MarkdownTimeout(`The Markdown texts of the request take more than ${this.maxTime} ms to parse`);
   }
 }
 

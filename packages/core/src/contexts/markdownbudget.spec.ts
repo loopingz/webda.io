@@ -6,6 +6,7 @@ import {
   DEFAULT_MAX_MARKDOWN_LENGTH,
   getMarkdownBudget,
   MarkdownBudget,
+  MarkdownTimeout,
   MarkdownTooComplex,
   MAX_MARKDOWN_DEPTH,
   MAX_MARKDOWN_MEMORY,
@@ -330,7 +331,14 @@ class MarkdownBudgetTest {
       for (;;);
     };
     const long = "a".repeat(2000);
-    const late = refused(/^The Markdown texts of the request take more than 2000 ms to parse$/);
+    const late = (attribute: string) => (err: any) => {
+      // The server is slow, the text is not wrong: the request can be sent again
+      assert.ok(err instanceof MarkdownTimeout, err);
+      assert.strictEqual(err.getResponseCode(), 503);
+      assert.strictEqual(err.getCode(), "BUSY");
+      assert.strictEqual(err.message, `${attribute}The Markdown texts of the request take more than 2000 ms to parse`);
+      return true;
+    };
     await this.requestWithClock(async () => {
       const budget = new MarkdownBudget();
       assert.strictEqual(
@@ -339,9 +347,9 @@ class MarkdownBudgetTest {
       );
       // Do not wait for the whole time
       (budget as any).time = 50;
-      assert.throws(() => budget.parse(long, endless), late);
+      assert.throws(() => budget.parse(long, endless), late(""));
       // No time is left for the next one, however short
-      assert.throws(() => budget.parse("a", value => value), late);
+      assert.throws(() => budget.parse("a", value => value), late(""));
       // An error of the parser is not hidden
       const failure = new Error("parser");
       const fail = () => {
@@ -349,6 +357,15 @@ class MarkdownBudgetTest {
       };
       assert.throws(() => new MarkdownBudget().parse(long, fail), failure);
       assert.throws(() => new MarkdownBudget().parse("a", fail), failure);
+    });
+    // The attribute is named
+    await this.requestWithClock(async () => {
+      const context = {};
+      (getMarkdownBudget(context) as any).time = 0;
+      const modes = { "items.*.body": "markdown" };
+      await assert.rejects(() => sanitizeInput({ items: [{ body: "a" }] }, { modes }, context), late("items.0.body: "));
+      await assert.rejects(() => sanitizeString("a", "markdown", "notes", context), late("notes: "));
+      await assert.rejects(() => sanitizeString("a", "markdown", undefined, context), late(""));
     });
   }
 

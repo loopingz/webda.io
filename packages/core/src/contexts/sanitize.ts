@@ -3,7 +3,13 @@ import { resolveInputSchema } from "../rest/binding.js";
 import { BadRequest, NotImplemented } from "../errors/errors.js";
 import { useModelMetadata } from "../core/hooks.js";
 import { useContext } from "./execution.js";
-import { getInputLimit, getMarkdownBudget, type MarkdownBudget, MarkdownTooComplex } from "./markdownbudget.js";
+import {
+  atMarkdownAttribute,
+  getInputLimit,
+  getMarkdownBudget,
+  type MarkdownBudget,
+  MarkdownTooComplex
+} from "./markdownbudget.js";
 
 /**
  * sanitize-html, imported with the first input to sanitize: it loads an HTML and CSS parsing stack
@@ -587,9 +593,8 @@ function sanitizeValue(
       try {
         text = sanitizeText(child, getMode(path), options, state);
       } catch (err) {
-        if (!(err instanceof MarkdownTooComplex)) throw err;
         const keys = frames.map(({ items, entries, next }) => (items ? next : entries[next][0]));
-        throw new MarkdownTooComplex(err.reason, keys.join("."), err.shared);
+        throw atMarkdownAttribute(err, keys.join("."));
       }
       replace(frame, text);
     } else {

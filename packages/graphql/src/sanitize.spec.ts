@@ -2,6 +2,7 @@ import { suite, test } from "@webda/test";
 import {
   CoreModel,
   DomainService,
+  MarkdownBudget,
   registerOperation,
   RESTOperationsTransport,
   RESTOperationsTransportParameters,
@@ -414,6 +415,26 @@ class GraphQLSanitizeTest extends WebdaApplicationTest {
     assert.ok(errors?.length > 0, JSON.stringify({ data, errors }).slice(0, 500));
     assert.strictEqual(errors[0].message, message);
     assert.strictEqual(errors[0].extensions.code, "BAD_USER_INPUT");
+    // The clock expires: the client can send it again
+    const parseText = MarkdownBudget.prototype.parse;
+    MarkdownBudget.prototype.parse = function expire(this: MarkdownBudget, ...args: any[]) {
+      this["time"] = 0;
+      return parseText.apply(this, args);
+    } as typeof parseText;
+    try {
+      const late = await this.send("POST", "/graphql", {
+        query: `mutation ($input: ArticleInput) { createArticle(Article: $input) { uuid } }`,
+        variables: { input: { title: "t", body: "a" } }
+      });
+      assert.strictEqual(late.errors[0].extensions.code, "BUSY");
+      assert.match(late.errors[0].message, /^body: The Markdown texts of the request take more than/);
+      await assert.rejects(
+        () => this.send("POST", "/api/articles", { title: "t", body: "a" }),
+        (err: any) => err.getResponseCode() === 503 && err.getCode() === "BUSY"
+      );
+    } finally {
+      MarkdownBudget.prototype.parse = parseText;
+    }
     // The same error without the operation of the model
     const context = await this.newContext<WebContext>();
     await assert.rejects(

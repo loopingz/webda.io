@@ -92,6 +92,13 @@ export const LAMBDA_JOB_METHOD = "runAsyncOperationAction";
  */
 export class LambdaCaller<T extends LambdaCallerParameters = LambdaCallerParameters> extends Runner<T> {
   /**
+   * @override
+   */
+  runsInWorker(): boolean {
+    return false;
+  }
+
+  /**
    * Launch the async action within the Lambda
    *
    * The Lambda receives a `launch` command calling the orchestrator

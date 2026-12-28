@@ -627,6 +627,9 @@
         "__attempts": {
           "type": "number"
         },
+        "__launch": {
+          "type": "string"
+        },
         "__inWorker": {
           "type": "boolean"
         },
@@ -820,6 +823,11 @@
               "serverOnly": true,
               "type": "boolean"
             },
+            "__launch": {
+              "description": "Changes each time the job is queued or launched, an earlier launch cannot save anything anymore",
+              "serverOnly": true,
+              "type": "string"
+            },
             "__secretKey": {
               "description": "Secret key to post feedback",
               "serverOnly": true,
@@ -910,6 +918,9 @@
               "serverOnly": true
             },
             "__inWorker": {
+              "serverOnly": true
+            },
+            "__launch": {
               "serverOnly": true
             },
             "__secretKey": {
@@ -1013,6 +1024,9 @@
         },
         "__attempts": {
           "type": "number"
+        },
+        "__launch": {
+          "type": "string"
         },
         "__inWorker": {
           "type": "boolean"
@@ -1251,6 +1265,11 @@
               "serverOnly": true,
               "type": "boolean"
             },
+            "__launch": {
+              "description": "Changes each time the job is queued or launched, an earlier launch cannot save anything anymore",
+              "serverOnly": true,
+              "type": "string"
+            },
             "__secretKey": {
               "description": "Secret key to post feedback",
               "serverOnly": true,
@@ -1368,6 +1387,9 @@
             "__inWorker": {
               "serverOnly": true
             },
+            "__launch": {
+              "serverOnly": true
+            },
             "__secretKey": {
               "serverOnly": true
             }
@@ -1466,6 +1488,9 @@
         },
         "__attempts": {
           "type": "number"
+        },
+        "__launch": {
+          "type": "string"
         },
         "__inWorker": {
           "type": "boolean"
@@ -1700,6 +1725,11 @@
               "serverOnly": true,
               "type": "boolean"
             },
+            "__launch": {
+              "description": "Changes each time the job is queued or launched, an earlier launch cannot save anything anymore",
+              "serverOnly": true,
+              "type": "string"
+            },
             "__secretKey": {
               "description": "Secret key to post feedback",
               "serverOnly": true,
@@ -1810,6 +1840,9 @@
               "serverOnly": true
             },
             "__inWorker": {
+              "serverOnly": true
+            },
+            "__launch": {
               "serverOnly": true
             },
             "__secretKey": {

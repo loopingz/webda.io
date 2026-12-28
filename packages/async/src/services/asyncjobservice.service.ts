@@ -406,6 +406,15 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       })
       .filter((r): r is Runner => r !== undefined);
 
+    for (const runner of this.runners) {
+      if (runner.runsInWorker === Runner.prototype.runsInWorker) {
+        this.log(
+          "WARN",
+          `The runner ${runner.getName()} does not define runsInWorker(): its jobs are considered to outlive the worker`
+        );
+      }
+    }
+
     // Add route for operations launch
     if (this.parameters.asyncOperationDefinition) {
       this.log("INFO", "Loading operations", this.parameters.asyncOperationDefinition);
@@ -605,6 +614,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       status: "STARTING",
       _lastJobUpdate: Date.now(),
       __attempts: attempts,
+      __launch: getUuid(),
       __inWorker: selectedRunner.runsInWorker()
     };
     action.load(claim as any);
@@ -620,7 +630,12 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     job?.promise?.catch(() => {});
     try {
       // Some runners have nothing to say of the job, a LambdaCaller for example
-      await action.patch({ job: job ?? {} });
+      await repository.patch(
+        action.uuid,
+        { job: job ?? {}, ...(job?.promise ? { __inWorker: true } : {}) } as any,
+        "__launch" as any,
+        action.__launch as any
+      );
     } catch (err) {
       this.log("WARN", `Cannot save the job of the action ${event.uuid}`, err);
     }
@@ -702,9 +717,9 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     const attempts = action.__attempts!;
     this.log("ERROR", `Cannot launch the action ${action.uuid}, attempt ${attempts} of ${MAX_LAUNCH_ATTEMPTS}`, err);
     const current = await this.model.ref(action.uuid).get();
-    if (current.status !== "STARTING" || current.__attempts !== attempts) {
+    if (current.status !== "STARTING" || current.__launch !== action.__launch) {
       // The answer of the runner was lost, but the job has started
-      if (!action.__inWorker && current.__attempts === attempts) return;
+      if (!action.__inWorker && current.__launch === action.__launch) return;
       throw err;
     }
     const retry = attempts < MAX_LAUNCH_ATTEMPTS && !this.parameters.localLaunch;
@@ -724,9 +739,8 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     const timer = setInterval(() => {
       // The store is slower than the interval
       if (beat) return;
-      // The secret changes when the job is launched again
       beat = repository
-        .patch(action.uuid, { _lastJobUpdate: Date.now() } as any, "__secretKey" as any, action.__secretKey as any)
+        .patch(action.uuid, { _lastJobUpdate: Date.now() } as any, "__launch" as any, action.__launch as any)
         .catch(err => this.log("WARN", `Cannot save the heartbeat of the action ${action.uuid}`, err))
         .finally(() => (beat = undefined));
     }, this.parameters.heartbeatInterval);
@@ -894,6 +908,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     action.type = action.constructor.name;
     action.__secretKey = getUuid();
     action.__attempts = 0;
+    action.__launch = getUuid();
     // The one of a previous launch
     if (action.job) action.job = null;
     await action.save();

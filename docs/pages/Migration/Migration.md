@@ -388,9 +388,11 @@ The worker of an `AsyncJobService` launches a job once, even if the queue delive
 - a job that is already `STARTING`, `RUNNING` or finished is not launched again. A job of the `ServiceRunner` whose worker
   stopped ends in `ERROR`: it used to be launched again. See
   [Jobs that run in the worker](../Modules/async/README.md#jobs-that-run-in-the-worker) to launch it yourself;
-- the workers of the previous version have no heartbeat. Stop them before you start the new ones, or their jobs that are
-  still `RUNNING` can be set to `ERROR` until they end;
-- a runner of your own whose jobs run in the worker must return `true` in `runsInWorker()`;
+- **stop the workers of the previous version before you start the new ones**. A former worker that receives the message of a
+  job of a new one launches it a second time. The former workers have no heartbeat either: their jobs that are still
+  `RUNNING` can be set to `ERROR`, and keep the error message when they succeed;
+- a runner of your own whose jobs run in the worker must return `true` in `runsInWorker()`, the others
+  `false`. The service warns when it starts about a runner that does not define it;
 - a runner must throw when it cannot launch a job. The queue then delivers the message again, and the job ends in `ERROR`
   after 5 attempts. The `LocalRunner` throws when its command cannot run, it used to return `-1` as `pid`.
 

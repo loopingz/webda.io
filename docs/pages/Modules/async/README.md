@@ -142,7 +142,8 @@ A job of the `ServiceRunner` stops with its worker. While it runs, the worker sa
 the queue delivers the message of the job again, because the job is longer than the timeout of the queue or the worker
 stopped:
 
-- with a recent heartbeat, the message stays in the queue;
+- with a recent heartbeat, the message stays in the queue. The queue logs an error, `is in progress in another worker`, each
+  time: set its timeout above the duration of your jobs to avoid it;
 - without one for `heartbeatTimeout`, a job that is `RUNNING` ends in `ERROR` with the message
   `The worker stopped before the end of the job`. It is **not launched again**, as it may have done a part of its work. A
   job that did not start yet is launched.
@@ -170,7 +171,7 @@ if (action.status === "ERROR" && action.errorMessage === "The worker stopped bef
 ```
 
 A runner of your own whose jobs run in the worker returns `true` in `runsInWorker()`, and answers `launchAction` with the
-`promise` of the end of the job.
+`promise` of the end of the job. The other runners return `false`: the service warns about a runner that does not define it.
 
 ## Usage
 

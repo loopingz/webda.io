@@ -72,6 +72,13 @@ export default class LocalRunner<T extends LocalRunnerParameters = LocalRunnerPa
   }
 
   /**
+   * @override
+   */
+  runsInWorker(): boolean {
+    return false;
+  }
+
+  /**
    * Return the process information
    * @inheritdoc
    * @param action - the action to launch

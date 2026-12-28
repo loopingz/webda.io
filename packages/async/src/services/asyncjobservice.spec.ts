@@ -27,6 +27,7 @@ import {
   useInstanceStorage,
   useParameters,
   useSystem,
+  useWorkerOutput,
   useRouter,
   WebContext,
   WebdaError
@@ -41,7 +42,7 @@ import { stub } from "sinon";
 import { AsyncTest } from "../../test/fixture.js";
 import { AsyncAction, AsyncOperationAction, AsyncWebdaAction } from "../asyncaction.model.js";
 import { AsyncJobService, AsyncJobServiceParameters } from "./asyncjobservice.service.js";
-import { Runner } from "./runner.service.js";
+import { Runner, RunnerParameters } from "./runner.service.js";
 import { ServiceRunner, ServiceRunnerParameters } from "./servicerunner.service.js";
 
 /**
@@ -802,10 +803,19 @@ class AsyncJobServiceTest extends AsyncTest {
       const again = await newJob();
       running = handle(again);
       await this.until(() => run.callCount === 2);
+      useWorkerOutput().log("INFO", "log of the first launch");
       await service.launchAction(await get(again));
+      await AsyncWebdaAction.ref(again.uuid).patch(<any>{ logs: ["log of the second launch"], _lastJobUpdate: 1 });
+      const log2 = sinon.stub(service, "log");
+      await clock.tickAsync(60000);
+      await this.until(() => log2.getCalls().some(c => /Cannot save the heartbeat/.test(c.args[1])));
+      log2.restore();
       end();
       await assert.rejects(() => running);
-      assert.strictEqual((await get(again)).status, "QUEUED");
+      const second = await get(again);
+      assert.strictEqual(second.status, "QUEUED");
+      assert.strictEqual(second._lastJobUpdate, 1);
+      assert.deepStrictEqual(second.logs, ["log of the second launch"]);
       // A job in error keeps its message
       run.callsFake(async () => {
         throw new Error("failed");
@@ -820,6 +830,43 @@ class AsyncJobServiceTest extends AsyncTest {
       await service.clearLostError("missing");
       assert.ok(log.calledWith("WARN", "Cannot remove the error of the action missing"));
     });
+  }
+
+  @test
+  async runnerWithoutRunsInWorker() {
+    let end;
+    const promise = new Promise<void>(resolve => (end = resolve));
+    class CustomRunner extends Runner {
+      /**
+       * @returns a job that runs in the worker
+       */
+      async launchAction() {
+        return { promise };
+      }
+    }
+    const runner = new CustomRunner("customRunner", new RunnerParameters().load({ actions: ["AsyncAction"] }));
+    this.registerService(runner);
+    const service = this.newService({ queue: "AsyncQueue", runners: ["LocalRunner", "WebdaRunner", "customRunner"] });
+    const log = sinon.stub(service, "log");
+    service.resolve();
+    const warnings = log.getCalls().filter(c => /does not define runsInWorker/.test(c.args[1]));
+    assert.deepStrictEqual(
+      warnings.map(c => [c.args[0], c.args[1].split(" ")[2]]),
+      [["WARN", "customRunner"]]
+    );
+    // Its answer tells it too: the job is not lost in silence
+    const event = await this.newQueuedJob();
+    // @ts-ignore
+    const running = service.handleEvent(event);
+    await this.until(async () => (await AsyncAction.ref(event.uuid).get()).__inWorker);
+    // @ts-ignore
+    await assert.rejects(() => service.handleEvent(event), /in progress in another worker/);
+    await AsyncAction.ref(event.uuid).patch(<any>{ status: "RUNNING", _lastJobUpdate: 1 });
+    // @ts-ignore
+    await service.handleEvent(event);
+    assert.strictEqual((await AsyncAction.ref(event.uuid).get()).status, "ERROR");
+    end();
+    await running;
   }
 
   @test

@@ -73,7 +73,10 @@ export class ActionMemoryLogger extends MemoryLogger {
   onMessage(msg: WorkerMessage) {
     super.onMessage(msg);
     if (!this.timeout) {
-      this.timeout = setTimeout(() => this.save(), this.logSaveDelay);
+      this.timeout = setTimeout(() => {
+        // The end of the job saves them again
+        this.save().catch(() => {});
+      }, this.logSaveDelay);
     }
   }
 
@@ -152,21 +155,16 @@ export default class ServiceRunner<T extends ServiceRunnerParameters = ServiceRu
    * Save the progress of a job, unless it was launched again since
    * @param action - the action
    * @param data - what to save
-   * @param field - the field that changes when the job is launched again
    */
-  protected async report(
-    action: AsyncAction,
-    data: Partial<AsyncAction>,
-    field: "__secretKey" | "__attempts" = "__secretKey"
-  ): Promise<void> {
+  protected async report(action: AsyncAction, data: Partial<AsyncAction>): Promise<void> {
     action.load({ ...data, _lastJobUpdate: Date.now() } as any);
     await action
       .getRepository()
       .patch(
         action.uuid,
         { ...data, _lastJobUpdate: action._lastJobUpdate } as any,
-        action[field] ? (field as any) : undefined,
-        action[field] as any
+        action.__launch ? ("__launch" as any) : undefined,
+        action.__launch as any
       );
   }
 
@@ -187,7 +185,7 @@ export default class ServiceRunner<T extends ServiceRunnerParameters = ServiceRu
     const promise = (async (action: AsyncWebdaAction | AsyncOperationAction) => {
       let logger;
       // The job does not run when this fails: it is not its error, the worker launches it again
-      await this.report(<any>action, { status: "RUNNING" }, "__attempts");
+      await this.report(<any>action, { status: "RUNNING" });
       try {
         this.log("INFO", "Job", action.uuid, "started");
         // Inject a MemoryLogger to capture and report any logs
@@ -195,7 +193,7 @@ export default class ServiceRunner<T extends ServiceRunnerParameters = ServiceRu
           useApplication()?.getWorkerOutput() || useWorkerOutput(),
           action.logLevel,
           useDynamicService<AsyncJobService>(info.JOB_ORCHESTRATOR)?.getParameters().logsLimit || 5000,
-          action,
+          { patch: data => this.report(<any>action, data) },
           this.parameters.logSaveDelay,
           this.parameters.logFormat
         );

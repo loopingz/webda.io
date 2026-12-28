@@ -143,6 +143,12 @@ export default class AsyncAction extends CoreModel {
   public __attempts?: number;
 
   /**
+   * Changes each time the job is queued or launched, an earlier launch cannot save anything anymore
+   * @serverOnly
+   */
+  public __launch?: string;
+
+  /**
    * The job runs in the worker that launched it, and stops with it
    * @serverOnly
    */

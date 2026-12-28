@@ -61,6 +61,11 @@ does not see the key. The service account of the application needs the right to 
 
 In `jobResources`, use the variable of the container: a `${JOB_SECRET_KEY}` template writes the key in the resource.
 
+The default Job runs as the user 1000 (`node` in the Node.js images), not root, without privilege escalation nor
+capabilities; its volumes belong to the group 1000. It gets the token of the service account only when the application has a `KubernetesStore`,
+`KubernetesOperator` or `KubernetesClusterService` without a `config` of its own. For anything else (another user, a
+volume, a service account), give the whole Job in `jobResources`: it is used as is.
+
 ### KnativeDeployer (Knative Serving / Cloud Run)
 
 A deployment unit generating and applying a `serving.knative.dev/v1` Service for the application image,
@@ -98,6 +103,9 @@ webda -d production knative delete --yes
 | `minScale` / `maxScale` / `target` | number           | `0` / — / —         | Autoscaling annotations                                                                            |
 | `containerConcurrency`             | number           | `0`                 | Concurrent requests per replica, `0` for unlimited                                                 |
 | `env` / `envFrom` / `resources`    | object           | `{}` / `[]` / —     | Container settings                                                                                 |
+| `securityContext`                  | object           | unprivileged        | Merged over the default: user 1000, not root, no privilege escalation, no capability               |
+| `automountServiceAccountToken`     | boolean          | when needed         | Token of the service account in the pods, by default when a service uses the Kubernetes API        |
+| `visibility`                       | string           | `public`            | `cluster-local` keeps the Service off the external ingress                                         |
 | `port` / `healthPath`              | number / string  | `8080` / `/healthz` | Listening port (injected as `PORT`) and readiness probe path (enabled through `WEBDA_HEALTH_PATH`) |
 | `traffic`                          | array            | latest 100%         | Traffic split between revisions                                                                    |
 | `revisionSuffix`                   | string           | `${git.short}`      | Deterministic revision names                                                                       |
@@ -165,9 +173,15 @@ key is the resource name (a lowercase DNS subdomain: a composite key needs `-` o
 stored fields its `spec`, the `statusFields` its `status`. Writes are optimistic (`resourceVersion`, retried on
 conflict); `=` and `IN` on `labelFields` are filtered by the API server, the rest of a query in memory.
 
-`webda kubernetes crd export --target ./crds` writes the definitions to apply, or set `installCrds: true` to create
-them at init (needs the rights on `customresourcedefinitions`). `webda kubernetes rbac export --target ./rbac.yaml`
-writes the Roles, ClusterRole and bindings the stores and operators need.
+The `spec` is read as the input of a user: the fields a client cannot write (`@readOnly`, `@serverOnly`, behaviors,
+`getProtectedAttributes()`) are stored in the `status` and ignored, with a warning, in the `spec`. Give the right to update
+`<plural>/status` to the application only.
+
+`webda kubernetes crd export --target ./crds` writes the definitions to apply; `webda kubernetes crd install` applies them
+from a Job, and `installCrds: true` at init (needs the rights on `customresourcedefinitions`).
+`webda kubernetes rbac export --target ./rbac.yaml --serviceAccount my-app` writes the service account (`webda` by default),
+Roles, ClusterRole and bindings the stores and operators need. The rights to install the definitions go to another account
+(`--installServiceAccount`).
 
 | Parameter                      | Default                           | Description                                                                                 |
 | ------------------------------ | --------------------------------- | ------------------------------------------------------------------------------------------- |
@@ -177,6 +191,7 @@ writes the Roles, ClusterRole and bindings the stores and operators need.
 | `scope`                        | `Namespaced`                      | `Namespaced` or `Cluster`                                                                   |
 | `labelFields`                  | `{}`                              | Fields mirrored as labels, by model                                                         |
 | `statusFields`                 | `{}`                              | Fields written through the status subresource, by model                                     |
+| `serverFieldsFromSpec`         | `false`                           | Migration only: read the server fields of earlier versions in the spec                      |
 | `installCrds`                  | `false`                           | Create or update the definitions at init                                                    |
 | `maxRetries`                   | `5`                               | Attempts of a read-modify-write on conflicts                                                |
 | `watch`                        | `false`                           | Emit the repository events of the changes made by others (kubectl, GitOps, another replica) |
@@ -223,8 +238,12 @@ CRD of a model with a `reconcile` method gets a status subresource with `observe
 
 - `reconcile()` is called when the spec changes (`metadata.generation`), on resync (`resyncPeriod`, 5 min) and again
   after a failure (exponential backoff up to `maxBackoff`). Status-only changes, its own included, are not reconciled.
-- The status gets `observedGeneration` and a `Ready` condition (`Reconciled`, or `ReconcileError` with the message).
+- The status gets `observedGeneration` and a `Ready` condition (`Reconciled` or `ReconcileError`). The
+  message has the text of an error made for the user (a `WebdaError` with a 4xx status), else an identifier to find it
+  in the log.
 - With `finalizer`, it is added to the objects and `finalize()` runs before the API server deletes them.
+- The model of a resource is recorded in `status.webdaModel` when it is first seen: changing its `webda.io/model`
+  annotation afterwards is reported in a condition and ignored.
 - With `leaderElection` (default), only the replica holding the `coordination.k8s.io` Lease reconciles: the service
   account needs `get`, `create` and `update` on `leases`, and `get`, `list`, `watch`, `update` on the resources and
   their status.

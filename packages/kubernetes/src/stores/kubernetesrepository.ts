@@ -1,5 +1,7 @@
 import {
+  copyClientInput,
   InvalidKeyError,
+  isUnsafeKey,
   MemoryRepository,
   ModelNotFoundError,
   StoreNotFoundError,
@@ -15,6 +17,17 @@ import { CustomResource, CustomResources, isApiStatus } from "./resources.js";
 export const TYPE_LABEL = "webda.io/model";
 /** Annotation holding the exact model identifier of a resource */
 export const TYPE_ANNOTATION = "webda.io/model";
+/**
+ * Status field holding the model a resource was created with, written by the operator: unlike the annotation, whoever
+ * can only write the resource cannot change it
+ */
+export const TYPE_STATUS = "webdaModel";
+
+/** Condition naming the server fields that the operator copied from the spec to the status */
+export const COPIED_CONDITION = "FieldsCopied";
+
+/** Fields of a stored row the spec cannot set: its model, and the envelope choosing a serializer */
+const RESERVED_FIELDS = ["__type", "$serializer"];
 
 /** Label value: at most 63 characters, alphanumeric at both ends, `-`, `_` or `.` inside */
 const LABEL_VALUE = /^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$/;
@@ -28,6 +41,20 @@ export interface KubernetesRepositoryOptions {
    */
   statusFields?: string[];
   /**
+   * Fields only the application writes (`@readOnly`, `@serverOnly`, behaviors...): stored in `status` too, and never
+   * read from `spec`, which belongs to whoever can write the resource
+   */
+  serverFields?: string[];
+  /**
+   * Read the server fields missing in `status` from `spec`, where earlier versions wrote them
+   * @default false
+   */
+  serverFieldsFromSpec?: boolean;
+  /**
+   * Called when `spec` holds fields that are not read, once per generation of a resource
+   */
+  onIgnoredFields?: (name: string, fields: string[]) => void;
+  /**
    * Fields mirrored as labels, so queries on them are filtered by the API server
    */
   labelFields?: string[];
@@ -36,6 +63,19 @@ export interface KubernetesRepositoryOptions {
    * @default 5
    */
   maxRetries?: number;
+}
+
+/** Resources whose ignored fields were reported, kept to report them once */
+const MAX_REPORTED = 1000;
+
+/**
+ * Names chosen by the author of a resource as a short text, for a status or a log
+ * @param names - the names
+ * @returns the first ones, quoted
+ */
+export function describeNames(names: string[]): string {
+  const listed = names.slice(0, 10).map(name => JSON.stringify(name.length > 63 ? `${name.slice(0, 60)}...` : name));
+  return listed.join(", ") + (names.length > listed.length ? ` and ${names.length - listed.length} more` : "");
 }
 
 /**
@@ -84,6 +124,9 @@ class PlainMemoryRepository<T extends ModelClass> extends MemoryRepository<T> {
  * model identifier is in the `webda.io/model` annotation (and label): subclasses share the resources of their root
  * model. Resources without it (created with kubectl) belong to the root model.
  *
+ * The `spec` is the input of whoever can write the resource: the fields only the application writes are stored in the
+ * `status`, protected by the rights on the status subresource, and ignored in the `spec`.
+ *
  * Writes are optimistic: a read-modify-write (update, patch, increments, collections...) replaces the resource with
  * the `resourceVersion` it read and retries on conflict. Each of them runs the in-memory implementation of
  * {@link MemoryRepository} on the read object, so the semantics are the same as the memory store. Queries list the
@@ -97,9 +140,13 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
   protected readonly secondKeys: boolean = false;
 
   /**
-   * Status fields
+   * Status fields: the configured ones and the server fields
    */
   protected statusFields: string[];
+  /** fields only the application writes */
+  protected serverFields: string[];
+  /** last generation of each resource whose ignored fields were reported */
+  protected reported = new Map<string, number | undefined>();
   /**
    * Label fields
    */
@@ -121,11 +168,13 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
     model: T,
     pks: string[],
     protected resources: CustomResources,
-    options: KubernetesRepositoryOptions = {},
+    protected options: KubernetesRepositoryOptions = {},
     separator?: string
   ) {
     super(model, pks, separator);
-    this.statusFields = options.statusFields ?? [];
+    // The key is the name of the resource
+    this.serverFields = (options.serverFields ?? []).filter(field => !pks.includes(field));
+    this.statusFields = [...new Set([...(options.statusFields ?? []), ...this.serverFields])];
     this.labelFields = options.labelFields ?? [];
     this.maxRetries = options.maxRetries ?? 5;
   }
@@ -175,6 +224,11 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
       if (spec[field] !== undefined) status[field] = spec[field];
       delete spec[field];
     }
+    // Not read, but one can be the only copy of a value of an earlier version, or used by one still running
+    const former = this.specOf(current);
+    for (const field of this.serverFields) {
+      if (field in former) spec[field] = former[field];
+    }
     const labels: Record<string, string> = { ...current?.metadata.labels };
     const annotations: Record<string, string> = { ...current?.metadata.annotations };
     if (type) {
@@ -203,12 +257,155 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
   }
 
   /**
-   * Model identifier of a resource
+   * Model identifier of a resource: the one the operator recorded, else the annotation
    * @param resource - the resource
    * @returns the identifier, undefined when the resource has none
    */
   protected typeOf(resource: CustomResource): string | undefined {
-    return resource.metadata.annotations?.[TYPE_ANNOTATION];
+    return this.recordedType(resource) ?? resource.metadata.annotations?.[TYPE_ANNOTATION];
+  }
+
+  /**
+   * Current identifier of the model a type names, among the ones sharing the resources
+   * @param type - the type, undefined for a resource without annotation
+   * @returns the identifier, the one of the root model without type, undefined for another model
+   */
+  canonicalType(type?: string): string | undefined {
+    const root: any = this.getTableRoot() ?? this.model;
+    const resolver = this.typeResolver();
+    if (!resolver.belongsToModel(root, type, root)) return undefined;
+    const clazz: any = type === undefined ? root : resolver.resolveStoredType(type);
+    // A type naming an ancestor of the root belongs to the root
+    return (clazz.prototype instanceof root ? clazz : root).Metadata.Identifier;
+  }
+
+  /**
+   * Model identifier the operator recorded when it first saw a resource
+   * @param resource - the resource
+   * @returns the identifier, undefined when there is none or it is not a model of these resources any more
+   */
+  recordedType(resource: CustomResource): string | undefined {
+    const recorded = resource.status?.[TYPE_STATUS];
+    return typeof recorded === "string" ? this.canonicalType(recorded) : undefined;
+  }
+
+  /**
+   * Whether a field is held out of the spec: in the name of the resource or in its status
+   * @param field - the field
+   * @returns true when it is
+   */
+  isManaged(field: string): boolean {
+    return this.pks.includes(field) || this.statusFields.includes(field);
+  }
+
+  /**
+   * Whether a field of the spec is read: neither a field of the status, nor the key, nor a name reserved to the storage
+   * @param resource - the resource
+   * @param field - the field
+   * @returns true when it is
+   */
+  protected isInput(resource: CustomResource, field: string): boolean {
+    return (
+      !RESERVED_FIELDS.includes(field) &&
+      !isUnsafeKey(field) &&
+      (!this.isManaged(field) || this.isFormerServerField(resource, field))
+    );
+  }
+
+  /**
+   * Whether a field was written in the spec by an earlier version, and is still read from there
+   * @param resource - the resource
+   * @param field - the field
+   * @returns true with `serverFieldsFromSpec`, for a server field the status does not have, until the operator records
+   * the model of the resource
+   */
+  protected isFormerServerField(resource: CustomResource, field: string): boolean {
+    return (
+      !!this.options.serverFieldsFromSpec &&
+      resource.status?.[TYPE_STATUS] === undefined &&
+      this.formerFields(resource).includes(field)
+    );
+  }
+
+  /**
+   * Server fields that a resource has in its spec, where the earlier versions wrote them, and not in its status
+   * @param resource - the resource
+   * @returns the field names
+   */
+  formerFields(resource: CustomResource): string[] {
+    const spec = this.specOf(resource);
+    return this.serverFields.filter(field => field in spec && resource.status?.[field] === undefined);
+  }
+
+  /**
+   * Copy the {@link formerFields} of a resource in its status
+   * @param resource - the resource
+   * @param conditions - its new conditions
+   * @returns the resource as stored
+   * @throws ApiException 409 when the resource changed since it was read
+   * @throws Error when the definition of the resource does not keep the fields
+   */
+  async copyFormerFields(resource: CustomResource, conditions: any[]): Promise<CustomResource> {
+    const spec = this.specOf(resource);
+    const former = Object.fromEntries(this.formerFields(resource).map(field => [field, spec[field]]));
+    return this.writeStatus(resource, { ...resource.status, ...former, conditions }, 1);
+  }
+
+  /**
+   * The spec of a resource
+   * @param resource - the resource, undefined for a new one
+   * @returns the spec, an empty object when it is not an object
+   */
+  protected specOf(resource?: CustomResource): Record<string, any> {
+    const spec = resource?.spec;
+    return spec !== null && typeof spec === "object" && !Array.isArray(spec) ? spec : {};
+  }
+
+  /**
+   * Fields of the spec that are not read: the ones only the application writes, the status fields, a key that is not the
+   * name of the resource and the names reserved to the storage. The server fields left by an
+   * earlier version are not reported: the same value as in the status, or a resource whose fields were copied.
+   * @param resource - the resource
+   * @returns the field names
+   */
+  ignoredFields(resource: CustomResource): string[] {
+    const spec = this.specOf(resource);
+    const key = this.parseUID(resource.metadata.name, true) as Record<string, any>;
+    const copied = resource.status?.conditions?.some?.((c: any) => c.type === COPIED_CONDITION);
+    return Object.keys(spec).filter(
+      field =>
+        !this.isInput(resource, field) &&
+        !(this.pks.includes(field) && String(spec[field]) === String(key[field])) &&
+        !(
+          this.serverFields.includes(field) &&
+          (copied || JSON.stringify(spec[field]) === JSON.stringify(resource.status?.[field]))
+        )
+    );
+  }
+
+  /**
+   * The object data the author of a resource gives: its spec without the {@link ignoredFields}
+   * @param resource - the resource
+   * @returns a copy of the data
+   */
+  toInput(resource: CustomResource): Record<string, any> {
+    return copyClientInput(
+      Object.fromEntries(Object.entries(this.specOf(resource)).filter(([field]) => this.isInput(resource, field)))
+    );
+  }
+
+  /**
+   * Report the ignored fields of a resource, once per generation
+   * @param resource - the resource
+   */
+  protected reportIgnoredFields(resource: CustomResource): void {
+    const { name, generation } = resource.metadata;
+    if (!this.options.onIgnoredFields || (this.reported.has(name) && this.reported.get(name) === generation)) return;
+    const fields = this.ignoredFields(resource);
+    if (!fields.length) return;
+    if (this.reported.size >= MAX_REPORTED) this.reported.clear();
+    this.reported.set(name, generation);
+    this.options.onIgnoredFields(name, fields);
   }
 
   /**
@@ -232,9 +429,10 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
    */
   toRow(resource: CustomResource): Record<string, any> {
     const type = this.typeOf(resource);
+    const status = this.statusFields.filter(field => !this.isFormerServerField(resource, field));
     return {
-      ...resource.spec,
-      ...Object.fromEntries(this.statusFields.map(field => [field, resource.status?.[field]])),
+      ...this.toInput(resource),
+      ...Object.fromEntries(status.map(field => [field, resource.status?.[field]])),
       ...(this.parseUID(resource.metadata.name, true) as object),
       ...(type ? { __type: type } : {})
     };
@@ -243,10 +441,12 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
   /**
    * Convert a custom resource to the model instance
    * @param resource - the resource
+   * @param type - the model identifier, the one of the resource by default
    * @returns the model instance
    */
-  fromResource(resource: CustomResource): InstanceType<T> {
-    return this.deserialize(JSON.stringify(this.toRow(resource)));
+  fromResource(resource: CustomResource, type: string | undefined = this.typeOf(resource)): InstanceType<T> {
+    this.reportIgnoredFields(resource);
+    return this.deserialize(JSON.stringify({ ...this.toRow(resource), ...(type ? { __type: type } : {}) }));
   }
 
   /**
@@ -271,8 +471,9 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
    * Write an object over the resource it was read from: spec, labels and annotations with the read resourceVersion,
    * then the status
    *
-   * Once the spec is written, the status is written with the latest resourceVersion: a concurrent status change is
-   * overwritten. Without a spec change, the status alone is conditioned on the read resourceVersion.
+   * After the spec, the status is written with the latest resourceVersion: a concurrent change of the same status field
+   * is overwritten. Without a spec change, it is written with the read one. When the status cannot be written, the spec
+   * is put back.
    * @param current - the resource read
    * @param item - the new object
    * @throws ApiException 409 when the resource changed since it was read
@@ -288,14 +489,62 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
       written = await this.resources.replace({ ...main, status: current.status });
     }
     if (!this.statusFields.length || JSON.stringify(status) === JSON.stringify(current.status ?? {})) return;
+    try {
+      await this.writeStatus(written, status, written === current ? 1 : this.maxRetries);
+    } catch (err) {
+      if (written !== current) await this.restore(current, written).catch(() => {});
+      throw err;
+    }
+  }
+
+  /**
+   * Put back a resource whose status could not be written, unless somebody changed it since
+   * @param previous - the resource before the write
+   * @param written - the resource as written
+   */
+  protected async restore(previous: CustomResource, written: CustomResource): Promise<void> {
+    const latest = await this.resources.get(previous.metadata.name);
+    if (JSON.stringify(latest.spec) !== JSON.stringify(written.spec)) return;
+    const { resourceVersion } = latest.metadata;
+    await this.resources.replace({ ...previous, metadata: { ...previous.metadata, resourceVersion } });
+  }
+
+  /**
+   * Write the status fields of a resource, over the ones another writer changed meanwhile
+   * @param written - the resource
+   * @param status - its new status
+   * @param attempts - attempts on conflicts
+   * @returns the resource as stored
+   * @throws Error when the definition of the resource does not keep the fields
+   */
+  protected async writeStatus(
+    written: CustomResource,
+    status: Record<string, any>,
+    attempts: number
+  ): Promise<CustomResource> {
+    const outdated = () =>
+      new Error(
+        `The CustomResourceDefinition ${this.resources.type.plural}.${this.resources.type.group} does not keep the status ` +
+          "fields of the model: apply the one of `webda kubernetes crd export`"
+      );
+    const before = written.status ?? {};
+    const changed = [...new Set([...Object.keys(before), ...Object.keys(status)])].filter(
+      field => JSON.stringify(before[field]) !== JSON.stringify(status[field])
+    );
     for (let attempt = 1; ; attempt++) {
+      let stored: CustomResource;
       try {
-        await this.resources.replaceStatus({ ...written, status });
-        return;
+        // An undefined field is not sent: it is removed
+        const fields = Object.fromEntries(changed.map(field => [field, status[field]]));
+        stored = await this.resources.replaceStatus({ ...written, status: { ...written.status, ...fields } });
       } catch (err) {
-        if (!isApiStatus(err, 409) || attempt >= this.maxRetries || written === current) throw err;
-        written = await this.resources.get(current.metadata.name);
+        if (isApiStatus(err, 404) && (await this.exists(written.metadata.name))) throw outdated();
+        if (!isApiStatus(err, 409) || attempt >= attempts) throw err;
+        written = await this.resources.get(written.metadata.name);
+        continue;
       }
+      if (changed.some(field => status[field] !== undefined && stored.status?.[field] === undefined)) throw outdated();
+      return stored;
     }
   }
 
@@ -416,7 +665,13 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
       throw err;
     }
     if (status && Object.keys(status).length) {
-      await this.resources.replaceStatus({ ...created, status });
+      try {
+        await this.writeStatus(created, status, this.maxRetries);
+      } catch (err) {
+        // Not left without the fields only the application writes, like its owner
+        await this.resources.delete(created.metadata.name).catch(() => {});
+        throw err;
+      }
     }
     return item;
   }

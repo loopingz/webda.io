@@ -71,7 +71,7 @@ Configure one cluster service. `useCluster()` returns the first `ClusterService`
 | `instanceId`    | `<HOSTNAME or hostname()>-<pid>-<random>` | Identity of this instance, unique per process                 |
 | `leaseName`     | `leader`                                  | Name of the lease: one election per name                      |
 
-`KubernetesClusterService` also takes `namespace` (default: `POD_NAMESPACE`, else the namespace of the pod's service account, else `default`) and the client parameters `config`, `context` and `timeout`. Its service account needs `get`, `create` and `update` on `leases`.
+`KubernetesClusterService` also takes `namespace` (default: `POD_NAMESPACE`, else the namespace of the pod's service account, else `default`) and the client parameters `config`, `context` and `timeout`. Its service account needs `get`, `create` and `update` on `leases`: `webda kubernetes rbac export` limits them to its Lease (set `namespace`, or `POD_NAMESPACE`, for the export to know it).
 
 ## Failover
 

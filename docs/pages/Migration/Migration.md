@@ -263,6 +263,35 @@ What changes with it:
 - `InvitationService` refuses to start when its `attribute`, or its `mapAttribute` on the user, can be set by a client,
   and when its pending invitations can be read by one: see [Invitations](#invitations).
 
+## Hooks of the models
+
+Webda 3 called methods of a model when it was read, checked or written. Webda 4 never calls them: a model that still
+declares one compiles, and an attribute it hid, a write it refused or a value it filled no longer is. The build and the
+start of the application now warn about each one, with the model and what replaces it. Replace the ones that protect
+something before you deploy:
+
+| Webda 3                             | Webda 4                                                                                                                                          |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `attributePermission(..., "WRITE")` | static [`getProtectedAttributes(context)`](../Modules/models/Permissions.md#per-caller-field-rules): it knows the caller, not the object         |
+| `attributePermission(..., "READ")`  | [`toDTO()`](../Modules/models/Permissions.md#exposing-fields-conditionally--dto-pattern), or `@serverOnly` for an attribute that no client reads |
+| `validate()`                        | the schema, `canAct()`, or a listener of `Create`, `Update` and `Patch`: the write is refused when it throws                                     |
+| `_onSave()`, `_onSaved()`           | listeners of `Create` and `Created`; `prepareCreate(context)` when a client creates the object                                                   |
+| `_onUpdate()`, `_onUpdated()`       | listeners of `Update` and `Patch`, of `Updated` and `Patched`                                                                                    |
+| `_onDelete()`, `_onDeleted()`       | listeners of `Delete` and `Deleted`                                                                                                              |
+| `_onGet()`                          | nothing is called when an object is read; `toDTO()` for what a client reads                                                                      |
+| `toStoredJSON()`                    | `@serverOnly` for what clients must not read, or a serializer for another stored form                                                            |
+
+The listeners are the ones of the repository: `useRepository(Note).on("Create", async ({ object }) => { ... })`, see
+[Events](../Modules/core/Events.md#repository-events). A listener on a model does not receive the events of a subclass
+that has its own repository.
+
+Two methods that remain do less: `load(data)` assigns every attribute, those starting with `_` included, and
+`toJSON()` returns every attribute. Neither applies a permission: do not give them the input of a client, nor send
+their result to one.
+
+An operation (`@Action`, `@Operation`) named like a former hook is called and not reported. Rename another method of
+yours that has one of these names, such as a `validate()` that your code calls itself, to remove the warning.
+
 ## `ref.get()` on a missing object
 
 Webda 3 returned `undefined` from `Model.ref(key).get()` and `link.get()` when the object did not exist. Webda 4
@@ -2205,6 +2234,7 @@ For existing resources with such fields in their `spec`:
    never reconciled. Save each of these objects once, else their fields are read as absent, with only a warning in the log:
    `for await (const object of repository.iterate("")) await object.save()`. For a resource never reconciled, do it before
    the operator starts.
+
 3. Remove the parameter when nothing is left to copy, for every model and in each namespace: each operator only counts the
    resources of its models, in its namespace. The deprecated fields can then be removed from the `spec`.
 
@@ -2255,7 +2285,7 @@ new file has a dedicated account, `webda` unless `--serviceAccount` names anothe
 **What is already applied keeps the former rights until you remove it.** For an existing deployment, without interruption:
 
 1. Export under another name, `webda kubernetes rbac export --serviceAccount my-app --serviceAccountNamespace <namespace>
-   --name my-app`, and apply the file. It creates the account. Give it the rights that you had added yourself to `default`: the file
+--name my-app`, and apply the file. It creates the account. Give it the rights that you had added yourself to `default`: the file
    has the ones of the stores, operators and `KubernetesClusterService`, not the `create` and `delete` on
    `jobs`, and the `create` on `secrets`, of a `KubeRunner`.
 2. Set `serviceAccountName: my-app` on the pods of the application, its CronJobs included

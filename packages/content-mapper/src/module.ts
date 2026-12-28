@@ -683,6 +683,51 @@ function timestampWarnings(declaration: ClassDeclaration, fileName: string): str
 }
 
 /**
+ * The methods of a model that Webda 3 called and that nothing calls anymore, with what replaces them
+ *
+ * `@webda/core` has the same list, to warn when the application starts.
+ */
+export const FORMER_MODEL_HOOKS: Readonly<Record<string, string>> = {
+  attributePermission: "getProtectedAttributes(context) for the writes and toDTO() for the reads",
+  validate: "the schema, canAct(), or a listener of Create, Update and Patch that throws",
+  _onSave: "a listener of Create, or prepareCreate(context) when a client creates the object",
+  _onSaved: "a listener of Created",
+  _onUpdate: "a listener of Update and Patch",
+  _onUpdated: "a listener of Updated and Patched",
+  _onGet: "toDTO() for what a client reads, nothing is called for the others",
+  _onDelete: "a listener of Delete",
+  _onDeleted: "a listener of Deleted",
+  toStoredJSON: "@serverOnly for what clients must not read, or a serializer for another stored form"
+};
+
+/**
+ * The methods a model declares under the name of a Webda 3 hook: they compile, and what they protected is open.
+ * An operation of that name is called, it is not reported.
+ * @param ctx - analysis context
+ * @param declaration - the model class
+ * @param fileName - its file, for the message
+ * @returns one warning per method
+ */
+function formerHookWarnings(ctx: AnalysisContext, declaration: ClassDeclaration, fileName: string): string[] {
+  const warnings: string[] = [];
+  for (const member of declaration.members) {
+    const { name, modifiers = [], initializer } = member as any;
+    const hook: unknown = name?.text;
+    if (typeof hook !== "string" || !Object.hasOwn(FORMER_MODEL_HOOKS, hook)) continue;
+    const callable =
+      is.isMethodDeclaration(member) ||
+      (initializer && [SyntaxKind.ArrowFunction, SyntaxKind.FunctionExpression].includes(initializer.kind));
+    if (!callable || modifiers.some((modifier: Node) => modifier.kind === SyntaxKind.StaticKeyword)) continue;
+    if (hasOperationDecorator(ctx, member)) continue;
+    warnings.push(
+      `${fileName}: ${declaration.name!.text}.${hook}() is a hook of Webda 3 that is never called. ` +
+        `Use ${FORMER_MODEL_HOOKS[hook]}`
+    );
+  }
+  return warnings;
+}
+
+/**
  * The attributes of a model tagged `@createdAt` and `@updatedAt`, its own and inherited, read from its stored
  * schema.
  * @param stored - the `Stored` schema of the model
@@ -2622,6 +2667,7 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
       if (!entry) continue;
       warnings.push(...visibilityWarnings(declaration, object.fileName, true));
       warnings.push(...timestampWarnings(declaration, object.fileName));
+      warnings.push(...formerHookWarnings(ctx, declaration, object.fileName));
       try {
         entry.Schemas = generateModelSchemas(declaration, {
           project: ctx.project,

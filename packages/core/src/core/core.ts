@@ -19,6 +19,7 @@ import { getFeatureFlagRules } from "../services/featureflags.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import { useApplication, useModel, useModelId } from "../application/hooks.js";
 import { checkModelRestrictions, warnUnbuiltReplacements } from "../models/restrict.js";
+import { warnFormerModelHooks } from "../application/formerhooks.js";
 import { Modda } from "../services/iservice.js";
 import type { Service } from "../services/service.js";
 import { InstanceCache } from "../cache/cache.js";
@@ -561,6 +562,7 @@ export class Core implements ICore {
     const models = Object.values(useApplication<Application>().getModels());
     checkModelRestrictions(models);
     warnUnbuiltReplacements(models);
+    warnFormerModelHooks(models);
     // Decrypt the configuration secrets before any service reads them
     await this.decryptConfiguration();
     this.refuseMaskedSecrets();

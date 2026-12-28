@@ -58,6 +58,7 @@ import { useCore } from "../core/hooks.js";
 function makeServiceStub(overrides: Partial<Record<string, any>> = {}): any {
   return {
     store: sinon.stub().resolves(),
+    checkBinariesCount: sinon.stub(),
     delete: sinon.stub().resolves(),
     get: sinon.stub().resolves(Readable.from(Buffer.from("payload"))),
     putRedirectUrl: sinon.stub().resolves({ url: "https://signed.example/up" }),
@@ -1788,6 +1789,96 @@ class BinaryServiceUnitTest extends WebdaApplicationTest {
       () => svc.uploadSuccess(target, "x", file),
       (err: Error) => /Invalid file object.*garbage/.test(err.message)
     );
+  }
+
+  /**
+   * A collection attribute holds at most the `@maxItems` its model declares, `maxBinaries` of the service otherwise:
+   * a new binary is refused before anything is stored or signed, and again when it is linked.
+   */
+  @test
+  async collectionHoldsALimitedNumberOfBinaries() {
+    const svc = this.makeService();
+    assert.strictEqual(svc.getParameters().maxBinaries, 100);
+    assert.strictEqual(new BinaryParameters().load({ maxBinaries: 7 }).maxBinaries, 7);
+    const info = (hash: string): any => ({ hash, size: 1, name: hash, mimetype: "t" });
+    const patches: any[] = [];
+    /**
+     * @param maxItems - `@maxItems` of the attribute, if declared
+     * @param items - stored items
+     * @returns a model instance holding a collection
+     */
+    const holder = (maxItems: number | undefined, items: any[]): any => ({
+      constructor: {
+        Metadata: {
+          Relations: { behaviors: [{ attribute: "items", behavior: "Webda/BinariesImpl" }] },
+          Schemas: { Stored: { properties: { items: { type: "array", maxItems } } } }
+        }
+      },
+      getUUID: () => "u",
+      items,
+      patch: async (data: any) => {
+        patches.push(data);
+      }
+    });
+    assert.strictEqual(svc.getMaxBinaries(holder(2, []), "items"), 2);
+    assert.strictEqual(svc.getMaxBinaries(holder(undefined, []), "items"), 100);
+    assert.strictEqual(svc.getMaxBinaries({ getUUID: () => "u" } as any, "items"), 100);
+    svc.checkBinariesCount(holder(2, []), "items", 1);
+    assert.throws(
+      () => svc.checkBinariesCount(holder(2, []), "items", 2),
+      (err: any) => err instanceof WebdaError.BadRequest && /'items' holds at most 2/.test(err.message)
+    );
+
+    // Linking: the stored value is what counts
+    const full = holder(2, [info("a"), info("b")]);
+    await assert.rejects(() => svc.uploadSuccess(full, "items", info("c")), WebdaError.BadRequest);
+    assert.deepStrictEqual(patches, []);
+    await svc.uploadSuccess(full, "items", info("a"));
+    assert.strictEqual(patches.pop().items.length, 2);
+    svc.getParameters().maxBinaries = 3;
+    const byService = holder(undefined, [info("a"), info("b")]);
+    await svc.uploadSuccess(byService, "items", info("c"));
+    assert.strictEqual(patches.pop().items.length, 3);
+    byService.items = [info("a"), info("b"), info("c")];
+    await assert.rejects(() => svc.uploadSuccess(byService, "items", info("d")), WebdaError.BadRequest);
+
+    // The actions refuse before the content is stored, an upload address signed or an upload completed
+    const stubs = {
+      getFile: sinon.stub(svc, "getFile").resolves(
+        Object.assign(new MemoryBinaryFile(Buffer.from("hello"), { name: "h.txt", mimetype: "text/plain", size: 5 }), {
+          hash: "abc",
+          challenge: "wb-abc"
+        }) as any
+      ),
+      putRedirectUrl: sinon.stub(svc, "putRedirectUrl").resolves({ url: "https://signed.example/up" } as any),
+      completeUpload: sinon.stub(svc, "completeUpload").resolves()
+    };
+    const collection = makeBinaries({ instance: full, attribute: "items" }, svc);
+    collection.push(info("a"), info("b"));
+    await runWithCtx({}, async () => {
+      await assert.rejects(() => collection.attach(), WebdaError.BadRequest);
+      await assert.rejects(
+        () => collection.attachChallenge({ hash: "0c", challenge: "0d" } as any),
+        WebdaError.BadRequest
+      );
+      await assert.rejects(() => collection.complete("0c"), WebdaError.BadRequest);
+      // A binary the collection already holds is still acknowledged
+      assert.strictEqual(await collection.attachChallenge({ hash: "a", challenge: "0d" } as any), undefined);
+      await collection.complete("a");
+    });
+    assert.strictEqual(svc.storeStub.callCount, 0);
+    assert.strictEqual(stubs.putRedirectUrl.callCount, 0);
+    assert.strictEqual(stubs.completeUpload.callCount, 0);
+    assert.strictEqual(collection.length, 2);
+    // Below the limit the actions go through
+    const room = makeBinaries({ instance: holder(4, []), attribute: "items" }, svc);
+    room.push(info("a"), info("b"));
+    await runWithCtx({}, async () => {
+      await room.attach();
+      await room.complete("0c");
+    });
+    assert.strictEqual(svc.storeStub.callCount, 1);
+    assert.strictEqual(stubs.completeUpload.callCount, 1);
   }
 
   /**

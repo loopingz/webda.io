@@ -74,6 +74,8 @@ export class Post extends Model {
 
   /**
    * Additional images for the post, stored as an array of binaries with width and height metadata. This shows how to manage multiple related binary files in a model.
+   *
+   * @maxItems 20
    */
   images: Binaries<{ width: number; height: number }>;
 

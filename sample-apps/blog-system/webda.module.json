@@ -546,6 +546,7 @@
               "items": {
                 "$ref": "#/definitions/StoredBinaryInfo%3C%7B%20width%3A%20number%3B%20height%3A%20number%3B%20%7D%3E"
               },
+              "maxItems": 20,
               "readOnly": true,
               "type": "array"
             },
@@ -857,6 +858,7 @@
               "items": {
                 "$ref": "#/definitions/StoredBinaryInfo%3C%7B%20width%3A%20number%3B%20height%3A%20number%3B%20%7D%3E"
               },
+              "maxItems": 20,
               "readOnly": true,
               "type": "array"
             },

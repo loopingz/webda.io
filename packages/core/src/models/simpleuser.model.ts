@@ -9,6 +9,9 @@ import { User } from "./user.model.js";
  * models
  */
 export class SimpleUser extends User {
+  /** The rights that an administrator gives or removes, with the attributes of {@link User} */
+  static WriteProtectedAttributes: readonly string[] = [...User.WriteProtectedAttributes, "_groups", "_roles"];
+
   /** Create a new SimpleUser
    * @param data - initial data
    */

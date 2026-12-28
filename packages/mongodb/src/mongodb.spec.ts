@@ -17,7 +17,9 @@ import {
   JoinedKeyRecord,
   checkStoredTypes,
   checkTimestamps,
-  WebdaApplicationTest
+  WebdaApplicationTest,
+  checkAccountWrites,
+  checkProtectedWrites
 } from "@webda/core/lib/test";
 import {
   EventRepository,
@@ -28,7 +30,10 @@ import {
   ScanLimitError,
   StoreNotFoundError,
   UpdateConditionFailError,
-  useModel
+  useModel,
+  User,
+  Ident,
+  SimpleUser
 } from "@webda/core";
 import { MongoParameters, MongoRepository, MongoStore, likeToMongoRegex, mapExpression } from "./mongodb.service.js";
 
@@ -556,6 +561,19 @@ export class MongoStoreTest extends WebdaApplicationTest {
       native: true
     });
     await collection.deleteMany({});
+  }
+
+  @test({ timeout: 120000 })
+  async accountWrites() {
+    await checkAccountWrites(
+      { User, SimpleUser, Ident },
+      (model, primaryKey) => new MongoRepository(model, primaryKey, () => this.store._connect()) as any
+    );
+  }
+
+  @test
+  async protectedWrites() {
+    await checkProtectedWrites(model => new MongoRepository(model, ["uuid"], () => this.store._connect()) as any);
   }
 
   @test

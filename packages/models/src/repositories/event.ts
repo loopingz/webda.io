@@ -16,6 +16,7 @@ import type {
 import type { QueryMonitorOptions } from "./monitoring.js";
 import { WEBDA_TEST } from "./repository.js";
 import { getTimestamps } from "../timestamps.js";
+import { copiedPatches, protectedWrite, rememberProtected } from "../protectedwrites.js";
 
 /**
  * Repository decorator that wraps another repository with event emission.
@@ -320,6 +321,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
       () => this.repository.query(query),
       r => ({ count: r.results.length, paginated: !!r.continuationToken })
     );
+    res.results.forEach(rememberProtected);
     await this.emit("Queried", { ...res, query } as any);
     return res;
   }
@@ -358,7 +360,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
           break;
         }
         count++;
-        yield step.value;
+        yield rememberProtected(step.value);
       }
     } finally {
       if (!completed && iterator.return) {
@@ -618,12 +620,12 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
   /** @override */
   async get(primaryKey: PrimaryKeyType<InstanceType<T>>): Promise<Helpers<InstanceType<T>>> {
     await this.checkExistingKey(primaryKey);
-    return this.onRecord(primaryKey, repository => repository.get(primaryKey));
+    return rememberProtected(await this.onRecord(primaryKey, repository => repository.get(primaryKey)));
   }
 
   /** @override */
   async getMany(primaryKeys: PrimaryKeyType<InstanceType<T>>[]): Promise<(Helpers<InstanceType<T>> | undefined)[]> {
-    return this.repository.getMany(primaryKeys);
+    return (await this.repository.getMany(primaryKeys)).map(rememberProtected);
   }
 
   /**
@@ -644,7 +646,9 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     const object_id = this.getPrimaryKey(item);
     this.checkKey(item);
     await this.emit("Create", { object_id, object: item } as any);
+    const { written } = protectedWrite(item);
     const res = await this.createRecord(item as Helpers<InstanceType<T>>, save);
+    if (save !== false) written(res);
     await this.emit("Created", { object_id, object: res } as any);
     return res;
   }
@@ -667,14 +671,22 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
       // A plain patch is copied, to leave the one of the caller as given. A model (`upsert` patches with the
       // object itself) is set in place: a copy would lose what its accessors hold
       const plain = [Object.prototype, null].includes(Object.getPrototypeOf(data));
-      data = this.stampUpdate(plain ? { ...data } : data);
+      const copy = plain ? { ...data } : data;
+      if (plain) copiedPatches.set(data, copy);
+      data = this.stampUpdate(copy);
     }
     await this.emit("Patch", { object_id: primaryKey, object: data } as any);
-    await this.onRecord(primaryKey, repository => repository.patch(primaryKey, data, _conditionField, _condition));
+    // The object itself, saved: a patch with other data writes all of them
+    const whole =
+      (data?.constructor as any)?.WriteProtectedAttributes?.length &&
+      this.getUID(data) === this.getUID(primaryKey as any);
+    const { data: patch, written } = whole ? protectedWrite(data) : { data, written: () => {} };
+    await this.onRecord(primaryKey, repository => repository.patch(primaryKey, patch, _conditionField, _condition));
+    written();
     if (!this.events.get("Patched")?.size) {
       return;
     }
-    const object = await this.onRecord(primaryKey, repository => repository.get(primaryKey));
+    const object = rememberProtected(await this.onRecord(primaryKey, repository => repository.get(primaryKey)));
     await this.emit("Patched", { object_id: primaryKey, object, patch: data } as any);
   }
   /**
@@ -689,7 +701,9 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     await this.checkExistingKey(data);
     this.stampUpdate(data);
     await this.emit("Update", { object_id: this.getPrimaryKey(data), object: data } as any);
+    const { written } = protectedWrite(data);
     await this.onRecord(data, repository => repository.update(data, conditionField, condition));
+    written();
     await this.emit("Updated", { object_id: this.getPrimaryKey(data), object: data } as any);
   }
   /**

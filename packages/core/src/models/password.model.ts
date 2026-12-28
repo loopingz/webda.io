@@ -6,8 +6,15 @@ import { Throttled } from "../errors/mfa.js";
 import { Action } from "./decorator.js";
 import { useDynamicService } from "../core/hooks.js";
 import { useContext } from "../contexts/execution.js";
-import { countAttempt, networkPrefix, uncountAttempt, type ThrottleParameters } from "../utils/throttle.js";
+import {
+  countAttempt,
+  isConditionFailure,
+  networkPrefix,
+  uncountAttempt,
+  type ThrottleParameters
+} from "../utils/throttle.js";
 import type { User } from "./user.model.js";
+import { markChanged, saveWhen } from "@webda/models";
 
 /** Rule a candidate password must satisfy */
 export interface PasswordPolicy {
@@ -489,10 +496,19 @@ export class Password {
    * @param network - network of the client (see `networkPrefix`)
    * @param current - current password
    * @param next - new password
+   * @param unchanged - other values the stored user must still hold, by attribute (dotted for a nested one): what the
+   *   caller changed on the user from them, like its keys, is written with the password
    * @throws Throttled when the current password was checked too many times
+   * @throws Conflict when the password, or one of these values, was changed by another request meanwhile
    */
-  async changeFrom(network: string, current: string, next: string): Promise<void> {
+  async changeFrom(
+    network: string,
+    current: string,
+    next: string,
+    unchanged: Record<string, unknown> = {}
+  ): Promise<void> {
     const user: any = this.getUser();
+    const changedAt = user?.__credentialChangedAt;
     const counted = { ...user };
     if (user) {
       // An undeclared counter is not loaded with the owner: its attempts would never be delayed
@@ -521,8 +537,27 @@ export class Password {
     }
     if (user) {
       user._passwordAttempts = 0;
+      // Counted in the store, not here: the value read may already be 0
+      markChanged(user, ["_passwordAttempts"]);
+      await this.saveChange(user, { __credentialChangedAt: changedAt, ...unchanged });
     }
-    await user?.save();
     await (useDynamicService("TokenService") as any)?.revokeUser?.(user?.getUUID());
+  }
+
+  /**
+   * Save the owner with its new password, only if the store still holds what the change was made from
+   * @param user - the owner
+   * @param unchanged - the values it must hold, by attribute
+   * @throws Conflict when one was changed meanwhile
+   */
+  private async saveChange(user: User, unchanged: Record<string, unknown>): Promise<void> {
+    try {
+      await saveWhen(user, Object.keys(unchanged), Object.values(unchanged));
+    } catch (err) {
+      if (isConditionFailure(err)) {
+        throw new WebdaError.Conflict("The account was changed meanwhile");
+      }
+      throw err;
+    }
   }
 }

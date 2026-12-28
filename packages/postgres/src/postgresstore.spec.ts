@@ -27,7 +27,9 @@ import {
   OwnJoinedKeyRecord,
   checkStoredTypes,
   checkTimestamps,
-  WebdaApplicationTest
+  WebdaApplicationTest,
+  checkAccountWrites,
+  checkProtectedWrites
 } from "@webda/core/lib/test";
 import {
   collect,
@@ -38,7 +40,10 @@ import {
   ScanLimitError,
   UpdateConditionFailError,
   useCore,
-  useModel
+  useModel,
+  User,
+  Ident,
+  SimpleUser
 } from "@webda/core";
 import PostgresStore, { PostgresParameters } from "./postgresstore.service.js";
 import { PostgresDialect } from "./dialect.js";
@@ -181,6 +186,22 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
   async timestamps() {
     const model = useModel("Webda/OwnerModel");
     await checkTimestamps(this.store!.getRepository(model), model);
+  }
+
+  @test({ timeout: 120000 })
+  async accountWrites() {
+    await checkAccountWrites(
+      { User, SimpleUser, Ident },
+      (model, primaryKey) =>
+        new PostgresRepository<any>(model, primaryKey, this.store!.getClient(), "smoke_idents") as any
+    );
+  }
+
+  @test
+  async protectedWrites() {
+    await checkProtectedWrites(
+      model => new PostgresRepository<any>(model, ["uuid"], this.store!.getClient(), "smoke_idents") as any
+    );
   }
 
   @test

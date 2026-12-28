@@ -14,6 +14,9 @@ import {
   registerLoginMfa,
   type IAuthenticationService,
   type IssuedTokens,
+  isConditionFailure,
+  markChanged,
+  saveWhen,
   toIssuedTokens,
   Operation,
   parseEmailAddress,
@@ -528,6 +531,24 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
   }
 
   /**
+   * Save an ident with a new owner, only if it still has the one it was read with, or none
+   * @param ident - the ident
+   * @param userId - its new owner, `undefined` to leave it as it is
+   * @returns false when another request gave it to somebody meanwhile
+   */
+  protected async giveIdent(ident: Ident, userId: string | undefined): Promise<boolean> {
+    const holder = ident.getUser()?.toString() || undefined;
+    if (userId) ident.setUser(userId);
+    try {
+      await saveWhen(ident, "_user", holder);
+      return true;
+    } catch (err) {
+      if (!isConditionFailure(err)) throw err;
+      return false;
+    }
+  }
+
+  /**
    * Link an identity to the logged user without replacing their session or issuing credentials.
    * @param identity - identity proved by a provider
    * @returns a link acknowledgement
@@ -551,8 +572,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       const vouched = identity.email && identity.emailVerified ? Ident.normalizeEmail(identity.email) : undefined;
       const emailIdent = vouched ? await this.findIdent("email", vouched) : undefined;
       if (ident) {
-        ident.setUser(userId);
-        await ident.save();
+        if (!(await this.giveIdent(ident, userId))) throw new IdentLinkedElsewhere();
       } else {
         ident = new (this.getIdentModel())({
           ...Ident.key(identity.providerUid, identity.provider),
@@ -672,15 +692,18 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     const passed = !!currentUserId && ctx.getSession().mfa === "verified";
     const waiting = linked && !passed && this.mfaState(user, identity) === "pending";
     if (ident) {
-      if (!waiting) ident.setUser(userId);
       // Verification is only kept when this identity proves it
       if (identity.emailVerified) {
         ident.verifiedAt ??= new Date();
       } else {
-        // Use the model setter so the cleared value is persisted by its proxy.
-        Reflect.set(ident, "verifiedAt", undefined);
+        // `null`: a store keeps an attribute written as undefined
+        Reflect.set(ident, "verifiedAt", null);
       }
-      await ident.save();
+      if (!(await this.giveIdent(ident, waiting ? undefined : userId))) {
+        // Another login adopted it: drop the user created for nothing, the retry finds its owner
+        await registered?.delete();
+        return this.completeAs(identity, ctx, retried, newUser, startedAt, currentUserId);
+      }
     } else {
       ident = new (this.getIdentModel())({
         ...Ident.key(identity.providerUid, identity.provider),
@@ -857,9 +880,10 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
         if (!(await this.releaseAddress(existing))) return "owned";
       }
       if (holder !== userId || !existing.isVerified()) {
-        existing.setUser(userId);
         existing.verifiedAt ??= new Date();
-        await existing.save();
+        if (!(await this.giveIdent(existing, userId))) {
+          return this.claimEmail(email, userId, await this.findIdent("email", email));
+        }
       }
       return "claimed";
     }
@@ -965,6 +989,23 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
   }
 
   /**
+   * End what is older than now on an account, without writing over a password that another request changes
+   * @param user - user
+   */
+  protected async stampPassword(user: User): Promise<void> {
+    for (let stamped = user; ; stamped = await this.loadUser(user.getUUID())) {
+      const changedAt = stamped.__credentialChangedAt;
+      stamped.password!.stamp(Date.now());
+      try {
+        await saveWhen(stamped, "__credentialChangedAt", changedAt);
+        return;
+      } catch (err) {
+        if (!isConditionFailure(err) || !(await stamped.ref().exists())) throw err;
+      }
+    }
+  }
+
+  /**
    * Leave an account with nothing but its password and what its owner just proved: the other idents are
    * deleted, the second factors and recovery codes forgotten, the encryption keys archived, every session, token and
    * pending code ended. Saves the user and emits `Authentication.AccountReset`.
@@ -985,11 +1026,23 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
         keysArchived = credential.archive() || keysArchived;
       }
     }
+    // Written even when they hold what was read: whoever had the account may be changing them
+    markChanged(user, [
+      "password",
+      "mfa",
+      "keys",
+      "__credentialChangedAt",
+      "email",
+      "_mfaAttempts",
+      "_escrowAttempts",
+      "_passwordAttempts",
+      "__knownSources"
+    ]);
     user._mfaAttempts = 0;
     user._escrowAttempts = 0;
     user._passwordAttempts = 0;
     // The addresses the previous holder logged in from are strangers again
-    user.__knownSources = undefined;
+    user.__knownSources = [];
     user.email = keep.providerUid;
     user.password!.stamp(Date.now());
     await user.save();
@@ -1471,8 +1524,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     const ident = this.removedIdent(target, userId);
     if (last) {
       await runAsSystem(async () => {
-        user.password!.stamp(Date.now());
-        await user.save();
+        await this.stampPassword(user);
         await this.revokeSessions(user, "abandon", ctx);
       });
       ctx.newSession();
@@ -1642,7 +1694,12 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       if (!(user as any)[V3_PASSWORD_MAPPED]) continue;
       try {
         if (!report.dryRun) {
-          await user.save();
+          // Nothing changed but the layout
+          markChanged(user, ["password"]);
+          await saveWhen(user, "__credentialChangedAt", (user as User).__credentialChangedAt).catch(err => {
+            // A password changed meanwhile was written with the new layout
+            if (!isConditionFailure(err)) throw err;
+          });
         }
         report.users.migrated++;
       } catch (err) {

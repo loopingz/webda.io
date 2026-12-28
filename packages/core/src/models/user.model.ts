@@ -22,6 +22,26 @@ export class User extends UuidModel {
   /** Default policy of the inherited login MFA attribute. */
   static BehaviorParameters: Record<string, Record<string, unknown>> = { mfa: { purpose: "login" } };
   /**
+   * What the save of a profile must not undo: the credentials and the counts of their attempts, and the main email,
+   * written by the authentication service from an address the user proved
+   */
+  static WriteProtectedAttributes: readonly string[] = [
+    "password",
+    "__credentialChangedAt",
+    "_passwordAttempts",
+    "_lastPasswordAttemptAt",
+    "__knownSources",
+    "mfa",
+    "_mfaAttempts",
+    "_lastMfaAttemptAt",
+    "_mfaVerifiedAttempts",
+    "_lastMfaVerifiedAttemptAt",
+    "keys",
+    "_escrowAttempts",
+    "_lastEscrowAttemptAt",
+    "email"
+  ];
+  /**
    * [webda events]
    */
   [WEBDA_EVENTS]: UserEvents<this>;

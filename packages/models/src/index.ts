@@ -14,6 +14,7 @@ export * from "./repositories/pagetoken.js";
 export * from "./repositories/scanbudget.js";
 export { SECOND_KEY_PREFIX, secondKeyPrefix } from "./repositories/secondkey.js";
 export * from "./storable.js";
+export { markChanged, markWritten, saveWhen, withStoredAttributes } from "./protectedwrites.js";
 export { decodePrimaryKey, encodePrimaryKey } from "@webda/utils";
 export * from "./visibility.js";
 export { toPublicForm } from "./dto.js";

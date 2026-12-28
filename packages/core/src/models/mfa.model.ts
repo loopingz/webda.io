@@ -1,6 +1,7 @@
 import { Parameters } from "../application/parameters.js";
 import { useBehaviorParameters } from "../application/modelconfiguration.js";
 import crypto from "node:crypto";
+import { markChanged, saveWhen } from "@webda/models";
 import { operationIdSegment } from "@webda/utils";
 import type { Session } from "../session/session.js";
 import { EncryptedField } from "./encrypted.model.js";
@@ -12,6 +13,7 @@ import { InvalidMfaCode, MfaAlreadyEnabled, MfaNotEnabled, Throttled } from "../
 import { runAsSystem, useContext } from "../contexts/execution.js";
 import { useDynamicService } from "../core/hooks.js";
 import { useInstanceStorage } from "../core/instancestorage.js";
+import { writeRevised } from "./revisedbehavior.js";
 
 /** Secret and options for TOTP stored encrypted at rest */
 export interface TotpSecret {
@@ -74,6 +76,9 @@ export function generateRecoveryCodes(count: number = 10): string[] {
 
 /** Recovery codes issued with the first enabled factor when its provider does not set a count */
 const DEFAULT_RECOVERY_CODES = 10;
+
+/** Times a code is checked again because another request wrote the factors meanwhile */
+const MAX_CONFLICTS = 5;
 
 /** Audience of the step-up proofs returned by the MFA `verify` action */
 export const MFA_PROOF_AUDIENCE = "webda:mfa";
@@ -285,6 +290,12 @@ export class MFA {
   __recoveryCodes?: string[];
 
   /**
+   * Changed by every write: a code is used once, and a request never writes over the factors another one changed
+   * @serverOnly
+   */
+  __revision?: string;
+
+  /**
    * Create a new MFA instance
    * @param data - initial or stored data
    */
@@ -382,11 +393,13 @@ export class MFA {
 
   /**
    * Remove every factor and recovery code (does not save the owner): the credentials of an account whose holder
-   * never proved the identity it was created for
+   * never proved the identity it was created for. The next save of the owner always writes it, whatever was enrolled
+   * since the owner was read
    */
   reset(): void {
     this.factors = {};
     this.__recoveryCodes = undefined;
+    this.__revision = crypto.randomUUID();
   }
 
   /**
@@ -440,6 +453,16 @@ export class MFA {
       return this.factors[method]?.enabledAt !== undefined && (!allowed || allowed.includes(method));
     }
     return this.methods().length > 0;
+  }
+
+  /**
+   * Refuse an action when MFA, or a method, is not enabled
+   * @param method - method name to check (optional)
+   */
+  private requireEnabled(method?: string): void {
+    if (!this.isEnabled(method)) {
+      throw new MfaNotEnabled();
+    }
   }
 
   /**
@@ -575,14 +598,74 @@ export class MFA {
   }
 
   /**
-   * Save the owner after a successful attempt, then clear the attempts of the caller
+   * Save the owner, only if no other request wrote this attribute since it was read
+   * @param extra - other attributes to set and write with it
+   * @returns false when another request wrote it
    */
-  private async saveOwner(): Promise<void> {
+  private async write(extra: Record<string, unknown> = {}): Promise<boolean> {
     const owner = this.requireOwner();
-    // Read before running as system, which has no session
-    const { count } = MFA.counter(owner);
-    await runAsSystem(() => owner.save());
-    await runAsSystem(() => owner.ref().setAttribute(count, 0));
+    const before = Object.fromEntries(Object.keys(extra).map(name => [name, owner[name]]));
+    Object.assign(owner, extra);
+    // Counted in the store, not here: the value read may be the one to write
+    const unmark = markChanged(owner, Object.keys(extra));
+    const written = await writeRevised(owner, (this as any).parent.attribute, this, (field, read) =>
+      saveWhen(owner, field, read)
+    ).catch(err => {
+      Object.assign(owner, before);
+      throw err;
+    });
+    if (!written) {
+      Object.assign(owner, before);
+      unmark();
+    }
+    return written;
+  }
+
+  /**
+   * Write a pending factor or a new code: not tried again, as it may have been sent
+   * @throws Conflict when another request changed the factors meanwhile
+   */
+  private async writePending(): Promise<void> {
+    if (!(await this.write())) {
+      throw new WebdaError.Conflict("The second factors changed meanwhile, try again");
+    }
+  }
+
+  /**
+   * Use a code once: check it, apply a change, and write both with the attempts of the caller cleared
+   *
+   * When another request wrote the factors since they were read, they are read and the code is checked again: of
+   * the requests sending the same code together, one succeeds and the others are refused like for a wrong code.
+   * @param ready - refuses the action in the current state of the factors
+   * @param check - the code check
+   * @param change - what the code allows
+   * @param pending - method being confirmed, not enabled yet
+   */
+  private async useCode(
+    ready: () => void,
+    check: () => Promise<boolean>,
+    change: () => void = () => {},
+    pending?: string
+  ): Promise<void> {
+    ready();
+    await this.attempt(check, pending);
+    const { count } = MFA.counter(this.requireOwner());
+    for (let conflicts = 0; ; conflicts++) {
+      change();
+      if (await this.write({ [count]: 0 })) {
+        return;
+      }
+      if (conflicts === MAX_CONFLICTS) {
+        throw new InvalidMfaCode();
+      }
+      const { instance, attribute } = (this as any).parent;
+      const { factors, __recoveryCodes, __revision } = (await runAsSystem(() => instance.ref().get()))[attribute];
+      Object.assign(this, { factors, __recoveryCodes, __revision });
+      ready();
+      if (!(await check())) {
+        throw new InvalidMfaCode();
+      }
+    }
   }
 
   /**
@@ -616,7 +699,7 @@ export class MFA {
     }
     const owner = this.requireOwner();
     const result = await MFA.provider(method).startEnrollment(this, owner, input);
-    await runAsSystem(() => owner.save());
+    await this.writePending();
     return result;
   }
 
@@ -638,7 +721,7 @@ export class MFA {
     }
     const owner = this.requireOwner();
     const result = await provider.challenge(this, owner);
-    await runAsSystem(() => owner.save());
+    await this.writePending();
     return result;
   }
 
@@ -650,19 +733,28 @@ export class MFA {
    * @returns the recovery codes issued, empty when the existing ones are kept
    */
   async confirmFactor(method: string, code: string): Promise<{ recoveryCodes: string[] }> {
-    if (this.isEnabled(method)) {
-      throw new MfaAlreadyEnabled();
-    }
+    const ready = () => {
+      if (this.isEnabled(method)) {
+        throw new MfaAlreadyEnabled();
+      }
+    };
+    ready();
     const provider = MFA.provider(method);
-    await this.attempt(() => provider.check(this, code), method);
-    this.getFactor(method).enabledAt = Date.now();
     let recoveryCodes: string[] = [];
-    const count = this.getParameters().recoveryCodes ?? provider.recoveryCodeCount ?? DEFAULT_RECOVERY_CODES;
-    if (count > 0 && !this.hasRecoveryCodes()) {
-      recoveryCodes = generateRecoveryCodes(count);
-      this.__recoveryCodes = recoveryCodes.map(hashRecoveryCode);
-    }
-    await this.saveOwner();
+    await this.useCode(
+      ready,
+      () => provider.check(this, code),
+      () => {
+        this.getFactor(method).enabledAt = Date.now();
+        recoveryCodes = [];
+        const count = this.getParameters().recoveryCodes ?? provider.recoveryCodeCount ?? DEFAULT_RECOVERY_CODES;
+        if (count > 0 && !this.hasRecoveryCodes()) {
+          recoveryCodes = generateRecoveryCodes(count);
+          this.__recoveryCodes = recoveryCodes.map(hashRecoveryCode);
+        }
+      },
+      method
+    );
     return { recoveryCodes };
   }
 
@@ -675,16 +767,15 @@ export class MFA {
    */
   async verifyCode(code: string, method?: string): Promise<string> {
     const withRecovery = method === undefined || method === "recovery";
-    if (!this.isEnabled(withRecovery ? undefined : method)) {
-      throw new MfaNotEnabled();
-    }
-    const factors = method === undefined ? this.methods() : withRecovery ? [] : [method];
     let matched: string | undefined;
-    await this.attempt(async () => {
-      matched = await this.checkFactors(code, factors, withRecovery);
-      return matched !== undefined;
-    });
-    await this.saveOwner();
+    await this.useCode(
+      () => this.requireEnabled(withRecovery ? undefined : method),
+      async () => {
+        const factors = method === undefined ? this.methods() : withRecovery ? [] : [method];
+        matched = await this.checkFactors(code, factors, withRecovery);
+        return matched !== undefined;
+      }
+    );
     return matched!;
   }
 
@@ -694,15 +785,16 @@ export class MFA {
    * @param code - code of this factor or a recovery code
    */
   async disableFactor(method: string, code: string): Promise<void> {
-    if (!this.isEnabled(method)) {
-      throw new MfaNotEnabled();
-    }
-    await this.attempt(async () => (await this.checkFactors(code, [method], true)) !== undefined);
-    this.clearFactor(method);
-    if (!this.isEnabled()) {
-      this.__recoveryCodes = undefined;
-    }
-    await this.saveOwner();
+    await this.useCode(
+      () => this.requireEnabled(method),
+      async () => (await this.checkFactors(code, [method], true)) !== undefined,
+      () => {
+        this.clearFactor(method);
+        if (!this.isEnabled()) {
+          this.__recoveryCodes = undefined;
+        }
+      }
+    );
   }
 
   /**
@@ -711,17 +803,18 @@ export class MFA {
    * @returns the new recovery codes
    */
   async regenerateRecoveryCodes(code: string): Promise<{ recoveryCodes: string[] }> {
-    if (!this.isEnabled()) {
-      throw new MfaNotEnabled();
-    }
-    const methods = this.methods();
-    await this.attempt(async () => (await this.checkFactors(code, methods, true)) !== undefined);
-    const count =
-      this.getParameters().recoveryCodes ??
-      Math.max(...methods.map(m => MFA.provider(m).recoveryCodeCount ?? DEFAULT_RECOVERY_CODES));
-    const recoveryCodes = generateRecoveryCodes(count);
-    this.__recoveryCodes = recoveryCodes.map(hashRecoveryCode);
-    await this.saveOwner();
+    let recoveryCodes: string[] = [];
+    await this.useCode(
+      () => this.requireEnabled(),
+      async () => (await this.checkFactors(code, this.methods(), true)) !== undefined,
+      () => {
+        const count =
+          this.getParameters().recoveryCodes ??
+          Math.max(...this.methods().map(m => MFA.provider(m).recoveryCodeCount ?? DEFAULT_RECOVERY_CODES));
+        recoveryCodes = generateRecoveryCodes(count);
+        this.__recoveryCodes = recoveryCodes.map(hashRecoveryCode);
+      }
+    );
     return { recoveryCodes };
   }
 

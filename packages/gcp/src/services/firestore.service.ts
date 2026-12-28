@@ -460,7 +460,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
         if (!this.isDocumentOf(located, data)) {
           throw new StoreNotFoundError(ref.id as any, this.collection);
         }
-        if (conditionField && !this.matchesCondition(giveDatesBack(data), String(conditionField), condition)) {
+        if (conditionField && !this.matchesCondition(giveDatesBack(data), conditionField, condition)) {
           throw new UpdateConditionFailError(ref.id as any, String(conditionField), condition);
         }
         write(t, ref, data);
@@ -534,7 +534,12 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
   /** @override */
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
     await this.writeDocument(primaryKey, conditionField, condition, (t, ref, stored) => {
-      t.set(ref, this.toDocument(data, this.keptType(stored)), { merge: true });
+      const document = this.toDocument(data, this.keptType(stored));
+      t.set(ref, document, { merge: true });
+      // The merge keeps the keys that an object lost, like a factor that was disabled
+      for (const name of (this.model as any).WriteProtectedAttributes ?? []) {
+        if (name in document) t.update(ref, new FieldPath(name), document[name]);
+      }
     });
   }
 

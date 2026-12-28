@@ -11,6 +11,7 @@ import {
 import {
   checkCompareAndSet,
   checkConditionalWrites,
+  checkProtectedWrites,
   checkCreateWithoutPrimaryKey,
   checkFormerKeys,
   checkModelIsolation,
@@ -158,6 +159,12 @@ class CosmosTest extends AzureTest {
     await checkTimestamps(useDynamicService<CosmosStore>("Cosmos").getRepository(model), model, {
       data: index => ({ name: `dates-${index}` })
     });
+  }
+
+  @test async protectedWrites() {
+    const store = useDynamicService<CosmosStore>("Cosmos");
+    const container = () => store["client"].database(store.parameters.database).container(store.parameters.container);
+    await checkProtectedWrites(model => new CosmosRepository(model, ["uuid"], container) as any);
   }
 
   @test async conditionalWrites() {

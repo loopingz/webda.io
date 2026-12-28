@@ -6270,6 +6270,11 @@
                   "serverOnly": true,
                   "type": "array"
                 },
+                "__revision": {
+                  "description": "Changed by every write: a code is used once, and a request never writes over the factors another one changed",
+                  "serverOnly": true,
+                  "type": "string"
+                },
                 "factors": {
                   "$ref": "#/definitions/mfa%24factors",
                   "description": "State of each configured second-factor method"
@@ -6375,6 +6380,11 @@
                   "$ref": "#/definitions/KeyringBlob",
                   "description": "Encrypted keyring",
                   "serverOnly": true
+                },
+                "__revision": {
+                  "description": "Changed by every write: a request never writes over the keys another one changed",
+                  "serverOnly": true,
+                  "type": "string"
                 },
                 "devices": {
                   "description": "Devices holding the keyring (metadata only)",
@@ -6626,6 +6636,9 @@
                 "__recoveryCodes": {
                   "serverOnly": true
                 },
+                "__revision": {
+                  "serverOnly": true
+                },
                 "factors": {
                   "$ref": "#/definitions/mfa%24factors"
                 },
@@ -6650,6 +6663,9 @@
                   "serverOnly": true
                 },
                 "__keyring": {
+                  "serverOnly": true
+                },
+                "__revision": {
                   "serverOnly": true
                 }
               }
@@ -7974,6 +7990,11 @@
                   "serverOnly": true,
                   "type": "array"
                 },
+                "__revision": {
+                  "description": "Changed by every write: a code is used once, and a request never writes over the factors another one changed",
+                  "serverOnly": true,
+                  "type": "string"
+                },
                 "factors": {
                   "$ref": "#/definitions/mfa%24factors",
                   "description": "State of each configured second-factor method"
@@ -8079,6 +8100,11 @@
                   "$ref": "#/definitions/KeyringBlob",
                   "description": "Encrypted keyring",
                   "serverOnly": true
+                },
+                "__revision": {
+                  "description": "Changed by every write: a request never writes over the keys another one changed",
+                  "serverOnly": true,
+                  "type": "string"
                 },
                 "devices": {
                   "description": "Devices holding the keyring (metadata only)",
@@ -8314,6 +8340,9 @@
                 "__recoveryCodes": {
                   "serverOnly": true
                 },
+                "__revision": {
+                  "serverOnly": true
+                },
                 "factors": {
                   "$ref": "#/definitions/mfa%24factors"
                 },
@@ -8338,6 +8367,9 @@
                   "serverOnly": true
                 },
                 "__keyring": {
+                  "serverOnly": true
+                },
+                "__revision": {
                   "serverOnly": true
                 }
               }

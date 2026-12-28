@@ -8,6 +8,8 @@ import { SealedFormatError } from "../errors/sealed.js";
 import { b64u, fingerprint, type EscrowBlob, type KeyringBlob, type PublicKeyEntry } from "../sealed/index.js";
 import type { JsonWebKey } from "../sealed/encoding.js";
 import { countAttempt } from "../utils/throttle.js";
+import { markWritten } from "@webda/models";
+import { writeRevised } from "./revisedbehavior.js";
 import { Action } from "./decorator.js";
 
 /** Escrow kinds: the keyring key wrapped by a KEK derived from the password or from a recovery code */
@@ -321,6 +323,12 @@ export class UserKeys {
   __archives?: ArchivedKeys[];
 
   /**
+   * Changed by every write: a request never writes over the keys another one changed
+   * @serverOnly
+   */
+  __revision?: string;
+
+  /**
    * Create a new UserKeys instance
    * @param data - initial or stored data
    */
@@ -355,6 +363,7 @@ export class UserKeys {
    * @returns true when there were keys to archive
    */
   archive(): boolean {
+    this.__revision = randomUUID();
     if (!this.isSetup()) {
       return false;
     }
@@ -383,6 +392,7 @@ export class UserKeys {
     this.publicKeys = archived.publicKeys;
     this.__keyring = archived.keyring;
     this.__escrows = archived.escrows;
+    this.__revision = randomUUID();
   }
 
   /**
@@ -427,11 +437,19 @@ export class UserKeys {
 
   /**
    * Write the `keys` attribute only (the action was authorised by {@link UserKeys.authorize})
+   * @throws Conflict when another request wrote the keys since they were read
    */
   private async saveOwner(): Promise<void> {
     const owner = this.requireOwner();
-    const { publicKeys, __keyring, __escrows, devices, __archives } = this;
-    await runAsSystem(() => owner.ref().patch({ keys: { publicKeys, __keyring, __escrows, devices, __archives } }));
+    const { attribute } = (this as any).parent;
+    if (
+      !(await writeRevised(owner, attribute, this, (field, read) =>
+        owner.ref().patch({ [attribute]: this }, field, read)
+      ))
+    ) {
+      throw new WebdaError.Conflict("The keys were changed meanwhile, read them again");
+    }
+    markWritten(owner, [attribute]);
   }
 
   /**

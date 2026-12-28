@@ -4,6 +4,11 @@ import type { Repository } from "./repository.js";
 import { EventRepository } from "./event.js";
 import { ModelTypeResolver, setTypeResolver, useTypeResolver } from "../types-resolver.js";
 import { SECOND_KEY_PREFIX } from "./secondkey.js";
+import type { AbstractRepository } from "./abstract.js";
+import { registerRepository } from "./hooks.js";
+import { UuidModel } from "../model.model.js";
+import { markChanged, saveWhen } from "../protectedwrites.js";
+import { WEBDA_STORAGE } from "../storable.js";
 
 /**
  * Options of {@link checkCreateWithoutPrimaryKey}
@@ -852,6 +857,28 @@ export async function checkConditionalWrites(repo: Repository<any>, options: Wri
     assert.strictEqual(await repo.exists(missing), false, `${name} should not create a missing object`);
   }
 
+  if (!options.skip?.includes("several")) {
+    const key = await seed();
+    const write = (n: number, holds: any[]) =>
+      repo.patch(key, { [attribute]: `w${n}` }, [attribute, removable] as never, holds as never);
+    for (const holds of [
+      ["start", "other"],
+      ["other", "here"],
+      ["start", undefined]
+    ]) {
+      await assert.rejects(() => write(0, holds), "every condition of a write should hold");
+    }
+    assert.deepStrictEqual(await read(key), start, "a refused write should leave the object as it was");
+    const outcomes = await Promise.allSettled(
+      Array.from({ length: concurrency }, (_, n) => write(n, ["start", "here"]))
+    );
+    assert.strictEqual(
+      outcomes.filter(({ status }) => status === "fulfilled").length,
+      1,
+      "one write should be applied among the ones started together with the same conditions"
+    );
+  }
+
   if (!options.skip?.includes("absent")) {
     const key = await seed();
     await repo.removeAttribute(key, removable);
@@ -1677,4 +1704,99 @@ async function checkFormerKeyRaces(repo: any): Promise<void> {
   assert.deepStrictEqual(await plain(other), { ...other, ...values() });
   await repo.delete(own);
   await repo.delete(other);
+}
+
+/**
+ * Check that the save of an object keeps what another request wrote meanwhile in the protected attributes it did not
+ * change, and writes everything else
+ * @param create - creates the repository of the store for the model
+ */
+export async function checkProtectedWrites(create: (model: any) => AbstractRepository<any>): Promise<void> {
+  /** Has a default balance, and keeps a date apart from its own attributes */
+  class Shared extends UuidModel {
+    /** The attributes that only change when the object changes them */
+    static WriteProtectedAttributes = ["_balance", "_rights", "_since"];
+    /**
+     * Get the date
+     * @returns the date
+     */
+    get _since(): Date | undefined {
+      return this[WEBDA_STORAGE]._since;
+    }
+    /**
+     * Set the date
+     * @param value - the date, or its stored form
+     */
+    set _since(value: any) {
+      this[WEBDA_STORAGE]._since = value ? new Date(value) : value;
+    }
+    /**
+     * Gives a default balance
+     * @param data - what is read
+     * @returns the object
+     */
+    load(data: any): this {
+      return super.load({ _balance: 0, ...data });
+    }
+    /**
+     * What the databases keep
+     * @returns the stored form
+     */
+    toJSON(): any {
+      return { ...this, _since: this._since };
+    }
+  }
+  Shared.registerSerializer();
+  (Shared as any).Metadata = { Identifier: "Test/SharedNote", Subclasses: [], Schemas: {} };
+  const repo = new EventRepository<any>(Shared as any, ["uuid"], create(Shared));
+  registerRepository(Shared as any, repo as any);
+  const uuid = "shared-note";
+  const load = async (): Promise<any> => repo.get(uuid);
+  const check = async (message: string, expected: any) => {
+    const { note, _balance, _rights, _since } = await load();
+    assert.deepStrictEqual({ note, _balance, _rights, _since: _since?.getTime() }, expected, message);
+  };
+  const object: any = new Shared().load({ uuid, note: "a", _rights: { read: true, write: true } } as any);
+  await object.save();
+  const [stale, input, patched] = [await load(), await load(), await load()];
+  await repo.patch(uuid, { _balance: 5, _since: new Date(1000) } as any);
+  await repo.update(Object.assign(await load(), { _rights: { read: true } }));
+  const kept = { _balance: 5, _rights: { read: true }, _since: 1000 };
+  await Object.assign(object, { note: "b" }).save();
+  await check("a created object should keep what another request wrote", { note: "b", ...kept });
+  await Object.assign(stale, { note: "c" }).save();
+  await check("a save should keep what another request wrote", { note: "c", ...kept });
+  await input.load({ note: "d", _balance: input._balance }).save();
+  await check("an input should too", { note: "d", ...kept });
+  await patched.patch({ note: "e" });
+  await patched.save();
+  await check("an object patched then saved should too", { note: "e", ...kept });
+
+  // What the object changes is written, an entry removed from an object included
+  const writer = await load();
+  Object.assign(writer, { _balance: 6, _since: new Date(2000) });
+  writer._rights = {};
+  await writer.save();
+  await check("a changed attribute should be written", { note: "e", _balance: 6, _rights: {}, _since: 2000 });
+  await stale.refresh();
+  await repo.patch(uuid, { _balance: 7 } as any);
+  const undo = markChanged(stale, ["_balance"]);
+  undo();
+  await stale.save();
+  assert.strictEqual((await load())._balance, 7);
+  markChanged(stale, ["_balance"]);
+  await stale.save();
+  assert.strictEqual((await load())._balance, 6, "a marked attribute should be written");
+
+  // A condition, that never creates an object
+  await assert.rejects(() => saveWhen(stale, "note", "other"));
+  await saveWhen(Object.assign(stale, { note: "f" }), ["note", "_balance"], ["e", 6]);
+  assert.strictEqual((await load()).note, "f");
+  await repo.delete(uuid);
+  await assert.rejects(() => saveWhen(stale, "note", "f"));
+  assert.strictEqual(await repo.exists(uuid), false);
+  // Without condition, the object is stored again, whole
+  await stale.save();
+  await check("a deleted object should be stored whole", { note: "f", _balance: 6, _rights: {}, _since: 2000 });
+  await repo.delete(uuid);
 }

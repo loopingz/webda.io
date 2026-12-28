@@ -54,6 +54,7 @@ export default defineConfig({
       "src/models/sealed.spec.ts",
       "src/models/sealed.e2e.spec.ts",
       "src/models/mfa.spec.ts",
+      "src/models/accountwrites.spec.ts",
       "src/models/userkeys.spec.ts",
       "src/models/restrict.spec.ts",
       "src/models/actionaccess.spec.ts",

@@ -7,7 +7,10 @@ import {
   useApplication,
   useCore,
   useModel,
-  UuidModel
+  UuidModel,
+  User,
+  Ident,
+  SimpleUser
 } from "@webda/core";
 import {
   checkAggregation,
@@ -25,7 +28,9 @@ import {
   checkTimestamps,
   JoinedKeyRecord,
   OwnJoinedKeyRecord,
-  WebdaApplicationTest
+  WebdaApplicationTest,
+  checkAccountWrites,
+  checkProtectedWrites
 } from "@webda/core/lib/test";
 import { AndExpression, escape, parse, PrependCondition, WebdaQLError } from "@webda/ql";
 import { SQLRepository } from "@webda/sql";
@@ -84,10 +89,10 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
    * @param tableModel - the table model
    * @returns the repository
    */
-  repo(model: any = Row, table = "smoke_idents", tableModel?: string): SQLRepository<any> {
+  repo(model: any = Row, table = "smoke_idents", tableModel?: string, primaryKey = ["uuid"]): SQLRepository<any> {
     return new SQLRepository<any>(
       model,
-      ["uuid"],
+      primaryKey,
       this.store.getClient()!,
       table,
       undefined,
@@ -210,6 +215,19 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
     }
     assert.strictEqual(await dogs.exists("animal"), false, "a row of the parent stays out");
     assert.strictEqual((await dogs.query("")).results.length, 0);
+  }
+
+  @test({ timeout: 120000 })
+  async accountWrites() {
+    await checkAccountWrites(
+      { User, SimpleUser, Ident },
+      (model, primaryKey) => this.repo(model, undefined, undefined, primaryKey) as any
+    );
+  }
+
+  @test
+  async protectedWrites() {
+    await checkProtectedWrites(model => this.repo(model) as any);
   }
 
   @test

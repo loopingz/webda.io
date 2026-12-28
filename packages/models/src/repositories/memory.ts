@@ -25,6 +25,7 @@ import { scanBudget, ScanLimitError } from "./scanbudget.js";
 import { TypeIndexedMap } from "./typeindexedmap.js";
 
 import { ModelNotFoundError, ReservedKeyError } from "../errors.js";
+import { withStoredAttributes } from "../protectedwrites.js";
 import { isReservedKey, SECOND_KEY } from "./secondkey.js";
 export { TypeIndexedMap } from "./typeindexedmap.js";
 
@@ -360,7 +361,7 @@ export class MemoryRepository<
     conditionField?: K | null,
     condition?: any
   ) {
-    if (conditionField && !this.matchesCondition(item, conditionField as string, condition)) {
+    if (conditionField && !this.matchesCondition(item, conditionField as string | string[], condition)) {
       throw new Error(`Condition failed: ${conditionField as string} !== ${condition}`);
     }
   }
@@ -376,7 +377,7 @@ export class MemoryRepository<
     this.checkCondition(item, conditionField, condition);
     let key = this.storageKey(primaryKey);
     const before = this.getUID(item);
-    item.load(this.withoutType(data));
+    item.load(this.withoutType(withStoredAttributes(item, data)));
     if (this.getUID(item) !== before) {
       // Another key in the data writes another record: checked as a creation
       key = this.checkFree(item);

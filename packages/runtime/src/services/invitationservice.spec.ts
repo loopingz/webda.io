@@ -747,6 +747,29 @@ class InvitationServiceTest extends InvitationTest {
   }
 
   @test
+  async aSaveKeepsWhatTheInvitationsWrote() {
+    const [owner, member, invited] = await Promise.all([this.user(), this.user(), this.user()]);
+    const company = await this.company({ [owner.getUUID()]: "admin", [member.getUUID()]: "read" });
+    const [stale, staleUser]: any[] = [await this.stored(company), await User.ref(invited.getUUID()).get()];
+    await this.call(owner, "DELETE", company, { users: [member.getUUID()] });
+    await this.call(owner, "POST", company, { users: [invited.getUUID()], metadata: "read" });
+    await this.call(invited, "PUT", company, { accept: true });
+    // Read before all of it
+    await Object.assign(stale, { name: "renamed" }).save();
+    await Object.assign(staleUser, { displayName: "renamed" }).save();
+    const stored = await this.stored(company);
+    assert.strictEqual(stored.name, "renamed");
+    assert.deepStrictEqual(stored.members, { [owner.getUUID()]: "admin", [invited.getUUID()]: "read" });
+    assert.deepStrictEqual(stored.membersPending, {});
+    const { displayName, companies }: any = await User.ref(invited.getUUID()).get();
+    assert.strictEqual(displayName, "renamed");
+    assert.deepStrictEqual(
+      companies.map(({ model }: any) => model),
+      [company.uuid]
+    );
+  }
+
+  @test
   async aFailedWriteIsReported() {
     const company = await this.company({});
     company.membersPendingRevision = 1;

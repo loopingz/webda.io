@@ -27,6 +27,8 @@ export default class ApiKey extends OwnerModel {
    * Storage namespace: an application record holding the key of one of these does not prevent its creation
    */
   static StorageNamespace = "ApiKey";
+  /** The save of a name must not bring a replaced secret back */
+  static WriteProtectedAttributes: readonly string[] = ["__secret"];
   /**
    * Create a new ApiKey
    * @param data - initial data

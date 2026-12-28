@@ -5,7 +5,8 @@ import {
   MemoryRepository,
   ModelNotFoundError,
   StoreNotFoundError,
-  UpdateConditionFailError
+  UpdateConditionFailError,
+  withStoredAttributes
 } from "@webda/core";
 import type { ModelClass } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
@@ -111,7 +112,7 @@ class PlainMemoryRepository<T extends ModelClass> extends MemoryRepository<T> {
    */
   async patch(primaryKey: any, data: any): Promise<void> {
     const item: any = this.getSync(primaryKey);
-    if (typeof item.load === "function") item.load(data);
+    if (typeof item.load === "function") item.load(withStoredAttributes(item, data));
     else Object.assign(item, data);
     this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serializeOver(item));
   }

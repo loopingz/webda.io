@@ -1176,6 +1176,15 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
           KeyConditionExpression += ` AND ${fullAttr} ${operator} ${valueExpression}`;
           return;
         }
+        if (child.operator === "!=") {
+          // `<>` alone also matches an attribute that is missing or stored with the NULL type
+          const nullType = `:a${count++}`;
+          ExpressionAttributeValues[nullType] = "NULL";
+          FilterExpression.push(
+            `(${fullAttr} <> ${valueExpression} AND attribute_exists(${fullAttr}) AND NOT attribute_type(${fullAttr}, ${nullType}))`
+          );
+          return;
+        }
         // Otherwise fallback to normal Filter
         FilterExpression.push(`${fullAttr} ${operator} ${valueExpression}`);
       } else {

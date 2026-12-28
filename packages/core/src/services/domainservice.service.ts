@@ -174,7 +174,9 @@ export const INTERNAL_MODELS: readonly string[] = [
   "Webda/OAuthCode",
   "Webda/OAuthDeviceCode",
   "Webda/OAuthGrant",
-  "Webda/OAuthRegisteredClient"
+  "Webda/OAuthRegisteredClient",
+  // Owned by @webda/hawk
+  "Webda/HawkNonce"
 ];
 
 /**

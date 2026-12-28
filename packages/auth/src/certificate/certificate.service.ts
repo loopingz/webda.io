@@ -246,13 +246,24 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
   }
 
   /**
+   * Whether an accepted certificate was revoked by its issuer. Nothing is checked by default: override it to ask the
+   * CRL or the OCSP responder of the issuer. It is asked for each request presenting a certificate, keep its answers
+   * for a while; the certificate is refused when it throws
+   * @param _cert - client certificate
+   * @returns true to refuse the certificate
+   */
+  protected async isRevoked(_cert: ClientCertificate): Promise<boolean> {
+    return false;
+  }
+
+  /**
    * Resolve a verified certificate into a user, registering one when `autoRegister` is set
    * @param cert - verified client certificate
    * @param context - context of the request, its session is not loaded yet
    * @returns the user, undefined when the certificate is refused or unknown
    */
   async resolveCertificate(cert: ClientCertificate, context: Context): Promise<CertificateResolution | undefined> {
-    if (!cert?.verified || !this.isAccepted(cert)) {
+    if (!cert?.verified || !this.isAccepted(cert) || (await this.isRevoked(cert))) {
       return undefined;
     }
     const identity = this.getIdentity(cert);
@@ -347,7 +358,7 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
       throw new WebdaError.Unauthorized("Login required");
     }
     const cert: ClientCertificate | undefined = ctx.getHttpContext?.()?.getClientCertificate?.();
-    if (!cert?.verified || !this.isAccepted(cert)) {
+    if (!cert?.verified || !this.isAccepted(cert) || (await this.isRevoked(cert))) {
       throw new WebdaError.Forbidden("A verified client certificate is required");
     }
     const identity = this.getIdentity(cert);

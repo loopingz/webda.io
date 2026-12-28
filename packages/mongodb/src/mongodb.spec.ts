@@ -271,7 +271,7 @@ export class MongoParametersTest {
     assert.deepStrictEqual(map("a > 1"), { a: { $gt: 1 } });
     assert.deepStrictEqual(map("a <= 1"), { a: { $lte: 1 } });
     assert.deepStrictEqual(map("a >= 1"), { a: { $gte: 1 } });
-    assert.deepStrictEqual(map("a != 1"), { a: { $ne: 1 } });
+    assert.deepStrictEqual(map("a != 1"), { a: { $nin: [1, null] } });
     assert.deepStrictEqual(map("a IN [1, 2]"), { a: { $in: [1, 2] } });
     assert.deepStrictEqual(map("a LIKE 'b%'"), { a: { $regex: "^b.*\\z", $options: "s" } });
     // Anchored, every `%` followed by text placed once, punctuation literal

@@ -10,6 +10,7 @@ import { useApplication, useModel } from "../application/hooks.js";
 import { useModelMetadata } from "../core/hooks.js";
 import { useContext } from "../contexts/execution.js";
 import type { OperationContext } from "../contexts/operationcontext.js";
+import { authenticatedSession } from "../session/session.js";
 import { hasSchema, registerSchema } from "../schemas/hooks.js";
 import { parseSubjectKey, registerOperation, serializeSubjectKey, type OperationSubject } from "../core/operations.js";
 import { isModelRestricted } from "../models/restrict.js";
@@ -358,7 +359,7 @@ export class AuditService extends Service<AuditServiceParameters> {
       return false;
     }
     this.readPermissionQuery ??= new QueryValidator(this.parameters.readPermission);
-    return this.readPermissionQuery.eval(context.getSession() ?? {});
+    return this.readPermissionQuery.eval(authenticatedSession(context.getSession()));
   }
 
   /**

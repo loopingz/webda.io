@@ -8,7 +8,7 @@ import { sqlValue } from "./dialect.js";
  * With the JSON path of the attribute (`jsonAttribute`), comparisons follow the in-memory semantics:
  * - a number or a boolean only matches a JSON number or boolean: a missing field, a null or another type never
  *   matches, and never raises a cast error;
- * - `!=` matches a missing field, a null or another type (null-safe inequality);
+ * - `!=` matches a value of another type, but neither a missing field nor a null;
  * - strings compare the text of the value, so a number field equals its text (`n = '1'`), as the loose `==` does;
  * - `CONTAINS` only matches an array holding the value.
  */
@@ -67,7 +67,8 @@ export class SQLComparisonExpression extends WebdaQL.ComparisonExpression {
       return this.dialect.contains(this.jsonAttribute, this.value as string | number | boolean);
     }
     if (this.operator === "!=") {
-      return this.dialect.distinctFrom(this.toStringAttribute(), this.toStringValue(this.value));
+      const distinct = this.dialect.distinctFrom(this.toStringAttribute(), this.toStringValue(this.value));
+      return `(${distinct} AND ${this.attribute.join(".")} IS NOT NULL)`;
     }
     if (this.operator === "LIKE" && typeof this.value === "string") {
       return this.dialect.like(this.toStringAttribute(), this.value);

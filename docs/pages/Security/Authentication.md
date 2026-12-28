@@ -1,6 +1,7 @@
 # Authentication
 
 <!-- webda-video:webda-auth -->
+
 [![Webda Auth](https://i.ytimg.com/vi/JCDOtp-yYhE/hqdefault.jpg)](https://www.youtube.com/watch?v=JCDOtp-yYhE)
 <!-- /webda-video -->
 
@@ -683,6 +684,9 @@ Configure each attribute under `models.<Model>.behaviors.<attribute>`, independe
   confirm, disable and recovery-codes, whatever the method. Past the strictest `failedBeforeDelay` of the
   enabled methods, a delay is asked between two attempts, whatever the method (`THROTTLED`, 429): it starts at `delay` and
   doubles up to `lockout`. A successful check clears the counter.
+- **A verified session has its own counter**: the attempts of a session that already verified a second factor are counted
+  in `_mfaVerifiedAttempts` and `_lastMfaVerifiedAttemptAt`. Someone who only has the password cannot lock the owner out
+  of the sessions he already verified; a new login of the owner still shares the first counter.
 
 ### Authentication Flow
 
@@ -757,8 +761,9 @@ Security notes:
   offer TOTP alongside it (`methods: ["totp", "sms"]`) and keep recovery codes.
 - The phone is never output: it is stored in the encrypted factor data (`EncryptedField`, `CryptoService`) and answered
   masked. Logs of `DebugSmsSender` contain the phone and the code: do not use it in production.
-- Codes come from `crypto.randomInt`, are stored as SHA-256 hashes inside the encrypted factor data, compared in
-  constant time, expire after `ttl` and are single use (cleared on success).
+- Codes come from `crypto.randomInt`. Only an HMAC of the code, with a key of the `CryptoService`, is stored inside the
+  encrypted factor data: it covers the user, the phone and the challenge. Codes are compared in constant time, expire
+  after `ttl` and are single use (cleared on success).
 - Wrong codes count in the same `_mfaAttempts` as TOTP; `resendDelay` limits the SMS sent per factor.
 
 ### Extending SecondFactorService
@@ -798,7 +803,8 @@ When the user has MFA enabled, a login is only complete when the provider's `amr
 `amr` leaves the session pending and answers `{ status: "mfa_required", methods }`.
 
 A session whose MFA is pending is not logged in: `ctx.getCurrentUserId()` and `ctx.getCurrentUser()` return
-`undefined`, so permission checks (`canAct`) treat it as anonymous. Code that needs the pending user reads
+`undefined`, so permission checks (`canAct`) treat it as anonymous. An operation `permission`, the `readPermission` of the
+audit, the conditions of the feature flags and those of IAM see an empty session. Code that needs the pending user reads
 `ctx.getSession().userId`.
 
 `TokenService` parameters: `accessTtl`, `refreshTtl`.

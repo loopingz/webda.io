@@ -1,4 +1,5 @@
 import { OperationContext } from "../contexts/operationcontext.js";
+import { authenticatedSession } from "../session/session.js";
 import { OperationDefinition } from "../core/icore.js";
 import { useInstanceStorage } from "../core/instancestorage.js";
 import { useContext } from "../contexts/execution.js";
@@ -218,7 +219,7 @@ export async function isFeatureEnabled(
   let targetingKey: string | undefined;
   if (context) {
     try {
-      session = context.getSession?.();
+      session = authenticatedSession(context.getSession?.());
     } catch {}
     try {
       targetingKey = context.getCurrentUserId?.();

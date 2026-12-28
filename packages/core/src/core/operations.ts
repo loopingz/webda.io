@@ -9,6 +9,7 @@ import {
 } from "./icore.js";
 import { OperationContext } from "../contexts/operationcontext.js";
 import { AsyncQueue } from "./asyncqueue.js";
+import { authenticatedSession } from "../session/session.js";
 import { DEFAULT_SANITIZE_OPTIONS, getSanitizeModes, sanitizeInput, type SanitizeModes } from "../contexts/sanitize.js";
 import { MarkdownPace } from "../contexts/markdownbudget.js";
 import { areRolesUnread, refreshSessionRoles } from "../contexts/sessionroles.js";
@@ -76,7 +77,7 @@ export function checkOperationPermission(
       validator = new QueryValidator(operation.permission);
       permissionValidators.set(operation.permission, validator);
     }
-    return validator.eval(context.getSession());
+    return validator.eval(authenticatedSession(context.getSession()));
   }
   return true;
 }

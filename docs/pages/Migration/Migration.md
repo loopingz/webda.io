@@ -1298,6 +1298,35 @@ stored with a binary is the one of its content, no longer the announced one. See
   copy the stylesheet into the templates folder to have it inlined. Of `emailTemplateOptions.juiceResources.webResources`
   only `relativeTo` and `links` remain.
 
+## Absent values in the queries
+
+A field that is missing or `null` matches no comparison of WebdaQL. Before, `status != 'draft'` returned the objects
+without `status` too, and `count <= 0` matched a `null` in memory but not in a database. This applies to the queries of
+every store, to the permission queries of the models, to the subscriptions, to the operation `permission` and to the
+conditions of the feature flags.
+
+- To keep the objects without the field, write `status != 'draft' OR status IS NULL`.
+- `userId != ''` is now false for an anonymous caller.
+
+An operation `permission` is also evaluated on an empty session while a login waits for its second factor: it refuses what
+it refuses to an anonymous caller. The conditions of IAM and of the feature flags do the same.
+
+## Attributes of the `User`
+
+`User` declares two more attributes, `_mfaVerifiedAttempts` and `_lastMfaVerifiedAttemptAt`: a relational store needs
+their columns. They count the second-factor attempts of the sessions that already verified one, so that wrong codes sent
+with the password alone no longer lock them out.
+
+## Hawk keys and SMS codes
+
+- The Hawk service reads the key on each request: a replaced secret or a deleted key is refused at once on every
+  instance. `getApiKey()` lost its second parameter, which was only there to skip the cache, and `checkNonce()` returns
+  a promise: update the classes overriding them.
+- With several instances, set the `nonceModel` parameter of the Hawk service to `Webda/HawkNonce` to reject a request
+  replayed on another instance, see [Hawk](../Security/Hawk.md#replayed-requests). It is off by default, since it
+  writes one record per request.
+- The digest of the SMS codes changed: a code sent before the upgrade is refused, ask for another one.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

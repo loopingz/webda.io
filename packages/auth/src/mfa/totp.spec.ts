@@ -278,6 +278,40 @@ class TotpTest extends AuthTest {
   }
 
   @test
+  async attemptsOnAPendingLoginDoNotDelayAVerifiedSession() {
+    const { ctx, email, password } = await this.registerUser();
+    const enrolled: any = await this.op("User.Mfa.Enroll", { method: "totp" }, ctx);
+    const code = hotp(enrolled.secret, totpStep());
+    const { recoveryCodes }: any = await this.op("User.Mfa.Confirm", { method: "totp", code }, ctx);
+    assert.strictEqual(ctx.getSession().mfa, "verified");
+
+    const { throttle } = this.totp.getParameters() as any;
+    const { lockout } = throttle;
+    // Longer than the test
+    throttle.lockout = 900000;
+    // Another client only has the password
+    const pending = await this.ctx();
+    await this.op("Auth.Email.Login", { email, password }, pending);
+    const guess = (on: any) => this.op("User.Mfa.Verify", { method: "totp", code: "999999" }, on);
+    for (let i = 0; i < 3; i++) {
+      await rejectsWith(() => guess(pending), InvalidMfaCode);
+    }
+    await rejectsWith(() => guess(pending), Throttled);
+
+    // The verified session still uses its codes, which does not free the other client
+    const renewed: any = await this.op("User.Mfa.RecoveryCodes", { code: recoveryCodes[0] }, ctx);
+    assert.strictEqual(renewed.recoveryCodes.length, 10);
+    await rejectsWith(() => guess(pending), Throttled);
+
+    // Its own attempts are limited too
+    for (let i = 0; i < 3; i++) {
+      await rejectsWith(() => guess(ctx), InvalidMfaCode);
+    }
+    await rejectsWith(() => guess(ctx), Throttled);
+    throttle.lockout = lockout;
+  }
+
+  @test
   async recoverWithRecoveryCodeAndReuseFails() {
     const { ctx, email, password } = await this.registerUser();
     const enrolled: any = await this.op("User.Mfa.Enroll", { method: "totp" }, ctx);

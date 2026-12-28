@@ -185,7 +185,7 @@ Per-version views, `schemaPerVersion` and the dual-write trigger of the design a
   never null: `tags IS NULL` is `FALSE`. These comparisons work in every statement (`query`, `count`, `updateMany`,
   `deleteMany`, aggregations); the in-memory stores do not match item attributes this way.
 - WebdaQL on a reference to a composite key compares its key parts: `pair = 'x_y'`, `pair != 'x_y'` and `IN` split
-  the value on the key separator (a value that does not split matches nothing, everything for `!=`), `LIKE` and the
+  the value on the key separator (a value that does not split matches nothing, every present reference for `!=`), `LIKE` and the
   ordering operators compare the joined text, `IS NULL` holds when every part is `NULL`.
 - `incrementAttributes` works on numeric columns; `upsertItemToCollection` / `deleteItemFromCollection` work on JSONB
   arrays and on simple link arrays (by position); `updateMany` assigns columns and JSONB paths (one assignment per

@@ -5196,6 +5196,12 @@
         "mfa": {
           "type": "MFA"
         },
+        "_mfaVerifiedAttempts": {
+          "type": "number"
+        },
+        "_lastMfaVerifiedAttemptAt": {
+          "type": "number"
+        },
         "_mfaAttempts": {
           "type": "number"
         },
@@ -5280,13 +5286,13 @@
             "EncryptedField<TotpSecret>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key. A value read with an old key is encrypted again with the current one, and saved when the field\nis an attribute of a stored model; `webda crypto reencrypt` does it for the values nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "type": "object"
             },
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key. A value read with an old key is encrypted again with the current one, and saved when the field\nis an attribute of a stored model; `webda crypto reencrypt` does it for the values nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "type": "object"
             },
             "EscrowBlob": {
@@ -5482,7 +5488,7 @@
             "MFA": {
               "WebdaBehavior": "Webda/MFA",
               "additionalProperties": false,
-              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`.",
+              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`. A user model also declares\n`_mfaVerifiedAttempts: number = 0` and `_lastMfaVerifiedAttemptAt?: number`: see {@link MFA.counter}.",
               "properties": {
                 "factors": {
                   "$ref": "#/definitions/mfa%24factors",
@@ -5769,6 +5775,11 @@
               "readOnly": true,
               "type": "number"
             },
+            "_lastMfaVerifiedAttemptAt": {
+              "description": "Timestamp (ms) of the last MFA attempt counted in `_mfaVerifiedAttempts`",
+              "readOnly": true,
+              "type": "number"
+            },
             "_lastPasswordAttemptAt": {
               "description": "Timestamp (ms) of the last counted check of the current password",
               "readOnly": true,
@@ -5776,6 +5787,11 @@
             },
             "_mfaAttempts": {
               "description": "MFA attempts counted since last success",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_mfaVerifiedAttempts": {
+              "description": "MFA attempts of the sessions that already verified a second factor, counted since their last success",
               "readOnly": true,
               "type": "number"
             },
@@ -5841,6 +5857,7 @@
           "required": [
             "_escrowAttempts",
             "_mfaAttempts",
+            "_mfaVerifiedAttempts",
             "_passwordAttempts",
             "company",
             "displayName",
@@ -5889,7 +5906,7 @@
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key. A value read with an old key is encrypted again with the current one, and saved when the field\nis an attribute of a stored model; `webda crypto reencrypt` does it for the values nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "type": "object"
             },
             "EscrowBlob": {
@@ -6085,7 +6102,7 @@
             "MFA": {
               "WebdaBehavior": "Webda/MFA",
               "additionalProperties": false,
-              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`.",
+              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`. A user model also declares\n`_mfaVerifiedAttempts: number = 0` and `_lastMfaVerifiedAttemptAt?: number`: see {@link MFA.counter}.",
               "properties": {
                 "factors": {
                   "$ref": "#/definitions/mfa%24factors",
@@ -6342,10 +6359,10 @@
             "EncryptedField<TotpSecret>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key. A value read with an old key is encrypted again with the current one, and saved when the field\nis an attribute of a stored model; `webda crypto reencrypt` does it for the values nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "properties": {
                 "__ciphertext": {
-                  "description": "Encrypted value (a JWT wrapping the AES ciphertext), never output",
+                  "description": "Encrypted value, never output",
                   "serverOnly": true,
                   "type": "string"
                 }
@@ -6355,10 +6372,10 @@
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised, encrypted with the current symmetric key (AES, with a random IV) and wrapped in a JWT signed with\nthat key, so tampering is detected; values encrypted before a key rotation still decrypt while the CryptoService\nkeeps the old key. A value read with an old key is encrypted again with the current one, and saved when the field\nis an attribute of a stored model; `webda crypto reencrypt` does it for the values nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "properties": {
                 "__ciphertext": {
-                  "description": "Encrypted value (a JWT wrapping the AES ciphertext), never output",
+                  "description": "Encrypted value, never output",
                   "serverOnly": true,
                   "type": "string"
                 }
@@ -6558,7 +6575,7 @@
             "MFA": {
               "WebdaBehavior": "Webda/MFA",
               "additionalProperties": false,
-              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`.",
+              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`. A user model also declares\n`_mfaVerifiedAttempts: number = 0` and `_lastMfaVerifiedAttemptAt?: number`: see {@link MFA.counter}.",
               "properties": {
                 "__recoveryCodes": {
                   "description": "SHA-256 hashes of unused recovery codes, never output",
@@ -6889,6 +6906,11 @@
               "readOnly": true,
               "type": "number"
             },
+            "_lastMfaVerifiedAttemptAt": {
+              "description": "Timestamp (ms) of the last MFA attempt counted in `_mfaVerifiedAttempts`",
+              "readOnly": true,
+              "type": "number"
+            },
             "_lastPasswordAttemptAt": {
               "description": "Timestamp (ms) of the last counted check of the current password",
               "readOnly": true,
@@ -6896,6 +6918,11 @@
             },
             "_mfaAttempts": {
               "description": "MFA attempts counted since last success",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_mfaVerifiedAttempts": {
+              "description": "MFA attempts of the sessions that already verified a second factor, counted since their last success",
               "readOnly": true,
               "type": "number"
             },
@@ -6961,6 +6988,7 @@
           "required": [
             "_escrowAttempts",
             "_mfaAttempts",
+            "_mfaVerifiedAttempts",
             "_passwordAttempts",
             "company",
             "displayName",

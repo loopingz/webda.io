@@ -56,6 +56,18 @@ export class User extends UuidModel {
   mfa?: MFA;
 
   /**
+   * MFA attempts of the sessions that already verified a second factor, counted since their last success
+   * @readOnly
+   */
+  _mfaVerifiedAttempts: number = 0;
+
+  /**
+   * Timestamp (ms) of the last MFA attempt counted in `_mfaVerifiedAttempts`
+   * @readOnly
+   */
+  _lastMfaVerifiedAttemptAt?: number;
+
+  /**
    * MFA attempts counted since last success
    * @readOnly
    */

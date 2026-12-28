@@ -4613,6 +4613,12 @@
         "mfa": {
           "type": "MFA"
         },
+        "_mfaVerifiedAttempts": {
+          "type": "number"
+        },
+        "_lastMfaVerifiedAttemptAt": {
+          "type": "number"
+        },
         "_mfaAttempts": {
           "type": "number"
         },
@@ -4899,7 +4905,7 @@
             "MFA": {
               "WebdaBehavior": "Webda/MFA",
               "additionalProperties": false,
-              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`.",
+              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`. A user model also declares\n`_mfaVerifiedAttempts: number = 0` and `_lastMfaVerifiedAttemptAt?: number`: see {@link MFA.counter}.",
               "properties": {
                 "factors": {
                   "$ref": "#/definitions/mfa%24factors",
@@ -5103,6 +5109,11 @@
               "readOnly": true,
               "type": "number"
             },
+            "_lastMfaVerifiedAttemptAt": {
+              "description": "Timestamp (ms) of the last MFA attempt counted in `_mfaVerifiedAttempts`",
+              "readOnly": true,
+              "type": "number"
+            },
             "_lastPasswordAttemptAt": {
               "description": "Timestamp (ms) of the last counted check of the current password",
               "readOnly": true,
@@ -5110,6 +5121,11 @@
             },
             "_mfaAttempts": {
               "description": "MFA attempts counted since last success",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_mfaVerifiedAttempts": {
+              "description": "MFA attempts of the sessions that already verified a second factor, counted since their last success",
               "readOnly": true,
               "type": "number"
             },
@@ -5399,7 +5415,7 @@
             "MFA": {
               "WebdaBehavior": "Webda/MFA",
               "additionalProperties": false,
-              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`.",
+              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`. A user model also declares\n`_mfaVerifiedAttempts: number = 0` and `_lastMfaVerifiedAttemptAt?: number`: see {@link MFA.counter}.",
               "properties": {
                 "factors": {
                   "$ref": "#/definitions/mfa%24factors",
@@ -5855,7 +5871,7 @@
             "MFA": {
               "WebdaBehavior": "Webda/MFA",
               "additionalProperties": false,
-              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`.",
+              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`. A user model also declares\n`_mfaVerifiedAttempts: number = 0` and `_lastMfaVerifiedAttemptAt?: number`: see {@link MFA.counter}.",
               "properties": {
                 "__recoveryCodes": {
                   "description": "SHA-256 hashes of unused recovery codes, never output",
@@ -6103,6 +6119,11 @@
               "readOnly": true,
               "type": "number"
             },
+            "_lastMfaVerifiedAttemptAt": {
+              "description": "Timestamp (ms) of the last MFA attempt counted in `_mfaVerifiedAttempts`",
+              "readOnly": true,
+              "type": "number"
+            },
             "_lastPasswordAttemptAt": {
               "description": "Timestamp (ms) of the last counted check of the current password",
               "readOnly": true,
@@ -6110,6 +6131,11 @@
             },
             "_mfaAttempts": {
               "description": "MFA attempts counted since last success",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_mfaVerifiedAttempts": {
+              "description": "MFA attempts of the sessions that already verified a second factor, counted since their last success",
               "readOnly": true,
               "type": "number"
             },
@@ -6301,6 +6327,12 @@
         "mfa": {
           "type": "MFA"
         },
+        "_mfaVerifiedAttempts": {
+          "type": "number"
+        },
+        "_lastMfaVerifiedAttemptAt": {
+          "type": "number"
+        },
         "_mfaAttempts": {
           "type": "number"
         },
@@ -6589,7 +6621,7 @@
             "MFA": {
               "WebdaBehavior": "Webda/MFA",
               "additionalProperties": false,
-              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`.",
+              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`. A user model also declares\n`_mfaVerifiedAttempts: number = 0` and `_lastMfaVerifiedAttemptAt?: number`: see {@link MFA.counter}.",
               "properties": {
                 "factors": {
                   "$ref": "#/definitions/mfa%24factors",
@@ -6785,6 +6817,11 @@
               "readOnly": true,
               "type": "number"
             },
+            "_lastMfaVerifiedAttemptAt": {
+              "description": "Timestamp (ms) of the last MFA attempt counted in `_mfaVerifiedAttempts`",
+              "readOnly": true,
+              "type": "number"
+            },
             "_lastPasswordAttemptAt": {
               "description": "Timestamp (ms) of the last counted check of the current password",
               "readOnly": true,
@@ -6792,6 +6829,11 @@
             },
             "_mfaAttempts": {
               "description": "MFA attempts counted since last success",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_mfaVerifiedAttempts": {
+              "description": "MFA attempts of the sessions that already verified a second factor, counted since their last success",
               "readOnly": true,
               "type": "number"
             },
@@ -7075,7 +7117,7 @@
             "MFA": {
               "WebdaBehavior": "Webda/MFA",
               "additionalProperties": false,
-              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`.",
+              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`. A user model also declares\n`_mfaVerifiedAttempts: number = 0` and `_lastMfaVerifiedAttemptAt?: number`: see {@link MFA.counter}.",
               "properties": {
                 "factors": {
                   "$ref": "#/definitions/mfa%24factors",
@@ -7533,7 +7575,7 @@
             "MFA": {
               "WebdaBehavior": "Webda/MFA",
               "additionalProperties": false,
-              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`.",
+              "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`. A user model also declares\n`_mfaVerifiedAttempts: number = 0` and `_lastMfaVerifiedAttemptAt?: number`: see {@link MFA.counter}.",
               "properties": {
                 "__recoveryCodes": {
                   "description": "SHA-256 hashes of unused recovery codes, never output",
@@ -7773,6 +7815,11 @@
               "readOnly": true,
               "type": "number"
             },
+            "_lastMfaVerifiedAttemptAt": {
+              "description": "Timestamp (ms) of the last MFA attempt counted in `_mfaVerifiedAttempts`",
+              "readOnly": true,
+              "type": "number"
+            },
             "_lastPasswordAttemptAt": {
               "description": "Timestamp (ms) of the last counted check of the current password",
               "readOnly": true,
@@ -7780,6 +7827,11 @@
             },
             "_mfaAttempts": {
               "description": "MFA attempts counted since last success",
+              "readOnly": true,
+              "type": "number"
+            },
+            "_mfaVerifiedAttempts": {
+              "description": "MFA attempts of the sessions that already verified a second factor, counted since their last success",
               "readOnly": true,
               "type": "number"
             },

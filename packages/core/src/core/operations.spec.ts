@@ -40,7 +40,7 @@ import { Service } from "../services/service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { useApplication } from "../application/hooks.js";
 import { Application } from "../application/application.js";
-import { Session } from "../session/session.js";
+import { authenticatedSession, Session } from "../session/session.js";
 import { registerSchema } from "../schemas/hooks.js";
 import { MfaRequired, MfaStepUpRequired } from "../errors/mfa.js";
 import { scopeAuthorizer } from "../services/scopeauthorizer.js";
@@ -1076,6 +1076,35 @@ class CallOperationReturnValueTest extends WebdaApplicationTest {
 
   async tweakApp(app: TestApplication): Promise<void> {
     app.addModda("Webda/ReturnValueService", ReturnValueService);
+  }
+
+  @test
+  async pendingSessionHasNoPermission() {
+    const queries = ["amr CONTAINS 'pwd'", "provider = 'email'", "userId = 'alice'", "userId != ''", "authAt > 0"];
+    queries.forEach((permission, i) =>
+      registerOperation(`ReturnSvc.Pending${i}`, {
+        service: "ReturnSvc",
+        method: "getString",
+        input: "void",
+        output: "void",
+        permission
+      } as any)
+    );
+    const ctx = new FakeOpContext();
+    await ctx.init();
+    const session = new Session();
+    ctx.setSession(session);
+    const allowed = async () => Promise.all(queries.map((_, i) => canCallOperation(ctx, `ReturnSvc.Pending${i}`)));
+    // Anonymous: no attribute to compare
+    assert.deepStrictEqual(await allowed(), [false, false, false, false, false]);
+    // The first factor alone grants nothing
+    session.login("alice", "alice", { provider: "email", amr: ["pwd"], mfa: "pending" });
+    session.authAt = Date.now();
+    assert.deepStrictEqual(await allowed(), [false, false, false, false, false]);
+    assert.strictEqual(checkOperationPermission(ctx, "ReturnSvc.Pending0"), false);
+    session.markMfaVerified(["totp"]);
+    assert.deepStrictEqual(await allowed(), [true, true, true, true, true]);
+    assert.deepStrictEqual(authenticatedSession(undefined), {});
   }
 
   @test

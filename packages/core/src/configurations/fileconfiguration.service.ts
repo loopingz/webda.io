@@ -63,8 +63,11 @@ export class FileConfigurationService<
    */
   canTriggerConfiguration(id: string, callback: () => void, defaultValue?: any): boolean {
     this.sourcePaths[id] ??= this.getFilePath(id);
-    watchFile(this.sourcePaths[id], callback);
-    this.watched.push({ path: this.sourcePaths[id], callback });
+    const path = this.sourcePaths[id];
+    if (!this.watched.some(watched => watched.path === path && watched.callback === callback)) {
+      watchFile(path, callback);
+      this.watched.push({ path, callback });
+    }
     return true;
   }
 

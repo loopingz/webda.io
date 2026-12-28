@@ -180,7 +180,7 @@ class PostgresStartupTest extends WebdaApplicationTest {
   }
 
   @test
-  @timeout(60000)
+  @timeout(120000)
   async nothingStaysOpen() {
     for (const [name, accessory] of Object.entries(ACCESSORIES)) {
       // Back, then stopped

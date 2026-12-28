@@ -39,6 +39,10 @@ import ConfigurationFlow from "@site/src/components/ConfigurationFlow";
 
 Sources are read and merged in their configured order, starting from the defaults. A provider notification or the polling interval triggers a refresh. If the merged configuration differs from the previous value, encrypted values are decrypted and passed to Core. Core updates changed service parameters while preserving service types.
 
+Each entry of `sources` is `service:id`, or only the `id` when the configuration service reads it itself. The first `:`
+ends the name of the service, the id can contain others. A Windows path such as `C:\app\config.json` is an id. The
+application does not start when the service does not exist or provides no configuration.
+
 ## Existing Configuration Provider
 
 - `FileConfiguration` loads configuration from a file. The application does not start while the file is missing, since

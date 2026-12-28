@@ -169,6 +169,22 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
     const badService = new ConfigurationService("BadConfig", badParams);
     assert.throws(() => badService.resolve(), /is not implementing ConfigurationProvider interface/);
 
+    // Only the first `:` separates the service from its id, and a Windows path has no service
+    const sourceOf = (source: string) => (service as any).resolveSource(source, useDynamicService);
+    for (const path of ["C:\\app\\config.json", "d:/app/config.json", "./config.json"]) {
+      assert.deepStrictEqual([sourceOf(path).service === service, sourceOf(path).id], [true, path]);
+    }
+    assert.strictEqual(sourceOf("ConfigurationProvider:C:\\app\\config.json").id, "C:\\app\\config.json");
+    assert.strictEqual(sourceOf("ConfigurationProvider:arn:aws:secret").id, "arn:aws:secret");
+    const unknown = new ConfigurationService(
+      "UnknownSource",
+      new ConfigurationServiceParameters().load({ source: "Unknown:a" })
+    );
+    const missing = /UnknownSource: cannot read the configuration source 'Unknown:a': service 'Unknown' does not exist/;
+    assert.throws(() => unknown.resolve(), missing);
+    await assert.rejects(() => unknown.bootstrap(this.webda), missing);
+    await assert.rejects(() => unknown.init(), missing);
+
     // Non-dynamic provider sets interval in init(), updates nextCheck in checkUpdate(), and deletes own service entry
     const provider = useService<TestConfigurationProvider>("ConfigurationProvider");
     provider.setConfiguration("a", {
@@ -242,11 +258,25 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
       assert.strictEqual((lateSvc as any).sources.length, 2);
       assert.strictEqual(watched(), 2);
       let changes = 0;
+      // Asked by another service: kept when this one is initialized again
       lateSvc.canTriggerConfiguration(join(root, "first"), () => changes++);
-      (lateSvc as any).watched[2].callback();
+      await lateSvc.retryInit();
+      assert.strictEqual(watched(), 3);
+      (lateSvc as any).watched[2].listener();
       assert.strictEqual(changes, 1);
       await lateSvc.stop();
       assert.strictEqual(watched(), 0);
+      const watchedFile = new FileConfigurationService(
+        "FileWatched",
+        new ConfigurationServiceParameters().load({ source: existingJson })
+      );
+      const other = () => {};
+      watchedFile.canTriggerConfiguration(existingJson, other);
+      await watchedFile.init();
+      await watchedFile.retryInit();
+      assert.strictEqual((watchedFile as any).watched.length, 2);
+      assert.strictEqual((watchedFile as any).watched[0].callback, other);
+      await watchedFile.stop();
       const emptyKubeDir = join(root, "empty-kube");
       mkdirSync(emptyKubeDir, { recursive: true });
       await assert.rejects(() => kubeSvc.getConfiguration(emptyKubeDir), /Kubernetes configuration source not valid/);

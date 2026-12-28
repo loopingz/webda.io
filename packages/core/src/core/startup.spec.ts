@@ -309,7 +309,10 @@ class StartupTest extends WebdaApplicationTest {
     this.application = { configurationService: "Guard" };
     try {
       await this.startWith({ Guard: { type: "Webda/ConfigurationService", sources: ["Registry:it"] } }, core =>
-        assert.rejects(() => core.init(), /Guard \(Webda\/ConfigurationService\): cannot be resolved.*getConfiguration/)
+        assert.rejects(
+          () => core.init(),
+          /Guard \(Webda\/ConfigurationService\): cannot be resolved.*service .Registry. (does not|is not)/
+        )
       );
     } finally {
       this.application = {};
@@ -696,7 +699,6 @@ class StartupTest extends WebdaApplicationTest {
 
   @test
   async aMissingConfigurationSourceStopsTheStart() {
-    // Relative to the application: the drive of an absolute Windows path reads as the name of a service
     const source = "./test/startup-policies.json";
     let file = "";
     this.application = { configurationService: "Dynamic" };

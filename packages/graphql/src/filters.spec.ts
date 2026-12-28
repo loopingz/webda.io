@@ -1,11 +1,12 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { Core, runWithInstanceStorage, UnpackedApplication, useInstanceStorage } from "@webda/core";
 
 const PACKAGES = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -104,14 +105,18 @@ class InheritedFiltersTest {
       "src/app.service.ts": SOURCES
     };
     for (const [path, content] of Object.entries(files)) writeFileSync(join(this.app, path), content);
-    const build = spawnSync(process.execPath, [join(PACKAGES, "compiler", "lib", "shell.js"), "build"], {
-      cwd: this.app,
-      encoding: "utf8",
-      // The executables of the package manager set it: the application only sees its own packages
-      env: { ...process.env, NODE_PATH: "" }
+    const { stdout, stderr } = await promisify(execFile)(
+      process.execPath,
+      [join(PACKAGES, "compiler", "lib", "shell.js"), "build"],
+      {
+        cwd: this.app,
+        // The executables of the package manager set it: the application only sees its own packages
+        env: { ...process.env, NODE_PATH: "" }
+      }
+    ).catch(err => {
+      throw new Error(`The application does not build:\n${err.stdout}${err.stderr}`, { cause: err });
     });
-    assert.strictEqual(build.status, 0, build.stdout + build.stderr);
-    this.output = build.stdout + build.stderr;
+    this.output = stdout + stderr;
   }
 
   /** Remove the application */

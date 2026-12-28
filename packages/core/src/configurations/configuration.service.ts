@@ -24,7 +24,7 @@ interface ConfigurationProvider {
    * and check every checkInterval @{ConfigurationServiceParameters.checkInterval}
    *
    * @param id of the source to check
-   * @param callback to call if source has changed
+   * @param callback to call if source has changed, registered once even if asked again
    * @param defaultValue if the source is not found
    */
   canTriggerConfiguration(id: string, callback: () => void, defaultValue?: any): boolean;
@@ -135,6 +135,10 @@ class ConfigurationService<
    * Current configuration
    */
   protected configuration: any;
+  /**
+   * Listener of the sources: the same one for each `init()`, so a source knows it is already watched
+   */
+  protected onSourceChange = this.checkUpdate.bind(this);
 
   /**
    * Resolve the service
@@ -142,37 +146,32 @@ class ConfigurationService<
    */
   resolve() {
     super.resolve();
-    for (const s of this.parameters.sources) {
-      let sourceService: ConfigurationProvider | undefined;
-      let sourceId: string | undefined;
-      if (s.includes(":")) {
-        const [service, id] = s.split(":");
-        sourceService = useDynamicService(service);
-        sourceId = id;
-      } else {
-        // eslint-disable-next-line @typescript-eslint/no-this-alias
-        sourceService = this;
-        sourceId = s;
-      }
-      if (!sourceService.getConfiguration) {
-        throw new WebdaError.CodeError(
-          "CONFIGURATION_SOURCE_INVALID",
-          `Service '${sourceService}' is not implementing ConfigurationProvider interface`
-        );
-      }
-      this.sources.push({ service: sourceService, id: sourceId });
-    }
+    this.sources = this.parameters.sources.map(source => this.resolveSource(source, useDynamicService));
     return this;
   }
 
   /**
-   * Stop watching the sources that answered before the one that failed
-   * @override
-   * @returns this
+   * Find the service that provides a source: `service:id`, or an id of this service
+   *
+   * Only the first `:` separates them, the one after the drive of a Windows path (`C:\app\config.json`) does not.
+   * @param source - the source, as configured
+   * @param find - find a service by its name
+   * @returns the service and the id of the source
+   * @throws CodeError when the service does not exist or provides no configuration
    */
-  async retryInit(): Promise<this> {
-    await this.stop();
-    return this.init();
+  protected resolveSource(source: string, find: (name: string) => any): { service: ConfigurationProvider; id: string } {
+    const separator = /^[a-z]:[\\/]/i.test(source) ? -1 : source.indexOf(":");
+    if (separator < 0) return { service: this, id: source };
+    const name = source.substring(0, separator);
+    const service = find(name);
+    if (!service?.getConfiguration) {
+      throw new WebdaError.CodeError(
+        "CONFIGURATION_SOURCE_INVALID",
+        `${this.getName()}: cannot read the configuration source '${source}': service '${name}' ` +
+          (service ? "is not implementing ConfigurationProvider interface" : "does not exist")
+      );
+    }
+    return { service, id: source.substring(separator + 1) };
   }
 
   /**
@@ -181,27 +180,16 @@ class ConfigurationService<
   async init(): Promise<this> {
     // Check interval by default every hour
     // Initialize sources
-    this.sources = [];
-    this.parameters.sources.forEach(source => {
-      if (source.includes(":")) {
-        const [serviceName, sourceId] = source.split(":");
-        this.sources.push({ service: useDynamicService(serviceName), id: sourceId });
-      } else {
-        this.sources.push({ service: this, id: source });
-      }
-    });
+    this.sources = this.parameters.sources.map(source => this.resolveSource(source, useDynamicService));
     this.serializedConfiguration ??= JSON.stringify(this.parameters.default);
     let allDynamic = true;
     for (const source of this.sources) {
       // Try to trigger configuration update
-      allDynamic &&= source.service.canTriggerConfiguration(
-        source.id,
-        this.checkUpdate.bind(this),
-        this.parameters.default
-      );
+      allDynamic &&= source.service.canTriggerConfiguration(source.id, this.onSourceChange, this.parameters.default);
     }
+    clearInterval(this.interval as NodeJS.Timeout);
     if (!allDynamic) {
-      this.interval = setInterval(this.checkUpdate.bind(this), this.parameters.checkIntervalMs);
+      this.interval = setInterval(this.onSourceChange, this.parameters.checkIntervalMs);
     }
 
     return this;
@@ -314,19 +302,16 @@ class ConfigurationService<
     this.log("DEBUG", "Bootstrapping configuration service");
     let configuration: any;
     for (const source of this.parameters.sources) {
-      if (source.includes(":")) {
+      const { service, id } = this.resolveSource(source, name => core.getService(name));
+      if (service !== this) {
         // We apply configuration if already existing
         // So you can have a configuration that is from file, then from a service
         // and the service configuration will be read from file too
         if (configuration) {
           core.updateConfiguration(await this.decryptConfiguration(configuration, core));
         }
-        const [serviceName, sourceId] = source.split(":");
-        const service = core.getService<ConfigurationProvider & Service>(serviceName);
-        configuration = deepmerge(configuration || {}, await service.getConfiguration(sourceId));
-      } else {
-        configuration = deepmerge(configuration || {}, await this.getConfiguration(source));
       }
+      configuration = deepmerge(configuration || {}, await service.getConfiguration(id));
     }
     // Store the configuration
     this.serializedConfiguration = JSON.stringify(configuration);

@@ -162,6 +162,21 @@ class TokenServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async reuseInTheMillisecondOfTheRotationIsDetectedWithoutInterval() {
+    this.service.getParameters().refreshGrace = 0;
+    this.service.getParameters().refreshReuseInterval = 0;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const first = await this.service.issue(this.session());
+      const second = await this.service.refresh(first.refreshToken);
+      await assert.rejects(() => this.service.refresh(first.refreshToken), TokenInvalid);
+      await assert.rejects(() => this.service.refresh(second.refreshToken), TokenInvalid);
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  @test
   async replayWithinTheGraceRotatesAgainWhenTheSuccessorWasNeverUsed() {
     // the grace alone: the replays below come right after the rotation
     this.service.getParameters().refreshReuseInterval = 0;
@@ -609,6 +624,8 @@ class TokenServiceTest extends WebdaApplicationTest {
   async revokedUserOnlyBlocksOlderTokens() {
     const svc = this.service;
     const before = await svc.issue(this.session());
+    // A token issued in the very millisecond of the revocation is accepted
+    while (Date.now() <= (await svc.verifyAccess(before.accessToken))!.iatMs!);
     await svc.revokeUser("u1");
     // Same second as the revocation: iat (1 s resolution) cannot order the tokens, iatMs does
     const after = await svc.issue(this.session());

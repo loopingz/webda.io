@@ -45,7 +45,9 @@ export {
   resolveStoredType,
   acceptedTypes,
   belongsToModel,
-  ModelNotFoundError
+  ModelNotFoundError,
+  InvalidKeyError,
+  MAX_KEY_LENGTH
 } from "@webda/models";
 export type {
   CountOptions,

@@ -346,6 +346,19 @@ class FireStoreTest extends WebdaApplicationTest {
     await repo.query("ORDER BY state ASC, order DESC LIMIT 10");
     await repo.query("order > 900 ORDER BY team.id ASC LIMIT 10");
     await repo.query("ORDER BY team.id ASC, order DESC LIMIT 10");
-    await assert.rejects(() => repo.exists("a/b"), /Invalid primary key/);
+    // A key that is not a document id is refused as a key, before the database is reached
+    for (const key of ["a/b", "/", ".", "..", "__name__", "____"]) {
+      for (const operation of [() => repo.exists(key), () => repo.get(key), () => repo.delete(key)]) {
+        await assert.rejects(
+          operation,
+          (err: any) => err.getResponseCode?.() === 400 && /Invalid primary key: not a document id/.test(err.message),
+          key
+        );
+      }
+    }
+    // Dots and underscores are otherwise part of an id
+    for (const key of ["...", "a.b", "__a", "a__", "_"]) {
+      assert.strictEqual(await repo.exists(key), false, key);
+    }
   }
 }

@@ -1,4 +1,4 @@
-import { ModelNotFoundError } from "@webda/models";
+import { InvalidKeyError, ModelNotFoundError } from "@webda/models";
 
 /**
  * Error with a code
@@ -215,14 +215,18 @@ export class OperationCancelledError extends Error {
  * error and starting the other services (an invalid configuration for example)
  */
 export class FatalInitError extends Error {
+  /** Code of the error, when it has one */
+  code?: string;
+
   /**
    * Create a new FatalInitError instance
    * @param message - the reason
-   * @param options - the error options, with its `cause`
+   * @param options - the error options, with its `cause`, and the code of the error
    */
-  constructor(message: string, options?: ErrorOptions) {
+  constructor(message: string, options?: ErrorOptions & { code?: string }) {
     super(message, options);
     this.name = "FatalInitError";
+    if (options?.code) this.code = options.code;
   }
 }
 
@@ -239,10 +243,23 @@ export function isNotFound(err: unknown): err is NotFound | ModelNotFoundError {
 }
 
 /**
- * Whether an error carries an HTTP status meant for the client (a {@link HttpError} or a {@link ModelNotFoundError})
+ * Whether an error is the {@link InvalidKeyError} of a primary key no repository accepts
+ *
+ * Code turning the failure of a read into "not found" lets it through: the key names no object, so a `400` reveals
+ * nothing about one.
+ * @param err - the error
+ * @returns true for an invalid key error
+ */
+export function isInvalidKey(err: unknown): err is InvalidKeyError {
+  return err instanceof InvalidKeyError;
+}
+
+/**
+ * Whether an error carries an HTTP status meant for the client (a {@link HttpError}, a {@link ModelNotFoundError} or
+ * the {@link InvalidKeyError} of a key no repository accepts)
  * @param err - the error
  * @returns true for an HTTP error
  */
-export function isHttpError(err: unknown): err is HttpError | ModelNotFoundError {
-  return err instanceof HttpError || err instanceof ModelNotFoundError;
+export function isHttpError(err: unknown): err is HttpError | ModelNotFoundError | InvalidKeyError {
+  return err instanceof HttpError || err instanceof ModelNotFoundError || err instanceof InvalidKeyError;
 }

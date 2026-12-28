@@ -36,3 +36,123 @@ export class ModelNotFoundError extends Error {
     return 404;
   }
 }
+
+/**
+ * Longest primary key a repository accepts, in UTF-8 bytes
+ *
+ * Every backend can hold it: an Elasticsearch document id stops at 512 bytes, a file name at 255 (the stores writing
+ * one file per object check their own limit).
+ */
+export const MAX_KEY_LENGTH = 512;
+
+/**
+ * The primary key given to a repository cannot be one
+ *
+ * A key is the text every backend builds a file name, a row key, a document id or a line of a file from. A value
+ * that is not text (an object or an array is turned into text by a method it controls), an empty or oversized one,
+ * one holding a control character or text that is not well-formed Unicode is refused before any backend sees it.
+ * It answers a request with a 400 (`getResponseCode()`).
+ */
+export class InvalidKeyError extends Error {
+  /** Error code, as a Webda `CodeError` */
+  readonly code = "INVALID_KEY";
+
+  /**
+   * Create the error of a refused key
+   * @param reason - what is wrong with the key, without the key itself
+   */
+  constructor(reason: string) {
+    super(`Invalid primary key: ${reason}`);
+    this.name = "InvalidKeyError";
+  }
+
+  /**
+   * Return the error code, as a Webda `CodeError`
+   * @returns the error code
+   */
+  getCode(): string {
+    return this.code;
+  }
+
+  /**
+   * HTTP status of a request failing on it
+   * @returns 400
+   */
+  getResponseCode(): number {
+    return 400;
+  }
+}
+
+/**
+ * Text of one value of a primary key, as the repositories store it
+ *
+ * A key is text, a number, a boolean, a bigint, a date, or a link to an object, read through its key. Any other
+ * object would be turned into text by its own `toString`.
+ * @param value - the value of a key field, or the whole key of a single-field model
+ * @returns the text
+ * @throws InvalidKeyError when the value cannot be part of a key
+ */
+export function keyText(value: any): string {
+  if (["string", "number", "boolean", "bigint"].includes(typeof value) || value instanceof Date) {
+    return String(value);
+  }
+  if (typeof value?.getPrimaryKey !== "function") {
+    throw new InvalidKeyError("not a string");
+  }
+  let key: any;
+  try {
+    key = value.getPrimaryKey();
+  } catch {
+    // A link to nothing
+    throw new InvalidKeyError("empty");
+  }
+  if (key === null || typeof key !== "object" || key instanceof Date) {
+    return keyText(key);
+  }
+  if (Array.isArray(key)) {
+    throw new InvalidKeyError("not a string");
+  }
+  // A composite key: its fields, joined by its own function
+  for (const part of Object.values(key)) {
+    if (typeof part !== "function") {
+      keyText(part);
+    }
+  }
+  return String(key);
+}
+
+/**
+ * Check one value of the primary key of a new object: see {@link keyText}, not empty, without control character
+ * @param value - the value of a key field, or the whole key of a single-field model
+ * @throws InvalidKeyError when the value cannot be part of a key
+ */
+export function assertKeyValue(value: unknown): void {
+  const text = keyText(value);
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new InvalidKeyError("not a finite number");
+  }
+  if (text === "") {
+    throw new InvalidKeyError("empty");
+  }
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(text)) {
+    throw new InvalidKeyError("control character");
+  }
+  if (!text.isWellFormed()) {
+    throw new InvalidKeyError("malformed text");
+  }
+}
+
+/**
+ * Check the stored form of a primary key
+ * @param key - the key as a backend stores it
+ * @throws InvalidKeyError when it is longer than {@link MAX_KEY_LENGTH}
+ */
+export function assertKeyLength(key: string): void {
+  // A UTF-8 encoding is at most three bytes per UTF-16 unit: only count when it can matter
+  if (
+    key.length > MAX_KEY_LENGTH ||
+    (key.length * 3 > MAX_KEY_LENGTH && new TextEncoder().encode(key).length > MAX_KEY_LENGTH)
+  ) {
+    throw new InvalidKeyError(`longer than ${MAX_KEY_LENGTH} bytes`);
+  }
+}

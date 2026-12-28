@@ -389,7 +389,11 @@ export class DomainService<
     let object: Model | undefined;
     try {
       object = await model.ref(uuid as any).get();
-    } catch {
+    } catch (err) {
+      // A key no repository accepts is refused as such
+      if (WebdaError.isInvalidKey(err)) {
+        throw err;
+      }
       // Repository may throw when the object does not exist
     }
     if (object === undefined || object.isDeleted()) {

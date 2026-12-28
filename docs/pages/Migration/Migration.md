@@ -153,6 +153,27 @@ Where a missing object is an expected case (create on first use, optional parent
 `null` instead of throwing. Where the object must exist, drop the check: the `404` is already the answer. See
 [Missing keys](../Concepts/Stores/Repositories.md#missing-keys).
 
+## Primary keys the stores refuse
+
+A repository now refuses to create an object under a primary key that is empty, a number that is not finite, longer
+than 512 bytes, or holding a control character (a line feed, a tab, a NUL...) or malformed Unicode, with an
+`InvalidKeyError` answered as a `400`. The objects already stored under such a key stay readable, updatable and
+deletable. An array or an object given as a key is refused by every operation. See
+[Accepted keys](../Concepts/Stores/Repositories.md#accepted-keys).
+
+## Persistence file of the `MemoryStore`
+
+The file a `MemoryStore` persists to (the default `Registry` writes `.registry`) keeps its format, with an end line
+that tells a complete file from a cut one, an authentication code when it is encrypted, and mode `0600`. Going back to
+an earlier version loses nothing: it reads the file. Only a key holding a tab or a line feed, which that version could
+not store, is not found under its name; it is still there when you upgrade again.
+
+An application no longer starts with an empty store when its file cannot be read (cut, changed outside the store, wrong
+or missing key): the start fails with `PERSISTENCE_UNREADABLE`, or `PERSISTENCE_KEY_MISSING`, and nothing writes the
+file, the stop included. Remove the file to start empty. When lines of the file are
+not entries (the fragments of a key holding a line feed), the store starts without them, keeps a copy of the file beside
+it (`<path>.<hash>.bak`) and says so in a `WARN`. See [Stores](../Modules/core/Stores.md).
+
 ## Thrown HTTP statuses
 
 Webda 3 answered with the status an operation threw (`throw 404`). Webda 4 answers with the status of a

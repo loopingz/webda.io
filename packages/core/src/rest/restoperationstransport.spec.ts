@@ -1583,6 +1583,28 @@ class RESTOperationsTransportTest extends WebdaApplicationTest {
       assert.strictEqual(created.name, "Acme");
       const fetched = await this.routerHttp({ method: "GET", url: `/np/brands/${created.uuid}` });
       assert.strictEqual(fetched.name, "Acme");
+      // A key no repository accepts answers 400 on every route reading one, a missing key 404
+      const { EventRepository } = await import("@webda/models");
+      registerRepository(Brand, new EventRepository(Brand, ["uuid"], new MemoryRepository(Brand, ["uuid"])) as any);
+      for (const key of ["a%0Ab", "a%09b", "a%00b", "a".repeat(600)]) {
+        for (const request of [
+          { method: "GET" as const },
+          { method: "DELETE" as const },
+          { method: "PATCH" as const, body: { name: "Other" } },
+          { method: "PUT" as const, body: { name: "Other" } }
+        ]) {
+          await assert.rejects(
+            () => this.routerHttp({ ...request, url: `/np/brands/${key}` }),
+            // An update validates the key against the model schema first: 400 as well
+            (err: any) => err.getResponseCode() === 400 && (!!request.body || /Invalid primary key/.test(err.message)),
+            `${request.method} ${key.substring(0, 10)}`
+          );
+        }
+      }
+      await assert.rejects(
+        () => this.routerHttp({ method: "GET", url: "/np/brands/missing" }),
+        (err: any) => err.getResponseCode() === 404
+      );
     } finally {
       clearBrandOps();
       // Restore default mixed operations for any subsequent tests

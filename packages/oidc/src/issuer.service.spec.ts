@@ -11,6 +11,7 @@ import {
   WebdaError
 } from "@webda/core";
 import { IAMService, IAMServiceParameters } from "@webda/iam";
+import { changeParameters } from "@webda/core/lib/test/index.js";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import * as jose from "jose";
@@ -76,6 +77,37 @@ class OIDCIssuerTest extends OIDCTest {
     const jwks = (await this.get("/jwks")).body;
     assert.ok(jwks.keys.length > 0);
     assert.ok(jwks.keys.every(k => k.kty === "RSA" && k.use === "sig" && !k.d && !k.k));
+  }
+
+  @test
+  async theAlgorithmStaysTheOneOfTheKeys() {
+    const algorithms = async () => {
+      const { token } = await useOIDCIssuer().mint(AUDIENCE);
+      const { body } = await this.get("/.well-known/openid-configuration");
+      const { keys } = (await this.get("/jwks")).body;
+      const { alg, kid } = jose.decodeProtectedHeader(token);
+      return [alg, ...body.id_token_signing_alg_values_supported, keys.find((k: any) => k.kid === kid).alg ?? alg];
+    };
+    const crypto = (algorithm: string) => ({ CryptoService: { jwt: { algorithm } } });
+    const issuer = Object.entries(useCore().getServices()).find(([, service]) => service === useOIDCIssuer())![0];
+    try {
+      assert.deepStrictEqual(await algorithms(), ["RS256", "RS256", "RS256"]);
+      const messages = changeParameters(crypto("RS512"));
+      assert.match(
+        messages.join(),
+        /^ERROR The new parameters of CryptoService are refused.*differs from the CryptoService jwt.algorithm RS512$/
+      );
+      assert.deepStrictEqual(await algorithms(), ["RS256", "RS256", "RS256"]);
+      assert.deepStrictEqual(changeParameters(crypto("RS256")), []);
+      // The CryptoService names no algorithm: the issuer chooses the one of its tokens
+      assert.deepStrictEqual(changeParameters({ [issuer]: { algorithm: "RS384" } }), []);
+      assert.deepStrictEqual(await algorithms(), ["RS384", "RS384", "RS384"]);
+      assert.deepStrictEqual(changeParameters({ ...crypto("RS512"), [issuer]: { algorithm: "RS512" } }), []);
+      assert.deepStrictEqual(await algorithms(), ["RS512", "RS512", "RS512"]);
+    } finally {
+      changeParameters({});
+    }
+    assert.deepStrictEqual(await algorithms(), ["RS256", "RS256", "RS256"]);
   }
 
   @test

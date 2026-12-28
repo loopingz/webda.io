@@ -917,16 +917,28 @@ export class Core implements ICore {
       return;
     }
     emitCoreEvent("Webda.Configuration.Applying", { configuration: newConfiguration, delta });
+    // A service that already fails does not refuse the change
+    const failing = this.getFailedDependencies();
+    const applied = new Map<string, () => void>();
+    const refused: string[] = [];
     for (const service in this.services) {
       if (delta[service]) {
         this.log("DEBUG", `Updating ${service} due to configuration change`);
-        if (this.applyParameters(service, newConfiguration[service])) {
-          this.warnUndeclaredParameters(service, Object.keys(delta[service]));
+        const restore = this.applyParameters(service, newConfiguration[service]);
+        if (restore) {
+          applied.set(service, restore);
         } else {
-          newConfiguration[service] = this.configuration[service];
-          delete delta[service];
+          refused.push(service);
         }
       }
+    }
+    refused.push(...this.restoreDependencies(applied, newConfiguration, failing));
+    for (const service of refused) {
+      newConfiguration[service] = this.configuration[service];
+      delete delta[service];
+    }
+    for (const service of applied.keys()) {
+      this.warnUndeclaredParameters(service, Object.keys(delta[service]));
     }
     Object.freeze(newConfiguration);
     // Update the configuration
@@ -981,7 +993,11 @@ export class Core implements ICore {
       const waiting = JSON.stringify(fingerprintSecrets(kept.map(key => [key, newConfiguration[name][key]])));
       // Said once for a value, not at each change of the configuration
       if (kept.length > 0 && this.waitingParameters[name] !== waiting) {
-        this.log("WARN", `The new value of ${kept.join(", ")} of ${name} is only used once the application restarts`);
+        const exposed = kept.includes("operations") ? ": an operation that it excludes is still served until then" : "";
+        this.log(
+          "WARN",
+          `The new value of ${kept.join(", ")} of ${name} is only used once the application restarts${exposed}`
+        );
       }
       this.waitingParameters[name] = waiting;
       for (const parameter of kept) {
@@ -1017,33 +1033,88 @@ export class Core implements ICore {
    * Give a service its new parameters, and have it compute what derives from them
    * @param name - the service name
    * @param values - its new configuration
-   * @returns false when the service refuses them: it keeps the former ones
+   * @returns what gives it back the former ones, undefined when the service refuses the new ones: it keeps the former
    */
-  protected applyParameters(name: string, values: Record<string, any>): boolean {
+  protected applyParameters(name: string, values: Record<string, any>): (() => void) | undefined {
     const service = this.services[name];
-    if (!service) return true;
+    if (!service) return () => {};
     const parameters = service.parameters;
     // A class of parameters that does not extend Parameters only has load()
     const restore = parameters.snapshot?.() ?? (() => parameters.load(this.configuration[name]));
     const compute = () => {
       if (isResolved(service)) service.computeParameters();
     };
+    const giveBack = () => {
+      restore();
+      try {
+        // What was computed derives from the new ones
+        compute();
+      } catch (err) {
+        this.log("ERROR", `${name} cannot use its former parameters`, err);
+      }
+    };
     try {
       parameters.unset?.(Object.keys(this.configuration[name]).filter(key => !(key in values)));
       parameters.load(values);
       compute();
-      return true;
+      return giveBack;
     } catch (err) {
       this.log("ERROR", `${name} refuses its new parameters and keeps the former ones: ${err.message}`);
-      restore();
-      try {
-        // What was computed before the refusal derives from the new ones
-        compute();
-      } catch (restoreError) {
-        this.log("ERROR", `${name} cannot use its former parameters`, restoreError);
-      }
-      return false;
+      giveBack();
+      return undefined;
     }
+  }
+
+  /**
+   * Services whose parameters do not agree with the ones of the others
+   * @returns why, by service name
+   */
+  protected getFailedDependencies(): Map<string, string> {
+    const failed = new Map<string, string>();
+    for (const [name, service] of Object.entries(this.services)) {
+      if (!service || !isResolved(service)) continue;
+      try {
+        service.checkDependencies();
+      } catch (err) {
+        failed.set(name, err.message);
+      }
+    }
+    return failed;
+  }
+
+  /**
+   * Give back their former parameters to the services whose change makes another one fail: to the one that is enough
+   * when there is one, to all of them otherwise
+   * @param applied - the services that changed, with what restores each one; the ones restored are removed
+   * @param newConfiguration - the new configuration of the services
+   * @param failing - the services that failed before the change
+   * @returns the names of the services restored
+   */
+  protected restoreDependencies(
+    applied: Map<string, () => void>,
+    newConfiguration: Record<string, any>,
+    failing: Map<string, string>
+  ): string[] {
+    const getReasons = () => [...this.getFailedDependencies()].filter(([name]) => !failing.has(name));
+    const reasons = getReasons();
+    if (!reasons.length) return [];
+    const changed = [...applied.keys()];
+    const enough = changed.find(name => {
+      applied.get(name)!();
+      if (!getReasons().length) return true;
+      const restore = this.applyParameters(name, newConfiguration[name]);
+      if (restore) applied.set(name, restore);
+      return false;
+    });
+    if (!enough) changed.forEach(name => applied.get(name)!());
+    const restored = enough ? [enough] : changed;
+    restored.forEach(name => applied.delete(name));
+    this.log(
+      "ERROR",
+      `The new parameters of ${restored.join(", ")} are refused, the former ones are kept: ` +
+        reasons.map(([, message]) => message).join(", ")
+    );
+    return restored;
   }
 
   /**

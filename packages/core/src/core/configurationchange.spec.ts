@@ -23,6 +23,8 @@ import { AuditService, AuditServiceParameters } from "../services/audit.model.js
 import { PrometheusParameters, PrometheusService } from "../services/prometheus.service.js";
 import { MemoryQueue, MemoryQueueParameters } from "../queues/memoryqueue.service.js";
 import { registerOperation } from "./operations.js";
+import { changeParameters } from "../test/parameterchanges.js";
+import { FatalInitError } from "../errors/errors.js";
 
 /** Parameters of a service that refuses a value */
 class GateParameters extends ServiceParameters {
@@ -67,6 +69,31 @@ class Gate extends Service<GateParameters> {
   /** @override */
   getLiveParameters(): string[] {
     return ["allowed", "enforce", "key"];
+  }
+}
+
+/** A service that must agree with Gate on the region */
+class Partner extends Gate {
+  /** Number of the computation to refuse */
+  refused?: number;
+
+  /** @override */
+  computeParameters(): void {
+    super.computeParameters();
+    if (this.computed === this.refused) throw new Error("not again");
+  }
+
+  /** @override */
+  checkDependencies(): void {
+    const { region } = useService<any>("Gate").getParameters();
+    if (region !== this.parameters.region) {
+      throw Object.assign(new Error(`Partner needs the region ${this.parameters.region}`), { code: "REGION" });
+    }
+  }
+
+  /** @override */
+  getLiveParameters(): string[] {
+    return [...super.getLiveParameters(), "region"];
   }
 }
 
@@ -132,13 +159,7 @@ class ConfigurationChangeTest extends WebdaApplicationTest {
    * @returns the messages logged
    */
   change(name: string, values: any): string[] {
-    const logger = new MemoryLogger(useWorkerOutput(), "WARN");
-    try {
-      useCore().updateConfiguration({ services: { [name]: values } });
-      return logger.getLogs().map(({ log }) => `${log!.level} ${log!.args.join(" ")}`);
-    } finally {
-      logger.close();
-    }
+    return changeParameters({ [name]: values });
   }
 
   @test
@@ -215,6 +236,53 @@ class ConfigurationChangeTest extends WebdaApplicationTest {
   }
 
   @test
+  async aChangeMustAgreeWithTheOtherServices() {
+    const partner = this.add("Partner", new Partner("Partner", new GateParameters().load({})), {});
+    const regions = () => [this.gate, partner].map(service => service.getParameters().region);
+    const gate = { allowed: ["a"], key: "k1" };
+    // The change of a service that another one cannot follow is refused, on the side that changes
+    const refusal = (names: string, region?: string) =>
+      `ERROR The new parameters of ${names} are refused, the former ones are kept: Partner needs the region ${region}`;
+    assert.deepStrictEqual(changeParameters({ Gate: { ...gate, region: "eu", enforce: false } }), [refusal("Gate")]);
+    assert.strictEqual(this.gate.getParameters().enforce, true);
+    assert.deepStrictEqual(changeParameters({ Gate: gate, Partner: { region: "eu" } }), [refusal("Partner", "eu")]);
+    assert.deepStrictEqual(regions(), [undefined, undefined]);
+    assert.strictEqual((useCore() as any).configuration.Partner.region, undefined);
+    // Both together are accepted
+    const both = changeParameters({ Gate: { ...gate, region: "eu" }, Partner: { region: "eu" } });
+    assert.ok(!both.some(message => message.startsWith("ERROR")), both.join());
+    assert.deepStrictEqual(regions(), ["eu", "eu"]);
+    // Two changes that do not agree: neither is applied
+    const two = { Gate: { ...gate, region: "us" }, Partner: { region: "ca" } };
+    assert.deepStrictEqual(changeParameters(two), [refusal("Gate, Partner", "ca")]);
+    assert.deepStrictEqual(regions(), ["eu", "eu"]);
+    partner.refused = partner.computed + 3;
+    assert.strictEqual(changeParameters(two).length, 2);
+    assert.deepStrictEqual(regions(), ["eu", "eu"]);
+    // Only the one that does not agree is refused
+    const messages = changeParameters({
+      Gate: { ...gate, region: "eu", enforce: false },
+      Partner: { region: "ca" }
+    });
+    assert.deepStrictEqual(messages, [refusal("Partner", "ca")]);
+    assert.deepStrictEqual(regions(), ["eu", "eu"]);
+    assert.strictEqual(this.gate.getParameters().enforce, false);
+    // What already fails does not refuse the other changes
+    partner.getParameters().region = "none";
+    assert.deepStrictEqual(changeParameters({ Gate: { ...gate, region: "eu" }, Partner: { region: "eu" } }), []);
+    assert.strictEqual(this.gate.getParameters().enforce, true);
+    // The start stops on the same check
+    await assert.rejects(
+      () => partner.init(),
+      (err: any) => err instanceof FatalInitError && err.code === "REGION" && /region none/.test(err.message)
+    );
+    partner.checkDependencies = () => {
+      throw new FatalInitError("fatal");
+    };
+    await assert.rejects(() => partner.init(), /^FatalInitError: fatal/);
+  }
+
+  @test
   aParameterThatIsNotDeclaredIsReported() {
     const warning =
       "WARN Gate may only use the new value of region once the application restarts: " +
@@ -243,7 +311,8 @@ class ConfigurationChangeTest extends WebdaApplicationTest {
     );
     const messages = this.change("Transport", { operations: ["*", "!User.Delete"] });
     assert.deepStrictEqual(messages, [
-      "WARN The new value of operations of Transport is only used once the application restarts"
+      "WARN The new value of operations of Transport is only used once the application restarts: " +
+        "an operation that it excludes is still served until then"
     ]);
     // The rules and the served operations still agree
     assert.deepStrictEqual(transport.getParameters().operations, ["*"]);

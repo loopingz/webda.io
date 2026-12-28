@@ -2,6 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { createPublicKey, verify } from "node:crypto";
 import { RefreshToken, registerProtectedResource, unregisterProtectedResource, useService } from "@webda/core";
+import { changeParameters } from "@webda/core/lib/test/index.js";
 import { type Browser, OAuthTest, query, registerTestOperations, unregisterTestOperations } from "./test/oauthtest.js";
 import { OAuthCode, OAuthGrant } from "./models.model.js";
 
@@ -281,6 +282,23 @@ class RemoteResourceTest extends OAuthTest {
     const res = await this.get(await this.browser(), "/.well-known/oauth-authorization-server");
     assert.strictEqual(res.body.issuer, ISSUER);
     assert.strictEqual(res.body.jwks_uri, `${ISSUER}/jwks`);
+  }
+
+  @test
+  async theKeysStayTheOnesTheResourcesVerify() {
+    const messages = changeParameters({ CryptoService: { jwt: { algorithm: "HS256" } } });
+    assert.match(messages.join(), /^ERROR The new parameters of CryptoService are refused.*asymmetric/);
+    assert.strictEqual(useService<any>("CryptoService").getParameters().jwt.algorithm, "RS256");
+    try {
+      // Another asymmetric one is accepted
+      assert.deepStrictEqual(
+        changeParameters({ CryptoService: { jwt: { algorithm: "RS512" } } }).filter(m => m.startsWith("ERROR")),
+        []
+      );
+      assert.strictEqual(useService<any>("CryptoService").getParameters().jwt.algorithm, "RS512");
+    } finally {
+      changeParameters({});
+    }
   }
 
   @test

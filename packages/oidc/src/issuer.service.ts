@@ -135,7 +135,7 @@ export class OIDCIssuer<T extends OIDCIssuerParameters = OIDCIssuerParameters> e
    * @override
    */
   getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "audiences", "issuer", "name", "tokenTtl"];
+    return [...super.getLiveParameters(), "algorithm", "audiences", "issuer", "name", "tokenTtl"];
   }
 
   /**
@@ -167,11 +167,11 @@ export class OIDCIssuer<T extends OIDCIssuerParameters = OIDCIssuerParameters> e
   }
 
   /**
-   * Check the CryptoService can publish the keys
-   * @returns this
+   * Check the CryptoService can publish the keys, and signs with the algorithm of the tokens
+   * @override
    */
-  async init(): Promise<this> {
-    await super.init();
+  checkDependencies(): void {
+    super.checkDependencies();
     if (!this.cryptoService.getJWKSUrl()) {
       throw new WebdaError.FatalInitError(`${this.getName()}: the CryptoService must have an url to publish its JWKS`);
     }
@@ -182,7 +182,6 @@ export class OIDCIssuer<T extends OIDCIssuerParameters = OIDCIssuerParameters> e
         `${this.getName()}: algorithm ${this.parameters.algorithm} differs from the CryptoService jwt.algorithm ${defaultAlgorithm}`
       );
     }
-    return this;
   }
 
   /**

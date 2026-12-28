@@ -15,7 +15,7 @@ class OidcParameterChangesTest {
   whatDoesNotFollowAChange() {
     const services: [string, any, string[], string[]][] = [
       ["Webda/OIDCClient", OIDCClient, [], ["issuerService", "requestTimeout", "source", "tokenFile"]],
-      ["Webda/OIDCIssuer", OIDCIssuer, [], ["algorithm"]],
+      ["Webda/OIDCIssuer", OIDCIssuer, [], []],
       ["Webda/OIDCVerifier", OIDCVerifier, [], ["jwksCacheTtl", "requestTimeout"]]
     ];
     for (const [type, clazz, restart, warned] of services) {

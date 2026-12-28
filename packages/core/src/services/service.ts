@@ -14,6 +14,7 @@ import { useDynamicService, useService } from "../core/hooks.js";
 import { registerOperation } from "../core/operations.js";
 import type { ServiceName, ServicesMap } from "../core/hooks.js";
 import { mergeConfigurations } from "../application/configurationmerge.js";
+import { FatalInitError } from "../errors/errors.js";
 import { useApplication } from "../application/hooks.js";
 import { AbstractService } from "../core/icore.js";
 import { useLogger } from "../loggers/hooks.js";
@@ -507,7 +508,12 @@ abstract class Service<
    */
   @ServiceState({ start: "initializing", end: "running" })
   async init(): Promise<this> {
-    // Can be overriden by subclasses if needed
+    try {
+      this.checkDependencies();
+    } catch (err) {
+      if (err instanceof FatalInitError) throw err;
+      throw new FatalInitError(err.message, { cause: err, code: err.code });
+    }
     return this;
   }
 

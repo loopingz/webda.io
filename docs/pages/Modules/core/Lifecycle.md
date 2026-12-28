@@ -128,6 +128,22 @@ export class GateService extends Service<GateParameters> {
 - `getLiveParameters()` lists the ones that the service follows. A parameter that is in neither list is applied with a
   `WARN`: the service may have read the former value at its start and still use it. A new parameter is then reported until
   you check that it is followed.
+- **A subclass inherits both lists.** When it reads an inherited live parameter only once, in its `init()`, its constructor
+  or a client that it creates, it must declare it as needing a restart: otherwise its change is silent and not applied.
+
+  ```typescript
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "timeout"];
+  }
+
+  getLiveParameters(): string[] {
+    return super.getLiveParameters().filter(name => name !== "timeout");
+  }
+  ```
+
+- `checkDependencies()` compares the parameters with the ones of other services, such as an algorithm that both must share.
+  `init()` calls it, and each change does once every service has its new parameters: the change that makes it throw is
+  refused, whichever service it is made on.
 - A package that defines services can compare both lists with its module in a test, with `getParameterChanges()` of
   `@webda/core/lib/test/index.js`: a name that is not a parameter fails, and so does a parameter that you did not classify.
 

@@ -1,6 +1,8 @@
 import * as assert from "assert";
 import { readFileSync } from "fs";
 import { join } from "path";
+import { MemoryLogger, useWorkerOutput } from "@webda/workout";
+import { useCore } from "../core/hooks.js";
 import type { Service } from "../services/service.js";
 
 /**
@@ -41,4 +43,22 @@ export function getParameterChanges(
     `${type} declares a parameter twice, or one that it does not have`
   );
   return { restart, warned: names.filter(name => !declared.includes(name)) };
+}
+
+/**
+ * Change the configuration of the running application, as a configuration service does
+ *
+ * The values are added to the configuration the application started with: the ones of a former call are forgotten, and
+ * `changeParameters({})` gives every service its first parameters back.
+ * @param services - the new parameters, by service name
+ * @returns the warnings and the errors logged, each one with its level
+ */
+export function changeParameters(services: Record<string, any>): string[] {
+  const logger = new MemoryLogger(useWorkerOutput(), "WARN");
+  try {
+    useCore().updateConfiguration({ services });
+    return logger.getLogs().map(({ log }) => `${log!.level} ${log!.args.join(" ")}`);
+  } finally {
+    logger.close();
+  }
 }

@@ -141,6 +141,17 @@ export abstract class AbstractService<
   }
 
   /**
+   * Check the parameters against the ones of other services, such as an algorithm that both must share
+   *
+   * Called by `init()`, then after each change of the configuration, once every service has its new parameters: the
+   * change can be the one of another service. When it throws, the application does not start; later, the change that
+   * makes it throw is refused and the services keep their former parameters. It must be synchronous and repeatable.
+   */
+  checkDependencies(): void {
+    // Can be overriden by subclasses if needed
+  }
+
+  /**
    * Names of the parameters that are only read when the service starts, such as the ones of a connection
    *
    * The configuration service does not change them while the application runs: the service keeps the former values, and a

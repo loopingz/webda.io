@@ -379,6 +379,11 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     if (!this.parameters.loginUrl) {
       throw new WebdaError.CodeError("OAUTH_LOGIN_URL", "OAuthServer requires the 'loginUrl' parameter");
     }
+  }
+
+  /** @override */
+  checkDependencies(): void {
+    super.checkDependencies();
     this.checkRemoteResources();
   }
 

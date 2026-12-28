@@ -1352,7 +1352,8 @@ reported:
 
 - the parameters of a connection (address and credentials of a database or of a message broker), of a listening server
   (port, certificates), the models of a store and the `operations` of a transport (REST, gRPC, MCP) keep their former value:
-  `The new value of operations of RESTService is only used once the application restarts`;
+  `The new value of operations of RESTService is only used once the application restarts`. **An operation that you exclude is
+  still served until then**;
 - any other parameter that the service does not declare as followed gets its new value, and may keep an effect of the former
   one: `PrometheusService may only use the new value of portNumber once the application restarts`.
 
@@ -1360,7 +1361,9 @@ The parameters without warning are followed: the lists of trusted addresses, the
 CAPTCHA secrets, the permission to read the audit log. **Declare the ones of your own services** in `getLiveParameters()`: without
 it, each change of them is reported.
 
-A configuration that a service refuses does not replace its former parameters, and an error is logged.
+A configuration that a service refuses does not replace its former parameters, and an error is logged. The same holds for a
+change that contradicts another service, such as a `jwt.algorithm` of the CryptoService that is not the one of the
+`OIDCIssuer`.
 
 ## Session cookies expire and can be ended
 

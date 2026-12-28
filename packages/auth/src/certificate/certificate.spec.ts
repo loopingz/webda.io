@@ -16,6 +16,7 @@ import {
   useService,
   WebdaError
 } from "@webda/core";
+import { changeParameters } from "@webda/core/lib/test/index.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import {
   createCertificate,
@@ -760,18 +761,27 @@ class CertificateProviderTest extends AuthTest {
   @test
   async aNameOfSeveralAuthoritiesStopsTheApplication() {
     const { files } = this.pki;
-    const start = async (authorities?: any) => {
+    const start = async (
+      authorities?: any,
+      clientCa: string[] = [files.ours, files.partner],
+      run: () => void = () => {}
+    ) => {
       const configuration = this.getTestConfiguration.bind(this);
       this.getTestConfiguration = () => {
         const config: any = configuration();
         Object.assign(config.services.CertificateProvider, { identityField: "san.email", authorities });
-        config.services.HttpServer = { type: "Webda/HttpServer", clientCa: [files.ours, files.partner] };
+        config.services.HttpServer = { type: "Webda/HttpServer", ...(clientCa.length ? { clientCa } : {}) };
         return config;
       };
       try {
         await runWithInstanceStorage({}, async () => {
           const core = await this.buildWebda();
-          await core.init().finally(() => core.stop());
+          try {
+            await core.init();
+            run();
+          } finally {
+            await core.stop();
+          }
         });
       } finally {
         this.getTestConfiguration = configuration;
@@ -779,6 +789,15 @@ class CertificateProviderTest extends AuthTest {
     };
     await assert.rejects(() => start(), WebdaError.FatalInitError);
     await start({ ours: files.ours, partner: files.partner });
+    // A proxy that is trusted after the start is reported, once
+    const messages: string[][] = [];
+    await start(undefined, [], () => {
+      for (const clientCertHeader of ["x-client-cert", "x-other-cert"]) {
+        messages.push(changeParameters({ HttpServer: { clientCertHeader } }));
+      }
+    });
+    assert.match(messages[0].join(), /^WARN .*The CAs trusted by the proxy are not known/);
+    assert.deepStrictEqual(messages[1], []);
     // The other application removed its own
     registerCertificateResolver(this.provider);
   }

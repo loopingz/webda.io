@@ -1,5 +1,6 @@
 import { Model } from "@webda/models";
 import type { IOperationContext } from "../contexts/icontext.js";
+import { refreshSessionRoles } from "../contexts/sessionroles.js";
 import * as WebdaError from "../errors/errors.js";
 
 /** Model with role-based access control, mapping actions to required roles */
@@ -15,7 +16,7 @@ abstract class RoleModel extends Model {
   }
 
   /**
-   * Get the roles for the current user, caching them in the session
+   * Get the roles of the current user: read from the user, not from what an earlier request left in the session
    * @param ctx - the operation context
    * @returns the result
    */
@@ -23,17 +24,11 @@ abstract class RoleModel extends Model {
     if (!ctx.getCurrentUserId()) {
       throw new WebdaError.Forbidden("No user");
     }
-    // If roles are cached in session
-    if (ctx.getSession().roles) {
-      return ctx.getSession().roles;
-    }
-    const user = await ctx.getCurrentUser();
-    if (!user) {
+    const roles = await refreshSessionRoles(ctx);
+    if (!roles) {
       throw new WebdaError.Forbidden("No user");
     }
-    // Cache roles in session
-    ctx.getSession().roles = user.getRoles();
-    return ctx.getSession().roles;
+    return roles;
   }
 
   /**

@@ -403,7 +403,17 @@ A subclass that wants ownership transfer overrides `getProtectedAttributes()` an
 
 ### `RoleModel`
 
-`getRolesMap()` maps an action to the role it requires; `isPermissive()` decides for actions without a mapping. Roles come from the current user (`user.getRoles()`), cached in the session. Anonymous callers are refused every action (single objects answer 404, lists are empty).
+`getRolesMap()` maps an action to the role it requires; `isPermissive()` decides for actions without a mapping. Roles come from the current user (`user.getRoles()`), see [Roles of a session](#roles-of-a-session). Anonymous callers are refused every action (single objects answer 404, lists are empty).
+
+### Roles of a session
+
+`session.roles` is a copy of `user.getRoles()` of the user the session is logged as. It is what `RoleModel`, an operation `permission` such as `roles CONTAINS 'admin'`, the audit `readPermission` and a feature flag `condition` read. The copy is refreshed from the user when a request starts and before an operation is authorized, and a login clears it, so a session never keeps the roles of the user that was logged before on it.
+
+The roles read from a user are reused for 10 seconds per process before the user is read again: this is the longest a removed role keeps working. Change it with `setSessionRolesMaxAge(ms)` (`0` reads the user on every request), or call `clearSessionRoles(userId)` where the application changes the roles of a user.
+
+An access token issued by the application follows the same rule: its `roles` claim is not used when the user object has `getRoles()`. Only the roles asserted by a client certificate or by the access token of another issuer are kept, since that credential is verified on every request; when it asserts none, they are read from the user.
+
+A user that was deleted, or that cannot be read (logged as a warning), has no role. The roles of a session whose user object has no `getRoles()` are left as they are.
 
 ### `ResourceAcl`
 

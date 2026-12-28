@@ -169,6 +169,8 @@ export class Session {
    */
   login(userId: string, identUsed: string, options: LoginOptions = {}) {
     delete this.application;
+    // Read again from the user it is now logged as
+    delete this.roles;
     this.userId = userId;
     this.identUsed = identUsed;
     this.provider = options.provider;

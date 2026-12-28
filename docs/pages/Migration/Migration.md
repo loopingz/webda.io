@@ -378,7 +378,8 @@ that mutation only; it was `INTERNAL`.
 
 When a text is refused only because the other mutations of the push used the shared limit, the push stops there: this
 mutation and the next ones have no result in the answer and are not applied. `@webda/offline` sends them again at once. A
-client of a previous version keeps them too, and sends them at its next sync. A client of your own must not take a missing
+client of a previous version keeps them too, and sends them at its next sync. The changes of its next batches can
+arrive before them, a child before its parent for example: update the clients. A client of your own must not take a missing
 result for a success.
 
 ## Bodies that cannot be read

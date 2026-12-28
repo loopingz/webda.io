@@ -101,33 +101,15 @@ export class SyncEngine {
       let settled = false;
       const size = Math.max(1, this.client.options.pushBatchSize);
       for (let i = 0; i < pending.length; i += size) {
-        const batch = pending.slice(i, i + size);
-        // Persist the mutation ids before sending: a retry after a lost response reuses them
-        for (const record of batch) {
-          if (record.pendingMutationId === undefined) {
-            record.pendingMutationId = globalThis.crypto.randomUUID();
-            record.sent = clone(record.current);
-          }
-        }
-        await this.storage.putRecords(batch);
+        const batch = await this.prepare(pending.slice(i, i + size));
+        if (batch.length === 0) continue;
         const res = await this.transport.push({ mutations: batch.map(r => this.mutation(r)) });
         const answered = new Set<string>();
         for (const result of res.results) {
           const sent = batch.find(r => r.pendingMutationId === result.mutationId);
           if (!sent) continue;
           answered.add(sent.id);
-          // Re-read: the app may have edited the record while the push was in flight
-          const latest = await this.storage.getRecord(sent.id);
-          if (latest) {
-            if (await this.settle(latest, result)) again = true;
-          } else if (sent.base === null && result.status === "ok") {
-            // Forgotten or discarded while its create was in flight: the server has it, so delete it there too
-            const server = result.object ?? sent.sent;
-            await this.storage.putRecords([
-              { id: sent.id, ref: sent.ref, base: server, baseRev: result.rev, current: null, state: "deleted" }
-            ]);
-            again = true;
-          }
+          if (await this.settle(sent, result)) again = true;
           // Edited during the push, it can still be pending
           const state = (await this.storage.getRecord(sent.id))?.state;
           settled ||= state === undefined || state === "synced" || state === "conflict" || state === "error";
@@ -145,12 +127,76 @@ export class SyncEngine {
   }
 
   /**
-   * Apply one push result
+   * Prepare the records of a batch, as they are now: the ones read before the previous batches can have changed
+   *
+   * The mutation ids are stored before sending: a retry after a lost response reuses them.
+   * @param records - the records, as they were read
+   * @returns the ones still to send
+   */
+  protected prepare(records: LocalRecord[]): Promise<LocalRecord[]> {
+    return this.client.exclusive(async () => {
+      const batch: LocalRecord[] = [];
+      for (const { id } of records) {
+        const record = await this.storage.getRecord(id);
+        if (!record || record.state === "synced" || record.state === "conflict" || record.state === "error") continue;
+        if (record.pendingMutationId === undefined) {
+          record.pendingMutationId = globalThis.crypto.randomUUID();
+          record.sent = clone(record.current);
+        }
+        batch.push(record);
+      }
+      await this.storage.putRecords(batch);
+      return batch;
+    });
+  }
+
+  /**
+   * Apply one push result to the record as it is now: the app may have changed it while the push was in flight
+   * @param sent - the record, as it was sent
+   * @param result - the server answer
+   * @returns true when the record needs another push
+   */
+  protected async settle(sent: LocalRecord, result: MutationResult): Promise<boolean> {
+    if (result.status !== "conflict") {
+      return this.client.exclusive(async () => {
+        const latest = await this.storage.getRecord(sent.id);
+        if (latest) return this.settleAnswer(latest, result);
+        if (sent.base !== null || result.status !== "ok") return false;
+        // Forgotten or discarded while its create was in flight: the server has it, so delete it there too
+        const server = result.object ?? sent.sent;
+        await this.storage.putRecords([
+          { id: sent.id, ref: sent.ref, base: server, baseRev: result.rev, current: null, state: "deleted" }
+        ]);
+        return true;
+      });
+    }
+    // A conflict answer settles the mutation (it was not applied): a delete or discard made while the strategy
+    // awaits is then a plain local change, not a tombstone of a create the server may hold
+    const answered = await this.client.exclusive(async () => {
+      const latest = await this.storage.getRecord(sent.id);
+      // Settled or discarded meanwhile
+      if (latest?.pendingMutationId !== result.mutationId) return undefined;
+      const record = { ...latest, pendingMutationId: undefined, sent: undefined };
+      await this.storage.putRecords([record]);
+      return record;
+    });
+    if (!answered) return false;
+    const rebased = await this.rebaseAndApply(answered, result.object ?? null, result.rev);
+    return (
+      rebased !== null && (rebased.state === "dirty" || rebased.state === "created" || rebased.state === "deleted")
+    );
+  }
+
+  /**
+   * Apply the answer to a mutation that is not in conflict
    * @param record - the latest local record
    * @param result - the server answer
    * @returns true when the record needs another push
    */
-  protected async settle(record: LocalRecord, result: MutationResult): Promise<boolean> {
+  protected async settleAnswer(
+    record: LocalRecord,
+    result: Exclude<MutationResult, { status: "conflict" }>
+  ): Promise<boolean> {
     // Settled or discarded meanwhile
     if (record.pendingMutationId !== result.mutationId) return false;
     const editedMeanwhile = !deepEqual(record.current, record.sent);
@@ -183,20 +229,10 @@ export class SyncEngine {
         this.client.notify({ ref: record.ref, object: clone(current), origin: "remote" });
       return false;
     }
-    if (result.status === "rejected") {
-      await this.storage.putRecords([
-        { ...record, state: "error", error: result.error, pendingMutationId: undefined, sent: undefined }
-      ]);
-      return false;
-    }
-    // A conflict answer settles the mutation (it was not applied): a delete or discard made while the strategy
-    // awaits is then a plain local change, not a tombstone of a create the server may hold
-    const answered = { ...record, pendingMutationId: undefined, sent: undefined };
-    await this.storage.putRecords([answered]);
-    const rebased = await this.rebaseAndApply(answered, result.object ?? null, result.rev);
-    return (
-      rebased !== null && (rebased.state === "dirty" || rebased.state === "created" || rebased.state === "deleted")
-    );
+    await this.storage.putRecords([
+      { ...record, state: "error", error: result.error, pendingMutationId: undefined, sent: undefined }
+    ]);
+    return false;
   }
 
   /**
@@ -207,11 +243,12 @@ export class SyncEngine {
   protected async upsert(synced: SyncedObject, seen?: Set<string>): Promise<void> {
     const id = refId(synced.ref);
     seen?.add(id);
-    const record = await this.storage.getRecord(id);
-    // No `rev < baseRev` guard: pulls and snapshots always load the current object, and a key deleted then
-    // re-created on the server restarts at _rev 1
-    if (!record || record.state === "synced") {
-      if (record && record.baseRev === synced.rev && deepEqual(record.current, synced.object)) return;
+    const pending = await this.client.exclusive(async () => {
+      const record = await this.storage.getRecord(id);
+      // No `rev < baseRev` guard: pulls and snapshots always load the current object, and a key deleted then
+      // re-created on the server restarts at _rev 1
+      if (record && record.state !== "synced") return record;
+      if (record && record.baseRev === synced.rev && deepEqual(record.current, synced.object)) return undefined;
       await this.storage.putRecords([
         {
           id,
@@ -223,10 +260,10 @@ export class SyncEngine {
         }
       ]);
       this.client.notify({ ref: synced.ref, object: clone(synced.object), origin: "remote" });
-      return;
-    }
-    if (record.baseRev === synced.rev && deepEqual(record.base, synced.object)) return;
-    await this.rebaseAndApply(record, synced.object, synced.rev);
+      return undefined;
+    });
+    if (!pending || (pending.baseRev === synced.rev && deepEqual(pending.base, synced.object))) return;
+    await this.rebaseAndApply(pending, synced.object, synced.rev);
   }
 
   /**
@@ -242,20 +279,27 @@ export class SyncEngine {
     theirsRev: number
   ): Promise<LocalRecord | null> {
     let current = record;
-    for (let attempt = 0; ; attempt++) {
-      const last = attempt >= REBASE_RETRIES;
+    for (let attempt = 0; attempt < REBASE_RETRIES; attempt++) {
       const rebased = rebase(current, theirs, theirsRev, this.client.options.versioning);
       // The strategy may await (UI, network): the app can edit the record meanwhile
-      const out = await this.client.resolveStrategy(rebased, !last);
-      const stored = await this.storage.getRecord(current.id);
-      // Removed meanwhile (forgotten by the app): it stays removed
-      if (!stored) return null;
-      if (!last && !deepEqual(stored.current, current.current)) {
-        current = stored;
-        continue;
-      }
-      return this.client.storeOutcome(rebased ?? current, out);
+      const out = await this.client.resolveStrategy(rebased);
+      const stored = await this.client.exclusive(async () => {
+        const latest = await this.storage.getRecord(current.id);
+        // Removed meanwhile (forgotten by the app): it stays removed
+        if (!latest) return { record: null };
+        if (!deepEqual(latest.current, current.current)) return { changed: latest };
+        return { record: await this.client.storeOutcome(rebased ?? current, out) };
+      });
+      if (!stored.changed) return stored.record;
+      current = stored.changed;
     }
+    // Always edited during the strategy: it is not asked again, a conflict stays open
+    return this.client.exclusive(async () => {
+      const latest = await this.storage.getRecord(current.id);
+      if (!latest) return null;
+      const rebased = rebase(latest, theirs, theirsRev, this.client.options.versioning);
+      return this.client.storeOutcome(rebased ?? latest, await this.client.resolveStrategy(rebased, false));
+    });
   }
 
   /**
@@ -264,10 +308,12 @@ export class SyncEngine {
    */
   protected async evict(ref: SyncRef): Promise<void> {
     const id = refId(ref);
-    const record = await this.storage.getRecord(id);
-    if (record?.state !== "synced") return;
-    await this.storage.deleteRecords([id]);
-    this.client.notify({ ref, object: null, origin: "remote" });
+    await this.client.exclusive(async () => {
+      const record = await this.storage.getRecord(id);
+      if (record?.state !== "synced") return;
+      await this.storage.deleteRecords([id]);
+      this.client.notify({ ref, object: null, origin: "remote" });
+    });
   }
 
   /**

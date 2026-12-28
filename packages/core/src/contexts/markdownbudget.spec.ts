@@ -118,6 +118,8 @@ class MarkdownCostTest {
       const ratio = work(text.repeat(40000)) / work(text.repeat(20000));
       assert.ok(ratio < 2.1, `${JSON.stringify(text)}: ${ratio}`);
     }
+    // A `-` alone under a text is a heading, like `=`
+    assert.ok(work("a\n-\n".repeat(1000)) > work("a\n=\n".repeat(1000)));
     // The title of a link can only follow a destination that is not closed
     const closed = work("[a](b(c)) (".repeat(1000));
     for (const open of ["[a](b(c) (", "[a]( bcd (", "[a](bcd\n(", "[a](b\\) (", "[a](<b c> ("]) {
@@ -236,9 +238,12 @@ class MarkdownBudgetTest {
 
   @test
   async anAbsurdLengthDoesNotBreakTheClock() {
-    await this.request(async () => assert.strictEqual(await sanitizeMarkdown("a ".repeat(1000)), "a ".repeat(1000)), {
-      maxMarkdownLength: 1e15
-    });
+    await this.requestWithClock(
+      async () => assert.strictEqual(await sanitizeMarkdown("a ".repeat(1000)), "a ".repeat(1000)),
+      {
+        maxMarkdownLength: 1e15
+      }
+    );
   }
 
   @test
@@ -250,8 +255,9 @@ class MarkdownBudgetTest {
         const empty = { texts: Array(100000).fill(text) };
         assert.deepStrictEqual(await sanitizeInput(empty, { modes }), empty);
       }
+      // Accepted if only their length and their lines counted
       await assert.rejects(
-        () => sanitizeInput({ texts: Array(100000).fill("a") }, { modes }),
+        () => sanitizeInput({ texts: Array(30000).fill("a") }, { modes }),
         (err: any) => refused(/too long to parse together$/)(err) && err.shared
       );
     });

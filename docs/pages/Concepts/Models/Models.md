@@ -199,8 +199,12 @@ objects and the events.
 Inside a field of a composite key, the characters of the separator and `%` are escaped (`%5F` for `_`, `%25` for `%`),
 so two different keys never have the same UID and a UID always gives back its fields: `("a_b", "c")` is `a%5Fb_c`.
 `encodePrimaryKey` and `decodePrimaryKey` of `@webda/utils` (also exported by `@webda/models`) are the only functions
-writing and reading this form; `repository.getUID()` and `repository.parseUID()` use them. A string that is not the UID
-of a key is refused (`Invalid UID`).
+writing and reading this form; `repository.getUID()` and `repository.parseUID()` use them. A string that several keys
+could have written is refused (`Invalid UID`). The separator cannot hold `%` or a digit.
+
+A document store may keep a record under the fields joined as they are (`a_b_c`), as the previous versions wrote it. Use
+the repository rather than the storage key: it finds the record under both forms and checks its key fields.
+`repository.formerUIDs()` lists the records that have two forms.
 
 The REST API, the operations, GraphQL, gRPC and MCP do not use the UID of a composite key: they take one value per key
 field (`/userFollows/{follower}/{following}`), all of them required, and hand these fields to the authorizers.
@@ -291,10 +295,10 @@ attributes out.
 
 Two more annotations have Webda maintain a date, on a `Date` attribute of any name:
 
-| Annotation | Set |
-| --- | --- |
+| Annotation   | Set                                                                  |
+| ------------ | -------------------------------------------------------------------- |
 | `@createdAt` | when the object is created, unless the creation gives it (an import) |
-| `@updatedAt` | on every write of the object |
+| `@updatedAt` | on every write of the object                                         |
 
 ```typescript
 export class Post extends UuidModel {
@@ -310,12 +314,12 @@ Both are read-only for clients, like `@readOnly`. A model tags at most one attri
 of its parent. They are set by the repository of the model, so by every write whoever makes it: a client request,
 `Post.create()`, `post.save()`, `Post.ref(uuid).patch()`.
 
-| Write | `@createdAt` | `@updatedAt` |
-| --- | --- | --- |
-| `create` | set if not given | set |
-| `update`, `patch`, `setAttribute`, `upsert` of an existing object | kept | set |
-| `incrementAttributes`, `upsertItemToCollection`, `deleteItemFromCollection`, `removeAttribute` | kept | set, in the same write |
-| `updateMany` | kept | set on each object matched, unless the statement sets it |
+| Write                                                                                          | `@createdAt`     | `@updatedAt`                                             |
+| ---------------------------------------------------------------------------------------------- | ---------------- | -------------------------------------------------------- |
+| `create`                                                                                       | set if not given | set                                                      |
+| `update`, `patch`, `setAttribute`, `upsert` of an existing object                              | kept             | set                                                      |
+| `incrementAttributes`, `upsertItemToCollection`, `deleteItemFromCollection`, `removeAttribute` | kept             | set, in the same write                                   |
+| `updateMany`                                                                                   | kept             | set on each object matched, unless the statement sets it |
 
 A model that tags no attribute gets no date, whatever its attributes are named: Webda 3 set `_creationDate` and
 `_lastUpdate` on every model, Webda 4 only on the attributes you tag. `webdac build` warns about an attribute
@@ -406,13 +410,13 @@ All servers properties: starting with a `_` will be ignored in the schema genera
 An object type is closed: the schema refuses a key the type does not declare (`must NOT have additional
 properties`). An index signature opens it, wherever it is written:
 
-| Declaration | Other keys |
-| --- | --- |
-| `{ theme?: string }`, or an interface without index signature | refused |
-| `{ theme?: string; [key: string]: any }`, or an interface with the index signature | accepted |
-| `Record<string, any>` | accepted |
-| `Prefs & { [key: string]: any }` | accepted |
-| `[key: string]: any` on the model class | accepted, on the model itself |
+| Declaration                                                                        | Other keys                    |
+| ---------------------------------------------------------------------------------- | ----------------------------- |
+| `{ theme?: string }`, or an interface without index signature                      | refused                       |
+| `{ theme?: string; [key: string]: any }`, or an interface with the index signature | accepted                      |
+| `Record<string, any>`                                                              | accepted                      |
+| `Prefs & { [key: string]: any }`                                                   | accepted                      |
+| `[key: string]: any` on the model class                                            | accepted, on the model itself |
 
 `@additionalProperties true` on an attribute opens its object without changing the type, and
 `@additionalProperties false` closes it. Other attributes using the same type keep it as declared.

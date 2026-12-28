@@ -39,8 +39,12 @@ function escapeField(value: string, separator: string): string {
  * @param values - the key field values, in primary key order
  * @param separator - the separator of the model
  * @returns the string form of the key
+ * @throws Error when a value is missing
  */
 export function encodePrimaryKey(values: readonly unknown[], separator: string = "_"): string {
+  if (values.some(value => value === undefined || value === null)) {
+    throw new Error("A primary key field has no value");
+  }
   return values.map(value => escapeField(String(value), separator)).join(separator);
 }
 

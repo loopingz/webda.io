@@ -229,20 +229,22 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   /**
    * Return the DynamoDB key of an object or primary key
    * @param primaryKey - the object or primary key
+   * @param create - whether the object is about to be created
    * @returns the string key
    */
-  protected getKey(primaryKey: any): string {
-    return this.getPrimaryKey(primaryKey).toString();
+  protected async getKey(primaryKey: any, create: boolean = false): Promise<string> {
+    return this.getPrimaryKey(await this.locate(primaryKey, create)).toString();
   }
 
   /**
    * Convert a model or plain object to a DynamoDB item
    * @param data - the object to convert
+   * @param key - its DynamoDB key, the string form of its primary key by default
    * @returns the item
    */
-  toItem(data: any): any {
+  toItem(data: any, key: string = this.getUID(data)): any {
     const item = cleanObject(data);
-    item[KEY_ATTRIBUTE] = this.getKey(data);
+    item[KEY_ATTRIBUTE] = key;
     item[TYPE_ATTRIBUTE] = (data as any)?.constructor?.Metadata?.Identifier ?? (this.model as any).Metadata?.Identifier;
     if (item[TYPE_ATTRIBUTE] === undefined) {
       delete item[TYPE_ATTRIBUTE];
@@ -323,7 +325,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
 
   /** @override */
   async get(primaryKey: any): Promise<any> {
-    const key = this.getKey(primaryKey);
+    const key = await this.getKey(primaryKey);
     const item = (
       await this.client.get({
         TableName: this.table,
@@ -338,10 +340,13 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
 
   /** @override */
   async exists(primaryKey: any): Promise<boolean> {
+    const located = await this.locateExisting(primaryKey);
+    if (located === undefined) return false;
+    const key = this.getPrimaryKey(located).toString();
     const item = (
       await this.client.get({
         TableName: this.table,
-        Key: { [KEY_ATTRIBUTE]: this.getKey(primaryKey) },
+        Key: { [KEY_ATTRIBUTE]: key },
         ProjectionExpression: "#k",
         ExpressionAttributeNames: { "#k": KEY_ATTRIBUTE }
       })
@@ -356,11 +361,11 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     if (save === false) {
       return item;
     }
-    const key = this.getKey(item);
+    const key = await this.getKey(item, true);
     try {
       await this.client.put({
         TableName: this.table,
-        Item: this.toItem(item),
+        Item: this.toItem(item, key),
         ConditionExpression: "attribute_not_exists(#k)",
         ExpressionAttributeNames: { "#k": KEY_ATTRIBUTE }
       });
@@ -375,10 +380,10 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
 
   /** @override */
   async update(data: any, conditionField?: any, condition?: any): Promise<void> {
-    const key = this.getKey(data);
+    const key = await this.getKey(data);
     const params: any = {
       TableName: this.table,
-      Item: this.toItem(data),
+      Item: this.toItem(data, key),
       ConditionExpression: "attribute_exists(#k)",
       ExpressionAttributeNames: { "#k": KEY_ATTRIBUTE }
     };
@@ -400,7 +405,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
 
   /** @override */
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
-    const key = this.getKey(primaryKey);
+    const key = await this.getKey(primaryKey);
     const object = cleanObject(data);
     const sets: string[] = [];
     const ExpressionAttributeValues = {};
@@ -481,7 +486,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
 
   /** @override */
   async delete(primaryKey: any, conditionField?: any, condition?: any): Promise<void> {
-    const key = this.getKey(primaryKey);
+    const key = await this.getKey(primaryKey);
     const params: any = {
       TableName: this.table,
       Key: { [KEY_ATTRIBUTE]: key }
@@ -521,7 +526,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
 
   /** @override */
   async removeAttribute(primaryKey: any, attribute: any, conditionField?: any, condition?: any): Promise<void> {
-    const key = this.getKey(primaryKey);
+    const key = await this.getKey(primaryKey);
     const ExpressionAttributeNames = { "#k": KEY_ATTRIBUTE };
     const params: any = {
       TableName: this.table,
@@ -548,7 +553,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
 
   /** @override */
   async incrementAttributes(primaryKey: any, info: any, conditionField?: any, condition?: any): Promise<void> {
-    const key = this.getKey(primaryKey);
+    const key = await this.getKey(primaryKey);
     const entries: Array<{ property: string; value: number }> = Array.isArray(info)
       ? info.map((e: any) =>
           typeof e === "string" ? { property: e, value: 1 } : { property: e.property, value: e.value ?? 1 }
@@ -596,7 +601,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     itemWriteConditionField?: any,
     itemWriteCondition?: any
   ): Promise<void> {
-    const key = this.getKey(primaryKey);
+    const key = await this.getKey(primaryKey);
     const prop = String(collection);
     const ExpressionAttributeNames: any = { "#k": KEY_ATTRIBUTE, "#col": prop };
     const ExpressionAttributeValues: any = {};
@@ -649,7 +654,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     if (!/^\d+$/.test(String(index))) {
       throw new Error("Invalid collection index");
     }
-    const key = this.getKey(primaryKey);
+    const key = await this.getKey(primaryKey);
     const ExpressionAttributeNames: any = { "#k": KEY_ATTRIBUTE, "#col": String(collection) };
     const params: any = {
       TableName: this.table,

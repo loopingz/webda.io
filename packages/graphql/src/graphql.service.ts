@@ -1150,8 +1150,15 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         uuid: { type: GraphQLString },
         ...(namedKey ? Object.fromEntries(keyFields.map(field => [field, { type: GraphQLString }])) : {})
       };
-      const mutationKey = (args: Record<string, any>) =>
-        namedKey && (args.uuid === undefined || args.uuid === null) ? keyOf(args) : args.uuid;
+      const mutationKey = (args: Record<string, any>) => {
+        if (!namedKey || args.uuid === undefined || args.uuid === null) return namedKey ? keyOf(args) : args.uuid;
+        const given = keyFields.filter(field => args[field] !== undefined && args[field] !== null);
+        const key: any = given.length ? parseSubjectKey(keyFields, args.uuid) : undefined;
+        if (given.some(field => key?.[field] !== args[field])) {
+          throw new WebdaError.BadRequest("'uuid' and the key fields are not the same key");
+        }
+        return args.uuid;
+      };
       if (
         !actionsName.includes("update") &&
         this.findModelOperation(model, "modelUpdate") &&

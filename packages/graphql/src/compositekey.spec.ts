@@ -221,6 +221,16 @@ class GraphQLCompositeKeyTest extends WebdaApplicationTest {
     const canonical = JSON.stringify(JSON.stringify(["x", "y"]));
     const byUuid = await this.gql(`mutation { updatePair(uuid: ${canonical}, Pair: { note: "again" }) { note } }`);
     assert.deepStrictEqual(byUuid.data, { updatePair: { note: "again" } });
+    // The two forms together must be the same key
+    const both = await this.gql(
+      `mutation { updatePair(uuid: ${canonical}, a: "x", b: "y", Pair: { note: "both" }) { note } }`
+    );
+    assert.deepStrictEqual(both.data, { updatePair: { note: "both" } });
+    for (const key of [`uuid: ${canonical}, b: "y_z"`, `uuid: "x", a: "x", b: "y"`]) {
+      const refused = await this.gql(`mutation { deletePair(${key}) { success } }`);
+      assert.match(refused.errors?.[0]?.message, /'uuid' and the key fields are not the same key/);
+    }
+    assert.strictEqual(await Pair.getRepository().exists({ a: "x", b: "y" } as any), true);
     const removed = await this.gql(`mutation { deletePair(a: "x", b: "y_z") { success } }`);
     assert.deepStrictEqual(removed.data, { deletePair: { success: true } });
     assert.deepStrictEqual(this.inputs("Pair.Delete").at(-1), { a: "x", b: "y_z" });

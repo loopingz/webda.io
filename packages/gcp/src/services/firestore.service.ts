@@ -264,9 +264,19 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     throw err;
   }
 
+  /**
+   * Get the Firestore document holding an object
+   * @param primaryKey - the object or primary key
+   * @param create - whether the object is about to be created
+   * @returns the document reference
+   */
+  protected async locateDocument(primaryKey: any, create: boolean = false): Promise<DocumentReference> {
+    return this.getDocumentRef(await this.locate(primaryKey, create));
+  }
+
   /** @override */
   async get(primaryKey: any): Promise<any> {
-    const ref = this.getDocumentRef(primaryKey);
+    const ref = await this.locateDocument(primaryKey);
     const doc = (await ref.get()).data();
     if (!doc) {
       throw new ModelNotFoundError(String(ref.id));
@@ -276,7 +286,8 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
 
   /** @override */
   async exists(primaryKey: any): Promise<boolean> {
-    return (await this.getDocumentRef(primaryKey).get()).exists;
+    const key = await this.locateExisting(primaryKey);
+    return key !== undefined && (await this.getDocumentRef(key).get()).exists;
   }
 
   /** @override */
@@ -285,7 +296,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     const item = this.buildItem(data);
     if (save !== false) {
       try {
-        await this.getDocumentRef(item).create(toFirestore(item));
+        await (await this.locateDocument(item, true)).create(toFirestore(item));
       } catch (err) {
         if (typeof err === "object" && err !== null && "code" in err && err.code === ALREADY_EXISTS) {
           throw new Error(`Already exists: ${this.getPrimaryKey(item).toString()}`);
@@ -312,7 +323,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     condition?: any
   ): Promise<void> {
     const update = toFirestore(data);
-    const docRef = this.getDocumentRef(primaryKey);
+    const docRef = await this.locateDocument(primaryKey);
     await this.firestore.runTransaction(async t => {
       const doc = await t.get(docRef);
       if (!doc.exists) {
@@ -335,7 +346,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
 
   /** @override */
   async delete(primaryKey: any, conditionField?: any, condition?: any): Promise<void> {
-    const docRef = this.getDocumentRef(primaryKey);
+    const docRef = await this.locateDocument(primaryKey);
     await this.firestore.runTransaction(async t => {
       const doc = await t.get(docRef);
       if (conditionField) {
@@ -347,7 +358,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
 
   /** @override */
   async removeAttribute(primaryKey: any, attribute: any, conditionField?: any, condition?: any): Promise<void> {
-    const docRef = this.getDocumentRef(primaryKey);
+    const docRef = await this.locateDocument(primaryKey);
     await this.firestore.runTransaction(async t => {
       const doc = await t.get(docRef);
       if (!doc.exists) {
@@ -377,7 +388,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
 
   /** @override */
   async incrementAttributes(primaryKey: any, info: any, _conditionField?: any, _condition?: any): Promise<void> {
-    const docRef = this.getDocumentRef(primaryKey);
+    const docRef = await this.locateDocument(primaryKey);
     const entries: Array<{ property: string; value: number }> = Array.isArray(info)
       ? info.map((e: any) =>
           typeof e === "string" ? { property: e, value: 1 } : { property: e.property, value: e.value ?? 1 }
@@ -403,7 +414,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     itemWriteConditionField?: any,
     itemWriteCondition?: any
   ): Promise<void> {
-    const docRef = this.getDocumentRef(primaryKey);
+    const docRef = await this.locateDocument(primaryKey);
     const prop = String(collection);
     if (index !== undefined) {
       if (!Number.isSafeInteger(index) || index < 0) {
@@ -440,7 +451,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     itemWriteConditionField?: any,
     itemWriteCondition?: any
   ): Promise<void> {
-    const docRef = this.getDocumentRef(primaryKey);
+    const docRef = await this.locateDocument(primaryKey);
     const prop = String(collection);
     await this.firestore.runTransaction(async t => {
       const doc = await t.get(docRef);

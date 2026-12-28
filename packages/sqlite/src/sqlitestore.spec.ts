@@ -4,7 +4,9 @@ import {
   checkCount,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
+  checkFormerKeys,
   checkTimestamps,
+  JoinedKeyRecord,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
 import { AndExpression, escape, parse, PrependCondition, WebdaQLError } from "@webda/ql";
@@ -155,6 +157,26 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
   async timestamps() {
     const model = useModel("Webda/OwnerModel");
     await checkTimestamps(this.store.getRepository(model), model);
+  }
+
+  @test
+  async formerKeys() {
+    const client = this.client();
+    const repo = new SQLRepository<any>(
+      JoinedKeyRecord as any,
+      ["first", "second"],
+      client,
+      "smoke_idents",
+      undefined,
+      undefined,
+      undefined,
+      new SQLiteDialect()
+    );
+    await checkFormerKeys(repo, {
+      write: (uid, record) =>
+        client.query(`INSERT INTO smoke_idents(uuid,data) VALUES(?1, ?2)`, [uid, JSON.stringify(record)]),
+      has: async uid => (await client.query(`SELECT uuid FROM smoke_idents WHERE uuid=?1`, [uid])).rows.length === 1
+    });
   }
 
   @test

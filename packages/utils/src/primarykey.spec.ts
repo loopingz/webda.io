@@ -26,6 +26,11 @@ class PrimaryKeyEncodingTest {
   }
 
   @test
+  aMissingValueIsRefused() {
+    for (const value of [undefined, null]) assert.throws(() => encodePrimaryKey(["a", value]), /no value/);
+  }
+
+  @test
   onlyTheCanonicalFormIsAKey() {
     // Another number of fields
     assert.strictEqual(decodePrimaryKey("a_b_c", 2), undefined);

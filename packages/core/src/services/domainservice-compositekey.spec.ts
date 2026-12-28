@@ -140,10 +140,16 @@ class DomainServiceCompositeKeyTest extends WebdaApplicationTest {
    * @param method - HTTP method
    * @param url - URL
    * @param body - request body
+   * @param headers - request headers
    * @returns the status code and the parsed body
    */
-  async request(method: HttpMethodType, url: string, body?: any): Promise<{ status: number; body: any }> {
-    const httpContext = new HttpContext("test.webda.io", method, url, "http", 80, {});
+  async request(
+    method: HttpMethodType,
+    url: string,
+    body?: any,
+    headers: Record<string, string> = {}
+  ): Promise<{ status: number; body: any }> {
+    const httpContext = new HttpContext("test.webda.io", method, url, "http", 80, headers);
     if (body !== undefined) {
       httpContext.setBody(body);
     }
@@ -219,6 +225,26 @@ class DomainServiceCompositeKeyTest extends WebdaApplicationTest {
   }
 
   @test
+  async dryCallsUseEveryKeyField() {
+    const config = useApplication().getConfiguration();
+    config.parameters ??= {};
+    config.parameters.dryRun = { allowRequest: true };
+    const dry = { "x-webda-dry-run": "true" };
+    const key = { follower: "bob", following: "a_b" };
+    const removed = await this.request("DELETE", "/ck/follows/bob/a_b", undefined, dry);
+    assert.strictEqual(removed.body?.dryRun, true, "a dry delete answers for the object of the whole key");
+    assert.deepStrictEqual(removed.body.subject, { model: "WebdaDemo/Follow", key: '["bob","a_b"]' });
+    assert.ok(await Follow.ref(key as any).exists());
+    const action = await this.request("PUT", "/ck/follows/bob/a_b/ping", undefined, dry);
+    assert.strictEqual(action.body?.dryRun, true);
+    await this.withAnnotate(async () => {
+      const annotated = await this.request("POST", "/operations/Follow.Annotate", { ...key, note: "dry" }, dry);
+      assert.strictEqual(annotated.body?.dryRun, true, "a dry instance call answers for the object of the whole key");
+      assert.strictEqual((await Follow.ref(key as any).get()).note, undefined);
+    });
+  }
+
+  @test
   async actionAndPatchSeeTheSameKey() {
     const ping = await this.request("PUT", "/ck/follows/bob/a_b/ping");
     assert.deepStrictEqual(ping.body, { follower: "bob", following: "a_b" });
@@ -236,14 +262,17 @@ class DomainServiceCompositeKeyTest extends WebdaApplicationTest {
     );
   }
 
-  @test
-  async instanceOperationUsesEveryKeyField() {
+  /**
+   * Run a test with an operation on an instance registered, `Follow.Annotate`
+   * @param run - the test
+   */
+  async withAnnotate(run: () => Promise<void>) {
     const schema = {
       type: "object",
       properties: { follower: KEY, following: KEY, note: KEY },
       required: ["follower", "following"]
     };
-    registerSchema("WebdaDemo/Follow.annotate.request", schema);
+    registerSchema("WebdaDemo/Follow.annotate.request", schema, true);
     useApplication().getSchemas()["WebdaDemo/Follow.annotate.request"] = schema as any;
     useInstanceStorage().operations["Follow.Annotate"] = {
       id: "Follow.Annotate",
@@ -254,6 +283,15 @@ class DomainServiceCompositeKeyTest extends WebdaApplicationTest {
       output: "void"
     } as any;
     try {
+      await run();
+    } finally {
+      delete useInstanceStorage().operations["Follow.Annotate"];
+    }
+  }
+
+  @test
+  async instanceOperationUsesEveryKeyField() {
+    await this.withAnnotate(async () => {
       const done = await this.request("POST", "/operations/Follow.Annotate", {
         follower: "bob",
         following: "a_b",
@@ -269,9 +307,7 @@ class DomainServiceCompositeKeyTest extends WebdaApplicationTest {
         following: "zzz"
       });
       assert.strictEqual(joined.status, 404);
-    } finally {
-      delete useInstanceStorage().operations["Follow.Annotate"];
-    }
+    });
   }
 
   @test

@@ -1,4 +1,5 @@
 import * as assert from "node:assert";
+import { ObjectSerializer, registerSerializer } from "@webda/serialize";
 import type { Repository } from "./repository.js";
 
 /**
@@ -589,5 +590,129 @@ export async function checkTimestamps(
     }
   } finally {
     model.Metadata = metadata;
+  }
+}
+
+/**
+ * Object with a composite key, for {@link checkFormerKeys}: a plain class, so it is not one of the models of the package
+ */
+export class JoinedKeyRecord {
+  /** First key field */
+  first!: string;
+  /** Second key field */
+  second!: string;
+  /** Counter */
+  count?: number;
+  /** Attribute added and removed */
+  label?: string;
+  /** Collection */
+  tags?: string[];
+  /**
+   * Build a record
+   * @param data - initial values
+   */
+  constructor(data?: Partial<JoinedKeyRecord>) {
+    Object.assign(this, data);
+  }
+  /**
+   * Set values
+   * @param data - values to set
+   * @returns this object
+   */
+  load(data: Partial<JoinedKeyRecord>): this {
+    return Object.assign(this, data);
+  }
+}
+
+/**
+ * Raw access of a store for {@link checkFormerKeys}
+ */
+export interface FormerKeysOptions {
+  /**
+   * Write a record as the store does, without the repository
+   *
+   * @param uid - the storage key
+   * @param record - the object
+   */
+  write: (uid: string, record: JoinedKeyRecord) => Promise<unknown>;
+  /**
+   * Whether the storage holds an entry
+   *
+   * @param uid - the storage key
+   * @returns true when it does
+   */
+  has: (uid: string) => Promise<boolean>;
+}
+
+/**
+ * Check that a document store keeps the records written when the fields of a composite key were joined unescaped
+ *
+ * Every operation reaches such a record where it is, never writes a second one, and never takes it for the one of
+ * another key with the same former string form.
+ *
+ * @param repo - the repository of the store for {@link JoinedKeyRecord}, empty
+ * @param options - raw access to the storage
+ */
+export async function checkFormerKeys(repo: Repository<any>, options: FormerKeysOptions): Promise<void> {
+  registerSerializer("Test/JoinedKeyRecord", new ObjectSerializer(JoinedKeyRecord as any), true);
+  const { write, has } = options;
+  for (const [first, second] of [
+    ["john_doe", "x"],
+    ["50%", "x"]
+  ]) {
+    const key: any = { first, second };
+    const former = `${first}_${second}`;
+    const canonical = repo.getUID(key);
+    assert.notStrictEqual(canonical, former);
+    await write(former, new JoinedKeyRecord({ ...key, count: 1, tags: ["a"] }));
+    assert.strictEqual((await repo.get(key)).count, 1);
+    assert.strictEqual(await repo.exists(key), true);
+    await repo.patch(key, { count: 2 } as any);
+    const object: any = await repo.get(key);
+    assert.strictEqual(object.count, 2);
+    object.count = 3;
+    await repo.update(object);
+    await repo.incrementAttributes(key, ["count"] as any);
+    await repo.setAttribute(key, "label" as any, "l" as any);
+    await repo.removeAttribute(key, "label" as any);
+    await repo.upsertItemToCollection(key, "tags" as any, "b" as any);
+    await repo.deleteItemFromCollection(key, "tags" as any, 0);
+    const changed: any = await repo.get(key);
+    assert.strictEqual(changed.count, 4);
+    assert.deepStrictEqual([...changed.tags], ["b"]);
+    assert.ok(!changed.label);
+    await assert.rejects(() => repo.create(new JoinedKeyRecord(key)));
+    assert.deepStrictEqual([await has(former), await has(canonical)], [true, false], "the record stays where it is");
+    await repo.delete(key);
+    assert.deepStrictEqual([await has(former), await has(canonical)], [false, false]);
+    assert.strictEqual(await repo.exists(key), false);
+  }
+  // Two keys with the same former string form
+  const one: any = { first: "john_doe", second: "x" };
+  const two: any = { first: "john", second: "doe_x" };
+  await repo.create(new JoinedKeyRecord({ ...one, count: 1 }));
+  assert.strictEqual(await has("john_doe_x"), true, "a process of the previous version finds a new record");
+  assert.strictEqual(await repo.exists(two), false);
+  await assert.rejects(() => repo.get(two));
+  await assert.rejects(() => repo.patch(two, { count: 9 } as any));
+  await repo.create(new JoinedKeyRecord({ ...two, count: 2 }));
+  assert.deepStrictEqual([(await repo.get(one)).count, (await repo.get(two)).count], [1, 2]);
+  await repo.delete(one);
+  assert.strictEqual((await repo.get(two)).count, 2);
+  await repo.delete(two);
+  // Both entries taken by other keys: nothing is read, written or deleted
+  await write("a_b_c", new JoinedKeyRecord({ first: "a", second: "b_c", count: 1 }));
+  await write("a%5Fb_c", new JoinedKeyRecord({ first: "a%5Fb", second: "c", count: 1 }));
+  const none: any = { first: "a_b", second: "c" };
+  assert.strictEqual(await repo.exists(none), false);
+  await assert.rejects(() => repo.get(none));
+  await assert.rejects(() => repo.delete(none));
+  await assert.rejects(() => repo.create(new JoinedKeyRecord(none)));
+  for (const key of [
+    { first: "a", second: "b_c" },
+    { first: "a%5Fb", second: "c" }
+  ]) {
+    assert.strictEqual((await repo.get(key as any)).count, 1);
+    await repo.delete(key as any);
   }
 }

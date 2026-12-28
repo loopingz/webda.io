@@ -3,6 +3,8 @@ import * as assert from "assert";
 import { Model } from "../model.model.js";
 import { JunctionLink } from "../relations.js";
 import { MemoryRepository } from "./memory.js";
+import { registerRepository } from "./hooks.js";
+import { checkFormerKeys, JoinedKeyRecord } from "./conformance.js";
 
 /** Composite key model */
 class Follow extends Model {
@@ -60,6 +62,181 @@ class CompositePrimaryKeyTest {
     const { results } = await repo.query("");
     assert.deepStrictEqual(results.map((r: any) => `${r.follower}>${r.following}`).sort(), ["alice>carol", "bob>a_b"]);
     assert.strictEqual((await repo.query("follower = 'alice'")).results.length, 1);
+  }
+
+  /**
+   * A store holding records written before the encoding: the fields joined as they are
+   * @param keys - the keys of the records
+   * @returns the store and a repository on it
+   */
+  prefilled(...keys: [string, string][]) {
+    const storage = new Map<string, string>();
+    for (const [follower, following] of keys) {
+      storage.set(`${follower}_${following}`, JSON.stringify({ follower, following, count: 1, tags: ["a"] }));
+    }
+    const repo: any = new MemoryRepository(Follow, ["follower", "following"], "_", storage);
+    registerRepository(Follow, repo);
+    return { storage, repo };
+  }
+
+  @test
+  async recordsOfTheFormerKeyStayWhereTheyAre() {
+    for (const [follower, following] of [
+      ["john_doe", "x"],
+      ["50%", "x"],
+      ["a%5Fb", "c_d"]
+    ] as [string, string][]) {
+      const { storage, repo } = this.prefilled([follower, following]);
+      const key = { follower, following };
+      const former = `${follower}_${following}`;
+      const stored = () => JSON.parse(storage.get(former)!);
+      const fields = () => stored().value ?? stored();
+      assert.strictEqual((await repo.get(key)).count, 1);
+      assert.strictEqual((await repo.get(repo.getUID(key))).count, 1);
+      assert.strictEqual(await repo.exists(key), true);
+      assert.strictEqual((await repo.ref(key).get()).count, 1);
+      await repo.patch(key, { count: 2 });
+      assert.strictEqual(fields().count, 2);
+      await repo.update(new Follow({ ...key, count: 3, tags: ["a"] } as any));
+      assert.strictEqual(fields().count, 3);
+      await repo.incrementAttributes(key, ["count"]);
+      await repo.setAttribute(key, "label", "l");
+      await repo.removeAttribute(key, "label");
+      await repo.upsertItemToCollection(key, "tags", "b");
+      await repo.deleteItemFromCollection(key, "tags", 0);
+      assert.deepStrictEqual([fields().count, fields().tags, fields().label], [4, ["b"], undefined]);
+      // Read by a query, changed and saved
+      const [found] = (await repo.query("")).results;
+      found.count = 9;
+      await found.save();
+      assert.strictEqual(fields().count, 9);
+      await repo.upsert(new Follow({ ...key, count: 10 } as any));
+      assert.strictEqual(fields().count, 10);
+      await assert.rejects(() => repo.create(new Follow(key)), /Already exists/);
+      // Never a second record
+      assert.deepStrictEqual([...storage.keys()], [former]);
+      await assert.rejects(() => repo.delete(key, "count", 1), /Condition failed/);
+      await repo.delete(key, "count", 10);
+      assert.strictEqual(storage.size, 0);
+      assert.strictEqual(await repo.exists(key), false);
+      await assert.rejects(() => repo.get(key), /not found/i);
+    }
+  }
+
+  @test
+  async aFormerKeyIsNotTheOneOfAnotherRecord() {
+    const { storage, repo } = this.prefilled(["john_doe", "x"]);
+    const other = { follower: "john", following: "doe_x" };
+    assert.strictEqual(await repo.exists(other), false);
+    await assert.rejects(() => repo.get(other), /not found/i);
+    await assert.rejects(() => repo.patch(other, { count: 5 }), /not found/i);
+    await repo.delete(other);
+    // Both exist once created, each under its own key
+    await repo.create(new Follow({ ...other, count: 7 } as any));
+    assert.strictEqual(storage.size, 2);
+    assert.strictEqual((await repo.get(other)).count, 7);
+    assert.strictEqual((await repo.get({ follower: "john_doe", following: "x" })).count, 1);
+    // It is still found, and not written twice, once the first one is gone
+    await repo.delete({ follower: "john_doe", following: "x" });
+    assert.strictEqual((await repo.get(other)).count, 7);
+    await assert.rejects(() => repo.create(new Follow(other)), /Already exists/);
+    await repo.delete(other);
+    assert.strictEqual(storage.size, 0);
+  }
+
+  @test
+  async anInstanceOfThePreviousVersionSeesTheNewRecords() {
+    const { storage, repo } = this.prefilled();
+    await repo.create(new Follow({ follower: "john_doe", following: "x" }));
+    assert.deepStrictEqual([...storage.keys()], ["john_doe_x"]);
+  }
+
+  @test
+  async bothPlacesTakenByOtherRecords() {
+    const { storage, repo } = this.prefilled(["a", "b_c"], ["a%5Fb", "c"]);
+    const key = { follower: "a_b", following: "c" };
+    assert.strictEqual(await repo.exists(key), false);
+    for (const call of [
+      () => repo.get(key),
+      () => repo.patch(key, { count: 5 }),
+      () => repo.delete(key),
+      () => repo.update(new Follow(key))
+    ]) {
+      await assert.rejects(call, /not found/i);
+    }
+    await assert.rejects(() => repo.create(new Follow(key)), /Already exists/);
+    assert.strictEqual(storage.size, 2);
+    for (const raw of storage.values()) assert.strictEqual(JSON.parse(raw).count, 1);
+  }
+
+  @test
+  async conformance() {
+    const storage = new Map<string, string>();
+    const options = {
+      write: async (uid: string, record: JoinedKeyRecord) => storage.set(uid, JSON.stringify(record)),
+      has: async (uid: string) => storage.has(uid)
+    };
+    await checkFormerKeys(new MemoryRepository(JoinedKeyRecord as any, ["first", "second"], "_", storage), options);
+    // A store that reads and writes in separate steps uses `locate()`
+    class Stepped extends MemoryRepository<any> {
+      async get(key: any) {
+        return super.get(await this.locate(key));
+      }
+      async exists(key: any) {
+        const found = await this.locateExisting(key);
+        return found !== undefined && storage.has(found.toString());
+      }
+      async patch(key: any, data: any) {
+        return super.patch(await this.locate(key), data);
+      }
+      async delete(key: any) {
+        return super.delete(await this.locate(key));
+      }
+      async create(data: any) {
+        await this.locate(data, true);
+        return super.create(data);
+      }
+    }
+    const stepped = new Stepped(JoinedKeyRecord as any, ["first", "second"], "_", storage);
+    await checkFormerKeys(stepped, options);
+    stepped.deserialize = () => {
+      throw new Error("broken");
+    };
+    storage.set("a_b_c", "{}");
+    await assert.rejects(() => stepped.exists({ first: "a_b", second: "c" }), /broken/);
+    await assert.rejects(
+      () =>
+        new MemoryRepository(JoinedKeyRecord as any, ["first", "second"], "_", storage).exists({ first: "a" } as any),
+      /Missing primary key/
+    );
+  }
+
+  @test
+  async formerKeysAreListed() {
+    const { repo } = this.prefilled(["john_doe", "x"], ["plain", "x"], ["50%", "x"]);
+    const found: any[] = [];
+    for await (const { key, uid, former } of repo.formerUIDs()) found.push([{ ...key }, uid, former]);
+    assert.deepStrictEqual(
+      found.map(([key, uid, former]) => [key.follower, uid, former]),
+      [
+        ["john_doe", "john%5Fdoe_x", "john_doe_x"],
+        ["50%", "50%25_x", "50%_x"]
+      ]
+    );
+    // A former string that has one reading only is still a key, e.g. in a stored link
+    assert.deepStrictEqual({ ...repo.parseUID("50%_x") }, { follower: "50%", following: "x" });
+    assert.throws(() => repo.parseUID("john_doe_x"), /Invalid UID/);
+    const single: any = new MemoryRepository(Follow, ["follower"]);
+    await single.create(new Follow({ follower: "a_b" }));
+    for await (const _ of single.formerUIDs()) assert.fail("a single key has one form");
+  }
+
+  @test
+  separatorsOfTheEscapesAreRefused() {
+    for (const separator of ["%", "0", "5", "-7"]) {
+      assert.throws(() => new MemoryRepository(Follow, ["follower", "following"], separator), /separator/i);
+    }
+    assert.ok(new MemoryRepository(Follow, ["follower"], "0"));
   }
 
   @test

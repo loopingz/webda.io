@@ -1,6 +1,7 @@
 import type { PK, PrimaryKey, PrimaryKeyType, ModelClass } from "../storable.js";
 import type { Helpers, JSONed, NumericPropertyPaths, PropertyPaths, PropertyPathType } from "../types.js";
 import { WEBDA_PRIMARY_KEY, WEBDA_EVENTS, WEBDA_LEGACY_UID } from "../storable.js";
+import { ModelNotFoundError } from "../errors.js";
 import { ModelRefWithCreate } from "../relations.js";
 import { Repository } from "./repository.js";
 import type { ArrayElement } from "@webda/utils";
@@ -66,7 +67,13 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     protected model: T,
     protected pks: string[],
     protected separator: string = "_"
-  ) {}
+  ) {
+    if (pks.length > 1 && /[%0-9]/.test(separator)) {
+      throw new Error(
+        `Invalid primary key separator '${separator}' of ${model?.name}: '%' and digits write the characters escaped in a key`
+      );
+    }
+  }
   /**
    * The attribute of the model tagged `@updatedAt`, which every write sets
    *
@@ -290,13 +297,17 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
         ? ({ [this.pks[0]]: uid } as PrimaryKey<InstanceType<T>>)
         : (uid as PK<InstanceType<T>, InstanceType<T>[typeof WEBDA_PRIMARY_KEY][number]>);
     }
-    const parts = decodePrimaryKey(uid, this.pks.length, this.separator);
+    let parts = decodePrimaryKey(uid, this.pks.length, this.separator);
     if (!parts) {
       const legacy = this.parseLegacyUID(uid);
       if (legacy) {
         return legacy;
       }
-      throw new Error(`Invalid UID: ${uid}`);
+      // Written before the encoding (a stored link): a `%` that escapes nothing still leaves one way to read it
+      parts = uid.split(this.separator);
+      if (parts.length !== this.pks.length) {
+        throw new Error(`Invalid UID: ${uid}`);
+      }
     }
     const result = {} as PrimaryKey<InstanceType<T>>;
     for (let i = 0; i < this.pks.length; i++) {
@@ -315,10 +326,128 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     if (!parsed || typeof parsed !== "object") {
       return undefined;
     }
-    const key: any = { ...parsed };
+    return this.keyStoredAt(parsed, uid);
+  }
+
+  /**
+   * A primary key addressing the storage entry `uid`, whatever its canonical string form is
+   * @param fields - the primary key fields
+   * @param uid - the storage key
+   * @returns the key, its string form being `uid`
+   */
+  protected keyStoredAt(fields: any, uid: string): any {
+    const key: any = { ...fields };
     Object.defineProperty(key, WEBDA_LEGACY_UID, { value: uid, enumerable: false });
     Object.defineProperty(key, "toString", { value: () => uid, enumerable: false });
     return key;
+  }
+
+  /**
+   * The string form a composite key had before its fields were escaped: joined as they are
+   * @param key - a composite primary key, as `getPrimaryKey()` returns it
+   * @returns the former string form, undefined when it is the canonical one
+   */
+  protected formerUID(key: any): string | undefined {
+    if (this.pks.length === 1 || key[WEBDA_LEGACY_UID] !== undefined) {
+      return undefined;
+    }
+    const former = this.pks.map(field => String(key[field])).join(this.separator);
+    return former === key.toString() ? undefined : former;
+  }
+
+  /**
+   * Whether an object found in the storage is the one of a key: two keys may share a former string form
+   * @param object - the object stored
+   * @param key - the primary key looked for
+   * @returns true when its key fields are the ones of `key`
+   */
+  protected isStoredKey(object: any, key: any): boolean {
+    return this.pks.every(field => String(object[field]) === String(key[field]));
+  }
+
+  /**
+   * Choose the storage entry of a key from what its two possible entries hold (true: its record, false: another
+   * record, undefined: nothing)
+   *
+   * A record is written under its former string form when it is free, so a process of the previous version finds it
+   * and a record written by one stays where it is; the canonical form is used when the former one belongs to another
+   * key.
+   * @param key - the primary key
+   * @param former - its former string form
+   * @param atFormer - what the former entry holds
+   * @param atCanonical - what the canonical entry holds
+   * @param create - whether the entry is the one of a record to create
+   * @returns the key addressing the entry
+   * @throws ModelNotFoundError when no entry can hold the record
+   */
+  protected chooseStorageKey(key: any, former: string, atFormer?: boolean, atCanonical?: boolean, create = false): any {
+    if (atFormer || (create && atFormer === undefined && !atCanonical)) {
+      return this.keyStoredAt(key, former);
+    }
+    if (atCanonical === false && !create) {
+      throw new ModelNotFoundError(key.toString());
+    }
+    return this.keyStoredAt(key, key.toString());
+  }
+
+  /**
+   * Find the storage entry of a primary key
+   *
+   * Every store calls it first in its operations on one object, then uses the returned key. Only a composite key
+   * whose fields hold the separator or `%` has two possible entries, and costs a read of them.
+   * @param primaryKey - a primary key, or an object holding its fields
+   * @param create - whether the object is about to be created
+   * @returns the key to use, `getPrimaryKey()` of which has the storage key as string form
+   */
+  protected async locate(primaryKey: any, create: boolean = false): Promise<any> {
+    const key: any = this.getPrimaryKey(primaryKey);
+    const former = this.formerUID(key);
+    if (former === undefined) {
+      return primaryKey;
+    }
+    const holds = async (uid: string): Promise<boolean | undefined> => {
+      try {
+        return this.isStoredKey(await this.get(this.keyStoredAt(key, uid)), key);
+      } catch (err) {
+        if (err instanceof ModelNotFoundError) return undefined;
+        throw err;
+      }
+    };
+    const atFormer = await holds(former);
+    return this.chooseStorageKey(key, former, atFormer, atFormer ? undefined : await holds(key.toString()), create);
+  }
+
+  /**
+   * {@link locate} for `exists`
+   * @param primaryKey - a primary key
+   * @returns the key, undefined when no entry can hold the record
+   */
+  protected async locateExisting(primaryKey: any): Promise<any> {
+    try {
+      return await this.locate(primaryKey);
+    } catch (err) {
+      if (err instanceof ModelNotFoundError) return undefined;
+      throw err;
+    }
+  }
+
+  /**
+   * List the records whose string key changed when the fields of composite keys were escaped
+   *
+   * The records need no migration. What was written from their former string form does: the names of their binaries,
+   * the authentication of their sealed fields, an external index.
+   */
+  async *formerUIDs(): AsyncGenerator<{ key: PrimaryKey<InstanceType<T>>; uid: string; former: string }> {
+    if (this.pks.length === 1) {
+      return;
+    }
+    for await (const object of this.iterate("")) {
+      const key: any = this.getPrimaryKey(object, true);
+      const former = this.formerUID(key);
+      if (former !== undefined) {
+        yield { key, uid: key.toString(), former };
+      }
+    }
   }
 
   /** @override */

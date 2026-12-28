@@ -342,17 +342,35 @@ depends on the input, otherwise every call is refused. See
 
 ## Composite primary keys
 
-The string form of a composite key (`getUUID()`, `repository.getUID()`, the key of the record in a document store, the
-name of its binaries, the value of a link to it) now escapes, inside each field, the characters of the separator and
-`%`: `("a_b", "c")` is `a%5Fb_c` where it was `a_b_c`, which was also the key `("a", "b_c")`. A string is read back
-only when it is exactly what the encoding writes; anything else is `Invalid UID`.
+The string form of a composite key (`getUUID()`, `repository.getUID()`, the name of its binaries, the value of a link to
+it) now escapes, inside each field, the characters of the separator and `%`: `("a_b", "c")` is `a%5Fb_c` where it was
+`a_b_c`, which was also the key `("a", "b_c")`. A string that several keys could have written is `Invalid UID`.
 
 - Records whose key fields hold neither the separator nor `%` are unchanged.
-- A record whose key field holds `%` must be rewritten under its new storage key (`50%_x` becomes `50%25_x`): read it
-  with a query, which does not depend on the storage key, `create` it again and remove the old entry in the store.
-  Its sealed fields are bound to the old string and must be sealed again, its binaries moved.
-- A record whose key field holds the separator could not be read by its key before; rewrite it the same way. Such a
-  record no longer fails the queries of its model.
+- The other records need no migration either. The document stores look for a record under both forms, and take the one
+  whose own key fields are the ones asked for. A record stored under its former form is read, updated and deleted
+  there, and a new record is created there too, so instances of both versions can run on the same store. When the former
+  form already belongs to another key, the escaped form is used: instances of the previous version do not see that
+  record. Such a key costs one or two more reads per operation.
+- What is named or bound with the string form does change for those records, and is not found under the former one:
+  - links to them stored as a string: `50%_x` is still read, `john_doe_x` is not, and `ModelRelated` and `@OnDelete`
+    compare the new form;
+  - the usage markers of their binaries: upload the binary again, or rename the marker;
+  - their sealed fields, bound to the string form: seal them again;
+  - their documents in Elasticsearch: reindex the model.
+
+  `formerUIDs()` lists them, with both forms:
+
+  ```typescript
+  for await (const { key, uid, former } of useRepository(Membership).formerUIDs()) {
+    // key: { group: "john_doe", user: "x" }, uid: "john%5Fdoe_x", former: "john_doe_x"
+    for await (const badge of useRepository(Badge).iterate("membership = ?", [former])) {
+      await badge.patch({ membership: uid });
+    }
+  }
+  ```
+
+- The separator of a composite key cannot hold `%` or a digit, and `encodePrimaryKey` refuses a missing field.
 - The relational stores (`PostgresRelationalStore`, `SQLiteRelationalStore`) keep one column per key field: nothing
   to rewrite. A reference to a composite key is read and compared with the same encoding.
 - `GET` and `DELETE` of a composite-key model, on REST (`/userFollows/{follower}/{following}`) and by operation id,
@@ -361,11 +379,12 @@ only when it is exactly what the encoding writes; anything else is `Invalid UID`
   (`UserFollow(follower:, following:)`) instead of the joined form in the first one; `update…` and `delete…` accept
   the same arguments next to `uuid`. An operation authorizer receives the key under the names of the key fields on
   every read (`{ slug }`, `{ follower, following }`): one that read `input.uuid` on GraphQL for a model keyed
-  otherwise must read the key field.
+  otherwise must read the key field. Giving both `uuid` and key fields that disagree is a `400`.
 - `@webda/sdk` clients and `pkFromUid()` use the same encoding: a uid that is not one throws.
 - `Audit.Subject`: without `readPermission`, the history of an object stops at the last delete of its key, so an
   object created with the key of a deleted one does not show what happened to the previous one. The successful
-  delete of an object is recorded at every `level`.
+  delete of an object is recorded at every `level`. Only the delete operation of the model ends a history: an object
+  deleted by `Sync.Push`, by a cascade or by the code of the server leaves it open.
 
 ## GraphQL checks the registered operation
 

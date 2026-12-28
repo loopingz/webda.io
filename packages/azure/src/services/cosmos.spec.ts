@@ -1,6 +1,11 @@
 import { suite, test } from "@webda/test";
 import { ModelNotFoundError, SecretString, useDynamicService, useModel, UpdateConditionFailError } from "@webda/core";
-import { checkCreateWithoutPrimaryKey, checkTimestamps } from "@webda/core/lib/test/index.js";
+import {
+  checkCreateWithoutPrimaryKey,
+  checkFormerKeys,
+  checkTimestamps,
+  JoinedKeyRecord
+} from "@webda/core/lib/test/index.js";
 import * as QL from "@webda/ql";
 import { expect, vi } from "vitest";
 import { addAzureModda, AzureTest } from "../../test/fixture.js";
@@ -113,6 +118,23 @@ class CosmosTest extends AzureTest {
     const model = useModel("WebdaTest/Task");
     await checkTimestamps(useDynamicService<CosmosStore>("Cosmos").getRepository(model), model, {
       data: index => ({ name: `dates-${index}` })
+    });
+  }
+
+  @test async formerKeys() {
+    sdk.documents.clear();
+    const container = (useDynamicService<CosmosStore>("Cosmos").getRepository(useModel("WebdaTest/Task")) as any)
+      .repository.container;
+    const id = (key: string) => Buffer.from(key).toString("base64url");
+    const repo = new CosmosRepository(JoinedKeyRecord as any, ["first", "second"], container);
+    await checkFormerKeys(repo, {
+      write: async (key, record) =>
+        sdk.documents.set(id(key), {
+          id: id(key),
+          ...JSON.parse(repo.serialize(record as any)),
+          _etag: String(++sdk.version)
+        }),
+      has: async key => sdk.documents.has(id(key))
     });
   }
 

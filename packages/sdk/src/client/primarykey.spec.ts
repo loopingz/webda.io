@@ -27,6 +27,11 @@ describe("composite primary keys", () => {
     expect(encodePrimaryKey(["a", 1])).toBe("a_1");
   });
 
+  it("refuses a missing value", () => {
+    expect(() => encodePrimaryKey(["a", undefined])).toThrow(/no value/);
+    expect(() => encodePrimaryKey([null, "a"])).toThrow(/no value/);
+  });
+
   it("refuses what is not the string form of a key", () => {
     expect(decodePrimaryKey("a_b_c", 2)).toBeUndefined();
     expect(decodePrimaryKey("a", 2)).toBeUndefined();

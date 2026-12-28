@@ -2,6 +2,7 @@ import {
   type AbstractService,
   Counter,
   Route,
+  SecretString,
   Service,
   ServiceParameters,
   useCore,
@@ -159,8 +160,10 @@ export class CloudEventsReceiverParameters extends ServiceParameters {
   requireAuthentication?: boolean;
   /**
    * Shared bearer token required in `Authorization: Bearer <token>` on incoming requests
+   *
+   * Can be encrypted with `webda config encrypt`
    */
-  bearerToken?: string;
+  bearerToken?: string | SecretString;
 
   /**
    * @override
@@ -551,7 +554,7 @@ export class CloudEventsReceiver<
   })
   async receive(context: WebContext): Promise<void> {
     if (this.parameters.bearerToken) {
-      const expected = Buffer.from(this.parameters.bearerToken);
+      const expected = Buffer.from(SecretString.unwrap(this.parameters.bearerToken) as string);
       const authHeader = (context.getHttpContext().getUniqueHeader("authorization") || "").trim();
       const provided = Buffer.from(authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "");
       if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {

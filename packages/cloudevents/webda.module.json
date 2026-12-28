@@ -66,8 +66,9 @@
         "description": "Parameters of the {@link CloudEventsReceiver}",
         "properties": {
           "bearerToken": {
-            "description": "Shared bearer token required in `Authorization: Bearer <token>` on incoming requests",
-            "type": "string"
+            "description": "Shared bearer token required in `Authorization: Bearer <token>` on incoming requests\n\nCan be encrypted with `webda config encrypt`",
+            "type": "string",
+            "x-webda-secret": true
           },
           "dedupe": {
             "default": false,

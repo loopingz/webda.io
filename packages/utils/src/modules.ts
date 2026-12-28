@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, posix, win32 } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { parseImportDescriptor } from "./esm.js";
 
 /**
@@ -101,7 +102,7 @@ export interface DeclaredModulesOptions {
  */
 function readManifest(folder: string): Record<string, any> | undefined {
   try {
-    const manifest = JSON.parse(readFileSync(join(folder, "package.json"), "utf8"));
+    const manifest = JSON.parse(readFileSync(join(folder, "package.json"), "utf8").replace(/^\uFEFF/, ""));
     return manifest && typeof manifest === "object" && !Array.isArray(manifest) ? manifest : undefined;
   } catch {
     return undefined;
@@ -129,7 +130,12 @@ export function findPackageFolder(name: string, from: string): string | undefine
 }
 
 /**
- * Names a manifest declares in the given sections
+ * Name of a package, with its scope: a single folder of `node_modules`
+ */
+const PACKAGE_NAME = /^(?:@[^/\\.][^/\\]*\/)?[^/\\.@][^/\\]*$/;
+
+/**
+ * Names a manifest declares in the given sections, without the ones that are not a package name (`.`, `../folder`)
  * @param manifest - the `package.json` content
  * @param sections - the sections to read
  * @returns each name with the first section declaring it, sorted by name
@@ -142,7 +148,7 @@ function declaredNames(manifest: Record<string, any>, sections: readonly string[
       continue;
     }
     for (const name of Object.keys(entries)) {
-      if (!names.has(name)) {
+      if (PACKAGE_NAME.test(name) && !names.has(name)) {
         names.set(name, section);
       }
     }
@@ -282,6 +288,10 @@ export interface ModuleSource {
    */
   folder?: string;
   /**
+   * Package names from the application to it, for the messages
+   */
+  via?: string[];
+  /**
    * Whether it is the module of the application itself
    */
   application?: boolean;
@@ -310,6 +320,24 @@ export interface ModuleOverride {
 }
 
 /**
+ * A schema written by a package that is not the one deciding its content, see {@link mergeModuleSources}
+ */
+export interface IgnoredSchema {
+  /**
+   * Name of the schema
+   */
+  name: string;
+  /**
+   * Package whose copy is ignored
+   */
+  from: string;
+  /**
+   * Package whose schema is kept
+   */
+  kept: string;
+}
+
+/**
  * Result of {@link mergeModuleSources}
  */
 export interface MergedModules {
@@ -325,6 +353,10 @@ export interface MergedModules {
    * Definitions of a dependency replaced by the application
    */
   overrides: ModuleOverride[];
+  /**
+   * Copies of a schema that differ from the one kept
+   */
+  ignored: IgnoredSchema[];
 }
 
 /**
@@ -337,45 +369,64 @@ export class ModuleConflictError extends Error {
    * @param type - name of the type
    * @param packages - the two packages declaring it
    * @param application - whether one of them is the application
-   * @param folders - their folders, given when it is one package installed in two versions
+   * @param paths - how each one is reached, given when both have the same package name
    */
   constructor(
     readonly section: string,
     readonly type: string,
     readonly packages: [string, string],
     application: boolean,
-    folders?: [string, string]
+    paths?: [string, string]
   ) {
     const kind = section === "capabilities" ? "capability" : section.substring(0, section.length - 1);
+    let remedy = "Remove one of them from the dependencies";
+    if (application) {
+      remedy = `To replace it with the definition of the application, add '${type}' to "webda.overrides" in its package.json`;
+    } else if (section === "schemas") {
+      remedy = "Align their versions, so that both carry the same schema";
+    } else if (section === "capabilities") {
+      remedy = `Choose its service type in "webda.capabilities" in the package.json of the application`;
+    }
     super(
-      folders
-        ? `The ${kind} '${type}' is declared by two versions of the package '${packages[0]}', in '${folders[0]}' and ` +
-            `'${folders[1]}': align the versions the application and its modules depend on`
+      paths
+        ? `The ${kind} '${type}' is declared by two packages named '${packages[0]}', reached through '${paths[0]}' and ` +
+            `'${paths[1]}': keep a single version of the package in the application and its modules`
         : `The ${kind} '${type}' is declared by the packages '${packages[0]}' and '${packages[1]}': a package cannot ` +
-            "redefine what another package declares. " +
-            (application
-              ? `To replace it with the definition of the application, add '${type}' to "webda.overrides" in its package.json`
-              : "Remove one of them from the dependencies")
+            `redefine what another package declares. ${remedy}`
     );
     this.name = "ModuleConflictError";
   }
 }
 
 /**
+ * Order sources so that a result never depends on the order the modules were found in
+ * @param a - a source
+ * @param b - another source
+ * @returns the application first, then by name and folder
+ */
+function compareSources(a: ModuleSource, b: ModuleSource): number {
+  const key = (source: ModuleSource) => `${source.application ? 0 : 1}\0${source.name}\0${source.folder}`;
+  return key(a) < key(b) ? -1 : 1;
+}
+
+/**
  * Merge the module of an application with the modules it declares, each name keeping a single owner
+ *
+ * The result does not depend on the order of the sources.
  *
  * - a modda, deployer, model, bean, behavior or flow is declared by one package: a second declaration is refused.
  *   Beans are only read from the application.
- * - a schema is written again by the packages using the type of another one: the copy of the package the others
- *   depend on is kept. Two packages that do not depend on each other cannot declare different schemas of one name.
+ * - a schema is written again by the packages using the type of another one. The package declaring the type decides
+ *   (`Webda/User.login.input` belongs to `Webda/User`), or, for a type that is in no section, the package the others
+ *   depend on. The other copies are ignored. Without such a package, the copies must be the same.
  * - a capability default follows the opposite order: the package depending on the other one decides, and the
  *   application decides over its dependencies.
  * - the application replaces a definition of a dependency only for the names in `overrides`.
- * @param sources - the module of the application, if any, then its modules
+ * @param sources - the module of the application, if any, and its modules
  * @param options - names the application replaces, and whether a source depends on another one
  * @param options.overrides - names the application is allowed to replace
  * @param options.dependsOn - whether the package of the first folder depends on the package of the second one
- * @returns the merged sections, their owners and the overrides applied
+ * @returns the merged sections, their owners, the overrides applied and the schemas ignored
  * @throws ModuleConflictError when two packages declare the same name
  */
 export function mergeModuleSources(
@@ -383,63 +434,87 @@ export function mergeModuleSources(
   options: { overrides?: string[]; dependsOn?: (from: string, to: string) => boolean } = {}
 ): MergedModules {
   const allowed = new Set(options.overrides ?? []);
-  const module: MergedModules["module"] = {};
-  const owners: MergedModules["owners"] = {};
-  const overrides: ModuleOverride[] = [];
-  const sourceOf: Record<string, Map<string, ModuleSource>> = {};
+  const result: MergedModules = { module: {}, owners: {}, overrides: [], ignored: [] };
+  const typeOwners = new Map<string, ModuleSource>();
   // The application depends on each of its modules, none of them depends on it
   const dependsOn = (from: ModuleSource, to: ModuleSource) =>
     !to.application && (from.application || (options.dependsOn?.(from.folder!, to.folder!) ?? false));
-  const set = (section: string, name: string, source: ModuleSource) => {
-    module[section][name] = source.module[section][name];
-    owners[section][name] = source.name;
-    sourceOf[section].set(name, source);
+  const conflict = (section: string, name: string, [first, second]: ModuleSource[]) => {
+    const path = (source: ModuleSource) => source.via?.join(" > ") ?? source.folder!;
+    return new ModuleConflictError(
+      section,
+      name,
+      [first.name, second.name],
+      !!first.application,
+      !first.application && first.name === second.name ? [path(first), path(second)] : undefined
+    );
   };
+  const ownerOfType = (schema: string): ModuleSource | undefined => {
+    for (let type = schema; type; type = type.substring(0, Math.max(type.lastIndexOf("."), 0))) {
+      if (typeOwners.has(type)) {
+        return typeOwners.get(type);
+      }
+    }
+    return undefined;
+  };
+  const choose = (section: string, name: string, candidates: ModuleSource[]): ModuleSource => {
+    if (candidates.length === 1) {
+      return candidates[0];
+    }
+    if (candidates[0].application && allowed.has(name)) {
+      candidates.slice(1).forEach(({ name: from }) => result.overrides.push({ section, name, from }));
+      return candidates[0];
+    }
+    if (section !== "schemas" && section !== "capabilities") {
+      throw conflict(section, name, candidates);
+    }
+    const owner = section === "schemas" ? ownerOfType(name) : undefined;
+    if (owner && candidates.includes(owner)) {
+      return owner;
+    }
+    // The packages no other candidate takes precedence over: two that depend on each other are equal
+    const precedes = (first: ModuleSource, second: ModuleSource) => {
+      const [base, dependent] = section === "schemas" ? [first, second] : [second, first];
+      return dependsOn(dependent, base) && !dependsOn(base, dependent);
+    };
+    const deciding = candidates.filter(candidate => !candidates.some(other => precedes(other, candidate)));
+    const other = deciding.find(
+      ({ module }) => !isDeepStrictEqual(module[section][name], deciding[0].module[section][name])
+    );
+    if (other) {
+      throw conflict(section, name, [deciding[0], other]);
+    }
+    return deciding[0];
+  };
+  const ordered = [...sources].sort(compareSources);
   for (const section of [...MODULE_OWNED_SECTIONS, "schemas", "capabilities"]) {
-    module[section] = {};
-    owners[section] = {};
-    sourceOf[section] = new Map();
-    for (const source of sources) {
+    const definitions = new Map<string, ModuleSource[]>();
+    for (const source of ordered) {
       const entries = source.module?.[section];
       if (!entries || typeof entries !== "object" || (section === "beans" && !source.application)) {
         continue;
       }
       for (const name of Object.keys(entries)) {
-        const current = sourceOf[section].get(name);
-        if (!current) {
-          set(section, name, source);
-          continue;
-        }
-        const application = current.application ? current : source.application ? source : undefined;
-        const other = application === current ? source : current;
-        if (application && allowed.has(name)) {
-          overrides.push({ section, name, from: other.name });
-          set(section, name, application);
-          continue;
-        }
-        const shared = section === "schemas" || section === "capabilities";
-        if (shared && JSON.stringify(module[section][name]) === JSON.stringify(entries[name])) {
-          continue;
-        }
-        // The copy to keep: of the package the other depends on for a schema, of the depending one for a capability
-        const [base, dependent] = dependsOn(source, current) ? [current, source] : [source, current];
-        if (!shared || !dependsOn(dependent, base)) {
-          throw new ModuleConflictError(
-            section,
-            name,
-            [current.name, source.name],
-            !!application,
-            !application && current.name === source.name ? [current.folder!, source.folder!] : undefined
-          );
-        }
-        const kept = section === "schemas" ? base : dependent;
-        if (kept !== current) {
-          set(section, name, kept);
-        }
+        definitions.set(name, [...(definitions.get(name) ?? []), source]);
+      }
+    }
+    result.module[section] = {};
+    result.owners[section] = {};
+    for (const [name, candidates] of definitions) {
+      const kept = choose(section, name, candidates);
+      const definition = kept.module[section][name];
+      result.module[section][name] = definition;
+      result.owners[section][name] = kept.name;
+      if (section !== "schemas" && section !== "capabilities") {
+        typeOwners.set(name, typeOwners.get(name) ?? kept);
+      } else if (section === "schemas" && !allowed.has(name)) {
+        candidates
+          .filter(({ module }) => !isDeepStrictEqual(module[section][name], definition))
+          .forEach(({ name: from }) => result.ignored.push({ name, from, kept: kept.name }));
       }
     }
   }
-  return { module, owners, overrides };
+  return result;
 }
 
 /**
@@ -452,6 +527,8 @@ const MODULE_IMPORT_SECTIONS = ["moddas", "deployers", "models", "beans", "behav
  *
  * It is a path relative to the package and inside it, or `node_modules/<dependency>/<path>` for a file of a
  * dependency the package declares, which is how the compiler writes the classes a package takes from another one.
+ *
+ * The check reads the path, not the disk: it does not follow the symbolic links of the package.
  * @param descriptor - the `path:export` descriptor
  * @param dependencies - names of the packages the module may import from
  * @returns why the descriptor is refused, undefined when it is accepted
@@ -468,7 +545,8 @@ export function checkModuleImport(descriptor: unknown, dependencies: ReadonlySet
   if (segments.includes("..")) {
     return "leaves the package folder";
   }
-  const index = segments.lastIndexOf("node_modules");
+  // Some file systems ignore the case
+  const index = segments.map(segment => segment.toLowerCase()).lastIndexOf("node_modules");
   if (index < 0) {
     return undefined;
   }

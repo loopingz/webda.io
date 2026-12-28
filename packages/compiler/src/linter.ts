@@ -98,7 +98,7 @@ export function mergeDependencyModules(
 ): void {
   const declared = findDeclaredModules(projectPath, { dev: true });
   const sources: ModuleSource[] = [{ name: declared.application.name, application: true, module: mod }];
-  for (const { name, folder, file } of declared.modules) {
+  for (const { name, folder, file, via } of declared.modules) {
     let module: any;
     try {
       module = FileUtils.load(file, "json");
@@ -106,7 +106,7 @@ export function mergeDependencyModules(
       // Skip invalid modules
     }
     if (module?.$schema === WEBDA_MODULE_SCHEMA_URL) {
-      sources.push({ name, folder, module });
+      sources.push({ name, folder, via, module });
     }
   }
   for (const { name, folder, application, module } of sources) {

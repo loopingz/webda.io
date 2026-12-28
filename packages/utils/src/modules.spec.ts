@@ -184,12 +184,12 @@ class ModulesTest {
       () =>
         mergeModuleSources([
           { name: "base", folder: first, module },
-          { name: "base", folder: old, module }
+          { name: "base", folder: old, via: modules[3].via, module }
         ]),
       (err: any) =>
         err.message ===
-        `The modda 'Base/Service' is declared by two versions of the package 'base', in '${first}' and '${old}': ` +
-          "align the versions the application and its modules depend on"
+        `The modda 'Base/Service' is declared by two packages named 'base', reached through '${first}' and ` +
+          "'app > older > base': keep a single version of the package in the application and its modules"
     );
   }
 
@@ -341,6 +341,117 @@ class ModulesTest {
     }
   }
 
+  /**
+   * Every order of a list
+   * @param items - the list
+   * @returns the permutations
+   */
+  permutations<T>(items: T[]): T[][] {
+    return items.length < 2
+      ? [items]
+      : items.flatMap((item, i) => this.permutations(items.filter((_, j) => i !== j)).map(rest => [item, ...rest]));
+  }
+
+  @test
+  schemasInAnyOrder() {
+    const source = (name: string, description: string, extra: Record<string, any> = {}): ModuleSource => ({
+      name,
+      folder: name,
+      module: { schemas: { "Core/File": { type: "object", description } }, ...extra }
+    });
+    const onCore = (_: string, to: string) => to === "core";
+    // Two packages written with other versions of core, sorted before and after it: core decides
+    for (const names of [
+      ["a", "b"],
+      ["x", "y"],
+      ["a", "x"]
+    ]) {
+      const sources = [source("core", "core"), ...names.map(name => source(name, name))];
+      for (const order of this.permutations(sources)) {
+        const merged = mergeModuleSources(order, { dependsOn: onCore });
+        assert.deepStrictEqual(merged.module.schemas["Core/File"].description, "core");
+        assert.deepStrictEqual(
+          merged.ignored,
+          names.map(from => ({ name: "Core/File", from, kept: "core" }))
+        );
+      }
+    }
+    // The package declaring the type decides without any dependency between them, for its operations too
+    const owner: ModuleSource = {
+      name: "owner",
+      folder: "owner",
+      module: {
+        models: { "Core/User": {} },
+        schemas: { "Core/User": { title: "owner" }, "Core/User.login.input": { title: "owner" } }
+      }
+    };
+    const copy: ModuleSource = {
+      name: "copy",
+      folder: "copy",
+      module: { schemas: { "Core/User": { title: "copy" }, "Core/User.login.input": { title: "copy" } } }
+    };
+    for (const order of this.permutations([owner, copy, { ...copy, name: "z", folder: "z" }])) {
+      assert.deepStrictEqual(mergeModuleSources(order).owners.schemas, {
+        "Core/User": "owner",
+        "Core/User.login.input": "owner"
+      });
+    }
+    // The type is declared by a package that does not write its schema: as if it had no owner
+    const silent: ModuleSource = { name: "silent", folder: "silent", module: { models: { "Core/File": {} } } };
+    // Nobody decides: the same content in another key order is accepted, another content is refused
+    const reordered = source("b", "a");
+    reordered.module.schemas["Core/File"] = { description: "a", type: "object" };
+    for (const order of this.permutations([source("a", "a"), reordered, silent])) {
+      assert.deepStrictEqual(mergeModuleSources(order).owners.schemas, { "Core/File": "a" });
+      assert.deepStrictEqual(mergeModuleSources(order, { dependsOn: () => true }).owners.schemas, { "Core/File": "a" });
+    }
+    for (const order of this.permutations([source("a", "a"), source("b", "b"), silent])) {
+      assert.throws(() => mergeModuleSources(order), {
+        message:
+          "The schema 'Core/File' is declared by the packages 'a' and 'b': a package cannot redefine what another " +
+          "package declares. Align their versions, so that both carry the same schema"
+      });
+    }
+    // A capability: the packages depending on core decide, and have to agree
+    const capability = (name: string, type: string): ModuleSource => ({
+      name,
+      folder: name,
+      module: { capabilities: { cap: type } }
+    });
+    for (const order of this.permutations([capability("a", "A"), capability("core", "Core"), capability("b", "A")])) {
+      assert.deepStrictEqual(mergeModuleSources(order, { dependsOn: onCore }).owners.capabilities, { cap: "a" });
+    }
+    for (const order of this.permutations([capability("a", "A"), capability("core", "Core"), capability("b", "B")])) {
+      assert.throws(
+        () => mergeModuleSources(order, { dependsOn: onCore }),
+        /declared by the packages 'a' and 'b'.*Choose its service type in "webda.capabilities" in the package.json/
+      );
+    }
+  }
+
+  @test
+  manifestsOfOtherTools() {
+    const root = this.tree({
+      "app/package.json": {
+        name: "app",
+        dependencies: { bom: "*", ".": "*", "..": "*", "../stash/hidden": "*", "@scope/../../hidden": "*" }
+      },
+      "app/node_modules/bom/package.json": '\uFEFF{"name":"bom","version":"1.0.0","dependencies":{"next":"*"}}',
+      "app/node_modules/bom/webda.module.json": {},
+      "app/node_modules/next/package.json": { name: "next", version: "1.0.0" },
+      "app/node_modules/next/webda.module.json": {},
+      "app/node_modules/webda.module.json": {},
+      "app/node_modules/package.json": { name: "folder" },
+      "app/stash/hidden/package.json": { name: "hidden" },
+      "app/stash/hidden/webda.module.json": {}
+    });
+    assert.deepStrictEqual(
+      findDeclaredModules(join(root, "app")).modules.map(module => module.name),
+      ["bom", "next"]
+    );
+    assert.deepStrictEqual([...getImportablePackages(join(root, "app"))], ["bom", "app"]);
+  }
+
   @test
   moduleImports() {
     const dependencies = new Set(["dep", "@scope/dep"]);
@@ -370,6 +481,8 @@ class ModulesTest {
         "node_modules/@scope/other/x",
         "is a file of '@scope/other', which the package does not declare as a dependency"
       ],
+      ["Node_Modules/other/x", "is a file of 'other', which the package does not declare as a dependency"],
+      ["node_modules/./other/x", "is a file of '.', which the package does not declare as a dependency"],
       ["lib/node_modules/dep/x", "is a file of 'dep', which the package does not declare as a dependency"],
       ["node_modules", "is a file of '', which the package does not declare as a dependency"]
     ] as [any, string][]) {

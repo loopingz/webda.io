@@ -33,8 +33,9 @@ export interface Mailbox {
 /** A recipient or sender given to a mailer: one address, with or without a display name */
 export type MailAddress = string | { name?: string; address: string };
 
-const ATEXT = "[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+";
-const LOCAL_PART = new RegExp(`^${ATEXT}(?:\\.${ATEXT})*$`);
+// Letters, marks and digits of any script (RFC 6531); other non-ASCII characters include look-alikes of separators
+const ATEXT = "[A-Za-z0-9!#$%&'*+/=?^_`{|}~\\p{L}\\p{M}\\p{N}-]+";
+const LOCAL_PART = new RegExp(`^${ATEXT}(?:\\.${ATEXT})*$`, "u");
 const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 const DOMAIN = new RegExp(`^(?:${LABEL}\\.)*${LABEL}$`);
 // C0 and C1 controls, DEL, and the Unicode line and paragraph separators
@@ -50,7 +51,8 @@ const MAX_NAME = 256;
  *
  * Surrounding whitespace is ignored. Anything else than a single dot-atom local part and a host name is refused:
  * display names, comments, quoted local parts, address literals, lists, whitespace, control characters and angle
- * brackets. The domain is lower-cased and converted to its ASCII (IDNA) form, so two spellings of the same
+ * brackets. The local part may hold letters and digits of any script (`jösé@example.com`), but no encoded word
+ * (`=?utf-8?...`), which some mail systems decode. The domain is lower-cased and converted to its ASCII (IDNA) form, so two spellings of the same
  * domain compare equal.
  * @param value - the value to parse
  * @returns the address, undefined when the value is not exactly one address
@@ -64,9 +66,9 @@ export function parseEmailAddress(value: unknown): EmailAddress | undefined {
   if (input.length > MAX_ADDRESS || at <= 0 || at !== input.lastIndexOf("@")) {
     return undefined;
   }
-  const local = input.substring(0, at);
+  const local = input.substring(0, at).normalize("NFC");
   let domain = input.substring(at + 1).toLowerCase();
-  if (local.length > MAX_LOCAL || !LOCAL_PART.test(local)) {
+  if (Buffer.byteLength(local) > MAX_LOCAL || local.includes("=?") || !LOCAL_PART.test(local)) {
     return undefined;
   }
   // An ASCII host is checked as written: the URL host parser would also rewrite numeric forms

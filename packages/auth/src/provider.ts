@@ -1,5 +1,4 @@
 import {
-  normalizeEmailAddress,
   parseEmailAddress,
   type ProviderInfo,
   type ResolvedIdentity,
@@ -54,8 +53,8 @@ export function emailDomain(email: string): string | undefined {
  * @param identity - identity asserted by the provider
  * @param policy - the provider policy, if any
  * @returns the identity to use (a copy with the email normalised, and emailVerified forced to false when the claim
- * is not trusted)
- * @throws InvalidEmail when the asserted email is not exactly one email address
+ * is not trusted). A value that is not exactly one email address is dropped: the provider identifies the user by
+ * `providerUid`, the email is only an attribute
  * @throws EmailDomainNotAllowed when the email is missing or its domain is not allowed
  */
 export function applyEmailPolicy(
@@ -64,8 +63,10 @@ export function applyEmailPolicy(
 ): ResolvedIdentity {
   let out = identity;
   if (identity?.email) {
-    const email = normalizeEmailAddress(identity.email);
-    if (email !== identity.email) {
+    const email = parseEmailAddress(identity.email)?.address;
+    if (email === undefined) {
+      out = { ...identity, email, emailVerified: false };
+    } else if (email !== identity.email) {
       out = { ...identity, email };
     }
   }
@@ -73,7 +74,7 @@ export function applyEmailPolicy(
   const domain = out.email ? emailDomain(out.email) : undefined;
   const norm = (list: string[]) => list.map(d => emailDomain(`x@${d.trim()}`) ?? d.trim().toLowerCase());
   const trust = policy.trustEmailVerification;
-  if (identity.emailVerified && trust !== undefined && trust !== true) {
+  if (out.emailVerified && trust !== undefined && trust !== true) {
     if (trust === false || !domain || !norm(trust).includes(domain)) {
       out = { ...out, emailVerified: false };
     }

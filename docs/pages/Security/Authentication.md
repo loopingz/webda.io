@@ -97,11 +97,14 @@ Any provider (it reads its own service parameters) may set:
   consequence, under an allow-list email/password registration in `after` or `none` mode is refused (the new email is
   unverified): use `before`.
 
-An email is exactly one address. Registration, login, verification, recovery, the identities asserted by the other
-providers and the linking of an identity all read it with the same function (`parseEmailAddress` of `@webda/core`,
-also behind `Ident.normalizeEmail`), and answer `INVALID_EMAIL` (400) to anything else: a display name, a list
-separated by commas, semicolons or spaces, angle brackets, a quoted local part, an address literal, a control character,
-a local part over 64 characters or an address over 254. The address is stored trimmed and lower-cased, with its domain
+An email is exactly one address, read by `parseEmailAddress` of `@webda/core` (also behind `Ident.normalizeEmail`).
+Registration and verification answer `INVALID_EMAIL` (400) to anything else: a display name, a list separated by commas,
+semicolons or spaces, angle brackets, a quoted local part, an address literal, a control character, an encoded word, a
+local part over 64 bytes or an address over 254 characters. Letters and digits of any script are accepted
+(`jösé@example.com`): mailing such an address needs an SMTP server with `SMTPUTF8`. An email of another provider that is
+not one address is dropped, and the user signs in without an email. Login and recovery look for the stored ident under
+the value given, then under its normalised form; a recovery is only mailed to a stored email that is one address. The
+address is stored trimmed and lower-cased, with its domain
 in ASCII (IDNA) form, and the domains of `allowedEmailDomains` and `trustEmailVerification` are compared in that form.
 
 ## Store mapping

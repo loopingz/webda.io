@@ -95,33 +95,44 @@ class EmailPolicyTest extends AuthTest {
 
   @test
   async singleAddressOnly() {
-    const before = await this.counts();
-    for (const policy of [undefined, { allowedEmailDomains: ["company.com"] }]) {
-      this.setPolicy(policy ?? {});
-      for (const email of [
-        "eve@other.com, bob@company.com",
-        "eve@other.com,bob@company.com",
-        "eve@other.com bob@company.com",
-        "Eve <bob@company.com>",
-        "bob@company.com\r\nBcc: eve@other.com"
-      ]) {
-        assert.throws(
-          () => applyEmailPolicy(google("s1", email), policy),
-          (err: any) => err.code === "INVALID_EMAIL"
-        );
-        await assert.rejects(
-          () => this.login(google("s1", email)),
-          (err: any) => err.code === "INVALID_EMAIL"
-        );
-        const ctx = await this.ctx();
-        ctx.getSession().login("someone", "s0");
-        await assert.rejects(
-          () => this.inContext(ctx, () => this.auth.linkIdentity(google("s1", email))),
-          (err: any) => err.code === "INVALID_EMAIL"
-        );
-      }
+    // A user who signed in before the emails were validated, and one linking an identity
+    await this.login(google("s0"));
+    const users = (await this.counts())[0];
+    const policy = { allowedEmailDomains: ["company.com"] };
+    for (const email of [
+      "eve@other.com, bob@company.com",
+      "eve@other.com,bob@company.com",
+      "eve@other.com bob@company.com",
+      "Eve <bob@company.com>",
+      "bob@company.com\r\nBcc: eve@other.com",
+      "n/a"
+    ]) {
+      // The email is dropped, the user is identified by the provider id
+      this.setPolicy({ allowedEmailDomains: undefined });
+      const dropped = applyEmailPolicy(google("s0", email), undefined);
+      assert.deepStrictEqual([dropped.providerUid, dropped.email, dropped.emailVerified], ["s0", undefined, false]);
+      assert.ok((await this.login(google("s0", email))).getSession().isLogged());
+      const ctx = await this.ctx();
+      const userId = (await Ident.ref(Ident.key("s0", "google")).get()).getUser().toString();
+      ctx.getSession().login(userId, "s0:google");
+      await this.inContext(ctx, () => this.auth.linkIdentity(google("s1", email)));
+      const linked = await Ident.ref(Ident.key("s1", "google")).get();
+      assert.deepStrictEqual([linked.email, linked.isVerified()], [undefined, false]);
+      await linked.ref().delete();
+      // A domain policy refuses it like a missing email
+      this.setPolicy(policy);
+      assert.throws(() => applyEmailPolicy(google("s0", email), policy), EmailDomainNotAllowed);
+      await rejectsWith(() => this.login(google("s0", email)), EmailDomainNotAllowed);
+      assert.strictEqual(
+        applyEmailPolicy(google("s0", email), { trustEmailVerification: ["company.com"] }).emailVerified,
+        false
+      );
     }
-    assert.deepStrictEqual(await this.counts(), before);
+    // No other user, no email ident
+    assert.deepStrictEqual(await this.counts(), [users, 1]);
+    this.setPolicy({ allowedEmailDomains: undefined });
+    await this.login(google("s3", "n/a"));
+    assert.strictEqual((await Ident.ref(Ident.key("s3", "google")).get()).email, undefined);
     // The asserted email is stored in its normalised form
     const id = google("s2", " Bob@Company.COM ");
     assert.strictEqual(applyEmailPolicy(id, undefined).email, "bob@company.com");

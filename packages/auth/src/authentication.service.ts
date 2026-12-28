@@ -14,6 +14,7 @@ import {
   type IssuedTokens,
   toIssuedTokens,
   Operation,
+  parseEmailAddress,
   type ProviderInfo,
   type ResolvedIdentity,
   registerUserResolver,
@@ -30,9 +31,9 @@ import {
   WebdaError
 } from "@webda/core";
 import type { ModelClass } from "@webda/models";
+import { domainToUnicode } from "node:url";
 import {
   AccountExists,
-  IdentConflict,
   IdentLinkedElsewhere,
   LastLoginMethod,
   MfaNotEnabled,
@@ -342,13 +343,36 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
   }
 
   /**
-   * Find an ident; with `compatibility.v3`, a miss falls back to the v3 record `"<uid>_<provider>"`, upgraded on
-   * the fly
+   * Find an ident
+   *
+   * An email is looked up under each form it can be stored in: as given, then normalised, then with its domain in
+   * Unicode form (idents stored before the domains were normalised).
    * @param provider - provider
    * @param providerUid - uid
    * @returns the ident when it exists
    */
   protected async findIdent(provider: string, providerUid: string): Promise<Ident | undefined> {
+    const keys = new Set([providerUid]);
+    const address = provider === "email" ? parseEmailAddress(providerUid) : undefined;
+    if (address) {
+      keys.add(address.address);
+      keys.add(`${address.local}@${domainToUnicode(address.domain)}`);
+    }
+    for (const key of keys) {
+      const ident = await this.findStoredIdent(provider, key);
+      if (ident) return ident;
+    }
+    return undefined;
+  }
+
+  /**
+   * Find an ident by its exact key; with `compatibility.v3`, a miss falls back to the v3 record `"<uid>_<provider>"`, upgraded on
+   * the fly
+   * @param provider - provider
+   * @param providerUid - uid
+   * @returns the ident when it exists
+   */
+  protected async findStoredIdent(provider: string, providerUid: string): Promise<Ident | undefined> {
     const IdentModel = this.getIdentModel();
     const ref = IdentModel.ref(Ident.key(providerUid, provider));
     if (await ref.exists()) {
@@ -936,9 +960,10 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
           try {
             upgraded = await upgradeIdent(ident, IdentModel);
           } catch (err) {
-            if (!(err instanceof IdentConflict)) throw err;
+            // A refused record (conflict, invalid key) must not hide the others; a store failure is not a refusal
+            if (!(err instanceof WebdaError.HttpError) || err.getResponseCode() >= 500) throw err;
             // Kept for the operator (`webda auth migrate` reports it): the account stays usable meanwhile
-            this.log("WARN", `v3 ident ${ident.getLegacyUID()} conflicts with another user's ident: skipped`);
+            this.log("WARN", `v3 ident ${ident.getLegacyUID()} cannot be upgraded: skipped (${err.message})`);
             continue;
           }
           // A crash-left duplicate resolves to the record already listed

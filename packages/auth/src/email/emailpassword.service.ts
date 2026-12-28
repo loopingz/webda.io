@@ -3,6 +3,7 @@ import {
   Ident,
   type AbstractMailer,
   Operation,
+  parseEmailAddress,
   Password,
   Route,
   type ProviderInfo,
@@ -233,10 +234,14 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
 
   /**
    * Get the email ident
-   * @param email - normalised email
+   * @param email - normalised email, or the raw value of a login: an ident stored before the emails were validated
+   * is found under the value it holds
    * @returns the email ident
    */
   protected async getIdent(email: string): Promise<Ident | undefined> {
+    if (!email || email.includes(":")) {
+      return undefined;
+    }
     return runAsSystem(() => (useAuthentication() as any).findIdent("email", email));
   }
 
@@ -311,10 +316,9 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     rest: { method: "post", path: "auth/email/login" }
   })
   async login(email: string, password: string): Promise<AuthResult> {
-    const normalized = Ident.normalizeEmail(email);
     const ctx = useContext<any>();
     const auth = useAuthentication();
-    const ident = await this.getIdent(normalized);
+    const ident = await this.getIdent(`${email ?? ""}`.trim().toLowerCase());
     const userId = ident?.getUser()?.toString();
     const user: User | undefined = userId
       ? await runAsSystem(() => auth.getUserModel().ref(userId).get()).catch(() => undefined)
@@ -341,8 +345,8 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     await runAsSystem(() => ident.ref().setAttribute("_loginAttempts", 0));
     return auth.complete({
       provider: "email",
-      providerUid: normalized,
-      email: normalized,
+      providerUid: ident.providerUid,
+      email: ident.providerUid,
       emailVerified: ident.isVerified(),
       amr: ["pwd"],
       user
@@ -621,7 +625,8 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   }
 
   /**
-   * Start password recovery; always succeeds to avoid revealing accounts
+   * Start password recovery; always succeeds to avoid revealing accounts. The mail only goes to a stored email that is
+   * exactly one address
    * @param email - email
    */
   @Operation({
@@ -630,10 +635,10 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     rest: { method: "post", path: "auth/password/recovery" }
   })
   async startRecovery(email: string): Promise<void> {
-    const normalized = Ident.normalizeEmail(email);
     await runAsSystem(async () => {
-      const ident = await this.getIdent(normalized);
-      if (!ident?.getUser() || !canSend(ident._throttle, this.parameters.throttle.resendDelay)) return;
+      const ident = await this.getIdent(`${email ?? ""}`.trim().toLowerCase());
+      const recipient = parseEmailAddress(ident?.providerUid)?.address;
+      if (!ident?.getUser() || !recipient || !canSend(ident._throttle, this.parameters.throttle.resendDelay)) return;
       const user: User | undefined = await useAuthentication()
         .getUserModel()
         .ref(ident.getUser().toString())
@@ -642,11 +647,11 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       if (!user || !(user as any)?.password?.hasPassword()) return;
       await ident.ref().patch({ _throttle: markSent(ident._throttle) } as any);
       const t = await signEmailToken("recover", {
-        email: normalized,
+        email: ident.providerUid,
         sub: user.getUUID(),
         pwdAt: (user as any).password.changedAt
       });
-      this.sendMailDetached("EMAIL_RECOVERY", normalized, this.buildLink("/recover", t), t);
+      this.sendMailDetached("EMAIL_RECOVERY", recipient, this.buildLink("/recover", t), t);
     });
   }
 

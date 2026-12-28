@@ -414,13 +414,22 @@ posts, its subscriptions and the relations to them.
 
 ## Email addresses
 
-An email is exactly one address everywhere it is accepted. `Ident.normalizeEmail()` threw nothing and returned the value
+An email that enters the system is exactly one address. `Ident.normalizeEmail()` threw nothing and returned the value
 trimmed and lower-cased; it now throws `InvalidEmail` (`INVALID_EMAIL`, 400) unless the value is a single
-`local@domain`, and returns the domain in ASCII (IDNA) form. The authentication operations, `applyEmailPolicy()` and the
-invitations by email answer the same error. What to check:
+`local@domain`, and returns the domain in ASCII (IDNA) form. Registration, email verification and the invitations by
+email answer the same error. The accounts you already have keep working:
 
-- A stored email ident whose key is not a single address can no longer log in, and its v3 record is not upgraded.
-- An ident of an internationalised domain stored in its Unicode form is looked up under its ASCII form.
+- The email of another provider (Google, OIDC...) that is not a single address is dropped, the user is still identified
+  by the id of the provider. With `allowedEmailDomains`, the sign-in is refused like one without an email.
+- An email ident stored under a value that is no longer accepted still logs in with that value, and its v3 record is
+  upgraded under it. Its owner gets no recovery mail: create an ident of the right address for them, verified, and
+  delete the old one. With `allowedEmailDomains` on the email provider, its login is refused.
+- An ident of an internationalised domain stored in its Unicode form is found under both forms, there is nothing to
+  rename.
+- `Auth.Idents` and `Auth.Unlink` skip, with a warning, a v3 ident that cannot be upgraded.
+
+What to change:
+
 - `Webda/Mailer` reads each string of `to`, `cc`, `bcc`, `from`, `sender` and `replyTo` as one mailbox: replace
   `to: "a@example.com, b@example.com"` by `to: ["a@example.com", "b@example.com"]`. See
   [Addresses](../Modules/core/Mailer.md#addresses).

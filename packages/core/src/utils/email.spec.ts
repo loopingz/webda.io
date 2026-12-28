@@ -20,6 +20,10 @@ class EmailAddressTest {
     });
     assert.strictEqual(parseEmailAddress("a.b-c@sub.example.co")?.domain, "sub.example.co");
     assert.strictEqual(parseEmailAddress("root@localhost")?.address, "root@localhost");
+    // Letters of any script in the local part, one form for the two ways to write an accent
+    assert.strictEqual(parseEmailAddress("J\u00f6s\u00c9@x.com")?.address, "j\u00f6s\u00e9@x.com");
+    assert.strictEqual(parseEmailAddress("jo\u0308se\u0301@x.com")?.address, "j\u00f6s\u00e9@x.com");
+    assert.strictEqual(parseEmailAddress("用户@例子.example")?.address, "用户@xn--fsqu00a.example");
     // Two spellings of an internationalised domain give the same ASCII domain
     assert.strictEqual(parseEmailAddress("a@BÜCHER.example")?.domain, "xn--bcher-kva.example");
     assert.strictEqual(parseEmailAddress("a@xn--bcher-kva.example")?.domain, "xn--bcher-kva.example");
@@ -54,7 +58,12 @@ class EmailAddressTest {
       ".a@x.com",
       "a..b@x.com",
       "a.@x.com",
-      "é@x.com",
+      "=?utf-8?q?eve=40evil.io=2c?=@x.com",
+      "a\uff0cb@x.com",
+      "a\uff20b@x.com",
+      "a\u200bb@x.com",
+      "a\u00a0b@x.com",
+      `${"é".repeat(33)}@x.com`,
       "a@[127.0.0.1]",
       "a@127.0.0.1",
       "a@-x.com",

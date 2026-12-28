@@ -2,13 +2,16 @@ import { type CryptoService, SecretString } from "../services/cryptoservice.serv
 import { JWTOptions } from "../services/icryptoservice.js";
 import { Inject, Service } from "../services/service.js";
 
+import { createHash } from "node:crypto";
 import { CookieOptions, SecureCookie } from "./cookie.js";
 import { Context, isWebContext } from "../contexts/icontext.js";
-import { getUuid } from "@webda/utils";
+import { Duration, getUuid } from "@webda/utils";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { Session } from "./session.js";
 import { useCertificateResolver, useService, useUserResolver } from "../core/hooks.js";
 import { runAsSystem } from "../contexts/execution.js";
+import { isNotFound, SessionNotEnded } from "../errors/errors.js";
+import { useCrypto } from "../services/cryptoservice.service.js";
 import { type ModelClass, type Repository, UuidModel } from "@webda/models";
 
 /**
@@ -77,6 +80,15 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
    * @param session
    */
   abstract save(context: Context, session: Session): Promise<void>;
+
+  /**
+   * Longest time (s) a session this manager wrote can be presented: the {@link TokenService} keeps the revocations
+   * at least that long
+   * @returns 0 when the manager keeps no session
+   */
+  getSessionTtl(): number {
+    return 0;
+  }
 
   /**
    * Build a stateless session from an access token (any transport)
@@ -224,6 +236,30 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
   }
 }
 
+/**
+ * How long (s) the end of an anonymous session is remembered: it gives no access, so only the requests in flight
+ * matter
+ */
+const ANONYMOUS_REVOCATION_TTL = 3600;
+
+/**
+ * What a request loaded, compared with the session when it is saved
+ */
+interface LoadedSession {
+  /** Identifier of the session */
+  sid?: string;
+  /** Record of the session, with a session model */
+  uuid?: string;
+  /** User of the session */
+  userId?: string;
+  /** When the user logged in */
+  authAt?: number;
+  /** Serialized session */
+  content: string;
+  /** When the cookie must be renewed even if the session did not change (ms) */
+  renewAt: number;
+}
+
 /** Persistent session data stored in a model with a TTL */
 export class SessionModel extends UuidModel {
   /**
@@ -235,9 +271,9 @@ export class SessionModel extends UuidModel {
    */
   session: any;
   /** Create a new SessionModel
-   * @param data - the session data
+   * @param data - the session data, none when a store reads the record
    */
-  constructor(data: any) {
+  constructor(data: any = {}) {
     super(data);
     this.ttl = data.ttl || 0;
     this.session = data.session || {};
@@ -254,8 +290,23 @@ export class CookieSessionParameters extends ServiceParameters {
   jwt?: JWTOptions;
   /**
    * Cookie configuration for session
+   *
+   * `maxAge` is the idle lifetime of a session: the cookie and the session it carries expire that long after they
+   * were last written, see `renewAfter`
    */
   cookie?: CookieOptions;
+  /**
+   * Age from which a response renews the cookie of a session that did not change: seconds, or a duration such as
+   * "1h". 0 renews it with each response
+   * @default a tenth of `cookie.maxAge`
+   */
+  renewAfter?: number | string;
+  /**
+   * Longest life of an authenticated session whatever its activity, counted from the login: seconds, or a duration
+   * such as "30d"
+   * @default 30d
+   */
+  maxLifetime?: number | string;
 
   /**
    * Load parameters and initialize cookie options
@@ -265,6 +316,8 @@ export class CookieSessionParameters extends ServiceParameters {
   load(params: any = {}): this {
     super.load(params);
     this.cookie = new CookieOptions(this.cookie || {});
+    this.maxLifetime = new Duration(this.maxLifetime ?? "30d").toSeconds();
+    this.renewAfter = new Duration(this.renewAfter ?? Math.floor(this.cookie.maxAge / 10)).toSeconds();
     return this;
   }
 }
@@ -292,6 +345,38 @@ export class CookieSessionManager<
   sessionModel: Repository<ModelClass<SessionModel>>;
 
   /**
+   * What each request loaded: a save compares it with the session to end the one that was replaced
+   */
+  protected loaded = new WeakMap<object, LoadedSession>();
+
+  /**
+   * @override
+   */
+  getSessionTtl(): number {
+    return Math.max(this.parameters.cookie.maxAge, <number>this.parameters.maxLifetime);
+  }
+
+  /**
+   * What a session holds, to know whether a request changed it
+   * @param session - the session
+   * @returns its serialized content, without the identifiers
+   */
+  protected contentOf(session: Session): string {
+    return JSON.stringify({ ...this.toStored(session), sid: undefined, uuid: undefined });
+  }
+
+  /**
+   * The session without what was only proved for the current request
+   * @param session - the session
+   * @returns the session to write
+   */
+  protected toStored(session: Session): Session {
+    return session.transientAmr?.length
+      ? Object.assign(new Session(), session, { amr: session.getPersistentAmr() })
+      : session;
+  }
+
+  /**
    * @override
    */
   async load(context: Context): Promise<Session> {
@@ -310,33 +395,176 @@ export class CookieSessionManager<
       if (certSession) return certSession;
     }
     const session = new Session();
+    // maxAge also bounds a cookie signed without an expiry by an earlier version
     const cookie = await SecureCookie.load(
       this.parameters.cookie.name,
       session,
       context,
-      SecretString.unwrap(this.parameters.jwt)
+      SecretString.unwrap({ ...this.parameters.jwt, maxAge: this.parameters.cookie.maxAge })
     );
+    const { sub, iat, exp } = cookie;
+    // Claims of the signer, written again by each save
+    for (const claim of ["exp", "iat", "sub"]) {
+      delete session[claim];
+    }
+    if (session.userId !== undefined) {
+      // Signed by an earlier version, without identifier: its own claims name it, so that it can be ended
+      session.sid ??= createHash("sha256")
+        .update(JSON.stringify({ ...session, iat }))
+        .digest("base64url");
+    }
+    // Without `exp`: signed by an earlier version, or no cookie at all
+    let renewAt = exp === undefined ? 0 : iat * 1000 + <number>this.parameters.renewAfter * 1000;
     if (this.sessionModel) {
-      if (cookie.sub) {
-        Object.assign(session, (await this.sessionModel.get(cookie.sub))?.session);
-        session.uuid = cookie.sub;
+      const stored = sub ? await this.readRecord(sub) : undefined;
+      if (stored?.ttl > Date.now()) {
+        Object.assign(session, stored.session);
+        session.uuid = sub;
+      } else {
+        renewAt = Infinity;
       }
-      session.uuid ??= getUuid("base64");
-    } else {
-      Object.assign(session, cookie);
     }
     // Only bearer sessions carry a token scope: a browser session is never restricted
     delete session.scopes;
     delete session.clientId;
-    // A password change ends the sessions authenticated before it
-    if (await this.isOutdated(session)) {
+    // The cookie of a session that is over is left as it is: the browser may have got another one since
+    if (iat === undefined || (await this.isEnded(session))) {
       session.logout();
+      delete session.uuid;
+      renewAt = Infinity;
     }
+    if (this.sessionModel) {
+      session.uuid ??= getUuid("base64");
+    }
+    this.track(context, session, renewAt);
     return useCertificateResolver()?.mode === "factor" ? this.addCertificateFactor(context, session) : session;
   }
 
   /**
+   * Remember what a request loaded or wrote
+   * @param context - context of the request
+   * @param session - the session
+   * @param renewAt - when its cookie must be renewed (ms)
+   */
+  protected track(context: Context, session: Session, renewAt: number): void {
+    const { sid, uuid, userId, authAt } = session;
+    this.loaded.set(context, { sid, uuid, userId, authAt, content: this.contentOf(session), renewAt });
+  }
+
+  /**
+   * Whether an authenticated session reached its longest lifetime, was revoked (logout, login or second factor that
+   * replaced it, revocation of its user) or is older than the last password change of its user
+   *
+   * Costs the cached denylist lookups of {@link TokenService.isSessionRevoked} and the user read of
+   * {@link SessionManager.isOutdated}
+   * @param session - loaded session
+   * @returns true when the session must be treated as anonymous
+   */
+  protected async isEnded(session: Session): Promise<boolean> {
+    if (session.userId === undefined) {
+      return false;
+    }
+    if (typeof session.authAt === "number" && Date.now() - session.authAt >= this.maxLifetimeMs()) {
+      return true;
+    }
+    if (await useService("TokenService").isSessionRevoked(session)) {
+      return true;
+    }
+    return this.isOutdated(session);
+  }
+
+  /**
+   * Longest life of an authenticated session
+   * @returns milliseconds
+   */
+  protected maxLifetimeMs(): number {
+    return <number>this.parameters.maxLifetime * 1000;
+  }
+
+  /**
+   * Seconds the session stays valid when it is written now: the idle lifetime, shortened so that an authenticated
+   * session never outlives its longest lifetime
+   * @param session - session to write
+   * @returns seconds, at least 1
+   */
+  protected remainingTtl(session: Session): number {
+    const idle = this.parameters.cookie.maxAge;
+    if (session.userId === undefined) {
+      return idle;
+    }
+    return Math.max(1, Math.min(idle, Math.floor((session.authAt + this.maxLifetimeMs() - Date.now()) / 1000)));
+  }
+
+  /**
+   * Whether a session was ended since the request loaded it
+   *
+   * Reads the store: another instance may have ended it since this one looked. Only the responses that write the
+   * cookie of a session that goes on pay for it.
+   * @param session - session about to be written
+   * @returns true when it must not be written
+   */
+  protected async isEndedMeanwhile(session: Session): Promise<boolean> {
+    return (await this.isOutdated(session)) || useService("TokenService").isSessionRevoked(session, true);
+  }
+
+  /**
+   * End the session a request loaded, since another one replaces it
+   * @param loaded - what the request loaded
+   * @returns whether this request ended it (false when it was already ended), and what prevented to record it
+   */
+  protected async endLoaded(loaded: LoadedSession): Promise<{ ended: boolean; failure?: any }> {
+    const result: { ended: boolean; failure?: any } = { ended: true };
+    if (loaded.sid) {
+      const ttl = loaded.userId === undefined ? ANONYMOUS_REVOCATION_TTL : this.getSessionTtl();
+      try {
+        result.ended = await useService("TokenService").revokeSession(loaded.sid, ttl);
+      } catch (err) {
+        result.failure = err;
+      }
+    }
+    if (this.sessionModel && loaded.uuid) {
+      try {
+        await this.deleteRecord(loaded.uuid);
+      } catch (err) {
+        result.failure ??= err;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Read the record of a session
+   * @param uuid - the record, that may be gone: logout from another browser window, or cleaned up after its lifetime
+   * @returns the record, undefined when it is gone
+   */
+  protected async readRecord(uuid: string): Promise<Pick<SessionModel, "ttl" | "session"> | undefined> {
+    try {
+      return await this.sessionModel.get(uuid);
+    } catch (err) {
+      if (isNotFound(err)) {
+        return undefined;
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Delete the record of a session
+   * @param uuid - the record, that may be gone
+   */
+  protected async deleteRecord(uuid: string): Promise<void> {
+    if (await this.sessionModel.exists(uuid)) {
+      await this.sessionModel.delete(uuid);
+    }
+  }
+
+  /**
+   * Write the session cookie when the session changed or its cookie is old enough to be renewed
+   *
+   * A session that was ended while the request ran is never written: the response would put it back in a browser that
+   * got another cookie, or none, since.
    * @override
+   * @throws SessionNotEnded when the end of the session cannot be recorded: for a logout, after the cookie is cleared
    */
   async save(context: Context, session: Session) {
     if (!isWebContext(context)) {
@@ -345,39 +573,81 @@ export class CookieSessionManager<
     if (session.stateless) {
       return;
     }
-    const storedSession = session.transientAmr?.length
-      ? Object.assign(new Session(), session, { amr: session.getPersistentAmr() })
-      : session;
-    // If store is found session info are stored in db
-    if (this.sessionModel) {
-      if (await this.sessionModel.exists(session.uuid)) {
-        await this.sessionModel.update({
-          uuid: session.uuid,
-          session: storedSession,
-          ttl: Date.now() + this.parameters.cookie.maxAge * 1000
-        });
-      } else {
-        await this.sessionModel.create({
-          uuid: session.uuid,
-          session: storedSession,
-          ttl: Date.now() + this.parameters.cookie.maxAge * 1000
-        });
-      }
-      await SecureCookie.save(
-        this.parameters.cookie.name,
-        context,
-        {},
-        SecretString.unwrap({ ...this.parameters.jwt, subject: session.uuid.toString() }),
-        this.parameters.cookie
-      );
+    const loaded: LoadedSession = this.loaded.get(context) ?? {
+      content: this.contentOf(new Session()),
+      renewAt: Infinity
+    };
+    const logged = session.userId !== undefined;
+    const sameUser = session.userId === loaded.userId;
+    const replaced = !sameUser || (logged && (!session.sid || session.sid !== loaded.sid));
+    if (!replaced && Date.now() < loaded.renewAt && this.contentOf(session) === loaded.content) {
       return;
     }
-    await SecureCookie.save(
-      this.parameters.cookie.name,
-      context,
-      storedSession,
-      SecretString.unwrap(this.parameters.jwt),
-      this.parameters.cookie
+    // The same login goes on, under another identifier when it was replaced (second factor)
+    const continued = sameUser && session.authAt === loaded.authAt;
+    if (!session.sid || (!sameUser && session.sid === loaded.sid)) {
+      session.sid = (!replaced && loaded.sid) || getUuid("base64");
+    }
+    let failure: any;
+    if (replaced) {
+      const end = await this.endLoaded(loaded);
+      if (continued && end.failure) {
+        this.log("ERROR", "Cannot end the session replaced by a second factor", end.failure);
+        throw new SessionNotEnded();
+      }
+      if (continued && !end.ended) {
+        return;
+      }
+      failure = end.failure;
+    }
+    if ((!replaced || continued) && (await this.isEndedMeanwhile(session))) {
+      return;
+    }
+    if (logged) {
+      // Authenticated without Session.login, or by an earlier version: its lifetime starts now
+      session.authAt ??= Date.now();
+    }
+    const ttl = this.remainingTtl(session);
+    if (this.sessionModel) {
+      // A login, a second factor or a logout never keeps the identifier the browser already had
+      session.uuid = replaced ? getUuid("base64") : (session.uuid ?? loaded.uuid ?? getUuid("base64"));
+      const record = { uuid: session.uuid, session: this.toStored(session), ttl: Date.now() + ttl * 1000 };
+      if (await this.sessionModel.exists(session.uuid)) {
+        await this.sessionModel.update(record);
+      } else {
+        await this.sessionModel.create(record);
+      }
+    }
+    const value = await useCrypto().jwtSign(
+      this.sessionModel ? {} : { ...this.toStored(session) },
+      SecretString.unwrap({
+        ...this.parameters.jwt,
+        ...(this.sessionModel ? { subject: session.uuid.toString() } : {}),
+        expiresIn: ttl
+      })
     );
+    // Checked last: nothing is awaited between this and the cookie of the response
+    if ((!replaced || continued) && (await this.isEndedMeanwhile(session))) {
+      if (this.sessionModel) {
+        await this.deleteRecord(session.uuid);
+      }
+      return;
+    }
+    this.track(context, session, Date.now() + <number>this.parameters.renewAfter * 1000);
+    SecureCookie.sendCookie(
+      context,
+      this.parameters.cookie.name,
+      value,
+      new CookieOptions(
+        Object.assign(new CookieOptions(this.parameters.cookie), { maxAge: ttl }),
+        context.getHttpContext()
+      )
+    );
+    if (failure) {
+      this.log("ERROR", "Cannot end the session that was replaced", failure);
+      if (!logged && loaded.userId !== undefined) {
+        throw new SessionNotEnded();
+      }
+    }
   }
 }

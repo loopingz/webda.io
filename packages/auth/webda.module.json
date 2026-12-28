@@ -95,6 +95,7 @@
         "providers": {},
         "me": {},
         "logout": {},
+        "logoutAll": {},
         "refresh": {},
         "idents": {},
         "unlink": {}
@@ -662,6 +663,21 @@
       }
     },
     "Authentication.logout.output": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "not": {}
+    },
+    "Authentication.logoutAll.input": {
+      "type": "object",
+      "properties": {},
+      "x-webda-rest": {
+        "method": "post",
+        "template": "auth/logout/all",
+        "path": [],
+        "query": [],
+        "body": []
+      }
+    },
+    "Authentication.logoutAll.output": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "not": {}
     },

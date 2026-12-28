@@ -22,7 +22,6 @@ import type {
   S3Event
 } from "aws-lambda";
 import { useLog } from "@webda/workout";
-import { stringifySetCookie } from "cookie";
 import { isIP } from "node:net";
 import type { LambdaCommandEvent } from "./lambdacaller.service.js";
 
@@ -495,14 +494,8 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
     const result: LambdaServerResult = {
       headers: { ...headers, ...(context.getResponseHeaders() || {}) },
       statusCode: context.getResponseCode(),
-      multiValueHeaders: { "Set-Cookie": [] }
+      multiValueHeaders: { "Set-Cookie": context.getSetCookieHeaders() }
     };
-    const cookies = context.getResponseCookies();
-    for (const i in cookies) {
-      result.multiValueHeaders["Set-Cookie"].push(
-        stringifySetCookie({ ...(cookies[i].options || {}), name: cookies[i].name, value: cookies[i].value })
-      );
-    }
     const body = context.getResponseBody();
     if (body !== undefined && body !== false && body !== "") {
       result.body = body.toString();

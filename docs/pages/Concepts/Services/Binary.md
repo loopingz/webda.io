@@ -44,6 +44,8 @@ A pending S3 upload that is never completed is swept after `pendingTimeout` seco
 
 Deleting a model deletes its binaries (the repository `Delete`/`Deleted` hooks run the cascade). A stored hash shared by several models is kept until its last usage is removed.
 
+An object can start to use a content while its last usage is removed. The GCS Storage and AzureBlobBinary attach it by writing the usage marker, then updating the metadata of the data (`usedAt`, `webdaused`), and delete the data only if it has not changed since it was read without any marker. FileBinary does the same within one process: do not share its folder between processes. S3 has no such condition on a deletion: with S3Binary, a content attached at the moment its last usage is removed can be lost.
+
 ## Migration
 
 Proofs of possession are now stored as `vproof_<challenge>` markers next to the data, and only the server writes them, from a challenge it computed from bytes it read: on `complete`, on its own uploads (`store`, FileBinary uploads). Only `vproof_` markers are accepted for dedup.

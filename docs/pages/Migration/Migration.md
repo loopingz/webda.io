@@ -412,6 +412,12 @@ transport. Review these lists before the upgrade.
 The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
 posts, its subscriptions and the relations to them.
 
+## Permissions of the Google Cloud Storage service
+
+The GCS Storage updates the metadata of a stored content when an object starts to use it. Its service account needs
+`storage.objects.update` on the bucket, which `roles/storage.objectUser` and `roles/storage.objectAdmin` contain. See
+[Deleting a model](../Concepts/Services/Binary.md#deleting-a-model).
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

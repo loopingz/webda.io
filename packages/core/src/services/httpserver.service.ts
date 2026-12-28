@@ -11,9 +11,16 @@ import { createServer, IncomingMessage, Server, ServerResponse } from "node:http
 import { createServer as createHttpsServer } from "node:https";
 import { constants, createSecureServer, createServer as createHttp2Server, Http2SecureServer } from "node:http2";
 import type { Http2Server, Http2ServerResponse, ServerHttp2Stream } from "node:http2";
-import { getBodyTimeout, HttpContext, HttpMethodType } from "../contexts/httpcontext.js";
-import { AddressInfo, Socket } from "node:net";
-import { createSubnetChecker, normalizeIp } from "./subnetchecker.js";
+import { getBodyTimeout, HttpContext } from "../contexts/httpcontext.js";
+import { Socket } from "node:net";
+import { createSubnetChecker } from "./subnetchecker.js";
+import {
+  createHttpContext,
+  forwardedScheme,
+  parseTrustedProxies,
+  requestConnection,
+  resolveClientAddress
+} from "./forwarded.js";
 import { traceRequest, useRequestTracer } from "./requesttracer.js";
 import { useLog } from "@webda/workout";
 import { CancelablePromise, FileSize, State } from "@webda/utils";
@@ -197,10 +204,7 @@ export class HttpServerParameters extends ServiceParameters {
     super.load(params);
     this.requestLimit ??= 10 * 1024 * 1024;
     this.requestTimeout ??= 60000;
-    this.trustedProxies ??= [];
-    if (typeof params.trustedProxies === "string") {
-      this.trustedProxies = params.trustedProxies.split(",").map(n => n.trim());
-    }
+    this.trustedProxies = parseTrustedProxies(params.trustedProxies);
     this.clientAuth ??= this.clientCa ? "optional" : "none";
     this.clientCertHeaderFormat ??= "traefik";
     this.healthPath ??= process.env.WEBDA_HEALTH_PATH || undefined;
@@ -421,15 +425,9 @@ export class HttpServer<
         return;
       }
       const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !k.startsWith(":")));
-      const defaultScheme = this.isHttp2 ? "https" : "http";
-      const forwarded = headers["x-forwarded-proto"];
-      const proto = (
-        typeof forwarded === "string" ? forwarded.split(",")[0].trim().toLowerCase() : undefined
-      ) as string;
-      const scheme: "http" | "https" =
-        (proto === "http" || proto === "https") && this.isProxyTrusted(req.socket?.remoteAddress)
-          ? proto
-          : defaultScheme;
+      const defaultScheme = requestConnection(req).scheme;
+      const proto = forwardedScheme(headers["x-forwarded-proto"]);
+      const scheme = proto && this.isProxyTrusted(req.socket?.remoteAddress) ? proto : defaultScheme;
       let clientIp: string | undefined;
       try {
         clientIp = this.resolveClientIp(req);
@@ -1009,53 +1007,28 @@ export class HttpServer<
   }
 
   /**
+   * The HttpContext of a request, without its body: host, scheme, port, client address and client certificate come
+   * from the connection, and from the headers of a proxy only when the peer is one of `trustedProxies`
+   *
+   * The other protocols served on this port (gRPC) build their context here, so the rule is the same for all.
+   * @param req - the incoming message
+   * @returns the context
+   * @throws WebdaError.BadRequest when a header only a proxy may set comes from another source
+   */
+  getHttpContext(req: IncomingMessage): HttpContext {
+    return createHttpContext(req, this);
+  }
+
+  /**
    * Create a WebContext from an HTTP request
    * @param req - the incoming message
    * @param res - the server response
    * @returns the context, or undefined if request should be rejected
    */
   async getContextFromRequest(req: IncomingMessage, res?: ServerResponse) {
-    // Without the port; an IPv6 literal keeps its brackets (`[::1]:8080`)
-    let vhost: string = /^(\[[^\]]*\]|[^:]*)/.exec(req.headers.host ?? "")[0] || "localhost";
-
-    if (
-      (req.headers["x-forwarded-for"] ||
-        req.headers["x-forwarded-host"] ||
-        req.headers["x-forwarded-proto"] ||
-        req.headers["x-forwarded-port"]) &&
-      !this.isProxyTrusted(req.socket?.remoteAddress)
-    ) {
-      this.log("WARN", `X-Forwarded-* headers set from an unknown source: ${req.socket?.remoteAddress}`);
-      res?.writeHead(400);
-      return;
-    }
-
-    if (req.headers["x-forwarded-host"] !== undefined) {
-      vhost = <string>req.headers["x-forwarded-host"];
-    }
-    let protocol: "http" | "https" = this.isHttp2 ? "https" : "http";
-    if (req.headers["x-forwarded-proto"] !== undefined) {
-      protocol = <"http" | "https">req.headers["x-forwarded-proto"];
-    }
-
-    let port;
-    if (req.socket && req.socket.address()) {
-      port = (<AddressInfo>req.socket.address()).port;
-    }
-    if (req.headers["x-forwarded-port"] !== undefined) {
-      port = parseInt(<string>req.headers["x-forwarded-port"]);
-    } else if (req.headers["x-forwarded-proto"] !== undefined) {
-      port = protocol === "http" ? 80 : 443;
-    }
-
-    // Filter HTTP/2 pseudo-headers from the headers object
-    const headers = this.isHttp2
-      ? Object.fromEntries(Object.entries(req.headers).filter(([k]) => !k.startsWith(":")))
-      : req.headers;
-
-    let clientCertificate: ClientCertificate | undefined;
+    let httpContext: HttpContext;
     try {
-      clientCertificate = this.extractClientCertificate(req);
+      httpContext = this.getHttpContext(req);
     } catch (err) {
       if (err instanceof WebdaError.BadRequest) {
         res?.writeHead(400);
@@ -1063,10 +1036,6 @@ export class HttpServer<
       }
       throw err;
     }
-
-    const httpContext = new HttpContext(vhost, <HttpMethodType>req.method, req.url, protocol, port, headers as any);
-    httpContext.setClientIp(this.resolveClientIp(req));
-    httpContext.setClientCertificate(clientCertificate);
 
     if (["PUT", "PATCH", "POST", "DELETE"].includes(req.method)) {
       httpContext.setBody(req, {
@@ -1178,19 +1147,9 @@ export class HttpServer<
    * @returns the client address, undefined when unknown
    */
   resolveClientIp(req: IncomingMessage): string | undefined {
-    const peer = normalizeIp(req.socket?.remoteAddress);
-    const header = req.headers["x-forwarded-for"];
-    if (!header || !this.isProxyTrusted(peer)) {
-      return peer;
-    }
-    const hops = (Array.isArray(header) ? header.join(",") : header)
-      .split(",")
-      .map(h => normalizeIp(h.trim()))
-      .filter(h => h !== "");
-    for (let i = hops.length - 1; i >= 0; i--) {
-      if (!this.isProxyTrusted(hops[i])) return hops[i];
-    }
-    return hops[0] ?? peer;
+    return resolveClientAddress(req.socket?.remoteAddress, req.headers["x-forwarded-for"], ip =>
+      this.isProxyTrusted(ip)
+    );
   }
 
   /**

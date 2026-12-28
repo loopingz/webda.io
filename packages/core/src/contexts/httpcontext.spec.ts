@@ -262,6 +262,25 @@ class HttpContextTest {
   }
 
   @test
+  async bodyGivenWholeIsLimited() {
+    const oversized = (err: any) => err.getResponseCode() === 413;
+    const context = (body: any, options?: any) =>
+      new HttpContext("test.webda.io", "POST", "/", "http", 80).setBody(body, options);
+    for (const body of ["x".repeat(129), Buffer.alloc(129, "x"), { text: "x".repeat(129) }]) {
+      const ctx = context(body, { limit: 128 });
+      await assert.rejects(() => ctx.getRawBody(), oversized);
+      await assert.rejects(() => ctx.getRawBodyAsString(), oversized);
+      // A call that accepts more reads it, then it is read for everybody, as a stream
+      assert.ok((await ctx.getRawBody(1000)).length > 128);
+      assert.ok((await ctx.getRawBody()).length > 128);
+    }
+    assert.strictEqual((await context("x".repeat(128), { limit: 128 }).getRawBody()).length, 128);
+    assert.strictEqual(await context(undefined, { limit: 128 }).getRawBody(), undefined);
+    // The default limit applies when none is given
+    await assert.rejects(() => context(Buffer.alloc(10 * 1024 * 1024 + 1)).getRawBody(), oversized);
+  }
+
+  @test
   async aBiggerLimitReadsTheRest() {
     const text = "0123456789".repeat(20000);
     const oversized = (err: any) => err.getResponseCode() === 413;

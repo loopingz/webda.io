@@ -63,6 +63,42 @@ pnpm add @webda/aws
 }
 ```
 
+## Requests of the `LambdaServer`
+
+| Parameter        | Default             | Description                                                                                                |
+| ---------------- | ------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `requestLimit`   | `"10M"`             | Largest body, once decoded from base64: a bigger one is answered 413                                       |
+| `trustedProxies` | `[]`                | Proxies in front of the gateway (addresses or CIDRs), trusted for the scheme and the address of the client |
+| `hostHeader`     | none                | Header the `trustedProxies` write the public host in                                                       |
+| `schemeHeader`   | `X-Forwarded-Proto` | Header the `trustedProxies` write the scheme of the client in                                              |
+
+What a request is seen with (`getHttpContext()`, the absolute URLs, the `Secure` flag of the cookies) comes from the
+platform:
+
+- behind an API Gateway: `https`, the `domainName` and the `identity.sourceIp` of the `requestContext`;
+- behind an Application Load Balancer: the scheme, port and client address it writes in the `X-Forwarded-*` headers, and
+  the `Host` header. Use host conditions in the rules of the balancer: a rule without one accepts any host. A malformed
+  host is answered 400.
+
+The host is then the one of the gateway, not the one the browser shows, when a CloudFront distribution or another proxy
+is in front of it: the links in the e-mails and the domain of the cookies differ from the public site. The simplest is to
+give the gateway the public domain (a custom domain, and a distribution that forwards `Host`).
+
+Otherwise a proxy listed in `trustedProxies` gives the scheme (`X-Forwarded-Proto`) and the address of the client
+(`X-Forwarded-For`). `X-Forwarded-Host` and `X-Forwarded-Port` are not read, even from a trusted proxy: it may pass on
+what its client sent. To give the public host, have the proxy write it in a header of its own on every request, and name
+this header in `hostHeader`: with CloudFront, a custom header of the origin replaces the one of the viewer.
+
+CloudFront removes the `X-Forwarded-Proto` of its viewer. The scheme the viewer used is in `CloudFront-Forwarded-Proto`,
+only when the origin request policy of the distribution adds this header: name it in `schemeHeader` once it does. It is
+not read otherwise, as the AWS documentation does not say what a distribution that does not add it does with one its
+viewer sends. A site that only answers over `https` can write a custom header of the origin with the value `https`
+instead, and name that one.
+
+> The address ranges of CloudFront are shared by all its customers: anybody can put a distribution of their own in front
+> of your gateway. Do not list them, nor set `hostHeader`, unless the gateway refuses the requests that do not come from
+> your distribution, for example with a secret header the distribution adds and the gateway or its firewall checks.
+
 ## Reference
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/aws/`.

@@ -158,6 +158,10 @@ export class HttpContext {
    */
   private reading?: { limit: number; result: Promise<Buffer> };
   /**
+   * The body was given whole, and nothing checked its size yet
+   */
+  private unchecked: boolean = false;
+  /**
    * What was read of the body so far
    */
   private chunks: Buffer[] = [];
@@ -444,6 +448,10 @@ export class HttpContext {
         }
       }
     }
+    if (this.unchecked && this.body) {
+      limitMessage(this.body, limit);
+      this.unchecked = false;
+    }
     return this.body;
   }
 
@@ -562,13 +570,14 @@ export class HttpContext {
   /**
    * Set the body of the request
    * @param body - the request body
-   * @param options - how to read it, when it is a stream
+   * @param options - how to read it: `timeout` and `onAbandoned` only matter for a stream
    * @returns this for chaining
    */
   setBody(body: Buffer | string | Readable | any, options: BodyOptions = {}): this {
     this.bodyOptions = options;
     this.chunks = [];
     this.reading = undefined;
+    this.unchecked = !(body instanceof Readable);
     if (body instanceof Readable || body instanceof Buffer) {
       this.body = body;
     } else if (typeof body === "string") {

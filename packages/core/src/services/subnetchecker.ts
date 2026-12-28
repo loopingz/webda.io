@@ -10,7 +10,7 @@ import { isIP } from "node:net";
  * @param cidrs - the CIDRs or IP addresses
  * @returns a function telling if an IP address belongs to one of the networks
  */
-export function createSubnetChecker(cidrs: string[]): (ip: string) => boolean {
+export function createSubnetChecker(cidrs: string[]): (ip: string | undefined) => boolean {
   const check = createChecker(
     cidrs.map(n => {
       const value = n.trim();
@@ -20,7 +20,7 @@ export function createSubnetChecker(cidrs: string[]): (ip: string) => boolean {
   );
   return ip => {
     try {
-      return check(ip);
+      return check(<string>ip);
     } catch {
       return false;
     }

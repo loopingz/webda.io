@@ -3,13 +3,16 @@ import { isIP } from "node:net";
 import { Writable } from "node:stream";
 import { useLog } from "@webda/workout";
 import {
+  createGatewayHttpContext,
+  createSubnetChecker,
   CronService,
   emitCoreEvent,
-  HttpContext,
-  HttpMethodType,
+  GatewayServerParameters,
+  type HttpContext,
+  normalizeIp,
+  type ProxyTrust,
   runWithContext,
   Service,
-  ServiceParameters,
   traceRequest,
   useCore,
   useRouter,
@@ -30,7 +33,7 @@ export interface AzureEventsHandler {
 }
 
 /** Azure Functions HTTP adapter settings. */
-export class AzureFunctionServerParameters extends ServiceParameters {
+export class AzureFunctionServerParameters extends GatewayServerParameters {
   /**
    * Request ID header
    */
@@ -110,6 +113,20 @@ export class AzureFunctionServer extends Service<AzureFunctionServerParameters> 
    * Parameters
    */
   static Parameters = AzureFunctionServerParameters;
+  /**
+   * Tells whether the peer of the Functions host is one of the `trustedProxies`
+   */
+  protected isProxyTrusted!: ProxyTrust;
+
+  /**
+   * @override
+   * @returns this
+   */
+  resolve(): this {
+    super.resolve();
+    this.isProxyTrusted = createSubnetChecker(this.parameters.trustedProxies);
+    return this;
+  }
 
   /**
    * Execute an Azure HTTP request through the Webda router.
@@ -119,17 +136,33 @@ export class AzureFunctionServer extends Service<AzureFunctionServerParameters> 
    */
   async handleRequest(request: HttpRequest, invocation: InvocationContext): Promise<HttpResponseInit> {
     const url = new URL(request.url),
-      headers = Object.fromEntries(request.headers.entries());
-    const clientIp = this.getClientIp(headers);
-    const http = new HttpContext(
-      url.host,
-      request.method as HttpMethodType,
-      url.pathname + url.search,
-      url.protocol === "http:" ? "http" : "https",
-      Number(url.port || (url.protocol === "http:" ? 80 : 443)),
-      headers
-    ).setClientIp(clientIp || "");
-    if (!["GET", "HEAD"].includes(request.method)) http.setBody(Buffer.from(await request.arrayBuffer()));
+      headers = Object.fromEntries(request.headers.entries()),
+      urlScheme = url.protocol === "http:" ? "http" : "https";
+    const { hostHeader, schemeHeader } = this.parameters;
+    let http: HttpContext;
+    try {
+      http = createGatewayHttpContext(
+        {
+          connection: {
+            peer: this.getPeer(headers["x-forwarded-for"]),
+            scheme: urlScheme,
+            host: url.host,
+            port: Number(url.port || (urlScheme === "http" ? 80 : 443))
+          },
+          method: request.method,
+          uri: url.pathname + url.search,
+          headers
+        },
+        { isTrusted: this.isProxyTrusted, hostHeader, schemeHeader }
+      );
+    } catch (error) {
+      if (error instanceof WebdaError.BadRequest) return { status: error.getResponseCode() };
+      throw error;
+    }
+    const scheme = http.getProtocol() === "https:" ? "https" : "http";
+    if (!["GET", "HEAD"].includes(request.method)) {
+      http.setBody(Buffer.from(await request.arrayBuffer()), { limit: this.parameters.requestLimit });
+    }
     const context = new AzureFunctionContext(http);
     await context.init();
     await emitCoreEvent("Webda.NewContext", { context, info: { http } });
@@ -138,9 +171,9 @@ export class AzureFunctionServer extends Service<AzureFunctionServerParameters> 
         protocol: "http",
         method: request.method,
         path: url.pathname,
-        scheme: url.protocol === "http:" ? "http" : "https",
-        headers: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])),
-        clientIp
+        scheme,
+        headers,
+        clientIp: http.getClientIp()
       },
       async handle => {
         const result = await runWithContext(context, async () => {
@@ -148,7 +181,7 @@ export class AzureFunctionServer extends Service<AzureFunctionServerParameters> 
             await emitCoreEvent("Webda.Request", { context });
             if (this.parameters.requestIdHeader)
               context.setHeader(this.parameters.requestIdHeader, invocation.invocationId);
-            if (url.protocol === "https:")
+            if (scheme === "https")
               context.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
             await useRouter().execute(context);
           } catch (error) {
@@ -211,27 +244,13 @@ export class AzureFunctionServer extends Service<AzureFunctionServerParameters> 
   }
 
   /**
-   * Resolve the client address from the rightmost X-Forwarded-For entry, without any port. Never throws.
-   * @param headers - the request headers
-   * @returns the address, undefined if unknown or invalid
+   * The peer of the platform front end: it adds the address at the end of X-Forwarded-For, after what the client sent
+   * @param forwardedFor - the X-Forwarded-For header
+   * @returns the address without port, undefined if unknown or invalid
    */
-  protected getClientIp(headers: Record<string, string>): string | undefined {
-    try {
-      let last = Object.entries(headers)
-        .find(([name]) => name.toLowerCase() === "x-forwarded-for")?.[1]
-        ?.split(",")
-        .pop()
-        ?.trim();
-      if (!last) return undefined;
-      // [v6]:port, v4:port (a bare v6 contains several colons and is kept as is)
-      const bracketed = last.match(/^\[([^\]]+)\](?::\d+)?$/);
-      if (bracketed) last = bracketed[1];
-      else if (last.split(":").length === 2) last = last.split(":")[0];
-      return isIP(last) ? last : undefined;
-    } catch (err) {
-      useLog("WARN", "Cannot resolve the client address", err);
-      return undefined;
-    }
+  protected getPeer(forwardedFor: string | undefined): string | undefined {
+    const last = normalizeIp(forwardedFor?.split(",").pop());
+    return last && isIP(last) ? last : undefined;
   }
 
   /**

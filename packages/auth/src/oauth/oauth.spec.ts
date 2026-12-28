@@ -519,7 +519,7 @@ class OAuthProviderTest extends AuthTest {
       assert.strictEqual(new URL(query((await login(host)).location).redirect_uri).hostname, host);
     }
     const missing = await this.logsOf(() => this.fake.init());
-    assert.match(missing, /'redirect_uri' is not set/);
+    assert.match(missing, /'redirect_uri' of .* is not set/);
     this.fake.getParameters().redirect_uri = "https://api.example.com/auth/fake/callback";
     assert.strictEqual(
       query((await login("other.example.com")).location).redirect_uri,

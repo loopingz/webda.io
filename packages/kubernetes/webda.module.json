@@ -269,7 +269,7 @@
           },
           "healthPath": {
             "default": "/healthz",
-            "description": "Path of the readiness probe, answered by the HttpServer `healthPath`\n\nEmpty for no HTTP probe: Knative then probes the TCP port.",
+            "description": "Path of the readiness probe, answered by the HttpServer `healthPath`\n\nEmpty for no HTTP probe: Knative then probes the TCP port. Cloud Run starts on the TCP port and only probes the path\nwith `cloudRunReadinessProbe`.",
             "type": "string"
           },
           "image": {

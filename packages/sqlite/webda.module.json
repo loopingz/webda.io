@@ -589,6 +589,9 @@
         "title": "SQLiteRelationalStore"
       },
       "Configuration": "lib/sqliterelationalstore.service:SQLiteRelationalParameters",
+      "capabilities": [
+        "store"
+      ],
       "commands": {
         "sqlite import": {
           "description": "Import the rows of models from a JSON SQLiteStore into the relational tables",

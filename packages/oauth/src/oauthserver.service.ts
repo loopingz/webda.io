@@ -382,6 +382,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     this.tokenService().keepUserRevocations(Math.max(this.parameters.codeTtl, this.parameters.deviceCodeTtl));
     const sweep = () => this.sweep().catch(err => this.log("WARN", "OAuth sweep failed", err));
     await sweep();
+    clearInterval(this.sweepTimer);
     this.sweepTimer = setInterval(sweep, this.parameters.codeTtl * 10 * 1000);
     this.sweepTimer.unref();
     return this;

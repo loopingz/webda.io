@@ -300,6 +300,16 @@ export class KubernetesOperator<
   }
 
   /**
+   * Stop what the failed start left, else {@link start} takes it for a running operator
+   * @override
+   * @returns this
+   */
+  async retryInit(): Promise<this> {
+    await this.stop();
+    return this.init();
+  }
+
+  /**
    * Stop reconciling and release the Lease
    */
   async stop(): Promise<void> {

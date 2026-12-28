@@ -31,7 +31,7 @@ import { SQLRepository } from "@webda/sql";
 import { AggA, AggB, Animal, Cat, Dog, PARITY_QUERIES, PARITY_ROWS, Row } from "@webda/sql/lib/test";
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { __resetDatabases } from "./dbregistry.js";
@@ -913,6 +913,34 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
     await this.store.init();
     // A file keeps its rows, an in-memory database is dropped at the last release (like MemoryStore)
     assert.strictEqual(await this.repo().exists("a"), this.mode === "file");
+  }
+
+  @test
+  async anUnavailableDatabaseIsOpenedAgain() {
+    const folder = mkdtempSync(join(tmpdir(), "webda-sqlite-retry-"));
+    // A file where the folder of the database is expected: it cannot be opened
+    writeFileSync(join(folder, "data"), "");
+    const params = {
+      persistence: { path: join(folder, "data", "app.db") },
+      table: "t",
+      models: ["Webda/OwnerModel"]
+    };
+    const store = new SQLiteStore("retried", new SQLiteStoreParameters().load(params));
+    this.registerService(store as any, "retried");
+    try {
+      await assert.rejects(() => store.resolve().init());
+      await assert.rejects(() => store.retryInit());
+      rmSync(join(folder, "data"));
+      mkdirSync(join(folder, "data"));
+      await store.retryInit();
+      const handle = store.getHandle();
+      // What a failed initialization opened is released
+      await store.retryInit();
+      assert.notStrictEqual(store.getHandle(), handle);
+    } finally {
+      await store.stop();
+      rmSync(folder, { recursive: true, force: true });
+    }
   }
 
   @test

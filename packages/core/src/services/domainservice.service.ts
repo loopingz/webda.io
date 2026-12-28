@@ -256,6 +256,32 @@ export function isInternalModel(model: any): boolean {
 export type OperationNamingMode = "mixed" | "singular" | "plural";
 
 /**
+ * Whether a name of a `models` parameter is the one of a model: a name without namespace is the model of the
+ * application, else the one of the framework
+ * @param name - the name, without `!`
+ * @param identifier - the identifier of the model
+ * @returns true when it is
+ */
+function isNameOf(name: string, identifier: string): boolean {
+  return (
+    name === identifier ||
+    (!name.includes("/") &&
+      identifier.endsWith(`/${name}`) &&
+      useApplication<Application>().resolveWebdaObjectName("models", name) === identifier)
+  );
+}
+
+/**
+ * Whether a `models` parameter excludes a model
+ * @param models - the parameter
+ * @param identifier - the identifier of the model
+ * @returns true when it does
+ */
+function excludesModel(models: string[] | undefined, identifier: string): boolean {
+  return !!models?.some(entry => entry.startsWith("!") && isNameOf(entry.substring(1), identifier));
+}
+
+/**
  * Configuration parameters for DomainService
  */
 export class DomainServiceParameters extends ServiceParameters {
@@ -286,6 +312,9 @@ export class DomainServiceParameters extends ServiceParameters {
   queryMethod?: "PUT" | "GET";
   /**
    * List of models to include
+   *
+   * A name without namespace is the model of the application, else the one of the framework (`Webda/`). A model of the
+   * framework is only served by an application with its own namespace when it is listed by name
    *
    * If model is prefixed with a ! it will be excluded. A list of exclusions only means every other model
    *
@@ -324,7 +353,11 @@ export class DomainServiceParameters extends ServiceParameters {
       return false;
     }
     // Only exclusions: a wildcard is implied
-    return this.models.every(i => i.startsWith("!")) || this.models.includes("*") || this.models.includes(model);
+    return (
+      this.models.every(i => i.startsWith("!")) ||
+      this.models.includes("*") ||
+      this.models.some(name => isNameOf(name, model))
+    );
   }
 
   /**
@@ -333,7 +366,7 @@ export class DomainServiceParameters extends ServiceParameters {
    * @returns the result
    */
   isExplicitlyIncluded(model: string) {
-    return !this.isExcluded(model) && this.models.includes(model);
+    return !this.isExcluded(model) && this.models.some(name => isNameOf(name, model));
   }
 
   /**
@@ -342,7 +375,7 @@ export class DomainServiceParameters extends ServiceParameters {
    * @returns the result
    */
   isExcluded(model: string) {
-    return this.models.includes(`!${model}`);
+    return excludesModel(this.models, model);
   }
 }
 
@@ -968,8 +1001,55 @@ export class DomainService<
       }
       return service
         ? (service as DomainService).parameters.isExcluded(identifier)
-        : configuration[name].models?.includes(`!${identifier}`);
+        : excludesModel(configuration[name].models, identifier);
     });
+  }
+
+  /**
+   * Whether a model has its short name for itself: the ones of the framework are left out of an application with its
+   * own namespace, unless listed by name in the `models` parameter and not replaced by a model of the application
+   * @param identifier - model identifier
+   * @returns true when it can be exposed under its short name
+   */
+  protected ownsItsName(identifier: string): boolean {
+    return (
+      this.app.isFinalModel(identifier) ||
+      (this.parameters.isExplicitlyIncluded(identifier) && this.app.getReplacingModel(identifier) === undefined)
+    );
+  }
+
+  /**
+   * Warn about the names of the `models` parameter that have no effect: an exclusion that matches nothing leaves the
+   * model exposed
+   */
+  protected checkModelNames(): void {
+    const app = useApplication<Application>();
+    const models = app.getModels();
+    const known = new Set(Object.keys(models).filter(id => models[id]));
+    for (const id of [...known]) {
+      known.add(useModelMetadata(models[id])?.Identifier ?? id);
+    }
+    for (const entry of this.parameters.models) {
+      const excluded = entry.startsWith("!");
+      const name = excluded ? entry.substring(1) : entry;
+      if (entry === "*") continue;
+      const identifier = app.resolveWebdaObjectName("models", name);
+      const replacing = app.getReplacingModel(identifier);
+      const effect = excluded ? "it excludes nothing" : "it exposes nothing";
+      if (!known.has(identifier)) {
+        const short = name.split("/").pop().toLowerCase();
+        const similar = [...known].filter(id => id.split("/").pop().toLowerCase() === short).sort();
+        this.log(
+          "WARN",
+          `'${entry}' in the models of ${this.getName()} matches no model, ${effect}${similar.length ? `. Did you mean ${similar.join(" or ")}?` : ""}`
+        );
+      } else if (replacing) {
+        this.log(
+          "WARN",
+          `'${entry}' in the models of ${this.getName()} is replaced by ${replacing} in this application, ${effect}: name ${replacing} instead`
+        );
+      }
+    }
   }
 
   /**
@@ -1037,6 +1117,7 @@ export class DomainService<
    */
   initOperations(): void {
     super.initOperations();
+    this.checkModelNames();
 
     if (!this.parameters.operations) {
       return;
@@ -1076,7 +1157,7 @@ export class DomainService<
       }
 
       // Overlap object are hidden by design
-      if (!this.app.isFinalModel(Metadata.Identifier)) {
+      if (!this.ownsItsName(Metadata.Identifier)) {
         continue;
       }
       // Authentication state models (and subclasses) are internal unless explicitly listed

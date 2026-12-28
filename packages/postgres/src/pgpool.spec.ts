@@ -209,6 +209,7 @@ class PgPoolTest extends WebdaApplicationTest {
     let lastClient: any;
     let failConnect = false;
     class FakeClient extends EventEmitter {
+      connection = { stream: { destroy: () => {} } };
       async connect() {
         // eslint-disable-next-line @typescript-eslint/no-this-alias
         lastClient = this;
@@ -304,7 +305,10 @@ class PgPoolTest extends WebdaApplicationTest {
       failConnect = true;
       (q as any).listen();
       await (q as any).listening;
-      assert.strictEqual((q as any).listener, undefined);
+      const kept = (q as any).listener;
+      assert.strictEqual(kept.connected, false);
+      (q as any).listen();
+      assert.strictEqual((q as any).listener, kept, "the listener that reconnects is the only one");
       failConnect = false;
       await q.stop();
 
@@ -433,6 +437,7 @@ class PgPoolTest extends WebdaApplicationTest {
     const clients: any[] = [];
     let failConnect = false;
     class FakeClient extends EventEmitter {
+      connection = { stream: { destroy: () => {} } };
       queries: string[] = [];
       async connect() {
         clients.push(this);

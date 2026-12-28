@@ -135,8 +135,12 @@ remove access:
 - **An application without `webda.namespace` whose package has a scope** (`@acme/app`) now runs with the namespace of its
   build (`Acme`) and serves its models. It looked for them under `Webda` and served none: **check their `canAct`**, and
   prefer an explicit `webda.namespace`. It also stops serving the models of the framework it found there instead
-  (`/users`, `SimpleUser`, `ApiKey`...): list the ones you need by name in `models`. When GraphQL logs that it
-  cannot expose `me`, set its `userModel` to a model it serves.
+  (`/users`, `SimpleUser`, `ApiKey`...): list the ones you need by name in `models` (`["*", "User"]`, `User` being
+  `Webda/User` when the application has none). The enrolment of a second factor needs the model of the users. When GraphQL
+  logs that it cannot expose `me`, set its `userModel` to a model it serves.
+- **A name in `models` that matches no model logs a warning at the start**, for an exclusion too: it excludes nothing. A
+  model of the framework that such a list already names is now served by an application with its own namespace: check the
+  list before the upgrade.
 - **An abstract class has no `create` operation** (`404`), on any transport, once its module is rebuilt: the build records
   that it is abstract.
 
@@ -1595,6 +1599,54 @@ of it: `CN=alice` no longer accepts `CN=alice2` nor `O=Webda, CN=alice`. Write t
 goes: `O=Webda, .*`, `.*, CN=alice`. Inside a value, a comma now reads `\2C` and an equals sign `\3D`, so that a value
 is never taken for another attribute: the organization `Acme, Inc` is `O=Acme\\2C Inc` in a pattern, which JSON
 writes `"O=Acme\\\\2C Inc"`. A warning is logged for a pattern that does not start with an attribute.
+
+## Services that do not start
+
+Webda 3 logged a service that could not start and served without it, protections included. Webda 4 refuses to start, or
+answers `503` on its health check, see
+[When a service does not start](../Modules/core/Lifecycle.md#when-a-service-does-not-start). Check before the upgrade:
+
+- **Every entry of `services`**: one with an unknown `type`, a module that does not load or a constructor that throws stops the
+  start. The error lists them all: install the package, correct the type, or remove an entry that is not used.
+- **`FileConfiguration`**: a missing source stops the start, it was created empty. Create the file, or give a `default` with
+  `services` or `parameters` to create it from.
+- **Email and OAuth providers**: a missing `mailer`, `redirects`, `client_id` or `client_secret` stops the start, as do two
+  providers with the same name. With `verification: "none"`, the email provider still needs `redirects.failure` and
+  `redirects.recover`.
+- **`OIDCIssuer`** without a `CryptoService` `url`, or with another algorithm than its `jwt.algorithm`; **`Hawk`** with an
+  unknown `keyModel`, or without `keyModel` nor `dynamicSessionKey`; **`SyncService`** listing a model that cannot be synced;
+  **`CryptoService`** with a `keysFile` that cannot be read; a `MemoryStore` without the key of its `persistence.keyEnv`:
+  the start stops.
+- **`ResourceService`** without its `folder`: the start stops. A package holds only the `files` of `package.json` when it
+  has them: add the folder, `webda package` warns about the ones that are left out.
+- **`IAMService`**: a store must hold `IAMPolicy` and `IAMPolicyAttachment`.
+- **Probes**: `healthPath` answers `503 {"status":"unavailable"}` while a store or a protection has failed. Use it for the
+  readiness only, and `tcpSocket` for the startup and the liveness, see [Probes](../Modules/core/Lifecycle.md#probes): they
+  restart the application in a loop while its database is down. On Cloud Run the `KnativeDeployer` now emits a TCP
+  `startupProbe`.
+- **`init()` can run again**: the one of every service that failed, until it succeeds. Release first what a failed one
+  leaves open (a connection, a listener) in `retryInit()`, including what reconnects by itself.
+- **Your own protections**: override `isCritical()` in a service that protects without filtering the requests, and throw a
+  `WebdaError.FatalInitError` from `init()` for a configuration mistake.
+
+## Request filters
+
+A service filters the requests when its class, **or a class it extends**, implements `RequestFilter`, and accepts origins with
+`CORSFilter`. See [Redefining `checkRequest()`](../Security/CORS.md#redefining-checkrequest). Check before the upgrade:
+
+- **A class extending `HawkService`, `ClientCertificateFilter`, `AsyncJobService` or another filter** now filters: it was
+  ignored without a message by the first Webda 4 versions, unless it declared the interface again. Requests that passed are
+  refused with a `403` when no filter accepts them. Build the application again, then try its public routes.
+- **The same class beside another filter** now also **accepts** on its own, as one acceptance is enough: next to
+  `HawkService`, a subclass of `ClientCertificateFilter` without `paths` lets every verified certificate in without a Hawk
+  signature. Give it `paths`, or remove it.
+- **A filter that throws** refuses the request even when another one would accept it: two `HawkService` with separate keys can
+  refuse the clients of each other.
+- **A `checkRequest()` that redefines the one of such a class** no longer accepts origins unless the class declares
+  `implements RequestFilter, CORSFilter`.
+- **A service with a `checkRequest()` and neither interface** stops the start: add `implements RequestFilter`, or rename the
+  method if it is something else. One that registers itself in `init()` and can fail there for a passing reason must also
+  return `true` from `isCritical()`: the application then answers `503` until it is registered, instead of not starting.
 
 ## Node.js
 

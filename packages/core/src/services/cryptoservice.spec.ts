@@ -23,6 +23,7 @@ import { useRegistry } from "../models/registry.model.js";
 import { CryptoServiceParameters } from "./icryptoservice.js";
 import { useApplication } from "../application/hooks.js";
 import { runWithInstanceStorage } from "../core/instancestorage.js";
+import * as WebdaError from "../errors/errors.js";
 
 /**
  *
@@ -305,8 +306,9 @@ class CryptoServiceTest extends WebdaApplicationTest {
   @test
   async withoutAutoCreate() {
     const self = CryptoService.getEncrypter("self");
-    const stub = this.stub(useRegistry(), "get").callsFake(() => {
-      throw new Error("Registry get called");
+    let down = true;
+    const stub = this.stub(useRegistry(), "get").callsFake(async () => {
+      throw down ? new Error("connection refused") : new WebdaError.NotFound("No keys object");
     });
     try {
       const service = new CryptoService(
@@ -314,7 +316,10 @@ class CryptoServiceTest extends WebdaApplicationTest {
         new CryptoServiceParameters().load({ type: "Webda/CryptoService", autoCreate: false })
       );
       await service.resolve();
-      // The keys are neither loaded nor created
+      // The registry may have keys: the service answers nothing until it can be read
+      await assert.rejects(() => service.init(), WebdaError.ServiceUnavailable);
+      down = false;
+      // No key is created
       await service.init();
       assert.strictEqual(service.keys, undefined);
       assert.deepStrictEqual(service.getJWKS(), { keys: [] });

@@ -147,14 +147,14 @@ class OIDCIssuerTest extends OIDCTest {
       params.url = undefined;
       await assert.rejects(
         () => this.addService(OIDCIssuer, { issuer: ORDERS, name: "x" }, "OtherIssuer"),
-        OIDCConfigurationError
+        WebdaError.FatalInitError
       );
       params.url = url;
       // The JWKS advertises the CryptoService algorithm: the issuer must use the same
       params.jwt.algorithm = "RS384";
       await assert.rejects(
         () => this.addService(OIDCIssuer, { issuer: ORDERS, name: "x", algorithm: "RS256" }, "OtherIssuer"),
-        OIDCConfigurationError
+        WebdaError.FatalInitError
       );
       await this.addService(OIDCIssuer, { issuer: ORDERS, name: "x", algorithm: "RS384" }, "OtherIssuer");
     } finally {

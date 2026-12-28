@@ -368,4 +368,31 @@ class PostgresQueueTest extends WebdaApplicationTest {
       await consumer;
     }
   }
+
+  @test
+  async releasesWhatAFailedInitOpened() {
+    // Its own pool, that never connects
+    const q: any = new PostgresQueueService(
+      "retried",
+      new PostgresQueueParameters().load({
+        postgresqlServer: { host: "127.0.0.1", database: "retried" },
+        usePool: true
+      })
+    );
+    this.registerService(q, "retried");
+    q.resolve();
+    q.ensureTable = async () => {
+      throw new Error("connection refused");
+    };
+    await assert.rejects(() => q.init(), /connection refused/);
+    const failed = q.client;
+    q.consumers = 1;
+    q.ensureTable = async () => {};
+    await q.retryInit();
+    assert.ok(failed.ended);
+    assert.notStrictEqual(q.client, failed);
+    assert.strictEqual(q.consumers, 1);
+    await q.stop();
+    assert.strictEqual(q.client, undefined);
+  }
 }

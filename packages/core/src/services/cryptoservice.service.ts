@@ -829,20 +829,20 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     CryptoService.encrypters["self"] = this;
     this.starting = true;
     try {
-      await CryptoService.orFatal(async () => this.checkKeysWrapper());
+      await this.orFatal(async () => this.checkKeysWrapper());
       if (this.isKeysMigration()) {
         this.log("WARN", `keysMigration (${KEYS_MIGRATION_ENV}) is on: turn it off once the keys are wrapped`);
       }
       // Load keys
       if (this.parameters.keysFile) {
         // Fail now rather than with "No keys" at first use
-        await CryptoService.orFatal(() => this.refreshKeysFile());
+        await this.orFatal(() => this.refreshKeysFile());
         this.warnRotationDue();
         return this;
       }
       this.nextRefresh = this.now() + this.parameters.keysRefresh * 1000;
-      if ((await CryptoService.orFatal(() => this.load())) && this.current) {
-        await CryptoService.orFatal(() => this.wrapStoredKeys());
+      if ((await this.orFatal(() => this.load())) && this.current) {
+        await this.orFatal(() => this.wrapStoredKeys());
         await this.maintainKeys();
       } else if (this.parameters.autoCreate) {
         await this.createFirstKey();
@@ -860,15 +860,25 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   }
 
   /**
+   * @override
+   */
+  isCritical(): boolean {
+    return true;
+  }
+
+  /**
    * Run a step without which the application must not start
+   *
+   * A registry that cannot be read is not fatal: the service answers nothing until it is initialized again.
    * @param step - the step
    * @returns its result
    */
-  protected static async orFatal<T>(step: () => Promise<T>): Promise<T> {
+  protected async orFatal<T>(step: () => Promise<T>): Promise<T> {
     try {
       return await step();
     } catch (err) {
-      throw new FatalInitError(err.message, { cause: err });
+      if (err instanceof ServiceUnavailable) throw err;
+      throw new FatalInitError(`${this.getName()}: ${err.message}`, { cause: err });
     }
   }
 
@@ -1386,7 +1396,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    */
   protected async createFirstKey(): Promise<void> {
     for (let attempt = 0; attempt < 5; attempt++) {
-      if ((await CryptoService.orFatal(() => this.createKey())) || (this.current && this.hasKey(this.current))) {
+      if ((await this.orFatal(() => this.createKey())) || (this.current && this.hasKey(this.current))) {
         return;
       }
       await this.sleep(200);
@@ -1697,7 +1707,9 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       load = await useRegistry().get<KeysRegistry>("keys");
     } catch (err) {
       if (!isNotFound(err)) {
-        this.log("WARN", `Cannot read the keys${this.keys ? ", keeping the loaded ones" : ""}: ${err.message}`);
+        // New keys would replace the ones that a registry that is down still has
+        if (!this.keys) throw new ServiceUnavailable(`Cannot read the keys: ${err.message}`);
+        this.log("WARN", `Cannot read the keys, keeping the loaded ones: ${err.message}`);
       }
     }
     if (!load || !load.current) {

@@ -359,7 +359,9 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   async init(): Promise<this> {
     await super.init();
     if (this.parameters.verification !== "none" && !useDynamicService(this.parameters.mailer)) {
-      throw new Error(`EmailPasswordProvider requires a Mailer service '${this.parameters.mailer}'`);
+      throw new WebdaError.FatalInitError(
+        `EmailPasswordProvider requires a Mailer service '${this.parameters.mailer}'`
+      );
     }
     const required: (keyof EmailPasswordParameters["redirects"])[] = [
       "failure",
@@ -368,18 +370,20 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     ];
     for (const key of required) {
       if (!this.parameters.redirects?.[key]) {
-        throw new Error(`EmailPasswordProvider '${this.getName()}' requires the 'redirects.${key}' parameter`);
+        throw new WebdaError.FatalInitError(
+          `EmailPasswordProvider '${this.getName()}' requires the 'redirects.${key}' parameter`
+        );
       }
     }
     const base = this.linkBase();
     if (base !== undefined && !isPublicAddress(base)) {
-      throw new Error(
+      throw new WebdaError.FatalInitError(
         `EmailPasswordProvider '${this.getName()}': 'baseUrl' must be an http(s) address without credentials, query, fragment or backslash`
       );
     }
     // The address in a mail cannot come from the request that triggers it
     if (base === undefined && useDynamicService(this.parameters.mailer)) {
-      throw new Error(
+      throw new WebdaError.FatalInitError(
         `EmailPasswordProvider '${this.getName()}' requires the 'baseUrl' parameter: the public address of the API, used in the emailed links`
       );
     }

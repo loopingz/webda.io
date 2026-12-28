@@ -316,6 +316,14 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   }
 
   /**
+   * Nobody is banned until it is initialized
+   * @override
+   */
+  isCritical(): boolean {
+    return true;
+  }
+
+  /**
    * Register the operations of the operators, only with an `operatorPermission`
    * @override
    */

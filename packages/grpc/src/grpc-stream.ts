@@ -24,13 +24,26 @@ export function encodeStatusMessage(message: string): string {
   let text = message;
   for (let max = GRPC_MAX_STATUS_MESSAGE / 2; ; max = Math.floor(max / 2)) {
     if (text.length <= GRPC_MAX_STATUS_MESSAGE) {
-      const encoded = encodeURIComponent(text.replace(/\p{Surrogate}/gu, "\ufffd"));
+      const encoded = encodeURI(text.replace(/\p{Surrogate}/gu, "\ufffd"));
       if (encoded.length <= GRPC_MAX_STATUS_MESSAGE) {
         return encoded;
       }
     }
     text = excerpt(message, max);
   }
+}
+
+/** Milliseconds per unit of the `grpc-timeout` header */
+const TIMEOUT_UNITS: Record<string, number> = { H: 3_600_000, M: 60_000, S: 1000, m: 1, u: 1 / 1000, n: 1 / 1_000_000 };
+
+/**
+ * Read the deadline a client gives a call in its `grpc-timeout` header
+ * @param header - the header: up to 8 digits and a unit (`H`, `M`, `S`, `m`, `u`, `n`)
+ * @returns the timeout in milliseconds, at least 1; undefined when the header is absent or malformed
+ */
+export function parseGrpcTimeout(header: string | string[] | undefined): number | undefined {
+  const match = /^(\d{1,8})([HMSmun])$/.exec(Array.isArray(header) ? header[0] : (header ?? ""));
+  return match ? Math.max(1, Math.ceil(Number(match[1]) * TIMEOUT_UNITS[match[2]])) : undefined;
 }
 
 /**
@@ -107,6 +120,10 @@ export class GrpcStream<RequestType = any, ResponseType = any> {
    * Status listener
    */
   private statusListener?: (status: number) => void;
+  /**
+   * Called with each message sent
+   */
+  private sendListener?: () => void;
   /**
    * Response
    */
@@ -216,6 +233,14 @@ export class GrpcStream<RequestType = any, ResponseType = any> {
   }
 
   /**
+   * Observe the messages sent to the client
+   * @param listener - called before each message is written
+   */
+  onSend(listener: () => void): void {
+    this.sendListener = listener;
+  }
+
+  /**
    * Stop processing the stream and end it with an error status
    * @param status - gRPC status code
    * @param message - status message
@@ -267,6 +292,7 @@ export class GrpcStream<RequestType = any, ResponseType = any> {
    * @returns false when the response buffer is full (wait for "drain")
    */
   send(message: ResponseType): boolean {
+    this.sendListener?.();
     const responseBuffer = this.definition.responseSerialize(message);
     const frame = Buffer.alloc(5 + responseBuffer.length);
     frame.writeUInt8(0, 0); // Not compressed

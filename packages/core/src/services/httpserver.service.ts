@@ -91,6 +91,14 @@ export class HttpServerParameters extends ServiceParameters {
   requestTimeout?: number;
 
   /**
+   * Most requests one HTTP/2 connection may have in progress at the same time (HTTP/2 streams, gRPC calls
+   * included): the client is told the limit and a stream above it is refused
+   *
+   * @default 250
+   */
+  maxConcurrentStreams?: number;
+
+  /**
    * Trust this reverse proxies
    */
   trustedProxies: string[];
@@ -211,6 +219,7 @@ export class HttpServerParameters extends ServiceParameters {
     super.load(params);
     this.requestLimit ??= 10 * 1024 * 1024;
     this.requestTimeout ??= 60000;
+    this.maxConcurrentStreams ??= 250;
     this.trustedProxies = parseTrustedProxies(params.trustedProxies);
     this.clientAuth ??= this.clientCa ? "optional" : "none";
     this.clientCertHeaderFormat ??= "traefik";
@@ -661,6 +670,7 @@ export class HttpServer<
           key: readFileSync(params.key),
           cert: readFileSync(params.cert),
           allowHTTP1: true,
+          settings: { maxConcurrentStreams: params.maxConcurrentStreams },
           shouldUpgradeCallback,
           ...this.getClientAuthOptions(params)
         };
@@ -684,7 +694,10 @@ export class HttpServer<
       } else if (params.h2c) {
         // Prior-knowledge HTTP/2 cleartext — for gRPC clients without TLS.
         this.isHttp2 = true;
-        this.server = createHttp2Server((req, res) => this.handleRequest(req as any, res as any));
+        this.server = createHttp2Server(
+          { settings: { maxConcurrentStreams: params.maxConcurrentStreams } },
+          (req, res) => this.handleRequest(req as any, res as any)
+        );
       } else {
         // Plain HTTP/1.1
         this.server = createServer({ shouldUpgradeCallback }, (req, res) => this.handleRequest(req, res));

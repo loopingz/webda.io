@@ -56,8 +56,7 @@ class GrpcQueryStatementsTest extends WebdaApplicationTest {
     query: string,
     operation: string = "GrpcNotes.Query"
   ): Promise<{ response?: any; status?: number; message?: string }> {
-    const service: any = Object.create(GrpcService.prototype);
-    service.parameters = new GrpcServiceParameters().load({});
+    const service: any = new GrpcService("Grpc", new GrpcServiceParameters().load({}));
     service.rpcToOperation = new Map([["/webda.GrpcNotes/Query", operation]]);
     service.rpcMethods = new Map([
       [

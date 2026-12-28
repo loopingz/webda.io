@@ -86,6 +86,9 @@ vi.mock("@webda/core", () => {
     HttpContext: class {},
     WebdaError: { OperationCancelledError: class extends Error {} },
     getOperationStreaming: (op: any) => op?.streaming ?? op?.grpc?.streaming ?? "none",
+    normalizeIp: (ip: any) => ip,
+    requestConnection: () => ({ scheme: "http" }),
+    createHttpContext: () => ({}),
     SimpleOperationContext: class {
       _input: Buffer;
       _output: string;
@@ -502,12 +505,12 @@ class GrpcServiceUnknownMethodTest {
   async unimplementedMethodReturns12() {
     const service = new GrpcService("testGrpc", new GrpcServiceParameters().load({}));
 
-    let writtenHeaders: any = {};
+    const writtenHeaders: any = {};
     let ended = false;
     const req = { url: "/webda.UnknownService/UnknownMethod" };
     const res = {
-      writeHead(status: number, headers: any) {
-        writtenHeaders = headers;
+      setHeader(name: string, value: string) {
+        writtenHeaders[name] = value;
       },
       end() {
         ended = true;

@@ -55,12 +55,50 @@ pnpm add @webda/runtime
 }
 ```
 
-### ProxyService headers
+### ProxyService
+
+`ProxyService` forwards the HTTP requests and the WebSocket upgrades made under its `url` to `backend`.
+
+| Parameter               | Default | Meaning                                                                                         |
+| ----------------------- | ------- | ----------------------------------------------------------------------------------------------- |
+| `url`                   |         | URL prefix to expose                                                                            |
+| `backend`               |         | URL to proxy to; its path is the base path of every proxied request                             |
+| `requireAuthentication` | `false` | Refuse the callers without a user (401)                                                         |
+| `proxyHeaders`          | `true`  | Add the `X-Forwarded-*` and `X-Rewrite-URL` headers                                             |
+| `forwardCredentials`    | `false` | Forward `Authorization` and `Cookie`, and let the backend set the session cookie                |
+| `timeout`               | `30000` | Milliseconds the backend has to send its response headers or to accept an upgrade (0: no limit) |
+
+#### Paths
+
+The path and the query string of the request, after `url`, are appended as received to the path of `backend`. The
+scheme, host, port and credentials of the backend request only come from `backend`. A request whose path has a `.`
+or `..` segment gets a 400 and is not forwarded, whatever its encoding (`%2e`, an encoded `/` or `\`, several
+encodings, `..;x`), and so does a path with a backslash, whitespace, a control character or `#`.
+
+#### Authorization
+
+A proxied request passes the request filters of the router, then `authorize(ctx)`: by default it refuses the callers
+without a user when `requireAuthentication` is set. Override `authorize` to add your own controls; it applies to HTTP
+requests and to WebSocket upgrades.
+
+#### WebSocket
+
+A WebSocket upgrade under `url` is proxied when the application is served by `HttpServer`. It goes through the same
+checks as an HTTP request, including the origin check of the router for a caller authenticated by its session cookie,
+and is refused with the same status (400, 401, 403). When the backend refuses the upgrade its answer is relayed; when
+it fails or does not accept within `timeout` the client gets a 502 or a 504. Once the connection is established it has
+no timeout, and each side is closed when the other one closes.
+
+#### Request headers
 
 The proxy forwards the client request headers with their keys lowercased, so the headers it sets itself
 (`x-forwarded-*`, `host`, and the extra headers a subclass passes to `rawProxy`) replace any client header of the
 same name. It never forwards hop-by-hop headers (`connection`, `keep-alive`, `proxy-authorization`, `te`,
-`trailer`, `upgrade`, ... and the headers listed in `Connection`).
+`trailer`, `upgrade`, ... and the headers listed in `Connection`). `Host` is the host of the backend.
+
+The client address is appended to `X-Forwarded-For`. `X-Forwarded-Host`, `-Proto` and `-Port` describe the request
+received, or repeat the values of an upstream proxy: `HttpServer` refuses with a 400 the `X-Forwarded-*` headers of a
+client that is not one of its `trustedProxies`, so they never come from the caller.
 
 The client `Authorization` and `Cookie` headers are not forwarded either: they carry the caller's credentials for
 this application. Set `forwardCredentials: true` only when the backend must receive them and is trusted with them:
@@ -73,6 +111,34 @@ this application. Set `forwardCredentials: true` only when the backend must rece
   "forwardCredentials": true
 }
 ```
+
+#### Response
+
+The status, the headers and the body of the backend are sent to the client, except:
+
+- the `Access-Control-*` headers: CORS is decided by this application;
+- the headers of the backend connection: hop-by-hop headers, those listed in `Connection`, `Transfer-Encoding`;
+- a `Set-Cookie` of the session cookie of this application, unless `forwardCredentials` is set. The other cookies of
+  the backend are set on the domain of the application.
+
+The proxy does not follow redirects and does not rewrite `Location`: a redirect of the backend is sent to the client
+as is. The `Cache-Control: private` header of the framework is sent beside the `Cache-Control` of the backend. The
+backend shares the origin of the application for a browser: proxy only to a backend you would serve pages from.
+
+#### Failures and limits
+
+The client gets a 502 when the backend cannot be reached or answers with an invalid response, and a 504 when it does
+not send its response headers within `timeout`. A response the backend interrupts is interrupted for the client. When
+the client leaves, the backend request is cancelled. These failures are passed to `onError`, which logs them.
+
+The request body is streamed to the backend, not buffered: the `requestLimit` of `HttpServer` does not apply to it.
+Limit the size of the uploads on the backend.
+
+#### Metrics
+
+`proxy_request_total`, `proxy_request_errors` and `proxy_request_in_flight` are labelled with the method, the status
+code, `handler` (the `url` of the proxy, or the service name without one) and `host` (the origin of the backend). The
+proxied path and its query string are never a label.
 
 ## Reference
 

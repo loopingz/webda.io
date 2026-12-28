@@ -17,36 +17,10 @@ import { CacheStorage } from "@webda/cache";
 import { createHash, randomBytes } from "node:crypto";
 import * as Hawk from "hawk";
 import { ApiKey } from "./apikey.model.js";
+import { compileSafeAnchoredRegExp, ORIGINS_REGISTRY_ENTRY, type HawkCredentials } from "./credentials.js";
 
-/**
- * Reject regular expressions that are overly long or contain nested quantifiers (ReDoS)
- * @param pattern - regex source string
- * @returns compiled anchored RegExp or undefined if unsafe
- */
-export function compileSafeAnchoredRegExp(pattern: string): RegExp | undefined {
-  if (typeof pattern !== "string" || pattern.length > 512 || /\([^()]*[+*?][^()]*\)[+*?{]/.test(pattern)) {
-    return undefined;
-  }
-  return new RegExp(`^(?:${pattern})$`);
-}
+export { compileSafeAnchoredRegExp, type HawkCredentials } from "./credentials.js";
 
-/**
- * Hawk Credentials representation
- */
-export interface HawkCredentials {
-  /**
-   * Unique identifier
-   */
-  id: string;
-  /**
-   * Key
-   */
-  key: string;
-  /**
-   * Algorithm
-   */
-  algorithm: string;
-}
 /**
  * Contains the hawk context
  */
@@ -125,7 +99,7 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
   /**
    * Registry entry
    */
-  static RegistryEntry = "HawkOrigins";
+  static RegistryEntry = ORIGINS_REGISTRY_ENTRY;
   /**
    * CryptoService
    */

@@ -1,6 +1,6 @@
 import { HttpContext, IOperationContext, OwnerModel, WebContext, WebdaError, useRegistry } from "@webda/core";
 import { createChecker } from "is-in-subnet";
-import { compileSafeAnchoredRegExp, HawkService, type HawkCredentials } from "./hawk.service.js";
+import { compileSafeAnchoredRegExp, ORIGINS_REGISTRY_ENTRY, type HawkCredentials } from "./credentials.js";
 import { randomBytes } from "node:crypto";
 
 /**
@@ -172,14 +172,14 @@ export default class ApiKey extends OwnerModel {
    */
   async updateOrigins() {
     if (this.origins !== undefined && this.origins.length > 0) {
-      await useRegistry().put(HawkService.RegistryEntry, {
+      await useRegistry().put(ORIGINS_REGISTRY_ENTRY, {
         [`key_${this.uuid}`]: {
           statics: this.origins.filter((l: string) => !l.startsWith("regexp://")),
           patterns: this.origins.filter((l: string) => l.startsWith("regexp://")).map((l: string) => l.substring(9))
         }
       });
-    } else if (await useRegistry().exists(HawkService.RegistryEntry)) {
-      await useRegistry().removeAttribute(HawkService.RegistryEntry, `key_${this.uuid}`);
+    } else if (await useRegistry().exists(ORIGINS_REGISTRY_ENTRY)) {
+      await useRegistry().removeAttribute(ORIGINS_REGISTRY_ENTRY, `key_${this.uuid}`);
     }
   }
 }

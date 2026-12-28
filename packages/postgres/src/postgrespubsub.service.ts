@@ -3,7 +3,7 @@ import { CancelablePromise, JSONUtils } from "@webda/utils";
 import { useLog } from "@webda/workout";
 import pg, { ClientConfig, PoolConfig } from "pg";
 import { acquirePool, releasePool } from "./pgpool.js";
-import { PostgresListener } from "./pglisten.js";
+import { HEARTBEAT_INTERVAL, PostgresListener } from "./pglisten.js";
 
 /**
  * NOTIFY's payload limit is 8000 bytes (the underlying NAMEDATALEN /
@@ -42,6 +42,21 @@ export class PostgresPubSubParameters extends ServiceParameters {
    * @default 500
    */
   reconnectDelay?: number;
+  /**
+   * Milliseconds between two checks of the LISTEN connection, 0 to disable them
+   *
+   * A server that does not answer until the next check is given up: the service connects again. The connection can
+   * stay open without it, behind a proxy for example.
+   *
+   * @default 15000
+   */
+  heartbeatInterval?: number;
+  /**
+   * Milliseconds after which a message that PostgreSQL did not accept fails: it may still be sent
+   *
+   * @default 10000
+   */
+  publishTimeout?: number;
 
   /**
    * @override
@@ -51,6 +66,8 @@ export class PostgresPubSubParameters extends ServiceParameters {
   load(params: any = {}): this {
     super.load(params);
     this.reconnectDelay ??= 500;
+    this.heartbeatInterval ??= HEARTBEAT_INTERVAL;
+    this.publishTimeout ??= 10000;
     return this;
   }
 }
@@ -130,11 +147,21 @@ export default class PostgresPubSubService<
     const listener = new PostgresListener(this.parameters.postgresqlServer, this.channel(), {
       name: "PostgresPubSub",
       reconnectDelay: this.parameters.reconnectDelay!,
+      heartbeatInterval: this.parameters.heartbeatInterval,
       onNotification: payload => this.dispatch(payload),
       onReconnect: () => void this.messagesMissed()
     });
-    await listener.connect();
+    // Kept before it connects: a stop meanwhile closes it, and it reconnects by itself after a failure
     this.listener = listener;
+    await listener.connect();
+  }
+
+  /**
+   * @override
+   * @returns whether the LISTEN connection is open
+   */
+  isConnected(): boolean {
+    return this.listener?.connected === true;
   }
 
   /**
@@ -172,7 +199,7 @@ export default class PostgresPubSubService<
    * @param event - the event to publish
    */
   async sendMessage(event: T): Promise<void> {
-    if (!this.listener?.connected) throw new Error("PostgresPubSub not connected");
+    if (!this.isConnected()) throw new Error("PostgresPubSub not connected");
     const payload = JSONUtils.stringify(event);
     if (Buffer.byteLength(payload, "utf-8") > NOTIFY_PAYLOAD_MAX) {
       throw new Error(
@@ -187,7 +214,36 @@ export default class PostgresPubSubService<
     if (!this.publishPool) {
       this.publishPool = acquirePool(this.parameters.postgresqlServer as PoolConfig);
     }
-    await this.publishPool.query("SELECT pg_notify($1, $2)", [this.channel(), payload]);
+    await this.publish(this.publishPool, payload);
+  }
+
+  /**
+   * Send a payload, at most during `publishTimeout`
+   * @param pool - the pool
+   * @param payload - the payload
+   */
+  protected async publish(pool: pg.Pool, payload: string): Promise<void> {
+    const timeout = this.parameters.publishTimeout!;
+    let timer: NodeJS.Timeout;
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        const err = new Error(`PostgresPubSub message not accepted after ${timeout}ms: it may be lost`);
+        this.metrics?.errors?.inc();
+        this.log("ERROR", err.message);
+        reject(err);
+      }, timeout);
+    });
+    // `query_timeout` closes the connection that does not answer, the timer also covers the wait for a connection
+    const query: pg.QueryConfig & { query_timeout: number } = {
+      text: "SELECT pg_notify($1, $2)",
+      values: [this.channel(), payload],
+      query_timeout: timeout
+    };
+    try {
+      await Promise.race([pool.query(query), expired]);
+    } finally {
+      clearTimeout(timer!);
+    }
   }
 
   /**

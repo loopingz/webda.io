@@ -567,6 +567,27 @@ class ClusterServiceTest extends ClusterTest {
     await this.http({ url: "/ready", context });
     assert.strictEqual(context.statusCode, 503);
     this.cluster._ready = true;
+    const interrupted: any = await this.newContext();
+    this.pubSub.isConnected = () => false;
+    await this.http({ url: "/ready", context: interrupted });
+    assert.strictEqual(interrupted.statusCode, 503);
+    delete (this.pubSub as any).isConnected;
+  }
+
+  @test
+  async anInterruptionIsReportedBeforeAnyPublication() {
+    let missed = 0;
+    const listener = () => void missed++;
+    this.cluster.on("ClusterService.MessagesMissed", listener);
+    // Never accepted
+    this.pubSub.sendMessage = () => new Promise(() => {});
+    try {
+      void (this.pubSub as any).messagesMissed();
+      assert.strictEqual(missed, 1);
+    } finally {
+      delete (this.pubSub as any).sendMessage;
+      this.cluster.off("ClusterService.MessagesMissed", listener);
+    }
   }
 
   @test

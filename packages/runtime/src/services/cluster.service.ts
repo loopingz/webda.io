@@ -258,8 +258,8 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    */
   protected onMissed = async (): Promise<void> => {
     this.log("WARN", "The pub/sub was interrupted: the events of the other instances may be lost");
-    await this.updateCluster();
-    await this.emit("ClusterService.MessagesMissed", {});
+    // The subscribers first: the keep alive waits for the pub/sub
+    await Promise.all([this.emit("ClusterService.MessagesMissed", {}), this.updateCluster()]);
   };
   /**
    * Subscription to the pub/sub
@@ -444,12 +444,12 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
   }
 
   /**
-   * Health-check endpoint returning 503 until the cluster is ready
+   * Health-check endpoint returning 503 until the cluster is ready, and while the pub/sub is interrupted
    * @param ctx - incoming web context
    */
   @Route(".")
   readyEndpoint(ctx: WebContext) {
-    if (!this._ready) {
+    if (!this._ready || !this.pubSub.isConnected()) {
       ctx.writeHead(503);
       return;
     }

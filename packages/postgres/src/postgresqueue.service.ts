@@ -5,7 +5,7 @@ import { useLog } from "@webda/workout";
 import pg, { ClientConfig, PoolConfig } from "pg";
 import { PostgresDialect } from "./dialect.js";
 import { acquirePool, connectSingleConnectionPool, releasePool } from "./pgpool.js";
-import { PostgresListener } from "./pglisten.js";
+import { HEARTBEAT_INTERVAL, PostgresListener } from "./pglisten.js";
 
 /**
  * Configuration for {@link PostgresQueueService}.
@@ -86,6 +86,15 @@ export class PostgresQueueParameters extends QueueParameters {
    * @default 500
    */
   reconnectDelay?: number;
+  /**
+   * Milliseconds between two checks of the LISTEN connection, 0 to disable them
+   *
+   * A server that does not answer until the next check is given up: the service connects again. The connection can
+   * stay open without it, behind a proxy for example.
+   *
+   * @default 15000
+   */
+  heartbeatInterval?: number;
 
   /**
    * @override
@@ -102,6 +111,7 @@ export class PostgresQueueParameters extends QueueParameters {
     this.notify ??= true;
     this.waitTimeout ??= 20;
     this.reconnectDelay ??= 500;
+    this.heartbeatInterval ??= HEARTBEAT_INTERVAL;
     return this;
   }
 }
@@ -337,6 +347,7 @@ export default class PostgresQueueService<
     const listener = new PostgresListener(this.parameters.postgresqlServer, this.channel, {
       name: "PostgresQueue",
       reconnectDelay: this.parameters.reconnectDelay!,
+      heartbeatInterval: this.parameters.heartbeatInterval,
       onNotification: () => {
         this.notifications++;
         this.wakeUp(true);

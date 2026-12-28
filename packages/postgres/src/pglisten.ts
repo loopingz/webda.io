@@ -14,6 +14,11 @@ const CONNECTION_DEFAULTS: ClientConfig = {
 };
 
 /**
+ * Default milliseconds between two checks of the LISTEN connection
+ */
+export const HEARTBEAT_INTERVAL = 15000;
+
+/**
  * Options of a {@link PostgresListener}
  */
 export interface PostgresListenerOptions {
@@ -26,6 +31,12 @@ export interface PostgresListenerOptions {
    * reconnects from stampeding.
    */
   reconnectDelay: number;
+  /**
+   * Milliseconds between two checks of the connection, 0 to disable them. A check without an answer at the next one
+   * closes the connection, and opens another
+   * @default 15000
+   */
+  heartbeatInterval?: number;
   /**
    * Called with the payload of each notification of the channel
    */
@@ -41,6 +52,14 @@ export interface PostgresListenerOptions {
 }
 
 /**
+ * Close a connection without waiting for the server, which may not answer
+ * @param client - the client, connected or not
+ */
+function closeNow(client: pg.Client): void {
+  client.connection.stream.destroy();
+}
+
+/**
  * Long-lived LISTEN connection on one channel, shared by {@link PostgresPubSubService} and
  * {@link PostgresQueueService}
  *
@@ -53,6 +72,14 @@ export class PostgresListener {
    * Current connection, undefined while disconnected
    */
   client?: pg.Client;
+  /**
+   * Connection being opened, until LISTEN is active
+   */
+  protected opening?: pg.Client;
+  /**
+   * Checks of the current connection
+   */
+  protected heartbeat?: NodeJS.Timeout;
   /**
    * Set during {@link stop} so reconnect handlers don't try to come back after teardown.
    */
@@ -97,21 +124,54 @@ export class PostgresListener {
     });
     client.on("error", err => useLog("WARN", `${this.options.name} client error: ${err.message}`));
     client.on("end", () => this.handleDisconnect());
+    this.opening = client;
     try {
       await client.connect();
       await client.query(`LISTEN ${ch}`);
+      if (this.stopping) throw new Error(`${this.options.name} is stopped`);
       this.client = client;
+      this.startHeartbeat(client);
     } catch (err) {
       // The reconnection waits for the end of this connection, which a server that is stopping may not close
-      client.connection.stream.destroy();
+      closeNow(client);
       throw err;
+    } finally {
+      this.opening = undefined;
     }
+  }
+
+  /**
+   * Check that the server still answers: a proxy can keep the connection open, and acknowledge the TCP keep-alive, once
+   * the server behind it is gone
+   * @param client - the connection LISTEN is active on
+   */
+  protected startHeartbeat(client: pg.Client): void {
+    const interval = this.options.heartbeatInterval ?? HEARTBEAT_INTERVAL;
+    if (!interval) return;
+    let answered = true;
+    this.heartbeat = setInterval(() => {
+      if (!answered) {
+        clearInterval(this.heartbeat);
+        useLog("WARN", `${this.options.name} connection does not answer anymore, reconnecting`);
+        closeNow(client);
+        return;
+      }
+      answered = false;
+      client.query("SELECT 1").then(
+        () => (answered = true),
+        () => {
+          // Closed by the next check, when it is not already
+        }
+      );
+    }, interval);
+    this.heartbeat.unref();
   }
 
   /**
    * Schedule a reconnect after a short randomized backoff.
    */
   protected handleDisconnect(): void {
+    clearInterval(this.heartbeat);
     if (this.stopping) return;
     this.client = undefined;
     this.options.onDisconnect?.();
@@ -120,7 +180,9 @@ export class PostgresListener {
       if (this.stopping) return;
       this.connect()
         .then(() => this.options.onReconnect?.())
-        .catch(err => useLog("WARN", `${this.options.name} reconnect failed: ${(err as Error).message}`));
+        .catch(err => {
+          if (!this.stopping) useLog("WARN", `${this.options.name} reconnect failed: ${(err as Error).message}`);
+        });
     }, delay);
   }
 
@@ -129,6 +191,8 @@ export class PostgresListener {
    */
   async stop(): Promise<void> {
     this.stopping = true;
+    clearInterval(this.heartbeat);
+    if (this.opening) closeNow(this.opening);
     if (this.client) {
       const client = this.client;
       this.client = undefined;

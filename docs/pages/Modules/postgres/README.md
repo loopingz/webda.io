@@ -213,8 +213,11 @@ when the operation succeeds, rolled back when it throws. An operation writing se
   of the server, or a network failure, the instance connects again and emits `PubSub.MessagesMissed`: read again what the
   messages keep up to date. A message sent during the interruption fails, and is not sent again. The `ClusterService` and
   the `syncPubSub` of the `WorkflowService` use this event. The queue loses nothing: its messages are rows.
-  This connection gives up a server that does not answer within 10 seconds and checks an idle one: set
-  `connectionTimeoutMillis`, `keepAlive` or `keepAliveInitialDelayMillis` in `postgresqlServer` to change it.
+- The `LISTEN` connection is checked with a query every `heartbeatInterval` (15000 ms): without an answer before the next
+  check, it is closed and opened again. A proxy can keep a connection open once the server behind it is gone.
+- A message that PostgreSQL did not accept within `publishTimeout` (10000 ms) fails, with an error in the log. It may
+  still be sent.
+- Opening a connection fails after 10 seconds, unless `connectionTimeoutMillis` is set in `postgresqlServer`.
 
 PostgreSQL stores no NUL character (`\u0000`): a value, a key or a filter with one is answered with a 400.
 

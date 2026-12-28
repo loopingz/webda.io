@@ -607,6 +607,11 @@
             "pattern": "/^[a-z_][a-z0-9_]*$/",
             "type": "string"
           },
+          "heartbeatInterval": {
+            "default": 15000,
+            "description": "Milliseconds between two checks of the LISTEN connection, 0 to disable them\n\nA server that does not answer until the next check is given up: the service connects again. The connection can\nstay open without it, behind a proxy for example.",
+            "type": "number"
+          },
           "postgresqlServer": {
             "$ref": "#/definitions/ClientConfig",
             "description": "Connection settings forwarded to `pg.Client`. By default `pg` reads\nstandard PG* environment variables.\n\nCan be encrypted with `webda config encrypt`",
@@ -614,6 +619,11 @@
               "password",
               "connectionString"
             ]
+          },
+          "publishTimeout": {
+            "default": 10000,
+            "description": "Milliseconds after which a message that PostgreSQL did not accept fails: it may still be sent",
+            "type": "number"
           },
           "reconnectDelay": {
             "default": 500,
@@ -1393,6 +1403,11 @@
           "batchSize": {
             "default": 10,
             "description": "Max number of messages pulled per `receiveMessage` call. The queue\nworker calls receiveMessage in a loop, so this is also the parallel\nbatch size.",
+            "type": "number"
+          },
+          "heartbeatInterval": {
+            "default": 15000,
+            "description": "Milliseconds between two checks of the LISTEN connection, 0 to disable them\n\nA server that does not answer until the next check is given up: the service connects again. The connection can\nstay open without it, behind a proxy for example.",
             "type": "number"
           },
           "idleDelayer": {

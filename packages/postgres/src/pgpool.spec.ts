@@ -484,6 +484,17 @@ class PgPoolTest extends WebdaApplicationTest {
       assert.strictEqual(clients[0].config.keepAlive, true);
       assert.strictEqual(clients[0].config.host, "localhost");
 
+      // Stopped while it connects, by a connection that succeeds nevertheless
+      const late = new PostgresListener(cfg, "chan_late", {
+        name: "Late",
+        reconnectDelay: 0,
+        onNotification: () => {}
+      });
+      const connecting = late.connect();
+      await late.stop();
+      await assert.rejects(connecting, /Late is stopped/);
+      assert.strictEqual(late.connected, false);
+
       // 2. PostgresPubSubService: stopping a service that never listened nor published
       const pubsub = new PostgresPubSubService("IdlePubSub", new PostgresPubSubParameters().load({}));
       pubsub.consume(async () => {});
@@ -535,9 +546,14 @@ class PgPoolTest extends WebdaApplicationTest {
       this.registerService(store as any, "DefaultViewStore");
       store.resolve();
       const queries: string[] = [];
+      let concurrent = false;
       store.client = {
         query: async (sql: string) => {
           queries.push(sql);
+          if (concurrent && sql.startsWith("CREATE")) {
+            concurrent = false;
+            throw Object.assign(new Error("duplicate key"), { code: "23505", schema: "pg_catalog" });
+          }
           return { rows: [] };
         }
       } as any;
@@ -587,6 +603,12 @@ class PgPoolTest extends WebdaApplicationTest {
         // The current schema, the existing relation of that name, then the view: nothing to drop here
         assert.strictEqual(queries.length, 3);
         assert.ok(queries[2].startsWith(`CREATE OR REPLACE VIEW "dv_defaultviewchilds"`));
+        // Another instance creates it at the same time
+        queries.length = 0;
+        concurrent = true;
+        await store.createViews();
+        assert.strictEqual(queries.length, 4);
+        assert.strictEqual(queries[3], queries[2]);
       } finally {
         for (const name of Object.keys(fixtures)) {
           delete modelsMap[name];

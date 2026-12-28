@@ -22,4 +22,6 @@ A pub/sub keeps no message for an instance that is not connected. PostgreSQL and
 pubsub.on("PubSub.MessagesMissed", () => this.reload());
 ```
 
+`isConnected()` tells whether the messages are received now.
+
 For a message that must not be lost, use a [queue](./Queues.md), or read the data at an interval too.

@@ -34,6 +34,7 @@ class MemoryQueueTest extends QueueTest {
     });
     await this.queue["messagesMissed"]();
     assert.deepStrictEqual(seen, ["missed"]);
+    assert.strictEqual(this.queue.isConnected(), true);
   }
 
   static seq: number;

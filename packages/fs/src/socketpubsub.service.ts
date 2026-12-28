@@ -197,6 +197,14 @@ export default class SocketPubSubService<
   }
 
   /**
+   * @override
+   * @returns whether this instance is the broker, or connected to it
+   */
+  isConnected(): boolean {
+    return this.server !== undefined || this.clientSocket !== undefined;
+  }
+
+  /**
    * Schedule a reconnect attempt after a randomized backoff. The jitter
    * keeps surviving clients from all racing to bind the new socket on the
    * same tick.

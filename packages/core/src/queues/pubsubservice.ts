@@ -65,6 +65,14 @@ export default abstract class PubSubService<T = any, K extends ServiceParameters
   }
 
   /**
+   * Whether the messages of the other instances are received now
+   * @returns false during an interruption, always true for a service that does not know it
+   */
+  isConnected(): boolean {
+    return true;
+  }
+
+  /**
    * Send an event to the queue
    * @param event
    */

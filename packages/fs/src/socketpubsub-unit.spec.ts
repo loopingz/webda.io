@@ -323,6 +323,8 @@ class SocketPubSubUnitTest {
     let missed = 0;
     client.on("PubSub.MessagesMissed", () => void missed++);
 
+    assert.ok(broker.isConnected() && client.isConnected());
+
     // Verify normal operation first.
     await broker.sendMessage("before-death");
     await waitFor(() => received.length >= 1);
@@ -357,6 +359,7 @@ class SocketPubSubUnitTest {
     };
     (peer as any).handleBrokerDisconnect();
     await waitFor(() => attempts === 1);
+    assert.ok(peer.isConnected(), "still the broker");
     await new Promise(resolve => setImmediate(resolve));
     assert.strictEqual(missed, 0);
   }

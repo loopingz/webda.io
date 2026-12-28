@@ -152,6 +152,19 @@ export class ServiceUnavailable extends HttpError {
   }
 }
 
+/**
+ * The end of a session could not be recorded: a copy of its cookie may still be accepted (503 SESSION_NOT_ENDED)
+ */
+export class SessionNotEnded extends ServiceUnavailable {
+  /**
+   * Create a new SessionNotEnded instance
+   * @param message - error message
+   */
+  constructor(message: string = "The session could not be ended on the server") {
+    super(message);
+  }
+}
+
 /** HTTP 429 Too Many Requests error */
 export class TooManyRequests extends HttpError {
   /** Create a new TooManyRequests

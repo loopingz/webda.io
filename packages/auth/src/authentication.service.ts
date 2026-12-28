@@ -23,7 +23,6 @@ import {
   Service,
   ServiceParameters,
   useContext,
-  useDynamicService,
   useCore,
   useModel,
   useModelMetadata,
@@ -714,14 +713,6 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
   }
 
   /**
-   * Replace the id of the session that logs in
-   * @param session - session
-   */
-  protected async renewSessionId(session: any): Promise<void> {
-    await (useDynamicService("SessionManager") as any)?.renewId?.(session);
-  }
-
-  /**
    * Return the user holding an address without having proved it
    * @param ident - email ident
    * @returns undefined when the address is free, proven or stale (see {@link isStale}), or when its user does not
@@ -952,7 +943,6 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     const methods = this.mfaMethods(userObj);
     // MFA is satisfied by one of the user's enabled methods on top of a primary factor
     const amr = identity.amr ?? [];
-    await this.renewSessionId(session);
     const secondFactor = amr.some(m => methods.includes(m)) && amr.some(m => PRIMARY_FACTORS.includes(m));
     const mfa = methods.length ? (secondFactor ? "verified" : "pending") : "none";
     session.login(userId, ident.getUUID(), {
@@ -1119,7 +1109,6 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     const provider = session.provider;
     const ident = await runAsSystem(() => this.getIdentModel().ref(session.identUsed).get());
     const authAt = session.authAt;
-    await this.renewSessionId(session);
     session.login(userId, session.identUsed, {
       provider,
       amr: [...(session.amr ?? []), ...amr],
@@ -1196,12 +1185,32 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       throw new WebdaError.Unauthorized("Login required");
     }
     const family = session.refreshFamily;
-    if (family) {
-      await runAsSystem(() => useService("TokenService").revokeFamily(family));
+    try {
+      if (family) {
+        await runAsSystem(() => useService("TokenService").revokeFamily(family));
+      }
+      await this.emit("Authentication.Logout", { context: ctx } as any);
+      this.metrics?.logout?.inc();
+    } finally {
+      // The browser forgets the session even when the caller gets an error
+      ctx.newSession();
     }
-    await this.emit("Authentication.Logout", { context: ctx } as any);
-    this.metrics?.logout?.inc();
-    ctx.newSession();
+  }
+
+  /**
+   * Logout everywhere: revoke every refresh token, access token and cookie session of the user, this one included
+   */
+  @Operation({ id: "Auth.LogoutAll", rest: { method: "post", path: "auth/logout/all" } })
+  async logoutAll(): Promise<void> {
+    const ctx = useContext<any>();
+    const userId = this.requireUser();
+    try {
+      await runAsSystem(() => useService("TokenService").revokeUser(userId));
+      await this.emit("Authentication.Logout", { context: ctx, everywhere: true } as any);
+      this.metrics?.logout?.inc();
+    } finally {
+      ctx.newSession();
+    }
   }
 
   /**

@@ -631,24 +631,6 @@ class ProvenIdentityTest extends EmailTest {
   }
 
   @test
-  async loginTakesAnotherSessionId() {
-    const email = "fixed@x.com";
-    await this.op("Auth.Email.Register", { email, password: "longenough" });
-    const manager: any = useService("SessionManager" as any);
-    const renewed: any[] = [];
-    const renewId = vi.spyOn(manager, "renewId").mockImplementation((async (session: any) => {
-      // Before anything is granted to the session
-      renewed.push(session.userId);
-    }) as any);
-    try {
-      await this.op("Auth.Email.Login", { email, password: "longenough" });
-      assert.deepStrictEqual(renewed, [undefined]);
-    } finally {
-      renewId.mockRestore();
-    }
-  }
-
-  @test
   async unprovenAddressOfAProvenAccount() {
     this.email.getParameters().verification = "after";
     let n = 0;

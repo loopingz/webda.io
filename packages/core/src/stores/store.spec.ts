@@ -574,7 +574,7 @@ class StoreAggregationTest extends WebdaApplicationTest {
     const tmpDir = mkdtempSync(join(tmpdir(), "webda-memstore-"));
     try {
       const pFile = join(tmpDir, "mem.dat");
-      // First init catches error in init() when load() fails (line 323)
+      // A store does not start on a file it cannot read: starting empty would overwrite it
       writeFileSync(pFile, 'k1\t{"uuid":"k1"}\n');
       const pStore = new MemoryStore("pStore", {
         persistence: { path: pFile, delay: 20 }
@@ -584,9 +584,13 @@ class StoreAggregationTest extends WebdaApplicationTest {
       pStore.load = async () => {
         throw new Error("load error");
       };
-      await pStore.init();
+      await assert.rejects(
+        () => pStore.init(),
+        (err: any) => err.code === "PERSISTENCE_UNREADABLE" && /load error/.test(err.message)
+      );
       pStore.load = origLoad;
-      await pStore.load();
+      await pStore.init();
+      assert.strictEqual(pStore.storage.get("k1"), '{"uuid":"k1"}');
 
       // Trigger storage.set while persistencePromise is active (line 340-342)
       pStore.persistencePromise = new Promise(resolve => setTimeout(resolve, 60));
@@ -600,6 +604,14 @@ class StoreAggregationTest extends WebdaApplicationTest {
       pStore.storage.set("k2b", '{"uuid":"k2b"}');
       await new Promise(resolve => setTimeout(resolve, 45));
       await pStore.stop();
+
+      // A plain file is not read by a store configured with a key
+      const pStoreMixed = new MemoryStore("pStoreMixed", {
+        persistence: { path: pFile, delay: 500, key: "secret-key" }
+      } as any);
+      pStoreMixed.resolve();
+      await assert.rejects(() => pStoreMixed.init(), /not encrypted while a key is configured/);
+      rmSync(pFile);
 
       // Encrypt and stop with active persistenceTimeout
       const pStoreEnc = new MemoryStore("pStoreEnc", {

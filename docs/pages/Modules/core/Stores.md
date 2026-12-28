@@ -100,6 +100,21 @@ Optional file persistence:
 }
 ```
 
+The file starts with a header line, then holds one line per object: the key as a JSON string, a tab, the stored
+JSON. A key therefore never ends a line or a field, whatever characters it holds. The lines are compressed
+(`compressionLevel`, 9 by default, 0 to disable) and the file is readable by its owner only (mode `0600`).
+
+With a `key` (or `keyEnv`, the name of an environment variable holding it), the content is encrypted with `cipher`
+(`aes-256-ctr` by default) and the file ends with an authentication code (HMAC-SHA256) of everything before it,
+checked before anything is decrypted. Both keys are derived from the configured one with scrypt and a salt kept in
+the header.
+
+A store does not start on a file it cannot read to its end: one that was cut, changed outside the store, written
+with another key, or encrypted while no key is configured (and the reverse). It fails with
+`PERSISTENCE_UNREADABLE` and leaves the file as it is; restore the file, or remove it to start empty. Files written
+by earlier versions (tab-separated lines without header, or one JSON object) are still read, and rewritten in the
+current format as soon as they are. They carry no authentication code: start the store once on a file you trust.
+
 ## Using a model in a service
 
 ```typescript

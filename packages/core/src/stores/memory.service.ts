@@ -1,10 +1,12 @@
 import * as crypto from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, mkdirSync, rmSync } from "node:fs";
-import { open, rename } from "node:fs/promises";
+import { createWriteStream, existsSync, mkdirSync, rmSync } from "node:fs";
+import { open, rename, type FileHandle } from "node:fs/promises";
 import { dirname } from "node:path";
-import { Readable, Writable } from "node:stream";
-import { createGzip } from "node:zlib";
-import { GunzipConditional } from "@webda/utils";
+import { Readable, Transform, Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { StringDecoder } from "node:string_decoder";
+import { promisify } from "node:util";
+import { createGunzip, createGzip, gunzipSync } from "node:zlib";
 import { Store, StoreParameters } from "./store.js";
 import { EventRepository, MemoryRepository, TypeIndexedMap, type ModelClass, type Repository } from "@webda/models";
 import { InstanceCache } from "../cache/cache.js";
@@ -81,107 +83,226 @@ export class MemoryStoreParameters extends StoreParameters {
   }
 }
 
-/** Readable stream that serializes a MemoryModelMap to line-delimited JSON */
-class LDJSONMemoryStreamWriter extends Readable {
+/** First bytes of a persistence file, followed by its JSON header and a line feed */
+const PERSISTENCE_MAGIC = "WEBDA-MEMORY-STORE/2 ";
+/** Longest header read */
+const PERSISTENCE_HEADER_MAX = 4096;
+/** Size of the authentication code ending an encrypted file */
+const PERSISTENCE_MAC_SIZE = 32;
+
+/**
+ * Header of a persistence file
+ */
+interface PersistenceHeader {
+  /** The records are compressed */
+  gzip: boolean;
+  /** Cipher of an encrypted file */
+  cipher?: string;
+  /** Initialization vector of the cipher, hexadecimal */
+  iv?: string;
+  /** Salt of the key derivation, hexadecimal */
+  salt?: string;
+}
+
+/**
+ * Encode one entry as a line of the persistence file
+ *
+ * The key is written as a JSON string, so no character of a key can end the line or the field. The stored value is
+ * the JSON text of the object, which holds no raw line feed, and is written as is; any other value is written as a
+ * JSON string after a second tab.
+ * @param key - the storage key
+ * @param value - the stored value
+ * @returns the line, with its line feed
+ */
+export function encodePersistedEntry(key: string, value: unknown): string {
+  const text = typeof value === "string" ? value : (JSON.stringify(value) ?? "null");
+  if (text.includes("\n") || text.startsWith("\t")) {
+    return `${JSON.stringify(key)}\t\t${JSON.stringify(text)}\n`;
+  }
+  return `${JSON.stringify(key)}\t${text}\n`;
+}
+
+/**
+ * Decode a line written by {@link encodePersistedEntry}
+ * @param line - the line, without its line feed
+ * @returns the key and the stored value
+ * @throws Error when the line is not an entry
+ */
+export function decodePersistedEntry(line: string): [string, string] {
+  const tab = line.indexOf("\t");
+  let key: unknown;
+  let value: unknown;
+  try {
+    key = JSON.parse(line.substring(0, tab));
+    value = line[tab + 1] === "\t" ? JSON.parse(line.substring(tab + 2)) : line.substring(tab + 1);
+  } catch {
+    // Reported below
+  }
+  if (typeof key !== "string" || typeof value !== "string") {
+    throw new Error("malformed entry");
+  }
+  return [key, value];
+}
+
+/** Readable stream of the entries of a storage map, ended by their count */
+class PersistenceWriter extends Readable {
   /**
-   * Data
+   * Keys to write
    */
-  private data: any[];
+  private keys: string[];
   /**
-   * Index
+   * Next key
    */
   private index: number = 0;
-
-  /** Create a new LDJSONMemoryStreamWriter
-   * @param storage - the memory model map to serialize
+  /**
+   * Entries written
    */
-  constructor(protected storage: MemoryModelMap) {
+  private count: number = 0;
+
+  /** Create a new PersistenceWriter
+   * @param storage - the storage map to write
+   */
+  constructor(protected storage: Map<string, string>) {
     super();
-    this.data = [...storage.keys()];
+    this.keys = [...storage.keys()];
   }
 
-  /** Push the next key-value line or signal end of stream */
+  /** Push the next entry, then the count and the end of the stream */
   _read() {
-    if (this.index >= this.data.length) {
-      this.push(null);
+    while (this.index < this.keys.length) {
+      const key = this.keys[this.index++];
+      const value = this.storage.get(key);
+      // Deleted since the stream started
+      if (value === undefined) {
+        continue;
+      }
+      this.count++;
+      this.push(encodePersistedEntry(key, value));
       return;
     }
-    const key = this.data[this.index++];
-    this.push(key + "\t" + this.storage.get(key) + "\n");
+    this.push(`=${this.count}\n`);
+    this.push(null);
   }
 }
 
-/** Writable stream that parses line-delimited JSON or legacy JSON format into a Map */
-class LDJSONMemoryStreamReader extends Writable {
+/** Writable stream reading the entries written by {@link PersistenceWriter} into a Map */
+class PersistenceReader extends Writable {
   /**
-   * Current
+   * Decoder of the bytes: a character may span two chunks
    */
-  current: string = "";
+  private decoder = new StringDecoder("utf8");
   /**
-   * Old format
+   * Start of the line the next chunk continues
    */
-  oldFormat: string = undefined;
+  private current: string = "";
   /**
-   * Whether first bytes is enabled
+   * Count read from the last line
    */
-  firstBytes: boolean = true;
-  /** Create a new LDJSONMemoryStreamReader
-   * @param data - the map to populate from the stream
+  private count?: number;
+
+  /** Create a new PersistenceReader
+   * @param data - the map to fill
    */
   constructor(protected data: Map<string, string>) {
     super();
   }
 
   /**
-   * Handle old format by storing it to memory to JSON.parse it later
-   * Or read the new format to avoid parsing
-   *
+   * Read the complete lines of a chunk
    * @param chunk - the data chunk
-   * @param encoding - the encoding to use
+   * @param _encoding - unused
    * @param callback - the callback function
-   * @returns the result
    */
-  _write(chunk: any, encoding: BufferEncoding, callback: (error?: Error) => void): void {
-    if (this.firstBytes) {
-      this.firstBytes = false;
-      if (chunk[0] === "{".charCodeAt(0)) {
-        this.oldFormat = "";
+  _write(chunk: any, _encoding: BufferEncoding, callback: (error?: Error) => void): void {
+    const lines = (this.current + this.decoder.write(chunk)).split("\n");
+    this.current = lines.pop();
+    try {
+      for (const line of lines) {
+        if (this.count !== undefined) {
+          throw new Error("data after the end");
+        }
+        if (line.startsWith("=")) {
+          this.count = Number(line.substring(1));
+        } else {
+          this.data.set(...decodePersistedEntry(line));
+        }
       }
-    }
-    if (this.oldFormat !== undefined) {
-      this.oldFormat += chunk.toString();
-      callback();
+    } catch (err) {
+      callback(err);
       return;
     }
-
-    // Split by new line
-    const res = chunk.toString().split("\n");
-    // First chunk is the end of the last line
-    res[0] = this.current + res[0];
-    for (let i = 0; i < res.length - 1; i++) {
-      const info = res[i];
-      const split = info.indexOf("\t");
-      this.data.set(info.substring(0, split), info.substring(split + 1));
-    }
-    this.current = res[res.length - 1];
-
     callback();
   }
 
   /**
-   * Finalize parsing, handling legacy JSON format conversion
+   * Check the file was read to its end
    * @param callback - the callback function
    */
   _final(callback: (error?: Error) => void): void {
-    // Parse the content if old format
-    if (this.oldFormat !== undefined) {
-      const data = JSON.parse(this.oldFormat);
-      for (const i in data) {
-        this.data.set(i, data[i]);
-      }
+    if (this.current !== "" || this.count !== this.data.size) {
+      callback(new Error("truncated"));
+      return;
     }
     callback();
   }
+}
+
+/** Transform stream ending the bytes it lets through with their authentication code */
+class AuthenticationTrailer extends Transform {
+  /** Create a new AuthenticationTrailer
+   * @param hmac - the authentication code, already fed with what precedes the stream
+   */
+  constructor(protected hmac: crypto.Hmac) {
+    super();
+  }
+
+  /**
+   * Let a chunk through and add it to the authentication code
+   * @param chunk - the data chunk
+   * @param _encoding - unused
+   * @param callback - the callback function
+   */
+  _transform(chunk: any, _encoding: BufferEncoding, callback: (error: Error | null, data: any) => void): void {
+    this.hmac.update(chunk);
+    callback(null, chunk);
+  }
+
+  /**
+   * End the stream with the authentication code
+   * @param callback - the callback function
+   */
+  _flush(callback: (error: Error | null, data: any) => void): void {
+    callback(null, this.hmac.digest());
+  }
+}
+
+/**
+ * Read the entries of a file written before the current format: a JSON object of the entries, or one
+ * `key<tab>value` line per entry
+ *
+ * That format did not escape its keys, so a line without a tab is the fragment of a key holding a line feed: it is
+ * counted and left out.
+ * @param content - the file content, decrypted and uncompressed
+ * @param data - the map to fill
+ * @returns the number of lines left out
+ */
+export function readLegacyPersistence(content: string, data: Map<string, string>): number {
+  if (content.startsWith("{")) {
+    for (const [key, value] of Object.entries(JSON.parse(content))) {
+      data.set(key, value as string);
+    }
+    return 0;
+  }
+  let skipped = 0;
+  for (const line of content.split("\n")) {
+    const tab = line.indexOf("\t");
+    if (tab > 0) {
+      data.set(line.substring(0, tab), line.substring(tab + 1));
+    } else if (line !== "") {
+      skipped++;
+    }
+  }
+  return skipped;
 }
 
 /**
@@ -230,14 +351,43 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    */
   persistencePromise = null;
   /**
-   * AES encryption key
+   * Secret the persistence file is encrypted with, undefined for a plain file
    */
-  private key: Buffer;
+  private secret?: string;
+  /**
+   * Salt of the key derivation: the one of the loaded file, else drawn at the first save
+   */
+  private salt?: Buffer;
+  /**
+   * Encryption and authentication keys derived from the secret and the salt
+   */
+  private derived?: Promise<{ salt: Buffer; encryption: Buffer; authentication: Buffer }>;
+
+  /**
+   * Derive the encryption and authentication keys of a file
+   * @param salt - the salt of the file
+   * @returns the keys
+   */
+  private deriveKeys(salt: Buffer): Promise<{ salt: Buffer; encryption: Buffer; authentication: Buffer }> {
+    if (!this.derived || !this.salt?.equals(salt)) {
+      this.salt = salt;
+      this.derived = (promisify(crypto.scrypt) as (secret: string, salt: Buffer, length: number) => Promise<Buffer>)(
+        this.secret,
+        salt,
+        64
+      ).then(keys => ({ salt, encryption: keys.subarray(0, 32), authentication: keys.subarray(32) }));
+    }
+    return this.derived;
+  }
 
   /**
    * Persist inmemory storage to file
    *
    * Called every this.parameters.persistence.delay ms
+   *
+   * The file starts with a header line, followed by one line per entry (see {@link encodePersistedEntry}),
+   * compressed and encrypted as configured. An encrypted file ends with an authentication code of everything before
+   * it. The file is only readable by its owner.
    *
    * We use stream to avoid consuming high memory
    * The objects are already in memory the JSON.parse/stringify would duplicate memory
@@ -247,88 +397,186 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
       clearTimeout(this.persistenceTimeout);
       this.persistenceTimeout = null;
     }
-    const source = new LDJSONMemoryStreamWriter(this.storage);
-    let pipeline: Readable = source;
-    if (this.parameters.persistence.compressionLevel > 0) {
-      pipeline = pipeline.pipe(
-        createGzip({
-          level: this.parameters.persistence.compressionLevel
-        })
-      );
+    const { cipher, compressionLevel, path: targetPath } = this.parameters.persistence;
+    const header: PersistenceHeader = { gzip: compressionLevel > 0 };
+    const stages: (Readable | Transform)[] = [new PersistenceWriter(this.storage)];
+    if (header.gzip) {
+      stages.push(createGzip({ level: compressionLevel }));
+    }
+    let hmac: crypto.Hmac | undefined;
+    if (this.secret) {
+      const keys = await this.deriveKeys(this.salt ?? crypto.randomBytes(16));
+      const iv = crypto.randomBytes(16);
+      header.cipher = cipher;
+      header.iv = iv.toString("hex");
+      header.salt = keys.salt.toString("hex");
+      stages.push(crypto.createCipheriv(cipher, new Uint8Array(keys.encryption), new Uint8Array(iv)));
+      hmac = crypto.createHmac("sha256", new Uint8Array(keys.authentication));
+    }
+    const headerLine = `${PERSISTENCE_MAGIC}${JSON.stringify(header)}\n`;
+    if (hmac) {
+      stages.push(new AuthenticationTrailer(hmac.update(headerLine)));
     }
 
-    const targetPath = this.parameters.persistence.path;
     mkdirSync(dirname(targetPath), { recursive: true });
     const tmpPath = `${targetPath}.${process.pid}.${crypto.randomUUID()}.tmp`;
-    const dest = createWriteStream(tmpPath);
-    if (this.key) {
-      const iv = crypto.randomBytes(16);
-      const cipher = crypto.createCipheriv(
-        this.parameters.persistence.cipher,
-        new Uint8Array(this.key),
-        new Uint8Array(iv)
-      );
-      pipeline = pipeline.pipe(cipher);
-      dest.write(iv);
+    try {
+      const dest = createWriteStream(tmpPath, { mode: 0o600 });
+      dest.write(headerLine);
+      await pipeline([...stages, dest] as any);
+      await rename(tmpPath, targetPath);
+      this.log("DEBUG", "Persisted memory data");
+    } catch (err) {
+      rmSync(tmpPath, { force: true });
+      this.log("ERROR", "Cannot persist memory data", err);
+      throw err;
     }
-    pipeline.pipe(dest);
-    await new Promise<void>((resolve, reject) => {
-      dest.on("finish", async () => {
-        try {
-          await rename(tmpPath, targetPath);
-          this.log("DEBUG", "Persisted memory data");
-          resolve();
-        } catch (err) {
-          rmSync(tmpPath, { force: true });
-          this.log("ERROR", "Cannot persist memory data", err);
-          reject(err);
-        }
-      });
-      /* v8 ignore start */
-      dest.on("error", err => {
-        rmSync(tmpPath, { force: true });
-        this.log("ERROR", "Cannot persist memory data", err);
-        reject(err);
-      });
-      /* v8 ignore stop */
-    });
   }
 
   /**
    * Load a persisted memory data
+   *
+   * Nothing is kept of a file that cannot be read to its end, or whose authentication code does not match.
+   * A file of a previous format is read too: the next save writes the current one.
+   * @returns true when the file has the current format
    */
-  async load() {
-    let pipeline: Readable;
-    if (this.key) {
-      const fh = await open(this.parameters.persistence.path, "r");
-      const ivBuf = Buffer.alloc(16);
-      await fh.read(new Uint8Array(ivBuf.buffer, ivBuf.byteOffset, ivBuf.byteLength), 0, 16);
-      const iv = new Uint8Array(ivBuf);
+  async load(): Promise<boolean> {
+    const data = new Map<string, string>();
+    const fh = await open(this.parameters.persistence.path, "r");
+    let current = true;
+    try {
+      const { size } = await fh.stat();
+      const head = Buffer.alloc(Math.min(size, PERSISTENCE_HEADER_MAX));
+      await fh.read(new Uint8Array(head.buffer, head.byteOffset, head.byteLength), 0, head.byteLength, 0);
+      const header = this.readHeader(head);
+      if (header) {
+        await this.loadCurrent(fh, size, header.length, header.value, data);
+      } else {
+        current = false;
+        await this.loadLegacy(fh, size, data);
+      }
+    } finally {
+      await fh.close();
+    }
+    for (const [key, value] of data) {
+      this.storage.set(key, value);
+    }
+    this.log("DEBUG", "Load memory data");
+    return current;
+  }
+
+  /**
+   * Read the header of a persistence file
+   * @param head - the first bytes of the file
+   * @returns the header and its length in bytes, undefined for a file of a previous format
+   * @throws Error when the file has the mark of the current format and no header
+   */
+  private readHeader(head: Buffer): { value: PersistenceHeader; length: number } | undefined {
+    if (!head.toString("latin1").startsWith(PERSISTENCE_MAGIC)) {
+      return undefined;
+    }
+    const end = head.indexOf("\n");
+    let value: any;
+    try {
+      value = JSON.parse(head.subarray(PERSISTENCE_MAGIC.length, end).toString("utf8"));
+    } catch {
+      // Reported below
+    }
+    // Never read as a previous format: those are not authenticated
+    if (end < 0 || value === null || typeof value !== "object" || typeof value.gzip !== "boolean") {
+      throw new Error("malformed header");
+    }
+    return { value, length: end + 1 };
+  }
+
+  /**
+   * Load a file of the current format
+   * @param fh - the file
+   * @param size - its size
+   * @param start - where its records start
+   * @param header - its header
+   * @param data - the map to fill
+   */
+  private async loadCurrent(
+    fh: FileHandle,
+    size: number,
+    start: number,
+    header: PersistenceHeader,
+    data: Map<string, string>
+  ): Promise<void> {
+    const encrypted = header.cipher !== undefined;
+    if (!!this.secret !== encrypted) {
+      throw new Error(
+        encrypted ? "the file is encrypted: no key is set" : "the file is not encrypted while a key is configured"
+      );
+    }
+    const end = size - (encrypted ? PERSISTENCE_MAC_SIZE : 0);
+    if (end <= start) {
+      throw new Error("truncated");
+    }
+    const stages: Transform[] = [];
+    if (encrypted) {
+      if (!/^[0-9a-f]{32}$/.test(header.iv) || !/^[0-9a-f]{32}$/.test(header.salt)) {
+        throw new Error("malformed header");
+      }
+      const keys = await this.deriveKeys(Buffer.from(header.salt, "hex"));
+      // Authenticated before a byte of it is decrypted
+      const hmac = crypto.createHmac("sha256", new Uint8Array(keys.authentication));
+      for await (const chunk of fh.createReadStream({ start: 0, end: end - 1, autoClose: false })) {
+        hmac.update(chunk);
+      }
+      const expected = Buffer.alloc(PERSISTENCE_MAC_SIZE);
+      await fh.read(new Uint8Array(expected.buffer, expected.byteOffset, expected.byteLength), 0, expected.length, end);
+      if (!crypto.timingSafeEqual(new Uint8Array(hmac.digest()), new Uint8Array(expected))) {
+        throw new Error("the authentication code does not match: wrong key, or a file changed outside the store");
+      }
+      stages.push(
+        crypto.createDecipheriv(
+          header.cipher,
+          new Uint8Array(keys.encryption),
+          new Uint8Array(Buffer.from(header.iv, "hex"))
+        )
+      );
+    }
+    if (header.gzip) {
+      stages.push(createGunzip());
+    }
+    await pipeline([
+      fh.createReadStream({ start, end: end - 1, autoClose: false }),
+      ...stages,
+      new PersistenceReader(data)
+    ] as any);
+  }
+
+  /**
+   * Load a file of a previous format: an initialization vector then the encrypted content when a key is set,
+   * compressed or not
+   * @param fh - the file
+   * @param size - its size
+   * @param data - the map to fill
+   */
+  private async loadLegacy(fh: FileHandle, size: number, data: Map<string, string>): Promise<void> {
+    let content = Buffer.alloc(size);
+    await fh.read(new Uint8Array(content.buffer, content.byteOffset, content.byteLength), 0, size, 0);
+    if (this.secret) {
       const decipher = crypto.createDecipheriv(
         this.parameters.persistence.cipher,
-        new Uint8Array(this.key),
-        new Uint8Array(iv)
+        new Uint8Array(crypto.createHash("sha256").update(this.secret).digest()),
+        new Uint8Array(content.subarray(0, 16))
       );
-      pipeline = fh.createReadStream({ start: 16 }).pipe(decipher);
-    } else {
-      pipeline = createReadStream(this.parameters.persistence.path);
+      content = Buffer.concat([
+        new Uint8Array(decipher.update(new Uint8Array(content.subarray(16)))),
+        new Uint8Array(decipher.final())
+      ]);
     }
-    // Uncompress if needed
-    pipeline = pipeline.pipe(new GunzipConditional());
-
-    const dest = new LDJSONMemoryStreamReader(this.storage);
-    pipeline.pipe(dest);
-    await new Promise<void>((resolve, reject) => {
-      dest.on("finish", () => {
-        this.log("DEBUG", "Load memory data");
-        resolve();
-      });
-      /* v8 ignore start */
-      dest.on("error", err => {
-        reject(err);
-      });
-      /* v8 ignore stop */
-    });
+    if (content[0] === 0x1f && content[1] === 0x8b) {
+      content = gunzipSync(new Uint8Array(content));
+    }
+    // Content read with another key than the one it was written with is not text
+    const skipped = readLegacyPersistence(new TextDecoder("utf-8", { fatal: true }).decode(content), data);
+    if (skipped) {
+      this.log("WARN", `${this.getName()} persistence: ${skipped} lines are not entries and were left out`);
+    }
   }
 
   /**
@@ -336,7 +584,7 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    */
   async init(): Promise<this> {
     if (this.parameters.persistence) {
-      const { keyEnv } = this.parameters.persistence;
+      const { keyEnv, path } = this.parameters.persistence;
       const key = keyEnv ? process.env[keyEnv] : this.parameters.persistence.key;
       if (keyEnv && !key) {
         throw new WebdaError.CodeError(
@@ -344,15 +592,22 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
           `${this.getName()} persistence is encrypted with the key of the ${keyEnv} environment variable: set it`
         );
       }
-      if (key) {
-        this.key = crypto.createHash("sha256").update(key).digest();
-      }
-      try {
-        if (existsSync(this.parameters.persistence.path)) {
-          await this.load();
+      this.secret = key || undefined;
+      if (existsSync(path)) {
+        let current: boolean;
+        try {
+          current = await this.load();
+        } catch (err) {
+          // Starting empty would overwrite the file at the first write
+          throw new WebdaError.CodeError(
+            "PERSISTENCE_UNREADABLE",
+            `${this.getName()} cannot read its persistence file ${path} (${err.message}): restore it, or ` +
+              "remove it to start empty"
+          );
         }
-      } catch (err) {
-        this.log("INFO", "Cannot loaded persisted memory data", err);
+        if (!current) {
+          await this.persist();
+        }
       }
       this.setPersistence();
     }

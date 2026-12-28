@@ -161,6 +161,18 @@ as a `400`. Webda 3 passed any value to the store. Objects stored under such a k
 or deleted through their model: rename them in the storage before upgrading (they are still listed by
 `Store.rawPages()`). See [Accepted keys](../Concepts/Stores/Repositories.md#accepted-keys).
 
+## Persistence file of the `MemoryStore`
+
+The file a `MemoryStore` persists to (the default `Registry` writes `.registry`) has a new format: a header, keys
+written as JSON strings, an authentication code when it is encrypted, and mode `0600`. Files of the previous
+formats are read and rewritten at the first start; a line of such a file that is not an entry (the fragment of a
+key holding a line feed) is left out and counted in a `WARN`. An older version of Webda does not read the new
+format.
+
+A store no longer starts empty when its file cannot be read (cut, changed outside the store, wrong key): it fails
+with `PERSISTENCE_UNREADABLE`. Remove the file to start empty. See
+[Stores](../Modules/core/Stores.md).
+
 ## Thrown HTTP statuses
 
 Webda 3 answered with the status an operation threw (`throw 404`). Webda 4 answers with the status of a

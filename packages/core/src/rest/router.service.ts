@@ -200,7 +200,7 @@ export class RouterParameters extends ServiceParameters {
    * Origins allowed to call the API from a browser (CORS), matched on the request `Origin` header
    *
    * Exact origins (`https://ui.example.com`, `http://localhost:5173`), `https://*.example.com` for the
-   * subdomains, or `"*"` for any origin. Other CORS filters (services with the `cors-filter` capability) can
+   * subdomains, or `"*"` for any origin. `{ "url": "https://ui.example.com" }` is the same as its url. Other CORS filters (services with the `cors-filter` capability) can
    * allow more origins.
    *
    * {@link CorsOriginFilter}
@@ -224,8 +224,12 @@ export class RouterParameters extends ServiceParameters {
    */
   override load(params: any = {}): this {
     super.load(params);
-    if (typeof this.website === "string") {
-      this.website = [this.website];
+    if (this.website) {
+      // Webda 3 also accepted `{ url }`: its url is an origin like the others, the filter reports one without scheme
+      this.website = [].concat(this.website as any).map((entry: any) => {
+        if (typeof entry !== "object" || entry === null) return entry;
+        return typeof entry.url === "string" ? entry.url : JSON.stringify(entry);
+      });
     }
     if (typeof this.csrfOrigins === "string") {
       this.csrfOrigins = [this.csrfOrigins];

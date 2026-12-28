@@ -1,10 +1,7 @@
 {
   "$schema": "../.webda/deployment.schema.json",
   "parameters": {
-    "website": [
-      "dev.webda-demo.com",
-      "dev.webda-demo.com:28080"
-    ],
+    "website": ["https://dev.webda-demo.com", "https://dev.webda-demo.com:28080"],
     "region": "eu-west-1",
     "accessKeyId": "DEV_ACCESS",
     "secretAccessKey": "DEV_KEY",
@@ -32,9 +29,7 @@
   "callback": "",
   "units": [
     {
-      "workers": [
-        "ProcessorService"
-      ],
+      "workers": ["ProcessorService"],
       "name": "Workers",
       "type": "Webda/CdkDeployer",
       "subtype": "Fargate",

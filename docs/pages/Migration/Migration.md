@@ -1235,6 +1235,16 @@ What to check:
 - A request filter that authenticates a signature or a key of its own calls
   `context.setExtension("explicitCredentials", true)` to keep its callers out of the check.
 
+## The `website` parameter
+
+Webda 3 compared `website` with the host the request was sent to, so `"website": { "url": "app.example.com" }` accepted the
+pages of **every** site on that host. Webda 4 compares it with the `Origin` header, which names the page:
+
+- write origins with their scheme: `"https://app.example.com"`, not `"app.example.com"`;
+- the object is read as its `url`, with the same rule. It was ignored without a word by the first versions of Webda 4;
+- an entry that is not an origin is ignored with a warning: no page of that site can call the API;
+- the pages served by the API itself need no entry. List the other sites that call it.
+
 ## Linking an identity and Google addresses
 
 See [linking](../Security/Authentication.md#link-parameter). What changes for an application:

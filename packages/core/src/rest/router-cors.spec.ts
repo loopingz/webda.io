@@ -237,7 +237,7 @@ class RouterCorsTest extends WebdaApplicationTest {
       memoryLogger
         .getLogs()
         .filter(m => m.log?.level === "WARN")
-        .map(m => m.log!.args[0]),
+        .map(m => m.log!.args[0].split(": ")[0]),
       ["Ignoring invalid CORS origin 'file:///tmp'", "Ignoring invalid CORS origin 'foo://bar'"]
     );
   }
@@ -262,6 +262,22 @@ class RouterCorsTest extends WebdaApplicationTest {
     assert.strictEqual((await run("https://evil.example.com"))["Access-Control-Allow-Origin"], undefined);
     // A string is accepted too
     assert.deepStrictEqual(new RouterParameters().load({ website: "https://a.io" }).website, ["https://a.io"]);
+    // The object of Webda 3 is its url, anything else is named by the warning of the filter
+    const load = (website: any) => new RouterParameters().load({ website }).website;
+    assert.deepStrictEqual(load({ url: "https://a.io", path: "./wui" }), ["https://a.io"]);
+    assert.deepStrictEqual(load(["https://b.io", { url: "a.io" }, null]), ["https://b.io", "a.io", null]);
+    assert.deepStrictEqual(load({ path: "./wui" }), ['{"path":"./wui"}']);
+    const logger = new MemoryLogger(useWorkerOutput(), "WARN");
+    try {
+      const filter = new CorsOriginFilter([...load({ url: "a.io" }), ...load({ path: "./wui" }), ...load([null])]);
+      assert.ok(!filter.matches("https://a.io"));
+      const messages = logger.getLogs().map(m => m.log!.args[0]);
+      assert.strictEqual(messages.length, 3);
+      assert.match(messages[0], /'a\.io': write the origin of the pages with its scheme.*https:\/\/ui\.example\.com/);
+      assert.match(messages[1], /'\{"path":"\.\/wui"\}'/);
+    } finally {
+      logger.close();
+    }
     // No website: no filter registered
     assert.strictEqual(this.router["_requestCORSFilters"].filter(f => f instanceof CorsOriginFilter).length, 0);
   }

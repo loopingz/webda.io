@@ -120,7 +120,11 @@ export class CorsOriginFilter implements CORSFilter<IWebContext> {
       const wildcard = /^[a-z][a-z0-9+.-]*:\/\/\*\./i.test(entry);
       const url = CorsOriginFilter.parse(wildcard ? entry.replace("://*.", "://") : entry);
       if (!url) {
-        useLog("WARN", `Ignoring invalid CORS origin '${entry}'`);
+        useLog(
+          "WARN",
+          `Ignoring invalid CORS origin '${entry}': write the origin of the pages with its scheme and without path, ` +
+            "such as https://ui.example.com"
+        );
         continue;
       }
       this.origins.push({ protocol: url.protocol, hostname: url.hostname, port: url.port, wildcard });

@@ -27,14 +27,17 @@ export function safeTerminal(term: any, owner?: any): any {
      * @param target - the function of the terminal
      * @param _self - the wrapper it was read from
      * @param args - its arguments
-     * @returns what the function returns
+     * @returns what the function returns, wrapped if it can print: calls can be chained
      */
     apply(target, _self, args) {
+      let result: any;
       if (typeof args[0] !== "string") {
-        return Reflect.apply(target, owner, args);
+        result = Reflect.apply(target, owner, args);
+      } else {
+        const text = escapeControlCharacters(args[0]);
+        result = typeof target.noFormat === "function" ? target.noFormat(text) : Reflect.apply(target, owner, [text]);
       }
-      const text = escapeControlCharacters(args[0]);
-      return typeof target.noFormat === "function" ? target.noFormat(text) : Reflect.apply(target, owner, [text]);
+      return typeof result === "function" ? safeTerminal(result) : result;
     }
   });
 }

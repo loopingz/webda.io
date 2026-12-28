@@ -22,6 +22,7 @@ vi.mock("terminal-kit", async original => {
   return { default: { terminal } };
 });
 
+const { default: termkit } = await import("terminal-kit");
 const { DebugTui } = await import("./tui.js");
 const { safeTerminal } = await import("./safeterminal.js");
 
@@ -101,5 +102,17 @@ class SafeTerminalTest {
     // A terminal without unformatted output still gets the escaped text
     term("a\u001b");
     assert.deepStrictEqual(calls, [["moveTo", 1, 2], ["a\\x1b"]]);
+  }
+
+  @test
+  async whatACallReturnsIsSafeToo() {
+    const term = safeTerminal(termkit.terminal);
+    written.length = 0;
+    term.moveTo(1, 2).red(HOSTILE);
+    term.bold("a").blue(HOSTILE);
+    await new Promise(resolve => setImmediate(resolve));
+    const out = written.join("");
+    assert.strictEqual(out.split(VISIBLE).length, 3, JSON.stringify(out));
+    assert.ok(!out.includes("\u001b[2J"), JSON.stringify(out));
   }
 }

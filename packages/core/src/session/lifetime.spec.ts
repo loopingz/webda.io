@@ -6,7 +6,9 @@ import { Session } from "./session.js";
 import { CookieOptions, cookiePurpose } from "./cookie.js";
 import { CookieSessionParameters, SessionManager, SessionModel } from "./manager.model.js";
 import { WebdaApplicationTest } from "../test/application.js";
-import { registerUserResolver, useService } from "../core/hooks.js";
+import { registerUserResolver, useCore, useService } from "../core/hooks.js";
+import { emitCoreEvent } from "../events/events.js";
+import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { useCrypto } from "../services/cryptoservice.service.js";
 import { HttpContext } from "../contexts/httpcontext.js";
 import { WebContext } from "../contexts/webcontext.js";
@@ -673,6 +675,52 @@ class SessionLifetimeTest extends WebdaApplicationTest {
       assert.strictEqual(other.hadUser, undefined);
     } finally {
       registerUserResolver(undefined);
+    }
+  }
+
+  @test
+  async sessionStoreWithoutEffect() {
+    const core: any = useCore();
+    const configuration = core.applicationConfiguration;
+    const start = async (update: any) => {
+      core.applicationConfiguration = {
+        ...configuration,
+        services: { ...configuration.services, ...update.services },
+        parameters: { ...configuration.parameters, ...update.parameters }
+      };
+      const logger = new MemoryLogger(useWorkerOutput(), "WARN");
+      try {
+        await this.manager().init();
+        await emitCoreEvent("Webda.Init.Services", {} as any);
+        // The manager of an earlier application of this process can listen too
+        const messages = logger.getLogs().map(({ log }) => log!.args.join(" "));
+        return [...new Set(messages.filter(message => message.includes("sessions are not kept in a store")))];
+      } finally {
+        logger.close();
+        core.applicationConfiguration = configuration;
+      }
+    };
+    assert.deepStrictEqual(await start({}), []);
+    const [service, ...others] = await start({ services: { SessionStore: { type: "Webda/MemoryStore" } } });
+    assert.match(service, /the service SessionStore has no effect.*readable by its user.*`sessionModel`/);
+    assert.deepStrictEqual(others, []);
+    const both = await start({
+      services: { sessionStore: {}, SessionManager: { ...configuration.services.SessionManager, sessionStore: "s" } },
+      parameters: { sessionStore: "s" }
+    });
+    assert.match(
+      both.join(),
+      /service sessionStore and the parameter sessionStore and the parameter sessionStore of SessionManager has/
+    );
+    // The records are used
+    this.useSessionModel();
+    assert.deepStrictEqual(await start({ services: { SessionStore: {} } }), []);
+    core.applicationConfiguration = undefined;
+    this.manager().sessionModel = undefined;
+    try {
+      assert.doesNotThrow(() => this.manager().checkSessionStore());
+    } finally {
+      core.applicationConfiguration = configuration;
     }
   }
 

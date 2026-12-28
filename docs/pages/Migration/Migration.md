@@ -1320,6 +1320,15 @@ now live as long as a session can (`maxLifetime`). A logout that cannot be recor
 client that kept a session cookie after a logout to use it again gets an anonymous session. `jwt.expiresIn` of the
 session manager is no longer read: the lifetime is `cookie.maxAge`.
 
+## The `SessionStore` service
+
+Webda 3 kept the sessions in the service named `SessionStore` when there was one, and the cookie only had their
+identifier. Webda 4 does not look for this service: the whole session is in the cookie, which is signed but **not
+encrypted**, so its user can read what your code stores in it. The application warns when it starts with such a service or a
+`sessionStore` parameter. To keep the sessions on the server, use a [session
+model](../Security/CookieConfiguration.md#session-model) and remove the former setting; otherwise check that the session
+holds nothing its user must not read. The sessions of the former store are not read: the users log in again.
+
 ## GraphQL limits, introspection and errors
 
 The GraphQL service now refuses a request before it runs when it is over one of its

@@ -20,6 +20,10 @@ The session of a browser is a signed JWT stored in a cookie by the `SessionManag
 - No `Domain` is sent: the browser keeps the cookie for the exact host. `domain: true` sends the request host name,
   a string sends that domain, and both open the cookie to its subdomains.
 
+The cookie is **signed, not encrypted**. Its user cannot change it, but can read everything the session holds: the
+user id, the roles, and any attribute your code adds. Put no secret in the session, or keep it on the server with a
+[session model](#session-model).
+
 ## Lifetime of a session
 
 | Parameter       | Default                    | Meaning                                                                                  |
@@ -184,6 +188,23 @@ the repository of a `SessionModel`. The cookie then only names a record that hol
 rules apply: the record is ignored after its expiry, it is checked against the denylist, and a login, a verified second
 factor or a logout deletes the record and continues under a new identifier, so an identifier known before the login is
 never the one of the authenticated session.
+
+```typescript
+import { CookieSessionManager, SessionModel } from "@webda/core";
+
+/** @WebdaModda */
+export class StoredSessionManager extends CookieSessionManager {
+  async init(): Promise<this> {
+    await super.init();
+    this.sessionModel = SessionModel.getRepository();
+    return this;
+  }
+}
+```
+
+Set `"SessionManager": { "type": "StoredSessionManager" }` and list `Webda/SessionModel` in the `models` of a store that the
+instances share. A service named `SessionStore`, or a `sessionStore` parameter, has no effect: the application warns
+about it when it starts.
 
 ## Override default configuration
 

@@ -104,8 +104,8 @@ export function cookiePurpose(name: string): string {
 /**
  * Object that handle the session
  *
- * To get stateless server the session is encrypted inside a cookie, so you should not store large amount of data in it
- * If you need big session then i would suggest to use a Memcache store with the user.uuid as a key
+ * To keep the server stateless the session is in the cookie, as a signed JWT: its holder cannot change it but can read
+ * it, so it must hold no secret and no large data. `CookieSessionManager.sessionModel` keeps the session on the server
  *
  * It is part of the core framework implementation, you should not rely on any method of this object, as the implementation can change if needed
  * An object session is exposed by the framework, so use this one ( for now it is a SecureCookie.getProxy() but can evolve )

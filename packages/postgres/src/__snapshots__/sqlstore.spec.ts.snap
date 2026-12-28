@@ -199,11 +199,11 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     "values": [],
   },
   {
-    "q": "SELECT * FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) IS DISTINCT FROM 1) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
+    "q": "SELECT * FROM animals WHERE (((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) IS DISTINCT FROM 1 AND data#>>'{n}' IS NOT NULL)) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) IS DISTINCT FROM 1 LIMIT 1000",
+    "q": "SELECT * FROM items WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) IS DISTINCT FROM 1 AND data#>>'{n}' IS NOT NULL) LIMIT 1000",
     "values": [],
   },
   {
@@ -223,11 +223,11 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     "values": [],
   },
   {
-    "q": "SELECT * FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{b}') = 'boolean' THEN (data#>>'{b}')::boolean END) IS DISTINCT FROM TRUE) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
+    "q": "SELECT * FROM animals WHERE (((CASE WHEN jsonb_typeof(data#>'{b}') = 'boolean' THEN (data#>>'{b}')::boolean END) IS DISTINCT FROM TRUE AND data#>>'{b}' IS NOT NULL)) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{b}') = 'boolean' THEN (data#>>'{b}')::boolean END) IS DISTINCT FROM TRUE LIMIT 1000",
+    "q": "SELECT * FROM items WHERE ((CASE WHEN jsonb_typeof(data#>'{b}') = 'boolean' THEN (data#>>'{b}')::boolean END) IS DISTINCT FROM TRUE AND data#>>'{b}' IS NOT NULL) LIMIT 1000",
     "values": [],
   },
   {
@@ -239,11 +239,11 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     "values": [],
   },
   {
-    "q": "SELECT * FROM animals WHERE (data#>>'{s}' IS DISTINCT FROM 'x') AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
+    "q": "SELECT * FROM animals WHERE ((data#>>'{s}' IS DISTINCT FROM 'x' AND data#>>'{s}' IS NOT NULL)) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM items WHERE data#>>'{s}' IS DISTINCT FROM 'x' LIMIT 1000",
+    "q": "SELECT * FROM items WHERE (data#>>'{s}' IS DISTINCT FROM 'x' AND data#>>'{s}' IS NOT NULL) LIMIT 1000",
     "values": [],
   },
   {

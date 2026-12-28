@@ -3,6 +3,7 @@ import { sprintf } from "sprintf-js";
 import * as util from "util";
 import { isWorkerLogLevel, LogFilter, WorkerLogLevel, WorkerMessage, WorkerOutput } from "../core.js";
 import { WorkerLogger } from "./index.js";
+import { escapeControlCharacters, hasControlCharacters } from "../redaction.js";
 
 /**
  * Stream a console logger writes its log lines to
@@ -21,6 +22,39 @@ interface WorkerLogMessage {
   t: number;
   [key: string]: any;
 }
+/** What starts a line that continues a logged string, so that it cannot be taken for another record */
+const CONTINUATION = "\n  | ";
+
+/**
+ * Write the argument of a log record as text
+ *
+ * Control characters are made visible, and a line feed starts a marked continuation line: a logged value
+ * cannot move the cursor, change colors or look like another record
+ * @param arg - the argument
+ * @param keepLines - leave the line feeds as they are: what the program wrote with `console`, or a
+ * display that splits lines itself
+ * @returns its text
+ */
+export function formatLogArgument(arg: unknown, keepLines: boolean = false): string {
+  if (typeof arg === "string") {
+    if (!hasControlCharacters(arg)) {
+      return arg;
+    }
+    const text = escapeControlCharacters(arg, true);
+    return keepLines ? text : text.replaceAll("\n", CONTINUATION);
+  } else if (typeof arg !== "object" || arg === null) {
+    return escapeControlCharacters(String(arg));
+  }
+  let text: string;
+  try {
+    text = escapeControlCharacters(util.inspect(arg), true);
+  } catch {
+    return "[Object that cannot be inspected]";
+  }
+  // Where the text of the caller is in it is not known: any line can hold it
+  return keepLines ? text : text.replaceAll("\n", CONTINUATION);
+}
+
 /**
  * Console logger that outputs formatted and colored log messages to stdout (or stderr)
  * Supports custom format strings using sprintf-style placeholders
@@ -196,22 +230,13 @@ class ConsoleLogger extends WorkerLogger {
       return "";
     }
     const info: WorkerLogMessage = {
-      m: msg.log.args
-        .map(a => {
-          if (a === undefined) {
-            return "undefined";
-          } else if (typeof a === "object") {
-            return util.inspect(a);
-          }
-          return a.toString();
-        })
-        .join(" "),
+      m: msg.log.args.map(arg => formatLogArgument(arg, msg.context?.console === true)).join(" "),
       l: msg.log.level.padStart(5),
       t: msg.timestamp,
       d: () => new Date(msg.timestamp).toISOString(),
       ll: msg.context?.line ?? 0,
-      ff: msg.context?.function ?? "",
-      f: msg.context?.file ?? "",
+      ff: escapeControlCharacters(String(msg.context?.function ?? "")),
+      f: escapeControlCharacters(String(msg.context?.file ?? "")),
       c: msg.context?.column ?? 0
     };
     try {

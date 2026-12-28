@@ -155,6 +155,10 @@ An action keeps server-side data (its arguments, the operation context with the 
 fields the caller needs, as above, rather than the action itself. `PUT {url}/{operationId}` answers the action's
 `toDTO()`, without its context.
 
+Of the context of an operation, the action only stores the session and the input: the job gets neither the headers nor
+the cookies of the request that launched it. Put what else it needs in the input. An event sent to a queue by
+`AsyncEvents` keeps the session of a context in its payload, and nothing else of it.
+
 ## Reference
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/async/`.

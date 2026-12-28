@@ -1,3 +1,4 @@
+import { escapeControlCharacters } from "@webda/workout";
 import type { Panel } from "./panel.js";
 import type { DebugClient, WsEvent } from "../client.js";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -132,7 +133,8 @@ export class LogsPanel implements Panel {
     return {
       time: this.formatTime(ts),
       level: (raw.level || "INFO").toUpperCase(),
-      message: raw.message || raw.msg || String(raw),
+      // Before it is cut to the width of the screen
+      message: escapeControlCharacters(String(raw.message || raw.msg || raw)),
       timestamp: ts
     };
   }

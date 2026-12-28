@@ -1,5 +1,5 @@
 import { suite, test } from "@webda/test";
-import { WorkerOutput } from "@webda/workout";
+import { useRedactor, WorkerOutput } from "@webda/workout";
 import * as assert from "assert";
 import { WebdaTest } from "../test/core.js";
 import { Logger } from "./ilogger.js";
@@ -50,6 +50,53 @@ class LoggerTest extends WebdaTest {
     const logger = new FileLoggerService("flogger", {
       file: "test.log"
     });
+  }
+}
+
+@suite
+class LoggerRedactionTest {
+  @test
+  redactionParameter() {
+    const before = useRedactor();
+    try {
+      const logger = new LoggerService("logger", new LoggerServiceParameters().load({}));
+      logger.resolve();
+      assert.strictEqual(useRedactor(), before);
+      logger.parameters.redaction = { keys: ["employee"] };
+      logger.resolve();
+      assert.notStrictEqual(useRedactor(), before);
+      assert.strictEqual(useRedactor().getKeyKind("employee"), "secret");
+      logger.parameters.redaction = false;
+      logger.resolve();
+      assert.strictEqual(useRedactor().enabled, false);
+    } finally {
+      useRedactor(before);
+    }
+  }
+
+  @test
+  fileMode() {
+    const shared = new FileLoggerService(
+      "flogger",
+      new FileLoggerServiceParameters().load({ file: "x.log", mode: "640" })
+    );
+    shared.resolve();
+    assert.strictEqual(shared.workoutLogger.mode, 0o640);
+    shared.workoutLogger.close();
+    const owner = new FileLoggerService("flogger", new FileLoggerServiceParameters().load({ file: "x.log" }));
+    owner.resolve();
+    assert.strictEqual(owner.workoutLogger.mode, 0o600);
+    owner.workoutLogger.close();
+    for (const mode of ["0640", "0o640"]) {
+      const other = new FileLoggerService("flogger", new FileLoggerServiceParameters().load({ file: "x.log", mode }));
+      other.resolve();
+      assert.strictEqual(other.workoutLogger.mode, 0o640);
+      other.workoutLogger.close();
+    }
+    for (const mode of ["rw", "0x1ff", "888", "", "64"]) {
+      const bad = new FileLoggerService("flogger", new FileLoggerServiceParameters().load({ file: "x.log", mode }));
+      assert.throws(() => bad.resolve(), /'mode' must be three octal digits/);
+    }
   }
 }
 

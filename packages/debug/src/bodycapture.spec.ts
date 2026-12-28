@@ -1,6 +1,72 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { captureBody, hexPreview, isTextContentType, looksLikeText, normalizeHeaders } from "./bodycapture.js";
+import { Redactor } from "@webda/workout";
+import {
+  captureBody,
+  hexPreview,
+  isTextContentType,
+  looksLikeText,
+  normalizeHeaders,
+  redactBody
+} from "./bodycapture.js";
+
+@suite
+class RedactBodyTest {
+  redactor = new Redactor();
+
+  @test
+  keepsWhatIsNotText() {
+    const binary = { kind: "binary" as const, size: 4, preview: "00ff" };
+    assert.strictEqual(redactBody(binary, this.redactor), binary);
+    const empty = { kind: "empty" as const };
+    assert.strictEqual(redactBody(empty, this.redactor), empty);
+  }
+
+  @test
+  filtersJsonByKey() {
+    const content = JSON.stringify({ user: "bob", otp: 123456, nested: { refresh_token: { value: "x" } } });
+    assert.deepStrictEqual(redactBody({ kind: "text", content, size: content.length }, this.redactor), {
+      kind: "text",
+      content: '{"user":"bob","otp":"[REDACTED:secret]","nested":{"refresh_token":"[REDACTED:secret]"}}',
+      size: content.length
+    });
+  }
+
+  @test
+  keepsTheTextOfJsonThatHoldsNothingSensitive() {
+    const content = '{ "user": "bob",\n  "age": 3 }';
+    assert.strictEqual(redactBody({ kind: "text", content, size: 28 }, this.redactor).content, content);
+  }
+
+  @test
+  filtersTextAndTruncatedJsonByPattern() {
+    assert.strictEqual(
+      redactBody({ kind: "text", content: "login=bob&password=hunter2", size: 26 }, this.redactor).content,
+      "login=bob&password=[REDACTED:secret]"
+    );
+    assert.strictEqual(
+      redactBody({ kind: "text-truncated", content: '{"password":"hunter2","data":"aaa', size: 9000 }, this.redactor)
+        .content,
+      '{"password":"[REDACTED:secret]","data":"aaa'
+    );
+  }
+
+  @test
+  filtersHeaders() {
+    assert.deepStrictEqual(
+      normalizeHeaders(
+        { "X-Auth-Token": "abc", Authorization: "Bearer x", referer: "https://h/p?token=abc", accept: ["a", "b"] },
+        this.redactor
+      ),
+      {
+        "X-Auth-Token": "[REDACTED]",
+        Authorization: "[REDACTED]",
+        referer: "https://h/p?token=[REDACTED:secret]",
+        accept: "a, b"
+      }
+    );
+  }
+}
 
 @suite
 class IsTextContentTypeTest {

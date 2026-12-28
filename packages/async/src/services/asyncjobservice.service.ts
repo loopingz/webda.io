@@ -36,6 +36,7 @@ import axios, { AxiosResponse } from "axios";
 import { JSONSchema7 } from "json-schema";
 import { schedule as crontabSchedule } from "node-cron";
 import {
+  getStoredContext,
   AsyncAction,
   AsyncActionQueueItem,
   AsyncOperationAction,
@@ -596,7 +597,11 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    */
   async callOperation(context: OperationContext) {
     if (!this.operationModel) throw new WebdaError.BadRequest("Operation model is not configured");
-    return await this.launchAction(new this.operationModel(context.getExtension("operation"), context));
+    // The body of a request is read here: it is gone when the job runs
+    const input = await context.getRawInput();
+    const action = new this.operationModel(context.getExtension("operation"), context);
+    action.context = getStoredContext(context, input.length ? input : undefined);
+    return await this.launchAction(action);
   }
 
   /**

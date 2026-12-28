@@ -1,6 +1,6 @@
 import { CloudWatchLogs } from "@aws-sdk/client-cloudwatch-logs";
 import { SecretString, Service, ServiceParameters, useCoreEvents } from "@webda/core";
-import { LogFilter, useWorkerOutput, WorkerLogLevel, WorkerMessage } from "@webda/workout";
+import { LogFilter, useRedactor, useWorkerOutput, WorkerLogLevel, WorkerMessage } from "@webda/workout";
 import { randomUUID } from "node:crypto";
 import { AWSServiceParameters, getAWSClientConfig, loadAWSParameters } from "./aws-parameters.js";
 import type { CloudFormationContributor } from "./contributors.js";
@@ -216,7 +216,8 @@ export class CloudWatchLogger<T extends CloudWatchLoggerParameters = CloudWatchL
    */
   _log(level: WorkerLogLevel, ...args: any[]): void {
     this._bufferedLogs.push({
-      message: `[${level}] ` + args.map(p => (p ? p.toString() : "undefined")).join(" "),
+      // An object can write in `toString` what its properties do not show
+      message: useRedactor().redactString(`[${level}] ` + args.map(p => (p ? p.toString() : "undefined")).join(" ")),
       timestamp: new Date().getTime()
     });
     if (this.parameters.singlePush) {

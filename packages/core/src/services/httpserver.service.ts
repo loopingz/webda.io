@@ -674,7 +674,8 @@ export class HttpServer<
             webCtx.setHeader("WWW-Authenticate", `Bearer error="insufficient_scope", scope="${err.operation}"`);
           }
           const method = webCtx.getHttpContext().getMethod();
-          const url = webCtx.getHttpContext().getUrl();
+          // Without the query string: its values are not for the logs
+          const url = webCtx.getHttpContext().path;
           // Log 5xx at ERROR and 4xx at DEBUG so validation failures are still
           // visible during development but don't drown the normal log stream.
           if (webCtx.statusCode >= 500) {

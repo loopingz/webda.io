@@ -115,3 +115,13 @@ class CloudWatchLoggerTest extends WebdaAwsTest {
     assert.strictEqual(this.service._bufferedLogs.length, 0);
   }
 }
+
+@suite
+class CloudWatchLoggerTextTest {
+  @test
+  filtersTheTextOfObjects() {
+    const service = new CloudWatchLogger("CloudWatchLogger", new CloudWatchLoggerParameters().load({}));
+    service._log("INFO", { toString: () => "Bearer CANARY123" }, undefined, "end");
+    assert.strictEqual(service._bufferedLogs[0].message, "[INFO] Bearer [REDACTED:credential] undefined end");
+  }
+}

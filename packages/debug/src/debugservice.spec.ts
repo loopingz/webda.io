@@ -434,6 +434,7 @@ class DebugServiceSubscribeToEventsTest {
     }
     this.service = new DebugService();
     this.service.resolve();
+    (this.service as any).subscribeToEvents();
   }
 
   async afterEach() {
@@ -1125,8 +1126,9 @@ class DebugServiceStopCleanupTest {
 
     const service = new DebugService();
     service.resolve();
+    (service as any).subscribeToEvents();
 
-    // After resolve, event callbacks should be registered
+    // Once capture has started, event callbacks should be registered
     assert.ok(coreEventCallbacks["Webda.Request"], "Request callback should exist");
     assert.ok(coreEventCallbacks["Webda.Result"], "Result callback should exist");
     assert.ok(coreEventCallbacks["Webda.404"], "404 callback should exist");
@@ -1143,6 +1145,7 @@ class DebugServiceStopCleanupTest {
   async stopClearsTimings() {
     const service = new DebugService();
     service.resolve();
+    (service as any).subscribeToEvents();
 
     // Simulate a request that adds to timings
     const reqCb = coreEventCallbacks["Webda.Request"];
@@ -1881,6 +1884,7 @@ class DebugServiceCollectDetailsTest {
     for (const key of Object.keys(coreEventCallbacks)) delete coreEventCallbacks[key];
     const service = new DebugService();
     service.resolve();
+    (service as any).subscribeToEvents();
     try {
       const newCtx = () => ({
         extensions: {} as Record<string, any>,

@@ -862,7 +862,7 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
       expires: Date.now() + expires * 1000
     };
     const [url] = await this.getStorageBucket(bucket).file(key).getSignedUrl(options);
-    this.log("TRACE", `The signed url for ${bucket}/${key} is ${url}.`);
+    this.log("TRACE", `Signed a url for ${bucket}/${key}`);
     return url;
   }
 

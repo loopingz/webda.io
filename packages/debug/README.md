@@ -30,7 +30,10 @@ pnpm add @webda/debug
 
 ## Configuration
 
-```json
+Configure the service in a deployment used for development, `deployments/Local.json` for example: with `@webda/debug` in
+the `devDependencies`, `webda package` refuses a packaged configuration that contains it.
+
+```json title="deployments/Local.json"
 {
   "services": {
     "debugService": {

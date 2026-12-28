@@ -809,6 +809,33 @@ export class DomainService<
   }
 
   /**
+   * Warn when a model has the name of another exposed model: they share their operations and their routes
+   * @param modelKey - the model
+   * @param names - its short identifier and its plural
+   * @param exposed - the model exposed under each name, completed with this one
+   * @param models - the models of the application
+   */
+  protected checkExposedNames(
+    modelKey: string,
+    names: string[],
+    exposed: Map<string, string>,
+    models: Record<string, any>
+  ): void {
+    const shared = names.find(name => {
+      const other = exposed.get(name);
+      return other && models[other] !== models[modelKey];
+    });
+    if (shared) {
+      this.log(
+        "WARN",
+        `Models ${exposed.get(shared)} and ${modelKey} are both exposed as '${shared}': one replaces ` +
+          "the operations and the routes of the other, change the Identifier or the Plural of one of them"
+      );
+    }
+    names.filter(name => !exposed.has(name)).forEach(name => exposed.set(name, modelKey));
+  }
+
+  /**
    * Add operations for all exposed models
    * @returns the result
    */
@@ -837,6 +864,7 @@ export class DomainService<
 
     const models = app.getModels();
     checkModelRestrictions(Object.values(models));
+    const exposed = new Map<string, string>();
     for (const modelKey in models) {
       const model = models[modelKey];
       if (!model) {
@@ -878,6 +906,7 @@ export class DomainService<
       }
       const shortId = Metadata.Identifier.split("/").pop();
       const plural = Metadata.Plural;
+      this.checkExposedNames(modelKey, [shortId, plural], exposed, models);
       const naming = this.parameters.operationNaming ?? "mixed";
       const itemModelName = naming === "plural" ? plural : shortId;
       const queryModelName = naming === "singular" ? shortId : plural;

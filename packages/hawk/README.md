@@ -52,7 +52,8 @@ pnpm add @webda/hawk
 | `redirectUrl` | string | — | No | URL to redirect to after successful key exchange |
 | `redirectUris` | string[] | `[]` | No | Whitelist of allowed redirect URIs for CSRF protection |
 | `timestampSkewSec` | number | `60` | No | Permitted clock skew of the request timestamps, in seconds, on each side |
-| `nonceCacheSize` | number | `100000` | No | Maximum number of nonces remembered to reject replayed requests |
+| `nonceCacheSize` | number | `100000` | No | Maximum number of nonces remembered in memory to reject replayed requests |
+| `nonceModel` | string | — | No | Model storing the nonces (`Webda/HawkNonce`), to reject a replay on every instance |
 
 ### Request integrity and replays
 
@@ -60,8 +61,12 @@ pnpm add @webda/hawk
   `Hawk.client.header`): a body without hash, or whose hash does not match, is rejected with `403`. A request without
   body may omit the hash.
 - A nonce is accepted once per key within the clock skew window: a replayed Authorization header is rejected with `403`.
-  The nonce cache is in memory, per instance: behind a load balancer, a request replayed on another instance within the
-  window is not detected.
+  By default the nonces are kept in memory, per instance: behind a load balancer, a request replayed on another
+  instance within the window is not detected, nor after a restart. Set `nonceModel` to `Webda/HawkNonce` and map that
+  model to a store shared by the instances: a request is then accepted once by all of them. It writes one record per
+  request, removed after the window, and refuses the requests while the store fails.
+- The key is read on each request: a replaced secret or a deleted key is refused at once. The allowed origins of the
+  keys are read again after 10 seconds at most.
 - The `Server-Authorization` response header always carries the payload hash, an empty body included: verify it with
   `Hawk.client.authenticate(res, credentials, artifacts, { payload, required: true })`.
 

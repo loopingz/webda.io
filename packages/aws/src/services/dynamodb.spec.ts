@@ -433,6 +433,7 @@ class DynamoDBTest extends WebdaAwsTest {
       "team.id > 3": 4,
       'state IN ["CA", "NY"]': 10,
       'state != "CA"': 15,
+      'missing != "CA"': 0,
       'states CONTAINS "OR"': 5,
       'displayName LIKE "User 1%"': 11,
       'state = "CA" AND displayName LIKE "User 1%"': 2,

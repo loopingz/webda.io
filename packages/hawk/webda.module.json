@@ -20,8 +20,12 @@
           },
           "nonceCacheSize": {
             "default": 100000,
-            "description": "Maximum number of request nonces remembered to reject replays\n\nThe cache is in memory: each instance of a multi-instance deployment only knows its own nonces,\nso a request replayed on another instance within the clock skew is not detected.\nOnce full, the oldest nonces are forgotten first.",
+            "description": "Maximum number of request nonces remembered to reject replays\n\nThe cache is in memory: each instance of a multi-instance deployment only knows its own nonces,\nso a request replayed on another instance within the clock skew is not detected: set `nonceModel` there.\nOnce full, the oldest nonces are forgotten first. Not used with `nonceModel`.",
             "type": "number"
+          },
+          "nonceModel": {
+            "description": "Model storing the nonces, `Webda/HawkNonce`: a request is then accepted once by all the instances sharing its\nstore, and after a restart. Each request writes one record, and is refused when the store fails",
+            "type": "string"
           },
           "redirectUris": {
             "default": [],
@@ -434,6 +438,113 @@
         "uuid"
       ],
       "Identifier": "Webda/ApiKey"
+    },
+    "Webda/HawkNonce": {
+      "Plural": "HawkNonces",
+      "Import": "lib/hawknonce.model:HawkNonce",
+      "Relations": {},
+      "Ancestors": [],
+      "Subclasses": [],
+      "Reflection": {
+        "expiresAt": {
+          "type": "number"
+        },
+        "uuid": {
+          "type": "string"
+        }
+      },
+      "Schemas": {
+        "Output": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "WebdaModel": true,
+          "additionalProperties": false,
+          "description": "Nonce of a verified Hawk request, stored to reject a replay on every instance of the application. Its `uuid` is a\ndigest of the credentials, the nonce and the timestamp of the request",
+          "properties": {
+            "expiresAt": {
+              "description": "Removal time (ms): the timestamp of the request is refused before",
+              "type": "number"
+            },
+            "uuid": {
+              "description": "UUID of the model",
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          "required": [
+            "expiresAt",
+            "uuid"
+          ],
+          "type": "object",
+          "$webda": "toDTO$auto"
+        },
+        "Input": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "WebdaModel": true,
+          "additionalProperties": false,
+          "description": "Nonce of a verified Hawk request, stored to reject a replay on every instance of the application. Its `uuid` is a\ndigest of the credentials, the nonce and the timestamp of the request",
+          "properties": {
+            "expiresAt": {
+              "description": "Removal time (ms): the timestamp of the request is refused before",
+              "type": "number"
+            },
+            "uuid": {
+              "description": "UUID of the model",
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          "required": [
+            "expiresAt",
+            "uuid"
+          ],
+          "type": "object",
+          "$webda": "fromDto$auto"
+        },
+        "Stored": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "WebdaModel": true,
+          "additionalProperties": false,
+          "description": "Nonce of a verified Hawk request, stored to reject a replay on every instance of the application. Its `uuid` is a\ndigest of the credentials, the nonce and the timestamp of the request",
+          "properties": {
+            "expiresAt": {
+              "description": "Removal time (ms): the timestamp of the request is refused before",
+              "type": "number"
+            },
+            "uuid": {
+              "description": "UUID of the model",
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          "required": [
+            "expiresAt",
+            "uuid"
+          ],
+          "type": "object",
+          "$webda": "toJSON$return"
+        }
+      },
+      "Actions": {},
+      "Events": [
+        "Create",
+        "PartialUpdate",
+        "Delete",
+        "Update",
+        "Patch",
+        "Query",
+        "Aggregate",
+        "Created",
+        "PartialUpdated",
+        "Deleted",
+        "Patched",
+        "Updated",
+        "Queried",
+        "Aggregated"
+      ],
+      "PrimaryKey": [
+        "uuid"
+      ],
+      "Identifier": "Webda/HawkNonce"
     }
   },
   "schemas": {

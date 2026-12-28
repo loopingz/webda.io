@@ -590,6 +590,32 @@ class FeatureFlagsTest extends WebdaApplicationTest {
   }
 
   @test
+  async pendingSessionIsNotGivenToTheProviders() {
+    const seen: any[] = [];
+    const provider: FeatureFlagProvider = {
+      isEnabled(_flag, ffCtx) {
+        seen.push(ffCtx.session);
+        return true;
+      }
+    };
+    registerFeatureFlagProvider(provider, 10);
+    try {
+      const ctx = new TestOpContext();
+      await ctx.init();
+      const session = ctx.newSession();
+      session.login("user-123", "user-123", { mfa: "pending" });
+      session.roles = ["beta"];
+      await isFeatureEnabled("any", { context: ctx });
+      session.markMfaVerified(["totp"]);
+      await isFeatureEnabled("any", { context: ctx });
+      assert.deepStrictEqual(seen[0], {});
+      assert.deepStrictEqual(seen[1].roles, ["beta"]);
+    } finally {
+      unregisterFeatureFlagProvider(provider);
+    }
+  }
+
+  @test
   async test9_isFeatureEnabledInsideOperation() {
     // 9. isFeatureEnabled works inside an operation via useContext().
     registerOperation("FlagTest.CheckInside", {

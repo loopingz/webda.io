@@ -401,10 +401,10 @@ export class RelationalRepositoryTest extends WebdaApplicationTest {
     await refs.create({ uuid: "r2", pair: "x_z" });
     await refs.create({ uuid: "r3" });
     assert.deepStrictEqual(await this.uuids(refs, "pair = 'x_y'"), ["r1"]);
-    assert.deepStrictEqual(await this.uuids(refs, "pair != 'x_y'"), ["r2", "r3"]);
+    assert.deepStrictEqual(await this.uuids(refs, "pair != 'x_y'"), ["r2"]);
     assert.deepStrictEqual(await this.uuids(refs, "pair IN ['x_z', 'bad']"), ["r2"]);
     assert.deepStrictEqual(await this.uuids(refs, "pair = 'bad'"), []);
-    assert.deepStrictEqual(await this.uuids(refs, "pair != 'bad'"), ["r1", "r2", "r3"]);
+    assert.deepStrictEqual(await this.uuids(refs, "pair != 'bad'"), ["r1", "r2"]);
     assert.deepStrictEqual(await this.uuids(refs, "pair IS NULL"), ["r3"]);
     assert.deepStrictEqual(await this.uuids(refs, "pair IS NOT NULL"), ["r1", "r2"]);
     assert.deepStrictEqual(await this.uuids(refs, "pair LIKE '%z'"), ["r2"]);
@@ -1074,9 +1074,9 @@ export class RelationalRepositoryTest extends WebdaApplicationTest {
     const repo = this.repo(RelPost);
     await repo.create({ uuid: "p1", title: "T", _lastUpdate: "2024-05-06T07:08:09.123Z", day: "2024-05-06" });
     await repo.create({ uuid: "p2", title: "T" });
-    // A text that is no date matches nothing instead of raising, `!=` matches everything
+    // A text that is no date matches nothing instead of raising, `!=` matches every present value
     assert.deepStrictEqual(await this.uuids(repo, "_lastUpdate = 'abc'"), []);
-    assert.deepStrictEqual(await this.uuids(repo, "_lastUpdate != 'abc'"), ["p1", "p2"]);
+    assert.deepStrictEqual(await this.uuids(repo, "_lastUpdate != 'abc'"), ["p1"]);
     assert.deepStrictEqual(await this.uuids(repo, "_lastUpdate > 'abc'"), []);
     assert.deepStrictEqual(await this.uuids(repo, "day = 'abc'"), []);
     assert.deepStrictEqual(await this.uuids(repo, "day < 'abc'"), []);

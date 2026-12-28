@@ -138,7 +138,8 @@ whichever side comes first, because the missing value could not change the outco
 - Strings are compared as they are: no case folding, no trimming, no number parsing (`"5"` is not `5`). `*` and `?`
   are wildcards only in the pattern (second) argument of `globMatch` and `keyMatch`; never pass a caller value there.
 - `input` and `session` are JSON copies: Dates become ISO strings. The full session is visible to conditions (only a
-  boolean comes out), so policy authors are trusted with it.
+  boolean comes out), so policy authors are trusted with it. While a login waits for its second factor, `session` is
+  `{}`, as for an anonymous caller.
 - `r.ctx.input` is the input validated against the operation's input schema. An operation **without an input
   schema** exposes `r.ctx.input` as `{}`: every attribute is absent, so an `allow` reading one never applies and a
   `deny` reading one always applies, unless they test for `null`.

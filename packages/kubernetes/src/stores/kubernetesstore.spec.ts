@@ -743,7 +743,8 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     await repo.create({ uuid: "web", name: "web" });
     for (const [query, selector, results] of [
       ["name = 'not a label'", null, []],
-      ["name != 'web'", null, ["bare"]],
+      ["name != 'web'", null, []],
+      ["name IS NULL", null, ["bare"]],
       ["name IN ['not a label', 'web']", null, ["web"]],
       ["name IN ['db', 'web']", "name in (db,web)", ["web"]]
     ] as const) {

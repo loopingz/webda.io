@@ -110,8 +110,9 @@ export function cosmosQuery(query: QL.Query): SqlQuerySpec {
     const attribute = field(expression.attribute),
       value = expression.value;
     switch (expression.operator) {
-      case "=":
       case "!=":
+        return `(${attribute} != ${bind(value)} AND NOT IS_NULL(${attribute}))`;
+      case "=":
       case ">":
       case ">=":
       case "<":

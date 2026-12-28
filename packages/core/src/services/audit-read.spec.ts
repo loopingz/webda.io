@@ -179,6 +179,38 @@ class AuditReadTest extends WebdaApplicationTest {
   }
 
   @test
+  async pendingSessionDoesNotRead() {
+    await this.setupAudit({ level: "write", readPermission: "roles CONTAINS 'admin'" });
+    await this.seed({ subjectModel: "Webda/User", subjectKey: "pending", operationId: "User.Delete" });
+    const read = async (mfa?: "pending") => {
+      const ctx = new JsonOpContext({ model: "Webda/User", key: "pending" });
+      const session = ctx.newSession();
+      session.login("root", "test", { mfa });
+      session.roles = ["admin"];
+      await callOperation(ctx, "Audit.Subject");
+      return JSON.parse(ctx.getOutput()).results.length;
+    };
+    assert.strictEqual(await read(), 1);
+    // A session waiting for its second factor reads like an anonymous one
+    assert.strictEqual(await read("pending").catch(err => err.constructor.name), await this.anonymousRead());
+  }
+
+  /**
+   * Read the audit of the seeded subject without session
+   * @returns the number of entries, or the name of the error
+   */
+  async anonymousRead(): Promise<any> {
+    const ctx = new JsonOpContext({ model: "Webda/User", key: "pending" });
+    ctx.newSession();
+    try {
+      await callOperation(ctx, "Audit.Subject");
+      return JSON.parse(ctx.getOutput()).results.length;
+    } catch (err) {
+      return err.constructor.name;
+    }
+  }
+
+  @test
   async numericSubjectKey() {
     await this.setupAudit({ level: "write", readPermission: "roles CONTAINS 'admin'" });
     await this.seed({ subjectModel: "Webda/User", subjectKey: "5", operationId: "User.Delete" });

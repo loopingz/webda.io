@@ -74,7 +74,7 @@ describe("SQLiteDialect query translation", () => {
   });
 
   it("uses IS NOT for !=", async () => {
-    expect(await where("s != 'x'", "x")).toBe(`${T("$.s")} IS NOT ?1`);
+    expect(await where("s != 'x'", "x")).toBe(`(${T("$.s")} IS NOT ?1 AND ${T("$.s")} IS NOT NULL)`);
   });
 
   it("translates CONTAINS with json_each", async () => {

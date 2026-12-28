@@ -422,6 +422,9 @@ conditions of the feature flags.
 - To keep the objects without the field, write `status != 'draft' OR status IS NULL`.
 - `userId != ''` is now false for an anonymous caller.
 
+An operation `permission` is also evaluated on an empty session while a login waits for its second factor: it refuses what
+it refuses to an anonymous caller. The conditions of IAM and of the feature flags do the same.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

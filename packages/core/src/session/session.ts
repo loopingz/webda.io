@@ -322,3 +322,19 @@ export class UnknownSession extends Session {
    */
   [key: string]: any;
 }
+
+/**
+ * Session a permission is evaluated on
+ *
+ * A session waiting for its second factor is not authenticated yet: it already carries its user, its provider and
+ * its first factor, so a permission evaluated on it would grant what only a completed login may get. Such a session
+ * is seen as an empty one, the way an anonymous caller is.
+ * @param session - the session of the caller
+ * @returns the session, or an empty object while it waits for its second factor
+ */
+export function authenticatedSession<T extends object>(session: T | undefined): T | Record<string, never> {
+  if (!session || (session as { mfa?: MfaState }).mfa === "pending") {
+    return {};
+  }
+  return session;
+}

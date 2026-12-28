@@ -1,6 +1,7 @@
 # Authentication
 
 <!-- webda-video:webda-auth -->
+
 [![Webda Auth](https://i.ytimg.com/vi/JCDOtp-yYhE/hqdefault.jpg)](https://www.youtube.com/watch?v=JCDOtp-yYhE)
 <!-- /webda-video -->
 
@@ -537,7 +538,8 @@ When the user has MFA enabled, a login is only complete when the provider's `amr
 `amr` leaves the session pending and answers `{ status: "mfa_required", methods }`.
 
 A session whose MFA is pending is not logged in: `ctx.getCurrentUserId()` and `ctx.getCurrentUser()` return
-`undefined`, so permission checks (`canAct`) treat it as anonymous. Code that needs the pending user reads
+`undefined`, so permission checks (`canAct`) treat it as anonymous. An operation `permission`, the `readPermission` of the
+audit, the conditions of the feature flags and those of IAM see an empty session. Code that needs the pending user reads
 `ctx.getSession().userId`.
 
 `TokenService` parameters: `accessTtl`, `refreshTtl`.

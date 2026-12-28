@@ -90,7 +90,8 @@ are not literals are rejected. A condition that fails while evaluated refuses th
   or operators.
 - The result is coerced to a boolean (truthy/falsy), so `r.ctx.input.force` is a valid condition.
 - `input` and `session` are JSON copies: Dates become ISO strings. The full session is visible to conditions (only a
-  boolean comes out), so policy authors are trusted with it.
+  boolean comes out), so policy authors are trusted with it. While a login waits for its second factor, `session` is
+  `{}`, as for an anonymous caller.
 - `r.ctx.input` is the input validated against the operation's input schema. An operation **without an input
   schema** exposes `r.ctx.input` as `{}`: conditions on its input see nothing (an allow on `r.ctx.input.x` never
   matches, a deny on it never applies).

@@ -8,6 +8,7 @@ import {
   type DryRunResult
 } from "./icore.js";
 import { OperationContext } from "../contexts/operationcontext.js";
+import { authenticatedSession } from "../session/session.js";
 import { DEFAULT_SANITIZE_OPTIONS, getSanitizeModes, type SanitizeModes } from "../contexts/sanitize.js";
 import { WebContext } from "../contexts/webcontext.js";
 import * as WebdaError from "../errors/errors.js";
@@ -72,7 +73,7 @@ export function checkOperationPermission(
       validator = new QueryValidator(operation.permission);
       permissionValidators.set(operation.permission, validator);
     }
-    return validator.eval(context.getSession());
+    return validator.eval(authenticatedSession(context.getSession()));
   }
   return true;
 }

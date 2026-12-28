@@ -1,4 +1,5 @@
 import {
+  authenticatedSession,
   Command,
   getKnownOperations,
   logOperationRules,
@@ -656,7 +657,7 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
       probe: options.probe,
       user: frozenClone(user),
       application: frozenClone(application),
-      session: frozenClone(session),
+      session: frozenClone(authenticatedSession(session)),
       input: options.input === undefined ? (options.probe ? undefined : Object.freeze({})) : frozenClone(options.input),
       http: frozenClone(http),
       now: Date.now()

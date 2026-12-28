@@ -278,7 +278,9 @@ new or unowned identity starts a fresh session (the cookie user is logged out) i
 or one of `audiences` (never access tokens, whose audience cannot be checked).
 
 **Provider tokens** are stored on the ident as `ident.tokens`, an `EncryptedField` (see below): only a ciphertext is
-written, read them with `await ident.tokens.get()`. They are not part of the `Authentication.Login` /
+written, read them with `await ident.tokens.get()`. When they cannot be encrypted, as during an outage of the
+Registry, the login succeeds without storing them: a warning is logged, the ident keeps the tokens it had, if any, and
+the next login stores the new ones. They are not part of the `Authentication.Login` /
 `Authentication.Register` events; a provider publishes them with its own event.
 
 **Google identities**: the ident is `<sub>:google`; the email is verified only when the ID token claim

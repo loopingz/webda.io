@@ -25,6 +25,7 @@ import type {
 import { ModelTypeResolver, useTypeResolver, WEBDA3_ROOT_IDENTIFIER } from "../types-resolver.js";
 import { isServerOnlyPath, serverOnlySchemas } from "../visibility.js";
 import { getTimestamps } from "../timestamps.js";
+import { assertKeyLength, assertKeyValue } from "../errors.js";
 import type { QueryExecutionInfo, QueryMonitorOptions, QueryOperation } from "./monitoring.js";
 
 /**
@@ -402,6 +403,39 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
         .join(this.separator);
     };
     return key;
+  }
+
+  /**
+   * Refuse a primary key no backend can store safely, before any of them builds a file name, a row key or a
+   * document id from it
+   *
+   * Each key field must be text or a finite number, not empty and free of control characters, and the stored form
+   * of the key at most `MAX_KEY_LENGTH` bytes. A key read through the model `parseLegacyUID` hook is checked as the
+   * raw text it addresses.
+   * @param primaryKey - a key, or an object holding the key fields
+   * @returns the stored form of the key
+   * @throws InvalidKeyError when the key is refused
+   */
+  checkKey(primaryKey: any): string {
+    if (typeof primaryKey === "string" || typeof primaryKey === "number") {
+      // Before a composite key is split: the text is checked whole
+      assertKeyValue(primaryKey);
+    }
+    const key: any = this.getPrimaryKey(primaryKey);
+    if (key !== null && typeof key === "object") {
+      if (key[WEBDA_LEGACY_UID] !== undefined) {
+        assertKeyValue(key[WEBDA_LEGACY_UID]);
+      } else {
+        for (const field of this.pks) {
+          assertKeyValue(key[field]);
+        }
+      }
+    } else {
+      assertKeyValue(key);
+    }
+    const stored = String(key);
+    assertKeyLength(stored);
+    return stored;
   }
 
   /** @override */

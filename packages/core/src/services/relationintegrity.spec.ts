@@ -463,10 +463,11 @@ class RelationIntegrityTest extends WebdaApplicationTest {
       assert.strictEqual(await refusal(RiTopic, "t3"), generic);
       assert.ok(logs[0].includes(`${NS}/RiCrate.cards still lists ${NS}/RiCard k3`), logs[0]);
       // A key cannot forge a line of the log
-      await RiTopic.create({ uuid: "t2\nERROR forged" } as any);
-      await RiUnlisted.create({ uuid: "r2", topic: "t2\nERROR forged" } as any);
-      assert.strictEqual(await refusal(RiTopic, "t2\nERROR forged"), generic);
-      assert.ok(!logs[0].includes("\n") && logs[0].includes("t2\\nERROR forged"), logs[0]);
+      await assert.rejects(() => RiTopic.create({ uuid: "t2\nERROR forged" } as any), /Invalid primary key/);
+      // Nor can the one of an object stored before keys were checked
+      logs.length = 0;
+      assert.strictEqual(this.integrity["conflict"]("t2\nERROR forged", undefined).message, generic);
+      assert.deepStrictEqual(logs, ['WARN Delete refused: "t2\\nERROR forged"']);
       // Kept out of the domain by the framework, or unknown
       const models = [useApplication<Application>().getModel("Webda/Ident"), undefined];
       for (const model of models) {

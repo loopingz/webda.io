@@ -4,6 +4,7 @@ import {
   InstanceCache,
   MemoryRepository,
   Store,
+  InvalidKeyError,
   ModelNotFoundError,
   StoreNotFoundError,
   StoreParameters,
@@ -210,8 +211,9 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
    */
   getDocumentRef(primaryKey: any): DocumentReference {
     const key = this.getPrimaryKey(primaryKey).toString();
-    if (key.includes("/")) {
-      throw new Error("Invalid primary key");
+    // A document id is one segment of a path: `/` starts another, `.` and `..` are not ids, `__name__` is reserved
+    if (key.includes("/") || key === "." || key === ".." || /^__.*__$/.test(key)) {
+      throw new InvalidKeyError("not a document id");
     }
     return this.firestore.doc(`${this.collection}/${key}`);
   }

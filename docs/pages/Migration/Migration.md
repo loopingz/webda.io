@@ -153,6 +153,14 @@ Where a missing object is an expected case (create on first use, optional parent
 `null` instead of throwing. Where the object must exist, drop the check: the `404` is already the answer. See
 [Missing keys](../Concepts/Stores/Repositories.md#missing-keys).
 
+## Primary keys the stores refuse
+
+A repository now refuses a primary key that is empty, not a string or a finite number, longer than 512 bytes, or
+holding a control character (a line feed, a tab, a NUL...) or malformed Unicode, with an `InvalidKeyError` answered
+as a `400`. Webda 3 passed any value to the store. Objects stored under such a key can no longer be read, changed
+or deleted through their model: rename them in the storage before upgrading (they are still listed by
+`Store.rawPages()`). See [Accepted keys](../Concepts/Stores/Repositories.md#accepted-keys).
+
 ## Thrown HTTP statuses
 
 Webda 3 answered with the status an operation threw (`throw 404`). Webda 4 answers with the status of a

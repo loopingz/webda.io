@@ -1,4 +1,10 @@
-import { MemoryRepository, ModelNotFoundError, StoreNotFoundError, UpdateConditionFailError } from "@webda/core";
+import {
+  InvalidKeyError,
+  MemoryRepository,
+  ModelNotFoundError,
+  StoreNotFoundError,
+  UpdateConditionFailError
+} from "@webda/core";
 import type { ModelClass } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
 import { isResourceName } from "../crd/naming.js";
@@ -143,11 +149,11 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
    * Name of the resource of a key
    * @param key - the primary key as a string
    * @returns the name
-   * @throws Error when the key is not a valid resource name
+   * @throws InvalidKeyError when the key is not a valid resource name
    */
   protected toName(key: string): string {
     if (!isResourceName(key)) {
-      throw new Error(`Invalid key '${key}': a Kubernetes name is a lowercase DNS subdomain of at most 253 characters`);
+      throw new InvalidKeyError("a Kubernetes name is a lowercase DNS subdomain of at most 253 characters");
     }
     return key;
   }

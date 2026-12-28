@@ -219,7 +219,11 @@ export async function loadModelForAction<T = any>(
   let object: any;
   try {
     object = await model.ref(key).get();
-  } catch {
+  } catch (err) {
+    // A key no repository accepts is refused as such: it names no object, so it reveals nothing about one
+    if (WebdaError.isInvalidKey(err)) {
+      throw err;
+    }
     // Repositories throw when the object does not exist
   }
   if (!object || object.isDeleted?.()) {

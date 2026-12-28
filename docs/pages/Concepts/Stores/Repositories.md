@@ -82,6 +82,22 @@ failure is thrown.
 `WebdaError.isNotFound(err)` is true for a `ModelNotFoundError` and for a `WebdaError.NotFound`. A write on a missing
 key (`patch`, `incrementAttributes`, ...) throws `StoreNotFoundError`, as before.
 
+### Accepted keys
+
+A primary key is the text a store builds a file name, a row key or a document id from. Every store refuses, with
+an `InvalidKeyError` answered as a `400` (`INVALID_KEY`), a key that:
+
+- is not a string or a finite number (an object or an array would be turned into text by its own `toString`), for
+  each field of a composite key;
+- is empty;
+- holds a control character (`U+0000`-`U+001F`, `U+007F`-`U+009F`, `U+2028`, `U+2029`) or is not well-formed
+  Unicode;
+- is longer than 512 bytes once stored (`MAX_KEY_LENGTH`, the fields of a composite key joined).
+
+The check runs before any event is emitted and before the store is reached. A store adds the limits of its own
+medium: `FireStore` refuses a key holding `/`, the keys `.` and `..` and the reserved `__name__` form;
+`KubernetesStore` only accepts resource names.
+
 ### Bulk statements
 
 `deleteMany` and `updateMany` run a WebdaQL `DELETE` / `UPDATE` statement and return the number of objects

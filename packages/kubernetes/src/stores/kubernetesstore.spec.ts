@@ -240,7 +240,12 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     assert.deepStrictEqual(this.stored("i1").spec, { name: "first", count: 1 });
     assert.strictEqual(this.stored("i1").metadata.annotations["webda.io/model"], "Test/Item");
     assert.strictEqual(this.stored("i1").metadata.labels["webda.io/model"], "Test.Item");
-    await assert.rejects(() => this.repo.create({ uuid: "Not_A_Name" }), /Invalid key 'Not_A_Name'/);
+    for (const operation of [() => this.repo.create({ uuid: "Not_A_Name" }), () => this.repo.get("../secrets/a")]) {
+      await assert.rejects(
+        operation,
+        (err: any) => err.getResponseCode?.() === 400 && /Invalid primary key: a Kubernetes name/.test(err.message)
+      );
+    }
 
     const got = await this.repo.get("i1");
     assert.ok(got instanceof Item);

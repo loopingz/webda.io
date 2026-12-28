@@ -62,6 +62,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     _conditionField?: K | null,
     _condition?: any
   ): Promise<void | Record<string, number>> {
+    this.checkKey(primaryKey);
     await this.emit("PartialUpdate", {
       object_id: primaryKey,
       partial_update: {
@@ -286,6 +287,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     itemWriteConditionField?: L,
     itemWriteCondition?: ArrayElement<InstanceType<T>[K]>[L]
   ): Promise<void> {
+    this.checkKey(uuid);
     await this.emit("PartialUpdate", {
       object_id: uuid,
       partial_update: {
@@ -334,6 +336,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
       ? (object & ArrayElement<InstanceType<T>[K]>)[L]
       : ArrayElement<InstanceType<T>[K]>
   ): Promise<void> {
+    this.checkKey(uuid);
     await this.emit("PartialUpdate", {
       object_id: uuid,
       partial_update: {
@@ -377,6 +380,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     conditionField?: L | null,
     condition?: PropertyPathType<InstanceType<T>, L> | JSONed<PropertyPathType<InstanceType<T>, L>>
   ): Promise<void> {
+    this.checkKey(uuid);
     await this.emit("PartialUpdate", {
       object_id: uuid,
       partial_update: {
@@ -401,6 +405,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
   }
   /** @override */
   async get(primaryKey: PrimaryKeyType<InstanceType<T>>): Promise<Helpers<InstanceType<T>>> {
+    this.checkKey(primaryKey);
     const res = await this.repository.get(primaryKey);
     return res;
   }
@@ -420,6 +425,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     }
     this.stampUpdate(item, now);
     const object_id = this.getPrimaryKey(item);
+    this.checkKey(item);
     await this.emit("Create", { object_id, object: item } as any);
     const res = await this.repository.create(item as Helpers<InstanceType<T>>, save);
     await this.emit("Created", { object_id, object: res } as any);
@@ -439,6 +445,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     _conditionField?: K | null,
     _condition?: any
   ): Promise<void> {
+    this.checkKey(primaryKey);
     if (this.updatedAtAttribute()) {
       // A plain patch is copied, to leave the one of the caller as given. A model (`upsert` patches with the
       // object itself) is set in place: a copy would lose what its accessors hold
@@ -462,6 +469,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     conditionField?: K | null,
     condition?: PropertyPathType<InstanceType<T>, K>
   ): Promise<void> {
+    this.checkKey(data);
     this.stampUpdate(data);
     await this.emit("Update", { object_id: this.getPrimaryKey(data), object: data } as any);
     await this.repository.update(data, conditionField, condition);
@@ -476,12 +484,14 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     conditionField?: K | null,
     condition?: PropertyPathType<InstanceType<T>, K> | JSONed<PropertyPathType<InstanceType<T>, K>>
   ): Promise<void> {
+    this.checkKey(uuid);
     await this.emit("Delete", { object_id: uuid } as any);
     await this.repository.delete(uuid, conditionField, condition);
     await this.emit("Deleted", { object_id: uuid } as any);
   }
   /** @override */
   async exists(uuid: PrimaryKeyType<InstanceType<T>>): Promise<boolean> {
+    this.checkKey(uuid);
     const res = await this.repository.exists(uuid);
     return res;
   }

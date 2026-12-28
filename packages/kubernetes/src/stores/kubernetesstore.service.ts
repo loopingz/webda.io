@@ -1,6 +1,9 @@
 import * as k8s from "@kubernetes/client-node";
 import {
   EventRepository,
+  getProtectedAttributes,
+  getReadOnlyAttributes,
+  getServerOnlyAttributes,
   InstanceCache,
   Store,
   StoreParameters,
@@ -10,10 +13,10 @@ import {
 } from "@webda/core";
 import type { ModelClass, Repository } from "@webda/core";
 import { checkResourceKey, getCrdNames } from "../crd/naming.js";
-import type { RbacGrant } from "../crd/rbac.js";
+import { namedRules, type RbacGrant } from "../crd/rbac.js";
 import { buildCrd, CustomResourceDefinition } from "../crd/schema.js";
 import { getKubernetesApiClient, K8sConfiguration, KubernetesParameters } from "../utils/client.js";
-import { KubernetesRepository } from "./kubernetesrepository.js";
+import { describeNames, KubernetesRepository } from "./kubernetesrepository.js";
 import { CustomResources, isApiStatus, WriteTracker } from "./resources.js";
 import { ResourceWatcher } from "./watcher.js";
 
@@ -75,8 +78,18 @@ export class KubernetesStoreParameters extends StoreParameters implements Kubern
    */
   statusFields?: Record<string, string[]>;
   /**
+   * Read the fields only the application writes (`@readOnly`, `@serverOnly`, behaviors) from the spec when the status
+   * does not have them, for the resources written before they were stored in the status. The operator, or saving an
+   * object, copies them in the status.
+   *
+   * Whoever can write the resources chooses their values meanwhile: only for the time of the migration.
+   * @default false
+   */
+  serverFieldsFromSpec?: boolean;
+  /**
    * Create or update the CustomResourceDefinitions at init, needs the rights on
-   * `customresourcedefinitions.apiextensions.k8s.io`
+   * `customresourcedefinitions.apiextensions.k8s.io`: whoever has them can change the definitions of the cluster, prefer
+   * `webda kubernetes crd install` with a service account of its own
    * @default false
    */
   installCrds?: boolean;
@@ -108,6 +121,7 @@ export class KubernetesStoreParameters extends StoreParameters implements Kubern
     this.scope ??= "Namespaced";
     this.labelFields ??= {};
     this.statusFields ??= {};
+    this.serverFieldsFromSpec ??= false;
     this.installCrds ??= false;
     this.maxRetries ??= 5;
     this.watch ??= false;
@@ -185,6 +199,34 @@ export class KubernetesStore<K extends KubernetesStoreParameters = KubernetesSto
   }
 
   /**
+   * Fields of a root model and its subclasses that only the application writes: `@readOnly` and `@serverOnly` ones,
+   * behaviors and `getProtectedAttributes()`. They are stored in the status, never read from the spec.
+   *
+   * The subclasses share the resources, so the list is the same for all: a resource cannot free a field by naming
+   * another model.
+   * @param root - the root model
+   * @returns the field names, without the primary key
+   */
+  getServerFields(root: ModelClass): string[] {
+    const fields = new Set<string>();
+    const models = new Set<ModelClass>([root]);
+    // A set iterates over what is added meanwhile
+    for (const model of models) {
+      const metadata = useModelMetadata(model);
+      for (const field of [
+        ...getReadOnlyAttributes(model),
+        ...getServerOnlyAttributes(model),
+        ...(metadata.Relations?.behaviors ?? []).map(relation => relation.attribute),
+        ...getProtectedAttributes(model)
+      ]) {
+        fields.add(field);
+      }
+      for (const subclass of metadata.Subclasses ?? []) models.add(subclass as unknown as ModelClass);
+    }
+    return [...fields].filter(field => !(useModelMetadata(root).PrimaryKey as string[]).includes(field));
+  }
+
+  /**
    * CustomResourceDefinition of a root model
    * @param model - the root model
    * @returns the definition
@@ -197,6 +239,7 @@ export class KubernetesStore<K extends KubernetesStoreParameters = KubernetesSto
       version: this.parameters.version,
       scope: this.parameters.scope,
       statusFields: this.parameters.statusFields![id],
+      serverFields: this.getServerFields(model),
       labelFields: this.parameters.labelFields![id],
       preserveUnknownFields: (metadata.Subclasses ?? []).length > 0,
       // A model with a reconcile method is meant for the KubernetesOperator
@@ -214,10 +257,12 @@ export class KubernetesStore<K extends KubernetesStoreParameters = KubernetesSto
 
   /**
    * Rights the store needs on the Kubernetes API
-   * @returns the rights on its resources (and on the definitions with installCrds)
+   * @param install - also the rights to install its definitions, with installCrds by default
+   * @returns the rights on its resources, and on its definitions
    */
-  getRbacGrants(): RbacGrant[] {
-    const plurals = this.getCrds().map(crd => crd.spec.names.plural);
+  getRbacGrants(install: boolean = !!this.parameters.installCrds): RbacGrant[] {
+    const crds = this.getCrds();
+    const plurals = crds.map(crd => crd.spec.names.plural);
     const namespace = this.parameters.scope === "Cluster" ? undefined : this.parameters.namespace;
     const group = this.parameters.group;
     const grants: RbacGrant[] = [
@@ -227,14 +272,11 @@ export class KubernetesStore<K extends KubernetesStoreParameters = KubernetesSto
       },
       { namespace, rule: { apiGroups: [group], resources: plurals.map(p => `${p}/status`), verbs: ["get", "update"] } }
     ];
-    if (this.parameters.installCrds) {
-      grants.push({
-        rule: {
-          apiGroups: ["apiextensions.k8s.io"],
-          resources: ["customresourcedefinitions"],
-          verbs: ["get", "create", "update"]
-        }
-      });
+    if (install) {
+      const names = crds.map(crd => crd.metadata.name);
+      for (const rule of namedRules("apiextensions.k8s.io", "customresourcedefinitions", names)) {
+        grants.push({ rule, install: true });
+      }
     }
     return grants;
   }
@@ -335,9 +377,13 @@ export class KubernetesStore<K extends KubernetesStoreParameters = KubernetesSto
   /**
    * Repository of a model on the resources of its root model, without events
    * @param model - the model class
+   * @param serverFieldsFromSpec - read the server fields of the earlier versions, the parameter by default
    * @returns the repository
    */
-  createRepository<T extends ModelClass>(model: T): KubernetesRepository<T> {
+  createRepository<T extends ModelClass>(
+    model: T,
+    serverFieldsFromSpec = this.parameters.serverFieldsFromSpec
+  ): KubernetesRepository<T> {
     const meta = useModelMetadata(model);
     const root = this.getRootModel(model);
     const rootId = useModelId(root)!;
@@ -347,6 +393,10 @@ export class KubernetesStore<K extends KubernetesStoreParameters = KubernetesSto
       this.getResources(root),
       {
         statusFields: this.parameters.statusFields![rootId],
+        serverFields: this.getServerFields(root),
+        serverFieldsFromSpec,
+        onIgnoredFields: (name, fields) =>
+          this.log("WARN", `${rootId} ${name}: ignored fields of the spec: ${describeNames(fields)}`),
         labelFields: this.parameters.labelFields![rootId],
         maxRetries: this.parameters.maxRetries
       },

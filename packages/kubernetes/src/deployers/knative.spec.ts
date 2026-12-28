@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { vi } from "vitest";
 import { FAKE_KUBECONFIG } from "../../test/fixture.js";
+import { KubernetesStore, KubernetesStoreParameters } from "../stores/kubernetesstore.service.js";
+import { KNATIVE_SECURITY_CONTEXT } from "../utils/podsecurity.js";
 import {
   buildKnativeService,
   buildKnativeTriggers,
@@ -137,11 +139,19 @@ class KnativeDeployerTest extends WebdaApplicationTest {
           spec: {
             containerConcurrency: 0,
             timeoutSeconds: 300,
+            automountServiceAccountToken: false,
             containers: [
               {
                 image: "ghcr.io/acme/app:1.0",
                 ports: [{ containerPort: 8080 }],
                 env: [{ name: "WEBDA_HEALTH_PATH", value: "/healthz" }],
+                securityContext: {
+                  allowPrivilegeEscalation: false,
+                  capabilities: { drop: ["ALL"] },
+                  runAsNonRoot: true,
+                  runAsUser: 1000,
+                  seccompProfile: { type: "RuntimeDefault" }
+                },
                 readinessProbe: { httpGet: { path: "/healthz" } }
               }
             ]
@@ -217,6 +227,7 @@ class KnativeDeployerTest extends WebdaApplicationTest {
       ],
       envFrom: [{ secretRef: { name: "secrets" } }],
       resources: { limits: { cpu: "1" } },
+      securityContext: KNATIVE_SECURITY_CONTEXT,
       readinessProbe: { httpGet: { path: "/ready" } }
     });
     assert.strictEqual(manifest.spec.traffic.length, 2);
@@ -241,9 +252,11 @@ class KnativeDeployerTest extends WebdaApplicationTest {
     );
     assert.deepStrictEqual(warnings, [
       "Cloud Run ignores 'target': it scales on containerConcurrency",
-      "Cloud Run does not support 'envFrom': mount the secrets with 'template' instead",
+      "Cloud Run does not support 'envFrom': use a 'secretKeyRef' in 'env' instead",
       "Cloud Run caps 'containerConcurrency' to 1000",
-      "Cloud Run caps 'timeoutSeconds' to 3600"
+      "Cloud Run caps 'timeoutSeconds' to 3600",
+      "Without 'serviceAccountName', Cloud Run uses the default service account of the project, which can have wide " +
+        "rights: use a dedicated one"
     ]);
     assert.deepStrictEqual(manifest.metadata, {
       name: "app",
@@ -265,6 +278,100 @@ class KnativeDeployerTest extends WebdaApplicationTest {
     assert.strictEqual(project.metadata.namespace, "my-project");
     assert.strictEqual(project.spec.template.spec.containerConcurrency, undefined);
     assert.strictEqual(project.metadata.annotations, undefined);
+  }
+
+  @test
+  hardening() {
+    // Each default can be replaced
+    const spec = buildKnativeService(
+      params({
+        automountServiceAccountToken: true,
+        securityContext: { runAsUser: 65532, readOnlyRootFilesystem: true, capabilities: { add: ["NET_BIND_SERVICE"] } }
+      })
+    ).spec.template.spec;
+    assert.ok(!("automountServiceAccountToken" in spec));
+    assert.deepStrictEqual(spec.containers[0].securityContext, {
+      ...KNATIVE_SECURITY_CONTEXT,
+      runAsUser: 65532,
+      readOnlyRootFilesystem: true,
+      capabilities: { drop: ["ALL"], add: ["NET_BIND_SERVICE"] }
+    });
+    // Cloud Run has its own sandbox and refuses the fields
+    const warnings: string[] = [];
+    const cloudRun = buildKnativeService(
+      params({ platform: "cloudrun", serviceAccountName: "api", securityContext: { runAsUser: 1 } }),
+      message => warnings.push(message)
+    ).spec.template.spec;
+    assert.strictEqual(cloudRun.containers[0].securityContext, undefined);
+    assert.ok(!("automountServiceAccountToken" in cloudRun));
+    assert.deepStrictEqual(warnings, [
+      "Cloud Run does not support 'securityContext': it runs the container in its own sandbox"
+    ]);
+  }
+
+  @test
+  secretsInTheEnvironment() {
+    for (const platform of ["knative", "cloudrun"]) {
+      const warnings: string[] = [];
+      const reference = { secretKeyRef: { name: "db", key: "password" } };
+      const [container] = buildKnativeService(
+        params({
+          platform,
+          serviceAccountName: "api",
+          healthPath: "",
+          env: { NODE_ENV: "production", DB_PASSWORD: "S3CRET", API_TOKEN: reference }
+        }),
+        message => warnings.push(message)
+      ).spec.template.spec.containers;
+      assert.deepStrictEqual(container.env, [
+        { name: "NODE_ENV", value: "production" },
+        { name: "DB_PASSWORD", value: "S3CRET" },
+        { name: "API_TOKEN", valueFrom: reference }
+      ]);
+      assert.strictEqual(warnings.length, 1);
+      assert.match(warnings[0], /^The variable DB_PASSWORD looks like a secret.*"secretKeyRef"/);
+      assert.ok(!warnings[0].includes("S3CRET"));
+      assert.strictEqual(warnings[0].endsWith("'envFrom'"), platform === "knative");
+    }
+  }
+
+  @test
+  async tokenOfTheApplicationsUsingTheApi() {
+    const token = (extra: any = {}) =>
+      this.deployer(extra).deployer.getManifest().spec.template.spec.automountServiceAccountToken;
+    assert.strictEqual(token(), false);
+    const store = (extra: any = {}) =>
+      this.registerService(
+        new KubernetesStore("k8s", new KubernetesStoreParameters().load({ group: "a.b", models: [], ...extra }))
+      );
+    try {
+      // With a configuration of its own, the store does not use the token of the pod
+      store({ config: FAKE_KUBECONFIG });
+      assert.strictEqual(token(), false);
+      store();
+      assert.strictEqual(token(), undefined);
+      assert.strictEqual(token({ automountServiceAccountToken: false }), false);
+    } finally {
+      delete this.webda.getServices()["k8s"];
+    }
+  }
+
+  @test
+  async exposure() {
+    const logged = async (extra: any) => {
+      const { deployer } = this.deployer(extra);
+      const lines: string[] = [];
+      this.stub(deployer, "log").callsFake((level: any, ...args: any[]) => void lines.push([level, ...args].join(" ")));
+      await deployer.manifest();
+      return lines.filter(line => line.includes("is public"));
+    };
+    assert.match((await logged({ name: "app" }))[0], /^INFO app is public: whoever reaches the ingress/);
+    assert.deepStrictEqual(await logged({ visibility: "cluster-local" }), []);
+    assert.match((await logged({ platform: "cloudrun" }))[0], /roles\/run.invoker/);
+    assert.deepStrictEqual(await logged({ platform: "cloudrun", visibility: "cluster-local" }), []);
+    // The manifest decides, with its overrides
+    const template = { metadata: { labels: { "networking.knative.dev/visibility": "cluster-local" } } };
+    assert.deepStrictEqual(await logged({ template }), []);
   }
 
   @test

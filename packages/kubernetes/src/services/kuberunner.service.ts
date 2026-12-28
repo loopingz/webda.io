@@ -3,7 +3,11 @@ import { AsyncAction, JobInfo, Runner, RunnerParameters } from "@webda/async";
 import { templateVariables } from "@webda/core";
 import { FileUtils, YAMLUtils } from "@webda/utils";
 import { randomUUID } from "node:crypto";
+import { KubernetesOperator } from "../operator/operator.service.js";
+import { KubernetesStore } from "../stores/kubernetesstore.service.js";
 import { getKubernetesApiClient, K8sConfiguration, KubernetesParameters } from "../utils/client.js";
+import { usesPodToken } from "../utils/podsecurity.js";
+import { KubernetesClusterService } from "./cluster.service.js";
 
 const DEFAULT_JOB_DEFINITION = `apiVersion: batch/v1
 kind: Job
@@ -12,11 +16,23 @@ metadata:
 spec:
   template:
     spec:
+      automountServiceAccountToken: false
       containers:
         - image: \${image}
           name: \${serviceName}
           resources: {}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
       restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
 `;
 
 /**
@@ -45,6 +61,9 @@ export class KubeRunnerParameters extends RunnerParameters implements Kubernetes
   jobResources?: any;
   /**
    * If default template, use this image
+   *
+   * It runs as the user 1000 without privileges; the token of the service account is only mounted when the application
+   * has a KubernetesStore, KubernetesOperator or KubernetesClusterService. Use `jobResources` for anything else.
    */
   jobImage?: string;
 
@@ -110,6 +129,12 @@ export default class KubeRunner<T extends KubeRunnerParameters = KubeRunnerParam
       ...info,
       env: process.env
     });
+    if (
+      JSON.stringify(this.parameters.jobResources) === JSON.stringify(YAMLUtils.parse(DEFAULT_JOB_DEFINITION)) &&
+      usesPodToken([KubernetesStore, KubernetesOperator, KubernetesClusterService])
+    ) {
+      resources.spec.template.spec.automountServiceAccountToken = true;
+    }
     const containers = resources.spec?.template?.spec?.containers;
     const secretName = `webda-job-${randomUUID()}`;
     // Inject environment variable

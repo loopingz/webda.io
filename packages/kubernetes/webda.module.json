@@ -152,6 +152,24 @@
             },
             "type": "object"
           },
+          "Record<string, KnativeEnvValue>": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/definitions/env%24%5Bkey%3A%20string%5D%232"
+                },
+                {
+                  "$ref": "#/definitions/env%24%5Bkey%3A%20string%5D%233"
+                }
+              ],
+              "description": "Value of an environment variable: a text, or the key of a Secret or a ConfigMap"
+            },
+            "description": "Construct a type with a set of properties K of type T",
+            "type": "object"
+          },
           "Record<string, any>": {
             "additionalProperties": {},
             "description": "Construct a type with a set of properties K of type T",
@@ -179,6 +197,62 @@
                 "type": "string"
               }
             },
+            "type": "object"
+          },
+          "env$[key: string]#2": {
+            "additionalProperties": false,
+            "properties": {
+              "secretKeyRef": {
+                "$ref": "#/definitions/env%24%5Bkey%3A%20string%5D%232%24secretKeyRef"
+              }
+            },
+            "required": [
+              "secretKeyRef"
+            ],
+            "type": "object"
+          },
+          "env$[key: string]#2$secretKeyRef": {
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "name"
+            ],
+            "type": "object"
+          },
+          "env$[key: string]#3": {
+            "additionalProperties": false,
+            "properties": {
+              "configMapKeyRef": {
+                "$ref": "#/definitions/env%24%5Bkey%3A%20string%5D%233%24configMapKeyRef"
+              }
+            },
+            "required": [
+              "configMapKeyRef"
+            ],
+            "type": "object"
+          },
+          "env$[key: string]#3$configMapKeyRef": {
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "name"
+            ],
             "type": "object"
           },
           "envFrom[]$configMapRef#2": {
@@ -219,6 +293,10 @@
             "default": {},
             "description": "Annotations of the revision template, added to the autoscaling ones"
           },
+          "automountServiceAccountToken": {
+            "description": "Mount the token of the service account in the pods, to use the Kubernetes API\n\nBy default, only when the application has a KubernetesStore, KubernetesOperator, KubernetesClusterService or\nKubeRunner service without `config`. Ignored on Cloud Run.",
+            "type": "boolean"
+          },
           "cloudRunReadinessProbe": {
             "default": false,
             "description": "Also emit a `readinessProbe` on `healthPath` for Cloud Run, next to the startup probe\n\nCloud Run readiness probes are in Preview: the Service is then annotated with\n`run.googleapis.com/launch-stage: BETA`, and the project needs access to the feature. A failing\ninstance stops receiving new requests until it answers again. Ignored on Knative, which always\ngets the readiness probe, and without `healthPath` (Cloud Run has no TCP readiness probe).",
@@ -255,9 +333,9 @@
             "type": "string"
           },
           "env": {
-            "$ref": "#/definitions/Record%3Cstring%2C%20string%3E",
+            "$ref": "#/definitions/Record%3Cstring%2C%20KnativeEnvValue%3E",
             "default": {},
-            "description": "Environment variables of the container\n\n`WEBDA_HEALTH_PATH` is added with `healthPath`, so the application answers the readiness probe."
+            "description": "Environment variables of the container\n\n`WEBDA_HEALTH_PATH` is added with `healthPath`, so the application answers the readiness probe.\n\nA text is in clear in the manifest: for a secret, use `{ \"secretKeyRef\": { \"name\": \"db\", \"key\": \"password\" } }`\nor `envFrom`."
           },
           "envFrom": {
             "default": [],
@@ -306,7 +384,7 @@
           },
           "platform": {
             "default": "knative",
-            "description": "Platform the manifest targets: `cloudrun` adjusts the fields Cloud Run rejects or ignores\n\nCloud Run: no `namespace` (unless set to the project), `minScale`/`maxScale` annotations are camel-cased,\n`target` and `envFrom` are dropped, `containerConcurrency` is capped to 1000 (0 becomes the Cloud Run\ndefault), `timeoutSeconds` to 3600, the readiness probe becomes a startup probe and `visibility`\nbecomes the `run.googleapis.com/ingress` annotation.",
+            "description": "Platform the manifest targets: `cloudrun` adjusts the fields Cloud Run rejects or ignores\n\nCloud Run: no `securityContext` nor token (it has its own sandbox), no `namespace` (unless set to the project), `minScale`/`maxScale` annotations are camel-cased,\n`target` and `envFrom` are dropped, `containerConcurrency` is capped to 1000 (0 becomes the Cloud Run\ndefault), `timeoutSeconds` to 3600, the readiness probe becomes a startup probe and `visibility`\nbecomes the `run.googleapis.com/ingress` annotation.",
             "enum": [
               "knative",
               "cloudrun"
@@ -331,6 +409,10 @@
             "description": "Suffix of the revision name (`<name>-<suffix>`), empty to let Knative generate it\n\nA named revision is deterministic: deploying the same template twice creates no new revision, and\nthe suffix must change with the template (Knative refuses a different template under the same name).",
             "type": "string",
             "x-webda-default": "${git.short}"
+          },
+          "securityContext": {
+            "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
+            "description": "Security context of the container, merged over the default one: user 1000, no root, no privilege\nescalation, no capability and the `RuntimeDefault` seccomp profile\n\nAdd `{ \"readOnlyRootFilesystem\": true }` when the application writes no file. Ignored on Cloud Run."
           },
           "serviceAccountName": {
             "description": "Service account of the pods",
@@ -387,7 +469,7 @@
           },
           "visibility": {
             "default": "public",
-            "description": "`cluster-local` keeps the Service off the external ingress",
+            "description": "`public` exposes the Service outside the cluster, `cluster-local` keeps it off the external ingress",
             "enum": [
               "public",
               "cluster-local"
@@ -544,7 +626,7 @@
             "type": "string"
           },
           "jobImage": {
-            "description": "If default template, use this image",
+            "description": "If default template, use this image\n\nIt runs as the user 1000 without privileges; the token of the service account is only mounted when the application\nhas a KubernetesStore, KubernetesOperator or KubernetesClusterService. Use `jobResources` for anything else.",
             "type": "string"
           },
           "jobResources": {
@@ -744,6 +826,15 @@
           ],
           "phase": "resolved"
         },
+        "kubernetes crd install": {
+          "description": "Create or update the CustomResourceDefinitions of the Kubernetes stores",
+          "method": "crdInstall",
+          "args": {},
+          "requires": [
+            "kubernetes-crd-export"
+          ],
+          "phase": "resolved"
+        },
         "kubernetes rbac export": {
           "description": "Export the RBAC rules of the Kubernetes stores and operators",
           "method": "rbacExport",
@@ -754,7 +845,7 @@
             },
             "serviceAccount": {
               "type": "string",
-              "default": "default"
+              "default": "webda"
             },
             "serviceAccountNamespace": {
               "type": "string",
@@ -763,6 +854,9 @@
             "name": {
               "type": "string",
               "default": "webda"
+            },
+            "installServiceAccount": {
+              "type": "string"
             }
           },
           "requires": [
@@ -814,6 +908,13 @@
             },
             "image": {
               "type": "string"
+            },
+            "serviceAccount": {
+              "type": "string",
+              "default": "default"
+            },
+            "automountServiceAccountToken": {
+              "type": "boolean"
             }
           },
           "requires": [
@@ -1143,7 +1244,7 @@
           },
           "installCrds": {
             "default": false,
-            "description": "Create or update the CustomResourceDefinitions at init, needs the rights on\n`customresourcedefinitions.apiextensions.k8s.io`",
+            "description": "Create or update the CustomResourceDefinitions at init, needs the rights on\n`customresourcedefinitions.apiextensions.k8s.io`: whoever has them can change the definitions of the cluster, prefer\n`webda kubernetes crd install` with a service account of its own",
             "type": "boolean"
           },
           "labelFields": {
@@ -1188,6 +1289,11 @@
               "Cluster"
             ],
             "type": "string"
+          },
+          "serverFieldsFromSpec": {
+            "default": false,
+            "description": "Read the fields only the application writes (`@readOnly`, `@serverOnly`, behaviors) from the spec when the status\ndoes not have them, for the resources written before they were stored in the status. The operator, or saving an\nobject, copies them in the status.\n\nWhoever can write the resources chooses their values meanwhile: only for the time of the migration.",
+            "type": "boolean"
           },
           "slowQueryLogLevel": {
             "default": "WARN",

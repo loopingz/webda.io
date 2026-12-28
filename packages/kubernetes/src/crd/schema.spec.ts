@@ -334,12 +334,14 @@ class BuildCrdTest {
     const reconciled = buildCrd(this.tenant, { group: "myapp.example.com", reconciled: true }).spec.versions[0];
     assert.deepStrictEqual(reconciled.subresources, { status: {} });
     assert.deepStrictEqual(Object.keys(reconciled.schema.openAPIV3Schema.properties!.status.properties!), [
+      "webdaModel",
       "observedGeneration",
       "conditions"
     ]);
     const both = buildCrd(this.tenant, { group: "myapp.example.com", reconciled: true, statusFields: ["ready"] });
     assert.deepStrictEqual(Object.keys(both.spec.versions[0].schema.openAPIV3Schema.properties!.status.properties!), [
       "ready",
+      "webdaModel",
       "observedGeneration",
       "conditions"
     ]);

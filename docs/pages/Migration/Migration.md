@@ -579,6 +579,7 @@ of the second factors works the same way. See [Login throttling](../Security/Aut
 - `Auth.Email.Register` can answer 429: the registrations of one address are counted.
 - `Authentication.LoginFailed` is also emitted, with `throttled: true`, for some attempts refused without checking the
   password. `user` is then undefined when the attempt is refused before anybody looks for the account.
+  An application that alerts the owner of an account must do it on the failures before, which have the `user`.
 - A login may answer 503 (`PASSWORD_BUSY`) when too many password checks are waiting.
 - `User.Password.Change` is throttled: it can answer 429. A model of yours that holds a `Password` without extending `User`
   must declare `_passwordAttempts: number = 0` and `_lastPasswordAttemptAt?: number`.

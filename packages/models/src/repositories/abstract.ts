@@ -30,6 +30,11 @@ import { getTimestamps } from "../timestamps.js";
 import type { QueryExecutionInfo, QueryMonitorOptions, QueryOperation } from "./monitoring.js";
 
 /**
+ * Set by `locate()` on a key that has two possible storage entries: the record found, if any
+ */
+const LOCATED = Symbol("Located record");
+
+/**
  * Base repository implementation providing shared logic for key management,
  * event handling, and default method implementations.
  *
@@ -393,8 +398,10 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
   /**
    * Find the storage entry of a primary key
    *
-   * Every store calls it first in its operations on one object, then uses the returned key. Only a composite key
-   * whose fields hold the separator or `%` has two possible entries, and costs a read of them.
+   * Every store calls it through {@link readAt}, {@link existsAt}, {@link createAt} and {@link writeAt} in its
+   * operations on one object. Only a composite key whose fields hold the separator or `%` has two possible entries,
+   * and costs a read of them. The entry may hold the record of another key by the time of the write: see
+   * {@link storedKeyFields}.
    * @param primaryKey - a primary key, or an object holding its fields
    * @param create - whether the object is about to be created
    * @returns the key to use, `getPrimaryKey()` of which has the storage key as string form
@@ -405,30 +412,121 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     if (former === undefined) {
       return primaryKey;
     }
+    let record: any;
     const holds = async (uid: string): Promise<boolean | undefined> => {
       try {
-        return this.isStoredKey(await this.get(this.keyStoredAt(key, uid)), key);
+        const stored = await this.get(this.keyStoredAt(key, uid));
+        const own = this.isStoredKey(stored, key);
+        if (own) record = stored;
+        return own;
       } catch (err) {
         if (err instanceof ModelNotFoundError) return undefined;
         throw err;
       }
     };
     const atFormer = await holds(former);
-    return this.chooseStorageKey(key, former, atFormer, atFormer ? undefined : await holds(key.toString()), create);
+    const atCanonical = atFormer ? undefined : await holds(key.toString());
+    const located = this.chooseStorageKey(key, former, atFormer, atCanonical, create);
+    return Object.defineProperty(located, LOCATED, { value: { record }, enumerable: false });
   }
 
   /**
-   * {@link locate} for `exists`
-   * @param primaryKey - a primary key
-   * @returns the key, undefined when no entry can hold the record
+   * Read a record: the one `locate()` found and compared for a key with two entries, never what the entry holds after
+   * @param primaryKey - the primary key
+   * @param read - the read of the store, for a key with one entry
+   * @returns the record
+   * @throws ModelNotFoundError when there is none
    */
-  protected async locateExisting(primaryKey: any): Promise<any> {
+  protected async readAt<R>(primaryKey: any, read: (located: any) => Promise<R>): Promise<R> {
+    const located = await this.locate(primaryKey);
+    if (!located[LOCATED]) {
+      return read(located);
+    }
+    if (!located[LOCATED].record) {
+      throw new ModelNotFoundError(located.toString());
+    }
+    return located[LOCATED].record;
+  }
+
+  /**
+   * {@link readAt} for `exists`
+   * @param primaryKey - the primary key
+   * @param exists - the check of the store, for a key with one entry
+   * @returns true when the record exists
+   */
+  protected async existsAt(primaryKey: any, exists: (located: any) => Promise<boolean>): Promise<boolean> {
     try {
-      return await this.locate(primaryKey);
+      const located = await this.locate(primaryKey);
+      return located[LOCATED] ? located[LOCATED].record !== undefined : await exists(located);
     } catch (err) {
-      if (err instanceof ModelNotFoundError) return undefined;
+      if (err instanceof ModelNotFoundError) return false;
       throw err;
     }
+  }
+
+  /**
+   * Write an existing record where `locate()` finds it
+   *
+   * The write has to hold the {@link storedKeyFields} in its own condition. When it fails, the record is looked up
+   * once more: it is written where it is now, unless that is the same entry or it is gone.
+   * @param primaryKey - the primary key, or an object holding its fields
+   * @param write - the conditional write of the store
+   * @returns the result of the write
+   */
+  protected async writeAt<R>(primaryKey: any, write: (located: any) => Promise<R>): Promise<R> {
+    return this.retryAt(primaryKey, write, false);
+  }
+
+  /**
+   * {@link writeAt} for a new record: the write has to fail when the entry is taken
+   * @param item - the record
+   * @param write - the write of the store
+   * @returns the result of the write
+   */
+  protected async createAt<R>(item: any, write: (located: any) => Promise<R>): Promise<R> {
+    return this.retryAt(item, write, true);
+  }
+
+  /**
+   * Implement {@link writeAt} and {@link createAt}
+   * @param primaryKey - the primary key, or an object holding its fields
+   * @param write - the write of the store
+   * @param create - whether the record is about to be created
+   * @returns the result of the write
+   */
+  private async retryAt<R>(primaryKey: any, write: (located: any) => Promise<R>, create: boolean): Promise<R> {
+    const located = await this.locate(primaryKey, create);
+    try {
+      return await write(located);
+    } catch (err) {
+      if (!located[LOCATED]) throw err;
+      const again = await this.locate(primaryKey, create).catch(() => undefined);
+      if (!again || again.toString() === located.toString() || !(create || again[LOCATED].record)) throw err;
+      return write(again);
+    }
+  }
+
+  /**
+   * The key fields the entry of a located key has to hold for a write to apply, as its record stores them
+   * @param located - the key given by {@link writeAt}
+   * @returns the values by field, in their JSON form, empty for a key with one entry
+   */
+  protected storedKeyFields(located: any): Record<string, any> {
+    if (!located[LOCATED]) {
+      return {};
+    }
+    const holder = located[LOCATED].record ?? located;
+    return JSON.parse(JSON.stringify(Object.fromEntries(this.pks.map(field => [field, holder[field]]))));
+  }
+
+  /**
+   * {@link storedKeyFields} for a store that checks the entry it read in the same transaction
+   * @param located - the key given by {@link writeAt}
+   * @param stored - reads the object the entry holds
+   * @returns false when the entry holds the record of another key
+   */
+  protected holdsLocated(located: any, stored: () => any): boolean {
+    return !located[LOCATED] || this.isStoredKey(stored(), located);
   }
 
   /**

@@ -180,6 +180,49 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
   }
 
   @test
+  async writesCheckKeyFieldsAsStored() {
+    const client = this.client();
+    const queries: string[] = [];
+    const counted = {
+      query: (q: string, values?: any[]) => {
+        queries.push(q);
+        return client.query(q, values);
+      }
+    };
+    const repo = new SQLRepository<any>(
+      JoinedKeyRecord as any,
+      ["first", "second"],
+      counted as any,
+      "smoke_idents",
+      undefined,
+      undefined,
+      undefined,
+      new SQLiteDialect()
+    );
+    // A number, a boolean and an array are compared in the form the row holds
+    for (const second of [12, true, [1, 2]]) {
+      const key: any = { first: "a_b", second };
+      await repo.create(new JoinedKeyRecord({ ...key, count: 1 }));
+      await repo.incrementAttributes(key, ["count"]);
+      await repo.patch(key, { label: "l" });
+      const { rows } = await client.query("SELECT data FROM smoke_idents");
+      assert.deepStrictEqual(
+        rows.map((row: any) => JSON.parse(row.data)),
+        [{ first: "a_b", second, count: 2, label: "l" }]
+      );
+      await client.query("DELETE FROM smoke_idents");
+    }
+    // A key with one form costs one statement and holds no more condition
+    const plain: any = { first: "a", second: "b" };
+    await repo.create(new JoinedKeyRecord({ ...plain, count: 1 }));
+    queries.length = 0;
+    await repo.patch(plain, { count: 2 });
+    await repo.delete(plain);
+    assert.strictEqual(queries.length, 2);
+    assert.ok(!queries.some(q => q.includes("$.first")));
+  }
+
+  @test
   async crudAndWriteConditions() {
     const repo = this.repo();
     await repo.create({ uuid: "a", n: 1, s: "x" });

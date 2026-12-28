@@ -979,7 +979,8 @@ export class MemoryRepository<
     itemWriteConditionField?: any,
     itemWriteCondition?: any
   ): Promise<void> {
-    const obj = (await this.get(primaryKey)) as InstanceType<T>;
+    // Read, check and write without yielding so the condition acts as an atomic compare-and-set
+    const obj = this.getSync(primaryKey);
     (obj as any)[collection] ??= [];
     this.checkItemWriteCondition(
       obj[collection] as Array<any>,
@@ -1007,7 +1008,8 @@ export class MemoryRepository<
     itemWriteConditionField?: any,
     itemWriteCondition?: any
   ): Promise<void> {
-    const obj = (await this.get(primaryKey)) as InstanceType<T>;
+    // Read, check and write without yielding so the condition acts as an atomic compare-and-set
+    const obj = this.getSync(primaryKey);
     const arr = (obj as any)[collection] as Array<any>;
     this.checkItemWriteCondition(
       obj[collection] as Array<any>,
@@ -1028,7 +1030,8 @@ export class MemoryRepository<
     _conditionField?: L | null,
     _condition?: any
   ): Promise<void> {
-    const obj = (await this.get(primaryKey)) as InstanceType<T>;
+    // Read, check and write without yielding so the condition acts as an atomic compare-and-set
+    const obj = this.getSync(primaryKey);
     delete (obj as any)[attribute as string];
     this.storage.set(this.storageKey(primaryKey), this.serialize(this.stampUpdate(obj)));
   }

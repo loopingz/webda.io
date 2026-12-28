@@ -10,25 +10,31 @@ import { DynamoRepository } from "./dynamodb.service.js";
  * @returns the document client
  */
 function fakeClient(items: Map<string, any>): any {
-  const check = (condition: string | undefined, key: string) => {
-    if (condition === undefined) return;
-    if (condition.startsWith("attribute_not_exists") === items.has(key)) {
-      throw new ConditionalCheckFailedException({ message: "condition", $metadata: {} });
-    }
+  const check = (params: any, key: string) => {
+    const { ConditionExpression, ExpressionAttributeNames: names, ExpressionAttributeValues: values } = params;
+    const item = items.get(key);
+    const holds = (ConditionExpression?.split(" AND ") ?? []).every((condition: string) => {
+      if (condition === "attribute_exists(#k)") return item !== undefined;
+      if (condition === "attribute_not_exists(#k)") return item === undefined;
+      const [name, value] = condition.split(" = ");
+      return item !== undefined && item[names[name]] === values[value];
+    });
+    if (!holds) throw new ConditionalCheckFailedException({ message: "condition", $metadata: {} });
   };
   return {
     get: async ({ Key }: any) => ({ Item: structuredClone(items.get(Key.uuid)) }),
-    put: async ({ Item, ConditionExpression }: any) => {
-      check(ConditionExpression, Item.uuid);
-      items.set(Item.uuid, Item);
+    put: async (params: any) => {
+      check(params, params.Item.uuid);
+      items.set(params.Item.uuid, params.Item);
     },
-    delete: async ({ Key }: any) => {
-      items.delete(Key.uuid);
+    delete: async (params: any) => {
+      check(params, params.Key.uuid);
+      items.delete(params.Key.uuid);
     },
     update: async (params: any) => {
-      const { Key, UpdateExpression: update, ExpressionAttributeNames: names, ConditionExpression } = params;
+      const { Key, UpdateExpression: update, ExpressionAttributeNames: names } = params;
       const values = params.ExpressionAttributeValues ?? {};
-      check(ConditionExpression, Key.uuid);
+      check(params, Key.uuid);
       const item = items.get(Key.uuid);
       let match: RegExpMatchArray | null;
       if ((match = update.match(/^SET (#\w+) = list_append/))) {
@@ -57,6 +63,18 @@ class DynamoFormerKeysTest {
       write: async (uuid, record) => items.set(uuid, { ...record, uuid }),
       has: async uuid => items.has(uuid)
     });
+    // The stored type is rewritten under the same condition, a key with one form is patched and deleted as before
+    (repo as any).legacyTypeRewrites = () => ({ old: "Test/New" });
+    for (const [uuid, key] of [
+      ["a_b_c", { first: "a_b", second: "c" }],
+      ["a_b", { first: "a", second: "b" }]
+    ] as [string, any][]) {
+      items.set(uuid, { ...key, uuid, __type: "old" });
+      await repo.patch(key, { count: 1 });
+      assert.strictEqual(items.get(uuid).__type, "Test/New");
+      await repo.delete(key);
+      assert.strictEqual(items.size, 0);
+    }
     assert.strictEqual(repo.toItem(new JoinedKeyRecord({ first: "a_b", second: "c" })).uuid, "a%5Fb_c");
   }
 }

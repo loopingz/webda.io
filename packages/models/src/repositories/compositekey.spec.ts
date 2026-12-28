@@ -1,6 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { Model } from "../model.model.js";
+import { ModelNotFoundError } from "../errors.js";
 import { JunctionLink } from "../relations.js";
 import { MemoryRepository } from "./memory.js";
 import { registerRepository } from "./hooks.js";
@@ -177,28 +178,76 @@ class CompositePrimaryKeyTest {
       has: async (uid: string) => storage.has(uid)
     };
     await checkFormerKeys(new MemoryRepository(JoinedKeyRecord as any, ["first", "second"], "_", storage), options);
-    // A store that reads and writes in separate steps uses `locate()`
+    // A store that looks up and writes in separate steps holds the key in its write
     class Stepped extends MemoryRepository<any> {
+      uid(located: any): string {
+        return this.getPrimaryKey(located).toString();
+      }
+      stored(located: any): any {
+        const raw = storage.get(this.uid(located));
+        if (!raw) throw new ModelNotFoundError(this.uid(located));
+        return this.deserialize(raw);
+      }
       async get(key: any) {
-        return super.get(await this.locate(key));
+        return this.readAt(key, async located => this.stored(located));
       }
       async exists(key: any) {
-        const found = await this.locateExisting(key);
-        return found !== undefined && storage.has(found.toString());
+        return this.existsAt(key, async located => storage.has(this.uid(located)));
       }
-      async patch(key: any, data: any) {
-        return super.patch(await this.locate(key), data);
+      async patch(key: any, data: any, field?: any, condition?: any) {
+        await this.writeAt(key, async located => {
+          if (!this.holdsLocated(located, () => this.stored(located))) throw new ModelNotFoundError(this.uid(located));
+          await super.patch(located, data, field, condition);
+        });
       }
-      async delete(key: any) {
-        return super.delete(await this.locate(key));
+      async delete(key: any, field?: any, condition?: any) {
+        await this.writeAt(key, async located => {
+          const stored = this.stored(located);
+          for (const [name, value] of Object.entries(this.storedKeyFields(located))) {
+            if (stored[name] !== value) throw new ModelNotFoundError(this.uid(located));
+          }
+          await super.delete(located, field, condition);
+        });
       }
       async create(data: any) {
-        await this.locate(data, true);
-        return super.create(data);
+        return this.createAt(data, async located => {
+          if (storage.has(this.uid(located))) throw new Error("Already exists");
+          storage.set(this.uid(located), this.serialize(data));
+          return data;
+        });
       }
     }
     const stepped = new Stepped(JoinedKeyRecord as any, ["first", "second"], "_", storage);
     await checkFormerKeys(stepped, options);
+    // A key with one form, and a record that does not exist
+    const plain: any = { first: "a", second: "b" };
+    assert.strictEqual(await stepped.exists(plain), false);
+    await assert.rejects(() => stepped.delete(plain), /not found/i);
+    await stepped.create(new JoinedKeyRecord(plain));
+    assert.strictEqual(await stepped.exists(plain), true);
+    await stepped.patch(plain, { count: 1 });
+    await stepped.delete(plain);
+    await assert.rejects(
+      () =>
+        (stepped as any).writeAt({ first: "a_b", second: "c" }, async (located: any) => {
+          assert.deepStrictEqual((stepped as any).storedKeyFields(located), { first: "a_b", second: "c" });
+          throw new Error("refused");
+        }),
+      /refused/
+    );
+    // The entry taken and no other one free: the first refusal is the answer
+    const own: any = { first: "a_b", second: "c" };
+    await stepped.create(new JoinedKeyRecord(own));
+    await assert.rejects(
+      () =>
+        (stepped as any).writeAt(own, async () => {
+          storage.set("a_b_c", JSON.stringify({ first: "a", second: "b_c" }));
+          storage.set("a%5Fb_c", JSON.stringify({ first: "a%5Fb", second: "c" }));
+          throw new Error("refused");
+        }),
+      /refused/
+    );
+    storage.clear();
     stepped.deserialize = () => {
       throw new Error("broken");
     };

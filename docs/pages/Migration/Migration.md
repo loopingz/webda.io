@@ -351,7 +351,12 @@ it) now escapes, inside each field, the characters of the separator and `%`: `("
   whose own key fields are the ones asked for. A record stored under its former form is read, updated and deleted
   there, and a new record is created there too, so instances of both versions can run on the same store. When the former
   form already belongs to another key, the escaped form is used: instances of the previous version do not see that
-  record. Such a key costs one or two more reads per operation.
+  record. Such a key costs one or two more reads per operation, and its writes hold the key fields in their
+  condition: a record of another key written meanwhile under the same former form is never changed, deleted or
+  returned. A write that finds another record looks its own up once more, then fails as for a missing or changed one.
+- A store of your own that extends `MemoryRepository` or `AbstractRepository` gets this through `readAt()`,
+  `existsAt()`, `createAt()` and `writeAt()`, with `storedKeyFields()` in the condition of its writes. Run
+  `checkFormerKeys()` (`@webda/core/lib/test`) on it.
 - What is named or bound with the string form does change for those records, and is not found under the former one:
   - links to them stored as a string: `50%_x` is still read, `john_doe_x` is not, and `ModelRelated` and `@OnDelete`
     compare the new form;

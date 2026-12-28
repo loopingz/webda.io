@@ -715,4 +715,107 @@ export async function checkFormerKeys(repo: Repository<any>, options: FormerKeys
     assert.strictEqual((await repo.get(key as any)).count, 1);
     await repo.delete(key as any);
   }
+  await checkFormerKeyRaces(repo);
+}
+
+/**
+ * Check that no operation reaches the record of another key, stored under the shared former string form after the
+ * operation looked its own record up and before it wrote
+ *
+ * The other record is written at this very moment, through `locate()`. A store that looks up and writes in one step
+ * does not call it: the other record is then written after the operation.
+ * @param repo - the repository of the store for {@link JoinedKeyRecord}, empty
+ */
+async function checkFormerKeyRaces(repo: any): Promise<void> {
+  const own: any = { first: "a_b", second: "c" };
+  const other: any = { first: "a", second: "b_c" };
+  // Both records hold the same values: a condition of the caller holds on both
+  const values = () => ({ count: 1, label: "l", tags: ["x", "y"] });
+  const plain = async (key: any) => JSON.parse(JSON.stringify(await repo.get(key)));
+  /**
+   * Run an operation while the storage changes
+   * @param run - the operation
+   * @param change - the change, once the record is looked up
+   * @returns the outcome of the operation, and whether the change took place inside it
+   */
+  const during = async (
+    run: () => Promise<any>,
+    change: () => Promise<unknown>
+  ): Promise<{ outcome: PromiseSettledResult<any>; inside: boolean }> => {
+    let pending = true;
+    let depth = 0;
+    const once = async () => {
+      if (pending) {
+        pending = false;
+        await change();
+      }
+    };
+    const { locate } = repo;
+    repo.locate = async (...args: any[]) => {
+      depth++;
+      try {
+        return await locate.apply(repo, args);
+      } finally {
+        if (--depth === 0) await once();
+      }
+    };
+    try {
+      const [outcome] = await Promise.allSettled([run()]);
+      const inside = !pending;
+      await once();
+      return { outcome, inside };
+    } finally {
+      delete repo.locate;
+    }
+  };
+  const operations: Record<string, () => Promise<any>> = {
+    get: () => repo.get(own),
+    exists: () => repo.exists(own),
+    update: () => repo.update(new JoinedKeyRecord({ ...own, count: 5 })),
+    updatePlain: () => repo.update({ ...own, count: 5 }),
+    updateCondition: () => repo.update(new JoinedKeyRecord({ ...own, count: 5 }), "count", 1),
+    patch: () => repo.patch(own, { count: 5 }),
+    patchCondition: () => repo.patch(own, { count: 5 }, "count", 1),
+    increment: () => repo.incrementAttributes(own, ["count"]),
+    removeAttribute: () => repo.removeAttribute(own, "label"),
+    removeAttributeCondition: () => repo.removeAttribute(own, "label", "count", 1),
+    append: () => repo.upsertItemToCollection(own, "tags", "b"),
+    replaceItem: () => repo.upsertItemToCollection(own, "tags", "b", 0),
+    deleteItem: () => repo.deleteItemFromCollection(own, "tags", 0),
+    delete: () => repo.delete(own),
+    deleteCondition: () => repo.delete(own, "count", 1)
+  };
+  for (const [name, run] of Object.entries(operations)) {
+    for (const back of [false, true]) {
+      const message = `${name}, own record ${back ? "created again" : "deleted"}`;
+      await repo.create(new JoinedKeyRecord({ ...own, ...values() }));
+      const { outcome, inside } = await during(run, async () => {
+        if (await repo.exists(own)) await repo.delete(own);
+        await repo.create(new JoinedKeyRecord({ ...other, ...values() }));
+        if (back) await repo.create(new JoinedKeyRecord({ ...own, ...values() }));
+      });
+      assert.deepStrictEqual(await plain(other), { ...other, ...values() }, message);
+      if (name === "get" && outcome.status === "fulfilled") {
+        assert.strictEqual(outcome.value.first, own.first, message);
+      }
+      assert.ok(!back || outcome.status === "fulfilled", message);
+      // Looked up again, the operation applies to the record where it is now
+      const deleted = inside && ["delete", "deleteCondition"].includes(name);
+      assert.strictEqual(await repo.exists(own), back && !deleted, message);
+      if (back && inside && name.startsWith("patch")) {
+        assert.strictEqual((await repo.get(own)).count, 5, message);
+      }
+      if (await repo.exists(own)) await repo.delete(own);
+      await repo.delete(other);
+    }
+  }
+  // The place a new record was about to take is taken: it goes to the other one
+  await during(
+    () => repo.create(new JoinedKeyRecord({ ...own, ...values() })),
+    () => repo.create(new JoinedKeyRecord({ ...other, ...values() }))
+  );
+  assert.deepStrictEqual(await plain(own), { ...own, ...values() });
+  assert.deepStrictEqual(await plain(other), { ...other, ...values() });
+  await repo.delete(own);
+  await repo.delete(other);
 }

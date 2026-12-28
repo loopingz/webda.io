@@ -235,14 +235,16 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     throw error;
   }
   /**
-   * Read a Cosmos document or raise the store not-found error.
+   * Read a Cosmos document or raise the store not-found error, also for the document of another key stored under the
+   * same former string form.
    * @param primaryKey - Model primary key
    * @returns The read result
    */
   protected async read(primaryKey: any): Promise<CosmosDocument> {
     try {
       const { resource } = await this.item(primaryKey).read<CosmosDocument>();
-      if (!resource) throw new StoreNotFoundError(primaryKey, this.container().id);
+      if (!resource || !this.holdsLocated(primaryKey, () => this.fromDocument(resource)))
+        throw new StoreNotFoundError(primaryKey, this.container().id);
       return resource;
     } catch (error) {
       this.translateError(primaryKey, error);
@@ -254,29 +256,30 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
    * @override
    */
   async get(primaryKey: any): Promise<any> {
-    primaryKey = await this.locate(primaryKey);
-    try {
-      return this.fromDocument(await this.read(primaryKey));
-    } catch (error) {
-      // Same error as every repository on a missing key
-      if (error instanceof StoreNotFoundError) throw new ModelNotFoundError(String(this.getPrimaryKey(primaryKey)));
-      throw error;
-    }
+    return this.readAt(primaryKey, async located => {
+      try {
+        return this.fromDocument(await this.read(located));
+      } catch (error) {
+        // Same error as every repository on a missing key
+        if (error instanceof StoreNotFoundError) throw new ModelNotFoundError(String(this.getPrimaryKey(located)));
+        throw error;
+      }
+    });
   }
   /**
    * Perform exists.
    * @override
    */
   async exists(primaryKey: any): Promise<boolean> {
-    primaryKey = await this.locateExisting(primaryKey);
-    if (primaryKey === undefined) return false;
-    try {
-      await this.read(primaryKey);
-      return true;
-    } catch (error) {
-      if (error instanceof StoreNotFoundError) return false;
-      throw error;
-    }
+    return this.existsAt(primaryKey, async located => {
+      try {
+        await this.read(located);
+        return true;
+      } catch (error) {
+        if (error instanceof StoreNotFoundError) return false;
+        throw error;
+      }
+    });
   }
   /**
    * Perform create.
@@ -286,7 +289,7 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     const item = this.buildItem(data);
     if (save) {
       try {
-        await this.container().items.create(this.document(item, await this.locate(item, true)));
+        await this.createAt(item, located => this.container().items.create(this.document(item, located)));
       } catch (error) {
         this.translateError(this.getPrimaryKey(item), error);
       }
@@ -385,19 +388,20 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
    * @override
    */
   async update(data: any, conditionField?: any, condition?: any): Promise<void> {
-    const key = await this.locate(data);
-    const original = await this.read(key);
-    this.checkWriteCondition(data, original, conditionField, condition);
-    const existing = this.fromDocument(original);
-    const clazz = (data instanceof this.model ? data.constructor : existing.constructor) as T;
-    const memory = new MemoryRepository(clazz, this.pks, this.separator);
-    const replacement = this.document((await memory.create(data, false)) as InstanceType<T>, key);
-    if (replacement.id !== original.id) throw new WebdaError.BadRequest("Cannot change a Cosmos primary key");
-    try {
-      await this.item(key).replace(replacement, { accessCondition: { type: "IfMatch", condition: original._etag! } });
-    } catch (error) {
-      this.translateError(data, error);
-    }
+    await this.writeAt(data, async key => {
+      const original = await this.read(key);
+      this.checkWriteCondition(data, original, conditionField, condition);
+      const existing = this.fromDocument(original);
+      const clazz = (data instanceof this.model ? data.constructor : existing.constructor) as T;
+      const memory = new MemoryRepository(clazz, this.pks, this.separator);
+      const replacement = this.document((await memory.create(data, false)) as InstanceType<T>, key);
+      if (replacement.id !== original.id) throw new WebdaError.BadRequest("Cannot change a Cosmos primary key");
+      try {
+        await this.item(key).replace(replacement, { accessCondition: { type: "IfMatch", condition: original._etag! } });
+      } catch (error) {
+        this.translateError(data, error);
+      }
+    });
   }
   /**
    * Perform patch.
@@ -405,40 +409,42 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
    */
   async patch(primaryKey: any, data: any, field?: any, expected?: any): Promise<void> {
     const key = this.getPrimaryKey(primaryKey, true) as Record<string, unknown>;
-    primaryKey = await this.locate(primaryKey);
     if (this.pks.some(name => Object.prototype.hasOwnProperty.call(data, name) && data[name] !== key[name])) {
       throw new WebdaError.BadRequest("Cannot change a Cosmos primary key");
     }
-    await this.mutate(primaryKey, repo => repo.patch(primaryKey, data), field, expected);
+    await this.writeAt(primaryKey, async located => {
+      await this.mutate(located, repo => repo.patch(located, data), field, expected);
+    });
   }
   /**
    * Perform delete.
    * @override
    */
   async delete(primaryKey: any, field?: any, expected?: any): Promise<void> {
-    primaryKey = await this.locate(primaryKey);
-    const original = await this.read(primaryKey);
-    this.checkWriteCondition(primaryKey, original, field, expected);
-    try {
-      await this.item(primaryKey).delete({ accessCondition: { type: "IfMatch", condition: original._etag! } });
-    } catch (error) {
-      this.translateError(primaryKey, error);
-    }
+    await this.writeAt(primaryKey, async located => {
+      const original = await this.read(located);
+      this.checkWriteCondition(located, original, field, expected);
+      try {
+        await this.item(located).delete({ accessCondition: { type: "IfMatch", condition: original._etag! } });
+      } catch (error) {
+        this.translateError(located, error);
+      }
+    });
   }
   /**
    * Perform remove attribute.
    * @override
    */
   async removeAttribute(primaryKey: any, attribute: any, field?: any, expected?: any): Promise<void> {
-    primaryKey = await this.locate(primaryKey);
-    await this.mutate(primaryKey, repo => repo.removeAttribute(primaryKey, attribute), field, expected);
+    await this.writeAt(primaryKey, async located => {
+      await this.mutate(located, repo => repo.removeAttribute(located, attribute), field, expected);
+    });
   }
   /**
    * Perform increment attributes.
    * @override
    */
   async incrementAttributes(primaryKey: any, info: any, field?: any, expected?: any): Promise<Record<string, number>> {
-    primaryKey = await this.locate(primaryKey);
     const entries: [string, number][] = Array.isArray(info)
       ? info.map(entry => (typeof entry === "string" ? [entry, 1] : [entry.property, entry.value ?? 1]))
       : Object.entries(info);
@@ -460,15 +466,17 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
       };
     });
     let updated: Record<string, number> = {};
-    await this.mutate(
-      primaryKey,
-      async repo => {
-        updated = (await repo.incrementAttributes(primaryKey, info)) as Record<string, number>;
-      },
-      field,
-      expected,
-      operations
-    );
+    await this.writeAt(primaryKey, async located => {
+      await this.mutate(
+        located,
+        async repo => {
+          updated = (await repo.incrementAttributes(located, info)) as Record<string, number>;
+        },
+        field,
+        expected,
+        [...operations]
+      );
+    });
     return updated;
   }
   /**
@@ -483,10 +491,11 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     field?: any,
     expected?: any
   ): Promise<void> {
-    primaryKey = await this.locate(primaryKey);
-    await this.mutate(primaryKey, repo =>
-      repo.upsertItemToCollection(primaryKey, collection, item, index, field, expected)
-    );
+    await this.writeAt(primaryKey, async located => {
+      await this.mutate(located, repo =>
+        repo.upsertItemToCollection(located, collection, item, index, field, expected)
+      );
+    });
   }
   /**
    * Perform delete item from collection.
@@ -499,10 +508,9 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     field?: any,
     expected?: any
   ): Promise<void> {
-    primaryKey = await this.locate(primaryKey);
-    await this.mutate(primaryKey, repo =>
-      repo.deleteItemFromCollection(primaryKey, collection, index, field, expected)
-    );
+    await this.writeAt(primaryKey, async located => {
+      await this.mutate(located, repo => repo.deleteItemFromCollection(located, collection, index, field, expected));
+    });
   }
 
   /**

@@ -1,6 +1,7 @@
 import { FieldValue } from "@google-cloud/firestore";
 import { checkFormerKeys, JoinedKeyRecord } from "@webda/core/lib/test";
 import { suite, test } from "@webda/test";
+import * as assert from "node:assert";
 import { FireStoreRepository } from "./firestore.service.js";
 
 /**
@@ -26,7 +27,10 @@ function fakeFirestore(documents: Map<string, any>): any {
       if (documents.has(id)) throw { code: 6 };
       documents.set(id, data);
     },
-    update: async (values: any) => apply(id, values)
+    update: async (values: any) => {
+      if (!documents.has(id)) throw { code: 5 };
+      apply(id, values);
+    }
   });
   return {
     doc: (path: string) => doc(path.split("/").pop()!),
@@ -57,5 +61,11 @@ class FireStoreFormerKeysTest {
       write: async (id, record) => documents.set(id, { ...record }),
       has: async id => documents.has(id)
     });
+    // A key with one form
+    const plain: any = { first: "a", second: "b" };
+    assert.strictEqual(await repo.exists(plain), false);
+    await assert.rejects(() => repo.incrementAttributes(plain, ["count"]), /not found/i);
+    await repo.delete(plain);
+    await assert.rejects(() => repo.delete(plain, "count", 1), /UpdateCondition not met/);
   }
 }

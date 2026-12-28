@@ -86,32 +86,32 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::int + $2)::text::jsonb)::jsonb, '{other}', (COALESCE(data->>'other','0')::int + $3)::text::jsonb)::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$1",
+    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::int + $1)::text::jsonb)::jsonb, '{other}', (COALESCE(data->>'other','0')::int + $2)::text::jsonb)::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$3",
     "values": [
-      "a",
       2,
       -1,
+      "a",
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::int + $2)::text::jsonb)::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$1",
+    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::int + $1)::text::jsonb)::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$2",
     "values": [
-      "a",
       1,
+      "a",
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(data::jsonb, array['files'],COALESCE((data->'files')::jsonb, '[]'::jsonb) || jsonb_build_array($2::jsonb))::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$1",
+    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(data::jsonb, array['files'],COALESCE((data->'files')::jsonb, '[]'::jsonb) || jsonb_build_array($1::jsonb))::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$2",
     "values": [
-      "a",
       "{"name":"l'été.png"}",
+      "a",
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(data::jsonb, array['files'],jsonb_set(COALESCE((data->'files')::jsonb, '[]'::jsonb), '{1}', $2::jsonb)::jsonb), '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$1 AND (data#>>'{files, 1}')::jsonb->>'hash'=$3",
+    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(data::jsonb, array['files'],jsonb_set(COALESCE((data->'files')::jsonb, '[]'::jsonb), '{1}', $1::jsonb)::jsonb), '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$2 AND (data#>>'{files, 1}')::jsonb->>'hash'=$3",
     "values": [
-      "a",
       "{"name":"x"}",
+      "a",
       "h2",
     ],
   },
@@ -136,17 +136,17 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::int + $2)::text::jsonb)::jsonb WHERE uuid=$1",
+    "q": "UPDATE animals SET data = jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::int + $1)::text::jsonb)::jsonb WHERE uuid=$2",
     "values": [
-      "a",
       2,
+      "a",
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(data::jsonb, array['files'],COALESCE((data->'files')::jsonb, '[]'::jsonb) || jsonb_build_array($2::jsonb))::jsonb WHERE uuid=$1",
+    "q": "UPDATE animals SET data = jsonb_set(data::jsonb, array['files'],COALESCE((data->'files')::jsonb, '[]'::jsonb) || jsonb_build_array($1::jsonb))::jsonb WHERE uuid=$2",
     "values": [
-      "a",
       "{"name":"x"}",
+      "a",
     ],
   },
   {

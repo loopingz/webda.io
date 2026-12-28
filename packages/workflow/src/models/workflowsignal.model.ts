@@ -31,6 +31,10 @@ export default class WorkflowSignal extends CoreModel {
    */
   senderIdent?: string;
   /**
+   * Whether the sender has a user object: the signal is then ignored once that user is deleted
+   */
+  senderHadUser?: boolean;
+  /**
    * Sent by the system
    */
   system?: boolean;

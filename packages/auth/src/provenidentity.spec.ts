@@ -19,6 +19,9 @@ import { signEmailToken } from "./email/tokens.js";
 
 const rejectsWith = (fn: () => Promise<unknown>, code: string) => assert.rejects(fn, (err: any) => err.code === code);
 
+/** The client asks to add the identity to the logged user */
+const LINK = { link: true };
+
 const google = (uid: string, email: string, emailVerified = true) => ({
   provider: "google",
   providerUid: uid,
@@ -137,6 +140,7 @@ class ProvenIdentityTest extends EmailTest {
       user.keys.devices = [{ id: "d", name: "d", createdAt: 1 }];
       await user.save();
     });
+    ctx.getSession().markMfaVerified(["totp"]);
     return { ctx, uuid: reg.user.uuid, accessToken: reg.accessToken };
   }
 
@@ -164,6 +168,7 @@ class ProvenIdentityTest extends EmailTest {
       user.keys.publicKeys = [{ kid: "k", alg: "ECDH-ES+A256GCM", jwk: {}, createdAt: 1 }];
       await user.save();
     });
+    ctx.getSession().markMfaVerified(["totp"]);
     return { ctx, uuid, first, proven };
   }
 
@@ -271,7 +276,7 @@ class ProvenIdentityTest extends EmailTest {
       { email: "kept@x.com", password: "longenough", token: this.tokenOf(this.lastMailUrl()) },
       ctx
     );
-    await this.inContext(ctx, () => this.auth.complete(google("kept-sub", "kept@gmail.com")));
+    await this.inContext(ctx, () => this.auth.complete(google("kept-sub", "kept@gmail.com"), LINK));
     this.events = [];
     this.email.getParameters().throttle.resendDelay = -1;
     await this.tick();
@@ -438,7 +443,7 @@ class ProvenIdentityTest extends EmailTest {
     const email = "vouched@x.com";
     const holder = await this.holder(email, "vouched-other");
     const ctx = holder.ctx;
-    const linked: any = await this.inContext(ctx, () => this.auth.complete(google("vouched-sub", email)));
+    const linked: any = await this.inContext(ctx, () => this.auth.complete(google("vouched-sub", email), LINK));
     assert.strictEqual(linked.accountReset, undefined);
     assert.ok((await this.ident(email)).isVerified());
     // Without second factor, for the logins below
@@ -603,7 +608,9 @@ class ProvenIdentityTest extends EmailTest {
     // Somebody opened the account with the usual password of the owner, and added an identity
     const holder = await this.ctx();
     await this.op("Auth.Email.Register", { email, password: "holder-password" }, holder);
-    await this.inContext(holder, () => this.auth.complete(google("known-holder", "known-holder@gmail.com", false)));
+    await this.inContext(holder, () =>
+      this.auth.complete(google("known-holder", "known-holder@gmail.com", false), LINK)
+    );
     const owner = await this.ctx();
     await this.op("Auth.Email.Login", { email, password: "holder-password" }, owner);
     await this.op("Auth.Email.StartVerification", { email }, owner);
@@ -848,7 +855,7 @@ class ProvenIdentityTest extends EmailTest {
 
       // Owner, provider: linking an identity that vouches for the address proves it
       a = await make();
-      await this.inContext(a.ctx, () => this.auth.complete(google(`self${n}`, a.first)));
+      await this.inContext(a.ctx, () => this.auth.complete(google(`self${n}`, a.first), LINK));
       assert.deepStrictEqual(await this.stateOf(a.uuid), {
         ...verified,
         idents: ["google+", ...verified.idents].sort()
@@ -892,7 +899,13 @@ class ProvenIdentityTest extends EmailTest {
     await release();
     // An account deleted since: nothing to say to who receives the mails
     const reg: any = await this.op("Auth.Email.Register", { email: "ghost@x.com", password: "longenough" });
-    await runAsSystem(() => User.ref(reg.user.uuid).delete());
+    const left = await this.ident("ghost@x.com");
+    await runAsSystem(async () => {
+      await User.ref(reg.user.uuid).delete();
+      // The deletion takes the idents away: an earlier version left them
+      assert.strictEqual(await this.ident("ghost@x.com"), undefined);
+      await left.getRepository().create(left);
+    });
     const { replacements } = await this.registerMail("ghost@x.com");
     assert.deepStrictEqual([replacements.accountExists, replacements.otherAccount], [false, false]);
   }
@@ -917,13 +930,13 @@ class ProvenIdentityTest extends EmailTest {
       assert.strictEqual(again.getSession().userId, holder.uuid);
       return { email, holder };
     };
-    const complete = (identity: any) => (h: any) => this.inContext(h.ctx, () => this.auth.complete(identity));
+    const complete = (identity: any) => (h: any) => this.inContext(h.ctx, () => this.auth.complete(identity, LINK));
     // Another address of the provider, vouched for or not
     await link(complete(google("whole-a", "whole-a@gmail.com")), ["email-", "email+", "google+"]);
     await link(complete(google("whole-b", "whole-b@gmail.com", false)), ["email-", "google-"]);
     // The same address
     await link(
-      (h, email) => this.inContext(h.ctx, () => this.auth.complete(google("whole-c", email))),
+      (h, email) => this.inContext(h.ctx, () => this.auth.complete(google("whole-c", email), LINK)),
       ["email+", "google+"]
     );
     await link(
@@ -952,7 +965,7 @@ class ProvenIdentityTest extends EmailTest {
     const ctx = await this.ctx();
     await this.op("Auth.Email.Register", { email: "recent@x.com", password: "longenough" }, ctx);
     const complete = (sub: string, startedAt?: number) =>
-      this.inContext(ctx, () => this.auth.complete(google(sub, `${sub}@gmail.com`), { startedAt }));
+      this.inContext(ctx, () => this.auth.complete(google(sub, `${sub}@gmail.com`), { startedAt, link: true }));
     await complete("recent-a");
     // A link ends in the session that asked for it: the cookie keeps its login time
     const first = await this.reload(ctx);
@@ -995,7 +1008,7 @@ class ProvenIdentityTest extends EmailTest {
     const email = "distrust@x.com";
     const ctx = await this.ctx();
     await this.op("Auth.Email.Register", { email, password: "holder-password" }, ctx);
-    await this.inContext(ctx, () => this.auth.complete(google("distrust-sub", email)));
+    await this.inContext(ctx, () => this.auth.complete(google("distrust-sub", email), LINK));
     await runAsSystem(async () => (await this.ident(email)).ref().patch({ verifiedAt: null } as any));
     assert.ok(await runAsSystem(async () => this.auth.isProven(await this.ident(email))));
     const provider: any = (this.auth as any).getProvider("google");
@@ -1056,7 +1069,7 @@ class ProvenIdentityTest extends EmailTest {
     const ctx = await this.ctx();
     await this.op("Auth.Email.Register", { email: "usual@x.com", password: "longenough" }, ctx);
     const token = this.tokenOf(this.lastMailUrl());
-    await this.inContext(ctx, () => this.auth.complete(google("usual-sub", "usual@gmail.com")));
+    await this.inContext(ctx, () => this.auth.complete(google("usual-sub", "usual@gmail.com"), LINK));
     // The link received at the registration proves the address, without any other change
     const follow = async (session: any, token: string) => {
       const c: any = Object.assign(session, { parameter: () => token });
@@ -1148,7 +1161,7 @@ class ProvenIdentityTest extends EmailTest {
     // Then it is linked to the other account
     const kept = await this.ctx();
     await this.op("Auth.Email.Login", { email, password: "longenough" }, kept);
-    const linked: any = await this.inContext(kept, () => this.auth.complete(google("moved-sub", email)));
+    const linked: any = await this.inContext(kept, () => this.auth.complete(google("moved-sub", email), LINK));
     assert.strictEqual(linked.status, "ok");
     assert.notStrictEqual(kept.getSession().userId, uuid);
     // The address of no other account: nobody would open this one again

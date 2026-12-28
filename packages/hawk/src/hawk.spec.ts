@@ -4,6 +4,7 @@ import { vi } from "vitest";
 import {
   HttpContext,
   HttpMethodType,
+  registerUserResolver,
   useCrypto,
   useDynamicService,
   useRegistry,
@@ -638,5 +639,41 @@ class HawkServiceTest extends WebdaApplicationTest {
     this.context.setExtension("HawkReviewed", true);
     await test.checkRequest(this.context);
     await test.stop();
+  }
+
+  @test
+  async keyEndsWithItsOwner() {
+    const users = new Set(["alice"]);
+    registerUserResolver({ resolve: async (id: string) => (users.has(id) ? { id } : undefined) } as any);
+    const check = async () => {
+      const { context } = await this.signedContext({ method: "GET" });
+      return this.checkRequest(context);
+    };
+    try {
+      // An owner that was never seen: the application keeps no user object
+      const owned = async (owner: string) => {
+        this.key.setOwner(owner as any);
+        await this.key.save();
+      };
+      await owned("bob");
+      assert.strictEqual(await check(), true);
+      // Seen at the first use, whatever the age of the key
+      await owned("alice");
+      assert.strictEqual(await check(), true);
+      assert.strictEqual((await ApiKey.ref("mykey").get()).hadUser, true);
+      assert.strictEqual(await check(), true);
+      users.clear();
+      await assert.rejects(check, /owner of the key does not exist anymore/);
+    } finally {
+      registerUserResolver(undefined);
+    }
+    // or when it is created
+    const session = (await this.newContext()) as WebContext;
+    session.newSession().login("alice", "alice-ident");
+    session.getSession().hadUser = true;
+    const created = new ApiKey({ hadUser: false });
+    created.prepareCreate(session);
+    assert.strictEqual(created.hadUser, true);
+    assert.deepStrictEqual(ApiKey.getProtectedAttributes(), ["_user", "hadUser"]);
   }
 }

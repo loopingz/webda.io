@@ -209,6 +209,12 @@ export class Session {
   sid?: string;
 
   /**
+   * Whether the user was seen in the user store since the login: such a session ends with its user. Undefined for an
+   * application that keeps no object for its users
+   */
+  hadUser?: boolean;
+
+  /**
    * Operation globs the bearer token is restricted to (OAuth scope); undefined means unrestricted. Never set on
    * cookie sessions.
    */
@@ -256,6 +262,7 @@ export class Session {
     this.mfaVerifications = options.mfaVerifications ?? {};
     this.authAt = Date.now();
     delete this.firstSeenAt;
+    delete this.hadUser;
     this.sid = getUuid("base64");
   }
   /**
@@ -298,6 +305,7 @@ export class Session {
     delete this.authAt;
     delete this.firstSeenAt;
     delete this.sid;
+    delete this.hadUser;
     delete this.scopes;
     delete this.clientId;
   }

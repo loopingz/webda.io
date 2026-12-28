@@ -104,6 +104,7 @@ class OAuthProviderTest extends AuthTest {
    * @param params - query parameters
    * @param https - https request
    * @param prefix - path prefix of the deployment (API Gateway stage, path-stripping proxy)
+   * @param sent - request headers
    * @param host - host of the request
    * @returns the redirect
    */
@@ -113,6 +114,7 @@ class OAuthProviderTest extends AuthTest {
     params: any = {},
     https: boolean = false,
     prefix: string = "",
+    sent: Record<string, string> = {},
     host: string = "localhost"
   ): Promise<RouteResult> {
     const path = `${prefix}${method === "login" ? "/auth/fake" : "/auth/fake/callback"}`;
@@ -121,14 +123,10 @@ class OAuthProviderTest extends AuthTest {
       .filter(([k]) => path.startsWith(browser.paths[k] ?? "/"))
       .map(([k, v]) => `${k}=${v}`)
       .join("; ");
-    const http = new HttpContext(
-      host,
-      "GET",
-      path,
-      https ? "https" : "http",
-      https ? 443 : 80,
-      cookie ? { cookie } : {}
-    );
+    const http = new HttpContext(host, "GET", path, https ? "https" : "http", https ? 443 : 80, {
+      ...sent,
+      ...(cookie ? { cookie } : {})
+    });
     if (prefix) http.setPrefix(prefix);
     const call = await this.newWebContext<WebContext>(http);
     call.setSession(browser.ctx.getSession());
@@ -136,14 +134,16 @@ class OAuthProviderTest extends AuthTest {
     await this.inContext(call, () => (this.fake as any)[method](call));
     browser.ctx.setSession(call.getSession());
     assert.ok([302, 503].includes(call.statusCode), `${method} must redirect, or show the page of a server not set up`);
-    const set = (call.getResponseCookies() as any)?.[COOKIE];
+    const cookies = call.getResponseCookies() as any;
+    const name = Object.keys(cookies ?? {}).find(k => k.endsWith(COOKIE));
+    const set = cookies?.[name];
     if (set) {
       if (set.value && set.options.maxAge > 0) {
-        browser.jar[COOKIE] = set.value;
-        browser.paths[COOKIE] = set.options.path;
-      } else if (set.options.path === browser.paths[COOKIE]) {
+        browser.jar[name] = set.value;
+        browser.paths[name] = set.options.path;
+      } else if (set.options.path === browser.paths[name]) {
         // A clearing cookie only replaces the cookie of the same path
-        delete browser.jar[COOKIE];
+        delete browser.jar[name];
       }
     }
     const headers = call.getResponseHeaders();
@@ -160,10 +160,19 @@ class OAuthProviderTest extends AuthTest {
    * Start a login
    * @param browser - browser
    * @param redirect - optional redirect parameter
+   * @param link - optional link parameter
    * @returns the authorization url parameters
    */
-  async start(browser: Browser, redirect?: string): Promise<Record<string, string>> {
-    const { location } = await this.route(browser, "login", redirect ? { redirect } : {});
+  async start(browser: Browser, redirect?: string, link?: string): Promise<Record<string, string>> {
+    const from = { "sec-fetch-site": "same-origin" };
+    const { location } = await this.route(
+      browser,
+      "login",
+      { ...(redirect ? { redirect } : {}), link },
+      false,
+      "",
+      from
+    );
     assert.ok(location.startsWith("https://idp.example/authorize?"), location);
     return query(location);
   }
@@ -198,7 +207,7 @@ class OAuthProviderTest extends AuthTest {
     assert.ok(q.nonce && q.nonce.length >= 16);
     assert.strictEqual(res.headers["Cache-Control"], "no-store");
     // Dedicated short-lived cookie, encrypted
-    assert.strictEqual(res.cookie.name, COOKIE);
+    assert.strictEqual(res.cookie.name, `__Secure-${COOKIE}`);
     assert.strictEqual(res.cookie.options.httpOnly, true);
     assert.strictEqual(res.cookie.options.secure, true);
     assert.strictEqual(res.cookie.options.sameSite, "lax");
@@ -493,7 +502,7 @@ class OAuthProviderTest extends AuthTest {
       const back = await this.route(browser, "callback", { code: "sub30,,0", state: q.state }, true, "/prod");
       assert.strictEqual(back.location, "https://app.example.com/after", redirectUri);
       assert.strictEqual(back.cookie.options.path, "/prod/auth/fake/callback", "cleared on the same path");
-      assert.strictEqual(browser.jar[COOKIE], undefined);
+      assert.deepStrictEqual(browser.jar, {});
       assert.ok(browser.ctx.getSession().isLogged());
     }
   }
@@ -501,11 +510,11 @@ class OAuthProviderTest extends AuthTest {
   @test
   async theCallbackIsNeverBuiltFromTheHostOfTheRequest() {
     const login = async (host: string) =>
-      this.route(await this.browser(), "login", { redirect: "https://app.example.com/after" }, true, "", host);
+      this.route(await this.browser(), "login", { redirect: "https://app.example.com/after" }, true, "", {}, host);
     // The user is told, without the reason nor the address
     for (const host of ["other.example.com", "[::1", "other.example.com, localhost"]) {
       const refused = await login(host);
-      const callback = await this.route(await this.browser(), "callback", { code: "x" }, true, "", host);
+      const callback = await this.route(await this.browser(), "callback", { code: "x" }, true, "", {}, host);
       for (const res of [refused, callback]) {
         assert.strictEqual(res.location, undefined);
         assert.strictEqual(res.cookie, undefined, "no login is started");
@@ -525,7 +534,7 @@ class OAuthProviderTest extends AuthTest {
       query((await login("other.example.com")).location).redirect_uri,
       "https://api.example.com/auth/fake/callback"
     );
-    assert.doesNotMatch(await this.logsOf(() => this.fake.init()), /'redirect_uri' is not set/);
+    assert.doesNotMatch(await this.logsOf(() => this.fake.init()), /'redirect_uri' of .* is not set/);
   }
 
   @test
@@ -664,13 +673,13 @@ class OAuthProviderTest extends AuthTest {
     const end = async (q: any) =>
       (await this.route(browser, "callback", { code: "sub-link,link2@x.com,1", state: q.state })).location;
     // Another session, even of the same user
-    let q = await this.start(browser);
+    let q = await this.start(browser, undefined, "1");
     session.authAt += 1;
     assert.strictEqual(await end(q), `${KO}?reason=STATE_MISMATCH`);
     // A session that did not log in recently
     const { authAt } = session;
     session.authAt = Date.now() - 3600_000;
-    q = await this.start(browser);
+    q = await this.start(browser, undefined, "1");
     assert.strictEqual(await end(q), `${KO}?reason=REAUTHENTICATION_REQUIRED`);
     assert.ok(!(await linked()));
     // It logs in again with an identity it has
@@ -678,7 +687,7 @@ class OAuthProviderTest extends AuthTest {
     const back = await this.route(browser, "callback", { code: "link1,link1@x.com,1", state: q.state });
     assert.strictEqual(back.location, OK);
     browser.ctx.getSession().authAt = authAt;
-    q = await this.start(browser);
+    q = await this.start(browser, undefined, "1");
     assert.strictEqual(await end(q), OK);
     assert.ok(await linked());
     assert.strictEqual(browser.ctx.getSession().userId, user.uuid);
@@ -781,38 +790,100 @@ class OAuthProviderTest extends AuthTest {
   }
 
   @test
-  async tokenOperationNeverLinksImplicitly() {
+  async tokenOperationOnlyLinksWhenAsked() {
     // Logged in as A
     const ctx = await this.ctx();
     const a: any = await this.op("Auth.Fake.Token", { token: "a1,,0" }, ctx);
     const userA = a.user.uuid;
-    assert.strictEqual(ctx.getCurrentUserId(), userA);
-    // B's identity owned by another user: refused, the session stays A's
     const b: any = await this.op("Auth.Fake.Token", { token: "b1,,0" });
-    await assert.rejects(() => this.op("Auth.Fake.Token", { token: "b1,,0" }, ctx), {
-      code: "IDENT_LINKED_ELSEWHERE"
-    });
+    const link = (token: string, target = ctx, headers = {}) =>
+      this.op<any>("Auth.Fake.Token", { token, link: true }, target, {
+        "content-type": "application/json",
+        ...headers
+      });
+    // B's identity is not moved to A, the session stays A's
+    await assert.rejects(() => link("b1,,0"), { code: "IDENT_LINKED_ELSEWHERE" });
+    await assert.rejects(() => link("l1,,0", ctx, { "sec-fetch-site": "cross-site" }), { code: "FORBIDDEN" });
+    await assert.rejects(() => link("l1,,0", ctx, { origin: "https://evil.example" }), { code: "FORBIDDEN" });
+    await assert.rejects(async () => link("l1,,0", await this.ctx()), { code: "UNAUTHORIZED" });
     assert.strictEqual(ctx.getCurrentUserId(), userA);
-    // A new identity while logged in as A: a fresh session for a new user, never linked to A
-    const c: any = await this.op("Auth.Fake.Token", { token: "c1,,0" }, ctx);
-    assert.notStrictEqual(c.user.uuid, userA);
-    assert.notStrictEqual(c.user.uuid, b.user.uuid);
-    assert.strictEqual(ctx.getCurrentUserId(), c.user.uuid);
-    assert.strictEqual((await Ident.ref(Ident.key("c1", "fake")).get()).getUser().toString(), c.user.uuid);
-    // The owner of the identity logs in again in its own session
-    const ctxA = await this.ctx();
-    await this.op("Auth.Fake.Token", { token: "a1,,0" }, ctxA);
-    const again: any = await this.op("Auth.Fake.Token", { token: "a1,,0" }, ctxA);
-    assert.strictEqual(again.user.uuid, userA);
-    // An unowned ident is not adopted by the cookie user either
-    const orphan = new Ident({ ...Ident.key("d1", "fake") } as any);
-    await Ident.getRepository().create(orphan);
-    const d: any = await this.op("Auth.Fake.Token", { token: "d1,,0" }, ctxA);
+    assert.strictEqual((await link("l1,,0", ctx, { "sec-fetch-site": "same-site" })).user.uuid, userA);
+    // Without link, a login replaces the session: with the user of the identity, or a new one
+    for (const [token, owner] of [
+      ["b1,,0", b.user.uuid],
+      ["c1,,0", undefined]
+    ]) {
+      const ctxA = await this.ctx();
+      await this.op("Auth.Fake.Token", { token: "a1,,0" }, ctxA);
+      const before = ctxA.getSession();
+      before.roles = ["admin"];
+      const res: any = await this.op("Auth.Fake.Token", { token }, ctxA);
+      assert.notStrictEqual(res.user.uuid, userA);
+      if (owner) assert.strictEqual(res.user.uuid, owner);
+      assert.strictEqual(ctxA.getCurrentUserId(), res.user.uuid);
+      assert.strictEqual(ctxA.getSession().roles, undefined, "nothing of the previous session is kept");
+    }
+    // An unowned ident is not adopted by the session user either
+    await Ident.getRepository().create(new Ident({ ...Ident.key("d1", "fake") } as any));
+    const d: any = await this.op("Auth.Fake.Token", { token: "d1,,0" }, ctx);
     assert.notStrictEqual(d.user.uuid, userA);
-    assert.strictEqual(ctxA.getCurrentUserId(), d.user.uuid);
-    assert.strictEqual((await Ident.ref(Ident.key("d1", "fake")).get()).getUser().toString(), d.user.uuid);
     const idents = (await Ident.query("_user = ?", [userA])).results.map(i => i.getUUID());
-    assert.deepStrictEqual(idents, ["a1:fake"]);
+    assert.deepStrictEqual(idents.sort(), ["a1:fake", "l1:fake"]);
+  }
+
+  @test
+  async browserLoginOnlyLinksWhenAsked() {
+    const login = async () => {
+      const browser = await this.browser();
+      const { user } = await this.op<any>("Auth.Fake.Token", { token: "ba,ba@x.com,1" }, browser.ctx);
+      return { browser, userA: user.uuid };
+    };
+    const back = async (browser: Browser, q: any, sub: string) =>
+      (await this.route(browser, "callback", { code: `${sub},${sub}@x.com,1`, state: q.state })).location;
+    const ownerOf = async (sub: string) =>
+      (await runAsSystem(() => Ident.ref(Ident.key(sub, "fake")).get())).getUser().toString();
+    for (const no of [undefined, "0", "false", ""]) {
+      const { browser, userA } = await login();
+      const sub = `bb${no}`;
+      assert.strictEqual(await back(browser, await this.start(browser, undefined, no), sub), OK);
+      assert.notStrictEqual(browser.ctx.getCurrentUserId(), userA);
+      assert.strictEqual(await ownerOf(sub), browser.ctx.getCurrentUserId());
+    }
+    const { browser, userA } = await login();
+    assert.strictEqual(await back(browser, await this.start(browser, undefined, "true"), "bc"), OK);
+    assert.strictEqual(browser.ctx.getCurrentUserId(), userA);
+    assert.strictEqual(await ownerOf("bc"), userA);
+    // Another site, or nobody to link to
+    const refused = await this.route(browser, "login", { link: "1" }, false, "", { "sec-fetch-site": "cross-site" });
+    assert.strictEqual(refused.location, `${KO}?reason=LINK_NOT_ALLOWED`);
+    assert.strictEqual(refused.cookie, undefined);
+    const other = await this.route(browser, "login", {}, false, "", { "sec-fetch-site": "cross-site" });
+    assert.ok(other.location.startsWith("https://idp.example/"));
+    // An older browser says nothing: the page must be one of the application
+    for (const [headers, allowed] of [
+      [{}, false],
+      [{ origin: "null" }, false],
+      [{ referer: "https://evil.example/" }, false],
+      [{ referer: "https://app.example.com/profile" }, true],
+      [{ referer: "http://localhost/profile" }, true],
+      [{ origin: "https://evil.example", referer: "https://app.example.com/profile" }, false]
+    ] as [Record<string, string>, boolean][]) {
+      const { location } = await this.route(browser, "login", { link: "1" }, false, "", headers);
+      assert.strictEqual(location.startsWith("https://idp.example/"), allowed, JSON.stringify(headers));
+      if (!allowed) assert.strictEqual(location, `${KO}?reason=LINK_NOT_ALLOWED`);
+    }
+    const parameters: any = this.fake.getParameters();
+    const { authorized_uris } = parameters;
+    delete parameters.authorized_uris;
+    const own = await this.route(browser, "login", { link: "1" }, false, "", { referer: "http://localhost/" });
+    parameters.authorized_uris = authorized_uris;
+    assert.ok(own.location.startsWith("https://idp.example/"));
+    // No HTTP request, no other site
+    assert.strictEqual((this.fake as any).isForeignLink({}, false), false);
+    const anonymous = await this.route(await this.browser(), "login", { link: "1" }, false, "", {
+      "sec-fetch-site": "same-origin"
+    });
+    assert.strictEqual(anonymous.location, `${KO}?reason=LOGIN_REQUIRED`);
   }
 
   @test

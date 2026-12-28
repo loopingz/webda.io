@@ -3,6 +3,7 @@ import {
   Operation,
   OperationContext,
   registerOperation,
+  registerUserResolver,
   Session,
   SimpleOperationContext,
   useApplication,
@@ -154,6 +155,39 @@ class ServiceRunnerTest extends AsyncTest {
     ).promise;
     await reloaded.refresh();
     assert.strictEqual(reloaded.status, "ERROR");
+  }
+
+  @test
+  async actionOfADeletedUser() {
+    const users = new Set(["alice"]);
+    registerUserResolver({ resolve: async (id: string) => (users.has(id) ? { id } : undefined) } as any);
+    try {
+      for (const [status, message] of [
+        ["SUCCESS", undefined],
+        ["ERROR", "The user who launched the action does not exist anymore"]
+      ]) {
+        const context = new SimpleOperationContext();
+        const session = new Session();
+        session.login("alice", "alice-ident");
+        session.hadUser = true;
+        context.setSession(session);
+        const created = new AsyncOperationAction("CalledRunner.Operation", context);
+        await created.save();
+        const action = await AsyncOperationAction.ref(created.uuid).get();
+        const launched = await this.runner.launchAction(action, {
+          JOB_HOOK: "",
+          JOB_ID: action.uuid,
+          JOB_ORCHESTRATOR: "test",
+          JOB_SECRET_KEY: ""
+        });
+        await launched.promise;
+        await action.refresh();
+        assert.deepStrictEqual([action.status, action.errorMessage], [status, message]);
+        users.clear();
+      }
+    } finally {
+      registerUserResolver(undefined);
+    }
   }
 
   @test

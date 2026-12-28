@@ -9,6 +9,7 @@ import {
 } from "@webda/core";
 import {
   EmailDomainNotAllowed,
+  emailDomain,
   type OAuthAuthorizationRequest,
   type OAuthCallbackRequest,
   OAuthProvider,
@@ -18,6 +19,12 @@ import {
   TokenInvalid
 } from "@webda/auth";
 import { CodeChallengeMethod, type Credentials, OAuth2Client, type TokenPayload } from "google-auth-library";
+
+/** A Google that does not answer never holds a request: 3 s for each of the attempts of the library */
+const TRANSPORT = { timeout: 3000 };
+
+/** How long a failure to get the Google certificates is remembered (ms) */
+const CERTIFICATES_RETRY = 10000;
 
 /** Emitted with the Google credentials of a successful login */
 export interface EventGoogleOAuthToken extends EventWithContext {
@@ -114,12 +121,12 @@ export class GoogleAuthentication<T extends GoogleParameters = GoogleParameters>
   readonly providerName = "google";
 
   /** Client verifying ID tokens: one per service so the Google certificates cache is reused */
-  protected verifier?: OAuth2Client;
+  protected verifier?: GoogleVerifier;
 
   /** @override */
   async init(): Promise<this> {
     await super.init();
-    this.verifier = new OAuth2Client({ clientId: this.parameters.client_id });
+    this.verifier = new GoogleVerifier({ clientId: this.parameters.client_id, transporterOptions: TRANSPORT });
     return this;
   }
 
@@ -132,7 +139,8 @@ export class GoogleAuthentication<T extends GoogleParameters = GoogleParameters>
     return new OAuth2Client({
       clientId: this.parameters.client_id,
       clientSecret: SecretString.from(this.parameters.client_secret, "GoogleAuthentication.client_secret"),
-      redirectUri
+      redirectUri,
+      transporterOptions: TRANSPORT
     });
   }
 
@@ -236,7 +244,10 @@ export class GoogleAuthentication<T extends GoogleParameters = GoogleParameters>
     if (!audience.length) {
       throw new TokenInvalid("No audience configured");
     }
-    this.verifier ??= new OAuth2Client({ clientId: this.parameters.client_id });
+    this.verifier ??= new GoogleVerifier({ clientId: this.parameters.client_id, transporterOptions: TRANSPORT });
+    if (!isMeantFor(idToken, audience, this.verifier.issuers)) {
+      throw new TokenInvalid();
+    }
     let payload: TokenPayload | undefined;
     try {
       const ticket = await this.verifier.verifyIdToken({
@@ -260,21 +271,67 @@ export class GoogleAuthentication<T extends GoogleParameters = GoogleParameters>
   }
 
   /**
-   * Convert to identity
+   * Convert to identity: the address is verified only when Google is authoritative for it, which is for `@gmail.com` and
+   * for the domain of the Workspace account. Any other address was checked once, and may have another owner since
    * @param payload - verified ID token payload
    * @param tokens - credentials to store
    * @returns the identity
    */
   protected toIdentity(payload: TokenPayload, tokens?: Credentials): ResolvedIdentity {
+    const domain = emailDomain(payload.email ?? "");
+    const authoritative = !!domain && (domain === "gmail.com" || domain === payload.hd?.trim().toLowerCase());
     return {
       provider: this.providerName,
       providerUid: payload.sub,
       email: payload.email,
-      emailVerified: payload.email_verified === true,
+      emailVerified: payload.email_verified === true && authoritative,
       profile: { name: payload.name, picture: payload.picture, locale: payload.locale, hd: payload.hd },
       tokens,
       amr: ["oauth"]
     };
+  }
+}
+
+/**
+ * Verifies the ID tokens. Requests that arrive together share one download of the Google certificates, and a failed one
+ * is not tried again at once: anybody can send tokens to verify
+ */
+export class GoogleVerifier extends OAuth2Client {
+  /** Download in progress */
+  protected fetching?: ReturnType<OAuth2Client["getFederatedSignonCertsAsync"]>;
+  /** Last failed download */
+  protected failure?: { error: unknown; until: number };
+
+  /** @override */
+  async getFederatedSignonCertsAsync(): ReturnType<OAuth2Client["getFederatedSignonCertsAsync"]> {
+    if (this.failure && Date.now() < this.failure.until) {
+      throw this.failure.error;
+    }
+    this.fetching ??= super
+      .getFederatedSignonCertsAsync()
+      .catch(error => {
+        this.failure = { error, until: Date.now() + CERTIFICATES_RETRY };
+        throw error;
+      })
+      .finally(() => (this.fetching = undefined));
+    return this.fetching;
+  }
+}
+
+/**
+ * Whether a token, not verified yet, names an accepted issuer and audience: another one is refused without a request to
+ * Google
+ * @param idToken - ID token
+ * @param audiences - accepted audiences
+ * @param issuers - accepted issuers
+ * @returns false for anything else, a value that is not a JWT included
+ */
+function isMeantFor(idToken: string, audiences: string[], issuers: string[]): boolean {
+  try {
+    const { iss, aud } = JSON.parse(Buffer.from(idToken.split(".")[1], "base64url").toString());
+    return issuers.includes(iss) && audiences.includes(aud);
+  } catch {
+    return false;
   }
 }
 

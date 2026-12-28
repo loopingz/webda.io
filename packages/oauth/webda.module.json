@@ -334,6 +334,11 @@
                   "description": "Time of the consent (ms)",
                   "type": "number"
                 },
+                "hadUser": {
+                  "default": false,
+                  "description": "Whether the user has an object: the grant then ends with it, see `Session.hadUser`",
+                  "type": "boolean"
+                },
                 "identId": {
                   "description": "Ident ID",
                   "type": "string"
@@ -498,6 +503,11 @@
                   "description": "Time of the consent (ms)",
                   "type": "number"
                 },
+                "hadUser": {
+                  "default": false,
+                  "description": "Whether the user has an object: the grant then ends with it, see `Session.hadUser`",
+                  "type": "boolean"
+                },
                 "identId": {
                   "description": "Ident ID",
                   "type": "string"
@@ -661,6 +671,11 @@
                 "consentedAt": {
                   "description": "Time of the consent (ms)",
                   "type": "number"
+                },
+                "hadUser": {
+                  "default": false,
+                  "description": "Whether the user has an object: the grant then ends with it, see `Session.hadUser`",
+                  "type": "boolean"
                 },
                 "identId": {
                   "description": "Ident ID",
@@ -906,6 +921,11 @@
                   "description": "Time of the consent (ms)",
                   "type": "number"
                 },
+                "hadUser": {
+                  "default": false,
+                  "description": "Whether the user has an object: the grant then ends with it, see `Session.hadUser`",
+                  "type": "boolean"
+                },
                 "identId": {
                   "description": "Ident ID",
                   "type": "string"
@@ -1084,6 +1104,11 @@
                   "description": "Time of the consent (ms)",
                   "type": "number"
                 },
+                "hadUser": {
+                  "default": false,
+                  "description": "Whether the user has an object: the grant then ends with it, see `Session.hadUser`",
+                  "type": "boolean"
+                },
                 "identId": {
                   "description": "Ident ID",
                   "type": "string"
@@ -1261,6 +1286,11 @@
                 "consentedAt": {
                   "description": "Time of the consent (ms)",
                   "type": "number"
+                },
+                "hadUser": {
+                  "default": false,
+                  "description": "Whether the user has an object: the grant then ends with it, see `Session.hadUser`",
+                  "type": "boolean"
                 },
                 "identId": {
                   "description": "Ident ID",

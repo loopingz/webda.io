@@ -10,6 +10,7 @@ import {
   type HttpMethodType,
   intersect,
   type IssuedTokens,
+  isUserGone,
   InvalidScope,
   InvalidTarget,
   getScopeRule,
@@ -300,6 +301,7 @@ function identityOf(session: Session): GrantIdentity {
     amr: session.amr ?? [],
     ...(session.mfaAt !== undefined ? { mfaAt: session.mfaAt } : {}),
     ...(session.authAt !== undefined ? { authAt: session.authAt } : {}),
+    ...(session.hadUser ? { hadUser: true } : {}),
     ...(session.mfaVerifications && Object.keys(session.mfaVerifications).length > 0
       ? { mfaVerifications: session.mfaVerifications }
       : {}),
@@ -1736,7 +1738,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
    * @param options.resources - other resources the family may mint access tokens for (RFC 8707 §2.2)
    * @param options.audience - audience of this access token when it is one of `resources`
    * @returns the family and the response
-   * @throws OAuthError `invalid_grant` when the consent does not hold any more
+   * @throws OAuthError `invalid_grant` when the consent does not hold any more, or its user was deleted
    */
   protected async issueTokens(
     identity: GrantIdentity,
@@ -1754,6 +1756,10 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     });
     // The exchange of a code is not a login
     session.authAt = identity.authAt;
+    session.hadUser = identity.hadUser;
+    if (await isUserGone(session)) {
+      throw new OAuthError("invalid_grant", "The user does not exist anymore");
+    }
     const tokens = await this.tokenService().issue(session, undefined, {
       clientId,
       scope,

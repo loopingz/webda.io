@@ -107,7 +107,7 @@ and `tokenizer` are not. A key is kept when its last word says that the value is
 `type`, `count`, `length`, `url`, `path`, `expiry`, `ttl`, `enabled`, `attempts`, `algorithm`, `version`, `id`, `options`
 and words like these (`passwordPolicy`, `tokenCount`, `cookieName`). Another word hides the value: `passwordHash`,
 `tokenResponse`. `max`, `min`, `total` or `num` before a plural, and `input`, `output`, `prompt`, `completion` or
-`reasoning` before `tokens`, make it a count: `maxTokens: 512` is kept, `tokens: 512` is not. Numbers, lists and objects are
+`reasoning` before `tokens`, make it a count: `maxTokens: 512` is kept, `tokens: 512` and `tokensById` are not. Numbers, lists and objects are
 hidden like strings, booleans are kept. A name in lower case without separators is only found at the end of a word:
 `dbpassword` is, `dbpasswordprod` is not. Symbol keys are compared by their description.
 
@@ -127,6 +127,7 @@ single word made of letters is kept, `Invalid token: expected string` being a se
 | `urlCredentials`                             | the password of `scheme://user:password@host`                                            | `user:[REDACTED:credential]@`  |
 | `keyValue`                                   | the value of a sensitive key in `key=value` and `"key": "value"`                         | `token=[REDACTED:secret]`      |
 | `aws`, `github`, `slack`, `stripe`, `google` | access key ids and tokens of these services                                              | `[REDACTED:aws-key]`…          |
+| `apiKey`                                     | keys that start with `sk-`, `npm_` or `glpat-` (model providers, npm, GitLab)            | `[REDACTED:api-key]`           |
 | `ssnBare`                                    | _opt-in_ — 9 digits in a row in the ranges of a social security number                   | `[REDACTED:ssn]`               |
 | `iban`                                       | _opt-in_ — IBAN with a valid key                                                         | `[REDACTED:iban]`              |
 | `email`, `phone`                             | _opt-in_ — e-mail addresses, international and US phone numbers                          | `[REDACTED:email]`             |

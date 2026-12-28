@@ -17,7 +17,13 @@ import { MemoryLogger } from "./loggers/memory.js";
 import { ConsoleLogger } from "./loggers/console.js";
 
 const CARD = "4111 1111 1111 1111";
-const JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc_DEF-123";
+/**
+ * Encode a part of a token
+ * @param value - what it holds
+ * @returns the base64url form of its JSON
+ */
+const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+const JWT = `${encode({ alg: "HS256" })}.${encode({ sub: "1" })}.abc_DEF-123`;
 
 describe("Redactor strings", () => {
   const redactor = new Redactor();
@@ -79,11 +85,11 @@ describe("Redactor strings", () => {
       "[REDACTED:private-key] after"
     );
     expect(redactor.redactString("cut -----BEGIN PRIVATE KEY-----\nMIIabc")).toBe("cut [REDACTED:private-key]");
-    expect(redactor.redactString("aws AKIAIOSFODNN7EXAMPLE")).toBe("aws [REDACTED:aws-key]");
+    expect(redactor.redactString(`aws ${"AKIA"}IOSFODNN7EXAMPLE`)).toBe("aws [REDACTED:aws-key]");
     expect(redactor.redactString(`gh ghp_${"a".repeat(36)} github_pat_${"b".repeat(30)}`)).toBe(
       "gh [REDACTED:github-token] [REDACTED:github-token]"
     );
-    expect(redactor.redactString("slack xoxb-1234567890-abcdef")).toBe("slack [REDACTED:slack-token]");
+    expect(redactor.redactString(`slack ${"xoxb"}-1234567890-abcdef`)).toBe("slack [REDACTED:slack-token]");
     expect(redactor.redactString(`stripe sk_live_${"a".repeat(24)}`)).toBe("stripe [REDACTED:stripe-key]");
     expect(redactor.redactString(`google AIza${"a".repeat(35)}`)).toBe("google [REDACTED:google-key]");
   });
@@ -176,6 +182,10 @@ describe("Redactor strings", () => {
       '"name":"password","value":{'.repeat(2e4),
       '"name":"password",{'.repeat(2e4),
       '"name":"password",'.repeat(2e4),
+      "Bearer%20".repeat(4e4),
+      "ssn%20".repeat(6e4),
+      "-----BEGIN A ".repeat(3e4) + "KEY-----",
+      "sk-".repeat(1e5),
       "4%20".repeat(1e5)
     ];
     const all = new Redactor({
@@ -277,7 +287,8 @@ describe("Redactor keys", () => {
       "clientSecretProd passwordProd PGPASSWORD_PROD dbPassProd DB_PWD_LIVE apiKeyLive jwtProd pinBackup sessionAdmin " +
       "passwordPlaintext passwordAgain privateKeyContent secretBytes secretAnswer authorizationCode apiKeyHeader " +
       "tokenResponse tokenA cookieJar secret_id sessionId2 accessKeyId1 refreshTokens pins otps backupCodes recovery_codes verificationCode " +
-      "smsCode mfaCode passwords secrets apiKeys session_ids tokensProd passwordNameNew",
+      "smsCode mfaCode passwords secrets apiKeys session_ids tokensProd passwordNameNew MAX_DB_PASS DB_MAX_PASS MIN_PASS numPass MAX_API_KEY_US tokensById tokensByUserId " +
+      "secretsByName loginByPassword credentialDetails",
     card:
       "card user_card_number userCardNumber cardNumber2 creditCard creditcardnumber customerPAN card_no cardno cvv2 " +
       "cardCvc cvvs securityCode cardNumberFull CARD_NUMBER_TEST creditCardInfo",
@@ -301,7 +312,8 @@ describe("Redactor keys", () => {
     "sortKey idempotencyKey foreignKey cacheKey statusCode countryCode zipCode errorCode objectKey routingKey hashKey " +
     "rangeKey shardKey key keys kid passthrough pass_count passRate passwordExpiresAt tokenEndpoint tokenUsage " +
     "tokenExpiry tokenAge passwordHint passwordRequired passwordEnabled passwordAttempts signatureAlgorithm " +
-    "maxTokens totalTokens inputTokens outputTokens prompt_tokens completion_tokens cache_read_input_tokens " +
+    "maxTokens maxRefreshTokens maxTokensByModel tokenCountByUser prompt_tokens_details groupByTokenType " +
+    "imageTokens remainingTokens max_output_tokens numTokens totalTokens inputTokens outputTokens prompt_tokens completion_tokens cache_read_input_tokens " +
     "expiresIn authorId authenticated authority authType sessionCount sessionDuration sessionName cardBrand " +
     "cardHolder scorecard wildcard span japan cookieDomain spin signed side design credentialsMode etag tokenId " +
     "assn lessn issn print_issn taxIdType bearerFormat tokenVersion base64 hash digest total";
@@ -740,6 +752,228 @@ describe("Redactor social security numbers in context", () => {
       expect(safe).not.toContain("6789");
     }
     for (const text of ["1-123-45-6789", "123-45-67890", "ssn 1234567890", "v 123.45.6789.1"]) {
+      expect(redactor.redactString(text)).toBe(text);
+    }
+  });
+});
+
+describe("Redactor patterns", () => {
+  const ALPHANUMERIC = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  let seed = 1;
+
+  /**
+   * Generate text, the same at each run
+   * @param length - number of characters
+   * @param characters - those to pick from
+   * @returns the text
+   */
+  const random = (length: number, characters = ALPHANUMERIC) => {
+    let text = "";
+    while (text.length < length) {
+      seed = (seed * 48271) % 2147483647;
+      text += characters[seed % characters.length];
+    }
+    return text;
+  };
+
+  /**
+   * Generate a number that passes the Luhn check
+   * @param prefix - its first digits
+   * @param length - number of digits
+   * @returns the digits
+   */
+  const card = (prefix: string, length: number) => {
+    const digits = prefix + random(length - prefix.length - 1, "0123456789");
+    return [..."0123456789"].map(last => digits + last).find(luhn)!;
+  };
+
+  /**
+   * Generate an IBAN
+   * @param country - its two letters
+   * @returns the number with its key
+   */
+  const iban = (country: string) => {
+    const account = random(18, "0123456789");
+    const digits = [...`${account}${country}00`].map(c => parseInt(c, 36)).join("");
+    return `${country}${String(98n - (BigInt(digits) % 97n)).padStart(2, "0")}${account}`;
+  };
+
+  type Sample = [value: string, secret: string];
+  /**
+   * Generate one value for each prefix
+   * @param prefixes - what the values start with
+   * @param length - length of what follows
+   * @param characters - what follows
+   * @returns the values, and what must not be left of them
+   */
+  const prefixed = (prefixes: string, length: number, characters?: string): Sample[] =>
+    prefixes.split(" ").map(prefix => {
+      const secret = random(length, characters);
+      return [prefix + secret, secret];
+    });
+  /**
+   * Generate the ways to write groups of digits
+   * @param groups - the digits
+   * @param separators - what can be between them
+   * @returns the values, and their digits
+   */
+  const grouped = (groups: string[], separators: string[]): Sample[] =>
+    separators.map(separator => [groups.join(separator), groups.join("")]);
+  const UPPER = ALPHANUMERIC.slice(0, 26) + "0123456789";
+
+  /** Values of each pattern, by name: the prefixes are apart from what follows, nothing here looks like a token */
+  const SAMPLES: { [name: string]: () => Sample[] } = {
+    privateKey: () =>
+      ["", "RSA ", "EC ", "DSA ", "OPENSSH ", "ENCRYPTED "].map(kind => {
+        const secret = random(64);
+        return [`-----BEGIN ${kind}PRIVATE KEY-----\n${secret}\n-----END ${kind}PRIVATE KEY-----`, secret];
+      }),
+    jwt: () =>
+      [3, 5].map(parts => {
+        const rest = Array.from({ length: parts - 2 }, () => random(24)).join(".");
+        const token = `${encode({ alg: "x", kid: random(9) })}.${encode({ sub: random(9) })}.${rest}`;
+        return [token, token];
+      }),
+    authorization: () => [
+      ...prefixed("Bearer_ bearer_ BEARER_ Basic_ basic_ BASIC_", 24).map(([value, secret]): Sample => [
+        value.replace("_", " "),
+        secret
+      ]),
+      ...["\t", "\n", "\u00a0", "  "].map((space): Sample => {
+        const secret = random(24);
+        return [`Bearer${space}${secret}`, secret];
+      })
+    ],
+    urlCredentials: () =>
+      "http https HTTPS postgres postgresql mysql mongodb mongodb+srv redis rediss amqp amqps ftp sftp smtp ssh git+ssh"
+        .split(" ")
+        .flatMap((scheme): Sample[] => {
+          const [password, token] = [random(16), `a1${random(20)}`];
+          return [
+            [`${scheme}://user:${password}@db.local/x`, password],
+            [`${scheme}://:${password}@db.local:6379`, password],
+            [`${scheme}://${token}@db.local/x`, token]
+          ];
+        }),
+    aws: () => prefixed("AKIA ASIA", 16, UPPER),
+    github: () => [
+      ...prefixed("ghp_ gho_ ghu_ ghs_ ghr_", 36),
+      ...prefixed("github_pat_", 82, `${ALPHANUMERIC}_`),
+      ...prefixed("github_pat_", 22, "ABCDEF123")
+    ],
+    slack: () => prefixed("xoxa- xoxb- xoxe- xoxp- xoxr- xoxs-", 40, "abcdef0123456789"),
+    stripe: () => prefixed("sk_live_ rk_live_", 24),
+    google: () => prefixed("AIza", 35),
+    apiKey: () => [
+      ...prefixed("sk- sk-proj- sk-ant-api03- glpat-", 48).map(([value, secret]): Sample => [`${value}A1`, secret]),
+      ...prefixed("npm_", 36)
+    ],
+    card: () => [
+      ...(
+        [
+          ["4", 13],
+          ["4", 16],
+          ["4", 19],
+          ["51", 16],
+          ["55", 16],
+          ["2345", 16],
+          ["34", 15],
+          ["37", 15],
+          ["36", 14],
+          ["300", 14],
+          ["6011", 16],
+          ["65", 16],
+          ["3530", 16],
+          ["62", 16],
+          ["5018", 16],
+          ["6759", 19],
+          ["2200", 16],
+          ["9792", 16]
+        ] as [string, number][]
+      ).map(([prefix, length]): Sample => {
+        const digits = card(prefix, length);
+        return [digits, digits];
+      }),
+      ...grouped(card("4", 16).match(/.{4}/g)!, [" ", "-", ".", "\t", "\u00a0", "\u2011", "\u2212", "+", "%20", "%2D"]),
+      ...grouped(card("4", 16).match(/.{4}/g)!, ["%20%20%20", "%2D%2D%2D", " - "])
+    ],
+    ssn: () => [
+      ...grouped(["536", "97", "8745"], ["-", " ", ".", "\u00a0", "\u2011", " - ", "+", "%20", "%2D"]),
+      ...prefixed("ssn_ SSNs:_ social_security_number_is_ tax_id:_ taxId_ TIN_ itin_", 9, "536978").map(
+        ([value, secret]): Sample => [value.replaceAll("_", " "), secret]
+      )
+    ],
+    ssnBare: () => [["536978745", "536978745"]],
+    keyValue: () => prefixed("password= token: api_key= clientSecret= DB_PASS_PROD=", 20),
+    iban: () => ["GB", "FR", "DE"].map(country => iban(country)).map((value): Sample => [value, value]),
+    email: () => [["jane.doe+x@mail.example.com", "jane.doe"]],
+    phone: () => [
+      ["+33612345678", "612345678"],
+      ["(555) 123-4567", "4567"],
+      ["555.123.4567", "4567"]
+    ],
+    entropy: () => prefixed("a1", 48)
+  };
+
+  const optIn = { ssnBare: true, iban: true, email: true, phone: true, entropy: true };
+
+  it.each(Object.keys(SAMPLES))("finds every form of %s, wherever it is", name => {
+    const samples = SAMPLES[name]();
+    // Only this pattern: another one must not find the value in its place
+    const others = Object.fromEntries(Object.keys(SAMPLES).map(other => [other, other === name]));
+    const redactor = new Redactor({ patterns: others });
+    for (const [value, secret] of samples) {
+      const inUrl = /[\s]/.test(value) ? encodeURIComponent(value).replace(/%C2%A0/g, "\u00a0") : value;
+      const texts = [
+        value,
+        `it failed for ${value}, try again`,
+        `(${value})`,
+        JSON.stringify({ note: value }),
+        JSON.stringify({ body: JSON.stringify({ list: [value] }) }),
+        `https://x.io/v1?q=${inUrl}&n=2`,
+        // After a slash, `token:` is a part of a path
+        name === "keyValue" ? `/v1?${inUrl}` : `/v1/${inUrl}`
+      ];
+      for (const text of texts) {
+        const safe = redactor.redactString(text);
+        const left = name === "ssn" || name === "card" ? safe.replace(/%2[0D]|[^\d]/g, "") : safe;
+        for (let i = 0; i + 8 <= secret.length; i += 4) {
+          expect(left, text).not.toContain(secret.substring(i, i + 8));
+        }
+        expect(left, text).not.toContain(secret);
+        expect(safe, text).toContain("[REDACTED:");
+      }
+    }
+  });
+
+  it("has values for every expression of the filter, and for all that is looked for before", () => {
+    const { patterns } = new Redactor({ patterns: optIn }) as any;
+    expect(new Set(patterns.map((p: any) => p.name))).toEqual(new Set(Object.keys(SAMPLES)));
+    for (const { name, regexp, needles = [] } of patterns) {
+      const values = SAMPLES[name]().map(([value]) => value);
+      expect(
+        values.some(value => value.search(regexp) >= 0),
+        `${name} ${regexp}`
+      ).toBe(true);
+      const all = [...values, ...values.map(encodeURIComponent), ...values.map(v => v.replaceAll(" ", "+"))];
+      for (const needle of needles) {
+        expect(
+          all.some(value => value.includes(needle)),
+          `${name} ${needle}`
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("does not take ordinary names for keys", () => {
+    const redactor = new Redactor();
+    for (const text of [
+      "sk-learn-pipeline-with-many-long-words",
+      "task-ABCDEFGH12345678ABCDEFGH",
+      "npm_config_cache",
+      "github_pat_",
+      "Basic%20plan"
+    ]) {
       expect(redactor.redactString(text)).toBe(text);
     }
   });

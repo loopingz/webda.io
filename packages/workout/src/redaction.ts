@@ -148,13 +148,14 @@ const KEY_DESCRIPTORS = new Set(
     "identifier expiry expires expire expiration expired ttl age lifetime lifespan timeout duration step at date time " +
     "timestamp ms second seconds minute minutes hour hours day days enabled disabled required allowed supported " +
     "attempts retries status state mode method methods scheme source provider supplier generator options settings " +
-    "param parameter parameters attributes details scope scopes audience context issuer brand holder network servers " +
+    "param parameter parameters attributes scope scopes audience context issuer brand holder network servers " +
     "profiles last4"
   ).split(" ")
 );
 
-/** What is counted, not listed: `maxTokens`, `outputTokens` */
-const KEY_COUNT = /(?<![^ ])(?:(?:max|min|total|num) [a-z ]+s|(?:input|output|prompt|completion|reasoning) tokens)$/;
+/** What is counted, not listed: `maxTokens`, `outputTokens`. `pass` is not a plural */
+const KEY_COUNT =
+  /(?<![^ ])(?:(?:max|min|total|num) (?:[a-z\d]+ )*(?:tokens|secrets|passwords|cookies|keys|credentials|signatures|pins|codes)|(?:input|output|prompt|completion|reasoning|image|audio|remaining) tokens)(?: details)?$/;
 
 /** Words of a key: `userSSNs`, `APIKey`, `client_secret`; `OAuth` is one */
 const KEY_WORD = /OAuth|[A-Z]{2,}s(?![a-z])|[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+/g;
@@ -179,7 +180,7 @@ const PLAIN_VALUE = /[^&#\s"'<>,;]+/y;
 const DASHES = "\\u2010-\\u2015\\u2212-";
 
 /** What separates the groups of a number: blanks, dashes, characters without width, and their form in a URL or a form */
-const NUMBER_SEPARATOR = `(?:[ \\t+\\u00a0\\u2007-\\u200d\\u202f\\u2060\\ufeff${DASHES}]|%20|%2[Dd])`;
+const NUMBER_SEPARATOR = `(?:[ \\t+\\u00a0\\u2007-\\u200d\\u202f\\u2060\\ufeff${DASHES}]|%20|%09|%2[Dd]|\\\\{1,2}t)`;
 
 /** Where a number can start: after a digit only if it ends a URL escape, and not in an escape, which `%B` of a card track is not */
 const NUMBER_START = "(?=\\d)(?:(?<=%[\\dA-Fa-f]{2})|(?<!\\d|%|%[\\dA-Fa-f])|(?<=%[Bb])(?=[\\d -]{13,24}\\^))";
@@ -220,7 +221,6 @@ const DASH = 1,
   EQUAL = 16,
   QUOTE = 32,
   UNDERSCORE = 64,
-  SPACE = 128,
   LETTER_B = 256,
   LETTER_A = 512;
 const CHAR_FLAGS = new Uint16Array(128);
@@ -233,7 +233,6 @@ CHAR_FLAGS[58] = COLON;
 CHAR_FLAGS[61] = EQUAL;
 CHAR_FLAGS[34] = CHAR_FLAGS[39] = QUOTE;
 CHAR_FLAGS[95] = UNDERSCORE;
-CHAR_FLAGS[32] = SPACE;
 
 /** Control characters that change what a terminal or a log reader shows */
 const CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g;
@@ -731,6 +730,18 @@ export class Redactor {
       .replace(/last 4$/, "last4")
       // `password_policy_2` is a policy too
       .replace(/(?: \d+)+$/, "");
+    // `tokensById` holds tokens, `tokenCountByUser` holds counts: what is before tells, when it names a secret
+    const by = words.lastIndexOf(" by ");
+    const holder = by > 0 ? words.substring(0, by) : words;
+    return this.matchKeyWords(KEY_NAMES.some(([, names]) => holder.search(names) >= 0) ? holder : words);
+  }
+
+  /**
+   * Find what words name
+   * @param words - words in lower case, separated by a space
+   * @returns the kind of data, undefined if it is not sensitive
+   */
+  protected matchKeyWords(words: string): KeyKind | undefined {
     if (KEY_COUNT.test(words)) {
       return undefined;
     }
@@ -1051,10 +1062,19 @@ export class Redactor {
     return [
       {
         name: "privateKey",
-        regexp: /-----BEGIN ([A-Z0-9 ]{0,40})PRIVATE KEY-----[\s\S]*?(?:-----END \1PRIVATE KEY-----|$)/g,
+        regexp:
+          /-----BEGIN((?:[A-Z0-9 +]|%20){1,40})PRIVATE( |\+|%20)KEY-----[\s\S]*?(?:-----END\1PRIVATE\2KEY-----|$)/g,
         flags: DASH,
-        needles: ["PRIVATE KEY-----"],
+        needles: ["KEY-----"],
         replace: marker("private-key")
+      },
+      {
+        name: "jwt",
+        // An encrypted one: five parts, the second can be empty. First: it can start like a signed one
+        regexp: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+){3}/g,
+        flags: DOT,
+        needles: ["eyJ"],
+        replace: marker("jwt")
       },
       {
         name: "jwt",
@@ -1064,17 +1084,9 @@ export class Redactor {
         replace: marker("jwt")
       },
       {
-        name: "jwt",
-        // An encrypted one: five parts, the second can be empty
-        regexp: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+){3}/g,
-        flags: DOT,
-        needles: ["eyJ"],
-        replace: marker("jwt")
-      },
-      {
         name: "authorization",
-        regexp: /\b(Bearer|Basic)(\s{1,8})([A-Za-z0-9._~+/=-]{8,})/gi,
-        flags: SPACE | LETTER_B,
+        regexp: /\b(Bearer|Basic)((?:\s|%20|%0[9Aa]|\\{1,2}[tn]){1,8})([A-Za-z0-9._~+/=-]{8,})/gi,
+        flags: LETTER_B,
         // A word in lowercase is the rest of a sentence, not a credential
         replace: (match, scheme, space, value) =>
           /^[a-z]+$/.test(value) ? match : `${scheme}${space}[REDACTED:credential]`
@@ -1108,7 +1120,7 @@ export class Redactor {
         name: "github",
         regexp: /(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})/g,
         flags: UNDERSCORE,
-        needles: ["gh"],
+        needles: ["gh", "github_pat_"],
         replace: marker("github-token")
       },
       {
@@ -1131,6 +1143,14 @@ export class Redactor {
         flags: LETTER_A,
         needles: ["AIza"],
         replace: marker("google-key")
+      },
+      {
+        name: "apiKey",
+        // Of model providers, npm and GitLab. A name with dashes has no digit or no capital
+        regexp: /(?<![A-Za-z0-9_-])(?:(?:sk|glpat)-[A-Za-z0-9_-]{20,255}|npm_[A-Za-z0-9]{36})(?![A-Za-z0-9_-])/g,
+        anyFlag: DASH | UNDERSCORE,
+        needles: ["sk-", "glpat-", "npm_"],
+        replace: match => (/\d/.test(match) && /[A-Z]/.test(match) ? "[REDACTED:api-key]" : match)
       },
       {
         name: "card",
@@ -1156,7 +1176,7 @@ export class Redactor {
       {
         name: "ssn",
         regexp: new RegExp(
-          `(?=\\d)(?:(?<=%[\\dA-Fa-f]{2})|(?<!%|%[\\dA-Fa-f]|\\d[.${DASHES}]?))(\\d{3})( ?[${DASHES}] ?|[ .+\\u00a0\\u202f]|%20|%2[Dd])(\\d{2})\\2(\\d{4})(?!\\d|\\.\\d|[${DASHES}]\\d{3})`,
+          `(?=\\d)(?:(?<=%[\\dA-Fa-f]{2})|(?<!%|%[\\dA-Fa-f]|\\d[.${DASHES}]?))(\\d{3})((?: |%20)?[${DASHES}](?: |%20)?|[ .+\\u00a0\\u202f]|%20|%2[Dd])(\\d{2})\\2(\\d{4})(?!\\d|\\.\\d|[${DASHES}]\\d{3})`,
           "g"
         ),
         digits: 9,
@@ -1166,7 +1186,7 @@ export class Redactor {
         name: "ssn",
         // Nine digits are any number, unless the text says what they are
         regexp:
-          /\b(?:ssns?|social[ _-]?security|tax[ _-]?id|itin|tin)(?:[ _-]?(?:numbers?|num|no)\b)?(?:\W{1,6}|\s{1,2}is\s{1,2})\d{9}(?!\d)(?:[,;]? ?\d{9}(?!\d))*/gi,
+          /\b(?:ssns?|social(?:[ _-]|%20)?security|tax(?:[ _-]|%20)?id|itin|tin)(?:(?:[ _-]|%20)?(?:numbers?|num|no)\b)?(?:(?:%[\dA-Fa-f]{2}|\W){1,6}|(?:\s|%20){1,2}is(?:\s|%20){1,2})\d{9}(?!\d)(?:[,;]? ?\d{9}(?!\d))*/gi,
         digits: 9,
         replace: match => match.replace(/\d{9}/g, "[REDACTED:ssn]")
       },
@@ -1197,7 +1217,8 @@ export class Redactor {
       },
       {
         name: "phone",
-        regexp: /(?<![\w+])\+[1-9](?:[ .-]?\d){7,14}(?!\d)|(?<![\w(])\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?!\d)/g,
+        regexp:
+          /(?<![\w+])\+[1-9](?:(?:[ .-]|%20)?\d){7,14}(?!\d)|(?<!\w)(?:\(\d{3}\)|\d{3})(?:[ .-]|%20)\d{3}(?:[ .-]|%20)\d{4}(?!\d)/g,
         digits: 8,
         replace: marker("phone")
       },

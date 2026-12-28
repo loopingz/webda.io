@@ -707,10 +707,12 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
         WebdaError.PreconditionFailed,
         `completeUpload ${label}`
       );
-      // A binary map holding such a value (stored before hashes were checked) is detached, nothing is removed
+      // A binary map holding such a value (stored before hashes were checked) can still be detached: it names no
+      // folder, so there is no usage to remove
       const holder: any = await ImageUser.create({ displayName: "holder" } as any);
       holder.profile = { hash };
-      await assert.rejects(() => this.binary.delete(holder, "profile"), badRequest, `delete ${label}`);
+      await this.binary.delete(holder, "profile");
+      assert.strictEqual(((await ImageUser.ref(holder.getUUID()).get()) as any).profile?.hash, undefined, label);
       // A signed download link is only issued for a hash: nothing is served
       const download = await this.newContext();
       download.setParameters({ hash, token: "not-a-token" });

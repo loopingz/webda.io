@@ -638,6 +638,12 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     const model = useModelId(object.constructor);
     if (!model) throw new WebdaError.BadRequest("Missing model identifier");
     await this.deleteSuccess(<any>object, property, index);
+    try {
+      checkHash(hash);
+    } catch {
+      // A value stored before hashes were checked names no folder: detached, there is no usage to remove
+      return;
+    }
     await this._cleanUsage(hash, uuid, property, model);
   }
 

@@ -412,6 +412,12 @@ transport. Review these lists before the upgrade.
 The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
 posts, its subscriptions and the relations to them.
 
+## Number of binaries in a collection
+
+A `Binaries` attribute had no limit. It now holds at most 100 binaries, and the upload of one more answers `400`. Raise
+`maxBinaries` on the binary service, or declare `@maxItems` on the attribute of a model that needs more, see
+[Binary](../Concepts/Services/Binary.md#number-of-binaries-in-a-collection). The binaries already stored are kept.
+
 ## Addresses named by a registry
 
 `webda container` followed any redirection of a registry. It still follows the redirections to a public host over https,

@@ -27,8 +27,8 @@ export interface RedactionOptions {
   /**
    * Additional sensitive keys: the value of such a key is never printed
    *
-   * Compared without case and without `-`, `_`, `.`, `:` and spaces, with the last words of a key: `employeeId` also
-   * hides `manager_employee_id`
+   * Compared without case and without `-`, `_`, `.`, `:` and spaces, anywhere in a key: `employeeId` also hides
+   * `manager_employee_id`
    */
   keys?: string[];
   /**
@@ -104,48 +104,63 @@ interface StringPattern {
 /** Kind of a sensitive key */
 type KeyKind = "secret" | "card" | "ssn";
 
-/** Names of what is sensitive, as the last words of a key */
-const KEY_WORDS = new Map<string, KeyKind>();
-for (const [kind, names] of [
+/**
+ * Build the expression that finds names in the words of a key
+ *
+ * The words are in lower case, separated by one space. The longest name comes first: `access key id` is not the
+ * `id` of an `access key`
+ * @param whole - names that start and end with a word
+ * @param ends - names that end with a word, and are found in a longer one too: `PGPASSWORD`
+ * @returns the expression
+ */
+const keyNames = (whole: string, ends: string) => new RegExp(`(?:(?:${ends})|(?<![^ ])(?:${whole}))(?![^ ])`, "g");
+
+/** Names of what is sensitive */
+const KEY_NAMES: [KeyKind, RegExp][] = [
   [
     "secret",
-    "pass pwd auth xauth jwt bearer otp otpcode mfacode totp pin pincode sid session sig signature " +
-      "pgpass dbpass userpass rootpass adminpass userpwd dbpwd accesskeyid secretkey secretorpublickey " +
-      "cookieheader authheader authorizationheader"
+    keyNames(
+      "pin ?(?:codes?|numbers?)|pins?|(?:backup|recovery|verification|sms|otp|mfa) ?codes?|pass(?! through)|x?auth|" +
+        "(?:jwt|t?otp|sid|pwd)s?|bearer|session|sig|(?:pg|db|user|root|admin)(?:pass|pwd)",
+      "pass ?(?:word|wd|phrase)s?|secret(?: ?ids?| ?keys?|s)?|access ?key ?ids?|session ?ids?|tokens?|authorization|" +
+        "cookies?|(?:api|private|encryption|signing|access) ?keys?|credentials?|signatures?"
+    )
   ],
-  ["card", "card pan cvv cvc ccnumber ccnum"],
-  ["ssn", "ssn ssns taxid taxpayerid tin itin"]
-] as [KeyKind, string][]) {
-  for (const name of names.split(" ")) {
-    KEY_WORDS.set(name, kind);
-  }
-}
-
-/** Names that no other word ends with: found without a separator too, as in `PGPASSWORD` */
-const KEY_ENDS: [RegExp, KeyKind][] = [
   [
-    /(?:password|passwd|passphrase|secret|token|authorization|cookie|(?:api|private|encryption|signing|access)key|credential|sessionid|signature)s?$/,
-    "secret"
+    "card",
+    keyNames("card(?: ?no)?|pan|cv[vc]s?|cc ?num(?:ber)?|security ?codes?", "credit ?cards?|(?<!dis)card ?numbers?")
   ],
-  [/(?:creditcard|(?<!dis)cardnumber)s?$/, "card"],
-  [/(?:ssn|socialsecurity(?:number|num|no)?)$/, "ssn"]
+  [
+    "ssn",
+    keyNames(
+      "(?:tax|tax ?payer) ?ids?|i?tins?",
+      "(?<!(?<![^ ])(?:i|e|a|le|cla))ssns?|social ?security(?: ?(?:numbers?|num|no))?"
+    )
+  ]
 ];
+
+/** Last words of a key that say that its value is about a secret, and is not one. A word that is not here hides it */
+const KEY_DESCRIPTORS = new Set(
+  (
+    "policy label field fields name names title description hint format type types kind size length count total " +
+    "remaining limit max min rate ratio usage version algorithm alg encoding engine strength complexity validity " +
+    "pattern regex prefix separator index position color url uri endpoint path file filename dir domain ref arn id ids " +
+    "identifier expiry expires expire expiration expired ttl age lifetime lifespan timeout duration step at date time " +
+    "timestamp ms second seconds minute minutes hour hours day days enabled disabled required allowed supported " +
+    "attempts retries status state mode method methods scheme source provider supplier generator options settings " +
+    "param parameter parameters attributes details scope scopes audience context issuer brand holder network servers " +
+    "profiles last4"
+  ).split(" ")
+);
+
+/** What is counted, not listed: `maxTokens`, `outputTokens` */
+const KEY_COUNT = /(?<![^ ])(?:(?:max|min|total|num) [a-z ]+s|(?:input|output|prompt|completion|reasoning) tokens)$/;
 
 /** Words of a key: `userSSNs`, `APIKey`, `client_secret`; `OAuth` is one */
 const KEY_WORD = /OAuth|[A-Z]{2,}s(?![a-z])|[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+/g;
 
-/** Last words that say which one it is or how it is written: the value is still what the words before name */
-const KEY_DETAIL =
-  /^(?:\d+|v|values?|text|string|str|plain|raw|data|json|pem|der|binary|base|b|hash|hashed|digest|salt|encoded|encrypted|old|new|current|previous|next|confirm|confirmation|repeat)$/;
-
-/** Last words that make a number of a card, not of a password */
-const KEY_NUMBER = /^(?:numbers?|num|no)$/;
-
-/** Names, in the plural, of what is counted: `maxTokens: 512` */
-const COUNTED_KEY = /(?:password|passwd|passphrase|secret|token|cookie|key|sessionid|signature)s$/i;
-
 /** Names, normalised, that announce a password: any word after them is one */
-const PASSWORD_KEY = /pass(?:word|wd|phrase)?$|pwd$/;
+const PASSWORD_KEY = /pass(?:word|wd|phrase)|pass$|pwd/;
 
 /** A key that is the name of a file: what follows it is a message or a line */
 const FILE_NAME = /\.(?:[cm]?[jt]sx?|json[c5]?|ya?ml|toml|ini|conf|env|txt|md|log|pem|html|css|sh|py|go|java|rb|rs)$/i;
@@ -611,6 +626,8 @@ export class Redactor {
   protected options: Required<Omit<RedactionOptions, "keys" | "allowKeys" | "patterns" | "enabled">>;
   /** Sensitive keys added by configuration, normalised */
   protected extraKeys: Set<string>;
+  /** The same, in the words of a longer key */
+  protected extraNames: [KeyKind, RegExp][];
   /** Keys that are never sensitive, normalised */
   protected allowKeys: Set<string>;
   /** Kind of each key seen so far */
@@ -636,6 +653,9 @@ export class Redactor {
       customPatternMaxLength: options.customPatternMaxLength ?? 1024
     };
     this.extraKeys = new Set((options.keys ?? []).map(k => Redactor.normalizeKey(k)));
+    this.extraNames = [...this.extraKeys]
+      .filter(k => /^[a-z\d]+$/.test(k))
+      .map(k => ["secret", keyNames([...k].join(" ?"), "(?!)")]);
     this.allowKeys = new Set((options.allowKeys ?? []).map(k => Redactor.normalizeKey(k)));
     const configured = options.patterns ?? {};
     this.patterns = this.getBuiltInPatterns()
@@ -700,41 +720,29 @@ export class Redactor {
   }
 
   /**
-   * Find what a key holds from its last words: `customerSsn` is a social security number, `ssnLabel` is not
+   * Find what a key holds from its words: `DB_PASSWORD_PROD` is a password, `passwordPolicy` is not
    * @param key - the key
    * @returns the kind of data it holds, undefined if it is not sensitive
    */
   protected readKeyWords(key: string): KeyKind | undefined {
-    const words: string[] = key.replace(/%[\dA-Fa-f]{2}/g, " ").match(KEY_WORD) ?? [];
-    let isNumber = false;
-    for (; words.length; words.pop()) {
-      const name = words.join("").toLowerCase();
-      let kind = KEY_ENDS.find(([end]) => end.test(name))?.[1];
-      let found = name;
-      for (let i = 0, start = 0; !kind && i < words.length; start += words[i++].length) {
-        found = name.substring(start);
-        kind = this.extraKeys.has(found) ? "secret" : KEY_WORDS.get(found);
-      }
-      if (kind) {
-        return isNumber && kind === "secret" && found !== "pin" ? undefined : kind;
-      }
-      const last = words.at(-1)!.toLowerCase();
-      if (KEY_NUMBER.test(last)) {
-        isNumber = true;
-      } else if (!KEY_DETAIL.test(last)) {
-        return undefined;
+    const words = (key.replace(/%[\dA-Fa-f]{2}/g, " ").match(KEY_WORD) ?? [])
+      .join(" ")
+      .toLowerCase()
+      .replace(/last 4$/, "last4")
+      // `password_policy_2` is a policy too
+      .replace(/(?: \d+)+$/, "");
+    if (KEY_COUNT.test(words)) {
+      return undefined;
+    }
+    const isDescribed = KEY_DESCRIPTORS.has(words.substring(words.lastIndexOf(" ") + 1));
+    for (const [kind, names] of [...this.extraNames, ...KEY_NAMES]) {
+      const found = [...words.matchAll(names)].at(-1);
+      // The `id` of `session id` is a part of the name
+      if (found && (!isDescribed || found.index + found[0].length === words.length)) {
+        return kind;
       }
     }
     return undefined;
-  }
-
-  /**
-   * Tell if a number under a sensitive key is hidden: `token: 12` is, `tokens: 12` is a count
-   * @param key - the key
-   * @returns false if the name is a plural
-   */
-  protected isNumberHidden(key: string): boolean {
-    return !COUNTED_KEY.test(key) || this.extraKeys.has(Redactor.normalizeKey(key));
   }
 
   /**
@@ -867,7 +875,7 @@ export class Redactor {
         continue;
       }
       const range =
-        (isPair ? findStructure(value, at + 1) : undefined) ??
+        (isPair || quoted ? findStructure(value, at + 1) : undefined) ??
         this.findValue(value, at, key, spaced, quoted ? "" : value[nameStart - 1], kind);
       if (range) {
         result += `${value.substring(written, range[0])}[REDACTED:${kind}]`;
@@ -964,7 +972,7 @@ export class Redactor {
       return end > MARKER.lastIndex ? [start, end] : undefined;
     }
     if (value[start] === "[") {
-      if (!/\[\s{0,4}\\{0,16}["']/y.test(value.substring(start, start + 24))) {
+      if (!/\[\s{0,4}(?:\\{0,16}["']|\d)/y.test(value.substring(start, start + 24))) {
         // What inspect shows of an object
         return undefined;
       }
@@ -985,7 +993,7 @@ export class Redactor {
       return undefined;
     }
     NUMBER_RUN.lastIndex = start;
-    if (kind !== "secret" && this.isNumberHidden(key) && NUMBER_RUN.test(value)) {
+    if (kind !== "secret" && NUMBER_RUN.test(value)) {
       // All its groups, also when it is not a number that exists
       return [start, Math.max(NUMBER_RUN.lastIndex, isTight ? start + text.length : 0)];
     }
@@ -1005,10 +1013,6 @@ export class Redactor {
       if (COOKIE_PAIR.test(value)) {
         return this.findEndOfLine(value, start, before);
       }
-    }
-    // A count, or the line and column of a file named after a key
-    if (/^\d+(?:[.:]\d+)*[)\]}]*$/.test(text) && !this.isNumberHidden(key)) {
-      return undefined;
     }
     // `Invalid token: expected string` is a sentence
     if (/^[A-Za-z]+[.!?:)}]*$/.test(text) && !PASSWORD_KEY.test(name)) {
@@ -1361,7 +1365,7 @@ export class Redactor {
           (type === "string" && value !== "") ||
           (type === "object" && value !== null) ||
           type === "bigint" ||
-          (type === "number" && this.isNumberHidden(name))
+          type === "number"
         ) {
           return `[REDACTED:${kind}]`;
         }

@@ -93,18 +93,23 @@ useLog("INFO", "login", { user: "bob", password: "hunter2" }, "card 4111 1111 11
 
 **By key.** In a logged object, at any depth, the value of a key that names a credential or personal data is replaced
 by `[REDACTED:secret]`, `[REDACTED:card]` or `[REDACTED:ssn]`. A key is read as words, whether it is written
-`userPassword`, `user_password`, `user-password` or `USER_PASSWORD`, and its last words decide:
+`userPassword`, `user_password`, `user-password` or `USER_PASSWORD`, and hidden
+when the words of one of these names are in it, next to each other and in this order:
 
-| Shown as            | Last words of the key                                                                                                                                                                                                                                                                                                    |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `[REDACTED:secret]` | `password`, `passwd`, `passphrase`, `pass`, `pwd`, `secret`, `secret key`, `token`, `authorization`, `auth`, `cookie`, `api key`, `private key`, `encryption key`, `signing key`, `access key`, `access key id`, `credential`, `signature`, `sig`, `session`, `session id`, `sid`, `jwt`, `bearer`, `otp`, `totp`, `pin` |
-| `[REDACTED:card]`   | `card`, `credit card`, `card number`, `pan`, `cvv`, `cvc`                                                                                                                                                                                                                                                                |
-| `[REDACTED:ssn]`    | `ssn`, `social security number`, `tax id`, `taxpayer id`, `tin`, `itin`                                                                                                                                                                                                                                                  |
+| Shown as            | Names                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[REDACTED:secret]` | `password`, `passwd`, `passphrase`, `pass`, `pwd`, `secret`, `token`, `authorization`, `auth`, `cookie`, `api key`, `private key`, `encryption key`, `signing key`, `access key`, `credential`, `signature`, `sig`, `session`, `sid`, `jwt`, `bearer`, `otp`, `totp`, `pin`, and `backup`, `recovery`, `verification`, `sms` or `mfa` followed by `code` |
+| `[REDACTED:card]`   | `card`, `credit card`, `card number`, `pan`, `cvv`, `cvc`, `security code`                                                                                                                                                                                                                                                                               |
+| `[REDACTED:ssn]`    | `ssn`, `social security`, `tax id`, `taxpayer id`, `tin`, `itin`                                                                                                                                                                                                                                                                                         |
 
-So `newPassword`, `x-api-key`, `user_card_number` and `customerSsn` are hidden, `passwordPolicy`, `tokenCount`,
-`cardinality` and `ssnLabel` are not. A last word that says which one it is or how it is written is skipped:
-`password2`, `passwordHash`, `tokenValue`. A number is hidden like a string, except under a plural, which is a count:
-`maxTokens: 512`. Booleans are kept. Symbol keys are compared by their description.
+So `DB_PASSWORD_PROD`, `x-api-key`, `clientSecretLive`, `user_card_number` and `customerSsn` are hidden, `cardinality`
+and `tokenizer` are not. A key is kept when its last word says that the value is about the secret: `policy`, `name`,
+`type`, `count`, `length`, `url`, `path`, `expiry`, `ttl`, `enabled`, `attempts`, `algorithm`, `version`, `id`, `options`
+and words like these (`passwordPolicy`, `tokenCount`, `cookieName`). Another word hides the value: `passwordHash`,
+`tokenResponse`. `max`, `min`, `total` or `num` before a plural, and `input`, `output`, `prompt`, `completion` or
+`reasoning` before `tokens`, make it a count: `maxTokens: 512` is kept, `tokens: 512` is not. Numbers, lists and objects are
+hidden like strings, booleans are kept. A name in lower case without separators is only found at the end of a word:
+`dbpassword` is, `dbpasswordprod` is not. Symbol keys are compared by their description.
 
 The same keys are recognised in a string that holds `key=value`, `key="value"`, `key: value` (a header, up to the end
 of the line for `Cookie` and `Authorization`) or `"key": "value"`, also in JSON inside a JSON string. After `key: `, a
@@ -177,7 +182,7 @@ import { useRedactor, useWorkerOutput } from "@webda/workout";
 
 // For every output of the process
 useRedactor({
-  keys: ["employeeId"], // more sensitive keys, also as last words: managerEmployeeId
+  keys: ["employeeId"], // more sensitive keys, also in a longer one: managerEmployeeId
   allowKeys: ["session"], // a whole key that is not sensitive in your application
   patterns: {
     card: false, // turn a built-in pattern off

@@ -290,7 +290,7 @@
                 "type": "boolean"
               },
               "keys": {
-                "description": "Additional sensitive keys: the value of such a key is never printed\n\nCompared without case and without `-`, `_`, `.`, `:` and spaces, with the last words of a key: `employeeId` also\nhides `manager_employee_id`",
+                "description": "Additional sensitive keys: the value of such a key is never printed\n\nCompared without case and without `-`, `_`, `.`, `:` and spaces, anywhere in a key: `employeeId` also hides\n`manager_employee_id`",
                 "items": {
                   "type": "string"
                 },
@@ -1308,7 +1308,7 @@
                 "type": "boolean"
               },
               "keys": {
-                "description": "Additional sensitive keys: the value of such a key is never printed\n\nCompared without case and without `-`, `_`, `.`, `:` and spaces, with the last words of a key: `employeeId` also\nhides `manager_employee_id`",
+                "description": "Additional sensitive keys: the value of such a key is never printed\n\nCompared without case and without `-`, `_`, `.`, `:` and spaces, anywhere in a key: `employeeId` also hides\n`manager_employee_id`",
                 "items": {
                   "type": "string"
                 },
@@ -1685,7 +1685,7 @@
                 "type": "boolean"
               },
               "keys": {
-                "description": "Additional sensitive keys: the value of such a key is never printed\n\nCompared without case and without `-`, `_`, `.`, `:` and spaces, with the last words of a key: `employeeId` also\nhides `manager_employee_id`",
+                "description": "Additional sensitive keys: the value of such a key is never printed\n\nCompared without case and without `-`, `_`, `.`, `:` and spaces, anywhere in a key: `employeeId` also hides\n`manager_employee_id`",
                 "items": {
                   "type": "string"
                 },

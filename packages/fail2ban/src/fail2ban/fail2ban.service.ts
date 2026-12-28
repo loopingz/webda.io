@@ -3,6 +3,7 @@ import {
   Command,
   Inject,
   IWebContext,
+  Operation,
   OperationAuthorizer,
   OperationContext,
   OperationDefinition,
@@ -13,10 +14,14 @@ import {
   WebdaError,
   registerOperationAuthorizer,
   unregisterOperationAuthorizer,
+  createSubnetChecker,
+  useCore,
   useCoreEvents,
   useInstanceStorage
 } from "@webda/core";
 import { useLog, useOutput } from "@webda/workout";
+import { isIP } from "node:net";
+import { isCaptchaUnavailable } from "../captcha/provider.js";
 import { CaptchaService } from "../captcha/captcha.service.js";
 import {
   AbuseAnalyzer,
@@ -29,38 +34,64 @@ import {
   Fail2BanRule,
   Fail2BanScope,
   Fail2BanStorage,
-  KeyExtractor
+  KeyExtractor,
+  StoreFail2BanStorage,
+  groupAddress
 } from "./types.js";
 
 /**
  * Default abuse detection rules applied when none are explicitly configured
+ *
+ * Authentication failures are counted from what the authentication code reports, not from a path or a status. The
+ * ban asks for a CAPTCHA when a provider is configured, so the other users of a shared address can lift it
  */
 export const DEFAULT_FAIL2BAN_RULES: Fail2BanRule[] = [
   {
     id: "auth-bruteforce",
     scope: "ip",
     match: {
-      methods: ["POST"],
-      paths: ["^/auth(/|$)"],
-      statusCodes: [401, 403]
+      authenticationFailure: true
     },
     maxAttempts: 10,
     windowMs: 60_000,
     banDurationMs: 900_000,
-    action: "ban"
-  },
-  {
-    id: "404-scan",
-    scope: "ip",
-    match: {
-      statusCodes: [404]
-    },
-    maxAttempts: 30,
-    windowMs: 60_000,
-    banDurationMs: 600_000,
-    action: "ban"
+    action: "captcha"
   }
 ];
+
+/**
+ * Rule banning an address that requests many unknown paths
+ *
+ * Not a default: anybody able to make a browser or a shared address (NAT, proxy) request unknown paths can get that
+ * address banned. Add it to `rules` when the callers are not browsers
+ */
+export const NOT_FOUND_SCAN_RULE: Fail2BanRule = {
+  id: "404-scan",
+  scope: "ip",
+  match: {
+    statusCodes: [404]
+  },
+  maxAttempts: 30,
+  windowMs: 60_000,
+  banDurationMs: 600_000,
+  action: "captcha"
+};
+
+/**
+ * Time during which the CAPTCHA attempts on a permanent ban are counted: storages take a finite window
+ */
+const PERMANENT_BAN_WINDOW_MS = 30 * 86_400_000;
+
+/**
+ * Time without a call to the CAPTCHA provider after one that gave no verdict
+ */
+const CAPTCHA_PAUSE_MS = 2_000;
+
+/**
+ * Distinct clients whose tokens got no verdict in a row before the calls pause for everybody: one client can cause
+ * its own failures
+ */
+const CAPTCHA_PAUSE_CLIENTS = 3;
 
 /**
  * Configuration parameters for {@link Fail2BanService}
@@ -76,7 +107,7 @@ export class Fail2BanServiceParameters extends ServiceParameters {
    */
   rules: Fail2BanRule[] = DEFAULT_FAIL2BAN_RULES.map(r => ({ ...r, match: { ...r.match } }));
   /**
-   * IP addresses or IPv4 CIDR ranges exempt from Fail2Ban (e.g. `["127.0.0.1", "10.0.0.0/8"]`)
+   * IP addresses or CIDR ranges, IPv4 or IPv6, exempt from Fail2Ban (e.g. `["127.0.0.1", "10.0.0.0/8", "fd00::/8"]`)
    */
   allowIps: string[] = [];
   /**
@@ -100,10 +131,40 @@ export class Fail2BanServiceParameters extends ServiceParameters {
    */
   requireCaptchaOperations: string[] = [];
   /**
-   * Maximum number of entries in the default in-memory cache storage
+   * Maximum number of counters, and of bans, kept by the default in-memory storage. Over it, the least recently
+   * written one is dropped
    * @default 50000
    */
   maxCacheEntries: number = 50_000;
+  /**
+   * Length of the IPv6 prefix counted and banned as one client, between 16 and 128. `128` tracks each address
+   * @default 64
+   */
+  ipv6PrefixLength: number = 64;
+  /**
+   * Events of the other services that report an authentication failure: their `context` is counted by the rules
+   * with `match.authenticationFailure`
+   * @default ["Authentication.LoginFailed", "Authentication.MfaFailed"]
+   */
+  authenticationFailureEvents: string[] = ["Authentication.LoginFailed", "Authentication.MfaFailed"];
+  /**
+   * Number of refused CAPTCHA tokens after which a `captcha` ban is no longer liftable until it expires. Tokens being
+   * checked count too
+   * @default 5
+   */
+  maxCaptchaFailures: number = 5;
+  /**
+   * Where the bans are kept: in the memory of each process, or in the store of the `Webda/Fail2BanEntry` model,
+   * shared by the instances and the commands. The counters stay in memory
+   * @default "memory"
+   */
+  banStorage: "memory" | "store" = "memory";
+  /**
+   * WebdaQL query on the session of the callers allowed to list and lift the bans of the running server with the
+   * `ListBans` and `Unban` operations. Unset, these operations do not exist
+   * @example "roles CONTAINS 'admin'"
+   */
+  operatorPermission?: string;
   /**
    * Optional name of the {@link CaptchaService} bean to use (auto-injected by default)
    */
@@ -125,56 +186,15 @@ export class Fail2BanServiceParameters extends ServiceParameters {
     this.requireCaptchaPaths ??= [];
     this.requireCaptchaOperations ??= [];
     this.maxCacheEntries ??= 50_000;
+    this.ipv6PrefixLength ??= 64;
+    if (!Number.isInteger(this.ipv6PrefixLength) || this.ipv6PrefixLength < 16 || this.ipv6PrefixLength > 128) {
+      throw new WebdaError.CodeError("FAIL2BAN_IPV6_PREFIX", "ipv6PrefixLength must be an integer between 16 and 128");
+    }
+    this.authenticationFailureEvents ??= ["Authentication.LoginFailed", "Authentication.MfaFailed"];
+    this.maxCaptchaFailures ??= 5;
+    this.banStorage ??= "memory";
     return this;
   }
-}
-
-/**
- * Parse an IPv4 address string into a 32-bit unsigned integer
- * @param ip - IPv4 address
- * @returns 32-bit integer or undefined if invalid
- */
-function parseIpv4(ip: string): number | undefined {
-  const parts = ip.split(".");
-  if (parts.length !== 4) {
-    return undefined;
-  }
-  let num = 0;
-  for (const part of parts) {
-    if (!/^\d{1,3}$/.test(part)) {
-      return undefined;
-    }
-    const octet = Number(part);
-    if (octet < 0 || octet > 255) {
-      return undefined;
-    }
-    num = (num << 8) | octet;
-  }
-  return num >>> 0;
-}
-
-/**
- * Check if an IP matches an exact IP or IPv4 CIDR entry
- * @param ip - client IP address
- * @param entry - exact IP or CIDR string (e.g. `"10.0.0.0/8"`)
- * @returns true if matched
- */
-function matchIpEntry(ip: string, entry: string): boolean {
-  if (ip === entry) {
-    return true;
-  }
-  const slash = entry.indexOf("/");
-  if (slash === -1) {
-    return false;
-  }
-  const baseIp = parseIpv4(entry.slice(0, slash));
-  const clientIp = parseIpv4(ip);
-  const prefix = Number(entry.slice(slash + 1));
-  if (baseIp === undefined || clientIp === undefined || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) {
-    return false;
-  }
-  const mask = prefix === 0 ? 0 : (~0 << (32 - prefix)) >>> 0;
-  return (baseIp & mask) === (clientIp & mask);
 }
 
 /**
@@ -215,6 +235,14 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   protected captchaPatterns: RegExp[] = [];
   /** Compiled requireCaptchaOperations regexes */
   protected captchaOperationPatterns: RegExp[] = [];
+  /** Matcher of the `allowIps` addresses and networks */
+  protected allowedIp: (ip: string) => boolean = createSubnetChecker([]);
+  /** Time (ms) until which the CAPTCHA provider is not called to lift a ban, for any client */
+  protected captchaPausedUntil = 0;
+  /** Time (ms) until which it is not called for a client, after a failure of its own */
+  protected captchaClientPauses: Map<string, number> = new Map();
+  /** Clients that got no verdict since the last verdict or shared pause */
+  protected captchaFailedClients: Set<string> = new Set();
   /** Unsubscribe callbacks for core events */
   protected unsubscribers: Array<() => void> = [];
   /** Registered OperationAuthorizer callback */
@@ -235,7 +263,9 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    */
   resolve(): this {
     super.resolve();
-    this.storage ??= new CacheFail2BanStorage(this.parameters.maxCacheEntries);
+    this.storage ??= new (this.parameters.banStorage === "store" ? StoreFail2BanStorage : CacheFail2BanStorage)(
+      this.parameters.maxCacheEntries
+    );
     this.compilePatterns();
     return this;
   }
@@ -247,6 +277,9 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   async init(): Promise<this> {
     await super.init();
     this.destroy();
+    if (this.parameters.banStorage === "store" && this.storage.isProcessLocal?.()) {
+      useLog("WARN", "Fail2Ban bans are lost on restart and not shared: map Webda/Fail2BanEntry to a persistent store");
+    }
     this.banAuthorizer = Object.assign(
       (context: OperationContext, operationId: string, _operation: OperationDefinition, options: { probe: boolean }) =>
         this.guardBans(context, operationId, options),
@@ -268,7 +301,35 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
         this.onOperationFailure(context, operationId, error)
       )
     );
+    const onAuthenticationFailure = (event: { context?: OperationContext }) =>
+      this.reportAuthenticationFailure(event?.context);
+    for (const service of Object.values(useCore().getServices()) as any[]) {
+      if (service === this || typeof service?.on !== "function") {
+        continue;
+      }
+      for (const name of this.parameters.authenticationFailureEvents) {
+        service.on(name, onAuthenticationFailure);
+        this.unsubscribers.push(() => service.off(name, onAuthenticationFailure));
+      }
+    }
     return this;
+  }
+
+  /**
+   * Register the operations of the operators, only with an `operatorPermission`
+   * @override
+   */
+  initOperations(): void {
+    const permission = this.parameters.operatorPermission?.trim();
+    if (!permission) {
+      return;
+    }
+    super.initOperations();
+    for (const operation of Object.values(useInstanceStorage().operations!)) {
+      if (operation.service === this.getName() && ["listBansOperation", "unban"].includes(operation.method)) {
+        operation.permission = permission as typeof operation.permission;
+      }
+    }
   }
 
   /**
@@ -336,6 +397,19 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
     this.ignoreOperationPatterns = this.parameters.ignoreOperations.map(o => new RegExp(o));
     this.captchaPatterns = this.parameters.requireCaptchaPaths.map(p => new RegExp(p));
     this.captchaOperationPatterns = this.parameters.requireCaptchaOperations.map(o => new RegExp(o));
+    const networks = this.parameters.allowIps.filter(entry => {
+      const [address, prefix, ...rest] = entry.trim().split("/");
+      const family = isIP(address);
+      const valid =
+        family !== 0 &&
+        rest.length === 0 &&
+        (prefix === undefined || (/^\d+$/.test(prefix) && Number(prefix) <= (family === 4 ? 32 : 128)));
+      if (!valid) {
+        useLog("WARN", `Fail2Ban ignores the allowIps entry ${JSON.stringify(entry)}: not an address or a network`);
+      }
+      return valid;
+    });
+    this.allowedIp = createSubnetChecker(networks);
   }
 
   /**
@@ -393,6 +467,25 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   }
 
   /**
+   * Client under which an address is counted and banned: IPv6 addresses are grouped by `ipv6PrefixLength`
+   * @param context - request or operation context
+   * @returns the address or network, undefined when the context has no client address
+   */
+  protected extractClient(context: OperationContext | IWebContext): string | undefined {
+    const ip = this.extractIp(context);
+    return ip ? groupAddress(ip, this.parameters.ipv6PrefixLength) : undefined;
+  }
+
+  /**
+   * Tracking key as it is stored: the address of an `ip:` key is grouped like the one of a caller
+   * @param key - tracking key (e.g. `"ip:2001:db8::1"`)
+   * @returns the stored key (e.g. `"ip:2001:db8::/64"`)
+   */
+  protected storageKey(key: string): string {
+    return key.startsWith("ip:") ? `ip:${groupAddress(key.slice(3), this.parameters.ipv6PrefixLength)}` : key;
+  }
+
+  /**
    * Extract authenticated user ID from the request or operation context
    * @param context - request or operation context
    * @returns user ID or undefined
@@ -420,7 +513,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
     }
     switch (scope) {
       case "ip": {
-        const ip = this.extractIp(context);
+        const ip = this.extractClient(context);
         return ip ? `ip:${ip}` : undefined;
       }
       case "user": {
@@ -428,7 +521,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
         return userId ? `user:${userId}` : undefined;
       }
       case "ip+user": {
-        const ip = this.extractIp(context);
+        const ip = this.extractClient(context);
         const userId = this.extractUserId(context);
         if (!ip && !userId) {
           return undefined;
@@ -473,7 +566,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
       return true;
     }
     const ip = this.extractIp(context);
-    if (ip && this.parameters.allowIps.some(entry => matchIpEntry(ip, entry))) {
+    if (ip && this.allowedIp(ip)) {
       return true;
     }
     const userId = this.extractUserId(context);
@@ -508,16 +601,137 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
       if (!ban) {
         continue;
       }
-      if (ban.action === "captcha" && this.captcha?.hasProvider()) {
-        const result = await this.captcha.verifyContext(context, {}, undefined, input);
-        if (result.success) {
-          await this.unban(key);
-          continue;
-        }
+      if (!(await this.isLiftable(ban))) {
+        this.rejectWithBan(context, ban, false);
+      }
+      const token = await this.captcha.extractToken(context, input);
+      if (token === undefined) {
         this.rejectWithBan(context, ban, true);
       }
-      this.rejectWithBan(context, ban, false);
+      const acceptable = this.captcha.isTokenAcceptable(token);
+      const client = this.extractClient(context) ?? key;
+      if (acceptable && Date.now() < Math.max(this.captchaPausedUntil, this.captchaClientPauses.get(client) ?? 0)) {
+        this.rejectUnverified(context);
+      }
+      // Reserved before the provider is called, so parallel tokens cannot exceed the limit
+      if ((await this.countCaptchaAttempt(ban, 1)) > this.parameters.maxCaptchaFailures) {
+        this.rejectWithBan(context, ban, false);
+      }
+      const verdict = acceptable && (await this.verifyCaptcha(context, client, input));
+      if (verdict === false) {
+        this.rejectWithBan(context, ban, true);
+      }
+      await this.countCaptchaAttempt(ban, -1);
+      if (verdict === undefined) {
+        this.rejectUnverified(context);
+      }
+      const current = await this.storage.getBan(key);
+      if (current && (current.bannedAt !== ban.bannedAt || current.reason !== ban.reason)) {
+        this.rejectWithBan(context, current, false);
+      }
+      await this.unban(key);
     }
+  }
+
+  /**
+   * Ask the CAPTCHA provider about the token of a banned caller, and pause the calls when it gives no verdict
+   * @param context - request or operation context
+   * @param client - client the call is from
+   * @param input - optional operation input payload
+   * @returns whether the token is valid, undefined without a verdict
+   */
+  protected async verifyCaptcha(
+    context: OperationContext | IWebContext,
+    client: string,
+    input?: Record<string, unknown>
+  ): Promise<boolean | undefined> {
+    let reason: unknown;
+    try {
+      const result = await this.captcha.verifyContext(context, {}, undefined, input);
+      if (!isCaptchaUnavailable(result)) {
+        this.captchaPausedUntil = 0;
+        this.captchaFailedClients.clear();
+        return result.success;
+      }
+      reason = result.errorCodes;
+    } catch (err) {
+      reason = err;
+    }
+    this.pauseCaptcha(client);
+    useLog("WARN", "Fail2Ban cannot verify a CAPTCHA token, the provider gave no verdict", reason);
+    return undefined;
+  }
+
+  /**
+   * Pause the calls to the CAPTCHA provider for a client that got no verdict, and for all after several of them
+   * @param client - client the call was from
+   */
+  protected pauseCaptcha(client: string): void {
+    const now = Date.now();
+    for (const [other, until] of this.captchaClientPauses) {
+      // In the order of their end: past the first one still running, only the size matters
+      if (until > now && this.captchaClientPauses.size < this.parameters.maxCacheEntries) {
+        break;
+      }
+      this.captchaClientPauses.delete(other);
+    }
+    this.captchaClientPauses.delete(client);
+    this.captchaClientPauses.set(client, now + CAPTCHA_PAUSE_MS);
+    if (this.captchaFailedClients.add(client).size >= CAPTCHA_PAUSE_CLIENTS) {
+      this.captchaPausedUntil = now + CAPTCHA_PAUSE_MS;
+      this.captchaFailedClients.clear();
+    }
+  }
+
+  /**
+   * Refuse a banned caller whose token could not be verified: it can be sent again
+   * @param context - request or operation context
+   */
+  protected rejectUnverified(context: OperationContext | IWebContext): never {
+    this.setRetryAfter(context, CAPTCHA_PAUSE_MS);
+    throw new WebdaError.TooManyRequests("CAPTCHA verification unavailable, try again later");
+  }
+
+  /**
+   * Tell the caller when to try again, on the transports that have response headers
+   * @param context - request or operation context
+   * @param delayMs - delay in ms
+   */
+  protected setRetryAfter(context: OperationContext | IWebContext, delayMs: number): void {
+    try {
+      (context as IWebContext).setHeader?.("Retry-After", String(Math.max(1, Math.ceil(delayMs / 1000))));
+    } catch {
+      // Non-HTTP contexts may not support response headers
+    }
+  }
+
+  /**
+   * Add to the CAPTCHA attempts used on a ban
+   *
+   * They are apart from the ban record, which is never written back: it may have been lifted in the meantime
+   * @param ban - active ban record
+   * @param weight - `1` to reserve an attempt, `-1` to give it back, `0` to read
+   * @returns the attempts used
+   */
+  protected countCaptchaAttempt(ban: BanRecord, weight: number): Promise<number> {
+    return this.storage.increment(
+      `captcha:${ban.bannedAt}:${ban.key}`,
+      weight,
+      ban.expiresAt === undefined ? PERMANENT_BAN_WINDOW_MS : Math.max(1, ban.expiresAt - Date.now())
+    );
+  }
+
+  /**
+   * Whether a CAPTCHA can lift a ban
+   * @param ban - active ban record
+   * @returns true for a `captcha` ban, with a provider configured, that has not used its attempts
+   */
+  protected async isLiftable(ban: BanRecord): Promise<boolean> {
+    return (
+      ban.action === "captcha" &&
+      Boolean(this.captcha?.hasProvider()) &&
+      (await this.countCaptchaAttempt(ban, 0)) < this.parameters.maxCaptchaFailures
+    );
   }
 
   /**
@@ -534,7 +748,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
     }
     for (const key of this.collectCandidateKeys(context)) {
       const ban = await this.storage.getBan(key);
-      if (ban && !(ban.action === "captcha" && this.captcha?.hasProvider())) {
+      if (ban && !(await this.isLiftable(ban))) {
         this.markCounted(context, operationId);
         this.rejectWithBan(context, ban, false);
       }
@@ -606,12 +820,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    */
   protected rejectWithBan(context: OperationContext | IWebContext, ban: BanRecord, captchaRequired: boolean): never {
     if (ban.expiresAt !== undefined) {
-      const retryAfterSec = Math.max(1, Math.ceil((ban.expiresAt - Date.now()) / 1000));
-      try {
-        (context as IWebContext).setHeader?.("Retry-After", String(retryAfterSec));
-      } catch {
-        // Non-HTTP contexts may not support response headers
-      }
+      this.setRetryAfter(context, ban.expiresAt - Date.now());
     }
     if (captchaRequired) {
       throw new WebdaError.TooManyRequests(
@@ -694,6 +903,26 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   }
 
   /**
+   * Count an authentication failure against the caller of a context, for the rules with
+   * `match.authenticationFailure`
+   *
+   * Called for the events of `authenticationFailureEvents`. Code that refuses a credential without sending one of
+   * them (an API key, a signature, a token) can call it directly. The caller is the one of the context: the
+   * account that was tried is never counted, so nobody can get it locked from another address
+   * @param context - context of the call whose credentials were refused
+   */
+  async reportAuthenticationFailure(context?: OperationContext | IWebContext): Promise<void> {
+    if (!context || !this.parameters.enabled) {
+      return;
+    }
+    const operationId = context.getExtension?.("operation") as string | undefined;
+    if (this.isExempt(context, operationId)) {
+      return;
+    }
+    await this.evaluatePhase(context, "authenticationFailure", { operationId });
+  }
+
+  /**
    * Evaluate matching rules and custom analyzers for a given phase
    * @param context - request or operation context
    * @param phase - lifecycle phase
@@ -721,6 +950,9 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
       const isPathRule = Boolean(pathPatterns?.length);
 
       // Route each rule to the appropriate phase without double-counting
+      if (Boolean(rule.match.authenticationFailure) !== (phase === "authenticationFailure")) {
+        continue;
+      }
       if (phase === "operation") {
         if (!isCountAll) continue;
       } else if (phase === "result") {
@@ -731,8 +963,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
         if (isCountAll || isPathRule || !isOpRule || rule.match.statusCodes?.length || rule.match.errorCodes?.length) {
           continue;
         }
-      } else {
-        // operationFailure
+      } else if (phase === "operationFailure") {
         if (isCountAll || isPathRule) continue;
         if (!operationId) continue;
       }
@@ -854,7 +1085,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   ): Promise<BanRecord> {
     const now = Date.now();
     const record: BanRecord = {
-      key,
+      key: this.storageKey(key),
       reason,
       action,
       bannedAt: now,
@@ -862,7 +1093,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
       strikes
     };
     await this.storage.setBan(record);
-    useLog("WARN", `Fail2Ban banned ${key} (${reason}, action=${action}, durationMs=${durationMs})`);
+    useLog("WARN", `Fail2Ban banned ${record.key} (${reason}, action=${action}, durationMs=${durationMs})`);
     return record;
   }
 
@@ -870,8 +1101,9 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    * Remove a ban for a tracking key
    * @param key - tracking key
    */
+  @Operation({ permission: "FALSE", summary: "Lift a ban", tags: ["Fail2Ban"] })
   async unban(key: string): Promise<void> {
-    await this.storage.removeBan(key);
+    await this.storage.removeBan(this.storageKey(key));
     useLog("INFO", `Fail2Ban unbanned ${key}`);
   }
 
@@ -881,7 +1113,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    * @returns true if banned
    */
   async isBanned(key: string): Promise<boolean> {
-    return (await this.storage.getBan(key)) !== undefined;
+    return (await this.getBan(key)) !== undefined;
   }
 
   /**
@@ -890,7 +1122,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    * @returns ban record or undefined
    */
   async getBan(key: string): Promise<BanRecord | undefined> {
-    return this.storage.getBan(key);
+    return this.storage.getBan(this.storageKey(key));
   }
 
   /**
@@ -902,11 +1134,45 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   }
 
   /**
+   * List all active bans for an operator, in an object: gRPC has no message for a bare array
+   * @returns the active bans
+   */
+  @Operation({
+    id: "ListBans",
+    permission: "FALSE",
+    summary: "List the active bans",
+    tags: ["Fail2Ban"],
+    dryRun: "execute"
+  })
+  async listBansOperation(): Promise<{ bans: BanRecord[] }> {
+    return { bans: await this.listBans() };
+  }
+
+  /**
+   * Tell the operator when a command cannot act on the bans of the running server
+   * @returns true when the bans are in the memory of another process
+   */
+  protected refuseCommand(): boolean {
+    if (!this.storage.isProcessLocal?.()) {
+      return false;
+    }
+    useOutput(
+      "The bans are in the memory of each server process: this command can neither read nor change them. " +
+        'Set "banStorage": "store" with a persistent store, or "operatorPermission" to call the ListBans and Unban ' +
+        "operations of the server."
+    );
+    return true;
+  }
+
+  /**
    * CLI command: display active Fail2Ban bans
-   * @returns exit code 0
+   * @returns exit code 0, or 1 when the bans are in the memory of another process
    */
   @Command("fail2ban status", { description: "List active Fail2Ban bans" })
   async statusCommand(): Promise<number> {
+    if (this.refuseCommand()) {
+      return 1;
+    }
     const bans = await this.listBans();
     if (bans.length === 0) {
       useOutput("No active bans.");
@@ -924,10 +1190,13 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    * @param key - tracking key (e.g. `ip:1.2.3.4` or `user:alice`)
    * @param durationMs - ban duration in ms (`0` = permanent)
    * @param reason - ban reason
-   * @returns exit code 0
+   * @returns exit code 0, or 1 when the bans are in the memory of another process
    */
   @Command("fail2ban ban", { description: "Ban an IP or user key" })
   async banCommand(key: string, durationMs: number = 900_000, reason: string = "manual"): Promise<number> {
+    if (this.refuseCommand()) {
+      return 1;
+    }
     await this.ban(key, durationMs, reason);
     useOutput(`Banned ${key} (${reason})`);
     return 0;
@@ -936,10 +1205,17 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   /**
    * CLI command: unban an IP or user key
    * @param key - tracking key
-   * @returns exit code 0
+   * @returns exit code 0, or 1 when the bans are in the memory of another process
    */
   @Command("fail2ban unban", { description: "Unban an IP or user key" })
   async unbanCommand(key: string): Promise<number> {
+    if (this.refuseCommand()) {
+      return 1;
+    }
+    if (!(await this.isBanned(key))) {
+      useOutput(`No active ban for ${key}`);
+      return 0;
+    }
     await this.unban(key);
     useOutput(`Unbanned ${key}`);
     return 0;

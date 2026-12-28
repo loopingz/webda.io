@@ -281,4 +281,45 @@ class CaptchaTest extends WebdaApplicationTest {
       globalThis.fetch = origFetch;
     }
   }
+
+  @test
+  async aTokenIsCheckedBeforeTheProvider() {
+    const captcha = new CaptchaService(
+      "CaptchaService",
+      CaptchaService.createConfiguration({ provider: "mock", maxTokenLength: 20 })
+    );
+    captcha.resolve();
+    const tokens: string[] = [];
+    captcha.registerProvider("mock", {
+      name: "mock",
+      async verify(token) {
+        tokens.push(token);
+        return { success: true, provider: "mock" };
+      }
+    });
+    const context = async (body: any, headers: any = {}) => {
+      const http = new HttpContext("test.webda.io", "POST", "/", "http", 80, {
+        "content-type": "application/json",
+        ...headers
+      });
+      http.setBody(JSON.stringify(body));
+      return this.newWebContext(http);
+    };
+    for (const token of ["x".repeat(21), 5, ["a"], { toString: "a" }]) {
+      const result = await captcha.verifyContext(await context({ captchaToken: token }));
+      assert.deepStrictEqual(result, { success: false, provider: "mock", errorCodes: ["invalid-input-response"] });
+      await assert.rejects(async () => captcha.assertValid(await context({ captchaToken: token })), /invalid-input/);
+    }
+    assert.deepStrictEqual(tokens, []);
+    for (const token of [" ", null]) {
+      const result = await captcha.verifyContext(await context({ captchaToken: token }));
+      assert.deepStrictEqual(result.errorCodes, ["missing-input-response"]);
+    }
+    // A valid token elsewhere is preferred
+    const both = await context({ captchaToken: 5, "g-recaptcha-response": "x".repeat(20) });
+    assert.strictEqual((await captcha.verifyContext(both)).success, true);
+    const header = await context({ captchaToken: 5 }, { "x-captcha-token": "header" });
+    assert.strictEqual((await captcha.verifyContext(header)).success, true);
+    assert.deepStrictEqual(tokens, ["x".repeat(20), "header"]);
+  }
 }

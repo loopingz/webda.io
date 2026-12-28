@@ -61,6 +61,11 @@ export class CaptchaServiceParameters extends ServiceParameters {
    * Optional query parameter name checked for the CAPTCHA token
    */
   tokenQueryParam?: string;
+  /**
+   * Longest token sent to the provider, in characters. A longer one is refused without calling it
+   * @default 10000
+   */
+  maxTokenLength: number = 10_000;
 
   /**
    * Load and apply defaults to parameters
@@ -73,6 +78,7 @@ export class CaptchaServiceParameters extends ServiceParameters {
     this.minScore ??= 0.5;
     this.timeoutMs ??= 5000;
     this.tokenHeader ??= "x-captcha-token";
+    this.maxTokenLength ??= 10_000;
     this.tokenBodyFields ??= ["captchaToken", "g-recaptcha-response", "cf-turnstile-response", "h-captcha-response"];
     return this;
   }
@@ -184,23 +190,24 @@ export class CaptchaService<T extends CaptchaServiceParameters = CaptchaServiceP
    * Extract a CAPTCHA token from the incoming context (header, operation input, body, or query parameter)
    * @param context - request or operation context
    * @param input - optional operation input payload (for non-HTTP transports such as gRPC, MCP, GraphQL, CLI)
-   * @returns token string or undefined if absent
+   * @returns the token, undefined if absent. A field that is not a string is returned as it is when there is no other
+   * token: {@link isTokenAcceptable} refuses it
    */
-  async extractToken(
-    context: OperationContext | IWebContext,
-    input?: Record<string, unknown>
-  ): Promise<string | undefined> {
+  async extractToken(context: OperationContext | IWebContext, input?: Record<string, unknown>): Promise<unknown> {
+    let invalid: unknown;
     if (input && typeof input === "object") {
       for (const field of this.parameters.tokenBodyFields) {
         const value = input[field];
-        if (typeof value === "string" && value.trim()) {
+        if (typeof value !== "string") {
+          invalid ??= value;
+        } else if (value.trim()) {
           return value.trim();
         }
       }
     }
     const http = (context as IWebContext).getHttpContext?.();
     if (!http) {
-      return undefined;
+      return invalid ?? undefined;
     }
     const headerToken = http.getUniqueHeader(this.parameters.tokenHeader);
     if (headerToken) {
@@ -232,7 +239,9 @@ export class CaptchaService<T extends CaptchaServiceParameters = CaptchaServiceP
           if (body && typeof body === "object") {
             for (const field of this.parameters.tokenBodyFields) {
               const value = body[field];
-              if (typeof value === "string" && value.trim()) {
+              if (typeof value !== "string") {
+                invalid ??= value;
+              } else if (value.trim()) {
                 return value.trim();
               }
             }
@@ -242,7 +251,16 @@ export class CaptchaService<T extends CaptchaServiceParameters = CaptchaServiceP
     } catch {
       // Ignore body parse errors on GET/malformed payloads
     }
-    return undefined;
+    return invalid ?? undefined;
+  }
+
+  /**
+   * Whether a token can be sent to the provider
+   * @param token - token of the caller
+   * @returns false when it is not a string, or is longer than `maxTokenLength`
+   */
+  isTokenAcceptable(token: unknown): token is string {
+    return typeof token === "string" && token.length <= this.parameters.maxTokenLength;
   }
 
   /**
@@ -281,11 +299,11 @@ export class CaptchaService<T extends CaptchaServiceParameters = CaptchaServiceP
   ): Promise<CaptchaVerificationResult> {
     const token = await this.extractToken(context, input);
     const remoteIp = (context as IWebContext).getHttpContext?.()?.getClientIp?.();
-    if (!token) {
+    if (token === undefined || !this.isTokenAcceptable(token)) {
       return {
         success: false,
         provider: providerName ?? this.parameters.provider,
-        errorCodes: ["missing-input-response"]
+        errorCodes: [token === undefined ? "missing-input-response" : "invalid-input-response"]
       };
     }
     return this.verify(token, { remoteIp, ...options }, providerName);

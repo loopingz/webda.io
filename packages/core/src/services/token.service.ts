@@ -234,6 +234,8 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
   protected revocationMisses = new Map<string, number>();
   /** Shortest life of a `user:` denylist entry (s), see {@link TokenService.keepUserRevocations} */
   protected userRevocationTtl = 0;
+  /** Longest `accessTtl` since the start (s): the tokens issued before a change keep their life */
+  protected longestAccessTtl = 0;
   /** Periodic sweep of the expired denylist entries */
   protected sweepTimer?: ReturnType<typeof setInterval>;
 
@@ -250,6 +252,14 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
       "revocationCacheTtl",
       "revocationCheck"
     ];
+  }
+
+  /**
+   * @override
+   */
+  computeParameters(): void {
+    super.computeParameters();
+    this.longestAccessTtl = Math.max(this.longestAccessTtl, this.parameters.accessTtl);
   }
 
   /**
@@ -589,12 +599,16 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
    * Perform denylist
    * @param key - denylist key
    * @param notBefore - for user entries, tokens issued before are rejected (ms)
-   * @param accessTtl - longest lifetime (s) of what the entry rejects, at least the `accessTtl` parameter and the
-   * lifetime of a session of the session manager
+   * @param accessTtl - longest lifetime (s) of what the entry rejects, at least the longest `accessTtl` parameter since
+   * the start and the lifetime of a session of the session manager
    */
   protected async denylist(key: string, notBefore?: number, accessTtl: number = 0): Promise<void> {
     const sessionTtl = useService("SessionManager").getSessionTtl();
-    await this.writeDenylist(key, notBefore, Math.max(accessTtl, this.parameters.accessTtl, sessionTtl));
+    await this.writeDenylist(
+      key,
+      notBefore,
+      Math.max(accessTtl, this.longestAccessTtl, this.parameters.accessTtl, sessionTtl)
+    );
   }
 
   /**

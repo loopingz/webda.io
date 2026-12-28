@@ -12,6 +12,7 @@ import { isUserGone } from "../session/user.js";
 import { listOperationAuthorizers } from "../core/operations.js";
 import { InsufficientScope, scopeAuthorizer } from "./scopeauthorizer.js";
 import { vi } from "vitest";
+import { changeParameters } from "../test/parameterchanges.js";
 
 @suite
 class TokenServiceTest extends WebdaApplicationTest {
@@ -73,6 +74,48 @@ class TokenServiceTest extends WebdaApplicationTest {
     const stored = await RefreshToken.query("userId = 'u1'");
     assert.strictEqual(stored.results.length, 1);
     assert.notStrictEqual(stored.results[0].hash, tokens.refreshToken);
+  }
+
+  @test
+  async theParametersFollowTheConfiguration() {
+    const change = (TokenService: any, cookie?: any) =>
+      assert.deepStrictEqual(
+        changeParameters({ TokenService, ...(cookie ? { SessionManager: { cookie, maxLifetime: "1h" } } : {}) }),
+        []
+      );
+    const accepted = async (token: string) => !!(await this.service.verifyAccess(token));
+    const clock = Date.now();
+    try {
+      change({ accessTtl: 7200, refreshTtl: 60, revocationCacheTtl: 0 }, { maxAge: "1h" });
+      const long = await this.service.issue(this.session());
+      assert.strictEqual(long.expiresIn, 7200);
+      // A revocation lasts as long as the tokens issued before the change
+      change({ accessTtl: 60, refreshTtl: 60, revocationCacheTtl: 0 }, { maxAge: "1h" });
+      assert.strictEqual((await this.service.issue(this.session())).expiresIn, 60);
+      assert.ok(await accepted(long.accessToken));
+      await this.service.revokeFamily(long.family);
+      assert.ok(!(await accepted(long.accessToken)));
+      vi.useFakeTimers({ toFake: ["Date"], now: clock + 5000 * 1000 });
+      await this.service.sweepRevoked();
+      assert.ok(!(await accepted(long.accessToken)), "the revoked token is accepted again");
+      vi.useRealTimers();
+      change({ revocationCheck: false, revocationCacheTtl: 0 });
+      assert.ok(await accepted(long.accessToken));
+      change({ revocationCheck: true, revocationCacheTtl: 0 });
+      assert.ok(!(await accepted(long.accessToken)));
+      // The refresh tokens
+      const { refreshToken } = await this.service.issue(this.session());
+      change({ refreshReuseInterval: 0, refreshGrace: 0, refreshTtl: 60 });
+      const { refreshToken: next } = await this.service.refresh(refreshToken);
+      await assert.rejects(() => this.service.refresh(refreshToken), TokenInvalid);
+      await assert.rejects(() => this.service.refresh(next), TokenInvalid);
+      const short = await this.service.issue(this.session());
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61 * 1000 });
+      await assert.rejects(() => this.service.refresh(short.refreshToken), TokenInvalid);
+    } finally {
+      vi.useRealTimers();
+      changeParameters({});
+    }
   }
 
   @test

@@ -1,4 +1,5 @@
 import { GET_MANY_SIZE } from "@webda/models";
+import { randomInt } from "node:crypto";
 
 /**
  * For how long (ms) the first read of a group may last, and the ones that look for the key at fault
@@ -41,10 +42,24 @@ export async function inTime<R>(ask: () => Promise<R>, timeout: number): Promise
 }
 
 /**
+ * Shuffle keys
+ * @param keys - left as they are
+ * @returns the same keys in a random order
+ */
+function shuffle(keys: string[]): string[] {
+  const shuffled = [...keys];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  return shuffled;
+}
+
+/**
  * Read keys by groups: a key that cannot be read does not fail the others
  *
  * A group that fails, or is too slow, is read again in halves, after the groups not read yet. Once the store looks
- * down, the keys left fail without being read.
+ * down, the keys left fail without being read. The order is random, so that these are not the same ones at each call.
  * @param keys - what to read, without duplicates
  * @param load - reads some of the keys, in the same order
  * @returns the answer for each key, available as soon as its group is read
@@ -59,8 +74,9 @@ export function readInGroups<V>(keys: string[], load: (keys: string[]) => Promis
     answers.set(key, answer);
   }
   const queue: { keys: string[]; timeout: number }[] = [];
-  for (let i = 0; i < keys.length; i += GET_MANY_SIZE) {
-    queue.push({ keys: keys.slice(i, i + GET_MANY_SIZE), timeout: GROUP_TIMEOUT });
+  const order = shuffle(keys);
+  for (let i = 0; i < order.length; i += GET_MANY_SIZE) {
+    queue.push({ keys: order.slice(i, i + GET_MANY_SIZE), timeout: GROUP_TIMEOUT });
   }
   let failures = 0;
   let error: unknown;

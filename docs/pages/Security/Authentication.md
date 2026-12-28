@@ -244,9 +244,11 @@ follow, whatever the configuration:
   `?reason=REAUTHENTICATION_REQUIRED&token=...`, log in then call `Auth.Email.Verify` with the token.
 
 <a id="account-access"></a>**Show what the account has when the address is verified.** `Auth.Email.Verify` answers with its
-`identities` (`provider`, `providerUid`, `verifiedAt`) and `secondFactors`, and `redirects.verified` receives
-`&identities=email%2Cgoogle&secondFactors=totp`. Ask the user to remove what they did not add (`Auth.Unlink`,
-`User.Mfa.Disable`) and, if there is something, to choose a new password: somebody else opened or used the account.
+`identities` (`provider`, `providerUid`, `email`, `verifiedAt`) and `secondFactors`. `redirects.verified` only receives
+how many there are (`&identities=2&secondFactors=1`), since the address of a page ends up in histories and logs: the page
+reads them with `Auth.Idents`. Ask the user to remove what they did not add (`Auth.Unlink`, `User.Mfa.Disable`) and, if
+there is something, to choose a new password and to end the other sessions (`Auth.LogoutAll`): somebody else opened or
+used the account.
 
 <a id="stale-address"></a>An account can so have a proven identity **and** an address never proven. That address still logs
 in with the password, which only the owner of the account knows, but receiving its mails gives no access to the account:
@@ -292,8 +294,7 @@ To keep the second one, nothing has to be done: the first one keeps the address 
 **An unverified account exists.** `unverifiedAccount: true` is in the result of a login whose provider vouches for the
 address (`?unverifiedAccount=true` on the success redirect of an OAuth login): propose to recover the password of that
 account. It is never told to a login whose provider does not vouch for the address. The mails sent for a held address
-carry the replacement `accountExists: true`, and their link opens `redirects.register` with `&accountExists=true`: ask
-there for the password of that account, and offer the recovery. `otherAccount: true` (`&otherAccount=true`) instead means
+carry the replacement `accountExists: true`, and their link opens `redirects.register` with `&accountExists=true&reset=true`: ask there for the password of that account, and offer the recovery. `otherAccount: true` (`&otherAccount=true`) instead means
 that the address is on an account that has a proven identity: say that going on opens a new account and takes the address
 away from the other one, and that its owner should rather log in to it and verify the address.
 
@@ -308,7 +309,7 @@ stays.
   removed.
 - **Propose a new password when `accountReset` is returned**: somebody else who knows the current one can still log in,
   and link an identity that a later recovery keeps.
-- `redirects.recover` receives `&reset=true`: warn the user before they choose a password.
+- `redirects.recover` and `redirects.register` receive `&reset=true`: warn the user, before they type a password, that the second factors, encryption keys and other identities of the account will be removed.
 - The archived keys are not served by any operation. `Authentication.AccountReset` has `keysArchived: true`: tell the
   user. If your application can establish that they set the keys up themselves, `user.keys.restoreArchive()` then
   `user.save()` brings them back, while no new keys were set up.
@@ -571,8 +572,16 @@ escrow of the new password as `escrow` (built by `KeyVault.createPasswordEscrow`
 change is refused with 412 without it, and the escrow is stored with the new password hash in the same write. A user
 whose keys have no password escrow may send one to create it; `escrow` without keys is a 400.
 
-`session.login()` stamps `authAt`, so a session logged by custom code is checked too. Sessions without `authAt`
-(created before this check existed) get it with the next response.
+`session.login()` stamps `authAt`, so a session logged by custom code is checked too. A session whose login time is unknown
+(created before this check existed) is checked from its next response (`firstSeenAt`), and is not a recent login.
+
+**Only a login or the current password renews `authAt`.** A refresh token and an OAuth code carry the time of the login
+they come from, a second factor changes `mfaAt` only, and a client certificate, a workflow or the configured user of an
+MCP server have none. What needs a recent login (`reauthMaxAge`: linking an identity, enrolling a second factor, managing
+the encryption keys) therefore asks a mobile or single page client to log in again after a while, refreshed or not.
+Refresh tokens issued before the upgrade have no login time: they still refresh, and count as an old login. Code that
+rebuilds a session from a stored credential sets `session.authAt` to the time of the real login after `session.login()`,
+or deletes it.
 
 ### Lifetime and end of a cookie session
 

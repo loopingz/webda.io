@@ -85,7 +85,7 @@ export interface AccountReset {
  */
 export interface AccountAccess {
   /** Identities that log in to the account */
-  identities: { provider: string; providerUid: string; verifiedAt?: Date }[];
+  identities: { provider: string; providerUid: string; email?: string; verifiedAt?: Date }[];
   /** Second factors enabled, without those limited to other operations than the login */
   secondFactors: string[];
 }

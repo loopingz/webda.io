@@ -256,6 +256,7 @@ function identityOf(session: Session): GrantIdentity {
     provider: session.provider,
     amr: session.amr ?? [],
     ...(session.mfaAt !== undefined ? { mfaAt: session.mfaAt } : {}),
+    ...(session.authAt !== undefined ? { authAt: session.authAt } : {}),
     ...(session.mfaVerifications && Object.keys(session.mfaVerifications).length > 0
       ? { mfaVerifications: session.mfaVerifications }
       : {}),
@@ -1650,6 +1651,8 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
       mfaAt: identity.mfaAt,
       mfaVerifications: identity.mfaVerifications
     });
+    // The exchange of a code is not a login
+    session.authAt = identity.authAt;
     const tokens = await this.tokenService().issue(session, undefined, {
       clientId,
       scope,

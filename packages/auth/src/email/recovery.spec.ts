@@ -310,7 +310,10 @@ class RecoveryTest extends EmailTest {
     assert.ok((await this.redirectOf(token, other)).startsWith("https://app/confirm?reason=LOGIN_REQUIRED"));
     assert.ok(!(await Ident.ref(Ident.key("rd@x.com", "email")).get()).isVerified());
     // The owner's session verifies
-    assert.strictEqual(await this.redirectOf(token, ctxA), "https://app/ok?validation=email&identities=email");
+    assert.strictEqual(
+      await this.redirectOf(token, ctxA),
+      "https://app/ok?validation=email&identities=1&secondFactors=0"
+    );
     assert.ok((await Ident.ref(Ident.key("rd@x.com", "email")).get()).isVerified());
   }
 
@@ -590,6 +593,9 @@ class RecoveryTest extends EmailTest {
     } finally {
       complete.mockRestore();
     }
-    assert.strictEqual(await this.redirectOf(token, ctx), "https://app/ok?validation=email&identities=email");
+    assert.strictEqual(
+      await this.redirectOf(token, ctx),
+      "https://app/ok?validation=email&identities=1&secondFactors=0"
+    );
   }
 }

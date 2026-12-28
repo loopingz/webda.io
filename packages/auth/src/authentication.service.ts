@@ -703,9 +703,10 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
    */
   async describeAccess(userId: string): Promise<AccountAccess> {
     return {
-      identities: (await this.listIdents(userId)).map(({ provider, providerUid, verifiedAt }) => ({
+      identities: (await this.listIdents(userId)).map(({ provider, providerUid, email, verifiedAt }) => ({
         provider,
         providerUid,
+        email,
         verifiedAt
       })),
       secondFactors: this.mfaMethods(await this.loadUser(userId))
@@ -741,7 +742,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       if (holder && holder !== userId) {
         if (existing.isVerified()) return "owned";
         if (await this.holderOf(existing)) return "held";
-        await this.releaseAddress(existing);
+        if (!(await this.releaseAddress(existing))) return "owned";
       }
       if (holder !== userId || !existing.isVerified()) {
         existing.setUser(userId);
@@ -766,11 +767,13 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
    * Tell an account that an address it never proved goes to whoever just proved it. The ident is changed or deleted by
    * the caller
    * @param ident - email ident of the address
+   * @returns false when the account proved the address meanwhile: it keeps it
    */
-  async releaseAddress(ident: Ident): Promise<void> {
+  async releaseAddress(ident: Ident): Promise<boolean> {
+    if ((await this.findIdent(ident.provider, ident.providerUid))?.isVerified()) return false;
     const userId = (ident.getUser() as any).toString();
     const user: User | undefined = await (this.getUserModel() as any).ref(userId).getOrNull();
-    if (!user) return;
+    if (!user) return true;
     const others = (await this.listIdents(userId)).filter(i => i.getUUID() !== ident.getUUID());
     await this.replaceMainEmail(user, ident.providerUid, others);
     await this.emit("Authentication.Unlinked", {
@@ -780,9 +783,12 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     } as any);
     const to = others.map(i => this.provenAddress(i)).find(Boolean);
     // Its owner may have used the address with the password
-    if (to && (user as any).password?.hasPassword()) {
+    if (!to) {
+      this.log("INFO", `User ${userId} lost an address it never proved and has no proven one to be told at`);
+    } else if ((user as any).password?.hasPassword()) {
       this.getProvider("email")?.addressReleased?.(ident.providerUid, to);
     }
+    return true;
   }
 
   /**

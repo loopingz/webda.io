@@ -1316,6 +1316,9 @@
         "&2$identities[]": {
           "additionalProperties": false,
           "properties": {
+            "email": {
+              "type": "string"
+            },
             "provider": {
               "type": "string"
             },

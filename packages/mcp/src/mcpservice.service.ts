@@ -607,6 +607,8 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
     const session = new Session();
     if (user) {
       session.login(user, user);
+      // Set by the configuration: nobody logged in
+      delete session.authAt;
     }
     const server = this.createServer(() => session);
     this.stdioServers.push(server);

@@ -1,7 +1,16 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { vi } from "vitest";
-import { Ident, RevokedAccess, runAsSystem, useModelMetadata, useRouter, useService, User } from "@webda/core";
+import {
+  Ident,
+  RevokedAccess,
+  runAsSystem,
+  useModelMetadata,
+  useRouter,
+  useService,
+  User,
+  RefreshToken
+} from "@webda/core";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
 import { AuthTest } from "./test/authtest.js";
 import { EmailTest } from "./test/emailtest.js";
@@ -317,7 +326,7 @@ class ProvenIdentityTest extends EmailTest {
     const token = this.tokenOf(mail.replacements.url);
     const c: any = Object.assign(await this.ctx(), { parameter: () => token });
     await this.inContext(c, () => this.email.verifyRedirect(c));
-    assert.match(c.getResponseHeaders().Location, /^https:\/\/app\/reg\?token=.*&accountExists=true$/);
+    assert.match(c.getResponseHeaders().Location, /^https:\/\/app\/reg\?token=.*&accountExists=true&reset=true$/);
     await rejectsWith(
       () => this.op("Auth.Email.Register", { email: "other@x.com", password: "owner-password", token }),
       "TOKEN_INVALID"
@@ -620,6 +629,7 @@ class ProvenIdentityTest extends EmailTest {
       ["email", email, true],
       ["google", "known-holder", false]
     ]);
+    assert.ok(res.identities.some((i: any) => i.email === "known-holder@gmail.com"));
     assert.deepStrictEqual(res.secondFactors, []);
     assert.deepStrictEqual(this.events, []);
     await this.op("Auth.Unlink", { provider: "google", providerUid: "known-holder" }, owner);
@@ -628,6 +638,118 @@ class ProvenIdentityTest extends EmailTest {
     const again: any = await this.op("Auth.Email.Verify", { token }, owner);
     assert.strictEqual(again.identities.length, 1);
     assert.strictEqual(owner.getSession().userId, userId);
+  }
+
+  @test
+  async refreshingIsNotALogin() {
+    const ctx = await this.ctx();
+    const login: any = await this.op("Auth.Email.Register", { email: "mobile@x.com", password: "longenough" }, ctx);
+    let n = 0;
+    const adds = async (accessToken: string) => {
+      const caller = await this.ctx();
+      caller.setSession(await this.bearer(accessToken));
+      assert.ok(caller.getSession().isLogged());
+      return this.op("Auth.Email.StartVerification", { email: `another${n++}@x.com` }, caller);
+    };
+    let { refreshToken } = login;
+    const refresh = async () => {
+      const tokens: any = await this.op("Auth.Refresh", { refreshToken });
+      ({ refreshToken } = tokens);
+      return tokens.accessToken;
+    };
+    await adds(await refresh());
+    const { userId, authAt } = ctx.getSession();
+    const now = vi.spyOn(Date, "now").mockReturnValue(authAt + 600_000);
+    try {
+      for (let i = 0; i < 2; i++) {
+        const accessToken = await refresh();
+        assert.strictEqual((await this.bearer(accessToken)).authAt, authAt);
+        await rejectsWith(() => adds(accessToken), "REAUTHENTICATION_REQUIRED");
+      }
+      // Issued by an earlier version, that did not keep the time of the login
+      await runAsSystem(async () => {
+        for await (const token of RefreshToken.iterate("userId = ?", [userId])) {
+          await token.ref().removeAttribute("authAt" as any);
+        }
+      });
+      const accessToken = await refresh();
+      assert.strictEqual((await this.bearer(accessToken)).authAt, undefined);
+      await rejectsWith(() => adds(accessToken), "REAUTHENTICATION_REQUIRED");
+      const again: any = await this.op("Auth.Email.Login", { email: "mobile@x.com", password: "longenough" });
+      await adds(again.accessToken);
+    } finally {
+      now.mockRestore();
+    }
+  }
+
+  @test
+  async addressProvedWhileItIsTakenStays() {
+    const held = await this.stale("race", ["google"]);
+    const stored = (await this.ident(held.first)) as Ident;
+    await runAsSystem(async () => {
+      await stored.ref().patch({ verifiedAt: new Date() } as any);
+      // Read before the owner proved it
+      stored.verifiedAt = undefined;
+      const holderOf = vi.spyOn(this.auth, "holderOf").mockResolvedValue(undefined);
+      try {
+        assert.strictEqual(await this.auth.claimEmail(held.first, "somebody", stored), "owned");
+      } finally {
+        holderOf.mockRestore();
+      }
+    });
+    assert.strictEqual((await this.ident(held.first))!.getUser().toString(), held.uuid);
+    // Same thing when the register link is used
+    const token = await this.inContext(held.ctx, () => signEmailToken("register", { email: held.first }));
+    await runAsSystem(() => stored.ref().patch({ verifiedAt: null } as any));
+    const releaseAddress = this.auth.releaseAddress.bind(this.auth);
+    const release = vi.spyOn(this.auth, "releaseAddress").mockImplementation(async ident => {
+      await stored.ref().patch({ verifiedAt: new Date() } as any);
+      return releaseAddress(ident);
+    });
+    try {
+      await rejectsWith(
+        () => this.op("Auth.Email.Register", { email: held.first, password: "longenough", token }),
+        "ACCOUNT_EXISTS"
+      );
+      assert.strictEqual(release.mock.calls.length, 1);
+    } finally {
+      release.mockRestore();
+    }
+    assert.strictEqual((await this.ident(held.first))!.getUser().toString(), held.uuid);
+  }
+
+  @test
+  async lostAddressIsOnlyToldToWhoUsedIt() {
+    const lost = async (name: string, provenAt?: Date) => {
+      const idents = [
+        new Ident({ ...Ident.key(`${name}@x.com`, "email"), email: `${name}@x.com` } as any),
+        new Ident({ ...Ident.key(name, "google"), email: `${name}@y.com`, verifiedAt: provenAt } as any)
+      ];
+      await runAsSystem(async () => {
+        const user: any = await User.create({} as any);
+        for (const ident of idents) {
+          ident.setUser(user.getUUID());
+          await ident.getRepository().create(ident);
+        }
+        assert.strictEqual(await this.auth.releaseAddress(idents[0]), true);
+      });
+      await this.email.flushMails();
+    };
+    const log = vi.spyOn(this.auth, "log" as any);
+    this.mailer.sent = [];
+    try {
+      // Without password, the address was no way to log in
+      await lost("no-password", new Date());
+      assert.ok(!log.mock.calls.some(c => /lost an address/.test(`${c[1]}`)));
+      // No proven address to write to: only the log keeps it, without the address
+      await lost("no-proof");
+      const line = log.mock.calls.find(c => /lost an address/.test(`${c[1]}`))!;
+      assert.strictEqual(line[0], "INFO");
+      assert.ok(!`${line[1]}`.includes("@"));
+      assert.deepStrictEqual(this.mailer.sent, []);
+    } finally {
+      log.mockRestore();
+    }
   }
 
   @test
@@ -941,7 +1063,7 @@ class ProvenIdentityTest extends EmailTest {
       await this.inContext(c, () => (this.email as any).verifyRedirect(c));
       return c.getResponseHeaders().Location;
     };
-    assert.strictEqual(await follow(ctx, token), "https://app/ok?validation=email&identities=email%2Cgoogle");
+    assert.strictEqual(await follow(ctx, token), "https://app/ok?validation=email&identities=3&secondFactors=0");
     assert.strictEqual((await this.op<any[]>("Auth.Idents", {}, ctx)).length, 3);
     // Without other identity either; the page can show what gives access to the account
     const holder = await this.holder("mistyped@x.com", "mistyped");
@@ -949,7 +1071,7 @@ class ProvenIdentityTest extends EmailTest {
     await this.tick();
     assert.strictEqual(
       await follow(holder.ctx, this.tokenOf(this.lastMailUrl())),
-      "https://app/ok?validation=email&identities=email&secondFactors=totp"
+      "https://app/ok?validation=email&identities=2&secondFactors=1"
     );
     assert.deepStrictEqual(await this.stateOf(holder.uuid), { idents: ["email+", "email-"], mfa: true, keys: true });
     assert.ok((await this.reload(holder.ctx)).isLogged());

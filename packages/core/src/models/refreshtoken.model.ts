@@ -24,6 +24,8 @@ export class RefreshToken extends Model {
   mfa: MfaState = "none";
   /** When the second factor was verified (ms): refreshing does not advance it */
   mfaAt?: number;
+  /** When the user logged in (ms): refreshing does not advance it, unknown for a token issued by an earlier version */
+  authAt?: number;
   /** Scoped MFA verifications; refreshing does not advance their timestamps. */
   mfaVerifications?: Record<string, MfaVerification>;
   /** Rotation family */

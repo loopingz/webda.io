@@ -944,7 +944,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       if (held) {
         // Its account does not exist anymore, or proved another identity and not this address. Taken last: a refused
         // password leaves everything as it was
-        await auth.releaseAddress(held);
+        if (!(await auth.releaseAddress(held))) throw new AccountExists();
         await held.ref().delete();
       }
       await user.save();
@@ -1478,10 +1478,8 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
         return;
       }
       const { identities, secondFactors } = await this.completeVerify(claims, ctx);
-      const providers = [...new Set(identities.map(i => i.provider))];
-      const list = (name: string, values: string[]) =>
-        values.length ? `&${name}=${encodeURIComponent(values.join(","))}` : "";
-      redirect(`${verified}?validation=email${list("identities", providers)}${list("secondFactors", secondFactors)}`);
+      // Counts only: the address of a page ends up in histories and logs
+      redirect(`${verified}?validation=email&identities=${identities.length}&secondFactors=${secondFactors.length}`);
     } catch (err) {
       if (err instanceof ReauthenticationRequired) {
         // Nothing changed: the same link works after a new login
@@ -1494,6 +1492,8 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
         // The page asks for the password of that account, or proposes to recover it
         const notes: LinkNotes = ident?.getUser() ? await this.notesOf(ident) : {};
         const exists = Object.keys(notes).map(note => `&${note}=true`);
+        // The page warns before the password: finishing the registration removes what was added to that account
+        if (notes.accountExists) exists.push("&reset=true");
         redirect(
           `${register}?token=${encodeURIComponent(token)}&email=${encodeURIComponent(claims.email)}${exists.join("")}`
         );

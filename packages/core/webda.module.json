@@ -3493,6 +3493,9 @@
         "mfaAt": {
           "type": "number"
         },
+        "authAt": {
+          "type": "number"
+        },
         "mfaVerifications": {
           "type": "Record",
           "typeParameters": [
@@ -3599,6 +3602,10 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "authAt": {
+              "description": "When the user logged in (ms): refreshing does not advance it, unknown for a token issued by an earlier version",
+              "type": "number"
             },
             "clientId": {
               "description": "OAuth client the token was issued to",
@@ -3754,6 +3761,10 @@
               },
               "type": "array"
             },
+            "authAt": {
+              "description": "When the user logged in (ms): refreshing does not advance it, unknown for a token issued by an earlier version",
+              "type": "number"
+            },
             "clientId": {
               "description": "OAuth client the token was issued to",
               "type": "string"
@@ -3907,6 +3918,10 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "authAt": {
+              "description": "When the user logged in (ms): refreshing does not advance it, unknown for a token issued by an earlier version",
+              "type": "number"
             },
             "clientId": {
               "description": "OAuth client the token was issued to",

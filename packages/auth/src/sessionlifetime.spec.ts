@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { hotp, RevokedAccess, totpStep, useRouter, useService } from "@webda/core";
+import { hotp, RevokedAccess, SessionModel, totpStep, useRouter, useService } from "@webda/core";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
 import { AuthTest } from "./test/authtest.js";
 
@@ -23,7 +23,7 @@ class SessionLifetimeTest extends AuthTest {
       services: {
         AuthStore: {
           type: "Webda/MemoryStore",
-          models: ["Webda/User", "Webda/Ident", "Webda/RefreshToken", "Webda/RevokedAccess"]
+          models: ["Webda/User", "Webda/Ident", "Webda/RefreshToken", "Webda/RevokedAccess", "Webda/SessionModel"]
         },
         DefinedMailer: { type: "WebdaTest/Mailer" },
         Authentication: { type: "Webda/Authentication" },
@@ -320,6 +320,42 @@ class SessionLifetimeTest extends AuthTest {
     assert.strictEqual(await this.logged(out.cookie), false);
     // A login after it works
     assert.ok(await this.logged((await this.login("e@x.com")).cookie));
+  }
+
+  @test
+  async cookiePlantedBeforeALoginIsNeverLogged() {
+    const manager: any = useService("SessionManager" as any);
+    const registered = await this.register("planted@x.com");
+    try {
+      for (const sessionModel of [undefined, SessionModel.getRepository()]) {
+        manager.sessionModel = sessionModel;
+        // An anonymous session, and an earlier session of the account
+        const ctx: any = await this.newContext();
+        const visitor = await manager.load(ctx);
+        visitor.note = "planted";
+        await manager.save(ctx, visitor);
+        const anonymous = `webda=${ctx.getResponseCookies().webda.value}`;
+        const { cookie: other } = await this.login("planted@x.com");
+        for (const planted of [anonymous, other]) {
+          const login = await this.login("planted@x.com", planted);
+          assert.strictEqual(login.status, 200);
+          let { cookie } = login;
+          for (const wait of [0, 0, DAY, DAY]) {
+            this.elapse(wait);
+            const me = await this.req("/auth/me", cookie);
+            assert.strictEqual(me.body.uuid, registered.body.user.uuid);
+            ({ cookie } = me);
+            assert.strictEqual(await this.logged(planted), false);
+          }
+          if (sessionModel) {
+            assert.notStrictEqual(this.claims(cookie).sub, this.claims(planted).sub);
+            assert.strictEqual(await sessionModel.exists(this.claims(planted).sub), false);
+          }
+        }
+      }
+    } finally {
+      manager.sessionModel = undefined;
+    }
   }
 
   @test

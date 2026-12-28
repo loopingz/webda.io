@@ -188,6 +188,8 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
     const session = new Session();
     session.stateless = true;
     session.login(resolution.userId, resolution.identId, { provider: "certificate", amr: ["mtls"] });
+    // The browser presents the certificate by itself: nobody just proved who they are
+    delete session.authAt;
     session.roles = resolution.roles;
     return session;
   }
@@ -222,13 +224,14 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
    * @returns true when the session must be treated as anonymous
    */
   protected async isOutdated(session: Session): Promise<boolean> {
-    if (session.userId === undefined || typeof session.authAt !== "number") {
+    const startedAt = session.startedAt();
+    if (session.userId === undefined || typeof startedAt !== "number") {
       return false;
     }
     try {
       const user: any = await runAsSystem(() => useUserResolver().resolve(session.userId));
       const changedAt = user?.password?.changedAt;
-      return typeof changedAt === "number" && changedAt > session.authAt;
+      return typeof changedAt === "number" && changedAt > startedAt;
     } catch (err) {
       this.log("WARN", "Cannot check the session against the user password, session ignored", err?.message);
       return true;
@@ -271,9 +274,9 @@ export class SessionModel extends UuidModel {
    */
   session: any;
   /** Create a new SessionModel
-   * @param data - the session data
+   * @param data - the session data, none when a store reads the record
    */
-  constructor(data: any) {
+  constructor(data: any = {}) {
     super(data);
     this.ttl = data.ttl || 0;
     this.session = data.session || {};
@@ -464,7 +467,8 @@ export class CookieSessionManager<
     if (session.userId === undefined) {
       return false;
     }
-    if (typeof session.authAt === "number" && Date.now() - session.authAt >= this.maxLifetimeMs()) {
+    const startedAt = session.startedAt();
+    if (typeof startedAt === "number" && Date.now() - startedAt >= this.maxLifetimeMs()) {
       return true;
     }
     if (await useService("TokenService").isSessionRevoked(session)) {
@@ -492,7 +496,7 @@ export class CookieSessionManager<
     if (session.userId === undefined) {
       return idle;
     }
-    return Math.max(1, Math.min(idle, Math.floor((session.authAt + this.maxLifetimeMs() - Date.now()) / 1000)));
+    return Math.max(1, Math.min(idle, Math.floor((session.startedAt() + this.maxLifetimeMs() - Date.now()) / 1000)));
   }
 
   /**
@@ -587,9 +591,9 @@ export class CookieSessionManager<
     if ((!replaced || continued) && (await this.isEndedMeanwhile(session))) {
       return;
     }
-    if (logged) {
+    if (logged && session.startedAt() === undefined) {
       // Authenticated without Session.login, or by an earlier version: its lifetime starts now
-      session.authAt ??= Date.now();
+      session.firstSeenAt = Date.now();
     }
     const ttl = this.remainingTtl(session);
     if (this.sessionModel) {

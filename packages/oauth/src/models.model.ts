@@ -28,6 +28,10 @@ export interface GrantIdentity {
    */
   mfaAt?: number;
   /**
+   * When the user logged in, before the consent (ms)
+   */
+  authAt?: number;
+  /**
    * MFA verifications
    */
   mfaVerifications?: Record<string, MfaVerification>;

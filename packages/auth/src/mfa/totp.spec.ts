@@ -194,7 +194,7 @@ class TotpTest extends AuthTest {
     const token = await this.inContext(ctx, () => signEmailToken("verify", { email, sub: userId }));
     const page: any = Object.assign(ctx, { parameter: () => token });
     await this.inContext(page, () => useService<EmailPasswordProvider>("emailAuth" as any).verifyRedirect(page));
-    assert.match(page.getResponseHeaders().Location, /validation=email&identities=email&secondFactors=totp$/);
+    assert.match(page.getResponseHeaders().Location, /validation=email&identities=1&secondFactors=1$/);
     const ident = await runAsSystem(() => Ident.ref(Ident.key(email, "email")).get());
     assert.ok(ident.isVerified());
     assert.ok(ctx.getSession().isLogged());

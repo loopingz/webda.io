@@ -335,11 +335,13 @@ An email address belongs to an account only once proven (a link received by mail
   proven, second factors and recovery codes, sessions and tokens; the encryption keys are archived. The answer of
   `Auth.Email.Register` has `accountReset`: show it. Verifying an address or linking a provider from a session removes
   nothing.
-- `Auth.Email.Verify` also answers `identities` and `secondFactors`, and the `verified` redirect has them as query
-  parameters: ask the user to remove what they did not add.
+- `Auth.Email.Verify` also answers `identities` and `secondFactors`, and the `verified` redirect has their number: ask the user to remove what they did not add.
 - **Linking a provider, adding or verifying an address needs a recent login**: `REAUTHENTICATION_REQUIRED` (401, or the `reason` of the
   failure redirect) when the session logged in more than `reauthMaxAge` seconds ago (parameter of `Authentication`, default
-  300; 0 restores the earlier behaviour) or has no `authAt`. Send the user to the login, then to the link again. A
+  300; 0 restores the earlier behaviour) or has no `authAt`. **`Auth.Refresh` no longer counts as a login**: a
+  Bearer client logs in again for these operations, for the enrolment of a second factor and for the encryption keys,
+  and a refresh token issued before the upgrade counts as an old login. Same thing for a token obtained with an OAuth
+  code. Send the user to the login, then to the link again. A
   verification link opened with an older session redirects to `redirects.confirm` with that reason and its token.
 - An address never proven, on an account that has a proven identity, still logs in with its password but does not recover
   the account any more, see [Existing unverified accounts](#existing-unverified-accounts).

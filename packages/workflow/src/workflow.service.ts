@@ -1442,6 +1442,8 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     const session = new Session();
     if (launcher?.userId) {
       session.login(launcher.userId, launcher.identId ?? "");
+      // Rebuilt, maybe long after the launch: not a login
+      delete session.authAt;
     }
     session.scopes = launcher.scopes;
     session.clientId = launcher.clientId;

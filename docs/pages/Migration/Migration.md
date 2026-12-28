@@ -421,40 +421,24 @@ resource. It now stores the fields a client cannot write (`@readOnly`, `@serverO
 `getProtectedAttributes()`) in the `status`, and ignores them in the `spec`, with a warning: whoever can write the
 resource does not choose them.
 
-Kubernetes does not return the fields that a definition does not declare, and removes them at the next write of the
-resource. So the definition must keep these fields in the `spec` until they are moved. **For existing resources, in this
-order:**
+For existing resources with such fields in their `spec`:
 
-1. Set `serverFieldsFromSpec: true` on the store. With this configuration, run `webda kubernetes crd export` and apply the
-   definitions: they have the fields in the `status`, and still in the `spec`, deprecated. The earlier version goes on
-   working.
-2. Stop the earlier version, then start the new one with the parameter (strategy `Recreate`, not a rolling update: the
-   earlier version does not read the `status`). Its account needs `get` and `update` on `<plural>/status`, which
-   `webda kubernetes rbac export` has always given. Do not give them to the users that write the resources.
-3. Run `webda kubernetes crd migrate` with the same configuration and account. It moves the fields of every resource, and
-   names the ones reconciled before that have none: check that it is expected. It can be run again after an error. The
-   operator, and the application when it saves an object, move them too.
-4. Remove the parameter and deploy. Then run `webda kubernetes crd export` again and apply the definitions, now without
-   the deprecated fields.
+1. Apply the definitions of `webda kubernetes crd export`. They have the fields in the `status`, and still in the `spec`,
+   deprecated, so that Kubernetes keeps their values.
+2. Start the application with `serverFieldsFromSpec: true` on the store. The
+   [operator](../Modules/kubernetes/KubernetesOperator.md) copies the fields of the resources it reconciled before in their
+   `status`, and logs how many are left at its start and at each resync. Without an operator, save every object once:
+   `for await (const object of repository.iterate("")) await object.save()`.
+3. Remove the parameter when nothing is left to copy. In each namespace: the operator only counts its own.
+
+No order loses a value: the `spec` keeps them. Until they are copied, the operator neither reconciles nor finalizes these
+resources, and `Ready` is `False` with the reason `NotMigrated`; with an older definition, the copy fails and names the
+definition. A resource that the API server refuses, an invalid one for example, is tried again and does not stop the
+others.
 
 While the parameter is on, whoever can write the resources still chooses the values that are not in the `status`: check
-them if you do not trust these users, and do not keep the parameter.
-
-A new application, or one without existing resources, needs none of this.
-
-In another order, the application refuses to work instead of losing a value:
-
-| What was done | What happens | What to do |
-| --- | --- | --- |
-| New version without the parameter | The operator neither reconciles nor finalizes the resources it handled before: `Ready` is `False` with the reason `NotMigrated`. A save keeps the former values in the `spec`, not read | Start at step 1 |
-| New version with the parameter, former definitions | The store fails to start | Step 1 |
-| Definitions exported without the parameter | The values are hidden, still in the storage of Kubernetes. The new version writes nothing in these resources, not even their status, and its log says so; with the parameter, it fails to start | Stop everything that writes the resources, then step 1: the values are back |
-| `crd install` or `installCrds: true` without the parameter | The definition is not replaced, the command or the start fails with the names of the resources | Start at step 1 |
-| Parameter removed before step 3 | As the first line for the resources not moved yet | Set it again, step 3 |
-
-**The earlier version has none of these checks**: if it still runs when the last definitions are applied, its next write of
-a resource removes the values. The new version then says `NotMigrated` for this resource: put the value back from a
-backup or by hand in the `spec` during the migration, before step 3.
+them if you do not trust these users. The account of the application needs `get` and `update` on `<plural>/status`, which
+`webda kubernetes rbac export` has always given: do not give them to these users.
 
 Creating an object with such a field is two writes, the resource then its status: an operator can see it in between.
 

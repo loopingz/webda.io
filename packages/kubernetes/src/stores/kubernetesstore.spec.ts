@@ -838,7 +838,16 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     const schema = store.getCrds()[0].spec.versions[0];
     assert.deepStrictEqual(schema.subresources, { status: {} });
     const { spec, status } = schema.schema.openAPIV3Schema.properties!;
-    assert.deepStrictEqual(Object.keys(spec.properties!), ["name"]);
+    // Still declared in the spec, else the API server drops the values of the earlier versions
+    assert.deepStrictEqual(Object.keys(spec.properties!).sort(), [
+      "_owner",
+      "_paid",
+      "badge",
+      "name",
+      "rank",
+      "secret"
+    ]);
+    assert.match(spec.properties!._owner.description!, /^Deprecated/);
     assert.deepStrictEqual(Object.keys(status.properties!).sort(), ["_owner", "_paid", "badge", "rank", "secret"]);
     assert.strictEqual(status["x-kubernetes-preserve-unknown-fields"], true);
   }
@@ -937,10 +946,10 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     ({ repo } = await this.reservations({ serverFieldsFromSpec: true }));
     const old = await repo.get("old");
     assert.strictEqual(old._owner, "user1");
-    // Saving moves them, the status wins from then on
+    // Saving copies them, the status wins from then on
     await repo.update(old);
     const stored = this.api.resources.get(`${GROUP}/reservations/default/old`)!;
-    assert.deepStrictEqual(stored.spec, { name: "n" });
+    assert.deepStrictEqual(stored.spec, former);
     assert.strictEqual(stored.status._owner, "user1");
     stored.spec = { name: "n", _owner: "admin" };
     assert.strictEqual((await repo.get("old"))._owner, "user1");

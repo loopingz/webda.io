@@ -184,7 +184,7 @@ Roles, ClusterRole and bindings the stores and operators need. The rights to ins
 | `scope`                        | `Namespaced`                      | `Namespaced` or `Cluster`                                                                   |
 | `labelFields`                  | `{}`                              | Fields mirrored as labels, by model                                                         |
 | `statusFields`                 | `{}`                              | Fields written through the status subresource, by model                                     |
-| `serverFieldsFromSpec`         | `false`                           | Migration only: read the server fields of earlier versions, see `crd migrate`               |
+| `serverFieldsFromSpec`         | `false`                           | Migration only: read the server fields of earlier versions in the spec                      |
 | `installCrds`                  | `false`                           | Create or update the definitions at init                                                    |
 | `maxRetries`                   | `5`                               | Attempts of a read-modify-write on conflicts                                                |
 | `watch`                        | `false`                           | Emit the repository events of the changes made by others (kubectl, GitOps, another replica) |

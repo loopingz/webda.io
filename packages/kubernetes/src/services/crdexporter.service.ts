@@ -4,7 +4,6 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildRbac, RbacGrant } from "../crd/rbac.js";
 import { KubernetesOperator } from "../operator/operator.service.js";
-import { describeNames } from "../stores/kubernetesrepository.js";
 import { KubernetesStore, toTypedCrd } from "../stores/kubernetesstore.service.js";
 import { KubernetesClusterService } from "./cluster.service.js";
 
@@ -64,35 +63,6 @@ export default class KubernetesCrdExporter extends Service {
   async crdInstall(): Promise<void> {
     for (const service of Object.values(useCore().getServices())) {
       if (service instanceof KubernetesStore) await service.installCrds();
-    }
-  }
-
-  /**
-   * Move the fields only the application writes from the spec of the resources to their status, for every store with
-   * `serverFieldsFromSpec`
-   *
-   * @throws Error when no store has it
-   */
-  @Command("kubernetes crd migrate", {
-    description: "Move the fields only the application writes from the spec of the resources to their status",
-    requires: ["kubernetes-crd-export"],
-    phase: "resolved"
-  })
-  async crdMigrate(): Promise<void> {
-    const stores = Object.values(useCore().getServices()).filter(
-      service => service instanceof KubernetesStore && service.getParameters().serverFieldsFromSpec
-    ) as KubernetesStore[];
-    if (!stores.length) throw new Error("No store has `serverFieldsFromSpec: true`: nothing is migrated");
-    for (const store of stores) {
-      const { resources, empty } = await store.migrateServerFields();
-      this.log("INFO", `${store.getName()}: ${resources} resources have their server fields in their status`);
-      if (empty.length) {
-        this.log(
-          "WARN",
-          `${store.getName()}: ${empty.length} resources reconciled before have none of these fields, check that it is ` +
-            `expected before you go on: ${describeNames(empty)}`
-        );
-      }
     }
   }
 

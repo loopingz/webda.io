@@ -12,8 +12,7 @@ import {
   describeNames,
   TYPE_ANNOTATION,
   TYPE_STATUS,
-  type KubernetesRepository,
-  ResourceNotMigratedError
+  type KubernetesRepository
 } from "../stores/kubernetesrepository.js";
 import { CustomResource, CustomResources, isApiStatus } from "../stores/resources.js";
 import { KubernetesInformer } from "../utils/informer.js";
@@ -156,6 +155,10 @@ export interface ControllerOptions {
    */
   onWarning?: (name: string, message: string) => void;
   /**
+   * Called at the start and at each resync with `serverFieldsFromSpec`: how many objects have fields to copy in the status
+   */
+  onFormerFields?: (count: number) => void;
+  /**
    * Attempts of a status or finalizer write on conflicts
    */
   maxRetries: number;
@@ -225,7 +228,7 @@ export class ModelController {
   ) {
     this.root = store.getRootModel(model);
     this.resources = store.getResources(this.root);
-    this.filter = store.createRepository(model);
+    this.filter = store.createRepository(model, false);
   }
 
   /**
@@ -253,6 +256,7 @@ export class ModelController {
       this.failures.delete(resource.metadata.name);
     });
     await this.informer.start();
+    this.countFormerFields();
     this.resyncTimer = setInterval(() => this.resync(), this.options.resyncPeriod);
     this.resyncTimer.unref?.();
   }
@@ -310,9 +314,51 @@ export class ModelController {
   }
 
   /**
+   * Whether a resource was reconciled by an earlier version, and has fields only the application writes in its spec: they
+   * may tell what was created for it
+   * @param resource - the resource
+   * @returns true when it is, until its model is recorded
+   */
+  protected isFormer(resource: CustomResource): boolean {
+    return (
+      resource.status?.[TYPE_STATUS] === undefined &&
+      (this.hasFinalizer(resource) || resource.status?.observedGeneration !== undefined) &&
+      this.filter.formerFields(resource).length > 0
+    );
+  }
+
+  /**
+   * Tell how many objects have fields to copy in the status
+   */
+  protected countFormerFields(): void {
+    if (!this.store.getParameters().serverFieldsFromSpec) return;
+    const former = this.informer!.list().filter(r => this.modelOf(r) !== undefined && this.isFormer(r));
+    this.options.onFormerFields?.(former.length);
+  }
+
+  /**
+   * Copy in the status the fields of a resource of an earlier version, or refuse it: without them, what the application
+   * created for it would be created again, or left behind
+   * @param resource - the resource
+   * @returns the resource to use, undefined when it is refused
+   */
+  protected async acceptFormer(resource: CustomResource): Promise<CustomResource | undefined> {
+    if (!this.isFormer(resource)) return resource;
+    if (this.store.getParameters().serverFieldsFromSpec) return this.filter.copyFormerFields(resource);
+    const { name, generation } = resource.metadata;
+    const message =
+      "Reconciled by an earlier version: nothing is done before the fields only the application writes are copied in the " +
+      `status, set \`serverFieldsFromSpec: true\` on the store (${describeNames(this.filter.formerFields(resource))})`;
+    const condition = { type: "Ready", status: "False", reason: "NotMigrated", message } as const;
+    if (await this.writeStatus(name, generation!, condition)) this.options.onWarning?.(name, message);
+    return undefined;
+  }
+
+  /**
    * Queue every object of the model
    */
   resync(): void {
+    if (this.informer) this.countFormerFields();
     for (const resource of this.informer?.list() ?? []) {
       if (this.modelOf(resource) !== undefined) this.enqueue(resource.metadata.name);
     }
@@ -344,37 +390,9 @@ export class ModelController {
       const ready = resource.status?.conditions?.find((c: ResourceCondition) => c.type === "Ready");
       // Reconciled before this operator started
       const done = resource.status?.observedGeneration === generation && ready?.status === "True";
-      if (done && !this.filter.isUnrecorded(resource)) return;
+      if (done && !this.isFormer(resource)) return;
     }
     this.enqueue(name);
-  }
-
-  /**
-   * Migrate a resource of an earlier version, whose server fields are in the spec, or refuse it: without them, what the
-   * application created for it would be created again, or left behind
-   * @param resource - the resource
-   * @returns the resource to use
-   * @throws ResourceNotMigratedError when it has to be migrated first
-   */
-  protected async prepare(resource: CustomResource): Promise<CustomResource> {
-    const { name, generation } = resource.metadata;
-    const known = this.hasFinalizer(resource) || resource.status?.observedGeneration !== undefined;
-    try {
-      const prepared = await this.filter.prepare(resource, known);
-      if (known && this.filter.isUnrecorded(resource) && !this.filter.hasServerFields(prepared)) {
-        this.options.onWarning?.(
-          name,
-          "reconciled by an earlier version, it has none of the fields only the application writes"
-        );
-      }
-      return prepared;
-    } catch (err) {
-      if (err instanceof ResourceNotMigratedError && err.writable) {
-        const condition = { type: "Ready", status: "False", reason: "NotMigrated", message: err.message } as const;
-        await this.writeStatus(name, generation!, condition);
-      }
-      throw err;
-    }
   }
 
   /**
@@ -384,7 +402,7 @@ export class ModelController {
    */
   protected async process(name: string): Promise<WorkResult> {
     this.options.onQueueDepth?.(this.queue?.depth ?? 0);
-    let resource: CustomResource;
+    let resource: CustomResource | undefined;
     try {
       resource = await this.resources.get(name);
     } catch (err) {
@@ -393,11 +411,11 @@ export class ModelController {
     }
     const model = this.modelOf(resource);
     if (model === undefined) return;
+    resource = await this.acceptFormer(resource);
+    if (!resource) return;
     if (resource.metadata.deletionTimestamp) {
-      return this.hasFinalizer(resource) ? this.finalize(await this.prepare(resource), model) : undefined;
+      return this.finalize(resource, model);
     }
-    if (model !== null) this.attempted.set(name, resource.metadata.generation!);
-    resource = await this.prepare(resource);
     const generation = resource.metadata.generation!;
     if (model === null) {
       const message = `The annotation ${TYPE_ANNOTATION} names a model these resources do not hold: ${describeNames([
@@ -451,9 +469,7 @@ export class ModelController {
   protected validate(resource: CustomResource, model: string): string | undefined {
     const schema = useModelMetadata(useModel(model)).Schemas?.Input;
     if (!schema) return undefined;
-    const input = Object.fromEntries(
-      Object.entries(this.filter.toInput(resource)).filter(([field]) => !this.filter.isManaged(field))
-    );
+    const input = this.filter.toInput(resource);
     try {
       validateSchemaDefinition(schema, input);
       return undefined;
@@ -549,13 +565,13 @@ export class ModelController {
   }
 
   /**
-   * Call `finalize` of an object being deleted that has the finalizer, then remove it
+   * Call `finalize` of an object being deleted, then remove the finalizer
    * @param resource - the resource
    * @param model - its model, always known with the finalizer
    */
   protected async finalize(resource: CustomResource, model: string | null): Promise<void> {
-    if (!this.hasFinalizer(resource)) return;
     const { finalizer } = this.options;
+    if (!finalizer || !this.hasFinalizer(resource)) return;
     const object = this.filter.fromResource(resource, model!) as unknown as Reconcilable;
     try {
       await object.finalize?.();
@@ -564,8 +580,8 @@ export class ModelController {
       throw err;
     }
     await this.update(resource.metadata.name, current => {
-      if (!this.hasFinalizer(current)) return false;
-      current.metadata.finalizers = current.metadata.finalizers!.filter(f => f !== finalizer);
+      if (!current.metadata.finalizers?.includes(finalizer)) return false;
+      current.metadata.finalizers = current.metadata.finalizers.filter(f => f !== finalizer);
       return true;
     });
   }

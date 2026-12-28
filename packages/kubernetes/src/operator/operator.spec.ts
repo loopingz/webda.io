@@ -868,8 +868,7 @@ class KubernetesOperatorTest extends WebdaApplicationTest {
       assert.deepStrictEqual(rules[0].verbs, ["get", "update"]);
       assert.deepStrictEqual(bindings, {
         "ClusterRoleBinding/webda-install": "installer",
-        "RoleBinding/webda": "webda",
-        "RoleBinding/webda-install": "installer"
+        "RoleBinding/webda": "webda"
       });
       assert.ok(!logs.some(line => line.startsWith("WARN")));
       // With installCrds, the application needs them unless a job installs the definitions

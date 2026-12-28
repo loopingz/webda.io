@@ -79,8 +79,8 @@ export class KubernetesStoreParameters extends StoreParameters implements Kubern
   statusFields?: Record<string, string[]>;
   /**
    * Read the fields only the application writes (`@readOnly`, `@serverOnly`, behaviors) from the spec when the status
-   * does not have them, for the resources written before they were stored in the status. The definitions keep them
-   * declared in the spec, and saving an object, the operator or `webda kubernetes crd migrate` moves them.
+   * does not have them, for the resources written before they were stored in the status. The operator, or saving an
+   * object, copies them in the status.
    *
    * Whoever can write the resources chooses their values meanwhile: only for the time of the migration.
    * @default false
@@ -240,7 +240,6 @@ export class KubernetesStore<K extends KubernetesStoreParameters = KubernetesSto
       scope: this.parameters.scope,
       statusFields: this.parameters.statusFields![id],
       serverFields: this.getServerFields(model),
-      formerServerFields: this.parameters.serverFieldsFromSpec,
       labelFields: this.parameters.labelFields![id],
       preserveUnknownFields: (metadata.Subclasses ?? []).length > 0,
       // A model with a reconcile method is meant for the KubernetesOperator
@@ -275,8 +274,6 @@ export class KubernetesStore<K extends KubernetesStoreParameters = KubernetesSto
     ];
     if (install) {
       const names = crds.map(crd => crd.metadata.name);
-      // To refuse a definition that would hide values
-      grants.push({ namespace, rule: { apiGroups: [group], resources: plurals, verbs: ["list"] }, install: true });
       for (const rule of namedRules("apiextensions.k8s.io", "customresourcedefinitions", names)) {
         grants.push({ rule, install: true });
       }
@@ -285,101 +282,19 @@ export class KubernetesStore<K extends KubernetesStoreParameters = KubernetesSto
   }
 
   /**
-   * Refuse to replace a definition by one that hides server fields the resources still have in their spec only
-   * @param root - the root model
-   * @param current - the installed definition
-   * @param crd - the definition to install
-   * @throws Error when a resource has such a field
-   */
-  protected async checkFormerFields(
-    root: ModelClass,
-    current: k8s.V1CustomResourceDefinition,
-    crd: CustomResourceDefinition
-  ): Promise<void> {
-    const { version } = this.parameters;
-    const installed = current.spec?.versions?.find(v => v.name === version)?.schema?.openAPIV3Schema?.properties?.spec;
-    const spec = crd.spec.versions[0].schema.openAPIV3Schema.properties!.spec;
-    if (!installed || spec["x-kubernetes-preserve-unknown-fields"]) return;
-    const hidden = this.getServerFields(root).filter(field => !(field in spec.properties!));
-    if (!hidden.length) return;
-    const repository = this.createRepository(root);
-    const names = (await this.getResources(root).listAll())
-      .filter(resource => repository.formerFields(resource).length)
-      .map(resource => resource.metadata.name);
-    if (names.length) {
-      throw new Error(
-        `The definition ${crd.metadata.name} is not replaced: it would hide fields that ${names.length} resources only have ` +
-          `in their spec (${describeNames(names)}). Set \`serverFieldsFromSpec: true\` on the store ${this.getName()}, install ` +
-          "again and run `webda kubernetes crd migrate` before"
-      );
-    }
-  }
-
-  /**
-   * Move the server fields of every resource of an earlier version from its spec to its status
-   *
-   * It can be run again: a resource already migrated is not written.
-   * @returns the number of resources, and the names of the ones the operator handled that have none of these fields
-   * @throws Error without `serverFieldsFromSpec`, or when a definition does not keep the fields
-   */
-  async migrateServerFields(): Promise<{ resources: number; empty: string[] }> {
-    if (!this.parameters.serverFieldsFromSpec) {
-      throw new Error(`Set \`serverFieldsFromSpec: true\` on the store ${this.getName()} to migrate its resources`);
-    }
-    const result = { resources: 0, empty: <string[]>[] };
-    for (const root of this.getRootModels()) {
-      if (!this.getServerFields(root).length) continue;
-      const repository = this.createRepository(root);
-      const reconciled = typeof (root as any).prototype?.reconcile === "function";
-      for (const { metadata } of await this.getResources(root).listAll()) {
-        const resource = await repository.migrate(metadata.name, reconciled);
-        result.resources++;
-        if (resource.status?.observedGeneration !== undefined && !repository.hasServerFields(resource)) {
-          result.empty.push(metadata.name);
-        }
-      }
-    }
-    return result;
-  }
-
-  /**
-   * Check that the definitions keep the server fields to migrate, on the first resource of each model
-   * @throws ResourceNotMigratedError when one does not
-   */
-  protected async checkDefinitions(): Promise<void> {
-    for (const root of this.getRootModels()) {
-      const [resource] = (await this.getResources(root).list({ limit: 1 })).items;
-      if (!resource) continue;
-      try {
-        await this.createRepository(root).checkDefinition(resource);
-      } catch (err) {
-        // Changed meanwhile: the check is done again before the first write
-        if (!isApiStatus(err, 409)) throw err;
-      }
-    }
-  }
-
-  /**
    * Create or replace the CustomResourceDefinitions, then wait until they are established
-   * @throws Error when a definition would hide fields to migrate
    */
   async installCrds(): Promise<void> {
     const api = getKubernetesApiClient(this.parameters, k8s.ApiextensionsV1Api);
-    for (const root of this.getRootModels()) {
-      const crd = this.getCrd(root);
+    for (const crd of this.getCrds()) {
       const body = toTypedCrd(crd);
-      let current: k8s.V1CustomResourceDefinition | undefined;
       try {
-        current = await api.readCustomResourceDefinition({ name: crd.metadata.name });
-      } catch (err) {
-        if (!isApiStatus(err, 404)) throw err;
-      }
-      if (current) {
-        await this.checkFormerFields(root, current, crd);
+        const current = await api.readCustomResourceDefinition({ name: crd.metadata.name });
         body.metadata!.resourceVersion = current.metadata?.resourceVersion;
         await api.replaceCustomResourceDefinition({ name: crd.metadata.name, body });
         this.log("INFO", `Updated CustomResourceDefinition ${crd.metadata.name}`);
-      } else {
+      } catch (err) {
+        if (!isApiStatus(err, 404)) throw err;
         await api.createCustomResourceDefinition({ body });
         this.log("INFO", `Created CustomResourceDefinition ${crd.metadata.name}`);
       }
@@ -400,9 +315,6 @@ export class KubernetesStore<K extends KubernetesStoreParameters = KubernetesSto
   async init(): Promise<this> {
     if (this.parameters.installCrds) {
       await this.installCrds();
-    }
-    if (this.parameters.serverFieldsFromSpec) {
-      await this.checkDefinitions();
     }
     await super.init();
     if (this.parameters.watch) {
@@ -465,9 +377,13 @@ export class KubernetesStore<K extends KubernetesStoreParameters = KubernetesSto
   /**
    * Repository of a model on the resources of its root model, without events
    * @param model - the model class
+   * @param serverFieldsFromSpec - read the server fields of the earlier versions, the parameter by default
    * @returns the repository
    */
-  createRepository<T extends ModelClass>(model: T): KubernetesRepository<T> {
+  createRepository<T extends ModelClass>(
+    model: T,
+    serverFieldsFromSpec = this.parameters.serverFieldsFromSpec
+  ): KubernetesRepository<T> {
     const meta = useModelMetadata(model);
     const root = this.getRootModel(model);
     const rootId = useModelId(root)!;
@@ -478,7 +394,7 @@ export class KubernetesStore<K extends KubernetesStoreParameters = KubernetesSto
       {
         statusFields: this.parameters.statusFields![rootId],
         serverFields: this.getServerFields(root),
-        serverFieldsFromSpec: this.parameters.serverFieldsFromSpec,
+        serverFieldsFromSpec,
         onIgnoredFields: (name, fields) =>
           this.log("WARN", `${rootId} ${name}: ignored fields of the spec: ${describeNames(fields)}`),
         labelFields: this.parameters.labelFields![rootId],

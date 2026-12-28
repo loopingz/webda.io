@@ -835,15 +835,6 @@
           ],
           "phase": "resolved"
         },
-        "kubernetes crd migrate": {
-          "description": "Move the fields only the application writes from the spec of the resources to their status",
-          "method": "crdMigrate",
-          "args": {},
-          "requires": [
-            "kubernetes-crd-export"
-          ],
-          "phase": "resolved"
-        },
         "kubernetes rbac export": {
           "description": "Export the RBAC rules of the Kubernetes stores and operators",
           "method": "rbacExport",
@@ -1301,7 +1292,7 @@
           },
           "serverFieldsFromSpec": {
             "default": false,
-            "description": "Read the fields only the application writes (`@readOnly`, `@serverOnly`, behaviors) from the spec when the status\ndoes not have them, for the resources written before they were stored in the status. The definitions keep them\ndeclared in the spec, and saving an object, the operator or `webda kubernetes crd migrate` moves them.\n\nWhoever can write the resources chooses their values meanwhile: only for the time of the migration.",
+            "description": "Read the fields only the application writes (`@readOnly`, `@serverOnly`, behaviors) from the spec when the status\ndoes not have them, for the resources written before they were stored in the status. The operator, or saving an\nobject, copies them in the status.\n\nWhoever can write the resources chooses their values meanwhile: only for the time of the migration.",
             "type": "boolean"
           },
           "slowQueryLogLevel": {

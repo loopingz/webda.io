@@ -222,6 +222,13 @@ export class KubernetesOperator<
         maxRetries: this.parameters.maxRetries!,
         handlesUnclaimed: type => isFirst && !siblings.some(sibling => sibling.belongsToModel(type)),
         onWarning: (name, message) => this.log("WARN", `${id} ${name}: ${message}`),
+        onFormerFields: count =>
+          this.log(
+            "INFO",
+            count
+              ? `${id}: copying the fields of ${count} resources of an earlier version in their status`
+              : `${id}: no resource of an earlier version left to copy, 'serverFieldsFromSpec' can be removed`
+          ),
         onReconciled: (result, duration) => {
           this.metrics?.reconcile_total?.inc({ model: id, result });
           this.metrics?.reconcile_duration?.observe({ model: id }, duration / 1000);

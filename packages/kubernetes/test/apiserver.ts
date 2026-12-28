@@ -50,7 +50,7 @@ function prune(value: any, schema: any): any {
  *
  * With the definition of the resources (created through the API, or {@link define}), it does as Kubernetes with the fields
  * it does not declare: not returned when read from the storage, removed from the storage by the next write of the
- * resource, status included. `metadata.managedFields` names the fields of the stored spec.
+ * resource, status included. An object without a required field of the spec is refused, whatever the write.
  */
 export class FakeApiServer {
   /**
@@ -157,22 +157,6 @@ export class FakeApiServer {
   }
 
   /**
-   * The manager of the fields of a spec
-   * @param spec - the spec
-   * @returns the managed fields
-   */
-  protected managedFields(spec: any) {
-    const names = spec && typeof spec === "object" ? Object.keys(spec) : [];
-    return [
-      {
-        manager: "fake",
-        operation: "Update",
-        fieldsV1: { "f:spec": Object.fromEntries(names.map(n => [`f:${n}`, {}])) }
-      }
-    ];
-  }
-
-  /**
    * A Status body
    * @param code - HTTP status code
    * @param reason - Kubernetes reason
@@ -246,12 +230,16 @@ export class FakeApiServer {
     const prefix = `${group}/${plural}/${namespace}`;
     const key = `${prefix}/${name}`;
     const existing = name ? this.decode(prefix, this.resources.get(key)) : undefined;
-    const dryRun = url.searchParams.get("dryRun") === "All";
     if (body?.metadata) body = this.decode(prefix, body);
     if (subresource && this.definition(group, plural) && !this.definition(group, plural).subresources?.status) {
       return this.send(res, 404, this.status(404, "NotFound", "the server could not find the requested resource"));
     }
     const notFound = () => this.send(res, 404, this.status(404, "NotFound", `${plural} "${name}" not found`));
+
+    const required: string[] = this.definition(group, plural)?.schema.openAPIV3Schema.properties.spec?.required ?? [];
+    const missing =
+      body?.metadata && required.find(field => (subresource ? existing : body)?.spec?.[field] === undefined);
+    if (missing) return this.send(res, 422, this.status(422, "Invalid", `spec.${missing}: Required value`));
 
     if (req.method === "GET" && !name) {
       if (url.searchParams.get("watch") === "true") {
@@ -297,7 +285,6 @@ export class FakeApiServer {
       };
       // The status subresource ignores the status on create
       delete resource.status;
-      if (this.definition(group, plural)) resource.metadata.managedFields = this.managedFields(resource.spec);
       if (plural === "customresourcedefinitions") {
         resource.status = { conditions: [{ type: "Established", status: "True" }] };
       }
@@ -322,10 +309,8 @@ export class FakeApiServer {
           !subresource && JSON.stringify(body.spec) !== JSON.stringify(existing.spec)
             ? existing.metadata.generation + 1
             : existing.metadata.generation,
-        ...(this.definition(group, plural) ? { managedFields: this.managedFields(updated.spec) } : {}),
-        resourceVersion: `${dryRun ? this.resourceVersion : ++this.resourceVersion}`
+        resourceVersion: `${++this.resourceVersion}`
       };
-      if (dryRun) return this.send(res, 200, updated);
       if (updated.metadata.deletionTimestamp && !updated.metadata.finalizers?.length) {
         this.resources.delete(key);
         this.notify(prefix, "DELETED", updated);

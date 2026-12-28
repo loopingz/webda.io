@@ -217,31 +217,31 @@ export class CustomResources {
   /**
    * Replace a resource, but its status
    * @param body - the resource, with the resourceVersion it was read with
-   * @param dryRun - answer what would be stored, without storing it
    * @returns the replaced resource
    * @throws ApiException 409 when the resourceVersion is outdated
    */
-  async replace(body: CustomResource, dryRun: boolean = false): Promise<CustomResource> {
-    const request = { ...this.params(), name: body.metadata.name, body, ...(dryRun ? { dryRun: "All" } : {}) };
-    const stored = await (this.type.namespace
-      ? this.api.replaceNamespacedCustomObject(request)
-      : this.api.replaceClusterCustomObject(request));
-    return dryRun ? stored : this.track(stored);
+  async replace(body: CustomResource): Promise<CustomResource> {
+    const name = body.metadata.name;
+    return this.track(
+      await (this.type.namespace
+        ? this.api.replaceNamespacedCustomObject({ ...this.params(), name, body })
+        : this.api.replaceClusterCustomObject({ ...this.params(), name, body }))
+    );
   }
 
   /**
    * Replace the status of a resource
    * @param body - the resource, with the resourceVersion it was read with
-   * @param dryRun - answer what would be stored, without storing it
    * @returns the replaced resource
    * @throws ApiException 409 when the resourceVersion is outdated
    */
-  async replaceStatus(body: CustomResource, dryRun: boolean = false): Promise<CustomResource> {
-    const request = { ...this.params(), name: body.metadata.name, body, ...(dryRun ? { dryRun: "All" } : {}) };
-    const stored = await (this.type.namespace
-      ? this.api.replaceNamespacedCustomObjectStatus(request)
-      : this.api.replaceClusterCustomObjectStatus(request));
-    return dryRun ? stored : this.track(stored);
+  async replaceStatus(body: CustomResource): Promise<CustomResource> {
+    const name = body.metadata.name;
+    return this.track(
+      await (this.type.namespace
+        ? this.api.replaceNamespacedCustomObjectStatus({ ...this.params(), name, body })
+        : this.api.replaceClusterCustomObjectStatus({ ...this.params(), name, body }))
+    );
   }
 
   /**

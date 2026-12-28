@@ -135,7 +135,7 @@ class ClashBeforeTest extends ClashTestBase {
   operationRegisteredBeforeFails() {
     assert.ok(this.startup, "the application must not start");
     // Refused when the flow registers
-    assert.match(this.startup!.stack ?? "", /registerModuleFlows/);
+    assert.match((this.startup!.cause as Error).stack ?? "", /registerModuleFlows/);
     assert.match(this.startup!.message, /OrderFlows\.Archive/);
     assert.match(this.startup!.message, /Clash/);
   }

@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { __resetDatabases } from "./dbregistry.js";
+import { __resetDatabases, acquireDatabase, releaseDatabase } from "./dbregistry.js";
 import { SQLitePubSubParameters, SQLitePubSubService } from "./sqlitepubsub.service.js";
 
 /**
@@ -317,5 +317,29 @@ db.close();
   async tableIsNotCreatedWithoutAutoCreateTable() {
     const peer = await this.makePeer("manual", { database: { name: "manual" }, autoCreateTable: false });
     await assert.rejects(() => peer.sendMessage("lost"), /no such table/);
+  }
+
+  @test
+  async releasesWhatAFailedInitOpened() {
+    const service = new SQLitePubSubService(
+      "retried",
+      new SQLitePubSubParameters().load({ database: { name: "retried" } })
+    );
+    this.registerService(service as any, "retried");
+    this.services.push(service);
+    service.resolve();
+    // A read-only database, a full disk...
+    const holder: any = await acquireDatabase(service.getParameters(), "retried");
+    const query = holder.client.query;
+    holder.client.query = async () => {
+      throw new Error("disk is full");
+    };
+    await assert.rejects(() => service.init(), /disk is full/);
+    const failed = holder.refCount;
+    holder.client.query = query;
+    await service.retryInit();
+    assert.strictEqual(holder.refCount, failed);
+    await service.sendMessage({ n: 1 });
+    releaseDatabase(holder);
   }
 }

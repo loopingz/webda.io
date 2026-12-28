@@ -272,6 +272,14 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   }
 
   /**
+   * Nobody is banned until it is initialized
+   * @override
+   */
+  isCritical(): boolean {
+    return true;
+  }
+
+  /**
    * Unregister the OperationAuthorizer and unsubscribe from core events on service teardown
    */
   destroy(): void {

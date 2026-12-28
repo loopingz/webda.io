@@ -528,7 +528,9 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
   async init(): Promise<this> {
     await super.init();
     this.resolveModuleTargets();
-    this.listenStored();
+    // `init()` runs again when the store was down
+    if (!this.listening) this.listenStored();
+    this.listening = true;
     await this.reloadStored();
     this.startSync();
     if (this.parameters.worker) {
@@ -663,6 +665,11 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
   getStoredWorkflowRole(): string {
     return this.parameters.storedWorkflowRole;
   }
+
+  /**
+   * Whether the saves of the stored workflows are listened to
+   */
+  protected listening = false;
 
   /**
    * Validate and stamp stored workflows on save, and register them once saved

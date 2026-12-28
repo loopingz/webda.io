@@ -443,17 +443,18 @@ export default class PostgresQueueService<
   }
 
   /**
+   * Release what a failed `init()` opened, the consumers stay
    * @override
    */
-  async stop(): Promise<void> {
-    this.consumers = 0;
-    this.wakeUp(false);
-    if (this.listener) {
-      const listener = this.listener;
-      this.listener = undefined;
-      this.listening = undefined;
-      await listener.stop();
-    }
+  async retryInit(): Promise<this> {
+    await this.releaseClient();
+    return this.init();
+  }
+
+  /**
+   * Release the connection, or the shared pool
+   */
+  protected async releaseClient(): Promise<void> {
     if (this.client) {
       const client = this.client;
       const owned = this.ownsPool;
@@ -467,6 +468,21 @@ export default class PostgresQueueService<
         });
       }
     }
+  }
+
+  /**
+   * @override
+   */
+  async stop(): Promise<void> {
+    this.consumers = 0;
+    this.wakeUp(false);
+    if (this.listener) {
+      const listener = this.listener;
+      this.listener = undefined;
+      this.listening = undefined;
+      await listener.stop();
+    }
+    await this.releaseClient();
     await super.stop();
   }
 }

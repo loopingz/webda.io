@@ -62,6 +62,15 @@ class Refusing extends Service {
   }
 }
 
+/** A service whose `resolve()` refuses its configuration */
+class Unresolvable extends Service {
+  /** @override */
+  resolve(): this {
+    super.resolve();
+    throw new Error('The "path" argument must be of type string');
+  }
+}
+
 /** A service that cannot resolve without another one */
 class Dependent extends Service {
   /** @override */
@@ -75,9 +84,11 @@ class Dependent extends Service {
 /** A service the application can run without, asking for another optional one */
 class Accessory extends Service {
   static error: Error | undefined;
+  static inits = 0;
 
   /** @override */
   async init(): Promise<this> {
+    Accessory.inits++;
     useDynamicService("OptionalMailer");
     if (Accessory.error) throw Accessory.error;
     return super.init();
@@ -159,6 +170,7 @@ class StartupTest extends WebdaApplicationTest {
     if (this.services.Registry) app.getCurrentConfiguration().services.Registry = registry;
     app.addModda("WebdaTest/RemoteStore", RemoteStore as any);
     app.addModda("WebdaTest/Refusing", Refusing as any);
+    app.addModda("WebdaTest/Unresolvable", Unresolvable as any);
     app.addModda("WebdaTest/Dependent", Dependent as any);
     app.addModda("WebdaTest/Accessory", Accessory as any);
     app.addModda("WebdaTest/Protection", Protection as any);
@@ -178,6 +190,7 @@ class StartupTest extends WebdaApplicationTest {
     RemoteStore.inits = 0;
     RemoteStore.error = () => new Error("connection refused");
     Accessory.error = undefined;
+    Accessory.inits = 0;
     Protection.attempts = 0;
     Protection.stops = 0;
     Protection.onInit = undefined;
@@ -250,13 +263,64 @@ class StartupTest extends WebdaApplicationTest {
             assert.match(err.message, /Region \(WebdaTest\/Refusing\): cannot be created.*'region' parameter/);
             assert.match(err.message, /Remove the entry/);
             // Consumer is right: it only misses the others
-            assert.doesNotMatch(err.message, /Consumer \(/);
-            assert.match(err.message, /then stopped on: no Guard/);
+            assert.match(err.message, /They need the ones above:\n - Consumer \(WebdaTest\/Dependent\): .*no Guard$/);
             return true;
           }
         );
       }
     );
+  }
+
+  @test
+  async aServiceThatDoesNotResolveIsNamed() {
+    const services = {
+      Guard: { type: "WebdaTest/Unresolvable" },
+      Consumer: { type: "WebdaTest/Dependent" },
+      Queue: { type: "WebdaTest/Unresolvable" },
+      Region: { type: "WebdaTest/Refusing" },
+      Dead: { type: "Webda/Removed" }
+    };
+    const check = (err: any) => {
+      assert.ok(err instanceof FatalInitError);
+      const [faulty, dependents] = err.message.split("They need the ones above:");
+      for (const name of ["Guard", "Queue"]) {
+        assert.match(faulty, new RegExp(`- ${name} \\(WebdaTest/Unresolvable\\): cannot be resolved.*"path" argument`));
+      }
+      assert.match(faulty, /- Region \(WebdaTest\/Refusing\): cannot be created/);
+      assert.match(faulty, /- Dead \(Webda\/Removed\): unknown type/);
+      assert.doesNotMatch(faulty, /Consumer/);
+      assert.match(dependents, /- Consumer \(WebdaTest\/Dependent\): cannot be resolved/);
+      assert.match(String((err.cause as Error).message), /"path" argument/);
+      return true;
+    };
+    await this.startWith(services, core => assert.rejects(() => core.init(), check));
+    // The build names them as well
+    await this.startWith(services, core => assert.rejects(() => core.resolve(), check));
+    // Including the one the configuration comes from
+    this.application = { configurationService: "Guard" };
+    try {
+      await this.startWith({ Guard: { type: "Webda/ConfigurationService", sources: ["Registry:it"] } }, core =>
+        assert.rejects(() => core.init(), /Guard \(Webda\/ConfigurationService\): cannot be resolved.*getConfiguration/)
+      );
+    } finally {
+      this.application = {};
+    }
+  }
+
+  @test
+  async servicesThatNeedEachOtherAreAllNamed() {
+    class One extends Service {
+      /** @override */
+      resolve(): this {
+        super.resolve();
+        useDynamicService(this.getName() === "One" ? "Two" : "One");
+        throw new Error("no other");
+      }
+    }
+    await this.startWith({ One: { type: "WebdaTest/Accessory" }, Two: { type: "WebdaTest/Accessory" } }, async core => {
+      core.moddas.One = core.moddas.Two = One;
+      await assert.rejects(() => core.init(), /cannot start:\n - One .*\n - Two /);
+    });
   }
 
   @test
@@ -277,7 +341,7 @@ class StartupTest extends WebdaApplicationTest {
       await assert.rejects(() => core.init(), /^Error: cannot decrypt$/);
     });
     await this.startWith({ Consumer: { type: "WebdaTest/Dependent" } }, core =>
-      assert.rejects(() => core.init(), /^Error: no Guard$/)
+      assert.rejects(() => core.init(), /Consumer \(WebdaTest\/Dependent\): cannot be resolved.*: no Guard/)
     );
   }
 
@@ -383,14 +447,46 @@ class StartupTest extends WebdaApplicationTest {
         async core => {
           await core.init();
           assert.deepStrictEqual(core.getFailedServices(), { critical: [], accessory: ["Accessory"] });
-          // Not attempted again: the application serves without it
-          assert.strictEqual(core.retryTimer, undefined);
+          assert.notStrictEqual(core.retryTimer, undefined);
           assert.deepStrictEqual(await this.health(core), {
             code: 200,
             body: healthDetails ? { status: "ok", failed: ["Accessory"] } : { status: "ok" }
           });
         }
       );
+    }
+  }
+
+  @test
+  async anAccessoryIsInitializedAgain() {
+    Accessory.error = new Error("no smtp");
+    RemoteStore.down = true;
+    const logs = new MemoryLogger(useWorkerOutput(), "WARN");
+    const failed = () => logs.getLogs().filter(e => /Accessory still fails: no smtp/.test(e.log?.args.join(" ") ?? ""));
+    try {
+      await this.startWith(
+        {
+          Accessory: { type: "WebdaTest/Accessory" },
+          Registry: { type: "WebdaTest/RemoteStore" },
+          HttpServer: { type: "Webda/HttpServer", healthPath: "/healthz", healthDetails: true }
+        },
+        async core => {
+          core.retryDelay = 60000;
+          await core.init();
+          const server = core.getService("HttpServer") as HttpServer;
+          assert.strictEqual(server.getHealthStatus(), "unavailable");
+          RemoteStore.down = false;
+          await core.retryFailedServices();
+          assert.strictEqual(failed().length, 1);
+          assert.deepStrictEqual(await this.health(core), { code: 200, body: { status: "ok", failed: ["Accessory"] } });
+          Accessory.error = undefined;
+          await core.retryFailedServices();
+          assert.strictEqual(Accessory.inits, 3);
+          assert.deepStrictEqual(core.getFailedServices(), { critical: [], accessory: [] });
+        }
+      );
+    } finally {
+      logs.close();
     }
   }
 
@@ -543,6 +639,7 @@ class StartupTest extends WebdaApplicationTest {
       async core => {
         core.retryDelay = 60000;
         await core.init();
+        assert.ok(core.getService("Audit").isCritical());
         registerOperation("Accessories.Ping", { service: "Audit", method: "getEntries" } as any);
         const call = () => {
           const context = new OperationContext();

@@ -137,6 +137,15 @@ export default class AMQPPubSubService<
   }
 
   /**
+   * Release what a failed `init()` opened
+   * @override
+   */
+  async retryInit(): Promise<this> {
+    await this.stop();
+    return this.init();
+  }
+
+  /**
    * Close the AMQP connection
    * @override
    */

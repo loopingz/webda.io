@@ -4,7 +4,7 @@ import * as assert from "node:assert";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { __resetDatabases } from "./dbregistry.js";
+import { __resetDatabases, acquireDatabase, releaseDatabase } from "./dbregistry.js";
 import { SQLiteQueueParameters, SQLiteQueueService } from "./sqlitequeue.service.js";
 
 @suite
@@ -208,5 +208,29 @@ class SQLiteQueueTest extends WebdaApplicationTest {
     assert.deepStrictEqual(await pending, []);
     assert.ok(Date.now() - started >= 150, "the send on another table does not end the wait");
     assert.strictEqual(await other.size(), 1);
+  }
+
+  @test
+  async releasesWhatAFailedInitOpened() {
+    const service = new SQLiteQueueService(
+      "retried",
+      new SQLiteQueueParameters().load({ database: { name: "retried" } })
+    );
+    this.registerService(service as any, "retried");
+    this.queues.push(service);
+    service.resolve();
+    // A read-only database, a full disk...
+    const holder: any = await acquireDatabase(service.getParameters(), "retried");
+    const query = holder.client.query;
+    holder.client.query = async () => {
+      throw new Error("disk is full");
+    };
+    await assert.rejects(() => service.init(), /disk is full/);
+    const failed = holder.refCount;
+    holder.client.query = query;
+    await service.retryInit();
+    assert.strictEqual(holder.refCount, failed);
+    await service.sendMessage({ n: 1 });
+    releaseDatabase(holder);
   }
 }

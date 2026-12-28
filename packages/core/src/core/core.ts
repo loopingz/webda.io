@@ -169,6 +169,10 @@ export class Core implements ICore {
    */
   protected serviceErrors: Record<string, any> = {};
   /**
+   * Error of the services whose `resolve()` failed, by service name
+   */
+  protected resolveErrors: Record<string, any> = {};
+  /**
    * Last error of the services whose `init()` failed, by service name
    */
   protected initErrors: Record<string, any> = {};
@@ -185,10 +189,6 @@ export class Core implements ICore {
    * True once the application is asked to stop: no service is initialized afterwards
    */
   protected stopRequested = false;
-  /**
-   * True once the configuration is final and its services are being created
-   */
-  protected servicesDeclared = false;
   /**
    * Debug mode, set at creation only: a private field without setter, so nothing can turn it on once the Core runs
    */
@@ -465,11 +465,12 @@ export class Core implements ICore {
   }
 
   /**
-   * Initialize again the critical services whose `init()` failed, in their initialization order
+   * Initialize again the services whose `init()` failed, in their initialization order, the critical ones first
    */
   async retryFailedServices(): Promise<void> {
     let recovered = false;
-    for (const name of this.getFailedServices().critical) {
+    const { critical, accessory } = this.getFailedServices();
+    for (const name of [...critical, ...accessory]) {
       if (this.stopRequested) return;
       const service = this.services[name];
       try {
@@ -493,10 +494,10 @@ export class Core implements ICore {
   }
 
   /**
-   * Schedule the next attempt to initialize the failed critical services, if any
+   * Schedule the next attempt to initialize the failed services, if any
    */
   protected scheduleRetry(): void {
-    if (this.stopRequested || this.getFailedServices().critical.length === 0) return;
+    if (this.stopRequested || Object.keys(this.initErrors).length === 0) return;
     this.retryTimer = setTimeout(async () => {
       try {
         await this.retryFailedServices();
@@ -559,7 +560,10 @@ export class Core implements ICore {
       try {
         await service.bootstrap(this);
       } catch (err) {
-        if (options.configurationSources !== "optional") throw err;
+        if (options.configurationSources !== "optional") {
+          this.resolveErrors[this.configurationService] = err;
+          throw this.getStartError(err);
+        }
         bootstrapped = false;
         this.log("WARN", `The configuration sources are not used: ${err.message}`);
       }
@@ -576,10 +580,17 @@ export class Core implements ICore {
       }
     }
     // Create all services defined in configuration, beans included
-    this.servicesDeclared = true;
+    let resolveError: Error | undefined;
     for (const service in this.configuration) {
-      this.getService(service);
+      try {
+        this.getService(service);
+      } catch (err) {
+        // The others are still checked, to report them all at once
+        this.resolveErrors[service] ??= err;
+        resolveError ??= err;
+      }
     }
+    if (resolveError) throw this.getStartError(resolveError);
     this.initOrders = this.initOrders.filter(s => !initOrders.includes(s) && this.services[s]);
     // Ensure stores are initialized first
     this.initOrders.sort((a, b) => {
@@ -604,13 +615,7 @@ export class Core implements ICore {
   @CoreState({ start: "initializing", end: "ready" })
   @InstanceCache()
   async init() {
-    try {
-      await this.resolve();
-    } catch (err) {
-      // A missing service often breaks the ones using it: name the missing ones first
-      if (this.servicesDeclared) this.checkServices(err);
-      throw err;
-    }
+    await this.resolve();
     this.checkServices();
     for (const service of this.initOrders) {
       await this.initService(service);
@@ -622,49 +627,67 @@ export class Core implements ICore {
   }
 
   /**
-   * Describe the configured services that cannot be created
+   * Names of the configured services that cannot be created or resolved
    *
    * A service that no configuration names is optional for the one asking for it: it is not reported.
-   * @returns one line per service: its name, its type and the reason
+   * @returns the names
    */
   protected getMissingServices(): string[] {
-    return Object.keys(this.configuration)
-      .filter(name => {
-        // The resolution can have stopped before this one
-        if (!this.services[name] && !this.serviceErrors[name]) this.createService(name);
-        return this.serviceErrors[name];
-      })
-      .map(name => {
-        const type = this.configuration[name].type ?? name;
-        let reason: string;
-        if (this.moddas[name]) {
-          reason = `cannot be created, correct its configuration: ${this.serviceErrors[name].message || this.serviceErrors[name]}`;
-        } else if (this.application.getModdaMetadata(type)) {
-          reason = "its module cannot be loaded: build it, and install its dependencies (the cause is logged above)";
-        } else {
-          reason = "unknown type: install the package that provides it, or correct the type";
-        }
-        return `${name} (${type}): ${reason}`;
-      });
+    return Object.keys(this.configuration).filter(name => this.serviceErrors[name] || this.resolveErrors[name]);
+  }
+
+  /**
+   * Describe a configured service that cannot be created or resolved
+   * @param name - the service name
+   * @returns its name, its type and the reason
+   */
+  protected describeMissingService(name: string): string {
+    const type = this.configuration[name].type ?? name;
+    const error = this.serviceErrors[name] ?? this.resolveErrors[name];
+    let reason: string;
+    if (this.moddas[name]) {
+      const step = this.serviceErrors[name] ? "created" : "resolved";
+      reason = `cannot be ${step}, correct its configuration: ${error.message || error}`;
+    } else if (this.application.getModdaMetadata(type)) {
+      reason = "its module cannot be loaded: build it, and install its dependencies (the cause is logged above)";
+    } else {
+      reason = "unknown type: install the package that provides it, or correct the type";
+    }
+    return `${name} (${type}): ${reason}`;
+  }
+
+  /**
+   * Error naming every configured service that cannot be created or resolved, those that only miss another one apart
+   * @param cause - the first error
+   * @returns the error
+   */
+  protected getStartError(cause?: Error): WebdaError.FatalInitError {
+    const missing = this.getMissingServices();
+    let dependents = missing.filter(
+      name =>
+        this.resolveErrors[name] &&
+        [...(this.dependencies[name] ?? [])].some(other => other !== name && missing.includes(other))
+    );
+    // Services that need each other: none is the consequence of the others
+    if (dependents.length === missing.length) dependents = [];
+    const list = (names: string[]) => names.map(name => `\n - ${this.describeMissingService(name)}`).join("");
+    return new WebdaError.FatalInitError(
+      `Configured services cannot start:${list(missing.filter(name => !dependents.includes(name)))}\n` +
+        `Remove the entry of a service that is not used` +
+        (dependents.length > 0 ? `\nThey need the ones above:${list(dependents)}` : ""),
+      { cause }
+    );
   }
 
   /**
    * Refuse to start without a configured service: what it protects would be open
-   * @param cause - the error that stopped the resolution, if any
    * @throws FatalInitError with every missing service, unless a command corrects the application
    */
-  protected checkServices(cause?: Error): void {
+  protected checkServices(): void {
     const missing = this.getMissingServices();
     if (missing.length === 0) return;
-    if (this.#repair) {
-      missing.forEach(message => this.log("ERROR", message));
-      return;
-    }
-    const consequence = cause ? `\nThe start then stopped on: ${cause.message}` : "";
-    throw new WebdaError.FatalInitError(
-      `Configured services are missing:\n - ${missing.join("\n - ")}\nRemove the entry of a service that is not used${consequence}`,
-      { cause }
-    );
+    if (!this.#repair) throw this.getStartError();
+    missing.forEach(name => this.log("ERROR", this.describeMissingService(name)));
   }
 
   /**
@@ -746,11 +769,18 @@ export class Core implements ICore {
    */
   getService<T = AbstractService>(name: string = ""): T {
     depsDetector.getStore()?.add(name);
+    if (this.resolveErrors[name]) throw this.resolveErrors[name];
     // If not defined yet, create it and add it to the init order
     if (this.services[name] === undefined) {
       this.dependencies[name] ??= new Set<string>();
       depsDetector.run(this.dependencies[name], () => {
-        this.services[name] = this.createService(name)?.resolve();
+        try {
+          this.services[name] = this.createService(name)?.resolve();
+        } catch (err) {
+          this.resolveErrors[name] = err;
+          this.log("TRACE", `Resolve service ${name} failed`, err);
+          throw err;
+        }
       });
       this.initOrders.push(name);
     }

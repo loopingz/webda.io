@@ -194,6 +194,14 @@ export class AuditService extends Service<AuditServiceParameters> {
   }
 
   /**
+   * The operations must not run without being recorded
+   * @override
+   */
+  isCritical(): boolean {
+    return true;
+  }
+
+  /**
    * Stop recording audit entries
    */
   async stop(): Promise<void> {

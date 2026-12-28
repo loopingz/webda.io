@@ -46,6 +46,11 @@ class TokenServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  protectsTheApplication() {
+    assert.strictEqual(this.service.isCritical(), true);
+  }
+
+  @test
   async issueAndVerify() {
     const s = this.session();
     const tokens = await this.service.issue(s);

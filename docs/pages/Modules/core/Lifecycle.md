@@ -100,18 +100,20 @@ async stop(): Promise<void> {
 
 A protection that is configured never disappears in silence: the application refuses to start, or refuses the requests.
 
-| Failure                                                            | Result                                                  |
-| ------------------------------------------------------------------ | ------------------------------------------------------- |
-| Unknown `type`, module that does not load, constructor that throws | the start stops, one error names every faulty service   |
-| `resolve()` throws                                                 | the start stops                                         |
-| `checkRequest()` that nothing calls                                | the start stops, see [filters](../../Security/CORS.md)  |
-| `init()` throws a `WebdaError.FatalInitError`                      | the start stops                                         |
-| `init()` of a **critical** service throws another error            | logged, health `503`, `init()` is attempted again       |
-| `init()` of any other service throws another error                 | logged, the application serves without it, health `200` |
+| Failure                                                 | Result                                                 |
+| ------------------------------------------------------- | ------------------------------------------------------ |
+| Unknown `type`, module that does not load               | the start stops, one error names every faulty service  |
+| Constructor or `resolve()` that throws                  | the start stops, named in the same error               |
+| `checkRequest()` that nothing calls                     | the start stops, see [filters](../../Security/CORS.md) |
+| `init()` throws a `WebdaError.FatalInitError`           | the start stops                                        |
+| `init()` of a **critical** service throws another error | logged, health `503`, `init()` is attempted again      |
+| `init()` of any other service throws another error      | the same, but the health stays `200`                   |
 
 - **The start stops**: the error is printed and the process exits with the code `1`, before anything listens. An
   orchestrator restarts it (`CrashLoopBackOff` on Kubernetes): correct the configuration, or remove the entry of a
   service that is not used.
+- The error lists apart the services that fail because they need a faulty one. An `init()` that stops the start is the only
+  one reported.
 - A service that no configuration names, such as the `Mailer` an `Authentication` can do without, stays optional.
 - `webda build` and the packaging commands create the services without initializing them. A missing service, a store
   that is down or a configuration source that is absent does not prevent them.
@@ -119,9 +121,9 @@ A protection that is configured never disappears in silence: the application ref
 
 ### Critical services
 
-A service is critical when `isCritical()` returns `true`: the stores, `CryptoService`, `RelationIntegrity`, `IAMService`
-and the services that filter the requests (`checkRequest()`). Override it in a service that protects the application in another
-way:
+A service is critical when `isCritical()` returns `true`: the stores, `CryptoService`, `RelationIntegrity`, `IAMService`,
+`TokenService`, `AuditService`, `Fail2BanService` and the services that filter the requests (`checkRequest()`). Override it
+in a service that protects the application in another way:
 
 ```typescript
 export class Quota extends Service {
@@ -132,10 +134,15 @@ export class Quota extends Service {
 }
 ```
 
-A store or a dependency can come up after the application. The failed critical services are initialized again after 1
-second, then 2, 4... up to every 30 seconds, stores first. Until then the application runs, its
+A store or a dependency can come up after the application. The failed services, critical or not, are initialized again after
+1 second, then 2, 4... up to every 30 seconds, the critical ones first. Until the critical ones are, the application runs, its
 [health](../../Deployments/Knative.md#runtime-what-the-application-does-for-knative) is `503` so no request is routed to it,
 and the protection refuses what it cannot check. Once they are initialized the health is `200`: no restart is needed.
+Each attempt that fails is logged, and `healthDetails` lists the services that are still failed, the others included.
+
+The health reports a failed **start** only: a store that stops answering later keeps it at `200`. The `503` keeps the traffic
+away, it does not close the port: an operation called directly on the replica runs, without an audit entry while the store of
+the audit is down.
 
 `init()` is called again through `retryInit()`. Override it when a failed `init()` leaves something to release:
 
@@ -148,6 +155,34 @@ and the protection refuses what it cannot check. Once they are initialized the h
 ```
 
 Throw a `WebdaError.FatalInitError` for a mistake that waiting cannot correct, such as a missing parameter.
+
+### Probes
+
+Point the readiness probe at `healthPath`, and only it. Probe the port (`tcpSocket`) for the startup and the liveness: on a
+route that depends on a store, they restart every replica in a loop while the database is down.
+
+```yaml
+containers:
+  - name: api
+    image: ghcr.io/acme/api:1.0.0
+    env:
+      - name: WEBDA_HEALTH_PATH
+        value: /healthz
+    ports:
+      - containerPort: 18080
+    startupProbe:
+      tcpSocket:
+        port: 18080
+      periodSeconds: 2
+      failureThreshold: 30
+    livenessProbe:
+      tcpSocket:
+        port: 18080
+    readinessProbe:
+      httpGet:
+        path: /healthz
+        port: 18080
+```
 
 ## Complete example
 

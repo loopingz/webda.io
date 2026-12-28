@@ -313,7 +313,8 @@ export class KnativeDeployerParameters extends ServiceParameters implements Kube
   /**
    * Path of the readiness probe, answered by the HttpServer `healthPath`
    *
-   * Empty for no HTTP probe: Knative then probes the TCP port.
+   * Empty for no HTTP probe: Knative then probes the TCP port. Cloud Run starts on the TCP port and only probes the path
+   * with `cloudRunReadinessProbe`.
    *
    * @default "/healthz"
    */
@@ -524,10 +525,12 @@ export function buildKnativeService(
   if (params.resources) {
     container.resources = params.resources;
   }
-  if (params.healthPath) {
-    // Cloud Run gets a startup probe: it gates the first requests of an instance, but does not take a
-    // running instance out of rotation. Its readiness probe is still in Preview, so it is opt-in
-    container[cloudRun ? "startupProbe" : "readinessProbe"] = { httpGet: { path: params.healthPath } };
+  if (cloudRun) {
+    // `healthPath` depends on the stores: as a startup probe it would fail the deployment, and restart the new
+    // instances in a loop, while a database is down
+    container.startupProbe = { tcpSocket: { port: params.port } };
+  } else if (params.healthPath) {
+    container.readinessProbe = { httpGet: { path: params.healthPath } };
   }
   const previewReadiness = cloudRun && params.cloudRunReadinessProbe && !!params.healthPath;
   if (previewReadiness) {

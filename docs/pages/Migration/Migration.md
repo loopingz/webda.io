@@ -431,7 +431,11 @@ answers `503` on its health check, see
   the start stops.
 - **`IAMService`**: a store must hold `IAMPolicy` and `IAMPolicyAttachment`.
 - **Probes**: `healthPath` answers `503 {"status":"unavailable"}` while a store or a protection has failed. Use it for the
-  readiness; as a liveness probe it restarts the application while its database is down.
+  readiness only, and `tcpSocket` for the startup and the liveness, see [Probes](../Modules/core/Lifecycle.md#probes): they
+  restart the application in a loop while its database is down. On Cloud Run the `KnativeDeployer` now emits a TCP
+  `startupProbe`.
+- **`init()` can run again**: the one of every service that failed, until it succeeds. Release first what a failed one
+  leaves open (a connection, a listener) in `retryInit()`.
 - **Your own protections**: override `isCritical()` in a service that protects without filtering the requests, and throw a
   `WebdaError.FatalInitError` from `init()` for a configuration mistake.
 

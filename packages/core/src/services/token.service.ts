@@ -253,6 +253,14 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
   }
 
   /**
+   * It enforces the scopes and the revocations of the tokens
+   * @override
+   */
+  isCritical(): boolean {
+    return true;
+  }
+
+  /**
    * @override
    */
   async stop(): Promise<void> {

@@ -29,7 +29,7 @@ consent screen, then calls the tools the user allowed with a token bound to the 
         "Webda/OAuthRegisteredClient"
       ]
     },
-    "OAuthServer": { "type": "Webda/OAuthServer", "loginUrl": "/auth/google" },
+    "OAuthServer": { "type": "Webda/OAuthServer", "issuer": "https://api.example.com", "loginUrl": "/auth/google" },
     "McpOAuthAuthenticator": {
       "type": "Webda/McpOAuthAuthenticator",
       "publicUrl": "https://api.example.com"

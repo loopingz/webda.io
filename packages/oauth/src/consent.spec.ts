@@ -1,7 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { expand, listOperations, registerOperation, useInstanceStorage, useRouter, useService } from "@webda/core";
-import { OAuthTest, query, registerTestOperations, unregisterTestOperations } from "./test/oauthtest.js";
+import { OAuthTest, query, registerTestOperations, unregisterTestOperations, WEB_CALLBACK } from "./test/oauthtest.js";
 import { OAuthCode, OAuthGrant, OAuthRegisteredClient } from "./models.model.js";
 import { sha256 } from "./devicecode.js";
 import { PENDING_COOKIE } from "./oauthserver.service.js";
@@ -241,7 +241,7 @@ class ConsentTest extends OAuthTest {
     try {
       const b = await this.browser();
       await this.login(b, "u1");
-      const redirectUri = "http://127.0.0.1:1234/callback";
+      const redirectUri = "https://cli.example.com/callback";
       const exchange = async (location: string) => {
         const res = await this.tokenRequest({
           grant_type: "authorization_code",
@@ -254,7 +254,11 @@ class ConsentTest extends OAuthTest {
         return res.body;
       };
       // First authorization: the consent page, everything offered selected and remembered
-      const first = await this.authorize(b, { scope: "* offline_access", client_id: "webda-cli" });
+      const first = await this.authorize(b, {
+        scope: "* offline_access",
+        client_id: "webda-cli",
+        redirect_uri: redirectUri
+      });
       assert.strictEqual(first.headers.Location, "http://test.webda.io/oauth/consent");
       const req = await this.op(b, "OAuth.Consent.Get");
       const offered = req.operations.flatMap(g => g.ids.map(i => i.id));
@@ -274,17 +278,30 @@ class ConsentTest extends OAuthTest {
       assert.ok(tokens.scope.length < 300, `${tokens.scope.length}: ${tokens.scope}`);
       assert.ok(tokens.access_token.length < 2048, `access token of ${tokens.access_token.length} bytes`);
       // Second authorization: the remembered consent answers `*`, the consent page is skipped
-      const again = await this.authorize(b, { scope: "* offline_access", client_id: "webda-cli" });
+      const again = await this.authorize(b, {
+        scope: "* offline_access",
+        client_id: "webda-cli",
+        redirect_uri: redirectUri
+      });
       assert.ok(again.headers.Location.startsWith(redirectUri), again.headers.Location);
       const second = await exchange(again.headers.Location);
       assert.deepStrictEqual(second.scope.split(" ").sort(), [...scope].sort());
       // prompt=none is answered as well
-      const silent = await this.authorize(b, { scope: "* offline_access", client_id: "webda-cli", prompt: "none" });
+      const silent = await this.authorize(b, {
+        scope: "* offline_access",
+        client_id: "webda-cli",
+        redirect_uri: redirectUri,
+        prompt: "none"
+      });
       assert.ok(query(silent.headers.Location).code, silent.headers.Location);
       // A new callable operation is not covered by the remembered consent: asked again
       registerOperation("Other.New", { service: "OAuthServer", method: "metadata" });
       try {
-        const changed = await this.authorize(b, { scope: "* offline_access", client_id: "webda-cli" });
+        const changed = await this.authorize(b, {
+          scope: "* offline_access",
+          client_id: "webda-cli",
+          redirect_uri: redirectUri
+        });
         assert.strictEqual(changed.headers.Location, "http://test.webda.io/oauth/consent");
       } finally {
         delete useInstanceStorage().operations["Other.New"];
@@ -313,7 +330,8 @@ class ConsentTest extends OAuthTest {
       ["Task.Get", "Task.Update", "Task.Comment.Add"]
     );
     assert.strictEqual(req.operations[0].ids[0].summary, "Read a task");
-    assert.ok(req.operations[0].ids.every(i => i.preselected));
+    // Asked with a wildcard: none is ticked, and the page says it
+    assert.ok(req.operations[0].ids.every(i => !i.preselected && i.wildcard === "Task.*"));
     assert.strictEqual(req.offlineAccess, true);
     assert.strictEqual(req.rememberable, true);
     assert.strictEqual(typeof req.csrf, "string");
@@ -381,8 +399,8 @@ class ConsentTest extends OAuthTest {
     assert.strictEqual(grant.clientId, "app");
     const ttl = grant.expiresAt - Date.now();
     assert.ok(ttl > 90 * 24 * 3600 * 1000 - 60000 && ttl <= 90 * 24 * 3600 * 1000, String(ttl));
-    // second authorize skips the page
-    const again = await this.authorize(b, { scope: "Task.Get" });
+    // second authorize skips the page when the code goes to the https host of the client
+    const again = await this.authorize(b, { scope: "Task.Get", redirect_uri: WEB_CALLBACK });
     assert.ok(query(again.headers.Location).code);
     // wider request shows the page with Task.Get preselected only
     const wider = await this.authorize(b, { scope: "Task.*" });
@@ -407,6 +425,8 @@ class ConsentTest extends OAuthTest {
   async codeCarriesTheGrantedScopeAndIdentity() {
     const b = await this.browser();
     await this.login(b, "u1");
+    const authAt = Date.now() - 60_000;
+    b.ctx.getSession().authAt = authAt;
     const challenge = (await this.authorize(b, { scope: "Task.*" })).ctx.parameter("code_challenge");
     const { csrf } = await this.op(b, "OAuth.Consent.Get");
     const { redirect } = await this.op(b, "OAuth.Consent.Decide", {
@@ -421,13 +441,15 @@ class ConsentTest extends OAuthTest {
     assert.strictEqual(stored.clientId, "app");
     assert.strictEqual(stored.redirectUri, "http://127.0.0.1:1234/callback");
     assert.strictEqual(stored.codeChallenge, challenge);
-    assert.deepStrictEqual(stored.identity, {
+    const { consentedAt, ...identity } = stored.identity;
+    assert.ok(consentedAt! > authAt && consentedAt! <= Date.now());
+    assert.deepStrictEqual(identity, {
       userId: "u1",
       identId: "u1@email",
       provider: "email",
       amr: ["pwd"],
       mfa: "none",
-      authAt: b.ctx.getSession().authAt
+      authAt
     });
     const ttl = stored.expiresAt - Date.now();
     assert.ok(ttl > 55000 && ttl <= 60000, String(ttl));
@@ -475,9 +497,11 @@ class ConsentTest extends OAuthTest {
     await this.authorize(b, { scope: "Task.Get" });
     const { csrf } = await this.op(b, "OAuth.Consent.Get");
     await this.op(b, "OAuth.Consent.Decide", { allow: true, operations: ["Task.Get"], csrf, remember: true });
-    assert.ok(query((await this.authorize(b, { scope: "Task.Get" })).headers.Location).code);
+    assert.ok(
+      query((await this.authorize(b, { scope: "Task.Get", redirect_uri: WEB_CALLBACK })).headers.Location).code
+    );
     // A refresh token was never consented to
-    const offline = await this.authorize(b, { scope: "Task.Get offline_access" });
+    const offline = await this.authorize(b, { scope: "Task.Get offline_access", redirect_uri: WEB_CALLBACK });
     assert.strictEqual(offline.headers.Location, "http://test.webda.io/oauth/consent");
   }
 
@@ -574,6 +598,68 @@ class ConsentTest extends OAuthTest {
     assert.strictEqual(grant.scope, "Task.* Task.Update");
     assert.strictEqual(grant.createdAt, 0);
     assert.strictEqual((await OAuthGrant.ref("u1:app").get()).scope, "Task.Get");
+  }
+
+  @test
+  async rememberedConsentNeedsTheUserForALocalRedirect() {
+    const b = await this.browser();
+    await this.login(b, "u1");
+    await this.authorize(b, { scope: "Task.Get" });
+    let req = await this.op(b, "OAuth.Consent.Get");
+    await this.op(b, "OAuth.Consent.Decide", { allow: true, operations: ["Task.Get"], csrf: req.csrf, remember: true });
+    // Any program of the machine can listen on a loopback port or claim a private scheme: no code without the user
+    for (const redirect_uri of [
+      "http://127.0.0.1:9999/callback",
+      "http://127.0.0.1:1234/callback",
+      "loopcenter://auth/callback"
+    ]) {
+      const again = await this.authorize(b, { scope: "Task.Get", redirect_uri });
+      assert.strictEqual(again.headers.Location, "http://test.webda.io/oauth/consent", redirect_uri);
+      const silent = await this.authorize(b, { scope: "Task.Get", redirect_uri, prompt: "none" });
+      assert.ok(silent.headers.Location.startsWith(redirect_uri), silent.headers.Location);
+      assert.strictEqual(query(silent.headers.Location).error, "consent_required");
+      assert.strictEqual(query(silent.headers.Location).code, undefined);
+    }
+    // The page asks for one confirmation: what was remembered is already allowed
+    await this.authorize(b, { scope: "Task.Get", redirect_uri: "http://127.0.0.1:9999/callback" });
+    req = await this.op(b, "OAuth.Consent.Get");
+    assert.deepStrictEqual(
+      req.operations.flatMap(g => g.ids).map(i => [i.id, i.alreadyAllowed]),
+      [["Task.Get", true]]
+    );
+    const { redirect } = await this.op(b, "OAuth.Consent.Decide", { allow: true, operations: [], csrf: req.csrf });
+    assert.ok(redirect.startsWith("http://127.0.0.1:9999/callback"));
+    assert.strictEqual((await OAuthCode.ref(sha256(query(redirect).code)).get()).scope, "Task.Get");
+    // The registered https host of the client is the only one to receive that redirect: the consent is not asked again
+    const web = await this.authorize(b, { scope: "Task.Get", redirect_uri: WEB_CALLBACK });
+    assert.ok(web.headers.Location.startsWith(WEB_CALLBACK));
+    assert.ok(query(web.headers.Location).code);
+  }
+
+  @test
+  async wildcardRequestSelectsNothing() {
+    const b = await this.browser();
+    await this.login(b, "u1");
+    const request = async (scope: string) => {
+      await this.authorize(b, { scope, client_id: "webda-cli" });
+      const ids = (await this.op(b, "OAuth.Consent.Get")).operations.flatMap(g => g.ids);
+      return { ids, preselected: ids.filter(i => i.preselected).map(i => i.id) };
+    };
+    // Every operation is offered, none is ticked for the user, whatever the form of the wildcard
+    for (const scope of ["*", "* Task.*", "Task.* User.*", "Task.G*", "*.Get", "Task.Comment.* Task.*"]) {
+      const { ids, preselected } = await request(scope);
+      assert.ok(ids.length > 0, scope);
+      assert.deepStrictEqual(preselected, [], scope);
+      assert.ok(
+        ids.every(i => scope.split(" ").includes(i.wildcard)),
+        scope
+      );
+    }
+    // Only the operations the request names exactly are
+    const { ids, preselected } = await request("Task.* Task.Get");
+    assert.deepStrictEqual(preselected, ["Task.Get"]);
+    assert.strictEqual(ids.find(i => i.id === "Task.Get").wildcard, undefined);
+    assert.strictEqual(ids.find(i => i.id === "Task.Update").wildcard, "Task.*");
   }
 
   @test

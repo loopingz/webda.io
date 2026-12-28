@@ -5,7 +5,7 @@ import { Session } from "../session/session.js";
 import { InvalidTarget, toIssuedTokens, TokenInvalid, TokenService } from "./token.service.js";
 import { RefreshToken } from "../models/refreshtoken.model.js";
 import { RevokedAccess } from "../models/revokedaccess.model.js";
-import { useService } from "../core/hooks.js";
+import { registerUserResolver, useService } from "../core/hooks.js";
 import { useCrypto } from "./cryptoservice.service.js";
 import { InvalidScope } from "../session/scope.js";
 import { listOperationAuthorizers } from "../core/operations.js";
@@ -296,6 +296,35 @@ class TokenServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async consentEndsWithARevocationOrAPasswordChange() {
+    const svc = this.service;
+    const now = Date.now();
+    assert.strictEqual(await svc.isGrantRevoked("consent1", now), false);
+    // Without the time of the consent, any revocation ends it
+    svc.keepUserRevocations(7200);
+    svc.keepUserRevocations(60);
+    await svc.revokeUser("consent1");
+    const entry = await RevokedAccess.ref({ key: "user:consent1" } as any).get();
+    assert.ok(entry.expiresAt >= now + 7100_000, "kept for the longest consent");
+    assert.strictEqual(await svc.isGrantRevoked("consent1"), true);
+    assert.strictEqual(await svc.isGrantRevoked("consent1", now - 1000), true);
+    assert.strictEqual(await svc.isGrantRevoked("consent1", now + 60_000), false);
+    await entry.ref().patch({ notBefore: null } as any);
+    assert.strictEqual(await svc.isGrantRevoked("consent1", now + 60_000), true);
+    registerUserResolver({ resolve: async () => ({ password: { changedAt: now } }) } as any);
+    try {
+      assert.strictEqual(await svc.isGrantRevoked("consent2", now), false);
+      assert.strictEqual(await svc.isGrantRevoked("consent2", now - 1), true);
+      // The login of the session counts, not only the consent
+      assert.strictEqual(await svc.isGrantRevoked("consent2", now + 1000, now - 1), true);
+      assert.strictEqual(await svc.isGrantRevoked("consent2"), true);
+    } finally {
+      (svc as any).userRevocationTtl = 0;
+      registerUserResolver(undefined);
+    }
+  }
+
+  @test
   async revokeUserBindsParameters() {
     const a = await this.service.issue(this.session());
     // a quote in the id must not widen or break the query
@@ -450,6 +479,30 @@ class TokenServiceTest extends WebdaApplicationTest {
     assert.strictEqual(stored.scope, "Task.* offline_access");
     assert.strictEqual(stored.name, "cli on host");
     assert.ok(tokens.family);
+  }
+
+  @test
+  async refreshStopsAtTheFamilyMaxAge() {
+    const svc = this.service;
+    const first = await svc.issue(this.session(), undefined, { clientId: "c" });
+    // Within the limit the family is refreshed, and keeps its creation time
+    const second = await svc.refresh(first.refreshToken, { clientId: "c", maxAge: 3600 });
+    const ref = RefreshToken.ref({ hash: (svc as any).hash(second.refreshToken) } as any);
+    await ref.patch({ createdAt: Date.now() - 2 * 3600 * 1000 } as any);
+    // Without a limit nothing changes
+    const third = await svc.refresh(second.refreshToken, { clientId: "c" });
+    assert.ok(third.refreshToken);
+    // Past the limit the whole family ends
+    await assert.rejects(
+      () => svc.refresh(third.refreshToken, { clientId: "c", maxAge: 3600 }),
+      (err: Error) => err instanceof TokenInvalid && /family expired/.test(err.message)
+    );
+    assert.strictEqual(await svc.verifyAccess(third.accessToken), undefined);
+    await assert.rejects(() => svc.refresh(third.refreshToken, { clientId: "c" }), TokenInvalid);
+    // A family that does not know its creation time is not refreshed under a limit
+    const legacy = await svc.issue(this.session(), undefined, { clientId: "c" });
+    await RefreshToken.ref({ hash: (svc as any).hash(legacy.refreshToken) } as any).patch({ createdAt: null } as any);
+    await assert.rejects(() => svc.refresh(legacy.refreshToken, { clientId: "c", maxAge: 3600 }), TokenInvalid);
   }
 
   @test

@@ -210,7 +210,8 @@ export class ClientRegistry {
     if (typeof clientId !== "string" || !clientId) return undefined;
     if (Object.prototype.hasOwnProperty.call(this.params.clients, clientId)) {
       const configured = this.params.clients[clientId];
-      return configured ? { ...copyClient(configured), id: clientId } : undefined;
+      // load() validated the definition: it is complete
+      return configured ? { ...copyClient(configured as Omit<OAuthClient, "id">), id: clientId } : undefined;
     }
     if (clientId.startsWith(REGISTERED_PREFIX)) return this.getRegistered(clientId);
     if (

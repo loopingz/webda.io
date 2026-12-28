@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/google-auth"
 ---
+
 # google-auth
 
 <!-- webda-video:webda-google-auth -->
+
 [![Webda Google Auth](https://i.ytimg.com/vi/niItiNBpBvM/hqdefault.jpg)](https://www.youtube.com/watch?v=niItiNBpBvM)
 <!-- /webda-video -->
 
@@ -58,7 +60,7 @@ pnpm add @webda/auth @webda/google-auth
 | ----------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `client_id`, `client_secret`                    | required                         | OAuth client of type "Web application"                                                          |
 | `url`                                           | `/auth/google`                   | Prefix of the login and callback routes                                                         |
-| `redirect_uri`                                  | request url + `/callback`        | Callback url sent to Google                                                                     |
+| `redirect_uri`                                  | required outside a loopback host | Callback url sent to Google                                                                     |
 | `redirects.success` / `redirects.failure`       | `/` / required                   | Where the callback redirects                                                                    |
 | `authorized_uris`                               | `[]`                             | Allowed `redirect` parameters (absolute urls)                                                   |
 | `scope`                                         | `["openid", "email", "profile"]` | Requested scopes (`openid` is needed for the ID token)                                          |

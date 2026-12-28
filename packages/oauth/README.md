@@ -51,12 +51,14 @@ See the full documentation in [docs/pages/Modules/oauth/README.md](../../docs/pa
         "Webda/OAuthGrant"
       ]
     },
-    "OAuthServer": { "type": "Webda/OAuthServer", "loginUrl": "/auth/google" },
+    "OAuthServer": { "type": "Webda/OAuthServer", "issuer": "https://api.example.com", "loginUrl": "/auth/google" },
     "Operations": { "type": "Webda/OperationsTransport" }
   }
 }
 ```
 
+`issuer` is the public URL of the application: the metadata, the pages and the redirects are built from it, never
+from the `Host` header. Without it the server only answers on a loopback host (development).
 `loginUrl` is the application login page; it receives `?redirect=` to come back to the consent flow.
 Use a shared store in production (see the documentation).
 

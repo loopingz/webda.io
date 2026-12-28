@@ -84,6 +84,9 @@ export interface TokenEndpointResponse {
 export const query = (location: string): Record<string, string> =>
   Object.fromEntries(new URL(location, "http://test.webda.io").searchParams.entries());
 
+/** Redirect URI of the `app` client on its own https host: only that host receives the code */
+export const WEB_CALLBACK = "https://app.example.com/callback";
+
 /**
  * Base class for @webda/oauth specs: an application with Authentication and an OAuthServer, and a browser
  * simulation going through the router
@@ -111,10 +114,12 @@ export abstract class OAuthTest extends AuthTest {
         OAuthServer: {
           type: "Webda/OAuthServer",
           loginUrl: "/login",
+          issuer: "http://test.webda.io",
           clients: {
+            "webda-cli": { redirect_uris: ["http://127.0.0.1/callback", "https://cli.example.com/callback"] },
             app: {
               name: "App",
-              redirect_uris: ["http://127.0.0.1/callback", "loopcenter://auth/callback"],
+              redirect_uris: ["http://127.0.0.1/callback", "loopcenter://auth/callback", WEB_CALLBACK],
               allowedScopes: "Task.* offline_access"
             }
           }

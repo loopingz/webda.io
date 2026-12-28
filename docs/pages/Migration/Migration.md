@@ -1375,6 +1375,45 @@ with the password alone no longer lock them out.
   writes one record per request.
 - The digest of the SMS codes changed: a code sent before the upgrade is refused, ask for another one.
 
+## OAuth server: issuer, device flow and remembered consent
+
+The `OAuthServer` of the first versions of Webda 4 built its URLs from the `Host` header of each request, enabled a
+device flow client in every application and answered a remembered consent without the user for any redirect.
+
+- **`issuer` is required** outside a loopback host. Set it to the public URL of the application; without it a request
+  for another host than `localhost`, `127.0.0.1` or `[::1]` gets a `503`. Setting it also gives the access tokens an
+  `iss` claim and the `at+jwt` type.
+- **The built-in `webda-cli` client is off** unless listed: add `"clients": { "webda-cli": {} }` to keep the device
+  flow of the Webda CLI. It has no default scope any more (it had `* offline_access`): the client sends the `scope` it
+  needs, bounded by the `allowedScopes` you give it. Its grants end 30 days after the consent (`maxSessionAge`).
+  A `"webda-cli": null` entry, which removed the client, can be deleted.
+- **The device code is typed**: the device authorization response has no `verification_uri_complete`, and the built-in
+  device page ignores a `user_code` in its URL. Show `verification_uri` and `user_code` to the user.
+- **A wildcard ticks nothing** on the consent page, be it `*`, `Task.*` or `*.Get`: the page lists what it covers and the
+  user chooses. Only the operations a request names exactly are ticked: let your clients name the ones they need.
+- **A remembered consent is confirmed** on each login of a client that uses a loopback or private-use scheme redirect:
+  the consent page comes back with the operations already allowed, and `prompt=none` answers `consent_required`.
+  Clients with an `https` redirect URI are not asked again.
+
+- **A consent ends with the login it was given with**: an authorization code or an approved device code not exchanged
+  yet gives `invalid_grant` once the tokens of the user are revoked or the password is changed. The codes stored by an
+  earlier version have no consent time: they are refused if the user has a password or a recent revocation, start the
+  login again.
+
+See [@webda/oauth](../Modules/oauth/README.md#issuer).
+
+## OAuth providers: `redirect_uri` is required
+
+The OAuth providers of `@webda/auth` (`Webda/GoogleAuthentication` and the services extending `OAuthService`) built
+their default callback url from the `Host` header of the request. It now comes from the configuration only: set
+`redirect_uri` to the url registered at the provider. Without it, only the logins on a loopback host (`localhost`,
+`127.0.0.1`, `[::1]`) are started; the others get a `503` page telling the user that the server is not configured for
+this address and to contact its administrator, and a warning is logged at startup.
+
+```jsonc
+"google": { "type": "Webda/GoogleAuthentication", "redirect_uri": "https://api.example.com/auth/google/callback" }
+```
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

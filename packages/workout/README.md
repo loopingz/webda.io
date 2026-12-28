@@ -97,13 +97,19 @@ useLog("INFO", "login", { user: "bob", password: "hunter2" }, "card 4111 1111 11
 ```
 
 **By key.** In a logged object, at any depth, the value of a key that names a credential or personal data is replaced
-by `[REDACTED:secret]`, `[REDACTED:card]` or `[REDACTED:ssn]`. Keys are compared without case and without `-`, `_`, `.`,
-`:` or spaces: `password`, `passwd`, `passphrase`, `secret`, `token`, `authorization`, `cookie`, `api-key`,
-`private key`, `credential`, `signature`, `session id` anywhere in the name (`client_secret`, `access_token`,
-`Set-Cookie`, `X-Api-Key`…), as well as `encryption key`, `signing key`, `access key` and names that end like `db_pass`,
-`dbPass` or `userPwd`, and `pass`, `pwd`, `auth`, `jwt`, `otp`, `pin`, `sid`, `session`, `card`, `pan`, `cvv`, `cvc`,
-`ssn` as the whole name. A number is only hidden under a name that is the one of a secret: `password: 1234` is,
-`tokens: 12` is not. Symbol keys are compared by their description.
+by `[REDACTED:secret]`, `[REDACTED:card]` or `[REDACTED:ssn]`. A key is read as words, whether it is written
+`userPassword`, `user_password`, `user-password` or `USER_PASSWORD`, and its last words decide:
+
+| Shown as            | Last words of the key                                                                                                                                                                                                                                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `[REDACTED:secret]` | `password`, `passwd`, `passphrase`, `pass`, `pwd`, `secret`, `secret key`, `token`, `authorization`, `auth`, `cookie`, `api key`, `private key`, `encryption key`, `signing key`, `access key`, `access key id`, `credential`, `signature`, `sig`, `session`, `session id`, `sid`, `jwt`, `bearer`, `otp`, `totp`, `pin` |
+| `[REDACTED:card]`   | `card`, `credit card`, `card number`, `pan`, `cvv`, `cvc`                                                                                                                                                                                                                                                                |
+| `[REDACTED:ssn]`    | `ssn`, `social security number`, `tax id`, `taxpayer id`, `tin`, `itin`                                                                                                                                                                                                                                                  |
+
+So `newPassword`, `x-api-key`, `user_card_number` and `customerSsn` are hidden, `passwordPolicy`, `tokenCount`,
+`cardinality` and `ssnLabel` are not. A last word that says which one it is or how it is written is skipped:
+`password2`, `passwordHash`, `tokenValue`. A number is hidden like a string, except under a plural, which is a count:
+`maxTokens: 512`. Booleans are kept. Symbol keys are compared by their description.
 
 The same keys are recognised in a string that holds `key=value`, `key="value"`, `key: value` (a header, up to the end
 of the line for `Cookie` and `Authorization`) or `"key": "value"`, also in JSON inside a JSON string. After `key: `, a
@@ -176,8 +182,8 @@ import { useRedactor, useWorkerOutput } from "@webda/workout";
 
 // For every output of the process
 useRedactor({
-  keys: ["employeeId"], // more sensitive keys
-  allowKeys: ["session"], // a built-in key that is not sensitive in your application
+  keys: ["employeeId"], // more sensitive keys, also as last words: managerEmployeeId
+  allowKeys: ["session"], // a whole key that is not sensitive in your application
   patterns: {
     card: false, // turn a built-in pattern off
     email: true, // turn an opt-in pattern on

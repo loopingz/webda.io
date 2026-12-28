@@ -1,6 +1,7 @@
 # Application trust with OIDC
 
 <!-- webda-video:webda-oidc -->
+
 [![Webda OIDC](https://i.ytimg.com/vi/gARNftAwqdk/hqdefault.jpg)](https://www.youtube.com/watch?v=gARNftAwqdk)
 <!-- /webda-video -->
 
@@ -53,28 +54,45 @@ The JWKS published by the `CryptoService`:
 
 ### OIDCVerifier
 
-| Parameter        | Default  | Description                                                    |
-| ---------------- | -------- | -------------------------------------------------------------- |
-| `audience`       | required | Default expected audience, usually this application public URL |
-| `trustedIssuers` | `[]`     | See below                                                      |
-| `clockTolerance` | `30`     | Clock skew in seconds                                          |
-| `maxTokenAge`    | `3600`   | Max lifetime (`exp - iat`) in seconds                          |
-| `jwksCacheTtl`   | `600`    | Discovery and JWKS cache in seconds                            |
-| `requestTimeout` | `5000`   | Discovery and JWKS request timeout in milliseconds             |
+| Parameter         | Default   | Description                                                    |
+| ----------------- | --------- | -------------------------------------------------------------- |
+| `audience`        | required  | Default expected audience, usually this application public URL |
+| `trustedIssuers`  | `[]`      | See below                                                      |
+| `clockTolerance`  | `30`      | Clock skew in seconds                                          |
+| `maxTokenAge`     | `3600`    | Max lifetime (`exp - iat`) in seconds                          |
+| `jwksCacheTtl`    | `600`     | Discovery and JWKS cache in seconds                            |
+| `requestTimeout`  | `5000`    | Discovery and JWKS request timeout in milliseconds             |
+| `maxResponseSize` | `1048576` | Largest discovery or JWKS document accepted, in bytes          |
 
 Each trusted issuer:
 
 | Field         | Default                    | Description                                                                                          |
 | ------------- | -------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `issuer`      | required                   | Compared **exactly** to the token `iss`                                                              |
+| `namespace`   | required for `application` | Short name of the issuer (letters, digits, `.`, `_`, `-`), unique. First segment of its principals   |
 | `jwksUri`     | discovered                 | Skip discovery, useful for issuers that are not URLs                                                 |
 | `audiences`   | `[audience]`               | Accepted audiences                                                                                   |
 | `algorithms`  | `["RS256", "ES256"]`       | Never `none` nor `HS*`                                                                               |
 | `claims`      | `{}`                       | Conditions on claims, all must match. Values are globs (`*` does not cross `/`), a list means any of |
-| `principal`   | `${sub}`                   | Template over the claims. A leading `app:` is removed                                                |
+| `principal`   | `${sub}`                   | Template over the claims giving the name of the application inside the namespace                     |
 | `groups`      | `[]`                       | Static groups, seen by IAM as `app-group:<group>`                                                    |
 | `maxTokenAge` | the verifier `maxTokenAge` | Per-issuer max lifetime                                                                              |
 | `session`     | `application`              | `application` (workload tokens) or `user`, see [User sessions](#user-sessions)                       |
+| `userSpace`   |                            | Name of the users shared by several `user` issuers, see [User sessions](#user-sessions)              |
+
+The principal of an application is `<namespace>/<name>`. It always starts with the namespace of the issuer that
+signed the token, so an issuer can only produce principals of its own namespace, whatever subject it signs. In the
+name, a character outside `A-Z a-z 0-9 : . _ / @ -` is percent-encoded (`team a` gives `team%20a`): two different
+names never give the same principal, and a name that is not well-formed Unicode is refused. A template with several
+claims can give one name for different values (`${org}/${repo}` for `x/y` and `z`, or `x` and `y/z`): use a claim that is
+unique at the issuer, or a separator its claims cannot contain. Nothing is removed from the name: a Webda `OIDCIssuer` sets `sub` to
+`app:<name>`, use `"principal": "${webda_app}"` to get `<namespace>/<name>`.
+
+Discovery and JWKS documents are read up to `maxResponseSize` and within `requestTimeout`, and a redirect is never
+followed. An issuer that does not answer, or answers something invalid, is not contacted again before a delay that
+starts at 5 seconds and doubles at each failure, up to 5 minutes: its tokens are refused meanwhile, without a request
+per token. When keys were already fetched they are kept while the discovery fails. After a long failure, the valid tokens
+of an issuer that is back are therefore still refused until the next attempt, 5 minutes at most.
 
 `useOIDCVerifier().verify(token)` returns the `AppIdentity` or `undefined`, `verifyOrFail(token)` throws an
 `OIDCTokenInvalid` (401).
@@ -124,7 +142,7 @@ A verified token gives a **stateless** session with `session.application` set:
 
 ```ts
 {
-  principal: "orders",
+  principal: "internal/orders",
   issuer: "https://orders.example.com",
   subject: "app:orders",
   groups: [],
@@ -153,6 +171,9 @@ local access token: `userId` is `sub`, with the `ident`, `provider`, `amr`, MFA 
   user access token never authenticates an application, nor a workload token a user.
 - The refresh family is not kept: it belongs to the issuer. Revocations and password changes on the issuer are only
   seen when the token expires.
+- `userId` is the `sub` of the token, whichever issuer signed it: two `user` issuers with the same subject give the same
+  local user, with the roles of its token. The service does not start with several of them unless each has the same
+  `userSpace`, a name of your choice. Set it only when they share their users, such as two servers on one user store.
 - Discovery falls back to the RFC 8414 metadata (`/.well-known/oauth-authorization-server`) published by the
   `OAuthServer`.
 
@@ -160,12 +181,18 @@ local access token: `userId` is `sub`, with the `ident`, `provider`, `amr`, MFA 
 
 `IAMService` gives an application session these principals:
 
-| Principal             | Meaning                                 |
-| --------------------- | --------------------------------------- |
-| `app:<principal>`     | The application                         |
-| `app-issuer:<issuer>` | Any application of this issuer          |
-| `app-group:<group>`   | The static groups of its trusted issuer |
-| `authenticated-app`   | Any verified application                |
+| Principal             | Meaning                                   |
+| --------------------- | ----------------------------------------- |
+| `app:<principal>`     | The application, `app:<namespace>/<name>` |
+| `app-issuer:<issuer>` | Any application of this issuer            |
+| `app-group:<group>`   | The static groups of its trusted issuer   |
+| `authenticated-app`   | Any verified application                  |
+
+An `app:` principal attached to a policy must start with the namespace of a trusted issuer. The application does not
+start when the configuration attaches a `deny` to another name. For a stored attachment, an ERROR is logged and its
+`deny` statements, never its `allow` ones, only apply to an application whose subject, or name in its namespace, is this
+name. An application that had it from another `principal` template is not denied: rename the attachment. A service of your
+own that authenticates applications declares its namespaces with a `getApplicationNamespaces()` method.
 
 Users keep `user:<id>`, `group:<name>`, `authenticated`; neither side gets the other's principals. Conditions can read
 `r.ctx.application` (`principal`, `issuer`, `subject`, `groups`, `claims`).
@@ -185,8 +212,8 @@ Users keep `user:<id>`, `group:<name>`, `authenticated`; neither side gets the o
     }
   ],
   "attachments": {
-    "app:orders": ["InvoiceWriter"],
-    "app:repo:loopingz/orders:*": ["OrdersReader"],
+    "app:internal/orders": ["InvoiceWriter"],
+    "app:gha/loopingz/orders": ["OrdersReader"],
     "app-issuer:https://token.actions.githubusercontent.com": ["MainBranchDeploy"]
   }
 }
@@ -209,14 +236,21 @@ Users keep `user:<id>`, `group:<name>`, `authenticated`; neither side gets the o
     "type": "Webda/OIDCVerifier",
     "audience": "https://billing.example.com",
     "trustedIssuers": [
-      { "issuer": "https://orders.example.com", "claims": { "sub": "app:orders" } },
+      {
+        "issuer": "https://orders.example.com",
+        "namespace": "internal",
+        "claims": { "sub": "app:orders" },
+        "principal": "${webda_app}"
+      },
       {
         "issuer": "https://token.actions.githubusercontent.com",
+        "namespace": "gha",
         "claims": { "repository": "loopingz/*", "ref": "refs/heads/main" },
-        "principal": "gha:${repository}"
+        "principal": "${repository}"
       },
       {
         "issuer": "https://kubernetes.default.svc.cluster.local",
+        "namespace": "k8s",
         "claims": { "sub": "system:serviceaccount:prod:*" }
       }
     ]
@@ -224,8 +258,10 @@ Users keep `user:<id>`, `group:<name>`, `authenticated`; neither side gets the o
 }
 ```
 
-Principal names are shared by all the trusted issuers: give each external issuer a distinct `principal` template
-(`gha:${repository}`, `k8s:${sub}`...) so that one issuer cannot produce the principal of another.
+Each issuer has its own `namespace`: the applications above are `app:internal/orders`, `app:gha/loopingz/<repository>`
+and `app:k8s/system:serviceaccount:prod:<name>`. Attach the policies to these principals, issuer by issuer: a subject
+signed by one issuer never gets what is attached to a principal of another. Still restrict each issuer with `claims`:
+without them every subject it signs is an application of its namespace, and `authenticated-app`.
 
 ### Kubernetes
 
@@ -266,5 +302,5 @@ Token exchange (RFC 8693), mTLS-bound tokens (RFC 8705) and a full OpenID Provid
 
 ## Sample
 
-`sample-apps/oidc-trust` runs two applications: `orders` calls `billing`, whose IAM allows `app:orders` to create
+`sample-apps/oidc-trust` runs two applications: `orders` calls `billing`, whose IAM allows `app:internal/orders` to create
 invoices.

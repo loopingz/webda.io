@@ -18,6 +18,7 @@ import {
 import { Repositories } from "@webda/models";
 import * as sinon from "sinon";
 import { suite, test } from "@webda/test";
+import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import * as assert from "assert";
 import { IAMTest } from "../test/fixture.js";
 import { IAM_ALLOWED_OPERATION, isIAMActive } from "./active.js";
@@ -242,6 +243,95 @@ class IAMServiceTest extends IAMTest {
     await assert.rejects(() => this.call(this.appContext("billing"), "Tasks.Update"), WebdaError.Forbidden);
   }
 
+  /**
+   * Context of an application whose principal starts with the namespace of its issuer
+   * @param principal - `<namespace>/<name>`
+   * @param subject - the subject of its token
+   * @returns the context
+   */
+  namespacedContext(principal: string, subject: string): IAMContext {
+    const ctx = this.appContext(principal);
+    ctx.getSession().application.subject = subject;
+    return ctx;
+  }
+
+  @test
+  async denyOfAFormerNameStillApplies() {
+    useCore().getServices()["Verifier"] = { getApplicationNamespaces: () => ["internal", "gha"] } as any;
+    const logger = new MemoryLogger(useWorkerOutput(), "WARN");
+    try {
+      const allow = [{ effect: "allow", operations: ["Tasks.Public"] }];
+      const deny = [{ effect: "deny", operations: ["Tasks.Public"] }];
+      await IAMPolicy.create({ name: "PublicApps", statements: allow } as any);
+      await IAMPolicy.create({
+        name: "NoPublic",
+        statements: [...deny, { ...allow[0], operations: ["Tasks.Note"] }]
+      } as any);
+      await IAMPolicyAttachment.create({ principal: "authenticated-app", policy: "PublicApps" } as any);
+      for (const principal of ["app:orders", "app:gha:acme/web", "app:team_a", "app:internal/blocked"]) {
+        await IAMPolicyAttachment.create({ principal, policy: "NoPublic" } as any);
+      }
+      await IAMPolicyAttachment.create({ principal: "app:billing", policy: "PublicApps" } as any);
+      await this.service.reload();
+      const refused = (principal: string, subject: string, operation: string = "Tasks.Public") =>
+        assert.rejects(() => this.call(this.namespacedContext(principal, subject), operation), WebdaError.Forbidden);
+      await refused("internal/orders", "app:orders");
+      await refused("gha/acme/web", "repo:acme/web:ref:refs/heads/main");
+      await refused("internal/team%20a", "team a");
+      await refused("internal/blocked", "app:blocked");
+      // Only the deny statements are kept: a former name gives nothing
+      await refused("internal/orders", "app:orders", "Tasks.Note");
+      await this.call(this.namespacedContext("internal/other", "app:other"), "Tasks.Public");
+      await this.call(this.namespacedContext("internal/100%", "app:x"), "Tasks.Public");
+      await this.call(this.appContext("custom"), "Tasks.Public");
+      const logs = JSON.stringify(logger.getLogs());
+      assert.match(
+        logs,
+        /attachment of app:orders to NoPublic has no known namespace: its deny.*principal.* template is NOT denied/
+      );
+      assert.match(logs, /attachment of app:billing to PublicApps has no known namespace: it gives nothing/);
+      assert.doesNotMatch(logs, /attachment of app:internal\/blocked/);
+    } finally {
+      logger.close?.();
+      delete useCore().getServices()["Verifier"];
+    }
+  }
+
+  @test
+  async configuredDenyOfAFormerNameStopsTheStart() {
+    useCore().getServices()["Verifier"] = { getApplicationNamespaces: () => ["internal"] } as any;
+    const start = async (attachments: Record<string, string[]>) => {
+      const service = new IAMService(
+        "Former",
+        new IAMServiceParameters().load({
+          reloadInterval: 0,
+          scope: ["Tasks.*"],
+          policies: POLICIES as any,
+          attachments
+        })
+      );
+      service.resolve();
+      try {
+        await service.init();
+      } finally {
+        await service.stop();
+        unregisterOperationAuthorizer((service as any).authorizer);
+      }
+    };
+    try {
+      await assert.rejects(
+        () => start({ "app:orders": ["TaskEditor"] }),
+        (err: Error) => err instanceof WebdaError.FatalInitError && /app:orders to TaskEditor denies/.test(err.message)
+      );
+      await assert.rejects(() => start({ "app:acme/orders": ["TaskEditor"] }), /app:acme\/orders to TaskEditor/);
+      await start({ "app:internal/orders": ["TaskEditor"], "app:orders": ["Public"] });
+    } finally {
+      delete useCore().getServices()["Verifier"];
+    }
+    // Without a service that names its applications, any name is accepted
+    await start({ "app:orders": ["TaskEditor"] });
+  }
+
   @test
   async applicationGroupsIssuerAndClaims() {
     await IAMPolicy.create({
@@ -342,18 +432,31 @@ class IAMServiceTest extends IAMTest {
 
   @test
   async invalidStoredPolicyKeepsPreviousEngine() {
+    const refused = () =>
+      assert.rejects(
+        () => this.call(new IAMContext({ uuid: "u5", groups: ["ops"] }, {}), "Tasks.Public"),
+        WebdaError.Forbidden
+      );
+    await refused();
     const before = (this.service as any).engine;
     // Written through the model API, bypassing the authorizer validation
     await IAMPolicy.create({
       name: "Bad",
       statements: [{ effect: "allow", operations: ["*"], condition: "r.ctx.constructor" }]
     } as any);
+    const attachment = await IAMPolicyAttachment.create({ principal: "group:ops", policy: "Bad" } as any);
     await this.service.reload();
-    assert.strictEqual((this.service as any).engine, before);
+    assert.ok((this.service as any).limit === before, "nothing more is allowed than before");
+    await refused();
     await IAMPolicy.ref("Bad").delete();
     await IAMPolicy.create({ name: "TaskEditor", statements: [{ effect: "allow", operations: ["*"] }] } as any);
     await this.service.reload();
-    assert.strictEqual((this.service as any).engine, before, "a model may not shadow a configuration policy");
+    assert.ok((this.service as any).limit === before, "a model may not shadow a configuration policy");
+    assert.deepStrictEqual((this.service as any).storedPolicies, []);
+    await IAMPolicy.ref("TaskEditor").delete();
+    await attachment.delete();
+    await this.service.reload();
+    assert.strictEqual((this.service as any).limit, undefined);
   }
 
   @test

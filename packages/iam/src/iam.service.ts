@@ -22,6 +22,9 @@ import {
   attachmentsFromConfig,
   compileAttachments,
   compilePolicies,
+  formerDenies,
+  formerPrincipals,
+  isFormerPrincipal,
   PolicyAttachment,
   PolicyDocument,
   PolicyRow,
@@ -155,6 +158,27 @@ function frozenClone<T>(value: T): T {
   return freeze(clone);
 }
 
+/** Result of a build of the policies */
+interface PolicyBuild {
+  /** The engine */
+  engine: PolicyEngine;
+  /** Its stored policies */
+  policies: PolicyDocument[];
+  /** What is not valid in the stored policies */
+  faults: Error[];
+}
+
+/**
+ * Return the namespaces of the applications of this instance, given by the services that authenticate them
+ * (`getApplicationNamespaces()`, as the `OIDCVerifier` of `@webda/oidc`)
+ * @returns the namespaces, empty when no service has any
+ */
+function getApplicationNamespaces(): Set<string> {
+  return new Set(
+    Object.values<any>(useCore().getServices()).flatMap(service => service?.getApplicationNamespaces?.() ?? [])
+  );
+}
+
 /**
  * The current user's IAM view, cached on the context while loading
  */
@@ -173,11 +197,16 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
    */
   protected engine?: PolicyEngine;
   /**
+   * Last snapshot built from valid policies only, while the current one leaves some out: a call must be allowed by both,
+   * so that a policy left out never allows more
+   */
+  protected limit?: PolicyEngine;
+  /**
    * Compiled configuration policies
    */
   protected configRows: PolicyRow[] = [];
   /**
-   * Policies of the last build that are stored
+   * Stored policies in force
    */
   protected storedPolicies: PolicyDocument[] = [];
   /**
@@ -246,6 +275,8 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
    * successful rebuild (after the stored policy is fixed) still recovers; until then in-scope calls are refused
    * @returns this
    * @throws PolicyCompileError when the first build fails
+   * @throws FatalInitError when the configuration denies something to an application named without the namespace of
+   * its issuer: the application does not start
    */
   async init(): Promise<this> {
     await super.init();
@@ -270,9 +301,9 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
       this.intervalTimer.unref?.();
     }
     const generation = ++this.generation;
-    let engine: PolicyEngine;
+    let built: PolicyBuild;
     try {
-      engine = await this.build();
+      built = await this.build();
     } catch (err) {
       useLog(
         "ERROR",
@@ -283,7 +314,7 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
     }
     // A rebuild started meanwhile wins, unless it has not finished yet
     if (!this.stopped && (generation === this.generation || !this.engine)) {
-      this.engine = engine;
+      this.install(built);
     }
     return this;
   }
@@ -361,12 +392,12 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
   ): Promise<number> {
     if (policy !== undefined || from !== undefined || to !== undefined || remove || apply) {
       // Another instance, or an operation, may have written since the start
-      await this.build();
+      this.storedPolicies = (await this.build()).policies;
       const statements = this.correctStatements(policy, from, remove ? undefined : to, remove);
       if (apply) {
         await useRepository(IAMPolicy).patch(policy as any, { statements } as any);
         this.log("INFO", `Policy ${policy} corrected`);
-        await this.build();
+        this.storedPolicies = (await this.build()).policies;
       } else {
         this.log("INFO", "Nothing is written without --apply");
       }
@@ -452,6 +483,7 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
     // Drop the snapshot: a stopped service refuses, and an in-flight rebuild is discarded
     this.generation++;
     this.engine = undefined;
+    this.limit = undefined;
     await super.stop();
   }
 
@@ -521,11 +553,23 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
       useLog("DEBUG", `IAM refused ${operationId}`, request);
       return request;
     }
-    const { principals, ctx } = request;
-    const decision = await this.engine.decide(principals, operationId, ctx);
-    if (decision !== true) {
-      useLog("DEBUG", `IAM refused ${operationId} for ${principals.join(", ")}`, decision);
-      return decision;
+    const { ctx } = request;
+    const { application } = ctx;
+    const { engine, limit } = this;
+    // Stopped while the user was loaded
+    if (!engine) {
+      return "IAM policies are not loaded";
+    }
+    for (const snapshot of limit ? [engine, limit] : [engine]) {
+      const principals =
+        application && snapshot.hasFormerApps
+          ? [...request.principals, ...formerPrincipals(application.principal, application.subject)]
+          : request.principals;
+      const decision = await snapshot.decide(principals, operationId, ctx);
+      if (decision !== true) {
+        useLog("DEBUG", `IAM refused ${operationId} for ${principals.join(", ")}`, decision);
+        return decision;
+      }
     }
     if (!options.probe) {
       await this.checkPolicyInput(operationId, options.input);
@@ -570,13 +614,21 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
   }
 
   /**
-   * Refuse a write of a policy that adds an error to the rules, which the next start would stop on. The errors that the
-   * write does not cause are left to the ones who correct them
+   * Refuse a write of a policy that adds an error to the rules, or a `deny` that the configuration attaches to an
+   * application named without the namespace of its issuer: the next start would stop on it. The errors that the write
+   * does not cause are left to the ones who correct them
    * @param name - the policy
    * @param statements - its new statements, undefined when it is deleted
    * @throws WebdaError.BadRequest with the errors
    */
   protected async checkStoredRules(name: string, statements?: PolicyStatement[]): Promise<void> {
+    if (statements) {
+      try {
+        this.checkConfiguredDenies(compilePolicies([{ name, statements }]));
+      } catch (err) {
+        throw new WebdaError.BadRequest((err as Error).message);
+      }
+    }
     // Read again: another instance may have written since the last build
     const current: PolicyDocument[] = [];
     for await (const policy of useRepository(IAMPolicy).iterate("")) {
@@ -699,25 +751,66 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
   }
 
   /**
-   * Compile configuration and stored policies into a new engine
-   * @returns the engine
-   * @throws PolicyCompileError for an invalid stored policy or one shadowing a configuration policy
+   * Check that the configuration denies nothing to an application named without the namespace of its issuer: the `deny`
+   * may not apply to it any more
+   * @param rows - the compiled policies
+   * @throws FatalInitError when it does: the application does not start, and a rebuild keeps the previous policies
    */
-  protected async build(): Promise<PolicyEngine> {
+  protected checkConfiguredDenies(rows: PolicyRow[]): void {
+    const namespaces = getApplicationNamespaces();
+    const former = attachmentsFromConfig(this.parameters.attachments).find(
+      a => isFormerPrincipal(a.principal, namespaces) && formerDenies([a], rows).rows.length > 0
+    );
+    if (former) {
+      throw new WebdaError.FatalInitError(
+        `The attachment of ${former.principal} to ${former.policy} denies operations to an application named without ` +
+          `the namespace of its issuer: attach app:<namespace>/<name>, or remove it`
+      );
+    }
+  }
+
+  /**
+   * Compile configuration and stored policies into a new engine
+   * @param partial - true to build without the stored policies that are not valid, reported in `faults`: the last
+   * version in force of each one is used, if any
+   * @returns the engine, its stored policies and what is not valid
+   * @throws PolicyCompileError for an invalid stored policy or one shadowing a configuration policy, unless partial
+   * @throws FatalInitError when the configuration attaches a `deny` to an application named without the namespace of its
+   * issuer, unless it comes from a stored policy and partial is set
+   */
+  protected async build(partial: boolean = false): Promise<PolicyBuild> {
+    // Before the stores are read: their failure does not stop the start, this does
+    this.checkConfiguredDenies(this.configRows);
     const policies: PolicyDocument[] = [];
+    const faults: Error[] = [];
     const attachments: PolicyAttachment[] = attachmentsFromConfig(this.parameters.attachments);
     const policyRepository = tryRepository(IAMPolicy);
     if (policyRepository) {
       for await (const policy of policyRepository.iterate("")) {
-        if (this.configNames.has(policy.name)) {
-          throw new PolicyCompileError(`Policy ${policy.name} shadows a configuration policy`);
+        const { name, description, statements } = policy;
+        let rows: PolicyRow[];
+        try {
+          if (this.configNames.has(name)) {
+            throw new PolicyCompileError(`Policy ${name} shadows a configuration policy`);
+          }
+          rows = compilePolicies([{ name, description, statements }]);
+        } catch (err) {
+          faults.push(err as Error);
+          policies.push(...this.storedPolicies.filter(previous => previous.name === name));
+          continue;
         }
-        policies.push(
-          validatePolicyDocument({ name: policy.name, description: policy.description, statements: policy.statements })
-        );
+        policies.push({ name, description, statements });
+        try {
+          this.checkConfiguredDenies(rows);
+        } catch (err) {
+          // The policy is valid: it applies to its other principals
+          faults.push(err as Error);
+        }
       }
     }
-    this.storedPolicies = policies;
+    if (faults.length && !partial) {
+      throw faults.find(err => err instanceof WebdaError.FatalInitError) ?? faults[0];
+    }
     const attachmentRepository = tryRepository(IAMPolicyAttachment);
     if (attachmentRepository) {
       for await (const attachment of attachmentRepository.iterate("")) {
@@ -728,18 +821,60 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
     const known = new Set([...this.configNames, ...policies.map(policy => policy.name)]);
     const { rows: links, ignored } = compileAttachments(attachments, known);
     ignored.forEach(a => useLog("WARN", `IAM attachment of ${a.principal} to ${a.policy} ignored`));
-    return PolicyEngine.build(rows, links);
+    const namespaces = getApplicationNamespaces();
+    const former = attachments.filter(a => known.has(a.policy) && isFormerPrincipal(a.principal, namespaces));
+    const denies = former.filter(a => formerDenies([a], rows).rows.length > 0);
+    for (const a of former) {
+      if (denies.includes(a)) {
+        useLog(
+          "ERROR",
+          `IAM attachment of ${a.principal} to ${a.policy} has no known namespace: its deny statements only apply to ` +
+            `an application whose subject, or name in its namespace, is this name. An application that had it from ` +
+            `another "principal" template is NOT denied: attach app:<namespace>/<name> instead`
+        );
+      } else {
+        useLog("WARN", `IAM attachment of ${a.principal} to ${a.policy} has no known namespace: it gives nothing`);
+      }
+    }
+    const kept = formerDenies(denies, rows);
+    const engine = await PolicyEngine.build([...rows, ...kept.rows], [...links, ...kept.links]);
+    return { engine, policies, faults };
+  }
+
+  /**
+   * Put the result of a build in force
+   * @param built - the build
+   * @param built.engine - its engine
+   * @param built.policies - its stored policies
+   * @param built.faults - what is not valid
+   */
+  protected install({ engine, policies, faults }: PolicyBuild): void {
+    this.limit = faults.length ? (this.limit ?? this.engine) : undefined;
+    this.engine = engine;
+    this.storedPolicies = policies;
   }
 
   /**
    * Rebuild the engine; keep the previous one when the rebuild fails (fail closed)
+   *
+   * A stored policy that is not valid does not prevent the others from applying: until it is corrected, the changes can
+   * only refuse more ({@link limit}). Without policies in force, nothing can bound them: the rebuild fails
    */
   async reload(): Promise<void> {
     const generation = ++this.generation;
     try {
-      const engine = await this.build();
-      if (generation === this.generation && !this.stopped) {
-        this.engine = engine;
+      const built = await this.build(this.engine !== undefined);
+      // Stopped or replaced meanwhile
+      if (generation !== this.generation || this.stopped) {
+        return;
+      }
+      this.install(built);
+      for (const { message } of built.faults) {
+        useLog(
+          "ERROR",
+          `IAM stored policy to correct: ${message}. The other policies are applied, but until it is corrected nothing ` +
+            `more is allowed than before`
+        );
       }
       logOperationRules(this.getPolicyRules(this.storedPolicies, true), useCore().getServices());
     } catch (err) {

@@ -89,7 +89,8 @@ export interface PullResponse {
    */
   hasMore: boolean;
   /**
-   * The cursor is missing or older than the retention: snapshot every scope, then pull from `cursor`
+   * The cursor is missing, older than the retention, or the last resync is older than the resync interval of the
+   * server: snapshot every scope, then pull from `cursor`
    */
   resync?: boolean;
 }

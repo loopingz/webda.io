@@ -47,6 +47,11 @@ export class Task extends CoreModel implements Syncable {
   title: string;
   owner: string;
   _rev?: number;
+
+  // What the read permission needs, see "What is kept of a deleted object"
+  getTombstoneAttributes(): string[] {
+    return ["owner"];
+  }
 }
 ```
 
@@ -63,7 +68,8 @@ export class Task extends CoreModel implements Syncable {
 | Parameter        | Default | Description                                                                                   |
 | ---------------- | ------- | --------------------------------------------------------------------------------------------- |
 | `models`         |         | Models to sync, each must implement `Syncable`                                                |
-| `retention`      | `30d`   | Age of the pruned change-log entries                                                          |
+| `retention`      | `30d`   | Age of the pruned change-log entries, with what they keep of deleted objects                  |
+| `resyncInterval` | `1d`    | Time after which a client is made to resync, see [below](#when-a-client-is-not-told)          |
 | `maxScopes`      | `20`    | Scopes accepted per request                                                                   |
 | `maxQueryLength` | `1024`  | Length of a scope query                                                                       |
 | `pageSize`       | `500`   | Change-log entries or objects per `Sync.Pull` / `Sync.Snapshot` page (caps the `limit` asked) |
@@ -72,7 +78,8 @@ export class Task extends CoreModel implements Syncable {
 | `watchDebounce`  | `250`   | Debounce of the `Sync.Watch` hints, in ms                                                     |
 | `watchKeepAlive` | `25000` | Heartbeat interval of an idle `Sync.Watch`, in ms (`0` disables them)                         |
 
-Durations (`retention`, `overlap`) are `<integer><unit>` with the unit `ms`, `s`, `m`, `h` or `d` (`parseDuration`).
+Durations (`retention`, `resyncInterval`, `overlap`) are `<integer><unit>` with the unit `ms`, `s`, `m`, `h` or `d`
+(`parseDuration`).
 The `Sync.Watch` heartbeats (`{ cursor, heartbeat: true }`, ignored by clients) let the transport notice a closed client
 and release its watcher; keeping the stream open through proxies is the REST transport's own keep-alive.
 
@@ -86,6 +93,107 @@ operations: an attribute tagged `@sanitize none` is kept as the client wrote it,
 `@sanitize markdown` follow their mode, the others are HTML-sanitized as text. A patch is applied as the client
 computed it, then only the attributes it changed are sanitized. A synced model with a `@sanitize markdown` attribute
 needs `micromark` and `micromark-util-decode-string` installed in the application, as for its own operations.
+
+### What a client can read and write
+
+A pushed mutation is the change the operations of the model would make, for the caller of the push:
+
+- **create**: the input is the one of the create operation (read-only, server-only and protected attributes are
+  removed), the parent it names must be readable by the caller, the model sets its server-managed attributes with
+  `prepareCreate(context)` (the owner of an `OwnerModel`), then `canAct(context, "create")` is asked. The object keeps
+  the key the client generated.
+- **patch**: `canAct(context, "update")` on the stored object, only the attributes the caller may write are taken from
+  the patch, a new parent must be readable, and the change is written by the `patch()` of the model.
+- **delete**: `canAct(context, "delete")`, then the `delete()` of the model: a model that archives instead of deleting
+  keeps its row. An object its model reports as `isDeleted()` is a missing one for the next mutations and is evicted
+  from the clients.
+
+The revision is the conflict rule: a patch or delete whose `baseRev` is not the stored `_rev` is a conflict, and the
+first write the model makes to the object is conditional on that revision, so a change made meanwhile by somebody else
+is not overwritten. A `patch()` or `delete()` override that starts with a write to an item of a collection
+(`upsertItemToCollection`, `deleteItemFromCollection`) has no such condition: these methods only take a condition on
+the item. The condition is applied by the store: the SQL and Firestore repositories ignore it on `incrementAttributes`, so do not
+start an override with an increment there.
+
+A pull or a snapshot only tells a caller about objects it may read (`canAct(context, "get")`):
+
+| The object                         | `Sync.Pull` answers                      |
+| ---------------------------------- | ---------------------------------------- |
+| readable, in a scope               | an upsert                                |
+| readable, in no scope              | an eviction                              |
+| deleted, and the caller could read | an eviction, see below                   |
+| not readable, changed or deleted   | nothing: neither its content nor its key |
+
+`Sync.Watch` does not check the read permission of each object: a hint is sent after any write to a watched model,
+whether or not the caller may read the object. It holds a cursor, so the time of the write, and never a key or content.
+A caller can learn that something of the model changed, when, and about how often. If that is sensitive, do not give
+these callers the permission on the `Sync.Watch` operation: their clients still sync on `syncInterval`.
+
+### What is kept of a deleted object
+
+Only the callers that could read an object are told that it was deleted. The service has to ask the read permission
+after the delete, so the model says which attributes it needs with `getTombstoneAttributes()`:
+
+```ts
+export class Task extends CoreModel implements Syncable {
+  // ...
+  static canAct(context, action, task) {
+    return !task || task.owner === context.getCurrentUserId();
+  }
+
+  // What canAct(context, "get") reads: ["_user", "public"] for the permission of an OwnerModel, [] when it reads nothing
+  getTombstoneAttributes(): string[] {
+    return ["owner"];
+  }
+}
+```
+
+The entry of the delete in `Webda/SyncChange` keeps the primary key and these attributes, and nothing else. It is never
+sent to a client. The attributes must hold JSON values: a `Map` or a `Set` is not kept, and an error is logged.
+
+**A model without `getTombstoneAttributes()` keeps nothing and its deletes are told to nobody at once**: the service logs
+a warning at start, and the clients drop the object when they resync.
+
+The permission is asked on an object that only has the kept attributes. Any other access refuses the caller: another
+attribute, a list of the attributes (`Object.keys`, a spread, `for...in`), `toJSON()`, `toDTO()` or a write. The service
+then logs a warning, once for each access, that says what the permission used.
+
+Two things are outside of this protection, because the object is not what the permission uses:
+
+- a permission that reads the object again from the store (`object.ref().get()`, `refresh()`, a query), or reads data
+  deleted with it, gets what the store answers after the delete, which is nothing;
+- a permission that catches errors and then accepts can hide an error that is not a refused access, such as the one of a
+  missing object, of `structuredClone(object)` or of a `#private` field.
+
+In `canAct(context, "get")`, read the attributes of the object only, and refuse in a `catch`.
+
+### When a client is not told
+
+A client is not told about an object it may no longer read, about a delete made with `deleteMany`, and about a delete
+that has nothing kept: the model has no `getTombstoneAttributes()`, its permission uses something else, or `forget` was
+called. The client keeps its copy until it resyncs.
+
+The server makes each client resync at the latest `resyncInterval` (`1d` by default, at least `10m`) after its previous
+resync, however often it pulls. Each resync comes at a random time in the second half of the interval, so the clients
+do not resync together. A client that is offline drops these copies when it connects again.
+
+A resync reads every object of the scopes again. With the default interval, count up to two resyncs per client and per
+day: 1000 clients with 500 objects each are at most a million reads, and permission checks, per day. A shorter interval
+removes the copies sooner and costs more reads.
+
+### Erasure requests
+
+The entries of the deletes are removed after `retention`. To remove what they keep at once, call `forget` after the
+delete, from server code:
+
+```ts
+await useService("sync").forget("MyApp/Task", uuid); // or the key object of a composite key
+```
+
+Give the synced model, also for an object of a subclass. The entries stay with the primary key until `retention`, so do
+not use personal data as a key. The clients that had not pulled since the delete are no longer told about it: they drop
+their copy at their next resync, within `resyncInterval` for a connected client. To have most of them drop it sooner,
+let them pull before you call `forget`.
 
 ### Scope queries
 
@@ -102,8 +210,8 @@ evaluates the same query on its local replica as it is written, against the stor
 - Index `SyncChange.seq` (every pull is a range query on it) and `SyncChange.mutationId` (every push looks its mutation
   up to answer a replay) in the store backing `Webda/SyncChange`.
 - Each write to a synced model costs one `SyncChange` insert. Each update or patch also costs an extra read to compute
-  the next `_rev` (patches made by `Sync.Push` excepted), and each partial update without an increment (e.g.
-  `setAttribute`) an extra `incrementAttributes` write to bump it.
+  the next `_rev`, each delete an extra read to keep what the permission needs, and each partial update without an increment (e.g.
+  `removeAttribute`) an extra `incrementAttributes` write to bump it.
 - `_rev` restarts at 1 when a key is deleted and created again: clients always load the object a pull or snapshot
   returns, whatever its revision.
 - Retention is computed from the clock at every pull: a cursor older than `retention` resyncs on every instance, whichever
@@ -366,7 +474,9 @@ The local data is a replica of the server. If every provider is lost, nothing ca
   other stores may handle `undefined` in a patch differently.
 - Offline creates keep their client-generated key.
 - `deleteMany` / `updateMany` emit no per-object event: call `syncService.touch(model, keys)` or clients only see those
-  changes after a resync.
+  changes after a resync. A delete reported by `touch()` is only seen after a resync: nothing tells who could read the
+  object.
+- A client keeps the last copy of an object it may not read anymore until its next resync.
 - `Sync.Watch` hints only cover writes on the same server instance; polling keeps clients correct.
 - No relation following, binary attachments or cross-object transactions.
 

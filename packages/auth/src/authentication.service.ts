@@ -179,6 +179,9 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
    */
   protected loginMfaAttribute?: string;
 
+  /** Stop listening to the deletions of the users */
+  protected unwatchUsers?: () => void;
+
   /**
    * Get the configured user model
    * @returns the configured user model
@@ -235,7 +238,30 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     await super.init();
     // Providers may be created after this service was resolved
     this.discoverProviders();
+    this.unwatchUsers?.();
+    const users = (this.getUserModel() as any).getRepository();
+    const onDeleted = (evt: any) => this.forgetUser(String(evt.object_id));
+    users.on("Deleted", onDeleted);
+    this.unwatchUsers = () => users.off("Deleted", onDeleted);
     return this;
+  }
+
+  /**
+   * Remove what logs a deleted user in: its idents, tokens and sessions. The deletion is done: a failure is logged,
+   * and a session, a refresh token or a certificate is still refused for lack of user
+   * @param userId - deleted user
+   */
+  protected async forgetUser(userId: string): Promise<void> {
+    try {
+      await runAsSystem(async () => {
+        for (const ident of await this.listIdents(userId)) {
+          await ident.ref().delete();
+        }
+        await useService("TokenService").revokeUser(userId);
+      });
+    } catch (err) {
+      this.log("ERROR", `Cannot remove the idents and tokens of the deleted user ${userId}`, err);
+    }
   }
 
   /**
@@ -258,6 +284,8 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
   /** @override */
   async stop(): Promise<void> {
     registerUserResolver(undefined);
+    this.unwatchUsers?.();
+    this.unwatchUsers = undefined;
     await super.stop();
   }
 

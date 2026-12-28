@@ -142,6 +142,14 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
       };
       auth.on("Authentication.Unlinked" as any, onUnlinked);
       this.unsubscribers.push(() => auth.off("Authentication.Unlinked" as any, onUnlinked));
+      const users = (auth.getUserModel() as any).getRepository();
+      const onDeleted = (evt: any) => {
+        for (const [uid, { value }] of this.cache) {
+          if (value.userId === String(evt.object_id)) this.cache.delete(uid);
+        }
+      };
+      users.on("Deleted", onDeleted);
+      this.unsubscribers.push(() => users.off("Deleted", onDeleted));
     }
     return this;
   }
@@ -265,7 +273,8 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
   /**
    * User owning a certificate ident, cached for `cacheTtl`
    * @param providerUid - ident uid
-   * @returns the user and ident ids, undefined when the certificate is not linked
+   * @returns the user and ident ids, undefined when the certificate is not linked or its user was deleted
+   * @throws any error of the user store: a user that cannot be read is not a deleted one
    */
   protected async findUser(providerUid: string): Promise<CertificateResolution | undefined> {
     const cached = this.cache.get(providerUid);
@@ -273,12 +282,13 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
       return cached.value;
     }
     this.cache.delete(providerUid);
+    const auth = useAuthentication();
     const ident: Ident | undefined = await runAsSystem(async () => {
-      const ref = useAuthentication().getIdentModel().ref(Ident.key(providerUid, this.providerName));
+      const ref = auth.getIdentModel().ref(Ident.key(providerUid, this.providerName));
       return (await ref.getOrNull()) ?? undefined;
     });
     const userId = ident?.getUser()?.toString();
-    if (!ident || !userId) {
+    if (!ident || !userId || !(await runAsSystem(() => auth.getUserModel().ref(userId).getOrNull()))) {
       return undefined;
     }
     const value = { userId, identId: ident.getUUID() };

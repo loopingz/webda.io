@@ -5,7 +5,7 @@ import { Session } from "../session/session.js";
 import { InvalidTarget, toIssuedTokens, TokenInvalid, TokenService } from "./token.service.js";
 import { RefreshToken } from "../models/refreshtoken.model.js";
 import { RevokedAccess } from "../models/revokedaccess.model.js";
-import { useService } from "../core/hooks.js";
+import { registerUserResolver, useService } from "../core/hooks.js";
 import { useCrypto } from "./cryptoservice.service.js";
 import { InvalidScope } from "../session/scope.js";
 import { listOperationAuthorizers } from "../core/operations.js";
@@ -354,6 +354,60 @@ class TokenServiceTest extends WebdaApplicationTest {
     // The winner's new token must be dead too: the family was revoked
     const winner = (results.find(r => r.status === "fulfilled") as PromiseFulfilledResult<any>).value;
     await assert.rejects(() => this.service.refresh(winner.refreshToken), TokenInvalid);
+  }
+
+  @test
+  async refreshEndsWithTheUser() {
+    const users = new Set(["u1"]);
+    let down = false;
+    registerUserResolver({
+      resolve: async (id: string) => {
+        if (down) throw new Error("store down");
+        return users.has(id) ? { id } : undefined;
+      }
+    } as any);
+    try {
+      const session = this.session();
+      const issued = await this.service.issue(session);
+      assert.strictEqual(session.hadUser, true);
+      assert.strictEqual((await this.service.verifyAccess(issued.accessToken)).usr, true);
+      // A user store that is down is not a deleted user: the refresh token is not used
+      down = true;
+      await assert.rejects(() => this.service.refresh(issued.refreshToken), /store down/);
+      down = false;
+      const refreshed = await this.service.refresh(issued.refreshToken);
+      assert.strictEqual(refreshed.session.hadUser, true);
+      users.clear();
+      await assert.rejects(() => this.service.refresh(refreshed.refreshToken), TokenInvalid);
+      // The family is over, whatever comes back
+      users.add("u1");
+      await assert.rejects(() => this.service.refresh(refreshed.refreshToken), TokenInvalid);
+
+      // Unknown while the users cannot be read
+      down = true;
+      users.add("u1");
+      const unknown = this.session();
+      await this.service.issue(unknown);
+      assert.strictEqual(unknown.hadUser, undefined);
+      down = false;
+
+      // An application whose sessions never had a user object
+      const free = await this.service.issue(this.session("none"));
+      assert.strictEqual((await this.service.verifyAccess(free.accessToken)).usr, undefined);
+      const next = await this.service.refresh(free.refreshToken);
+      assert.strictEqual(next.session.hadUser, undefined);
+      down = true;
+      const again = await this.service.refresh(next.refreshToken);
+      // Unknown at the login: learned by a refresh
+      down = false;
+      users.add("none");
+      const learned = await this.service.refresh(again.refreshToken);
+      assert.strictEqual(learned.session.hadUser, true);
+      users.delete("none");
+      await assert.rejects(() => this.service.refresh(learned.refreshToken), TokenInvalid);
+    } finally {
+      registerUserResolver(undefined);
+    }
   }
 
   @test

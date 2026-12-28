@@ -140,7 +140,9 @@ then the matching certificate adds `mtls` for that request.
   `POST /auth/certificate/link` (operation `Auth.Certificate.Link`). It fails with 401 without login, 403 without a
   verified and accepted certificate, `IDENT_LINKED_ELSEWHERE` when it belongs to another user. Unlink it with
   `Auth.Unlink` (`provider: "certificate"`).
-- Resolved certificates are cached `cacheTtl` ms per instance: an unlink is effective at once on the instance that
+- The certificate of a deleted user, or of a user without object, does not log in. While the users cannot be read, the
+  certificate is ignored for that request.
+- Resolved certificates are cached `cacheTtl` ms per instance: an unlink, or the deletion of the user, is effective at once on the instance that
   handled it, after `cacheTtl` on the others.
 - In `login` mode, certificate sessions skip the MFA step: the certificate is the possession factor. In `factor` mode,
   the certificate does not finish an MFA session that is still pending another method.

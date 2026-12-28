@@ -466,6 +466,32 @@ instead of `Post.*`. More generally, a rule that names an operation that does no
 What was declared on `Posts.Query` for the other transports (`permission`, `maxMfaAge`, `featureFlag`) now applies to
 GraphQL too.
 
+## Deleted users
+
+Deleting a user now deletes its idents and refresh tokens and ends its sessions, and a session, a token or a client
+certificate whose user is gone is refused, see
+[Sessions](../Security/Authentication.md#deleted-users). Nothing changes for an application that logs in users without an object,
+except that a client certificate needs one.
+
+- Sessions and refresh tokens that exist at the upgrade learn that their user exists the next time they are used. The ones of
+  a user deleted **before** the upgrade are not recognized: end them, and delete the idents that are left, which also
+  frees their addresses (not in an application that logs in users without an object):
+
+```typescript
+await runAsSystem(async () => {
+  for await (const ident of Ident.iterate("")) {
+    const userId = ident.getUser()?.toString();
+    if (userId && !(await User.ref(userId).exists())) {
+      await useService("TokenService").revokeUser(userId);
+      await ident.ref().delete();
+    }
+  }
+});
+```
+
+- Code that deletes the idents of a user after the user finds none: remove it, or ignore the missing objects.
+- `RefreshToken` has a new optional attribute `hadUser`; a SQL table that stores the objects as JSON needs no change.
+
 ## Session cookies expire and can be ended
 
 The session cookie used to be valid for ever: the 7 days of `cookie.maxAge` were not applied, and a logout only

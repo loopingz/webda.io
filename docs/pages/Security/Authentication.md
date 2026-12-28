@@ -562,12 +562,21 @@ for the certificate's linked user, for that request. See [Client certificates (m
 A login stamps `session.authAt` (and the access token carries it as the `authAt` claim). When the session manager loads
 a cookie session or a Bearer token carrying `authAt`, it reads the user (one read per request, through the user
 resolver registered by `Authentication`) and treats the session as **anonymous** when `user.password.changedAt` is
-later than `authAt`. A failing read also yields an anonymous session. So:
+later than `authAt`. A failing read also yields an anonymous session, for that request only. So:
 
 - `Auth.Password.Recover` revokes every refresh token of the user and ends all of its cookie sessions and access tokens
   (`Authentication.SessionsRevoked` is emitted).
 - `Auth.Password.Change` does the same for every other session; the calling cookie session is re-stamped and stays
   logged in. A Bearer caller must log in again (its refresh token is revoked too).
+
+<a id="deleted-users"></a>**The access of a user ends with its object.** Deleting a user (`user.delete()`, `ref.delete()`, the REST or GraphQL
+deletion) deletes its idents and refresh tokens and ends its sessions. Whatever is left (a user deleted by a query,
+directly in the database, or by a process without the `Authentication` service) gives no access either: a cookie session,
+an access token, a refresh token or a client certificate is refused when its user existed and is gone. A session records
+at the login that its user has an object (`session.hadUser`), so an application that logs in users without an object
+(`session.login()` in custom code) is not concerned. `deleteMany` emits no event: delete the idents too, or their
+providers and addresses cannot register again. A user store that cannot be read is not a deleted user: a refresh fails
+and can be tried again with the same token.
 
 A user with [end-to-end encryption keys](../Concepts/Models/SealedFields.md) and a password escrow must send the
 escrow of the new password as `escrow` (built by `KeyVault.createPasswordEscrow` of `@webda/sealed-client`): the

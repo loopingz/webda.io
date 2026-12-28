@@ -9,7 +9,7 @@ import type { IOperationContext } from "../contexts/icontext.js";
 import { toOperationOutput } from "../contexts/output.js";
 import * as WebdaError from "../errors/errors.js";
 import { excerpt } from "../errors/excerpt.js";
-import { useApplication, useModel } from "../application/hooks.js";
+import { useApplication, useModel, useParameters } from "../application/hooks.js";
 import { useDynamicService, useModelMetadata } from "../core/hooks.js";
 import { getModelSanitizeModes, getSanitizeMode, sanitizeString } from "../contexts/sanitize.js";
 import { isInstanceRestricted, isModelRestricted } from "./restrict.js";
@@ -290,6 +290,186 @@ export async function checkModelReparent(model: any, object: any, input: any, co
     return;
   }
   await checkModelParent(model, value, context);
+}
+
+/**
+ * The key a link names: the key itself, a link object, or an object holding the key fields
+ * @param pkFields - the primary key fields of the target model
+ * @param item - the link
+ * @returns the key, undefined when the item holds none
+ */
+function linkKeyOf(pkFields: string[], item: any): any {
+  const key = typeof item?.getPrimaryKey === "function" ? item.getPrimaryKey() : item;
+  if (typeof key !== "object" || key === null) {
+    return ["string", "number"].includes(typeof key) && key !== "" ? key : undefined;
+  }
+  const values = pkFields.map(field => linkKeyOf(pkFields, key[field] ?? undefined));
+  if (values.some(value => value === undefined || typeof value === "object")) {
+    return undefined;
+  }
+  return values.length === 1 ? values[0] : Object.fromEntries(pkFields.map((field, i) => [field, values[i]]));
+}
+
+/**
+ * The links an object can gain in one write when `parameters.maxInputLinks` does not say otherwise
+ */
+export const DEFAULT_MAX_INPUT_LINKS = 1000;
+
+/**
+ * Targets loaded at the same time to check the links of an input
+ */
+const LINK_CHECK_BATCH = 20;
+
+/**
+ * The links a client can add to an object in one write: `parameters.maxInputLinks` of the application
+ * @returns the configured limit, the default one without application or when it is not a positive number
+ */
+function getMaxInputLinks(): number {
+  let configured: unknown;
+  try {
+    configured = useParameters()?.maxInputLinks;
+  } catch {
+    // Outside an application
+  }
+  return typeof configured === "number" && configured > 0 ? configured : DEFAULT_MAX_INPUT_LINKS;
+}
+
+/**
+ * The string form of a key, the same for every way to write it
+ * @param target - the target model class
+ * @param key - the key
+ * @returns the string form, undefined when it is not a key of the model
+ */
+function linkUidOf(target: any, key: any): string | undefined {
+  if (key === undefined) {
+    return undefined;
+  }
+  try {
+    return String(target.getRepository().getUID(key));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The key of an entry of a link map: the one its value names, which is the target that is stored and followed
+ * @param target - the target model class
+ * @param pkFields - its primary key fields
+ * @param name - the key of the entry
+ * @param value - the value of the entry: the key fields of the target, a copy of other attributes, or both
+ * @returns the key, undefined when the value names another target than the key of the entry
+ */
+function mapEntryKeyOf(target: any, pkFields: string[], name: string, value: any): any {
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  if (typeof value.getPrimaryKey !== "function" && ["uuid", ...pkFields].every(field => value[field] === undefined)) {
+    return name;
+  }
+  const uid = linkUidOf(target, linkKeyOf(pkFields, value));
+  return uid !== undefined && uid === linkUidOf(target, name) ? name : undefined;
+}
+
+/**
+ * The keys a relation attribute holds
+ * @param target - the target model class
+ * @param value - the attribute, as sent by a client or as stored
+ * @param type - the kind of the relation, as compiled in `Relations.links`
+ * @returns the keys, undefined for an item that is not a key
+ */
+function linkKeysOf(target: any, value: any, type: string): any[] {
+  if (value === undefined || value === null || value === "") {
+    return [];
+  }
+  const pkFields: string[] = useModelMetadata(target).PrimaryKey;
+  if (type === "LINK") {
+    return [linkKeyOf(pkFields, value)];
+  }
+  const list = typeof value[Symbol.iterator] === "function";
+  if (typeof value !== "object" || list !== (type !== "LINKS_MAP")) {
+    return [undefined];
+  }
+  return list
+    ? Array.from(value as Iterable<any>, item => linkKeyOf(pkFields, item))
+    : Object.entries(typeof value.toJSON === "function" ? value.toJSON() : value).map(([name, item]) =>
+        mapEntryKeyOf(target, pkFields, name, item)
+      );
+}
+
+/**
+ * The links a client sets must target objects of the declared model it may read: a missing target and an unreadable
+ * one are refused with the same `BadRequest`, naming the attribute only
+ *
+ * The links the stored object already holds are not checked again, so an object stays editable when one of its
+ * targets was deleted or closed. The parent relation has its own check ({@link checkModelParent}). A model lists in
+ * its optional static `getUnverifiedLinks()` the attributes whose targets the caller is not expected to read.
+ *
+ * The links are counted before any target is loaded, then each distinct target is loaded once.
+ * @param model - the model class
+ * @param input - the sanitized client input
+ * @param context - the caller context
+ * @param stored - the stored object, on an update
+ * @throws WebdaError.BadRequest when a target is missing or not readable, or when the input adds more links than
+ * `parameters.maxInputLinks`
+ */
+export async function checkModelLinks(model: any, input: any, context: IOperationContext, stored?: any): Promise<void> {
+  let links: { attribute: string; model?: string; type: string; ownership?: string }[] | undefined;
+  try {
+    links = useModelMetadata(model)?.Relations?.links;
+  } catch {
+    // A class the application does not know has no declared relation
+  }
+  const refused = (attribute: string) => new WebdaError.BadRequest(`Unknown target in "${attribute}"`);
+  const unverified: string[] = model.getUnverifiedLinks?.() ?? [];
+  const added = new Map<string, { target: any; key: any; attribute: string }>();
+  let count = 0;
+  for (const link of links ?? []) {
+    if (!link.model || input?.[link.attribute] === undefined || unverified.includes(link.attribute)) {
+      continue;
+    }
+    let target: any;
+    try {
+      target = useModel(link.model);
+    } catch {
+      // Unknown model: no target can exist
+    }
+    if (!target) {
+      throw refused(link.attribute);
+    }
+    const idOf = (key: any) => linkUidOf(target, key) ?? JSON.stringify(key);
+    const known = new Set(linkKeysOf(target, stored?.[link.attribute], link.type).map(idOf));
+    known.delete(undefined as any);
+    for (const key of linkKeysOf(target, input[link.attribute], link.type)) {
+      const id = idOf(key);
+      if (id === undefined) {
+        throw refused(link.attribute);
+      }
+      if (known.has(id)) {
+        continue;
+      }
+      known.add(id);
+      count++;
+      const targetId = JSON.stringify([link.model, id]);
+      if (!added.has(targetId)) {
+        added.set(targetId, { target, key, attribute: link.attribute });
+      }
+    }
+  }
+  const max = getMaxInputLinks();
+  if (count > max) {
+    throw new WebdaError.BadRequest(`Input adds more than ${max} links`);
+  }
+  const targets = [...added.values()];
+  for (let i = 0; i < targets.length; i += LINK_CHECK_BATCH) {
+    const batch = targets.slice(i, i + LINK_CHECK_BATCH);
+    const results = await Promise.allSettled(
+      batch.map(({ target, key }) => loadModelForAction(target, key, context, "get"))
+    );
+    const missing = results.findIndex(result => result.status === "rejected");
+    if (missing >= 0) {
+      throw refused(batch[missing].attribute);
+    }
+  }
 }
 
 /**

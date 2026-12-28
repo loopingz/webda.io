@@ -26,7 +26,7 @@
     "AuditService": {
       "type": "Webda/AuditService",
       "level": "write",
-      "readPermission": "TRUE",
+      "readPermission": "roles CONTAINS 'admin'",
       "exposeReadOperations": true
     },
     "RESTService": {

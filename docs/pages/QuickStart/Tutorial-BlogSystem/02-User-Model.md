@@ -95,6 +95,13 @@ export class User extends UuidModel {
   updatedAt!: Date;
 
   /**
+   * The username is chosen in `register`, which checks that it is free: an update cannot take the one of another user
+   */
+  static getProtectedAttributes(): string[] {
+    return ["username"];
+  }
+
+  /**
    * Static form: asked for every client request. `object` is undefined for a static operation
    * (`register`, `login`, `logout`): open to everyone. Otherwise the instance rule decides.
    */
@@ -218,6 +225,7 @@ export class User extends UuidModel {
 | `@minLength` / `@maxLength` / `@pattern`      | `webdac build` turns the JSDoc tags into the model's JSON Schema; every transport validates its input against it                                                     |
 | `@readonly`                                   | Server-managed: never taken from client input                                                                                                                        |
 | `__password`, `__email`                       | Private fields (`__` prefix): stripped from every client input, refused in client queries. `toJSON` also keeps them out of responses                                 |
+| `getProtectedAttributes()`                    | Dropped from every client input: the username is only checked for uniqueness by `register`, so an update must not write it                                           |
 | static `canAct(context, action, object?)`     | The one permission entry point. The base implementation delegates to the instance `canAct`; it is overridden here to open the static operations to anonymous callers |
 | instance `canAct(context, action)`            | Returns `true` to allow, or a reason string to refuse. Without any `canAct`, the model is refused on every transport                                                 |
 | `@Operation() static async register(…)`       | Operation `User.Register`, exposed as `PUT /users/register`; the parameters are read from the request body                                                           |

@@ -7,7 +7,7 @@ test.describe("Audit log", () => {
     await page.goto("/admin/");
   });
 
-  test("shows an object's history and the global log", async ({ page }) => {
+  test("shows an object's history, and keeps the global log for admins", async ({ page }) => {
     const slug = fixtureSlug("audited");
     await gotoTab(page, "Tags");
     await page.locator(".toolbar button.btn-primary", { hasText: "+ New Tag" }).click();
@@ -32,9 +32,8 @@ test.describe("Audit log", () => {
 
     // ---- global log ----
     await gotoTab(page, "Audit");
-    await page.locator(".toolbar input[placeholder='Search audit...']").fill(slug);
-    await expect(page.locator("tbody tr", { hasText: "Tag.Patch" })).toHaveCount(1);
-    await expect(page.locator("tbody tr", { hasText: "Tag.Patch" })).toContainText(slug);
+    await waitForToast(page, "error");
+    await expect(page.locator("tbody tr")).toHaveCount(0);
 
     // ---- cleanup ----
     await gotoTab(page, "Tags");

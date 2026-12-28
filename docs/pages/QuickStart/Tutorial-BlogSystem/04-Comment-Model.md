@@ -45,7 +45,7 @@ export class Comment extends UuidModel {
   updatedAt!: Date;
 
   /**
-   * Whether comment is edited
+   * Whether comment is edited: maintained by the server
    */
   isEdited!: boolean;
 
@@ -58,10 +58,10 @@ export class Comment extends UuidModel {
   author!: ManyToOne<User>;
 
   /**
-   * The author is server-managed: never taken from client input
+   * The author and the edited mark are server-managed: never taken from client input
    */
   static getProtectedAttributes(): string[] {
-    return ["author"];
+    return ["author", "isEdited"];
   }
 
   /**
@@ -71,7 +71,7 @@ export class Comment extends UuidModel {
     (this as any).author = context.getCurrentUserId();
     this.createdAt ??= new Date();
     this.updatedAt ??= this.createdAt;
-    this.isEdited ??= false;
+    this.isEdited = false;
   }
 
   /**
@@ -125,7 +125,7 @@ export class User extends UuidModel {
 | `User.comments`  | `OneToMany<Comment, User, "author">` | nothing: a query on `Comment.author`            |
 | `Post.comments`  | `Contains<Comment>`                  | a list of links to comments, stored on the post |
 
-A `ManyToOne` field holds the primary key of its target, whatever its name: `"post": "hello-world"` for a post, a uuid for a user. `Contains<T>` is an alias of `ManyToMany<T>`: an array of links kept on the owning object.
+A client can only link a target it may read: a comment on a missing post, or on a draft of somebody else, is refused with the same `400`. A `ManyToOne` field holds the primary key of its target, whatever its name: `"post": "hello-world"` for a post, a uuid for a user. `Contains<T>` is an alias of `ManyToMany<T>`: an array of links kept on the owning object.
 
 :::note Cascade delete
 `@OnDelete CASCADE` on `Comment.post`: deleting a post deletes its comments, through the comment repository so their own events fire. `Contains<Comment>` cascades too, on the comments the post lists. Without the tag a `ManyToOne` keeps its comments when the post is deleted; `@OnDelete RESTRICT` would refuse to delete a post that still has comments, `@OnDelete SET_NULL` would remove their `post`. A `BelongTo` cascades by default, but makes the post the parent of the comment (a model has one parent, and its routes nest under it). See [Delete policies](../../Modules/models/Relationships.md#delete-policies).
@@ -174,7 +174,7 @@ curl -s -X PUT http://localhost:18080/comments \
 
 ```bash
 curl -s -b cookies.txt -X PATCH http://localhost:18080/comments/$COMMENT \
-  -H "Content-Type: application/json" -d '{"content":"Great post! (edited)","isEdited":true}' | jq .content
+  -H "Content-Type: application/json" -d '{"content":"Great post! (edited)"}' | jq .content
 
 curl -s -b cookies.txt -o /dev/null -w "%{http_code}\n" -X DELETE http://localhost:18080/comments/$COMMENT
 # → 204

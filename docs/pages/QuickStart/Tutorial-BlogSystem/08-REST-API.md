@@ -119,10 +119,10 @@ With the server running, walk the full cycle on a fresh post (logged in as Alice
 
 ```bash
 curl -s -b cookies.txt -X POST http://localhost:18080/posts -H "Content-Type: application/json" \
-  -d '{"title":"REST tour","slug":"rest-tour","content":"Walking through every REST route.","status":"draft","viewCount":0}' > /dev/null
+  -d '{"title":"REST tour","slug":"rest-tour","content":"Walking through every REST route.","status":"draft"}' > /dev/null
 curl -s -b cookies.txt -X PATCH http://localhost:18080/posts/rest-tour \
-  -H "Content-Type: application/json" -d '{"viewCount":10}' | jq .viewCount
-# → 10
+  -H "Content-Type: application/json" -d '{"excerpt":"Every route"}' | jq .excerpt
+# → "Every route"
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:18080/posts/rest-tour
 # → 404 (a draft, read anonymously)
 curl -s -b cookies.txt -o /dev/null -w "%{http_code}\n" -X DELETE http://localhost:18080/posts/rest-tour

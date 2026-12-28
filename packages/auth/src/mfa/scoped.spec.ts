@@ -181,15 +181,13 @@ class ScopedMfaTest extends AuthTest {
     const loginStatus = ctx.getSession().mfaVerifications["MfaUser.LoginMfa.Verify"];
     assert.ok(loginStatus);
     assert.strictEqual(ctx.getSession().mfaVerifications["MfaUser.PaymentMfa.Verify"], undefined);
-    const proof = await this.op(
-      "MfaUser.PaymentMfa.Verify",
-      {
-        uuid,
-        code: hotp(payment.secret, totpStep() + 1),
-        operation: "MfaUser.LoginMfa.Verify"
-      },
-      ctx
+    const verify = { uuid, code: hotp(payment.secret, totpStep() + 1) };
+    // The scope of the proof is not an input
+    await assert.rejects(
+      this.op("MfaUser.PaymentMfa.Verify", { ...verify, operation: "MfaUser.LoginMfa.Verify" }, ctx),
+      WebdaError.BadRequest
     );
+    const proof = await this.op("MfaUser.PaymentMfa.Verify", verify, ctx);
     assert.strictEqual(proof.expiresIn, 60);
     const user = await runAsSystem(() => MfaUser.ref(uuid).get());
     await this.inContext(ctx, async () => {

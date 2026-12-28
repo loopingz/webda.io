@@ -806,6 +806,21 @@ own values after the login. They are kept when the user model does not override 
 user model that overrides it decides: a value written to the session is replaced on the next request. The access tokens issued by the application follow their user too, and a deleted user has no role left. Roles
 asserted by a client certificate or by the access token of another issuer are unchanged.
 
+## Links, unknown properties and dry runs are checked
+
+- **Links**: a client can only link an object it may read, a missing or unreadable target is a `400`. List the attributes
+  whose targets callers do not read in the static `getUnverifiedLinks()` of the model. `Contains` relations are not taken
+  from a client any more: write them in server code. In a link map, the value of an entry must name the target of its
+  key. One write adds at most 1,000 links (`parameters.maxInputLinks`). The changes an offline client pushes follow the
+  same rules: one linking an object deleted meanwhile is refused. See
+  [Links set by a client](../Modules/models/Relationships.md#links-set-by-a-client).
+- **Unknown input properties**: an operation refuses with a `400` the properties its input schema does not declare, they
+  were ignored. Add `"additionalProperties": true` to a hand-written schema that must accept them. See
+  [Unknown input properties](../Concepts/Operations.md#unknown-input-properties).
+- **Dry run**: a dry call to a model operation loads the object and asks `canAct`: it answers `403` or `404` where the
+  real call does. It does not look for an existing object: a dry create answers `200` where the real one is a `409`.
+- **Webda 3 passwords**: `__password` is still read from the stored users, and dropped from any client input.
+
 ## GraphQL checks the registered operation
 
 The first versions of Webda 4 named the operation of a GraphQL field after the class of the model, whatever the

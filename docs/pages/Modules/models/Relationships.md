@@ -68,6 +68,35 @@ REST implications:
 - `POST /posts/:slug/comments` — create a comment on this post
 - Deleting the Post deletes the Comments it lists (`CASCADE`, see [Delete policies](#delete-policies))
 
+The list decides what the cascade deletes, so it is **never taken from a client**: it is dropped from the input of every
+transport, and server code maintains it. A listed object whose own relation (its parent, or its only link to the model of
+the owner) names another owner is kept when this one is deleted.
+
+## Links set by a client
+
+A client can only link a target it may read. On create, update and patch, on every transport, each link of the input
+(`ModelLink`, `ManyToOne`, `ManyToMany`, link arrays and maps) must target an existing object of the declared model whose
+`canAct(context, "get")` accepts the caller. A missing target and an unreadable one give the same `400`,
+`Unknown target in "<attribute>"`. The links the stored object already holds are not checked again. Polymorphic links are
+checked when they are followed, not when they are written.
+
+- In a link map, an entry whose value names another target than its key is refused with the same `400`.
+- One write can add up to 1,000 links, see [Input limits](../../Concepts/Operations.md#input-limits).
+- Only the relations declared as attributes of the model are checked. A link inside a nested object is stored as it is:
+  check it in the code that follows it.
+
+When callers link objects they are not expected to read, list the attributes in `getUnverifiedLinks()`:
+
+```typescript
+export class Ticket extends UuidModel {
+  assignee?: ModelLink<User>; // the profiles are private
+
+  static getUnverifiedLinks(): string[] {
+    return ["assignee"];
+  }
+}
+```
+
 ## OneToMany — One-to-many via foreign key
 
 `OneToMany<T, Owner, Field>` is the inverse side of a `BelongTo`. It exposes a queryable collection without ownership.

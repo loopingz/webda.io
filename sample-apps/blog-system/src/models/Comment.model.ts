@@ -7,7 +7,8 @@ import type { IOperationContext } from "@webda/core";
  * Comment model for post comments
  *
  * Permission model (see `canAct` below): anyone reads, logged-in users comment, the author edits and deletes.
- * The author is always the caller: set on create, never taken from client input.
+ * The author is always the caller: set on create, never taken from client input. The framework checks that the caller
+ * may read the post it comments: a draft of somebody else answers like a post that does not exist.
  */
 export class Comment extends UuidModel {
   /**
@@ -30,7 +31,7 @@ export class Comment extends UuidModel {
   updatedAt!: Date;
 
   /**
-   * Whether comment is edited
+   * Whether comment is edited: maintained by the server
    */
   isEdited!: boolean;
 
@@ -46,11 +47,11 @@ export class Comment extends UuidModel {
   author!: ManyToOne<User>;
 
   /**
-   * The author is server-managed: never taken from client input
+   * The author and the edited mark are server-managed: never taken from client input
    * @returns the protected attributes
    */
   static getProtectedAttributes(): string[] {
-    return ["author"];
+    return ["author", "isEdited"];
   }
 
   /**
@@ -61,7 +62,7 @@ export class Comment extends UuidModel {
     (this as any).author = context.getCurrentUserId();
     this.createdAt ??= new Date();
     this.updatedAt ??= this.createdAt;
-    this.isEdited ??= false;
+    this.isEdited = false;
   }
 
   /**

@@ -72,7 +72,7 @@ curl -sk -X POST "$BASE/users" -H "Content-Type: application/json" \
   -d '{"uuid":"550e8400-e29b-41d4-a716-446655440010","username":"gqluser","email":"gql@example.com","password":"secret","name":"GQL User"}' > /dev/null
 
 curl -sk -X POST "$BASE/posts" -H "Content-Type: application/json" \
-  -d '{"title":"GraphQL Test Post","slug":"graphql-test","content":"Testing GraphQL queries with enough content here.","status":"draft","viewCount":0}' > /dev/null
+  -d '{"title":"GraphQL Test Post","slug":"graphql-test","content":"Testing GraphQL queries with enough content here.","status":"draft"}' > /dev/null
 
 echo "  $(dim "Created test data via REST")"
 
@@ -97,10 +97,10 @@ gql "Query all comments" 200 '{ Comments { results { uuid content } } }'
 section "Mutations"
 
 gql_mutation "Create post via mutation" 200 \
-  'mutation { createPost(Post: {title: "GQL Created", slug: "gql-created", content: "Created via GraphQL mutation with enough text.", status: "draft", viewCount: 0}) { slug title } }'
+  'mutation { createPost(Post: {title: "GQL Created", slug: "gql-created", content: "Created via GraphQL mutation with enough text.", status: "draft"}) { slug title } }'
 
 gql_mutation "Update post via mutation" 200 \
-  'mutation { updatePost(uuid: "gql-created", Post: {title: "GQL Updated", slug: "gql-created", content: "Updated via GraphQL mutation with enough text.", status: "draft", viewCount: 5}) { slug title viewCount } }'
+  'mutation { updatePost(uuid: "gql-created", Post: {title: "GQL Updated", slug: "gql-created", content: "Updated via GraphQL mutation with enough text.", status: "draft"}) { slug title viewCount } }'
 
 gql_mutation "Delete post via mutation" 200 \
   'mutation { deletePost(uuid: "gql-created") { success } }'

@@ -252,8 +252,8 @@ function BinariesBlock({ slug, attribute, label, items, onChange, notify }) {
 /** Editable post fields. Relations (`mainImage`, `images`, ...) and
  *  read-only bookkeeping are omitted so PATCH bodies don't trip the
  *  server's `additionalProperties: false` schema. */
-const POST_EDITABLE_FIELDS = ["title", "slug", "content", "excerpt", "status", "viewCount"];
-const POST_DEFAULTS = { title: "", slug: "", content: "", excerpt: "", status: "draft", viewCount: 0 };
+const POST_EDITABLE_FIELDS = ["title", "slug", "content", "excerpt", "status"];
+const POST_DEFAULTS = { title: "", slug: "", content: "", excerpt: "", status: "draft" };
 
 function pickPostFormFields(source) {
   if (!source) return { ...POST_DEFAULTS };

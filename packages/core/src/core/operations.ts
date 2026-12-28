@@ -449,7 +449,8 @@ function invalidInput(operationId: string, err: ValidationError): WebdaError.Bad
     // Reading a path makes the engine build it whole: release it before the next one
     err.errors[i] = e;
     const path = e.instancePath || ((e.params as any).missingProperty ? `/${(e.params as any).missingProperty}` : "/");
-    const line = `${path} ${e.message}`;
+    const extra = (e.params as any).additionalProperty;
+    const line = `${path} ${e.message}${typeof extra === "string" ? ` (${excerpt(extra)})` : ""}`;
     size += Buffer.byteLength(JSON.stringify([e, line]));
     if (i > 0 && size > MAX_ERRORS_SIZE) {
       break;
@@ -480,6 +481,46 @@ export function validateOperationInput(operationId: string, schema: string, inpu
   } catch (err) {
     if (err instanceof ValidationError) throw invalidInput(operationId, err);
     throw err;
+  }
+}
+
+/**
+ * The model operations whose input is the model itself: its own schema says whether it is open
+ */
+const MODEL_BODY_METHODS = ["modelCreate", "modelUpdate", "modelPatch"];
+
+/**
+ * Refuse an input property the operation does not declare: it would be ignored, and a misnamed one would change what
+ * the operation does (a query without its filter)
+ *
+ * A schema closed with `additionalProperties: false` is checked by the validator; one that sets it to anything else,
+ * or composes other schemas, is open. A method that takes the context, or declares no parameter, reads the input
+ * itself: only the method knows what it accepts.
+ * @param operation - the operation
+ * @param schema - its input schema
+ * @param body - what the client sent: the parameters come from the route, which the server declares
+ * @throws BadRequest naming the first unknown property
+ */
+function refuseUnknownInput(operation: OperationDefinition, schema: any, body: any): void {
+  if (
+    !schema?.properties ||
+    MODEL_BODY_METHODS.includes(operation.method) ||
+    schema[CONTEXT_KEYWORD]?.length ||
+    ["additionalProperties", "patternProperties", "allOf", "anyOf", "oneOf", "$ref"].some(key => key in schema)
+  ) {
+    return;
+  }
+  const keys: string[] = ["modelGet", "modelDelete"].includes(operation.method)
+    ? []
+    : (operation.context?.pkFields ?? []);
+  if (Object.keys(schema.properties).every(name => keys.includes(name))) {
+    return;
+  }
+  const unknown = Object.keys(body).filter(key => body[key] !== undefined && !Object.hasOwn(schema.properties, key));
+  if (unknown.length) {
+    throw new WebdaError.BadRequest(
+      `${operation.id} InvalidInput: / must NOT have additional properties (${excerpt(unknown[0])})`
+    );
   }
 }
 
@@ -1121,6 +1162,30 @@ async function renewAuthorization(
 }
 
 /**
+ * Ask what the method of an operation asks before it acts, for a dry call that does not execute it: a caller gets
+ * the refusal of the real call
+ *
+ * A service checking its caller inside its methods does the same with `authorizeDryRun(method, args)`.
+ * @param context - the execution context
+ * @param operation - the operation definition
+ * @param args - the arguments of the call
+ * @throws the refusal of the real call
+ */
+async function authorizeDryRun(context: OperationContext, operation: OperationDefinition, args: any[]): Promise<void> {
+  if (operation.service) {
+    await useService(operation.service as any).authorizeDryRun?.(operation.method, args);
+  } else {
+    const model = useModel(operation.model);
+    if (operation.static === false) {
+      const { key } = splitKeyArguments(primaryKeyFieldsOf(model), args);
+      await loadModelForAction(model, key, context, operation.method);
+    } else {
+      await checkStaticModelPermission(model, context, operation.method);
+    }
+  }
+}
+
+/**
  * Run authorization checks, reporting a refusal as `Webda.OperationRefused`
  * @param context - the execution context
  * @param operationId - the operation identifier
@@ -1209,6 +1274,7 @@ async function checkOperation(context: OperationContext, operationId: string, pr
     const inputSchema = app.getSchema(operations[operationId].input);
     coerceParametersToSchema(inputSchema, merged, params, body, operations[operationId]);
     validateOperationInput(operationId, operations[operationId].input, merged);
+    refuseUnknownInput(operation, inputSchema, body);
     context.setExtension("operationResolvedInput", merged);
     const options = { input: merged, probe: false };
     await authorizeCall(context, operationId, async () =>
@@ -1574,6 +1640,7 @@ async function executeOperation(
     const dryRunMode = opDef.dryRun ?? (isReadOnlyOperation(operationId, opDef) ? "execute" : "skip");
 
     if (isDry && dryRunMode === "skip") {
+      await authorizeDryRun(context, opDef, callArgs);
       const maskedArgs = maskArguments(args);
       useLog("INFO", `DRY RUN ${operationId}`, ...maskedArgs);
       const subject = subjectOf(context, operationId, callArgs);

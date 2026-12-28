@@ -980,6 +980,18 @@ class CacheTest {
     const noRepr = Object.create(null);
     assert.strictEqual(argumentsSimpleKey([noRepr]), undefined);
 
+    // Classes and functions are themselves, whatever their source
+    const build = () => class Same {};
+    const [first, second] = [build(), build()];
+    assert.strictEqual(first.toString(), second.toString());
+    assert.notStrictEqual(argumentsSimpleKey([first]), argumentsSimpleKey([second]));
+    assert.strictEqual(argumentsSimpleKey([first, "a"]), argumentsSimpleKey([first, "a"]));
+
+    // JSON leaves undefined out of objects and writes it null in arrays
+    assert.notStrictEqual(argumentsSimpleKey([{ a: undefined }]), argumentsSimpleKey([{}]));
+    assert.notStrictEqual(argumentsSimpleKey([[undefined]]), argumentsSimpleKey([[null]]));
+    assert.notStrictEqual(argumentsSimpleKey([{ a: undefined, b: 1 }]), argumentsSimpleKey([{ b: 1, a: undefined }]));
+
     // Same args produce same key (deterministic)
     assert.strictEqual(argumentsSimpleKey(["x", 1, true]), argumentsSimpleKey(["x", 1, true]));
   }

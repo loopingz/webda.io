@@ -25,10 +25,10 @@ import {
   ServiceParameters,
   useContext,
   useCore,
-  useModel,
+  useModelInPlaceOf,
   useModelMetadata,
   useService,
-  type User,
+  User,
   UserKeys,
   V3_PASSWORD_MAPPED,
   WebdaError
@@ -185,7 +185,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
    * @returns the configured user model
    */
   getUserModel(): ModelClass<User> {
-    return useModel(this.parameters.userModel) as unknown as ModelClass<User>;
+    return useModelInPlaceOf(this.parameters.userModel, User);
   }
 
   /**
@@ -193,7 +193,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
    * @returns the configured ident model
    */
   getIdentModel(): ModelClass<Ident> {
-    return useModel(this.parameters.identModel) as unknown as ModelClass<Ident>;
+    return useModelInPlaceOf(this.parameters.identModel, Ident);
   }
 
   /** @override */
@@ -201,6 +201,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     super.resolve();
     this.discoverProviders();
     const userModel = this.getUserModel();
+    this.getIdentModel();
     const metadata = useModelMetadata(userModel);
     const loginAttributes = (metadata.Relations?.behaviors ?? []).filter(
       relation =>

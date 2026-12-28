@@ -196,6 +196,40 @@ export function unwrapRepository<T extends ModelClass>(repo: Repository<T>): Abs
 }
 
 /**
+ * Repository of one of the two stores for a framework model: it finds the records kept under a second key (see
+ * `StorageNamespace`), without event nor new date
+ */
+class SilentRepository<T extends ModelClass> extends EventRepository<T> {
+  /**
+   * Wrap the repository of the store
+   * @param backend - the repository of the store, without events
+   */
+  constructor(backend: AbstractRepository<T>) {
+    super(backend.getRootModel(), Reflect.get(backend, "pks"), backend, Reflect.get(backend, "separator"));
+  }
+
+  /** @override */
+  async create(data: Helpers<InstanceType<T>>, save?: boolean): Promise<InstanceType<T>> {
+    return this.createRecord(this.buildItem(data) as Helpers<InstanceType<T>>, save);
+  }
+
+  /** @override */
+  protected stampUpdate<O>(data: O): O {
+    return data;
+  }
+}
+
+/**
+ * Unwrap the repository of one of the two stores, see {@link unwrapRepository}
+ * @param repo - repository to unwrap
+ * @returns the repository of the backend, able to use the second keys for a framework model
+ */
+function silentRepository<T extends ModelClass>(repo: Repository<T>): AbstractRepository<T> {
+  const backend = unwrapRepository(repo);
+  return backend.secondKeyView() ? new SilentRepository(backend) : backend;
+}
+
+/**
  * Dual-write, phase-switching repository backing {@link MigrationStore}.
  *
  * - While migration is in progress (`!store.isCompleted()`):
@@ -244,6 +278,18 @@ export class MigrationRepository<T extends ModelClass> extends AbstractRepositor
   protected get targetRepo(): AbstractRepository<T> {
     return this.store.getTargetRepository(this.model);
   }
+
+  /**
+   * The repositories of the two stores look for the second keys, each in its own storage
+   * @override
+   */
+  protected readonly secondKeys: boolean = false;
+
+  /**
+   * The repositories of the two stores look for the entry of a composite key, each in its own storage
+   * @override
+   */
+  protected readonly formerKeys: boolean = false;
 
   /**
    * Active read/query repository based on migration completion state
@@ -701,7 +747,7 @@ export class MigrationStore<
    * @returns unwrapped source repository
    */
   getSourceRepository<T extends ModelClass>(model: T): AbstractRepository<T> {
-    return unwrapRepository(this.sourceStore.getRepository(model));
+    return silentRepository(this.sourceStore.getRepository(model));
   }
 
   /**
@@ -710,7 +756,7 @@ export class MigrationStore<
    * @returns unwrapped target repository
    */
   getTargetRepository<T extends ModelClass>(model: T): AbstractRepository<T> {
-    return unwrapRepository(this.targetStore.getRepository(model));
+    return silentRepository(this.targetStore.getRepository(model));
   }
 
   /**

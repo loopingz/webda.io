@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { Ident, runAsSystem, useCore, useService } from "@webda/core";
+import { Ident, runAsSystem, UnknownStoredTypeError, useCore, useService } from "@webda/core";
 import { vi } from "vitest";
 import { EmailPasswordParameters } from "./emailpassword.service.js";
 import { signEmailToken } from "./tokens.js";
@@ -110,6 +110,50 @@ class RecoveryTest extends EmailTest {
     const c: any = Object.assign(await this.ctx(), { parameter: () => token });
     await this.inContext(c, () => (this.email as any).recoverRedirect(c));
     return c.getResponseHeaders().Location;
+  }
+
+  /**
+   * An ident the application cannot read: nothing changes, and a logged out caller is not told that it exists
+   */
+  @test
+  async identOfAnUnknownType() {
+    await this.op("Auth.Email.Register", { email: "ut@x.com", password: "longenough" });
+    await this.op("Auth.Password.StartRecovery", { email: "ut@x.com" });
+    await this.flush();
+    const token = this.tokenOf(this.lastMailUrl());
+    this.mailer.sent = [];
+    const email: any = this.email;
+    const logs: any[][] = [];
+    email.log = (...args: any[]) => logs.push(args);
+    email.getIdent = async () => {
+      throw new UnknownStoredTypeError("ut@x.com:email", "Gone/Ident");
+    };
+    try {
+      await rejectsWith(
+        () => this.op("Auth.Password.Recover", { token, password: "brandnewpass" }),
+        "UNKNOWN_STORED_TYPE"
+      );
+      await this.op("Auth.Password.StartRecovery", { email: "ut@x.com" });
+      await this.op("Auth.Email.StartVerification", { email: "ut@x.com" });
+      assert.strictEqual(logs.length, 2);
+      for (const [level, message] of logs) {
+        assert.strictEqual(level, "ERROR");
+        assert.match(message, /Gone\/Ident/);
+        assert.ok(!message.includes("ut@x.com"));
+      }
+      email.getIdent = async () => {
+        throw new Error("Unavailable");
+      };
+      await assert.rejects(() => this.op("Auth.Password.StartRecovery", { email: "ut@x.com" }), /Unavailable/);
+    } finally {
+      delete email.getIdent;
+      delete email.log;
+    }
+    await this.flush();
+    assert.strictEqual(this.mailer.sent.length, 0);
+    // The password is the same one, and the link still works
+    await this.op("Auth.Email.Login", { email: "ut@x.com", password: "longenough" }, await this.ctx());
+    await this.op("Auth.Password.Recover", { token, password: "brandnewpass" });
   }
 
   @test

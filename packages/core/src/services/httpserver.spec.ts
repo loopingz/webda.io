@@ -27,6 +27,7 @@ import { Context } from "../contexts/icontext.js";
 import { Service } from "./service.js";
 import * as WebdaError from "../errors/errors.js";
 import { useRouter } from "../rest/hooks.js";
+import { UnknownStoredTypeError } from "@webda/models";
 import { CancelablePromise } from "@webda/utils";
 import * as http2 from "node:http2";
 import { X509Certificate } from "node:crypto";
@@ -1109,6 +1110,26 @@ class HttpServerTest extends WebdaApplicationTest {
     const res = await httpRequest({ hostname: "127.0.0.1", port, path: "/test-redirect", method: "GET" });
     assert.strictEqual(res.statusCode, 302);
     assert.strictEqual(res.headers.location, "/auth/login");
+  }
+
+  /**
+   * The code of a record of an unknown type stays in the log: it tells that the record exists
+   */
+  @test
+  async unknownStoredTypeIsNotTold() {
+    useRouter().addRouteToRouter("/test-unknown-type", {
+      methods: ["GET"],
+      executor: "TestRoute",
+      _method: async () => {
+        throw new UnknownStoredTypeError("key", "Gone/Model");
+      }
+    });
+    const port = await this.startServer();
+    const res = await httpRequest({ hostname: "127.0.0.1", port, path: "/test-unknown-type", method: "GET" });
+    assert.strictEqual(res.statusCode, 500);
+    assert.deepStrictEqual(JSON.parse(res.body), {
+      error: { code: "INTERNAL_SERVER_ERROR", message: "Internal server error" }
+    });
   }
 
   @test

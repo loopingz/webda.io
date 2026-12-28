@@ -24,6 +24,7 @@ import {
   useCrypto,
   useDynamicService,
   useModelMetadata,
+  UnknownStoredTypeError,
   type EscrowBlob,
   type ThrottleParameters,
   type User,
@@ -1075,7 +1076,9 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   protected async sendUnownedLink(normalized: string): Promise<void> {
     // The link could only fail; same answer for every email, before reading anything about it
     if (!useAuthentication().getParameters().registration) return;
-    const link = await runAsSystem(() => this.prepareLink(normalized, undefined));
+    const link = await runAsSystem(() => this.prepareLink(normalized, undefined)).catch(err =>
+      this.hideUnknownType(err)
+    );
     if (!link) return;
     const { url, token, release, ...notes } = link;
     // Not awaited: the answer must not depend on whether a mail was sent
@@ -1135,6 +1138,17 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       await release();
       throw err;
     }
+  }
+
+  /**
+   * Answer a logged out caller as for an unknown email when the application cannot read its record
+   * @param err - the error of the lookup, thrown again when it is any other one
+   * @returns undefined
+   */
+  protected hideUnknownType(err: any): undefined {
+    if (!(err instanceof UnknownStoredTypeError)) throw err;
+    this.log("ERROR", `An ident is stored with the type '${err.type}', which the application does not know`);
+    return undefined;
   }
 
   /**
@@ -1361,17 +1375,18 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     const auth = useAuthentication();
     // An ident stored before the emails were validated is found under the value it holds
     const stored = email.trim().toLowerCase();
-    const stale = await runAsSystem(async () => {
+    const found = await runAsSystem(async () => {
       const ident = await this.getIdent(stored);
-      return ident?.getUser() && (await auth.isStale(ident)) ? ident : undefined;
-    });
-    if (stale) {
-      const recipient = parseEmailAddress(stale.providerUid)?.address;
+      return ident?.getUser() ? { ident, stale: await auth.isStale(ident) } : undefined;
+    }).catch(err => this.hideUnknownType(err));
+    if (!found) return;
+    if (found.stale) {
+      const recipient = parseEmailAddress(found.ident.providerUid)?.address;
       if (recipient) await this.sendUnownedLink(recipient);
       return;
     }
     await runAsSystem(async () => {
-      const ident = await this.getIdent(stored);
+      const ident = await this.getIdent(stored).catch(err => this.hideUnknownType(err));
       // A dead link never holds the next one back
       const resendDelay = Math.min(this.parameters.throttle.resendDelay, EMAIL_TOKEN_TTL.recover * 1000);
       // Counted apart: anybody can have a registration link sent, it must not hold the recovery back
@@ -1433,7 +1448,8 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       if (!proven && !(await auth.isUnproven(userId))) {
         throw new TokenInvalid();
       }
-      // Checked before anything changes: a recovery that cannot revoke the sessions must not set the password
+      // Checked before anything changes, as the ident above: a recovery that cannot revoke the sessions must not set
+      // the password
       if (!useDynamicService<any>("TokenService")) {
         throw new Error("Password recovery requires the TokenService to revoke sessions");
       }

@@ -1,6 +1,8 @@
 import { PK, PrimaryKeyType, ModelClass, WEBDA_PRIMARY_KEY } from "../storable.js";
 import type { JSONed, Helpers, PropertyPaths, NumericPropertyPaths, PropertyPathType } from "../types.js";
-import { AbstractRepository } from "./abstract.js";
+import { AbstractRepository, CREATE_ATTEMPTS } from "./abstract.js";
+import { keyText, ReservedKeyError, UnknownStoredTypeError } from "../errors.js";
+import { isAlreadyExists, isReservedKey } from "./secondkey.js";
 import { ArrayElement } from "@webda/utils";
 import type { Query as WebdaQLQuery, QueryParameters, AggregationResult } from "@webda/ql";
 import type {
@@ -14,7 +16,6 @@ import type {
 import type { QueryMonitorOptions } from "./monitoring.js";
 import { WEBDA_TEST } from "./repository.js";
 import { getTimestamps } from "../timestamps.js";
-import { keyText } from "../errors.js";
 
 /**
  * Repository decorator that wraps another repository with event emission.
@@ -40,6 +41,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     separator?: string
   ) {
     super(model, pks, separator);
+    this.secondRepository = repository.secondKeyView?.();
   }
 
   /**
@@ -51,6 +53,198 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     super.setTableRoot(root);
     this.repository.setTableRoot(root);
     return this;
+  }
+
+  /**
+   * The wrapped repository addressing the second keys, undefined for a model without namespace
+   */
+  private secondRepository?: AbstractRepository<T>;
+
+  /** @override */
+  async storedTypeAt(primaryKey: any): Promise<string | null | undefined> {
+    return this.repository.storedTypeAt(primaryKey);
+  }
+
+  /** @override */
+  async rowOf(primaryKey: any): Promise<{ type: string | null; own: boolean } | undefined> {
+    return this.repository.rowOf(primaryKey);
+  }
+
+  /**
+   * Tell what is stored under the key, or the second key, of a record
+   * @param repository - the wrapped repository, or its second key view
+   * @param primaryKey - the key, or an object holding the key fields
+   * @returns undefined for nothing, else whether it is a record of this model, the stored type, and the error of a
+   *   type the application does not know
+   */
+  protected async rowAt(
+    repository: AbstractRepository<T>,
+    primaryKey: any
+  ): Promise<{ record: boolean; type: string | null; unknown?: UnknownStoredTypeError } | undefined> {
+    const row = await repository.rowOf(primaryKey);
+    if (!row) {
+      return undefined;
+    }
+    const { type, own } = row;
+    // Only this version writes the second keys, always with their type: an untyped row is not a record there
+    const record =
+      own &&
+      (repository === this.secondRepository ? repository.namesModel(type) : repository.reachesRow(type ?? undefined));
+    return { record, type, unknown: record ? undefined : repository.unknownTypeError(type, primaryKey) };
+  }
+
+  /**
+   * Find the repository holding a record: the wrapped one, or its second key view
+   * @param primaryKey - the key, or an object holding the key fields
+   * @returns the repository, undefined when the record does not exist
+   * @throws UnknownStoredTypeError when a row of a type the application does not know may be the record
+   */
+  protected async findRecord(primaryKey: any): Promise<AbstractRepository<T> | undefined> {
+    const first = await this.rowAt(this.repository, primaryKey);
+    if (first?.record) {
+      return this.repository;
+    }
+    const second = this.secondRepository && (await this.rowAt(this.secondRepository, primaryKey));
+    if (second?.record) {
+      return this.secondRepository;
+    }
+    const unknown = first?.unknown ?? second?.unknown;
+    if (unknown) {
+      throw unknown;
+    }
+    return undefined;
+  }
+
+  /**
+   * Refuse a partial write of the stored type, which comes from the class of the object
+   * @param attributes - the attributes written
+   */
+  private refuseType(...attributes: unknown[]): void {
+    if (attributes.some(attribute => String(attribute) === "__type")) {
+      throw new Error("The attribute '__type' is written by the store");
+    }
+  }
+
+  /**
+   * Look at the storage after an operation failed
+   * @param err - the error of the operation
+   * @param read - the read
+   * @returns its result
+   * @throws the error of the operation when the storage does not answer: a failed statement ends a transaction
+   */
+  private async lookAfter<R>(err: unknown, read: () => Promise<R>): Promise<R> {
+    try {
+      return await read();
+    } catch (failure) {
+      throw failure instanceof UnknownStoredTypeError ? failure : err;
+    }
+  }
+
+  /**
+   * Run an operation on an existing record, under its key, else under its second key (see `secondKeyView`)
+   * @param primaryKey - the key, or an object holding the key fields
+   * @param operation - the operation
+   * @returns its result
+   */
+  protected async onRecord<R>(
+    primaryKey: any,
+    operation: (repository: AbstractRepository<T>) => Promise<R>
+  ): Promise<R> {
+    try {
+      return await operation(this.repository);
+    } catch (err) {
+      const holder = await this.lookAfter(err, () => this.findRecord(primaryKey));
+      // The record under the first key is the one that refused
+      if (!holder || holder === this.repository) {
+        throw err;
+      }
+      return operation(holder);
+    }
+  }
+
+  /**
+   * Create a record, under its second key when a record of another model holds the first one
+   *
+   * Only a record of this model, or one of a type the application does not know, stops it there: the row of another
+   * model, or an untyped one, is replaced and reported.
+   * @param item - the record
+   * @param save - false to only build it
+   * @returns the record
+   */
+  protected async createRecord(item: Helpers<InstanceType<T>>, save?: boolean): Promise<InstanceType<T>> {
+    const second = this.secondRepository;
+    const key = String(this.getPrimaryKey(item));
+    if (isReservedKey(key) || isReservedKey(this.formerUID(this.getPrimaryKey(item)) ?? "")) {
+      throw new ReservedKeyError();
+    }
+    if (save === false) {
+      return this.repository.create(item, save);
+    }
+    for (let attempt = 0; attempt < CREATE_ATTEMPTS; attempt++) {
+      const created = await this.tryCreate(item, key, second);
+      if (created) {
+        return created;
+      }
+    }
+    throw new Error(`Already exists: ${key}`);
+  }
+
+  /**
+   * Create a record under its first or second key
+   *
+   * Two callers may choose different keys, when the record of another model comes or goes meanwhile. Each one looks at
+   * the other key once its record is written, so the last one to write sees both and removes its own.
+   * @param item - the record
+   * @param key - its key
+   * @param second - the repository of the second keys, undefined for a model without namespace
+   * @returns the record, undefined when it was removed: to create again, as the other caller may do the same
+   */
+  protected async tryCreate(
+    item: Helpers<InstanceType<T>>,
+    key: string,
+    second?: AbstractRepository<T>
+  ): Promise<InstanceType<T> | undefined> {
+    const planted = second && (await this.rowAt(second, item));
+    if (planted?.record) {
+      throw new Error(`Already exists: ${key}`);
+    }
+    if (planted?.unknown) {
+      throw planted.unknown;
+    }
+    let created: InstanceType<T> | undefined;
+    try {
+      created = await this.repository.create(item);
+    } catch (err: any) {
+      const holder = isAlreadyExists(err)
+        ? await this.lookAfter(err, () => this.rowAt(this.repository, item))
+        : undefined;
+      if (holder?.unknown) {
+        throw holder.unknown;
+      }
+      if (!second || !isAlreadyExists(err) || holder?.record) {
+        throw err;
+      }
+    }
+    if (created) {
+      if (!second || !(await this.rowAt(second, item))?.record) {
+        return created;
+      }
+      await this.repository.delete(item as any);
+      return undefined;
+    }
+    if (planted) {
+      const name = (this.model as any).Metadata.Identifier;
+      this.monitorOptions.warn?.(
+        `The key kept for the ${name} '${key}' held a row of type '${planted.type ?? "(untyped)"}': replaced by the ${name}`
+      );
+      await second!.discardRow(item, planted.type);
+    }
+    created = await second!.create(item);
+    if (await this.repository.exists(item as any)) {
+      await second!.delete(item as any);
+      return undefined;
+    }
+    return created;
   }
 
   /**
@@ -67,7 +261,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
       this.checkKey(primaryKey);
     } catch (err) {
       // A backend may fail on such a key
-      if (!(await this.repository.exists(primaryKey).catch(() => false))) {
+      if (!(await this.lookAfter(err, () => this.findRecord(primaryKey)))) {
         throw err;
       }
     }
@@ -83,6 +277,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     _conditionField?: K | null,
     _condition?: any
   ): Promise<void | Record<string, number>> {
+    this.refuseType(...(Array.isArray(info) ? info.map((entry: any) => entry?.property ?? entry) : Object.keys(info)));
     await this.checkExistingKey(primaryKey);
     await this.emit("PartialUpdate", {
       object_id: primaryKey,
@@ -90,7 +285,9 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
         increments: info
       }
     } as any);
-    const updated = await this.repository.incrementAttributes(primaryKey, info, _conditionField, _condition);
+    const updated = await this.onRecord(primaryKey, repository =>
+      repository.incrementAttributes(primaryKey, info, _conditionField, _condition)
+    );
     await this.emit("PartialUpdated", {
       object_id: primaryKey,
       partial_update: {
@@ -308,6 +505,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     itemWriteConditionField?: L,
     itemWriteCondition?: ArrayElement<InstanceType<T>[K]>[L]
   ): Promise<void> {
+    this.refuseType(collection);
     await this.checkExistingKey(uuid);
     await this.emit("PartialUpdate", {
       object_id: uuid,
@@ -320,12 +518,8 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
         }
       }
     } as any);
-    await this.repository.deleteItemFromCollection(
-      uuid,
-      collection,
-      index,
-      itemWriteConditionField,
-      itemWriteCondition
+    await this.onRecord(uuid, repository =>
+      repository.deleteItemFromCollection(uuid, collection, index, itemWriteConditionField, itemWriteCondition)
     );
     await this.emit("PartialUpdated", {
       object_id: uuid,
@@ -357,6 +551,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
       ? (object & ArrayElement<InstanceType<T>[K]>)[L]
       : ArrayElement<InstanceType<T>[K]>
   ): Promise<void> {
+    this.refuseType(collection);
     await this.checkExistingKey(uuid);
     await this.emit("PartialUpdate", {
       object_id: uuid,
@@ -370,13 +565,8 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
         }
       }
     } as any);
-    await this.repository.upsertItemToCollection(
-      uuid,
-      collection,
-      item,
-      index,
-      itemWriteConditionField,
-      itemWriteCondition
+    await this.onRecord(uuid, repository =>
+      repository.upsertItemToCollection(uuid, collection, item, index, itemWriteConditionField, itemWriteCondition)
     );
     await this.emit("PartialUpdated", {
       object_id: uuid,
@@ -401,6 +591,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     conditionField?: L | null,
     condition?: PropertyPathType<InstanceType<T>, L> | JSONed<PropertyPathType<InstanceType<T>, L>>
   ): Promise<void> {
+    this.refuseType(attribute);
     await this.checkExistingKey(uuid);
     await this.emit("PartialUpdate", {
       object_id: uuid,
@@ -412,7 +603,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
         }
       }
     } as any);
-    await this.repository.removeAttribute(uuid, attribute, conditionField, condition);
+    await this.onRecord(uuid, repository => repository.removeAttribute(uuid, attribute, conditionField, condition));
     await this.emit("PartialUpdated", {
       object_id: uuid,
       partial_update: {
@@ -427,8 +618,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
   /** @override */
   async get(primaryKey: PrimaryKeyType<InstanceType<T>>): Promise<Helpers<InstanceType<T>>> {
     await this.checkExistingKey(primaryKey);
-    const res = await this.repository.get(primaryKey);
-    return res;
+    return this.onRecord(primaryKey, repository => repository.get(primaryKey));
   }
   /**
    * Create with event emission (emits Create before and Created after)
@@ -448,7 +638,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     const object_id = this.getPrimaryKey(item);
     this.checkKey(item);
     await this.emit("Create", { object_id, object: item } as any);
-    const res = await this.repository.create(item as Helpers<InstanceType<T>>, save);
+    const res = await this.createRecord(item as Helpers<InstanceType<T>>, save);
     await this.emit("Created", { object_id, object: res } as any);
     return res;
   }
@@ -474,11 +664,11 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
       data = this.stampUpdate(plain ? { ...data } : data);
     }
     await this.emit("Patch", { object_id: primaryKey, object: data } as any);
-    await this.repository.patch(primaryKey, data, _conditionField, _condition);
+    await this.onRecord(primaryKey, repository => repository.patch(primaryKey, data, _conditionField, _condition));
     if (!this.events.get("Patched")?.size) {
       return;
     }
-    const object = await this.repository.get(primaryKey);
+    const object = await this.onRecord(primaryKey, repository => repository.get(primaryKey));
     await this.emit("Patched", { object_id: primaryKey, object, patch: data } as any);
   }
   /**
@@ -493,7 +683,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     await this.checkExistingKey(data);
     this.stampUpdate(data);
     await this.emit("Update", { object_id: this.getPrimaryKey(data), object: data } as any);
-    await this.repository.update(data, conditionField, condition);
+    await this.onRecord(data, repository => repository.update(data, conditionField, condition));
     await this.emit("Updated", { object_id: this.getPrimaryKey(data), object: data } as any);
   }
   /**
@@ -507,7 +697,17 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
   ): Promise<void> {
     await this.checkExistingKey(uuid);
     await this.emit("Delete", { object_id: uuid } as any);
-    await this.repository.delete(uuid, conditionField, condition);
+    // Deleting a missing record may succeed: the record is looked for first
+    const holder = (await this.findRecord(uuid)) ?? this.repository;
+    await holder.delete(uuid, conditionField, condition);
+    // Both exist when an earlier version, which knows the first key only, wrote it again
+    if (
+      holder === this.repository &&
+      this.secondRepository &&
+      (await this.rowAt(this.secondRepository, uuid))?.record
+    ) {
+      await this.secondRepository.delete(uuid);
+    }
     await this.emit("Deleted", { object_id: uuid } as any);
   }
   /**
@@ -520,14 +720,17 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     expected: string,
     value: string
   ): Promise<boolean | undefined> {
-    return this.repository.compareAndSet?.(primaryKey, path, expected, value);
+    this.refuseType(path[0]);
+    await this.checkExistingKey(primaryKey);
+    const set = await this.repository.compareAndSet?.(primaryKey, path, expected, value);
+    const holder = set === false ? await this.findRecord(primaryKey) : undefined;
+    return !holder || holder === this.repository ? set : holder.compareAndSet!(primaryKey, path, expected, value);
   }
 
   /** @override */
   async exists(uuid: PrimaryKeyType<InstanceType<T>>): Promise<boolean> {
     await this.checkExistingKey(uuid);
-    const res = await this.repository.exists(uuid);
-    return res;
+    return (await this.findRecord(uuid)) !== undefined;
   }
 
   /** Test utilities - clears events and delegates to underlying repository */

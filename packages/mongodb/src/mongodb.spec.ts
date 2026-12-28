@@ -5,10 +5,17 @@ import { parse } from "@webda/ql";
 import { Long, MongoClient, ObjectId } from "mongodb";
 import {
   checkAggregation,
+  checkConditionalWrites,
   checkCount,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
   checkCompareAndSet,
+  checkModelIsolation,
+  checkFormerKeys,
+  checkSecondKeys,
+  checkSharedFormerKeys,
+  JoinedKeyRecord,
+  checkStoredTypes,
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
@@ -68,7 +75,7 @@ const PARITY_QUERIES = [
   "n < 2 OR b = TRUE"
 ];
 
-const MONGO_URL = "mongodb://root:webda.io@localhost:37017";
+const MONGO_URL = process.env.WEBDA_MONGO_URL || "mongodb://root:webda.io@localhost:37017";
 
 /** Values and LIKE patterns MongoDB must read as the in-memory evaluation does */
 const LIKE_VALUES = [
@@ -324,9 +331,11 @@ export class MongoRepositoryOfflineTest {
     const date = new Date("2026-01-02T03:04:05.000Z");
     const { repo, calls } = this.fake(Item);
     await repo.delete("k", "updated", date);
-    assert.deepStrictEqual(calls.deleteOne[0][0], { _id: "k", updated: { $eq: "2026-01-02T03:04:05.000Z" } });
+    const { $and, ...filter } = calls.deleteOne[0][0];
+    assert.deepStrictEqual(filter, { _id: "k", updated: { $eq: "2026-01-02T03:04:05.000Z" } });
+    assert.ok(JSON.stringify($and).includes("Test/Item"), "the filter is restricted to the model");
     await repo.delete("k", "counter", 3);
-    assert.deepStrictEqual(calls.deleteOne[1][0], { _id: "k", counter: { $eq: 3 } });
+    assert.deepStrictEqual(calls.deleteOne[1][0], { _id: "k", counter: { $eq: 3 }, $and });
     const none = this.fake(Item, { deletedCount: 0 });
     await assert.rejects(() => none.repo.delete("k", "updated", date), UpdateConditionFailError);
   }
@@ -335,7 +344,9 @@ export class MongoRepositoryOfflineTest {
   async compareAndSetIsOneConditionalUpdate() {
     const { repo, calls } = this.fake(Item);
     assert.strictEqual(await repo.compareAndSet("k", ["a", 0, "b"], "old", "new"), true);
-    assert.deepStrictEqual(calls.updateOne[0], [{ _id: "k", "a.0.b": { $eq: "old" } }, { $set: { "a.0.b": "new" } }]);
+    const [{ $and: type, ...filter }, update] = calls.updateOne[0];
+    assert.deepStrictEqual([filter, update], [{ _id: "k", "a.0.b": { $eq: "old" } }, { $set: { "a.0.b": "new" } }]);
+    assert.strictEqual(type.length, 1);
     const none = this.fake(Item, { matchedCount: 0 });
     assert.strictEqual(await none.repo.compareAndSet("k", ["a"], "old", "new"), false);
     // Names a dotted path cannot hold
@@ -349,7 +360,7 @@ export class MongoRepositoryOfflineTest {
   async incrementDefaultsToOne() {
     const { repo, calls } = this.fake(Item);
     await repo.incrementAttributes("k", ["a", { property: "b" }, { property: "c", value: 5 }]);
-    assert.deepStrictEqual(calls.updateOne[0][0], { _id: "k" });
+    assert.strictEqual(calls.updateOne[0][0]._id, "k");
     assert.deepStrictEqual(calls.updateOne[0][1].$inc, { a: 1, b: 1, c: 5 });
   }
 
@@ -358,9 +369,12 @@ export class MongoRepositoryOfflineTest {
     const { repo, calls } = this.fake(Item);
     // With `ignoreUndefined` the driver drops an undefined value, and the filter left never matches
     await repo.patch("k", { sentAt: 1 }, "sentAt", undefined);
-    assert.deepStrictEqual(calls.updateOne[0][0], { _id: "k", sentAt: { $eq: null } });
+    // `$and` holds the restriction to the model
+    const { $and, ...updated } = calls.updateOne[0][0];
+    assert.ok(JSON.stringify($and).includes("Test/Item"));
+    assert.deepStrictEqual(updated, { _id: "k", sentAt: { $eq: null } });
     await repo.delete("k", "sentAt", null);
-    assert.deepStrictEqual(calls.deleteOne[0][0], { _id: "k", sentAt: { $eq: null } });
+    assert.deepStrictEqual(calls.deleteOne[0][0], { _id: "k", sentAt: { $eq: null }, $and });
   }
 
   @test
@@ -533,6 +547,86 @@ export class MongoStoreTest extends WebdaApplicationTest {
       native: true
     });
     await collection.deleteMany({});
+  }
+
+  @test
+  async conditionalWrites() {
+    await checkConditionalWrites(this.repo as any, { data: index => ({ uuid: `cond${index}` }) });
+    // The condition of an item is its value without a field, its absence with an undefined value
+    const repo: any = this.repo;
+    const at = new Date();
+    await repo.create({ uuid: "tags", tags: ["x", "y"], items: [{ id: "a" }, { id: "b", at }] });
+    await assert.rejects(
+      () => repo.deleteItemFromCollection("tags", "tags", 0, undefined, "y"),
+      UpdateConditionFailError
+    );
+    await repo.deleteItemFromCollection("tags", "tags", 0, undefined, "x");
+    await assert.rejects(
+      () => repo.deleteItemFromCollection("tags", "items", 1, "at", undefined),
+      UpdateConditionFailError
+    );
+    await repo.deleteItemFromCollection("tags", "items", 1, "at", at);
+    await repo.deleteItemFromCollection("tags", "items", 0, "at", undefined);
+    // The condition of the write does not replace the one on the model
+    await assert.rejects(() => this.sub.patch("tags", { name: "x" }, "__type", "Test/Item"), UpdateConditionFailError);
+    const stored = await repo.get("tags");
+    assert.deepStrictEqual([stored.tags, stored.items, stored.name], [["y"], [], undefined]);
+  }
+
+  @test
+  async modelIsolation() {
+    /** A model sharing the collection without extending the other one */
+    class Other extends Item {
+      static Metadata = { Identifier: "Test/Other", Subclasses: [] as any[] };
+    }
+    const other = new MongoRepository(Other as any, ["uuid"], () => this.store._connect());
+    await checkModelIsolation(this.repo as any, other as any, { data: index => ({ uuid: `iso${index}` }) });
+    await checkSecondKeys(this.repo as any, other as any, { data: index => ({ uuid: `second${index}` }) });
+    const collection = (await this.store._connect()) as any;
+    await checkStoredTypes(
+      other as any,
+      {
+        seed: (_id, data) => collection.insertOne({ _id, ...data }),
+        type: async _id => (await collection.findOne({ _id })).__type
+      },
+      { data: index => ({ uuid: `type${index}` }) }
+    );
+  }
+
+  @test
+  async formerKeys() {
+    const collection = (await this.store._connect()) as any;
+    const build = (model: any) => new MongoRepository(model, ["first", "second"], () => this.store._connect());
+    await checkSharedFormerKeys(build as any);
+    await checkFormerKeys(build(JoinedKeyRecord) as any, {
+      write: (_id, record) => collection.insertOne({ ...record, _id }),
+      has: async _id => (await collection.countDocuments({ _id })) === 1
+    });
+  }
+
+  @test
+  async rowsTellingNoModel() {
+    // Any model may have written them: each one reaches them by key
+    const collection = (await this.store._connect()) as any;
+    const sub: any = this.sub;
+    const root = sub.getTableRoot();
+    sub.setTableRoot(this.repo.getRootModel());
+    try {
+      await collection.insertMany([
+        { _id: "old", uuid: "old" },
+        { _id: "base", uuid: "base", __type: "Webda/CoreModel" },
+        { _id: "item", uuid: "item", __type: "Test/Item" }
+      ]);
+      for (const uuid of ["old", "base"]) {
+        assert.strictEqual((await sub.get(uuid)).uuid, uuid);
+        await sub.patch(uuid, { name: "patched" });
+        assert.strictEqual((await sub.get(uuid)).name, "patched");
+      }
+      assert.strictEqual(await sub.exists("item"), false, "a document of the parent stays out");
+      assert.strictEqual((await sub.query("")).results.length, 0);
+    } finally {
+      sub.setTableRoot(root);
+    }
   }
 
   @test

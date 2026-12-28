@@ -7,7 +7,7 @@ import { MFA, useLoginMfa } from "../models/mfa.model.js";
 import { useBehaviorParameters } from "../application/modelconfiguration.js";
 import { OperationContext } from "../contexts/operationcontext.js";
 import { getModelSanitizeModes, isUnsafeKey, sanitizeInput } from "../contexts/sanitize.js";
-import { UuidModel, type Model, type ModelClass } from "@webda/models";
+import { UnknownStoredTypeError, UuidModel, type Model, type ModelClass } from "@webda/models";
 import { runAsSystem, runWithContext, useContext } from "../contexts/execution.js";
 
 import * as WebdaError from "../errors/errors.js";
@@ -397,6 +397,9 @@ export class DomainService<
         throw err;
       }
       // Repository may throw when the object does not exist
+      if (err instanceof UnknownStoredTypeError) {
+        this.log("ERROR", err.message);
+      }
     }
     if (object === undefined || object.isDeleted()) {
       const context = useContext<OperationContext>();

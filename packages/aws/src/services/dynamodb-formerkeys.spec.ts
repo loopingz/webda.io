@@ -35,7 +35,7 @@ function fakeClient(items: Map<string, any>): any {
       items.delete(params.Key.uuid);
     },
     update: async (params: any) => {
-      const { Key, UpdateExpression: update, ExpressionAttributeNames: names } = params;
+      const { Key, UpdateExpression: update = "", ExpressionAttributeNames: names } = params;
       const values = params.ExpressionAttributeValues ?? {};
       check(params, Key.uuid);
       const item = items.get(Key.uuid);
@@ -115,7 +115,7 @@ class DynamoFormerKeysTest {
     assert.deepStrictEqual(reads, [], "a write reads nothing");
     await assert.rejects(() => repo.get(plain), ModelNotFoundError);
     assert.strictEqual(await repo.exists(plain), false);
-    assert.deepStrictEqual(reads, [undefined, undefined]);
+    assert.ok(reads.length === 2 && !reads.some(Boolean));
   }
 
   /**

@@ -17,7 +17,7 @@ export const LEGACY_TYPE_MODELS = ["Webda/V3Animal", "Webda/V3Plant"];
 
 /**
  * Rows as Webda 3 stored them: short, lower-case, upper-case, aliased, untyped and unknown types, and a type of an
- * ancestor of the table root (`UuidModel`), which belongs to the root like an untyped row
+ * ancestor of the table root (`UuidModel`), listed by the root like an untyped row
  */
 export const LEGACY_TYPE_ROWS: { key: string; data: Record<string, any> }[] = [
   { key: "a1", data: { uuid: "a1", __type: "Webda/V3Animal", name: "current animal" } },
@@ -59,22 +59,21 @@ export interface LegacyTypeTotals {
 }
 
 /**
- * Exact `types` migration totals over {@link LEGACY_TYPE_ROWS}
+ * Exact `types` migration totals over {@link LEGACY_TYPE_ROWS}: two models share the table, so the rows whose type
+ * tells none of them are reported
  */
 export const LEGACY_TYPE_REPORT: LegacyTypeTotals = {
   scanned: 12,
-  updated: 8,
+  updated: 6,
   byChange: {
-    "(untyped) → Webda/V3Animal": 1,
     "Flora → Webda/V3Plant": 1,
-    "UuidModel → Webda/V3Animal": 1,
     "V3Animal → Webda/V3Animal": 1,
     "WEBDA/V3PUPPY → Webda/V3Puppy": 1,
     "Webda/Flora → Webda/V3Plant": 1,
     "v3dog → Webda/V3Dog": 1,
     "webda/v3animal → Webda/V3Animal": 1
   },
-  unknown: { "Gone/Model": 1 }
+  unknown: { "Gone/Model": 1, "(untyped)": 1, UuidModel: 1 }
 };
 
 /**
@@ -268,11 +267,31 @@ export async function checkLegacyTypeVisibility(harness: LegacyTypesHarness): Pr
   const iterated: string[] = [];
   for await (const item of (V3Dog as any).iterate("")) iterated.push(item.uuid);
   assert.deepStrictEqual(iterated.sort(), ["d1", "p1", "p2"]);
-  // get by key is unfiltered: the resolved class, or the repository model keeping an unknown type
+  // Operations by key see the same rows as the queries: a row of another model is not found
   assert.ok((await (V3Animal as any).ref("d1").get()) instanceof V3Dog);
-  const unknown: any = await (V3Animal as any).ref("u1").get();
-  assert.strictEqual(unknown.constructor, V3Animal);
-  assert.strictEqual(unknown.__type, "Gone/Model");
+  for (const [model, key] of [
+    [V3Animal, "g1"],
+    [V3Plant, "p1"],
+    [V3Dog, "a5"]
+  ] as [any, string][]) {
+    await assert.rejects(() => model.ref(key).get(), /Not found/, `${model.name} should not see ${key}`);
+    assert.strictEqual(await model.ref(key).exists(), false);
+    await assert.rejects(() => model.ref(key).patch({ name: "changed" }), `${model.name} should not write ${key}`);
+    await model.ref(key).delete();
+  }
+  // A row of an unknown type is not a missing one
+  const u1 = (V3Animal as any).ref("u1");
+  for (const operation of [() => u1.get(), () => u1.exists(), () => u1.patch({ name: "changed" }), () => u1.delete()]) {
+    await assert.rejects(
+      operation,
+      (err: any) => err.code === "UNKNOWN_STORED_TYPE" && /Gone\/Model/.test(err.message)
+    );
+  }
+  // An untyped row tells no model: only the table root lists it, any model may have written it and reaches it by key
+  assert.strictEqual(await (V3Plant as any).ref("a4").exists(), true);
+  assert.strictEqual((await (V3Plant as any).ref("a4").get()).uuid, "a4");
+  assert.strictEqual((await (V3Animal as any).ref("p1").get()).name, "upper puppy");
+  assert.strictEqual((await (V3Plant as any).ref("g1").get()).name, "alias plant");
   // Bulk statements only touch the rows of the model
   assert.strictEqual(await (V3Dog as any).getRepository().updateMany("UPDATE SET name = 'dog' WHERE name != ''"), 3);
   assert.deepStrictEqual(await uuids(V3Animal, "name = 'dog'"), ["d1", "p1", "p2"]);
@@ -303,6 +322,9 @@ export async function checkLegacyTypeNormalization(harness: LegacyTypesHarness):
   await (V3Plant as any).ref("g2").patch({ name: "patched plant" });
   await (V3Animal as any).getRepository().update({ uuid: "a3", name: "updated" });
   await (V3Animal as any).ref("a5").patch({ name: "patched ancestor" });
+  // Nothing tells which model wrote the untyped row: no write gives it one
+  await (V3Animal as any).ref("a4").patch({ name: "patched untyped" });
+  await (V3Animal as any).getRepository().update(Object.assign(new (V3Animal as any)(), { uuid: "a4", name: "saved" }));
   const types = typesOf(await readRawRows(store, table));
   assert.strictEqual(types.a2, "Webda/V3Animal");
   assert.strictEqual(types.p1, "Webda/V3Puppy");
@@ -348,8 +370,8 @@ export async function checkLegacyTypeMigration(harness: LegacyTypesHarness): Pro
     a1: "Webda/V3Animal",
     a2: "Webda/V3Animal",
     a3: "Webda/V3Animal",
-    a4: "Webda/V3Animal",
-    a5: "Webda/V3Animal",
+    a4: undefined,
+    a5: "UuidModel",
     d1: "Webda/V3Dog",
     p1: "Webda/V3Puppy",
     p2: "Webda/V3Puppy",
@@ -372,6 +394,21 @@ export async function checkLegacyTypeMigration(harness: LegacyTypesHarness): Pro
   });
   assert.deepStrictEqual(await uuids(V3Dog), ["d1", "p1", "p2"]);
 
+  // The model of these rows is named
+  const named = { batchSize: 4, untypedModel: "Webda/V3Animal" };
+  const changes = { "(untyped) → Webda/V3Animal": 1, "UuidModel → Webda/V3Animal": 1 };
+  const unknown = { "Gone/Model": 1, [LEGACY_TYPE_AMBIGUOUS_ROW.data.__type]: 1 };
+  for (const dryRun of [true, false]) {
+    assert.deepStrictEqual(sumMigrationReport(await store.migrateTypes({ ...named, dryRun })), {
+      scanned: expected.scanned,
+      updated: 2,
+      byChange: changes,
+      unknown
+    });
+  }
+  const { a4, a5 } = typesOf(await readRawRows(store, table));
+  assert.deepStrictEqual([a4, a5], ["Webda/V3Animal", "Webda/V3Animal"]);
+
   // A row written by Webda 4 through the repository: only its __type is rewritten
   await (V3Animal as any).getRepository().create({ uuid: "e1", name: "envelope" });
   const envelope = (await readRawRows(store, table)).e1;
@@ -382,7 +419,7 @@ export async function checkLegacyTypeMigration(harness: LegacyTypesHarness): Pro
     scanned: expected.scanned + 1,
     updated: 1,
     byChange: { "V3Animal → Webda/V3Animal": 1 },
-    unknown: expected.unknown
+    unknown
   });
   assert.deepStrictEqual((await readRawRows(store, table)).e1, envelope, "only the __type changed, back to current");
   const loaded: any = await (V3Animal as any).ref("e1").get();
@@ -492,14 +529,14 @@ export async function checkLegacyTypeStartup(harness: LegacyTypesHarness): Promi
     const summary = (await store.checkStoredTypes())!;
     assert.deepStrictEqual(
       { legacy: summary.legacy, untyped: summary.untyped, unknown: summary.unknown, truncated: summary.truncated },
-      { legacy: 7, untyped: 1, unknown: 1, truncated: false }
+      { legacy: 6, untyped: 2, unknown: 1, truncated: false }
     );
     assert.strictEqual(warnings.length, 1, warnings.join("\n"));
     for (const part of [
       "'V3Animal' → Webda/V3Animal: 1",
-      "untyped → Webda/V3Animal: 1",
+      "untyped, model not known: 1",
       "'Flora' → Webda/V3Plant: 1",
-      "'UuidModel' → Webda/V3Animal: 1",
+      "'UuidModel', model not known: 1",
       "unknown 'Gone/Model': 1",
       "webda migrate"
     ]) {

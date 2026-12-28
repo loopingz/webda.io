@@ -3,6 +3,7 @@ import * as WebdaError from "../errors/errors.js";
 
 import {
   registerRepository,
+  type AbstractRepository,
   type AggregationOptions,
   type Model,
   type ModelClass,
@@ -35,6 +36,7 @@ import {
   MigrationAlreadyRunning,
   migrationTotals,
   scanRawRows,
+  classifyRow,
   summarizeStoredTypes,
   MigrationUnsupported,
   toMigrationProgress,
@@ -42,10 +44,12 @@ import {
   type MigrationLease,
   type MigrationOptions,
   type MigrationPatcher,
+  RawRowNotFound,
   type MigrationProgress,
   type MigrationReport,
   type RawPage,
   type RawPatch,
+  type RawRow,
   type RawTable,
   type StoredTypeCounts,
   type TypeCheckSummary
@@ -399,6 +403,8 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
   _modelMetadatas: Map<string, ModelMetadata> = new Map();
   /** Store the manager hierarchy with their depth */
   _modelsHierarchy: { [key: string]: number } = {};
+  /** Models no store lists, served by this one: set on the `Registry` by {@link computeStores} */
+  _fallbackModels: ModelClass[] = [];
   /** MigrationStore currently wrapping this store as source or target */
   _migratedBy?: Store;
 
@@ -502,6 +508,10 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
       useLog("DEBUG", `${useModelId(model)} using store ${currentStore.getName()}`);
     }
 
+    for (const store of stores) {
+      store._fallbackModels = (storeModels.get(store) ?? []).filter(model => store.handleModel(model) < 0);
+    }
+
     // Store routing validation (R4 level + R5)
     const app = useApplication();
     const diagnostics = checkRelations(app.getModels(), {
@@ -522,10 +532,10 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
       logDiagnostic(d);
     }
 
-    // Unrelated models whose natural keys share a keyspace overwrite each other
+    // Unrelated models whose natural keys share a keyspace take the keys of each other
     for (const [store, storedModels] of storeModels) {
       for (const collision of store.checkKeys(storedModels)) {
-        const message = `Store ${store.getName()}: ${collision.models.join(", ")} share the keyspace "${collision.keyspace}" with natural primary keys: equal keys overwrite each other (create fails with "Already exists", get returns the other model). Route them to separate stores.`;
+        const message = `Store ${store.getName()}: ${collision.models.join(", ")} share the keyspace "${collision.keyspace}" with natural primary keys: an object cannot be created under a key another model uses ("Already exists"). Route them to separate stores.`;
         if (Store.loggedKeyCollisions.has(message)) continue;
         Store.loggedKeyCollisions.add(message);
         useLog("WARN", message);
@@ -626,7 +636,8 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
    */
   getQueryMonitorOptions(): QueryMonitorOptions {
     return {
-      onQuery: info => this.onQueryExecuted(info)
+      onQuery: info => this.onQueryExecuted(info),
+      warn: message => this.log("WARN", message)
     };
   }
 
@@ -735,6 +746,57 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
    */
   getModels(): ModelClass[] {
     return this._models;
+  }
+
+  /**
+   * Models whose objects this store keeps: the ones it lists, their subclasses, and the ones falling back to it
+   * @returns the models known to the application
+   */
+  getServedModels(): ModelClass[] {
+    const listed = Object.keys(this._modelsHierarchy ?? {}).flatMap(id => {
+      try {
+        return [useModel(id) as unknown as ModelClass];
+      } catch {
+        return [];
+      }
+    });
+    return [...new Set([...listed.filter(Boolean), ...(this._fallbackModels ?? [])])];
+  }
+
+  /**
+   * Whether a row whose type is not known can be given to a model
+   *
+   * The key of the row must be the one the model computes from its fields, and every attribute the model requires must
+   * be there. In a table where the framework keeps records, no other model of the table may recognize the row: a
+   * record holding an identity or a token must not become the one of the application.
+   * @param model - the model
+   * @param row - the row
+   * @param models - the models keeping their rows in the table
+   * @returns true when the row is recognized
+   */
+  protected recognizesRow(model: ModelClass, row: RawRow, models: ModelClass[]): boolean {
+    const data = row.data.$serializer ? row.data.value : row.data;
+    const matches = (candidate: ModelClass) => {
+      const { PrimaryKey, Schemas } = useModelMetadata(candidate);
+      const required: string[] = (Schemas?.Stored as any)?.required ?? [];
+      return (
+        PrimaryKey.length > 0 &&
+        [...PrimaryKey, ...required].every(field => data?.[field] !== undefined && data[field] !== null) &&
+        (this.getRepository(candidate) as unknown as AbstractRepository<any>).isKeyOf(data, row.key)
+      );
+    };
+    if (!matches(model)) {
+      return false;
+    }
+    const framework = models.some(shared => {
+      const { Identifier, Import } = useModelMetadata(shared);
+      return (shared as any).StorageNamespace || (Identifier.startsWith("Webda/") && Import);
+    });
+    return (
+      !framework ||
+      // An object of the model is one of its ancestors too
+      !models.some(other => other !== model && !((model as any).prototype instanceof (other as any)) && matches(other))
+    );
   }
 
   /**
@@ -1019,7 +1081,10 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
             // A runner that lost its lease stops here, before writing
             await this.renewMigrationLease(lease);
             for (const { key, patch } of patches) {
-              await this.rawPatch(table.name, key, patch);
+              await this.rawPatch(table.name, key, patch).catch(err => {
+                // Deleted since the page was read: nothing left to write
+                if (!(err instanceof RawRowNotFound)) throw err;
+              });
             }
           }
           token = page.continuationToken;
@@ -1054,17 +1119,41 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
 
   /**
    * Patcher of the built-in `types` migration: untyped rows get the table root identifier, legacy types their
-   * current identifier; unknown, ambiguous and unreadable rows are counted and left as they are
+   * current identifier; unknown, ambiguous and unreadable rows are counted and left as they are, and so are the
+   * untyped rows of a table shared by several models, unless the model is named and recognizes them
+   * @param untypedModel - identifier of the model of the untyped rows of the shared tables
    * @returns the patcher
+   * @throws CodeError UNKNOWN_UNTYPED_MODEL when no shared table keeps the model
    */
-  protected typesPatcher(): MigrationPatcher {
-    const roots = new Map((this.getRawTables() ?? []).map(table => [table.name, table.root]));
+  protected typesPatcher(untypedModel?: string): MigrationPatcher {
+    const tables = this.getRawTables() ?? [];
+    const named = untypedModel
+      ? tables
+          .filter(({ models }) => models && models.length > 1)
+          .flatMap(({ models }) => models!)
+          .find(model => useModelId(model) === untypedModel)
+      : undefined;
+    if (untypedModel && !named) {
+      throw new WebdaError.CodeError(
+        "UNKNOWN_UNTYPED_MODEL",
+        `${untypedModel} is not one of the models sharing a collection of ${this.getName()}: run the command on ` +
+          "the store that keeps it"
+      );
+    }
     return (row, context) => {
       if (row.unreadable) {
         context.unknown(UNREADABLE);
         return undefined;
       }
-      const type = classifyStoredType(row.data.__type, roots.get(row.table));
+      const table = tables.find(({ name }) => name === row.table);
+      const type = classifyRow(row.data.__type, table);
+      if (type.kind === "unowned" && named && table!.models!.includes(named)) {
+        const owned = classifyStoredType(row.data.__type, named);
+        if (owned.to === untypedModel && this.recognizesRow(named, row, table!.models!)) {
+          context.change(owned.from, owned.to!);
+          return { __type: owned.to };
+        }
+      }
       switch (type.kind) {
         case "legacy":
         case "untyped":
@@ -1073,6 +1162,7 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
           return { __type: type.to };
         case "unknown":
         case "ambiguous":
+        case "unowned":
           context.unknown(type.from);
           return undefined;
         default:
@@ -1085,11 +1175,11 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
    * Rewrite the Webda 3 types of every row to the current identifiers (the built-in `types` migration)
    *
    * Stores with a native bulk update override this method and return the same report.
-   * @param options - batch size, dry run, lease duration
+   * @param options - batch size, dry run, lease duration, model of the untyped rows
    * @returns the report
    */
   async migrateTypes(options: MigrationOptions = {}): Promise<MigrationReport> {
-    return this.migration("types", this.typesPatcher(), options);
+    return this.migration("types", this.typesPatcher(options.untypedModel), options);
   }
 
   /**
@@ -1131,12 +1221,7 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
     }
     const maxRows = options?.maxRows ?? DEFAULT_TYPE_CHECK_ROWS;
     const counts = await this.countStoredTypes(maxRows);
-    const summary = summarizeStoredTypes(
-      this.getName(),
-      counts,
-      new Map(tables.map(table => [table.name, table.root])),
-      maxRows
-    );
+    const summary = summarizeStoredTypes(this.getName(), counts, tables, maxRows);
     if (summary.message) {
       this.log("WARN", summary.message);
     }
@@ -1151,25 +1236,51 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
    * @param dryRun - count, write nothing
    * @param batch - rows per page
    * @param allowUnknown - exit with 0 even when rows keep an unknown or ambiguous type
+   * @param untypedModel - identifier of the model of the untyped rows of the tables shared by several models: what it
+   *   would change is printed, and nothing is written without `confirmUntyped`
+   * @param confirmUntyped - give the model to the rows it recognizes
    * @returns the exit code
    */
   async migrateCommand(
     dryRun: boolean = false,
     batch: number = DEFAULT_MIGRATION_BATCH,
-    allowUnknown: boolean = false
+    allowUnknown: boolean = false,
+    untypedModel?: string,
+    confirmUntyped: boolean = false
   ): Promise<number> {
     if (!this.getRawTables()) {
       this.log("WARN", `Store ${this.getName()} cannot run migrations yet: skipped`);
       return 0;
     }
-    const report = await this.migrateTypes({ dryRun: !!dryRun, batchSize: Number(batch) || DEFAULT_MIGRATION_BATCH });
+    const options: MigrationOptions = {
+      batchSize: Number(batch) || DEFAULT_MIGRATION_BATCH,
+      ...(untypedModel ? { untypedModel } : {})
+    };
+    const preview = !!dryRun || !!untypedModel;
+    let report = await this.migrateTypes({ ...options, dryRun: preview });
     useOutput(formatMigrationReport(report));
+    if (preview && !dryRun) {
+      if (confirmUntyped) {
+        report = await this.migrateTypes({ ...options, dryRun: false });
+        useOutput(formatMigrationReport(report));
+      } else {
+        this.log(
+          "WARN",
+          `Nothing was written: check that the rows above are objects of ${untypedModel}, as a wrong type cannot be ` +
+            "undone, then run the command again with --confirm-untyped"
+        );
+      }
+    }
     const unknown = migrationTotals(report).unknown;
     if (unknown > 0 && !allowUnknown) {
       this.log(
         "ERROR",
         `${unknown} rows of ${this.getName()} keep an unknown or ambiguous type: declare a @WebdaAlias on the ` +
-          "model they belong to, or pass --allow-unknown"
+          "model they belong to, or pass --allow-unknown" +
+          (this.getRawTables()!.some(({ models }) => models && models.length > 1)
+            ? ". The untyped rows of a storage shared by several models stay readable by key: preview the ones a model " +
+              "recognizes with --untyped-model"
+            : "")
       );
       return 1;
     }
@@ -1205,7 +1316,7 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
    *
    * A model and its subclasses share a keyspace on purpose. Two unrelated models with natural keys (anything but
    * a generated `uuid`) do not see each other: a `Tag` slug equal to a `Post` slug is the same storage key, so
-   * creating the second fails and reading it returns the first.
+   * creating the second fails.
    * @param models - the models routed to this store, fallback models included
    * @returns the colliding keyspaces
    */
@@ -1214,8 +1325,8 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
     for (const model of models) {
       const meta = useModelMetadata(model);
       if (!meta || !Array.isArray(meta.PrimaryKey)) continue;
-      // The framework models key on values nobody picks (token hashes, prefixed denylist entries, provider uids,
-      // random OAuth codes): they fall back to the Registry together in most applications and do not collide
+      // The framework keeps its records whatever the keys of the application ones (see `StorageNamespace`), and its
+      // models do not collide together
       if (meta.Identifier.startsWith("Webda/")) continue;
       entries.push({
         Identifier: meta.Identifier,

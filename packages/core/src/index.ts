@@ -49,6 +49,10 @@ export {
   acceptedTypes,
   belongsToModel,
   ModelNotFoundError,
+  ReservedKeyError,
+  UnknownStoredTypeError,
+  SECOND_KEY_PREFIX,
+  secondKeyPrefix,
   InvalidKeyError,
   MAX_KEY_LENGTH
 } from "@webda/models";

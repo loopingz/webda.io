@@ -7,9 +7,12 @@ import * as k8s from "@kubernetes/client-node";
 import * as WebdaQL from "@webda/ql";
 import {
   checkAggregation,
+  checkConditionalWrites,
   checkCount,
   checkCreateWithoutPrimaryKey,
   checkCompareAndSet,
+  checkModelIsolation,
+  checkStoredTypes,
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
@@ -207,7 +210,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     );
     assert.throws(() => repo.parseUID("x.y.z"), /Invalid UID/);
     // The separator inside a value is escaped, which is not a Kubernetes name: the write is refused
-    await assert.rejects(() => repo.create(new Row({ a: "x.1", b: "y" })), /Invalid key 'x%2E1.y'/);
+    await assert.rejects(() => repo.create(new Row({ a: "x.1", b: "y" })), /Invalid primary key/);
     // Nor is a resource named with the fields joined the one of the key: names have no former form
     await resources.create({
       apiVersion: `${GROUP}/v1`,
@@ -215,7 +218,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
       metadata: { name: "x.1.y" },
       spec: { a: "x.1", b: "y" }
     } as any);
-    await assert.rejects(() => repo.get({ a: "x.1", b: "y" }), /Invalid key/);
+    await assert.rejects(() => repo.get({ a: "x.1", b: "y" }), /Invalid primary key/);
     const former: any[] = [];
     for await (const entry of repo.formerUIDs()) former.push(entry);
     assert.deepStrictEqual(former, []);
@@ -260,6 +263,53 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
   @test
   async aggregationConformance() {
     await checkAggregation(this.repository(Item) as any, { native: false });
+  }
+
+  @test({ timeout: 30000 })
+  async conditionalWrites() {
+    // Status and spec are two resources of the API: a condition covers the one it is written with
+    for (const options of [{}, { statusFields: ["counter"], labelFields: ["note"] }]) {
+      await checkConditionalWrites(this.repository(Item, { ...options, maxRetries: 20 }) as any, {
+        data: index => ({ uuid: `cond${index}` })
+      });
+      this.api.resources.clear();
+    }
+  }
+
+  @test
+  async modelIsolation() {
+    /** A model sharing the resources without extending the other one */
+    class Other extends Item {
+      static Metadata = { Identifier: "Test/Other", Subclasses: [] as any[] };
+    }
+    await checkModelIsolation(this.repo as any, this.repository(Other) as any, {
+      data: index => ({ uuid: `iso${index}` })
+    });
+    await checkStoredTypes(
+      this.repo as any,
+      {
+        seed: async (name, { uuid, __type, ...spec }) => {
+          await this.repo.create({ uuid });
+          const resource = this.stored(name);
+          Object.assign(resource, { spec });
+          resource.metadata.labels = {};
+          resource.metadata.annotations = __type === undefined ? {} : { "webda.io/model": __type };
+        },
+        type: async name => this.stored(name).metadata.annotations["webda.io/model"]
+      },
+      { data: index => ({ uuid: `type${index}` }) }
+    );
+  }
+
+  @test
+  async storedTypeOfAFailingServer() {
+    const repository: any = this.repository(Item);
+    repository.resources = {
+      get: async () => {
+        throw new Error("Unavailable");
+      }
+    };
+    await assert.rejects(() => repository.storedTypeAt("x"), /Unavailable/);
   }
 
   @test
@@ -667,6 +717,9 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
       (err: any) => err instanceof StoreNotFoundError && /items/.test(err.message)
     );
 
+    // Deleting a missing object is a no-op, unless a condition was expected to hold
+    await repo.delete("missing");
+    await assert.rejects(() => repo.delete("missing", "count", 2), UpdateConditionFailError);
     // Deleted by someone else between the condition check and the delete
     this.api.failures = [{ method: "DELETE", code: 404 }];
     await assert.rejects(() => repo.delete("bare", "count", 2), UpdateConditionFailError);
@@ -1009,7 +1062,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
         () =>
           (rawRepo as any).write(
             { metadata: { name: "u1", labels: {}, annotations: {} }, spec: {}, status: { _mfaAttempts: 0 } },
-            { uuid: "u1", _mfaAttempts: 1 }
+            { uuid: "u1", email: "changed@webda.io", _mfaAttempts: 1 }
           ),
         /status 500/
       );

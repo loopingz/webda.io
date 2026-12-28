@@ -88,7 +88,7 @@ const PERSISTENCE_ESCAPE = "\0";
  * Encode one entry as a line of the persistence file: the key, a tab, the stored JSON text
  *
  * A key that would end the line or the field is written as a JSON string after a NUL character, and so is a value
- * holding a line feed, after a second one. An earlier version reads such a line as an entry of another key and
+ * holding a tab or a line feed, after a second one. An earlier version reads such a line as an entry of another key and
  * writes it back as it is.
  * @param key - the storage key
  * @param value - the stored value
@@ -97,7 +97,7 @@ const PERSISTENCE_ESCAPE = "\0";
  */
 export function encodePersistedEntry(key: string, value: unknown, first: boolean = false): string {
   const text = typeof value === "string" ? value : (JSON.stringify(value) ?? "null");
-  if (text.includes("\n")) {
+  if (/[\t\n]/.test(text)) {
     return `${PERSISTENCE_ESCAPE}${PERSISTENCE_ESCAPE}${JSON.stringify(key)}\t${JSON.stringify(text)}\n`;
   }
   const plain = key !== "" && !/[\t\n]/.test(key) && !key.startsWith(PERSISTENCE_ESCAPE);
@@ -108,7 +108,7 @@ export function encodePersistedEntry(key: string, value: unknown, first: boolean
  * Decode a line written by {@link encodePersistedEntry}, or by an earlier version
  *
  * Earlier versions did not escape their keys: a line without a key or without a tab is the fragment of a key holding
- * a line feed.
+ * a line feed, and the key of a line with several tabs goes to the last one, since JSON text holds none.
  * @param line - the line, without its line feed
  * @returns the key and the stored value, undefined when the line is not an entry
  */
@@ -120,7 +120,10 @@ export function decodePersistedEntry(line: string): [string, string] | undefined
   const key = line.substring(0, tab);
   const value = line.substring(tab + 1);
   if (!key.startsWith(PERSISTENCE_ESCAPE)) {
-    return [key, value];
+    const last = line.lastIndexOf("\t");
+    return last > tab && line.startsWith("{", last + 1)
+      ? [line.substring(0, last), line.substring(last + 1)]
+      : [key, value];
   }
   const escapedValue = key.startsWith(PERSISTENCE_ESCAPE, 1);
   try {
@@ -612,7 +615,7 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    * @override
    */
   getRawTables(): RawTable[] {
-    return [{ name: this.getName(), root: this.getTableRoot() }];
+    return [{ name: this.getName(), root: this.getTableRoot(), models: this.getServedModels() }];
   }
 
   /**
@@ -636,6 +639,8 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    * @param dryRun - only count the rows to migrate, write nothing
    * @param batch - rows per page
    * @param allowUnknown - exit with 0 even when rows keep an unknown or ambiguous type
+   * @param untypedModel - model of the untyped rows of a storage shared by several models
+   * @param confirmUntyped - write this model on the rows it recognizes, only print them otherwise
    * @returns the exit code
    */
   @Command("migrate", {
@@ -648,8 +653,12 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
     /** @description Rows per page */
     batch: number = 500,
     /** @description Exit with 0 even when rows keep an unknown or ambiguous type */
-    allowUnknown: boolean = false
+    allowUnknown: boolean = false,
+    /** @description Model of the rows without type, in a storage shared by several models: only print what it would do */
+    untypedModel?: string,
+    /** @description Write the model given by --untyped-model on the rows it recognizes */
+    confirmUntyped: boolean = false
   ): Promise<number> {
-    return this.migrateCommand(dryRun, batch, allowUnknown);
+    return this.migrateCommand(dryRun, batch, allowUnknown, untypedModel, confirmUntyped);
   }
 }

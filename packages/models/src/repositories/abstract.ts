@@ -25,9 +25,10 @@ import type {
   MetricSpec
 } from "../aggregation.js";
 import { ModelTypeResolver, useTypeResolver, WEBDA3_ROOT_IDENTIFIER } from "../types-resolver.js";
+import { SECOND_KEY, secondKey, secondKeyPrefix } from "./secondkey.js";
 import { isServerOnlyPath, serverOnlySchemas } from "../visibility.js";
 import { getTimestamps } from "../timestamps.js";
-import { assertKeyLength, assertKeyValue } from "../errors.js";
+import { assertKeyLength, assertKeyValue, UnknownStoredTypeError } from "../errors.js";
 import { scanBudget } from "./scanbudget.js";
 import type { QueryExecutionInfo, QueryMonitorOptions, QueryOperation } from "./monitoring.js";
 
@@ -35,6 +36,11 @@ import type { QueryExecutionInfo, QueryMonitorOptions, QueryOperation } from "./
  * Set by `locate()` on a key that has two possible storage entries: the record found, if any
  */
 const LOCATED = Symbol("Located record");
+
+/**
+ * Attempts to store a record once when it is created by several callers at the same time
+ */
+export const CREATE_ATTEMPTS = 5;
 
 /**
  * Base repository implementation providing shared logic for key management,
@@ -180,6 +186,271 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
   }
 
   /**
+   * Whether an operation by key reaches a stored row: a row of this model, or one whose type tells no model (see
+   * {@link undeterminedTypes}). Only the record of another model is not found.
+   * @param stored - the stored `__type`, undefined for an untyped row
+   * @returns true when the row is reachable
+   */
+  reachesRow(stored?: string): boolean {
+    return this.belongsToModel(stored) || this.typeResolver().isUndetermined(stored);
+  }
+
+  /**
+   * The type stored under a key, whatever the model of the row
+   *
+   * A store which does not override it only tells the rows it reaches from the missing ones.
+   * @param primaryKey - the key, or an object holding the key fields
+   * @returns the stored type, null for an untyped row, undefined when nothing is stored under the key
+   */
+  async storedTypeAt(primaryKey: any): Promise<string | null | undefined> {
+    return (await this.exists(primaryKey)) ? ((this.model as any)?.Metadata?.Identifier ?? null) : undefined;
+  }
+
+  /**
+   * Whether a composite key may have two storage entries, see {@link locate}: false for a store keeping its fields
+   * apart, or accepting one form only
+   */
+  protected readonly formerKeys: boolean = true;
+
+  /**
+   * What the storage holds for a key: its own row, else a row that may be in its place
+   * @param primaryKey - the key, or an object holding the key fields
+   * @returns undefined for nothing, else the stored type, and whether the row is stored for this very key
+   */
+  async rowOf(primaryKey: any): Promise<{ type: string | null; own: boolean } | undefined> {
+    const key: any = this.getPrimaryKey(primaryKey);
+    const former = this.formerKeys ? this.formerUID(key) : undefined;
+    if (former === undefined) {
+      const type = await this.storedTypeAt(primaryKey);
+      return type === undefined ? undefined : { type, own: true };
+    }
+    let unknown: { type: string | null; own: boolean } | undefined;
+    let other: { type: string | null; own: boolean } | undefined;
+    for (const uid of [former, key.toString()]) {
+      const at = this.keyStoredAt(key, uid);
+      const entry = await this.entryAt(at);
+      if (!entry) {
+        continue;
+      }
+      const type = entry.record ? ((await this.storedTypeAt(at)) ?? null) : entry.type!;
+      if (entry.record && this.isStoredKey(entry.record, key) && this.reachesRow(type ?? undefined)) {
+        return { type, own: true };
+      }
+      if (type && this.unknownTypeError(type, key)) {
+        // Its fields cannot be read: it may be the record of this key
+        unknown ??= { type, own: true };
+      }
+      other ??= { type, own: false };
+    }
+    return unknown ?? other;
+  }
+
+  /**
+   * Read a storage entry: its record, or the type of a row this model does not reach
+   *
+   * The two are read apart. A type of this model after a record that was not found is the one of a record written in
+   * between: the entry is read again.
+   * @param at - a key addressing the entry
+   * @returns undefined for an empty entry, or one that keeps changing: a write then finds out
+   */
+  protected async entryAt(at: any): Promise<{ record?: any; type?: string | null } | undefined> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return { record: await this.readEntry(at) };
+      } catch (err) {
+        if (!(err instanceof ModelNotFoundError)) throw err;
+      }
+      const type = await this.storedTypeAt(at);
+      if (type === undefined) {
+        return undefined;
+      }
+      if (!this.reachesRow(type ?? undefined)) {
+        return { type };
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Remove the row of a key if it still has the given type, whatever its model: only for a second key, which nothing
+   * but the framework uses
+   * @param _primaryKey - the key
+   * @param _type - the type found, null for an untyped row
+   */
+  async discardRow(_primaryKey: any, _type: string | null): Promise<void> {}
+
+  /**
+   * Whether a stored type names this model for sure: an untyped row, or one typed as the Webda 3 base model, does not
+   * @param stored - the stored `__type`
+   * @returns true when the type is one of this model
+   */
+  namesModel(stored: string | null): boolean {
+    const resolver = this.typeResolver();
+    return !resolver.isUndetermined(stored) && resolver.belongsToModel(this.model, stored);
+  }
+
+  /**
+   * The error to answer when the application does not know the type of a row, which is then not a missing one
+   * @param stored - the stored type
+   * @param primaryKey - the key of the row
+   * @returns the error, undefined when the type is absent or the one of a model
+   */
+  unknownTypeError(stored: string | null, primaryKey: any): UnknownStoredTypeError | undefined {
+    const resolver = this.typeResolver();
+    // Without application, the resolver only knows this model: another type is the one of a neighbour
+    if (resolver.exactOnly || resolver.isUndetermined(stored)) {
+      return undefined;
+    }
+    const { model, candidates } = resolver.resolve(stored!);
+    return model ? undefined : new UnknownStoredTypeError(String(this.getPrimaryKey(primaryKey)), stored!, candidates);
+  }
+
+  /**
+   * The type a row keeps when it is written over: a row whose type tells no model stays as it is, as nothing proves
+   * it is one of this model
+   * @param stored - the stored type, null or undefined for an untyped row
+   * @param declared - the type of the object written, undefined for plain data
+   * @returns the type to store, undefined for none
+   */
+  protected writtenType(stored: string | null | undefined, declared?: string): string | undefined {
+    if (this.typeResolver().isUndetermined(stored)) {
+      return stored ?? undefined;
+    }
+    return declared ?? this.legacyTypeRewrites()[stored!.toLowerCase()] ?? stored!;
+  }
+
+  /**
+   * Stored types that tell no model, for stores checking the row of a key in their query language
+   *
+   * Such a row was written by an earlier version. Any model may have, so each one still reaches it by key, and the
+   * queries of the table root alone list it.
+   * @returns the types, the empty one included
+   */
+  protected undeterminedTypes(): string[] {
+    const names = [WEBDA3_ROOT_IDENTIFIER, "CoreModel"].flatMap(name => [name, name.toLowerCase()]);
+    return ["", ...names.filter(name => this.typeResolver().isUndetermined(name))];
+  }
+
+  /**
+   * Whether the store can keep a record of its framework models under a second key, see {@link secondKeyView}
+   */
+  protected readonly secondKeys: boolean = true;
+
+  /**
+   * View of this repository addressing its records by their second key: the one of a framework record whose own key is
+   * taken by a record of the application (see `StorageNamespace`)
+   * @returns the view, undefined for a model without namespace
+   */
+  secondKeyView(): this | undefined {
+    const prefix = secondKeyPrefix(this.model);
+    if (!prefix || !this.secondKeys) {
+      return undefined;
+    }
+    const view = Object.create(this);
+    view.getPrimaryKey = (object: any): any => {
+      if (object?.[SECOND_KEY]) {
+        return object;
+      }
+      const key: any = this.getPrimaryKey(object, true);
+      // Built on the fields: the entry a composite key is found at depends on what else is stored
+      const own =
+        this.pks.length === 1
+          ? key.toString()
+          : encodePrimaryKey(
+              this.pks.map(pk => key[pk]),
+              this.separator
+            );
+      const uid = secondKey(prefix, own);
+      return Object.defineProperties(Object.fromEntries(this.pks.map(pk => [pk, key[pk]])), {
+        [SECOND_KEY]: { value: true },
+        [WEBDA_LEGACY_UID]: { value: uid },
+        toString: { value: () => uid }
+      });
+    };
+    return view;
+  }
+
+  /**
+   * The type to store for an object given to a write: the one of its class. Plain data has none, and neither has an
+   * object outside of this model family: the row then keeps its stored type. A `__type` found on the object is never
+   * read, as its fields may come from a client.
+   * @param item - the object to write
+   * @returns the model identifier, undefined when the object does not tell
+   */
+  protected declaredType(item: any): string | undefined {
+    const clazz = Object.getPrototypeOf(Object(item))?.constructor;
+    if (!clazz || clazz === Object) {
+      return undefined;
+    }
+    const identifier = this.typeResolver().getIdentifier(clazz) ?? clazz.Metadata?.Identifier;
+    return identifier && this.belongsToModel(identifier) ? identifier : undefined;
+  }
+
+  /**
+   * Fields to write from the data of a caller: `__type`, the stored class of a row, is written by the repository only
+   * @param data - the data of the caller, left as given
+   * @returns the data without `__type`
+   */
+  protected withoutType<O>(data: O): O {
+    if (!data || !Object.prototype.propertyIsEnumerable.call(data, "__type")) {
+      return data;
+    }
+    const { __type, ...fields } = data as any;
+    return fields;
+  }
+
+  /**
+   * Whether a write condition holds, for stores checking it in memory. An `undefined` or `null` expected value means
+   * the field is absent; a date matches its stored form.
+   * @param item - the stored object
+   * @param field - the field to check, dotted for a nested one
+   * @param expected - the expected value
+   * @returns true when the condition holds
+   */
+  protected matchesCondition(item: any, field: string, expected: any): boolean {
+    let value = item;
+    for (const segment of field.split(".")) {
+      value = value === undefined || value === null ? undefined : value[segment];
+    }
+    const plain = (v: any) => (v instanceof Date ? v.toISOString() : (v ?? undefined));
+    return plain(value) === plain(expected);
+  }
+
+  /**
+   * Whether the write condition of a collection item holds, for stores checking it in memory
+   *
+   * No condition is given when both the field and the value are undefined. Without a field, the value is compared to
+   * the item itself (a collection of strings). A condition never holds without the index of an existing item: there
+   * is nothing to compare when appending.
+   * @param items - the stored collection
+   * @param index - the index of the item
+   * @param field - the field of the item to check
+   * @param expected - the expected value
+   * @returns true when the condition holds or none is given
+   */
+  protected matchesItemCondition(items: any, index: number | undefined, field: any, expected: any): boolean {
+    if (!this.hasItemCondition(field, expected)) {
+      return true;
+    }
+    if (!Array.isArray(items) || index === undefined || !(index in items)) {
+      return false;
+    }
+    return field === undefined || field === null
+      ? this.matchesCondition({ item: items[index] }, "item", expected)
+      : this.matchesCondition(items[index], String(field), expected);
+  }
+
+  /**
+   * Whether a collection write carries a condition
+   * @param field - the field of the item to check
+   * @param expected - the expected value
+   * @returns false when neither is given
+   */
+  protected hasItemCondition(field: any, expected: any): boolean {
+    return (field !== undefined && field !== null) || (expected !== undefined && expected !== null);
+  }
+
+  /**
    * Stored types naming a strict ancestor of the table root (e.g. `UuidModel` in a table of an application model),
    * for stores filtering in their query language: such rows belong to the table root, like untyped rows
    * @returns the types, empty when the table root is unknown or this model does not own the untyped rows
@@ -230,7 +501,8 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
       ? (resolver.getIdentifier(this.tableRoot) ?? (this.tableRoot as any).Metadata?.Identifier)
       : undefined;
     if (rootIdentifier) {
-      for (const name of this.tableRootAncestorTypes()) {
+      // A type which tells no model is kept: nothing proves the row is one of the table root
+      for (const name of this.tableRootAncestorTypes().filter(type => !resolver.isUndetermined(type))) {
         rewrites[name.toLowerCase()] = rootIdentifier;
       }
     }
@@ -256,7 +528,7 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     if (data instanceof this.model) {
       return data as InstanceType<T>;
     }
-    let input: any = data;
+    let input: any = this.withoutType(data);
     if (input && this.pks.some(k => k in input && (input[k] === undefined || input[k] === null))) {
       input = { ...input };
       for (const k of this.pks) {
@@ -269,12 +541,10 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     // constructors ignore their arguments (only RegistryEntry and a few others
     // assign them), so `new this.model(data)` alone would drop the fields.
     const item = new this.model(input) as InstanceType<T>;
-    if (input && input !== item) {
-      if (typeof (item as any).load === "function") {
-        (item as any).load(input);
-      } else {
-        Object.assign(item as any, input);
-      }
+    if (typeof (item as any).load === "function") {
+      (item as any).load(input);
+    } else {
+      Object.assign(item as any, input);
     }
     return item;
   }
@@ -363,6 +633,17 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
   }
 
   /**
+   * Whether a storage key is a string form, former or current, of the key of an object
+   * @param object - the object
+   * @param uid - the storage key
+   * @returns true when it is
+   */
+  isKeyOf(object: any, uid: string): boolean {
+    const key: any = this.getPrimaryKey(object, true);
+    return key.toString() === uid || (this.formerKeys && this.formerUID(key) === uid);
+  }
+
+  /**
    * Whether an object found in the storage is the one of a key: two keys may share a former string form
    * @param object - the object stored
    * @param key - the primary key looked for
@@ -398,6 +679,26 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
   }
 
   /**
+   * What an entry holds for {@link chooseStorageKey} when the record of the key is not found there: the record of
+   * another model takes the entry too
+   * @param type - the stored type, null for an untyped row, undefined for an empty entry
+   * @param key - the primary key
+   * @param create - whether the entry is the one of a record to create
+   * @returns false when the entry is taken, undefined when it is empty
+   * @throws UnknownStoredTypeError for a creation: a row of a type the application does not know may be the record
+   */
+  protected heldByAnother(type: string | null | undefined, key: any, create: boolean): false | undefined {
+    if (type === undefined) {
+      return undefined;
+    }
+    const unknown = create && this.unknownTypeError(type, key);
+    if (unknown) {
+      throw unknown;
+    }
+    return false;
+  }
+
+  /**
    * Find the storage entry of a primary key
    *
    * Every store calls it through {@link readAt}, {@link existsAt}, {@link createAt} and {@link writeAt} in its
@@ -410,21 +711,19 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
    */
   protected async locate(primaryKey: any, create: boolean = false): Promise<any> {
     const key: any = this.getPrimaryKey(primaryKey);
-    const former = this.formerUID(key);
+    const former = this.formerKeys ? this.formerUID(key) : undefined;
     if (former === undefined) {
       return primaryKey;
     }
     let record: any;
     const holds = async (uid: string): Promise<boolean | undefined> => {
-      try {
-        const stored = await this.readEntry(this.keyStoredAt(key, uid));
-        const own = this.isStoredKey(stored, key);
-        if (own) record = stored;
-        return own;
-      } catch (err) {
-        if (err instanceof ModelNotFoundError) return undefined;
-        throw err;
+      const entry = await this.entryAt(this.keyStoredAt(key, uid));
+      if (!entry?.record) {
+        return this.heldByAnother(entry?.type, key, create);
       }
+      const own = this.isStoredKey(entry.record, key);
+      if (own) record = entry.record;
+      return own;
     };
     const atFormer = await holds(former);
     const atCanonical = atFormer ? undefined : await holds(key.toString());
@@ -490,13 +789,56 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
   }
 
   /**
+   * {@link writeAt} for `compareAndSet`: a record that is not found does not hold the expected value
+   * @param primaryKey - the primary key
+   * @param set - the conditional write of the store
+   * @returns the result of the write, false when no entry can hold the record
+   */
+  protected async setAt(
+    primaryKey: any,
+    set: (located: any) => Promise<boolean | undefined>
+  ): Promise<boolean | undefined> {
+    try {
+      return await this.writeAt(primaryKey, set);
+    } catch (err) {
+      if (err instanceof ModelNotFoundError) return false;
+      throw err;
+    }
+  }
+
+  /**
    * {@link writeAt} for a new record: the write has to fail when the entry is taken
+   *
+   * Two callers may choose different entries, when the record of another key comes or goes meanwhile. Each one looks at
+   * the other entry once its record is written, so the last one to write sees both: it removes its own and starts
+   * again, until one record is left.
    * @param item - the record
    * @param write - the write of the store
    * @returns the result of the write
    */
   protected async createAt<R>(item: any, write: (located: any) => Promise<R>): Promise<R> {
-    return this.retryAt(item, write, true);
+    const key: any = this.getPrimaryKey(item);
+    for (let attempt = 0; attempt < CREATE_ATTEMPTS; attempt++) {
+      let at: any;
+      const result = await this.retryAt(
+        item,
+        located => {
+          at = located;
+          return write(located);
+        },
+        true
+      );
+      if (!at[LOCATED]) {
+        return result;
+      }
+      const uid = at.toString() === key.toString() ? this.formerUID(key)! : key.toString();
+      const twin = await this.entryAt(this.keyStoredAt(key, uid));
+      if (!twin?.record || !this.isStoredKey(twin.record, key)) {
+        return result;
+      }
+      await this.delete(at);
+    }
+    throw new Error(`Already exists: ${key}`);
   }
 
   /**
@@ -733,10 +1075,10 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
   async incrementAttribute<K extends PropertyPaths<InstanceType<T>>, L extends NumericPropertyPaths<InstanceType<T>>>(
     primaryKey: PK<InstanceType<T>, InstanceType<T>[typeof WEBDA_PRIMARY_KEY][number]>,
     info: L | { property: L; value?: number },
-    _conditionField?: K | null,
-    _condition?: any
+    conditionField?: K | null,
+    condition?: any
   ): Promise<void> {
-    await this.incrementAttributes(primaryKey, [info as any]);
+    await this.incrementAttributes(primaryKey, [info as any], conditionField, condition);
   }
 
   abstract incrementAttributes<

@@ -1,4 +1,4 @@
-import { InvalidKeyError, ModelNotFoundError } from "@webda/models";
+import { InvalidKeyError, ModelNotFoundError, ReservedKeyError } from "@webda/models";
 
 /**
  * Error with a code
@@ -268,11 +268,11 @@ export function isInvalidKey(err: unknown): err is InvalidKeyError {
 }
 
 /**
- * Whether an error carries an HTTP status meant for the client (a {@link HttpError}, a {@link ModelNotFoundError} or
- * the {@link InvalidKeyError} of a key no repository accepts)
+ * Whether an error carries an HTTP status meant for the client (a {@link HttpError}, a {@link ModelNotFoundError}, or
+ * the {@link InvalidKeyError} or {@link ReservedKeyError} of a key no repository accepts)
  * @param err - the error
  * @returns true for an HTTP error
  */
-export function isHttpError(err: unknown): err is HttpError | ModelNotFoundError | InvalidKeyError {
-  return err instanceof HttpError || err instanceof ModelNotFoundError || err instanceof InvalidKeyError;
+export function isHttpError(err: unknown): err is HttpError | ModelNotFoundError | InvalidKeyError | ReservedKeyError {
+  return [HttpError, ModelNotFoundError, InvalidKeyError, ReservedKeyError].some(type => err instanceof type);
 }

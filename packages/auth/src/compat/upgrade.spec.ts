@@ -414,6 +414,14 @@ class V3UpgradeTest extends EmailTest {
         (err: any) => err.code === "INVALID_CREDENTIALS"
       );
       assert.deepStrictEqual(JSON.parse(this.storage.get("victim3@x_email")), row);
+      // So is an ident that is not one of Webda 3
+      const current = { uuid: "victim4@x_email", __type: "Webda/Ident", providerUid: "victim4@x", provider: "email" };
+      this.write("victim4@x_email", current);
+      await assert.rejects(
+        () => this.op("Auth.Email.Login", { email: "victim4@x", password: "whatever1" }),
+        (err: any) => err.code === "INVALID_CREDENTIALS"
+      );
+      assert.deepStrictEqual(JSON.parse(this.storage.get("victim4@x_email")), current);
     } finally {
       this.auth.getParameters().identModel = "Webda/Ident";
     }

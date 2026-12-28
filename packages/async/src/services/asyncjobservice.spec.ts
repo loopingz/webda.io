@@ -448,6 +448,21 @@ class AsyncJobServiceTest extends AsyncTest {
   }
 
   @test
+  async findsJobsOfEveryModel() {
+    const service: any = this.getValidService();
+    await AsyncAction.create(<any>{ uuid: "job-plain" });
+    await AsyncWebdaAction.create(<any>{ uuid: "job-method" });
+    await AsyncOperationAction.create(<any>{ uuid: "job-operation" });
+    for (const uuid of ["job-plain", "job-method", "job-operation"]) {
+      assert.strictEqual((await (await service.findJob(uuid)).get()).uuid, uuid);
+      await service.postHook({ JOB_HOOK: "store", JOB_ID: uuid }, { status: "SUCCESS" });
+      assert.strictEqual((await (await service.findJob(uuid)).get()).status, "SUCCESS");
+    }
+    assert.strictEqual(await service.findJob("job-none"), undefined);
+    await assert.rejects(() => service.postHook({ JOB_HOOK: "store", JOB_ID: "job-none" }, {}), /Not found/);
+  }
+
+  @test
   async postHook() {
     const service = this.getValidService();
     const action = await AsyncAction.create(<any>{ uuid: "posthook", __secretKey: "plop" });

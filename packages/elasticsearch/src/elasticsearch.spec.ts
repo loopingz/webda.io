@@ -166,7 +166,7 @@ class ElasticSearchTest extends ElasticSearchBaseTest {
     assert.strictEqual(results.length, 1);
     assert.ok(results[0] instanceof this.SimpleUser);
     // Partial update on a model not indexed
-    await useRepository(this.User).incrementAttribute("user1", <any>"counter", 2);
+    await useRepository(this.User).incrementAttribute("user1", <any>{ property: "counter", value: 2 });
     await this.waitAsyncEnded();
     assert.ok(!(await this.service.exists("simpleusers", "user1")));
   }

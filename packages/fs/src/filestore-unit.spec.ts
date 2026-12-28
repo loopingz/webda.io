@@ -5,7 +5,7 @@ import * as path from "path";
 import * as os from "os";
 import { FileStore, FileStoreParameters } from "./filestore.service.js";
 import { MemoryRepository, runWithInstanceStorage } from "@webda/core";
-import { checkFormerKeys, JoinedKeyRecord } from "@webda/core/lib/test";
+import { checkFormerKeys, checkSharedFormerKeys, JoinedKeyRecord } from "@webda/core/lib/test";
 
 /**
  * Helper to create a FileStore instance with proper parameters,
@@ -318,7 +318,9 @@ class FileBackedMapTest {
     await runWithInstanceStorage({}, async () => {
       const file = (uid: string) => path.join(this.tmpDir, `${uid}.json`);
       const { storage } = this.joinedKeyRepository().repository;
-      await checkFormerKeys(new MemoryRepository(JoinedKeyRecord as any, ["first", "second"], undefined, storage), {
+      const build = (model: any): any => new MemoryRepository(model, ["first", "second"], undefined, storage);
+      await checkSharedFormerKeys(build);
+      await checkFormerKeys(build(JoinedKeyRecord), {
         write: async (uid, record) => fs.writeFileSync(file(uid), JSON.stringify(record)),
         has: async uid => fs.existsSync(file(uid))
       });

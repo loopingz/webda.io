@@ -8,6 +8,7 @@ import {
 } from "@webda/core";
 import {
   checkAggregation,
+  checkConditionalWrites,
   checkCount,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
@@ -824,6 +825,78 @@ export class RelationalRepositoryTest extends WebdaApplicationTest {
       data: () => ({ label: "x" }),
       readStored: async key => (await this.rows("rel_tag", `uuid = '${key}'`))[0]
     });
+  }
+
+  @test
+  async conditionalWrites() {
+    // One connection per statement or transaction: the writes started together are concurrent for the engine
+    const pool = new pg.Pool({ ...params.postgresqlServer, max: 4 });
+    const repo: any = this.repo(RelPost);
+    repo.clientSource = pool;
+    repo.transact = async (fn: any) => {
+      const connection = await pool.connect();
+      return runTransaction(connection, fn).finally(() => connection.release());
+    };
+    try {
+      await this.checkConditions(repo);
+    } finally {
+      await pool.end();
+    }
+  }
+
+  /**
+   * @param repo - the repository of the posts
+   */
+  async checkConditions(repo: any) {
+    await checkConditionalWrites(repo, {
+      attribute: "title",
+      removable: "meta",
+      counter: "views",
+      collection: "files"
+    });
+    // Collections held by a junction table
+    for (const uuid of ["t1", "t2", "t3"]) await this.insert("rel_tag", { uuid, label: uuid, __type: "Rel/Tag" });
+    await repo.create({ uuid: "tagged", title: "start", tags: ["t1", "t2"] });
+    const contended = (write: () => Promise<unknown>) =>
+      Promise.allSettled([write(), write(), write()]).then(all => all.filter(r => r.status === "fulfilled").length);
+    assert.strictEqual(await contended(() => repo.upsertItemToCollection("tagged", "tags", "t3", 0, "uuid", "t1")), 1);
+    assert.strictEqual(await contended(() => repo.deleteItemFromCollection("tagged", "tags", 0, "uuid", "t3")), 1);
+    await assert.rejects(() => repo.removeAttribute("tagged", "tags", "title", "other"), UpdateConditionFailError);
+    assert.deepStrictEqual(
+      (await repo.get("tagged")).tags.map((tag: any) => tag.toString()),
+      ["t2"]
+    );
+    await repo.removeAttribute("tagged", "tags", "title", "start");
+    await assert.rejects(() => repo.removeAttribute("missing", "tags"), StoreNotFoundError);
+  }
+
+  @test
+  async modelIsolation() {
+    // An animal and a pet owner are not a dog and a breeder: their rows are not found through these models
+    const animals: any = this.repo(RelAnimal);
+    const dogs: any = this.repo(RelDog);
+    await animals.create({ uuid: "cat", kind: "cat" });
+    await dogs.create({ uuid: "rex", kind: "dog" });
+    await assert.rejects(() => dogs.get("cat"), /Not found/);
+    assert.strictEqual(await dogs.exists("cat"), false);
+    assert.strictEqual(await animals.exists("rex"), true);
+    await assert.rejects(() => dogs.update({ uuid: "cat", kind: "x" }), UpdateConditionFailError);
+    await assert.rejects(() => dogs.patch("cat", { kind: "x" }), UpdateConditionFailError);
+    await assert.rejects(() => dogs.patch("cat", {}), UpdateConditionFailError);
+    await assert.rejects(() => dogs.removeAttribute("cat", "kind"), StoreNotFoundError);
+    await assert.rejects(() => dogs.create({ uuid: "cat" }), /Already exists/);
+    await dogs.delete("cat");
+    assert.strictEqual((await animals.get("cat")).kind, "cat");
+
+    const owners: any = this.repo(RelOwner);
+    const pets: any = this.repo(RelPet);
+    const kittens: any = this.repo(RelKitten);
+    await owners.create({ uuid: "o1", name: "owner" });
+    await pets.create({ uuid: "pet", name: "pet", owners: { o1: { uuid: "o1", since: 2020 } } });
+    await kittens.delete("pet");
+    await assert.rejects(() => kittens.removeAttribute("pet", "owners"), StoreNotFoundError);
+    await assert.rejects(() => kittens.incrementAttributes("pet", ["age"]));
+    assert.deepStrictEqual(Object.keys((await pets.get("pet")).owners), ["o1"]);
   }
 
   @test

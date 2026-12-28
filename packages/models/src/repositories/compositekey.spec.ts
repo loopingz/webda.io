@@ -1,11 +1,21 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
+import { setImmediate } from "node:timers/promises";
 import { Model } from "../model.model.js";
 import { ModelNotFoundError } from "../errors.js";
 import { JunctionLink } from "../relations.js";
 import { MemoryRepository } from "./memory.js";
 import { registerRepository } from "./hooks.js";
-import { checkFormerKeys, JoinedKeyRecord } from "./conformance.js";
+import {
+  checkConcurrentCreations,
+  checkFormerKeys,
+  checkSharedFormerKeys,
+  JoinedKeyRecord,
+  OtherJoinedKeyRecord,
+  OwnJoinedKeyRecord
+} from "./conformance.js";
+import { EventRepository } from "./event.js";
+import { ModelTypeResolver, setTypeResolver, useTypeResolver } from "../types-resolver.js";
 
 /** Composite key model */
 class Follow extends Model {
@@ -264,6 +274,254 @@ class CompositePrimaryKeyTest {
         new MemoryRepository(JoinedKeyRecord as any, ["first", "second"], "_", storage).exists({ first: "a" } as any),
       /Missing primary key/
     );
+  }
+
+  @test
+  async formerKeyHeldByAnotherModel() {
+    const fields = ["first", "second"];
+    for (const events of [false, true]) {
+      const storage = new Map<string, string>();
+      await checkSharedFormerKeys(model => {
+        const repo = new MemoryRepository<any>(model, fields, "_", storage);
+        return events ? new EventRepository<any>(model, fields, repo) : repo;
+      });
+      assert.strictEqual(storage.size, 0);
+    }
+  }
+
+  /**
+   * A store that yields between the reads and before the writes, as a database does
+   */
+  @test
+  async concurrentCreations() {
+    const fields = ["first", "second"];
+    const storage = new Map<string, string>();
+    class Yielding extends MemoryRepository<any> {
+      uid(located: any): string {
+        return this.getPrimaryKey(located).toString();
+      }
+      async storedTypeAt(key: any) {
+        await setImmediate();
+        return super.storedTypeAt(key);
+      }
+      async get(key: any) {
+        return this.readAt(key, async located => {
+          await setImmediate();
+          return super.get(located);
+        });
+      }
+      async exists(key: any) {
+        return this.existsAt(key, async located => super.exists(located));
+      }
+      async create(data: any) {
+        return this.createAt(data, async located => {
+          await setImmediate();
+          if (storage.has(this.uid(located))) throw new Error(`Already exists: ${this.uid(located)}`);
+          storage.set(this.uid(located), this.serialize(data));
+          return data;
+        });
+      }
+      async delete(key: any, field?: any, condition?: any) {
+        await this.writeAt(key, async located => super.delete(located, field, condition));
+      }
+    }
+    const build = (model: any) => new Yielding(model, fields, "_", storage);
+    await checkSharedFormerKeys(build);
+    await checkConcurrentCreations([1, 2, 3].map(() => build(OwnJoinedKeyRecord)));
+    // The record inserted between the two reads of an entry is the one of the key
+    const repo: any = build(OwnJoinedKeyRecord);
+    const key = { first: "a_b", second: "c" };
+    const { readEntry } = repo;
+    const insertAfterRead = () => {
+      repo.readEntry = async (at: any) => {
+        repo.readEntry = readEntry;
+        try {
+          return await readEntry.call(repo, at);
+        } finally {
+          await build(OwnJoinedKeyRecord).create(new OwnJoinedKeyRecord({ ...key, count: 1 }));
+        }
+      };
+    };
+    insertAfterRead();
+    assert.deepStrictEqual(await repo.rowOf(key), { type: "Test/OwnJoinedKeyRecord", own: true });
+    await repo.delete(key);
+    insertAfterRead();
+    assert.strictEqual((await repo.get(key)).count, 1);
+    await repo.delete(key);
+    assert.strictEqual(storage.size, 0);
+    // An entry which keeps changing is left to the write
+    let type = 0;
+    repo.readEntry = async () => {
+      throw new ModelNotFoundError("a_b_c");
+    };
+    repo.storedTypeAt = async () => (type++ % 2 ? null : "Test/OwnJoinedKeyRecord");
+    assert.strictEqual(await repo.exists(key), false);
+    assert.strictEqual(type, 6);
+    // Another creation keeps coming in the other entry: this one ends, and leaves nothing
+    const busy: any = build(OwnJoinedKeyRecord);
+    busy.entryAt = async () => ({ record: new OwnJoinedKeyRecord(key) });
+    await assert.rejects(() => busy.create(new OwnJoinedKeyRecord(key)), /Already exists/);
+    assert.strictEqual(storage.size, 0);
+  }
+
+  /**
+   * Two creators of a framework record, one of which saw the first key taken by the record of another model
+   */
+  @test
+  async concurrentSecondKeys() {
+    const storage = new Map<string, string>();
+    (OwnJoinedKeyRecord as any).StorageNamespace = "Check";
+    try {
+      const build = (model: any): any =>
+        new EventRepository<any>(model, ["first"], new MemoryRepository<any>(model, ["first"], "_", storage));
+      const [one, two, other] = [build(OwnJoinedKeyRecord), build(OwnJoinedKeyRecord), build(OtherJoinedKeyRecord)];
+      const record = () => new OwnJoinedKeyRecord({ first: "k" });
+      const inner = one.repository;
+      const { create } = inner;
+      // The first key is freed and taken before the second one is written
+      await other.create(new OtherJoinedKeyRecord({ first: "k" }));
+      inner.create = async (...args: any[]) => {
+        inner.create = create;
+        const [res] = await Promise.allSettled([create.apply(inner, args)]);
+        await other.delete("k");
+        const { rowAt } = one;
+        one.rowAt = async (...at: any[]) => {
+          one.rowAt = rowAt;
+          const row = await rowAt.apply(one, at);
+          return row ?? { record: false, type: "Test/OtherJoinedKeyRecord" };
+        };
+        assert.strictEqual(res.status, "rejected");
+        throw (res as PromiseRejectedResult).reason;
+      };
+      const seconds = one.secondRepository;
+      const secondCreate = seconds.create;
+      seconds.create = async (...args: any[]) => {
+        seconds.create = secondCreate;
+        await two.create(record());
+        return secondCreate.apply(seconds, args);
+      };
+      await assert.rejects(() => one.create(record()), /Already exists/);
+      assert.deepStrictEqual([...storage.keys()], ["k"]);
+      await one.delete("k");
+      // The second key is written while the first one is about to be
+      inner.create = async (...args: any[]) => {
+        inner.create = create;
+        await other.create(new OtherJoinedKeyRecord({ first: "k" }));
+        await two.create(record());
+        await other.delete("k");
+        return create.apply(inner, args);
+      };
+      await assert.rejects(() => one.create(record()), /Already exists/);
+      assert.strictEqual(storage.size, 1);
+      await one.delete("k");
+      assert.strictEqual(await one.exists("k"), false);
+      // The first key keeps being taken by the record itself: the creation ends
+      one.tryCreate = async () => undefined;
+      await assert.rejects(() => one.create(record()), /Already exists/);
+    } finally {
+      delete (OwnJoinedKeyRecord as any).StorageNamespace;
+    }
+  }
+
+  /**
+   * The type of a record is written by the store only
+   */
+  @test
+  async typeIsNotAnAttribute() {
+    const storage = new Map<string, string>();
+    const inner = new MemoryRepository<any>(OwnJoinedKeyRecord as any, ["first"], "_", storage);
+    const repo: any = new EventRepository<any>(OwnJoinedKeyRecord as any, ["first"], inner);
+    await repo.create(new OwnJoinedKeyRecord({ first: "k", count: 1 }));
+    const before = storage.get("k");
+    for (const call of [
+      () => repo.compareAndSet("k", ["__type"], "Test/OwnJoinedKeyRecord", "Test/OtherJoinedKeyRecord"),
+      () => repo.removeAttribute("k", "__type"),
+      () => repo.incrementAttributes("k", ["__type"]),
+      () => repo.incrementAttributes("k", [{ property: "__type", value: 1 }]),
+      () => repo.incrementAttributes("k", { __type: 1 }),
+      () => repo.upsertItemToCollection("k", "__type", "x"),
+      () => repo.deleteItemFromCollection("k", "__type", 0)
+    ]) {
+      await assert.rejects(call, /'__type' is written by the store/);
+    }
+    assert.strictEqual(storage.get("k"), before);
+  }
+
+  /**
+   * A row of a type the application does not know may be the record of the key, at either of its entries: it is
+   * reported, never answered as missing nor written over
+   */
+  @test
+  async unknownTypeAtAnEntry() {
+    const previous = useTypeResolver();
+    setTypeResolver(new ModelTypeResolver([OwnJoinedKeyRecord, OtherJoinedKeyRecord] as any[]));
+    try {
+      const key: any = { first: "a_b", second: "c" };
+      for (const entry of ["a_b_c", "a%5Fb_c"]) {
+        const storage = new Map([[entry, JSON.stringify({ ...key, __type: "Gone/Model" })]]);
+        const inner = new MemoryRepository<any>(OwnJoinedKeyRecord as any, ["first", "second"], "_", storage);
+        const repo = new EventRepository<any>(OwnJoinedKeyRecord as any, ["first", "second"], inner);
+        assert.deepStrictEqual(await repo.rowOf(key), { type: "Gone/Model", own: true });
+        for (const call of [
+          () => repo.get(key),
+          () => repo.exists(key),
+          () => repo.patch(key, { count: 1 }),
+          () => repo.delete(key),
+          () => repo.create(new OwnJoinedKeyRecord(key)),
+          () => repo.compareAndSet(key, ["label"], "a", "b")
+        ]) {
+          await assert.rejects(call, /Gone\/Model/);
+        }
+        assert.deepStrictEqual([...storage.keys()], [entry]);
+      }
+    } finally {
+      setTypeResolver(previous);
+    }
+  }
+
+  @test
+  async rowOfAKey() {
+    const { storage, repo } = this.prefilled();
+    const key = { follower: "a_b", following: "c" };
+    assert.strictEqual(await repo.rowOf(key), undefined);
+    assert.strictEqual(await repo.rowOf({ follower: "a", following: "b" }), undefined);
+    storage.set("a_b", JSON.stringify({ follower: "a", following: "b" }));
+    assert.deepStrictEqual(await repo.rowOf({ follower: "a", following: "b" }), { type: null, own: true });
+    storage.set("a_b_c", JSON.stringify({ follower: "a", following: "b_c" }));
+    storage.set("a%5Fb_c", JSON.stringify({ follower: "a%5Fb", following: "c" }));
+    assert.deepStrictEqual(await repo.rowOf(key), { type: null, own: false });
+    storage.set("a_b_c", JSON.stringify(key));
+    assert.deepStrictEqual(await repo.rowOf(key), { type: null, own: true });
+    // A store which does not tell the types
+    repo.storedTypeAt = async () => undefined;
+    assert.deepStrictEqual(await repo.rowOf(key), { type: null, own: true });
+    repo.readEntry = async () => {
+      throw new Error("down");
+    };
+    await assert.rejects(() => repo.rowOf(key), /down/);
+    assert.deepStrictEqual(
+      ["a_b_c", "a%5Fb_c", "a_b"].map(uid => repo.isKeyOf(key, uid)),
+      [true, true, false]
+    );
+    // One entry: the canonical one
+    repo.formerKeys = false;
+    assert.strictEqual(await repo.rowOf(key), undefined);
+    assert.strictEqual(await repo.locate(key), key);
+    assert.strictEqual(repo.isKeyOf(key, "a_b_c"), false);
+    await assert.rejects(
+      () =>
+        repo.setAt(key, async () => {
+          throw new Error("down");
+        }),
+      /down/
+    );
+  }
+
+  @test
+  async conditionalWriteWithoutFreeEntry() {
+    const { repo } = this.prefilled(["a", "b_c"], ["a%5Fb", "c"]);
+    const set = async () => assert.fail("nothing to write");
+    assert.strictEqual(await repo.setAt({ follower: "a_b", following: "c" }, set), false);
   }
 
   @test

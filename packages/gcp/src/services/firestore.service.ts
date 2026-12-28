@@ -8,6 +8,8 @@ import {
   Transaction
 } from "@google-cloud/firestore";
 import {
+  Command,
+  RawRowNotFound,
   EventRepository,
   InstanceCache,
   MemoryRepository,
@@ -19,10 +21,9 @@ import {
   StoreParameters,
   WebdaError,
   UpdateConditionFailError,
-  useModel,
   useModelMetadata
 } from "@webda/core";
-import type { ModelClass, Repository } from "@webda/core";
+import type { MigratableStore, ModelClass, RawPage, RawPatch, RawTable, Repository } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
 
 /**
@@ -66,6 +67,22 @@ const NOT_FOUND = 5;
  * Firestore error code for an already existing document
  */
 const ALREADY_EXISTS = 6;
+/**
+ * Firestore error code for a query it cannot run, for example with too many combinations of values
+ */
+const INVALID_ARGUMENT = 3;
+/**
+ * Firestore error code for a query without its composite index
+ */
+const FAILED_PRECONDITION = 9;
+/**
+ * Values Firestore accepts in one `in`
+ */
+const MAX_IN_VALUES = 30;
+/**
+ * Time the types stored in a shared collection are kept, in ms
+ */
+const STORED_TYPES_TTL = 10000;
 
 /**
  * Firebase parameters
@@ -165,6 +182,19 @@ export function giveDatesBack(doc: any): any {
   return doc;
 }
 
+/** Field holding the identifier of the class of a document */
+const TYPE_FIELD = "__type";
+
+/**
+ * The `__type` stored in a document
+ * @param data - the document data
+ * @returns the type, undefined for an untyped document
+ */
+function storedType(data: any): string | undefined {
+  const type = data[TYPE_FIELD];
+  return typeof type === "string" && type !== "" ? type : undefined;
+}
+
 /**
  * Firestore-backed repository for a single model class
  *
@@ -233,90 +263,208 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
   }
 
   /**
-   * Deserialize a Firestore document into a model instance
+   * Deserialize a Firestore document into a model instance, of the class its `__type` resolves to
    * @param data - the document data
    * @returns the model instance
    */
   protected fromFirestore(data: any): InstanceType<T> {
-    data = giveDatesBack(data);
-    const instance = new this.model({}) as InstanceType<T>;
-    if (typeof (instance as any).load === "function") {
-      (instance as any).load(data);
-    } else {
-      Object.assign(instance as any, data);
-    }
+    const type = storedType(data);
+    const instance = this.hydratePlainRow(giveDatesBack(data));
+    Object.defineProperty(instance, TYPE_FIELD, {
+      value: this.currentTypeOf(instance, type),
+      enumerable: false,
+      configurable: true,
+      writable: true
+    });
     return instance;
   }
 
   /**
-   * Verify a write condition
-   * @param uid - the object key, for the error
-   * @param data - the current data
-   * @param field - the field to check
-   * @param condition - the expected value
+   * Convert an object to the document stored in Firestore
+   * @param data - the model instance or raw data
+   * @param type - the type to stamp, undefined for none
+   * @returns the document
    */
-  protected checkFirestoreCondition(uid: string, data: any, field: string | undefined, condition: any): void {
-    if (!field) {
-      return;
+  protected toDocument(data: any, type: string | undefined): any {
+    const doc = toFirestore(data);
+    // A type found in the data is never trusted
+    delete doc[TYPE_FIELD];
+    if (type) {
+      doc[TYPE_FIELD] = type;
     }
-    const current = data?.[field] instanceof Timestamp ? data[field].toDate().toISOString() : data?.[field];
-    if (condition instanceof Date) {
-      condition = condition.toISOString();
+    return doc;
+  }
+
+  /**
+   * The type stored in a document as it is written over, see `writtenType`: a document without type stays without
+   * @param data - the stored document
+   * @param declared - the type of the object written, undefined for plain data
+   * @returns the type, undefined when it is not known
+   */
+  protected keptType(data: any, declared?: string): string | undefined {
+    return this.writtenType(storedType(data), declared);
+  }
+
+  /**
+   * Whether several models keep their documents in the collection, set by the store
+   * @returns true when nothing tells the model of an untyped document
+   */
+  isShared: () => boolean = () => true;
+
+  /**
+   * Types stored in the collection, see {@link storedTypes}
+   */
+  private types?: { until: number; value: Promise<{ types: string[]; untyped: boolean }> };
+
+  /**
+   * Queries already reported as missing an index
+   */
+  private readonly missingIndexes = new Set<string>();
+
+  /**
+   * The distinct types stored in the collection, read one document each, and whether some documents have none
+   *
+   * Kept for a few seconds: meanwhile a document written without type by an earlier version is not listed.
+   * @returns the types
+   */
+  protected storedTypes(): Promise<{ types: string[]; untyped: boolean }> {
+    if (!this.types || this.types.until < Date.now()) {
+      const read = async () => {
+        const collection = this.firestore.collection(this.collection);
+        const typed = collection.orderBy(TYPE_FIELD);
+        const [all, some] = await Promise.all([collection.count().get(), typed.count().get()]);
+        const types: string[] = [];
+        let untyped = all.data().count !== some.data().count;
+        for (let page = await typed.limit(1).get(); page.docs.length;) {
+          const type = page.docs[0].data()[TYPE_FIELD];
+          if (storedType({ [TYPE_FIELD]: type })) types.push(type);
+          else untyped = true;
+          page = await typed.startAfter(type).limit(1).get();
+        }
+        return { types, untyped };
+      };
+      const types = { until: Date.now() + STORED_TYPES_TTL, value: read() };
+      types.value.catch(() => (this.types = undefined));
+      this.types = types;
     }
-    if (current !== condition) {
-      throw new UpdateConditionFailError(uid as any, field, condition);
+    return this.types.value;
+  }
+
+  /**
+   * Stored types a query of this model has to match in a shared collection
+   * @param force - whether to leave out the documents without type, as the previous page did
+   * @returns the types, undefined when Firestore cannot filter on them: an untyped document is never found this way
+   */
+  protected async queriedTypes(force: boolean): Promise<string[] | undefined> {
+    const current = this.buildClassFilterIdentifiers();
+    if (!current || (!force && !this.isShared())) {
+      return undefined;
+    }
+    const { types, untyped } = await this.storedTypes();
+    if (!force && untyped && this.belongsToModel(undefined)) {
+      return undefined;
+    }
+    const queried = [...new Set([...current, ...types.filter(type => this.belongsToModel(type))])];
+    return queried.length <= MAX_IN_VALUES ? queried : undefined;
+  }
+
+  /**
+   * Read the documents of this model, page by page: each document of the query is read once at most
+   *
+   * It stops once `limit` documents of this model were read, or when the {@link scanBudget} of a client query is
+   * exhausted: with `accepts`, or among the documents of other models, there can be fewer results, or none.
+   * @param query - the Firestore query
+   * @param offset - documents of the query to skip
+   * @param limit - documents to return
+   * @param accepts - the part of the query applied on the documents read, undefined when Firestore applies all of it
+   * @returns the objects, and the number of documents read or skipped when there may be more
+   */
+  protected async readDocuments(
+    query: FirebaseFirestore.Query<FirebaseFirestore.DocumentData>,
+    offset: number,
+    limit: number,
+    accepts?: (item: InstanceType<T>) => boolean
+  ): Promise<{ items: InstanceType<T>[]; next?: number }> {
+    const budget = scanBudget();
+    const items: InstanceType<T>[] = [];
+    let read = offset;
+    let own = 0;
+    // A page of the size wanted would be one request per document when they are filtered here
+    let size = accepts ? Math.max(limit, FILTERED_PAGE) : limit;
+    let page = await (offset ? query.offset(offset) : query).limit(size).get();
+    // The documents skipped by an offset are read, and billed, too
+    if (accepts) budget?.take(offset);
+    for (;;) {
+      if (accepts) budget?.take(page.docs.length);
+      for (const doc of page.docs) {
+        read++;
+        const data = doc.data();
+        if (!this.belongsToModel(storedType(data))) {
+          if (!accepts) budget?.take(1);
+          continue;
+        }
+        own++;
+        const item = this.fromFirestore(data);
+        if ((!accepts || accepts(item)) && items.push(item) >= limit) {
+          return { items, next: read };
+        }
+      }
+      if (page.docs.length < size) {
+        return { items };
+      }
+      if (own >= limit || budget?.exhausted) {
+        return { items, next: read };
+      }
+      // A small limit does not read the other models a few documents at a time
+      size = Math.max(limit, FILTERED_PAGE);
+      page = await query
+        .startAfter(page.docs[page.docs.length - 1])
+        .limit(size)
+        .get();
     }
   }
 
   /**
-   * Translate Firestore not found error
-   * @param uid - the object key
-   * @param err - the error raised
-   */
-  protected translateError(uid: string, err: any): never {
-    if (err?.code === NOT_FOUND) {
-      throw new StoreNotFoundError(uid as any, this.collection);
-    }
-    throw err;
-  }
-
-  /**
-   * Read, in the transaction that writes it, the document of a key: never the one of another key stored under the
-   * same former string form
-   * @param transaction - the transaction
-   * @param docRef - the document reference
+   * Whether a document is the one of a key of this model: neither the one of another model sharing the collection, nor
+   * the one of another key stored under the same former string form
    * @param located - the key given by `writeAt()`
-   * @returns the document data
-   * @throws StoreNotFoundError when the document does not exist for this key
+   * @param data - the document read, undefined when it does not exist
+   * @returns true when it is
    */
-  protected async readLocated(transaction: Transaction, docRef: DocumentReference, located: any): Promise<any> {
-    const data = (await transaction.get(docRef)).data();
-    if (!data || !this.holdsLocated(located, () => this.fromFirestore(data))) {
-      throw new StoreNotFoundError(docRef.id as any, this.collection);
-    }
-    return data;
+  protected isDocumentOf(located: any, data: any): boolean {
+    return (
+      data !== undefined &&
+      this.reachesRow(storedType(data)) &&
+      this.holdsLocated(located, () => this.fromFirestore(data))
+    );
   }
 
   /**
-   * Update fields of a document without reading them: in a transaction only when its key has to be checked
+   * Read a document of this model, and write it when its condition holds, in one transaction: Firestore runs it again
+   * when the document changes meanwhile
    * @param primaryKey - the object or primary key
-   * @param values - the fields to update
+   * @param conditionField - the field to check, dotted for a nested one
+   * @param condition - the expected value, `undefined` or `null` for an absent field
+   * @param write - the write, given the stored document
    */
-  protected async updateFields(primaryKey: any, values: any): Promise<void> {
+  protected async writeDocument(
+    primaryKey: any,
+    conditionField: any,
+    condition: any,
+    write: (transaction: Transaction, ref: DocumentReference, data: any) => void
+  ): Promise<void> {
     await this.writeAt(primaryKey, async located => {
-      const docRef = this.getDocumentRef(located);
-      if (Object.keys(this.storedKeyFields(located)).length) {
-        await this.firestore.runTransaction(async t => {
-          await this.readLocated(t, docRef, located);
-          t.update(docRef, values);
-        });
-        return;
-      }
-      try {
-        await docRef.update(values);
-      } catch (err) {
-        this.translateError(docRef.id, err);
-      }
+      const ref = this.getDocumentRef(located);
+      await this.firestore.runTransaction(async t => {
+        const data = (await t.get(ref)).data();
+        if (!this.isDocumentOf(located, data)) {
+          throw new StoreNotFoundError(ref.id as any, this.collection);
+        }
+        if (conditionField && !this.matchesCondition(giveDatesBack(data), String(conditionField), condition)) {
+          throw new UpdateConditionFailError(ref.id as any, String(conditionField), condition);
+        }
+        write(t, ref, data);
+      });
     });
   }
 
@@ -325,7 +473,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     return this.readAt(primaryKey, async located => {
       const ref = this.getDocumentRef(located);
       const doc = (await ref.get()).data();
-      if (!doc) {
+      if (!doc || !this.reachesRow(storedType(doc))) {
         throw new ModelNotFoundError(String(ref.id));
       }
       return this.fromFirestore(doc);
@@ -333,8 +481,28 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
   }
 
   /** @override */
+  async storedTypeAt(primaryKey: any): Promise<string | null | undefined> {
+    const doc = (await this.getDocumentRef(primaryKey).get()).data();
+    return doc && (storedType(doc) ?? null);
+  }
+
+  /** @override */
+  async discardRow(primaryKey: any, type: string | null): Promise<void> {
+    const ref = this.getDocumentRef(primaryKey);
+    await this.firestore.runTransaction(async t => {
+      const doc = (await t.get(ref)).data();
+      if (doc && (storedType(doc) ?? null) === type) {
+        t.delete(ref);
+      }
+    });
+  }
+
+  /** @override */
   async exists(primaryKey: any): Promise<boolean> {
-    return this.existsAt(primaryKey, async located => (await this.getDocumentRef(located).get()).exists);
+    return this.existsAt(primaryKey, async located => {
+      const doc = (await this.getDocumentRef(located).get()).data();
+      return doc !== undefined && this.reachesRow(storedType(doc));
+    });
   }
 
   /** @override */
@@ -343,7 +511,9 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     const item = this.buildItem(data);
     if (save !== false) {
       try {
-        await this.createAt(item, located => this.getDocumentRef(located).create(toFirestore(item)));
+        await this.createAt(item, located =>
+          this.getDocumentRef(located).create(this.toDocument(item, this.declaredType(item)))
+        );
       } catch (err) {
         if (typeof err === "object" && err !== null && "code" in err && err.code === ALREADY_EXISTS) {
           throw new Error(`Already exists: ${this.getPrimaryKey(item).toString()}`);
@@ -354,73 +524,45 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     return item;
   }
 
-  /**
-   * Implement both update and patch
-   * @param merge - merge with the existing document (patch) or replace it (update)
-   * @param primaryKey - the object or primary key
-   * @param data - the data to write
-   * @param conditionField - the field to check
-   * @param condition - the expected value
-   */
-  protected async setDocument(
-    merge: boolean,
-    primaryKey: any,
-    data: any,
-    conditionField?: string,
-    condition?: any
-  ): Promise<void> {
-    const update = toFirestore(data);
-    await this.writeAt(primaryKey, async located => {
-      const docRef = this.getDocumentRef(located);
-      await this.firestore.runTransaction(async t => {
-        const stored = await this.readLocated(t, docRef, located);
-        this.checkFirestoreCondition(docRef.id, stored, conditionField, condition);
-        t.set(docRef, update, { merge });
-      });
-    });
-  }
-
   /** @override */
   async update(data: any, conditionField?: any, condition?: any): Promise<void> {
-    await this.setDocument(false, data, data, conditionField, condition);
+    await this.writeDocument(data, conditionField, condition, (t, ref, stored) => {
+      t.set(ref, this.toDocument(data, this.keptType(stored, this.declaredType(data))));
+    });
   }
 
   /** @override */
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
-    await this.setDocument(true, primaryKey, data, conditionField, condition);
+    await this.writeDocument(primaryKey, conditionField, condition, (t, ref, stored) => {
+      t.set(ref, this.toDocument(data, this.keptType(stored)), { merge: true });
+    });
   }
 
   /** @override */
   async delete(primaryKey: any, conditionField?: any, condition?: any): Promise<void> {
-    const deleted = this.writeAt(primaryKey, async located => {
-      const docRef = this.getDocumentRef(located);
-      await this.firestore.runTransaction(async t => {
-        const data = await this.readLocated(t, docRef, located).catch(err => {
-          // A conditional delete of a missing document is a failed condition
-          if (conditionField && err instanceof StoreNotFoundError) {
-            throw new UpdateConditionFailError(docRef.id as any, conditionField, condition);
-          }
-          throw err;
-        });
-        this.checkFirestoreCondition(docRef.id, data, conditionField, condition);
-        t.delete(docRef);
+    try {
+      await this.writeDocument(primaryKey, conditionField, condition, (t, ref) => {
+        t.delete(ref);
       });
-    });
-    await deleted.catch(err => {
-      // Deleting a missing document is not an error
-      if (conditionField || !(err instanceof StoreNotFoundError)) throw err;
-    });
+    } catch (err) {
+      if (!(err instanceof StoreNotFoundError)) {
+        throw err;
+      }
+      // Deleting a missing document is not an error, unless it had to hold a value
+      if (conditionField) {
+        throw new UpdateConditionFailError(
+          this.getDocumentRef(primaryKey).id as any,
+          String(conditionField),
+          condition
+        );
+      }
+    }
   }
 
   /** @override */
   async removeAttribute(primaryKey: any, attribute: any, conditionField?: any, condition?: any): Promise<void> {
-    await this.writeAt(primaryKey, async located => {
-      const docRef = this.getDocumentRef(located);
-      await this.firestore.runTransaction(async t => {
-        const data = await this.readLocated(t, docRef, located);
-        this.checkFirestoreCondition(docRef.id, data, conditionField, condition);
-        t.update(docRef, { [attribute]: FieldValue.delete(), ...this.updateDate() });
-      });
+    await this.writeDocument(primaryKey, conditionField, condition, (t, ref) => {
+      t.update(ref, { [attribute]: FieldValue.delete(), ...this.updateDate() });
     });
   }
 
@@ -435,15 +577,17 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
       // Firestore cannot update one item of an array
       return undefined;
     }
-    const docRef = this.getDocumentRef(primaryKey);
-    const field = new FieldPath(...(path as string[]));
-    return this.firestore.runTransaction(async t => {
-      const doc = await t.get(docRef);
-      if (!doc.exists || doc.get(field) !== expected) {
-        return false;
-      }
-      t.update(docRef, field, value);
-      return true;
+    return this.setAt(primaryKey, async located => {
+      const docRef = this.getDocumentRef(located);
+      const field = new FieldPath(...(path as string[]));
+      return this.firestore.runTransaction(async t => {
+        const doc = await t.get(docRef);
+        if (!this.isDocumentOf(located, doc.data()) || doc.get(field) !== expected) {
+          return false;
+        }
+        t.update(docRef, field, value);
+        return true;
+      });
     });
   }
 
@@ -465,7 +609,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
   }
 
   /** @override */
-  async incrementAttributes(primaryKey: any, info: any, _conditionField?: any, _condition?: any): Promise<void> {
+  async incrementAttributes(primaryKey: any, info: any, conditionField?: any, condition?: any): Promise<void> {
     const entries: Array<{ property: string; value: number }> = Array.isArray(info)
       ? info.map((e: any) =>
           typeof e === "string" ? { property: e, value: 1 } : { property: e.property, value: e.value ?? 1 }
@@ -475,7 +619,38 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     entries.forEach(p => {
       args[p.property] = FieldValue.increment(p.value);
     });
-    await this.updateFields(primaryKey, args);
+    await this.writeDocument(primaryKey, conditionField, condition, (t, ref) => {
+      t.update(ref, args);
+    });
+  }
+
+  /**
+   * Change a collection when the condition on its item holds, in one transaction
+   * @param primaryKey - the object or primary key
+   * @param prop - the collection
+   * @param index - the index of the item, undefined to append
+   * @param field - the field of the item to check
+   * @param expected - the expected value
+   * @param change - changes the items in place, given what is stored, returns false to write nothing
+   */
+  protected async writeCollection(
+    primaryKey: any,
+    prop: string,
+    index: number | undefined,
+    field: any,
+    expected: any,
+    change: (items: any[], stored: any) => boolean
+  ): Promise<void> {
+    await this.writeDocument(primaryKey, undefined, undefined, (t, ref, data) => {
+      const stored = Object.prototype.hasOwnProperty.call(data, prop) ? data[prop] : [];
+      const items: any[] = Array.isArray(stored) ? stored : [];
+      if (!this.matchesItemCondition(giveDatesBack(items), index, field, expected)) {
+        throw new UpdateConditionFailError(ref.id as any, String(field), expected);
+      }
+      if (change(items, stored)) {
+        t.update(ref, { [prop]: items, ...this.updateDate() });
+      }
+    });
   }
 
   /** @override */
@@ -487,27 +662,22 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     itemWriteConditionField?: any,
     itemWriteCondition?: any
   ): Promise<void> {
-    const prop = String(collection);
-    if (index !== undefined) {
-      if (!Number.isSafeInteger(index) || index < 0) {
-        throw new WebdaError.BadRequest("Collection index must be a non-negative safe integer");
-      }
-      await this.writeAt(primaryKey, async located => {
-        const docRef = this.getDocumentRef(located);
-        await this.firestore.runTransaction(async t => {
-          const data = await this.readLocated(t, docRef, located);
-          const items = Object.prototype.hasOwnProperty.call(data, prop) ? data[prop] : [];
-          if (!Array.isArray(items)) throw new WebdaError.BadRequest("Collection must be an array");
-          if (itemWriteCondition !== undefined) {
-            this.checkFirestoreCondition(docRef.id, items[index], itemWriteConditionField, itemWriteCondition);
-          }
-          items[index] = toFirestore(item);
-          t.update(docRef, { [prop]: items, ...this.updateDate() });
-        });
-      });
-    } else {
-      await this.updateFields(primaryKey, { [prop]: FieldValue.arrayUnion(toFirestore(item)), ...this.updateDate() });
+    if (index !== undefined && (!Number.isSafeInteger(index) || index < 0)) {
+      throw new WebdaError.BadRequest("Collection index must be a non-negative safe integer");
     }
+    const change = (items: any[], stored: any) => {
+      if (items !== stored) throw new WebdaError.BadRequest("Collection must be an array");
+      items[index ?? items.length] = toFirestore(item);
+      return true;
+    };
+    await this.writeCollection(
+      primaryKey,
+      String(collection),
+      index,
+      itemWriteConditionField,
+      itemWriteCondition,
+      change
+    );
   }
 
   /** @override */
@@ -518,22 +688,21 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     itemWriteConditionField?: any,
     itemWriteCondition?: any
   ): Promise<void> {
-    await this.writeAt(primaryKey, async located => {
-      const docRef = this.getDocumentRef(located);
-      const prop = String(collection);
-      await this.firestore.runTransaction(async t => {
-        const data = await this.readLocated(t, docRef, located);
-        const items: any[] = Array.isArray(data[prop]) ? data[prop] : [];
-        if (index < 0 || index >= items.length) {
-          return;
-        }
-        if (itemWriteCondition !== undefined) {
-          this.checkFirestoreCondition(docRef.id, items[index], itemWriteConditionField, itemWriteCondition);
-        }
-        items.splice(index, 1);
-        t.update(docRef, { [prop]: items, ...this.updateDate() });
-      });
-    });
+    const change = (items: any[]) => {
+      if (index < 0 || index >= items.length) {
+        return false;
+      }
+      items.splice(index, 1);
+      return true;
+    };
+    await this.writeCollection(
+      primaryKey,
+      String(collection),
+      index,
+      itemWriteConditionField,
+      itemWriteCondition,
+      change
+    );
   }
 
   /**
@@ -542,17 +711,20 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
    * Firestore has strong limitations on what can be queried natively, the part of the
    * query that cannot be translated is applied in memory and returned as `filter`
    *
+   * The documents of the other models of the collection are left out before the limit applies. Firestore filters on
+   * `__type`, which takes a composite index for a query with a range or a sort. Without the index, or while untyped
+   * documents belong to this model, pages are read until enough documents of this model are found.
+   *
    * @param parsedQuery - the parsed WebdaQL query
    * @returns the results, the in-memory filter and the continuation token
    */
   async find(parsedQuery: WebdaQL.Query): Promise<FireStoreFindResult<InstanceType<T>>> {
-    const offset: number = parseInt(parsedQuery.continuationToken || "0");
+    // A page goes on with the filter of the previous one: the offset of a query filtered on the type starts with `t`
+    const token = parsedQuery.continuationToken || "";
+    const typedToken = token.startsWith("t");
+    const offset: number = parseInt((typedToken ? token.slice(1) : token) || "0");
     const limit = parsedQuery.limit || 1000;
     let query: FirebaseFirestore.Query<FirebaseFirestore.DocumentData> = this.firestore.collection(this.collection);
-    if (offset) {
-      query = query.offset(offset);
-    }
-
     const filter = new WebdaQL.AndExpression([]);
     let rangeAttribute: string | undefined;
     let toProcess: WebdaQL.AndExpression;
@@ -642,34 +814,49 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     // OrderBy have quite some complexity with FireStore
     query = this.handleOrderBy(query, parsedQuery.orderBy, rangeAttribute);
 
-    if (!filter.children.length) {
-      const res = await query.limit(limit).get();
-      return {
-        results: res.docs.map(d => this.fromFirestore(d.data())),
-        filter: true,
-        continuationToken: res.docs.length >= limit ? (offset + limit).toString() : undefined
-      };
-    }
-    // The filter applies to the documents read: a page of the size wanted would be one request per document
-    const size = Math.max(limit, FILTERED_PAGE);
-    const res = await query.limit(size).get();
-    // The documents skipped by an offset are read, and billed, too
-    scanBudget()?.take(offset + res.docs.length);
-    const results: InstanceType<T>[] = [];
-    let read = 0;
+    // Applied here on the documents read
     const steps = WebdaQL.evaluationBudget();
-    for (const doc of res.docs) {
-      const item = this.fromFirestore(doc.data());
-      read++;
-      if (filter.eval(item, steps) && results.push(item) >= limit) {
-        break;
+    const accepts = filter.children.length ? (item: InstanceType<T>) => filter.eval(item, steps) : undefined;
+    const types = !token || typedToken ? await this.queriedTypes(typedToken) : undefined;
+    let page: { items: InstanceType<T>[]; next?: number } | undefined;
+    if (types) {
+      try {
+        page = await this.readDocuments(query.where(TYPE_FIELD, "in", types), offset, limit, accepts);
+      } catch (err: any) {
+        // The offset of a typed page has no meaning without the filter
+        if (typedToken || ![FAILED_PRECONDITION, INVALID_ARGUMENT].includes(err?.code)) {
+          throw err;
+        }
+        this.reportMissingIndex(parsedQuery, err);
       }
     }
+    const prefix = page ? "t" : "";
+    const { items, next } = page ?? (await this.readDocuments(query, offset, limit, accepts));
     return {
-      results,
-      filter,
-      continuationToken: read < res.docs.length || res.docs.length >= size ? (offset + read).toString() : undefined
+      results: items,
+      filter: accepts ? filter : true,
+      continuationToken: next === undefined ? undefined : `${prefix}${next}`
     };
+  }
+
+  /**
+   * Warn once per kind of query that Firestore cannot filter on the type
+   * @param query - the query
+   * @param err - the error of Firestore, with the link creating the index
+   */
+  protected reportMissingIndex(query: WebdaQL.Query, err: any): void {
+    const fields = [TYPE_FIELD, ...(query.orderBy ?? []).map(({ field, direction }) => `${field} ${direction}`)];
+    const key = fields.join(", ");
+    if (this.missingIndexes.has(key)) {
+      return;
+    }
+    this.missingIndexes.add(key);
+    this.log(
+      "WARN",
+      `Collection ${this.collection} is shared by several models and cannot be filtered on ${TYPE_FIELD} for a query: ` +
+        `the documents of the other models are read too. Create the composite index (${key}, and the fields of the ` +
+        `filter) or give the model its own collection: ${err.message}`
+    );
   }
 
   /**
@@ -788,7 +975,10 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
  *
  * @WebdaModda GoogleCloudFireStore
  */
-export default class FireStore<K extends FireStoreParameters = FireStoreParameters> extends Store<K> {
+export default class FireStore<K extends FireStoreParameters = FireStoreParameters>
+  extends Store<K>
+  implements MigratableStore
+{
   /**
    * Firestore
    */
@@ -874,9 +1064,119 @@ export default class FireStore<K extends FireStoreParameters = FireStoreParamete
       (level, ...args) => this.log(level, ...args),
       meta.PrimaryKeySeparator
     );
+    inner.isShared = () => this.getCollectionModels(inner.getCollection()).length > 1;
     // Wrap in EventRepository so typed CRUD events fire; consumers reach them
     // via useRepository(model).on(...).
-    return new EventRepository<T>(model, meta.PrimaryKey, inner, meta.PrimaryKeySeparator) as unknown as Repository<T>;
+    return new EventRepository<T>(model, meta.PrimaryKey, inner, meta.PrimaryKeySeparator).setTableRoot(
+      this.getCollectionRoot(this.resolveCollection(model))
+    ) as unknown as Repository<T>;
+  }
+
+  /**
+   * Model owning the documents of a collection without `__type`, as the versions before stamping wrote them
+   * @param collection - the collection
+   * @returns the first model of the store kept in the collection, undefined when the store lists none
+   */
+  protected getCollectionRoot(collection: string): ModelClass | undefined {
+    return this._models.find(model => this.resolveCollection(model) === collection);
+  }
+
+  /**
+   * Models kept in a collection, subclasses and models falling back to the store included: the versions before `__type` wrote the documents of
+   * all of them the same way
+   * @param collection - the collection
+   * @returns the models
+   */
+  protected getCollectionModels(collection: string): ModelClass[] {
+    return this.getServedModels().filter(model => this.resolveCollection(model) === collection);
+  }
+
+  /**
+   * The collections of the models of the store
+   * @override
+   */
+  getRawTables(): RawTable[] {
+    const names = new Set(this.getRepositories().map(repository => repository.getCollection()));
+    if (!names.size && this.parameters.collection) {
+      names.add(this.parameters.collection);
+    }
+    return [...names].map(name => ({
+      name,
+      root: this.getCollectionRoot(name),
+      models: this.getCollectionModels(name)
+    }));
+  }
+
+  /**
+   * Refuse a table that is not a collection of this store
+   * @param table - the requested table
+   */
+  protected checkCollection(table: string): void {
+    if (!this.getRawTables().some(({ name }) => name === table)) {
+      throw new Error(`Unknown table ${table} in store ${this.getName()}`);
+    }
+  }
+
+  /**
+   * Documents ordered by id, the token is the last id of the page
+   * @override
+   */
+  async rawPages(table: string, batchSize: number, token?: string): Promise<RawPage> {
+    this.checkCollection(table);
+    const query = this.firestore.collection(table).orderBy(FieldPath.documentId());
+    const { docs } = await (token === undefined ? query : query.startAfter(token)).limit(batchSize + 1).get();
+    const rows = docs.slice(0, batchSize).map(doc => ({ table, key: doc.id, data: doc.data() }));
+    return {
+      rows,
+      continuationToken: docs.length > batchSize ? rows[rows.length - 1].key : undefined
+    };
+  }
+
+  /**
+   * Set top-level fields of the document in one update, no read
+   * @override
+   */
+  async rawPatch(table: string, key: string, patch: RawPatch): Promise<void> {
+    this.checkCollection(table);
+    const fields = Object.entries(patch).flatMap(([field, value]) => [new FieldPath(field), value]);
+    try {
+      await (this.firestore.collection(table).doc(key) as any).update(...fields);
+    } catch (err: any) {
+      if (err?.code === NOT_FOUND) {
+        throw new RawRowNotFound(key);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Stamp the type of the documents written before `__type`, and rewrite the Webda 3 types to their Webda 4
+   * identifiers. The untyped documents of a collection shared by several models are reported, unless their model is
+   * named.
+   * @param dryRun - only count the documents to migrate, write nothing
+   * @param batch - documents per page
+   * @param allowUnknown - exit with 0 even when documents keep an unknown or ambiguous type
+   * @param untypedModel - model of the untyped documents of the shared collections
+   * @param confirmUntyped - write this model on the documents it recognizes, only print them otherwise
+   * @returns the exit code
+   */
+  @Command("migrate", {
+    description: "Rewrite the Webda 3 types of the stores to their Webda 4 identifiers",
+    phase: "initialized"
+  })
+  async migrate(
+    /** @description Only count the rows to migrate, write nothing */
+    dryRun: boolean = false,
+    /** @description Rows per page */
+    batch: number = 500,
+    /** @description Exit with 0 even when rows keep an unknown or ambiguous type */
+    allowUnknown: boolean = false,
+    /** @description Model of the documents without type, in a collection shared by several models: only print what it would do */
+    untypedModel?: string,
+    /** @description Write the model given by --untyped-model on the documents it recognizes */
+    confirmUntyped: boolean = false
+  ): Promise<number> {
+    return this.migrateCommand(dryRun, batch, allowUnknown, untypedModel, confirmUntyped);
   }
 
   /**
@@ -884,23 +1184,10 @@ export default class FireStore<K extends FireStoreParameters = FireStoreParamete
    * @returns the per-model FireStoreRepository instances
    */
   getRepositories(): FireStoreRepository<any>[] {
-    const repos: FireStoreRepository<any>[] = [];
-    for (const modelId of Object.keys(this._modelsHierarchy ?? {})) {
-      let model: ModelClass | undefined;
-      try {
-        model = useModel(modelId);
-      } catch {
-        continue;
-      }
-      /* v8 ignore start */
-      if (!model) {
-        continue;
-      }
-      /* v8 ignore stop */
+    return this.getServedModels().map(model => {
       const repo: any = this.getRepository(model);
-      repos.push((repo.repository ?? repo) as FireStoreRepository<any>);
-    }
-    return repos;
+      return (repo.repository ?? repo) as FireStoreRepository<any>;
+    });
   }
 
   /**

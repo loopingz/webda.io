@@ -227,7 +227,12 @@ export class KubernetesOperator<
           this.metrics?.reconcile_duration?.observe({ model: id }, duration / 1000);
         },
         onQueueDepth: depth => this.metrics?.queue_depth?.set({ model: id }, depth),
-        onError: (name, err, delay) => this.log("WARN", `Reconcile of ${id} ${name} failed, retry in ${delay}ms`, err)
+        onError: (name, err, delay, error) =>
+          this.log(
+            "WARN",
+            `Reconcile of ${id} ${name} failed${error ? ` (identifier ${error})` : ""}, retry in ${delay}ms`,
+            err
+          )
       });
       controllers.push(controller);
     }

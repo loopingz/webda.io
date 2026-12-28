@@ -1,4 +1,4 @@
-import { useModelId } from "@webda/core";
+import { useModelId, WebdaError } from "@webda/core";
 import type { ModelClass } from "@webda/core";
 import type { KubernetesStore } from "../stores/kubernetesstore.service.js";
 import {
@@ -10,6 +10,7 @@ import {
 import { CustomResource, CustomResources, isApiStatus } from "../stores/resources.js";
 import { KubernetesInformer } from "../utils/informer.js";
 import { WorkQueue, WorkResult } from "./workqueue.js";
+import { randomUUID } from "node:crypto";
 
 /**
  * A model reconciled by the KubernetesOperator
@@ -77,6 +78,20 @@ export function setCondition(
   return previous ? conditions!.map(c => (c === previous ? updated : c)) : [...(conditions ?? []), updated];
 }
 
+/** Longest text of an error written in a status */
+const MAX_MESSAGE = 1024;
+
+/**
+ * Whether the text of an error is meant for the user: a `WebdaError.HttpError` with a 4xx status, or a missing object
+ *
+ * Any other one can hold an address, a credential or an internal name: the readers of a resource are not its operators.
+ * @param err - the error
+ * @returns true when it can be written in the status
+ */
+function isUserError(err: unknown): err is Error {
+  return WebdaError.isHttpError(err) && err.getResponseCode() < 500;
+}
+
 /** Condition telling whether the model a resource names is the one it was created with */
 const MODEL_CONDITION = "ModelAccepted";
 
@@ -139,9 +154,9 @@ export interface ControllerOptions {
    */
   onReconciled?: (result: "success" | "error", duration: number) => void;
   /**
-   * Called when a reconciliation fails
+   * Called when a reconciliation or a clean-up fails, with the identifier its status gives
    */
-  onError?: (name: string, err: unknown, delay: number) => void;
+  onError?: (name: string, err: unknown, delay: number, id?: string) => void;
   /**
    * Called when the queue depth changes
    */
@@ -184,6 +199,8 @@ export class ModelController {
   protected resyncTimer?: NodeJS.Timeout;
   /** generation of each object last reconciled, successfully or not */
   protected attempted = new Map<string, number>();
+  /** last failure of each object: the same one keeps its identifier, so its status is not written at each retry */
+  protected failures = new Map<string, { text: string; id: string }>();
 
   /**
    * Create a new ModelController instance
@@ -210,7 +227,7 @@ export class ModelController {
     this.queue = new WorkQueue(name => this.process(name), {
       concurrency: this.options.concurrency,
       maxDelay: this.options.maxBackoff,
-      onError: this.options.onError
+      onError: (name, err, delay) => this.options.onError?.(name, err, delay, this.failures.get(name)?.id)
     });
     const { group, version, plural, namespace } = this.resources.type;
     this.informer = new KubernetesInformer<CustomResource>(this.store.getParameters(), {
@@ -221,7 +238,10 @@ export class ModelController {
     });
     this.informer.on("add", resource => this.onChange(resource));
     this.informer.on("update", resource => this.onChange(resource));
-    this.informer.on("delete", resource => this.attempted.delete(resource.metadata.name));
+    this.informer.on("delete", resource => {
+      this.attempted.delete(resource.metadata.name);
+      this.failures.delete(resource.metadata.name);
+    });
     await this.informer.start();
     this.resyncTimer = setInterval(() => this.resync(), this.options.resyncPeriod);
     this.resyncTimer.unref?.();
@@ -361,19 +381,34 @@ export class ModelController {
     try {
       const object = this.filter.fromResource(resource, model) as unknown as Reconcilable;
       const result = await object.reconcile();
+      this.failures.delete(name);
       this.options.onReconciled?.("success", Date.now() - start);
       await this.writeStatus(name, generation, { type: "Ready", status: "True", reason: "Reconciled" });
       return result;
     } catch (err) {
       this.options.onReconciled?.("error", Date.now() - start);
-      await this.writeStatus(name, generation, {
-        type: "Ready",
-        status: "False",
-        reason: "ReconcileError",
-        message: err instanceof Error ? err.message : String(err)
-      }).catch(() => {});
+      await this.writeFailure(name, generation, "ReconcileError", err);
       throw err;
     }
+  }
+
+  /**
+   * Tell in the status that an object failed: the text of an error made for the user, else a fixed one with the
+   * identifier of the error in the log
+   * @param name - the resource name
+   * @param generation - the generation of the resource
+   * @param reason - the reason of the condition
+   * @param err - the error
+   */
+  protected async writeFailure(name: string, generation: number, reason: string, err: unknown): Promise<void> {
+    const text = String(err);
+    const previous = this.failures.get(name);
+    const id = previous?.text === text ? previous.id : randomUUID();
+    this.failures.set(name, { text, id });
+    const message = isUserError(err)
+      ? err.message.slice(0, MAX_MESSAGE)
+      : `Internal error, see the log of the operator with the identifier ${id}`;
+    await this.writeStatus(name, generation, { type: "Ready", status: "False", reason, message }).catch(() => {});
   }
 
   /**
@@ -423,7 +458,12 @@ export class ModelController {
     const { finalizer } = this.options;
     if (!finalizer || !this.hasFinalizer(resource)) return;
     const object = this.filter.fromResource(resource, model!) as unknown as Reconcilable;
-    await object.finalize?.();
+    try {
+      await object.finalize?.();
+    } catch (err) {
+      await this.writeFailure(resource.metadata.name, resource.metadata.generation!, "FinalizeError", err);
+      throw err;
+    }
     await this.update(resource.metadata.name, current => {
       if (!current.metadata.finalizers?.includes(finalizer)) return false;
       current.metadata.finalizers = current.metadata.finalizers.filter(f => f !== finalizer);

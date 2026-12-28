@@ -1,7 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
-import { CoreModel, ServiceParameters, useModel } from "@webda/core";
+import { CoreModel, ServiceParameters, useModel, WebdaError } from "@webda/core";
 import * as k8s from "@kubernetes/client-node";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -77,6 +77,8 @@ class KubernetesOperatorTest extends WebdaApplicationTest {
   declare config: any;
   declare store: KubernetesStore;
   operators: KubernetesOperator[] = [];
+  /** Lets a clean-up end */
+  checked: boolean = false;
 
   async beforeEach() {
     await super.beforeEach();
@@ -268,12 +270,72 @@ class KubernetesOperatorTest extends WebdaApplicationTest {
     const before = { error: await count("error"), success: await count("success") };
     await operator.start();
     await until(() => this.ready("acme")?.status === "False");
-    assert.match(this.ready("acme").message, /Provisioning failed/);
+    assert.match(this.ready("acme").message, /^Internal error, see the log of the operator/);
     assert.strictEqual(this.ready("acme").reason, "ReconcileError");
     await until(() => this.ready("acme")?.status === "True");
     assert.strictEqual(Tenant.calls.length, 3);
     assert.strictEqual((await count("error")) - before.error, 2);
     assert.strictEqual((await count("success")) - before.success, 1);
+  }
+
+  @test
+  async errorsInTheStatus() {
+    const operator = await this.operator({ maxBackoff: 10 });
+    const logs: any[][] = [];
+    this.stub(operator, "log").callsFake((...args: any[]) => void logs.push(args));
+    const failure = new Error("connect postgres://admin:password@db.internal:5432/x refused");
+    Tenant.behavior = async () => {
+      throw failure;
+    };
+    await this.tenants.create({ uuid: "acme", name: "Acme" });
+    await operator.start();
+    await until(() => logs.length >= 2);
+    const { message, reason } = this.ready("acme");
+    assert.strictEqual(reason, "ReconcileError");
+    const id = message.match(/^Internal error, see the log of the operator with the identifier ([0-9a-f-]{36})$/)?.[1];
+    assert.ok(id, message);
+    // The details are in the log, with the identifier, kept while the error is the same
+    for (const [level, text, err] of logs) {
+      assert.strictEqual(level, "WARN");
+      assert.ok(text.includes(id), text);
+      assert.strictEqual(err, failure);
+    }
+    // The API server not answering has no status to write
+    (operator as any).controllers[0].options.onError("acme", failure, 10);
+    assert.strictEqual(logs.at(-1)![1], "Reconcile of Test/Tenant acme failed, retry in 10ms");
+    // An error made for the user, of a bounded size
+    for (const [error, expected] of [
+      [new WebdaError.BadRequest("The plan does not exist"), /^The plan does not exist$/],
+      [new WebdaError.ServiceUnavailable("db.internal is down"), /^Internal error/],
+      [new WebdaError.BadRequest("a".repeat(5000)), /^a{1024}$/]
+    ] as const) {
+      const previous = this.ready("acme").message;
+      Tenant.behavior = async () => {
+        throw error;
+      };
+      await until(() => this.ready("acme").message !== previous);
+      assert.match(this.ready("acme").message, expected);
+    }
+  }
+
+  @test
+  async failedCleanUp() {
+    const operator = await this.operator({ maxBackoff: 10, autoStart: true });
+    let failures = 0;
+    const finalize = this.stub(Tenant.prototype, "finalize").callsFake(async () => {
+      if (failures++ === 0) throw new Error("db.internal is down");
+      await until(() => this.checked);
+    });
+    await this.tenants.create({ uuid: "acme", name: "Acme" });
+    await until(() => this.ready("acme")?.status === "True");
+    await this.tenants.delete("acme");
+    await until(() => failures === 2);
+    assert.strictEqual(this.ready("acme").reason, "FinalizeError");
+    assert.match(this.ready("acme").message, /^Internal error/);
+    this.checked = true;
+    finalize.restore();
+    await until(() => this.resource("acme") === undefined);
+    await until(() => (operator as any).controllers[0].failures.size === 0);
   }
 
   @test
@@ -666,7 +728,7 @@ class KubernetesOperatorTest extends WebdaApplicationTest {
     };
     await this.tenants.patch("acme", { name: "Acme 2" });
     await until(() => this.ready("acme")?.status === "False");
-    assert.strictEqual(this.ready("acme").message, "Quota exceeded");
+    assert.match(this.ready("acme").message, /^Internal error/);
     await until(() => this.ready("acme")?.status === "True");
   }
 

@@ -76,8 +76,12 @@ Run it with `webda kubernetes operator`, or set `autoStart: true` to start it wi
 - Status-only changes, the operator's own status writes included, are not reconciled: a `reconcile()` updating the
   status fields of its object does not loop. A spec change made by `reconcile()` is reconciled again.
 - The status gets `observedGeneration` and a `Ready` condition: `True` with reason `Reconciled`, or `False` with reason
-  `ReconcileError` and the error message. After a restart, objects reconciled successfully at their generation are not
+  `ReconcileError`. After a restart, objects reconciled successfully at their generation are not
   reconciled again until the next resync.
+- The text of an error is only written in the status when it is made for the user: a `WebdaError.HttpError` with a 4xx
+  status (`throw new WebdaError.BadRequest("The plan does not exist")`) or a missing object. For any other one, the
+  message is `Internal error, see the log of the operator with the identifier <id>`, and the log has the error with this
+  identifier. An error in `finalize()` is reported the same way with the reason `FinalizeError`, and tried again.
 - The model of a resource is the one its `webda.io/model` annotation names when the operator first sees it (the model of
   the definition without annotation). It is recorded in `status.webdaModel`; changing the annotation afterwards sets the
   condition `ModelAccepted` to `False` (`ModelChanged`) and the object is still reconciled as its first model.

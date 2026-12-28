@@ -219,7 +219,9 @@ CRD of a model with a `reconcile` method gets a status subresource with `observe
 
 - `reconcile()` is called when the spec changes (`metadata.generation`), on resync (`resyncPeriod`, 5 min) and again
   after a failure (exponential backoff up to `maxBackoff`). Status-only changes, its own included, are not reconciled.
-- The status gets `observedGeneration` and a `Ready` condition (`Reconciled`, or `ReconcileError` with the message).
+- The status gets `observedGeneration` and a `Ready` condition (`Reconciled` or `ReconcileError`). The
+  message has the text of an error made for the user (a `WebdaError` with a 4xx status), else an identifier to find it
+  in the log.
 - With `finalizer`, it is added to the objects and `finalize()` runs before the API server deletes them.
 - The model of a resource is recorded in `status.webdaModel` when it is first seen: changing its `webda.io/model`
   annotation afterwards is reported in a condition and ignored.

@@ -440,6 +440,12 @@ effect but a `ModelAccepted: False` condition. To change the model, delete the r
 definitions must be applied again for the status to keep it, else a warning says so. Two operators must not share a
 `finalizer`: a resource that has it is one of its own objects for each of them.
 
+### Errors in the status of a resource
+
+The `Ready` condition had the text of any error of `reconcile()`. It now has a fixed text with an identifier, which the
+log of the operator repeats with the error. To tell something to the author of the resource, throw a `WebdaError` with a
+4xx status, for example `WebdaError.BadRequest`.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

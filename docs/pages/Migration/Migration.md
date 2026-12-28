@@ -189,7 +189,10 @@ variable is not escaped: put its values in [parameters](../Modules/ql/Parameters
 ## Pages and limits of the queries
 
 - A query without `LIMIT` returns at most 1000 objects on the memory and file stores too, with a `continuationToken`
-  for the rest. Code that expects every object uses `Model.iterate()`.
+  for the rest. Code that expects every object uses `Model.iterate()`, or `collect(Model.iterate(…))` for an array.
+- The results of the SQL stores, MongoDB and the memory store are sorted by primary key after the `ORDER BY` of the
+  query, or by it alone on the SQL stores and MongoDB: a page no longer misses objects with the same sort value. A test
+  comparing the exact SQL, or relying on the insertion order, has to be updated.
 - A client query reads a bounded number of items ([limits](../Modules/core/Stores.md#work-done-for-a-client-query)). A
   client must follow `continuationToken` even when a page is empty, and stop only when there is none.
 - `400` is returned to a client whose query cannot end within the limits (`ORDER BY` on a large memory store, a slow

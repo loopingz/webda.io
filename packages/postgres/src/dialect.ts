@@ -229,6 +229,10 @@ export class PostgresDialect implements SQLDialect {
     q: string,
     values: any[]
   ): Promise<{ rows: any[]; rowCount: number } | undefined> {
+    if (!(client instanceof pg.Pool) && client.withConnection) {
+      // SET LOCAL only counts in a transaction: the statements of the others wait until its end
+      return client.withConnection(own => this.queryWithin(own, timeout, q, values));
+    }
     const limit = `SET LOCAL statement_timeout = ${Math.floor(timeout)}`;
     const pooled = client instanceof pg.Pool ? await client.connect() : undefined;
     const connection = <SQLClient>(pooled ?? client);

@@ -692,13 +692,9 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
       sql = `(${sql}) AND ${classCondition}`;
     }
     const offset = parseInt((parsed as any).continuationToken || "0", 10);
-    if ((parsed as any).orderBy && (parsed as any).orderBy.length) {
-      sql +=
-        " ORDER BY " +
-        (parsed as any).orderBy
-          .map((c: any) => `${this.mapExpressionAttribute(c.field.split("."))} ${c.direction}`)
-          .join(", ");
-    }
+    // The key last: a page counts the rows before it, their order must be the same each time
+    const order = (parsed.orderBy ?? []).map(c => `${this.mapExpressionAttribute(c.field.split("."))} ${c.direction}`);
+    sql += ` ORDER BY ${[...order, "uuid"].join(", ")}`;
     const limit = (parsed as any).limit || 1000;
     sql += ` LIMIT ${limit}`;
     if (offset) {

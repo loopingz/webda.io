@@ -38,7 +38,7 @@ async function where(query: string, ...values: string[]): Promise<string> {
   const { repo, queries, parameters } = makeRepository();
   await repo.query(query);
   expect(parameters[0]).toEqual(values);
-  return queries[0].replace(/^SELECT \* FROM items WHERE /, "").replace(/ LIMIT \d+$/, "");
+  return queries[0].replace(/^SELECT \* FROM items WHERE /, "").replace(/ ORDER BY uuid LIMIT \d+$/, "");
 }
 
 describe("SQLComparisonExpression", () => {

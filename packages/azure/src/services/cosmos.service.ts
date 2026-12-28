@@ -519,11 +519,13 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
       })
       .fetchNext();
     // Cosmos ends a page on its own request budget: an empty page with a token is one step of a longer scan
-    if (!result.resources.length && result.continuationToken) {
-      scanBudget()?.take(EMPTY_PAGE_ITEMS);
+    const budget = scanBudget();
+    const resources = budget?.blind ? [] : result.resources;
+    if (!resources.length && result.continuationToken) {
+      budget?.take(EMPTY_PAGE_ITEMS);
     }
     return {
-      results: result.resources.map(document => this.fromDocument(document)),
+      results: resources.map(document => this.fromDocument(document)),
       continuationToken: result.continuationToken
     };
   }

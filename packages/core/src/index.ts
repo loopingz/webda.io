@@ -72,6 +72,7 @@ export { ModelLinksAny, ModelAnyRef, modelLinkIdentity, sameModelLink } from "@w
 export {
   DEFAULT_SCAN_LIMITS,
   scanBudget,
+  collect,
   ScanBudget,
   ScanLimitError,
   setScanLimits,

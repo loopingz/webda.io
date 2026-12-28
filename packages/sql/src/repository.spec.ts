@@ -174,7 +174,7 @@ describe("SQLRepository", () => {
     const { repo, sql, last } = make();
     await repo.query("n < 2 AND s != 'x' AND tags CONTAINS 'x' AND s LIKE 'a%' AND b IS NULL");
     expect(sql()[1]).toBe(
-      'SELECT * FROM items WHERE TYPED(V(n),number) < 2 AND T(s) <> ?1 AND V(tags) HAS "x" AND T(s) LIKE ?2 AND T(b) IS NULL LIMIT 1000'
+      'SELECT * FROM items WHERE TYPED(V(n),number) < 2 AND T(s) <> ?1 AND V(tags) HAS "x" AND T(s) LIKE ?2 AND T(b) IS NULL ORDER BY uuid LIMIT 1000'
     );
     expect(last().values).toEqual(["x", "a%"]);
   });

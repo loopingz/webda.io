@@ -1,6 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import { UuidModel } from "../model.model.js";
+import { collect } from "./collect.js";
 import { MemoryRepository } from "./memory.js";
 import {
   DEFAULT_SCAN_LIMITS,
@@ -117,6 +118,72 @@ class ScanBudgetTest {
       assert.strictEqual((await repo.query(`n >= 0 OFFSET '${all.continuationToken}'`)).results.length, 50);
       assert.strictEqual((await repo.query("n >= 0 ORDER BY n ASC")).results.length, 1000);
     }
+  }
+
+  @test
+  async sortedPagesReadTheStorageOnce() {
+    for (const Type of [MemoryRepository, RemoteRepository]) {
+      const repo: any = new Type(Row as any, ["uuid"]);
+      // Three keys, stored in another order than theirs
+      for (let i = 0; i < 300; i++) {
+        await repo.create({ uuid: `r${String((i * 7) % 300).padStart(3, "0")}`, n: i % 3 });
+      }
+      const expected = repo.storage.size;
+      let read = 0;
+      const deserialize = repo.deserialize;
+      repo.deserialize = function counted(...args: any[]) {
+        read++;
+        return deserialize.apply(this, args);
+      };
+      const budget = new ScanBudget({ maxItems: 1000, maxTime: 60000 });
+      const found: any[] = [];
+      let token: string | undefined;
+      await this.within(budget, async () => {
+        do {
+          const page = await repo.query(`n >= 0 ORDER BY n DESC LIMIT 7${token ? ` OFFSET '${token}'` : ""}`);
+          found.push(...page.results);
+          token = page.continuationToken;
+        } while (token);
+        // Another query is not taken for it
+        assert.strictEqual((await repo.query("n = 1 ORDER BY n DESC")).results.length, 100);
+        assert.strictEqual((await repo.query("n = 1 ORDER BY n ASC LIMIT 5")).results.length, 5);
+      });
+      assert.strictEqual(read, 3 * expected);
+      // What is read does not depend on what matches: nothing to learn from the budget
+      assert.strictEqual(budget.used, 0);
+      // Equal sort keys are in the order of the primary key
+      const order = (a: any, b: any) => b.n - a.n || (a.uuid < b.uuid ? -1 : 1);
+      assert.deepStrictEqual(
+        found.map(r => r.uuid),
+        [...found].sort(order).map(r => r.uuid)
+      );
+      assert.strictEqual(new Set(found.map(r => r.uuid)).size, 300);
+      // A write between two queries of the application is seen
+      await repo.create({ uuid: "new", n: 9 });
+      assert.strictEqual((await repo.query("n >= 0 ORDER BY n DESC LIMIT 1")).results[0].uuid, "new");
+    }
+  }
+
+  @test
+  async aBlindBudgetReadsAndReturnsNothing() {
+    for (const Type of [MemoryRepository, RemoteRepository]) {
+      const repo: any = new Type(Row as any, ["uuid"]);
+      for (let i = 0; i < 50; i++) await repo.create({ uuid: `r${i}`, n: i });
+      const budget = new ScanBudget({ maxItems: 30, maxTime: 60000 }, true);
+      assert.deepStrictEqual(await this.within(budget, () => repo.query("n >= 0 LIMIT 5")), {
+        results: [],
+        continuationToken: "30",
+        filter: true
+      });
+    }
+  }
+
+  @test
+  async collectFollowsEveryPage() {
+    const repo: any = new MemoryRepository(Row as any, ["uuid"]);
+    for (let i = 0; i < 1050; i++) await repo.create({ uuid: `r${i}`, n: i % 2 });
+    assert.strictEqual((await repo.query("n = 1 OR n = 0")).results.length, 1000);
+    assert.strictEqual((await collect(repo.iterate("n = 1 OR n = 0"))).length, 1050);
   }
 
   @test

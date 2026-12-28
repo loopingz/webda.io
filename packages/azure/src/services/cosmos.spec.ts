@@ -179,6 +179,9 @@ class CosmosTest extends AzureTest {
     await runWithScanBudget(budget, () => repo.query("name = 'item-0'"));
     sdk.emptyPage = false;
     expect(budget.used).toBe(1000);
+    // Items read as if none matched
+    const blind = new ScanBudget({ maxItems: 2000, maxTime: 600_000 }, true);
+    expect((await runWithScanBudget(blind, () => repo.query("name = 'item-0' LIMIT 1"))).results).toEqual([]);
     await repo.query("name = :name LIMIT 2", { name: "item-0" });
     expect(sdk.query.mock.calls.at(-1)![0].parameters).toContainEqual({ name: expect.any(String), value: "item-0" });
     const resources = store.getAzureResources({

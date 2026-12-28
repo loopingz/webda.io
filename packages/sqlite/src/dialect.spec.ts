@@ -31,7 +31,7 @@ async function where(query: string, ...values: string[]): Promise<string> {
   const { repo, statements } = recorder();
   await repo.query(query);
   expect(statements[0].values).toEqual(values);
-  return statements[0].q.replace(/^SELECT \* FROM items WHERE /, "").replace(/ LIMIT \d+$/, "");
+  return statements[0].q.replace(/^SELECT \* FROM items WHERE /, "").replace(/ ORDER BY uuid LIMIT \d+$/, "");
 }
 
 const T = (p: string) =>
@@ -85,6 +85,7 @@ describe("SQLiteDialect query translation", () => {
     expect(dialect.contains("x", true)).toBe(
       `(json_type(x) = 'array' AND EXISTS (SELECT 1 FROM json_each(x) WHERE value = 1 AND type = 'true'))`
     );
+    expect(dialect.contains("x", false)).toContain("type = 'false'");
   });
 
   it("translates LIKE to a case-sensitive GLOB", async () => {

@@ -694,6 +694,8 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     for (const order of parsed.orderBy ?? []) {
       sort[order.field] = order.direction === "ASC" ? 1 : -1;
     }
+    // The key last: a page counts the documents before it, their order must be the same each time
+    sort._id ??= 1;
     const limit = parsed.limit || 1000;
     const filter = this.buildFilter(parsed.filter);
     const collection = await this.getCollection();

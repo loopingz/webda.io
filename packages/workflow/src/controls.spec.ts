@@ -1,10 +1,11 @@
 // organize-imports-ignore
 import { suite, test } from "@webda/test";
-import { useInstanceStorage } from "@webda/core";
+import { collect, useInstanceStorage } from "@webda/core";
 import * as assert from "assert";
 import { vi } from "vitest";
 import type { FlowDefinition, Stmt } from "./graph.js";
 import { WorkflowInstance } from "./models/workflowinstance.model.js";
+import { WorkflowSignal } from "./models/workflowsignal.model.js";
 import { WorkflowTask } from "./models/workflowtask.model.js";
 import { WorkflowService, WorkflowServiceParameters } from "./workflow.service.js";
 import { task, WorkflowTestBase } from "../test/fixture.js";
@@ -42,6 +43,74 @@ class ControlsTest extends WorkflowTestBase {
     assert.strictEqual(this.ops.calls.add, undefined);
     // Cancelling a finished instance is refused
     await assert.rejects(() => this.act("alice", uuid, "cancel"), /BadRequest|not running/i);
+  }
+
+  /**
+   * Fill an instance with finished tasks, more than a page of a query
+   * @param instance - the instance uuid
+   * @param rows - other rows, created last
+   */
+  async crowd(instance: string, ...rows: any[]) {
+    const finished = Array.from({ length: 1100 }, (_, i) => ({ key: `old#${i}`, status: "SUCCESS" }));
+    for (const [i, row] of [...finished, ...rows].entries()) {
+      await WorkflowTask.create({ uuid: `crowd-${String(i).padStart(5, "0")}`, instance, ...row } as any);
+    }
+  }
+
+  @test({ timeout: 60000 })
+  async everyTaskOfALargeInstanceIsSeen() {
+    const sleep = task("c/sleep", "Workflow.Sleep", { lit: { duration: "1h" } });
+    // Cancel
+    let uuid = await this.launch(this.flow([sleep]), {}, "alice");
+    await this.crowd(uuid, { key: "live", status: "PENDING", leaseUntil: 0 });
+    await this.act("alice", uuid, "cancel");
+    const status = async (of: string) =>
+      Object.groupBy(await collect(WorkflowTask.iterate("instance = ?", [of])), t => t.status);
+    assert.strictEqual((await status(uuid)).PENDING, undefined);
+    for (const row of await collect(WorkflowTask.iterate(""))) await WorkflowTask.ref(row.uuid).delete();
+    // Migrate: a live key the target does not have
+    uuid = await this.launch(this.flow([sleep]), {}, "alice");
+    await this.crowd(uuid, { key: "gone", status: "PENDING", leaseUntil: 0 });
+    await assert.rejects(() => this.service.migrateInstance(uuid), /gone not in version/);
+    for (const row of await collect(WorkflowTask.iterate(""))) await WorkflowTask.ref(row.uuid).delete();
+    // Retry: the finished rows of the keys to run again are set aside
+    uuid = await this.launch(this.flow([task("c/fail", "FlowTest.Fail")]), {}, "alice");
+    await this.drain();
+    assert.strictEqual((await this.instance(uuid)).status, "ERROR");
+    await this.crowd(uuid);
+    await this.service.retryInstance(uuid);
+    assert.strictEqual((await status(uuid)).SUCCESS, undefined);
+    for (const row of await collect(WorkflowTask.iterate(""))) await WorkflowTask.ref(row.uuid).delete();
+    // Waits and buffered signals
+    uuid = await this.launch(this.flow([sleep]), {}, "alice");
+    for (let i = 0; i < 1100; i++) {
+      const id = String(i).padStart(4, "0");
+      await WorkflowTask.create({
+        uuid: `wait-${id}`,
+        instance: uuid,
+        key: `w#${i}`,
+        status: "WAITING_EVENT",
+        event: "e",
+        eventKey: "k"
+      } as any);
+      await WorkflowSignal.create({
+        uuid: `signal-${id}`,
+        event: "e",
+        key: "k",
+        createdAt: 5000 - i,
+        expiresAt: Date.now() + 3600_000
+      } as any);
+    }
+    assert.strictEqual((await this.service["waitsFor"]("e", "k")).length, 1100);
+    const consume = vi.spyOn(this.service as any, "consumeSignal").mockResolvedValue(true);
+    try {
+      await this.service["consumeBuffered"](await this.instance(uuid), { event: "e", eventKey: "k" } as any);
+      assert.strictEqual((consume.mock.calls[0][0] as any).createdAt, 5000 - 1099, "the oldest");
+    } finally {
+      consume.mockRestore();
+      for (const row of await collect(WorkflowTask.iterate(""))) await WorkflowTask.ref(row.uuid).delete();
+      for (const row of await collect(WorkflowSignal.iterate(""))) await WorkflowSignal.ref(row.uuid).delete();
+    }
   }
 
   @test

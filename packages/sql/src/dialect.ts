@@ -12,6 +12,12 @@ export interface SQLClient {
    * Query
    */
   query: (q: string, values?: any[]) => Promise<{ rows: any[]; rowCount: number }>;
+  /**
+   * Run several statements while no other caller uses the connection, on a client whose statements wait for their turn
+   * @param run - the statements, given the client underneath
+   * @returns the function result
+   */
+  withConnection?: <R>(run: (client: SQLClient) => Promise<R>) => Promise<R>;
 }
 
 /** Typed result wrapper for SQL queries */

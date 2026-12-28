@@ -137,7 +137,10 @@ export function loadRelationalParameters(params: RelationalLayoutParameters): vo
  * @returns the serialized client
  */
 export function serializedClient(client: SQLClient, mutex: AsyncMutex): SQLClient {
-  return { query: (q, values) => mutex.run(() => client.query(q, values)) };
+  return {
+    query: (q, values) => mutex.run(() => client.query(q, values)),
+    withConnection: run => mutex.run(() => run(client))
+  };
 }
 
 /**

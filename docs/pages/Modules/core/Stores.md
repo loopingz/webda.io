@@ -42,6 +42,21 @@ const page2 = await posts.query(
 A query without `LIMIT` returns a page of 1000 objects, on every store. `continuationToken` is set when more may follow:
 page on the token, not on the size of the page.
 
+To read every object, loop over `Model.iterate()`, which follows the tokens. `collect()` makes an array of it when the
+results fit in memory:
+
+```typescript
+import { collect } from "@webda/core";
+
+for await (const post of Post.iterate("status = 'published'")) {
+  // one object at a time
+}
+const tags = await collect(Tag.iterate("post = ?", [post.uuid]));
+```
+
+Objects with the same `ORDER BY` value are sorted by primary key, so that no page misses or repeats one while the data
+does not change.
+
 ### Work done for a client query
 
 A query sent by a client (REST, GraphQL, snapshots of the offline sync) reads a bounded number of items, whatever its

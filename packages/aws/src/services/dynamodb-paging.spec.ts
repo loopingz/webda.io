@@ -1,4 +1,4 @@
-import { runWithScanBudget, ScanBudget } from "@webda/core";
+import { queryModelWithPermissions, runWithInstanceStorage, runWithScanBudget, ScanBudget } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
 import { describe, expect, it } from "vitest";
 import { DynamoRepository } from "./dynamodb.service.js";
@@ -89,6 +89,33 @@ describe("DynamoRepository paging", () => {
     expect(requests.length).toBeLessThanOrEqual(5);
     // The application is not limited: a first match is found wherever it is
     expect((await repo.query("n = 49999 LIMIT 1")).results).toHaveLength(1);
+  });
+
+  it("answers the same when nothing matches and when every row is refused", async () => {
+    for (const [size, more] of [
+      [500, false],
+      [1500, false],
+      [50_000, true]
+    ] as const) {
+      const { repo } = table(size);
+      let filter = "";
+      const model: any = {
+        prototype: { canAct: () => true },
+        getPermissionQuery: () => filter,
+        query: async (q: string) => {
+          const page = await repo.query(q);
+          return { ...page, results: page.results.map((r: any) => Object.assign(r, { canAct: async () => false })) };
+        }
+      };
+      for (filter of ["label LIKE 't3%'", "label LIKE 'none%'"]) {
+        const core: any = { getService: () => ({ encrypt: async () => "sealed" }) };
+        const page = await runWithInstanceStorage({ core }, () =>
+          queryModelWithPermissions(model, "LIMIT 1", { getCurrentUserId: () => "u" } as any)
+        );
+        expect(page.results).toEqual([]);
+        expect(page.continuationToken !== undefined, `${filter} on ${size}`).toBe(more);
+      }
+    }
   });
 
   it("returns no token for a filter matching nothing by construction", async () => {

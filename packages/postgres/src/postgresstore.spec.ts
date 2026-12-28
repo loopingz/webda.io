@@ -11,6 +11,7 @@ import {
   WebdaApplicationTest
 } from "@webda/core/lib/test";
 import {
+  collect,
   EventRepository,
   MemoryRepository,
   runWithScanBudget,
@@ -351,6 +352,27 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
       assert.deepStrictEqual(await found(""), ["q1"]);
     } finally {
       await pool.query("DROP TABLE IF EXISTS quoting_rows");
+      await pool.end();
+    }
+  }
+
+  @test({ timeout: 60000 })
+  async pagesOfEqualSortKeysMissNoRow() {
+    const pool = new pg.Pool({ ...params.postgresqlServer });
+    try {
+      const repo: any = new PostgresRepository<any>(Row as any, ["uuid"], pool as any, "paged_rows");
+      await repo.setupTable();
+      await pool.query(
+        `INSERT INTO paged_rows (uuid, data) SELECT 'p' || (i * 7919 % 5000),
+          jsonb_build_object('uuid', 'p' || (i * 7919 % 5000), 'k', i % 3) FROM generate_series(1, 5000) AS i`
+      );
+      for (const query of ["ORDER BY k ASC", "ORDER BY k DESC", ""]) {
+        const found = (await collect<any>(repo.iterate(query))).map(r => r.uuid);
+        assert.strictEqual(found.length, 5000);
+        assert.strictEqual(new Set(found).size, 5000, query);
+      }
+    } finally {
+      await pool.query("DROP TABLE IF EXISTS paged_rows");
       await pool.end();
     }
   }

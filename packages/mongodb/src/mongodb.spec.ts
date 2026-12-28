@@ -290,7 +290,7 @@ export class MongoRepositoryOfflineTest {
   }
 
   @test
-  async queryWithoutOrderIsUnsorted() {
+  async queryWithoutOrderIsSortedByKey() {
     const { repo, calls } = this.fake(Item, { docs: [{ _id: "a", uuid: "a", __type: "Test/Item" }] });
     const res = await repo.query("");
     assert.deepStrictEqual(
@@ -298,11 +298,11 @@ export class MongoRepositoryOfflineTest {
       ["a"]
     );
     assert.strictEqual(res.continuationToken, undefined);
-    assert.deepStrictEqual(calls.sort[0], [{}]);
+    assert.deepStrictEqual(calls.sort[0], [{ _id: 1 }]);
     assert.deepStrictEqual(calls.skip[0], [0]);
     assert.deepStrictEqual(calls.limit[0], [1000]);
     await repo.query("ORDER BY name ASC, age DESC LIMIT 1 OFFSET '1'");
-    assert.deepStrictEqual(calls.sort[1], [{ name: 1, age: -1 }]);
+    assert.deepStrictEqual(calls.sort[1], [{ name: 1, age: -1, _id: 1 }]);
   }
 }
 

@@ -2232,9 +2232,9 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
           const { model, state } = store(size, hidden);
           const res = await queryModelWithPermissions(model, "LIMIT 10", ctx);
           assert.deepStrictEqual(res.results, []);
-          // Refused rows and no match answer the same, for the same items read
+          // Refused rows and no match answer the same: the refused ones are read again as if nothing matched
           assert.strictEqual(res.continuationToken !== undefined, more, `size ${size} hidden ${hidden}`);
-          assert.strictEqual(state.read, Math.min(size, 5000));
+          assert.strictEqual(state.read, Math.min(size, 5000) + (hidden ? 100 : 0));
           assert.ok(state.checks <= 100);
         }
       }
@@ -2242,6 +2242,42 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
       setScanLimits();
     }
     assert.strictEqual(scanBudget(), undefined);
+  }
+
+  @test({ timeout: 60000 })
+  async anEmptyPageDoesNotTellThatRowsWereRefused() {
+    const acl = [{ action: "get", type: "USER", principal: USER_A, allow: true }];
+    // As Firestore: the documents before the offset are read, and counted, again
+    class Recounting extends MemoryRepository<any> {
+      /** @override */
+      async query(q: any): Promise<any> {
+        scanBudget()?.take(Number(new QueryValidator(String(q)).getOffset() || 0));
+        return super.query(q);
+      }
+    }
+    setScanLimits({ maxItems: 2000, maxTime: 600_000 });
+    try {
+      for (const Type of [MemoryRepository, Recounting]) {
+        const repository = new Type(AclDoc, ["uuid"]);
+        registerRepository(AclDoc, repository as any);
+        for (let i = 0; i < 1000; i++) {
+          await AclDoc.create({ uuid: `s${i}`, title: "secret", acl } as any);
+        }
+        for (const order of ["", "ORDER BY title ASC ", "ORDER BY title DESC, uuid ASC "]) {
+          const [hit, miss] = await Promise.all(
+            ["secret%", "nope%"].map(async like =>
+              queryModelWithPermissions(AclDoc, `title LIKE '${like}' ${order}LIMIT 1`, {
+                getCurrentUserId: () => USER_B
+              } as any)
+            )
+          );
+          assert.deepStrictEqual([hit.results, miss.results], [[], []]);
+          assert.strictEqual(hit.continuationToken !== undefined, miss.continuationToken !== undefined, order);
+        }
+      }
+    } finally {
+      setScanLimits();
+    }
   }
 
   @test

@@ -782,15 +782,13 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     const args: any[] = [];
     let sql = this.getFilterCondition(parsed.filter, args);
     const offset = parseInt((parsed as any).continuationToken || "0", 10);
-    if (parsed.orderBy?.length) {
-      sql += ` ORDER BY ${parsed.orderBy
-        // NULL is the smallest value on every engine: first ascending, last descending
-        .map(
-          (c: any) =>
-            `${this.mapExpressionAttribute(c.field.split("."))} ${c.direction} NULLS ${c.direction === "DESC" ? "LAST" : "FIRST"}`
-        )
-        .join(", ")}`;
-    }
+    // NULL is the smallest value on every engine: first ascending, last descending
+    const order = (parsed.orderBy ?? []).map(
+      c =>
+        `${this.mapExpressionAttribute(c.field.split("."))} ${c.direction} NULLS ${c.direction === "DESC" ? "LAST" : "FIRST"}`
+    );
+    // The key last: a page counts the rows before it, their order must be the same each time
+    sql += ` ORDER BY ${[...order, ...this.mapping.table.primaryKey.map(c => this.q(c))].join(", ")}`;
     const limit = parsed.limit || 1000;
     sql += ` LIMIT ${limit}`;
     if (offset) {

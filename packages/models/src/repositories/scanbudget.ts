@@ -79,6 +79,10 @@ export class ScanBudget {
    */
   private read = 0;
   /**
+   * What {@link once} read last
+   */
+  private last?: { owner: object; query: string; value: unknown };
+  /**
    * When the query started
    */
   private readonly start = performance.now();
@@ -86,8 +90,13 @@ export class ScanBudget {
   /**
    * Create a new ScanBudget
    * @param limits - the limits, the ones of the process by default
+   * @param blind - the store reads as usual and returns nothing, as if no item matched the filters it evaluates by
+   * itself: it tells where the same query ends without a match
    */
-  constructor(readonly limits: Readonly<ScanLimits> = scanLimits) {}
+  constructor(
+    readonly limits: Readonly<ScanLimits> = scanLimits,
+    readonly blind: boolean = false
+  ) {}
 
   /**
    * Count items read by the store
@@ -95,6 +104,20 @@ export class ScanBudget {
    */
   take(items: number): void {
     this.read += items;
+  }
+
+  /**
+   * Read something once for the successive pages of the query
+   * @param owner - the repository reading
+   * @param query - the query without its page
+   * @param read - reads it
+   * @returns what was read, now or for a former page
+   */
+  once<R>(owner: object, query: string, read: () => R): R {
+    if (this.last?.owner !== owner || this.last.query !== query) {
+      this.last = { owner, query, value: read() };
+    }
+    return this.last.value as R;
   }
 
   /**

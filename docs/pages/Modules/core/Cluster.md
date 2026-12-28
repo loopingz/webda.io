@@ -39,6 +39,23 @@ export class MyService extends Service {
 - `whenLeader` returns a function removing the registration. It calls `deregisteredFn` if `fn` had run.
 - `useCluster().isLeader()` tells whether this instance leads, and `useCluster().getInstanceId()` gives its identity.
 
+A process can be suspended (paused container, laptop, long garbage collection) while another instance takes over. Once
+resumed, it can run a waiting timer before its `deregisteredFn`. `isLeader()` compares the clock with the lease: call it
+before the write that only the leader may do. The crons of `CronService` and of the async scheduler do it before each tick.
+
+```typescript
+async poll() {
+  const changes = await this.compute();
+  if (!useCluster().isLeader()) return;
+  await this.write(changes);
+}
+```
+
+No instance leads until the lease of a suspended leader expires: a tick in this period is lost, not delayed.
+
+A write already sent when the process is suspended can still arrive late: make it conditional on what was read when it
+must not happen twice.
+
 Called while the application starts, before the cluster service is created (from a service configured before it), the registration waits for that service. Without a cluster service, the application is a single instance: `useCluster()` returns a local cluster that is always the leader, so `fn` runs at once. Single-instance applications need no configuration.
 
 ## Backends

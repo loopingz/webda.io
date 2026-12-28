@@ -1,3 +1,5 @@
+import { WebdaError } from "@webda/core";
+
 /** Database connection metadata */
 export interface SQLDatabase {
   /**
@@ -201,6 +203,21 @@ export interface SQLDialect {
    */
   createTable(table: string): string;
   /**
+   * Whether a `CREATE ... IF NOT EXISTS` failed because another connection created the same object at the same time: the
+   * statement is then run again. Never when the engine does not implement it
+   * @param err - the error
+   * @returns true when the object exists now
+   */
+  isCreatedMeanwhile?(err: unknown): boolean;
+  /**
+   * Whether the engine refused a statement because of a character it cannot store or read: the caller sent it, it is
+   * answered with a 400. Never when the engine does not implement it
+   * @param err - the error
+   * @param statement - the statement
+   * @returns true for a refused character
+   */
+  isRefusedText?(err: unknown, statement: string): boolean;
+  /**
    * Whether the error is a primary key / unique violation on insert
    * @param err - the error
    * @returns true for a unique violation
@@ -326,4 +343,49 @@ export interface SQLDialect {
    * @returns the decoded value
    */
   decode(value: any): any;
+}
+
+/**
+ * Attempts to create an object that other connections create at the same time
+ */
+const CREATE_ATTEMPTS = 5;
+
+/**
+ * Run a `CREATE ... IF NOT EXISTS` statement, again when another instance created the object at the same time
+ *
+ * The engine can check that the object is missing, then fail because it was just committed.
+ * @param client - the client, outside a transaction
+ * @param dialect - tells this error from the others
+ * @param statement - the statement
+ */
+export async function createIfMissing(
+  client: SQLClient,
+  dialect: Pick<SQLDialect, "isCreatedMeanwhile">,
+  statement: string
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await client.query(statement);
+      return;
+    } catch (err) {
+      if (attempt === CREATE_ATTEMPTS || !dialect.isCreatedMeanwhile?.(err)) throw err;
+    }
+  }
+}
+
+/**
+ * Return the error of a statement for who sent its values
+ * @param dialect - tells a refused character from the other errors
+ * @param statement - the statement
+ * @param err - its error
+ * @returns a 400 for a character the engine refuses, the error itself otherwise
+ */
+export function mapStatementError(
+  dialect: Pick<SQLDialect, "isRefusedText">,
+  statement: string,
+  err: unknown
+): unknown {
+  return dialect.isRefusedText?.(err, statement)
+    ? new WebdaError.BadRequest("A text contains a character that the database cannot store")
+    : err;
 }

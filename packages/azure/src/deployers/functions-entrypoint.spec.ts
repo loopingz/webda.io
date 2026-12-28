@@ -29,7 +29,8 @@ vi.mock("@webda/core", async original => ({
   Core: class {
     init = runtime.init;
     getServices() {
-      return runtime.available ? { server: runtime.server } : {};
+      // A service that could not be created is undefined
+      return runtime.available ? { broken: undefined, server: runtime.server } : { broken: undefined };
     }
   },
   useInstanceStorage: () => runtime.instance,

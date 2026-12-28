@@ -197,6 +197,14 @@ export default class SocketPubSubService<
   }
 
   /**
+   * @override
+   * @returns whether this instance is the broker, or connected to it
+   */
+  isConnected(): boolean {
+    return this.server !== undefined || this.clientSocket !== undefined;
+  }
+
+  /**
    * Schedule a reconnect attempt after a randomized backoff. The jitter
    * keeps surviving clients from all racing to bind the new socket on the
    * same tick.
@@ -207,7 +215,9 @@ export default class SocketPubSubService<
     const delay = this.parameters.reconnectDelay! + Math.floor(Math.random() * 100);
     setTimeout(() => {
       if (this.stopping) return;
-      this.connect().catch(err => useLog("WARN", `SocketPubSub reconnect failed: ${(err as Error).message}`));
+      this.connect()
+        .then(() => this.messagesMissed())
+        .catch(err => useLog("WARN", `SocketPubSub reconnect failed: ${(err as Error).message}`));
     }, delay);
   }
 

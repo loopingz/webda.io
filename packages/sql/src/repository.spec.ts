@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { StoreNotFoundError, UpdateConditionFailError } from "@webda/core";
+import { StoreNotFoundError, UpdateConditionFailError, WebdaError } from "@webda/core";
 import { ScanBudget, ScanLimitError, setScanBudgetProvider } from "@webda/models";
 import type { SQLClient, SQLDialect } from "./dialect.js";
 import { sqlValue } from "./dialect.js";
@@ -104,6 +104,28 @@ describe("SQLRepository", () => {
     const reads = events.filter(e => e.q !== "prepare");
     expect(reads.map(e => e.values!.length)).toEqual([100, 22]);
     expect(reads[0].q).toMatch(/^SELECT uuid, data FROM items WHERE uuid IN \(\?1, \?2, .*\?100\)$/);
+  });
+
+  it("creates its table next to other instances, and maps the refused texts", async () => {
+    const statements: string[] = [];
+    const errors: Error[] = [new Error("exists"), new Error("refused"), new Error("connection lost")];
+    const client: SQLClient = {
+      query: async (q: string) => {
+        statements.push(q);
+        const err = statements.length === 2 ? undefined : errors.shift();
+        if (err) throw err;
+        return { rows: [], rowCount: 0 };
+      }
+    };
+    const dialect: SQLDialect = Object.assign(new TagDialect(), {
+      isCreatedMeanwhile: (err: any) => err.message === "exists",
+      isRefusedText: (err: any) => err.message === "refused"
+    });
+    const repo = new SQLRepository(Item as any, ["uuid"], client, "items", undefined, undefined, undefined, dialect);
+    await repo.setupTable();
+    expect(statements).toEqual(["CREATE items", "CREATE items"]);
+    await expect(repo.get("a")).rejects.toBeInstanceOf(WebdaError.BadRequest);
+    await expect(repo.get("a")).rejects.toThrow("connection lost");
   });
 
   it("assembles writes from dialect fragments", async () => {
@@ -254,6 +276,17 @@ describe("SQLRepository", () => {
       stopped = true;
       await expect(repo.query("s = 'x'")).rejects.toThrow(ScanLimitError);
       await expect(repo.count("s = 'x'")).rejects.toThrow("Query longer than 3000 ms");
+      // The refused characters of a client query are its error, as in any statement
+      (repo as any).dialect.isRefusedText = (err: any) => err.message === "refused";
+      for (const [message, expected] of [
+        ["refused", WebdaError.BadRequest],
+        ["connection lost", "connection lost"]
+      ] as [string, any][]) {
+        (repo as any).dialect.queryWithin = async () => {
+          throw new Error(message);
+        };
+        await expect(repo.query("s = 'x'")).rejects.toThrow(expected);
+      }
       (repo as any).dialect.queryWithin = undefined;
       expect((await repo.query("s = 'x'")).results).toHaveLength(1);
     } finally {

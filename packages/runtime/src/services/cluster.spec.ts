@@ -3,6 +3,7 @@ import * as assert from "node:assert";
 import { randomUUID } from "node:crypto";
 import {
   CoreModel,
+  getMachineId,
   installConfigurationFactories,
   PubSubService,
   Service,
@@ -71,6 +72,15 @@ class Forwarding extends Service {
   /** @override */
   getClusterEvents(): string[] {
     return ["instances"];
+  }
+
+  /** Times it was told that events are lost */
+  missed: number = 0;
+
+  /** @override */
+  async clusterEventsMissed(): Promise<void> {
+    this.missed++;
+    throw new Error("Cannot read again");
   }
 }
 
@@ -267,6 +277,38 @@ class ClusterServiceTest extends ClusterTest {
     assert.ok(lastSeen > 0);
     this.cluster.setMemberInfo();
     assert.deepStrictEqual(this.cluster.nodeData, { only: true });
+  }
+
+  @test
+  async theIdIsTheOneOfTheProcess() {
+    // Several processes of one host, or containers of one image, share the id of the machine
+    assert.notStrictEqual(this.cluster.emitterId, getMachineId());
+    assert.match(this.cluster.emitterId, new RegExp(`-${process.pid}-[0-9a-f-]{36}$`));
+  }
+
+  @test
+  async anInterruptionOfThePubSubIsReported() {
+    let missed = 0;
+    const listener = async () => {
+      missed++;
+      throw new Error("Cannot read again");
+    };
+    this.cluster.on("ClusterService.MessagesMissed", listener);
+    const keepAlives = () =>
+      this.pubSub.sent.filter(
+        m => m.event === "ClusterService.MemberKeepAlive" && m.emitterId === this.cluster.emitterId
+      ).length;
+    try {
+      const before = keepAlives();
+      // A failing listener does not break the pub/sub
+      await (this.pubSub as any).messagesMissed();
+      assert.strictEqual(missed, 1);
+      assert.strictEqual(keepAlives(), before + 1);
+      // Told by each of the two members of this process
+      assert.strictEqual((useService("Forwarding" as any) as any).missed, 2);
+    } finally {
+      this.cluster.off("ClusterService.MessagesMissed", listener);
+    }
   }
 
   @test
@@ -543,6 +585,37 @@ class ClusterServiceTest extends ClusterTest {
     await this.http({ url: "/ready", context });
     assert.strictEqual(context.statusCode, 503);
     this.cluster._ready = true;
+    const interrupted: any = await this.newContext();
+    this.pubSub.isConnected = () => false;
+    const connected = async () => (await this.cluster.metrics.pubsub_connected.get()).values[0].value;
+    try {
+      // The other instances are in the same case, and this one still serves
+      const answer = await this.http({ url: "/ready", context: interrupted });
+      assert.deepStrictEqual(answer, { ready: true, degraded: true });
+      assert.strictEqual(interrupted.statusCode, 200);
+      assert.strictEqual(await connected(), 0);
+      // The health check of the HttpServer tells it too
+      assert.strictEqual(this.cluster.isDegraded(), true);
+    } finally {
+      delete (this.pubSub as any).isConnected;
+    }
+    assert.strictEqual(await connected(), 1);
+  }
+
+  @test
+  async anInterruptionIsReportedBeforeAnyPublication() {
+    let missed = 0;
+    const listener = () => void missed++;
+    this.cluster.on("ClusterService.MessagesMissed", listener);
+    // Never accepted
+    this.pubSub.sendMessage = () => new Promise(() => {});
+    try {
+      void (this.pubSub as any).messagesMissed();
+      assert.strictEqual(missed, 1);
+    } finally {
+      delete (this.pubSub as any).sendMessage;
+      this.cluster.off("ClusterService.MessagesMissed", listener);
+    }
   }
 
   @test

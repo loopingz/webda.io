@@ -1,6 +1,6 @@
 import { DiagLogLevel, diag } from "@opentelemetry/api";
 import { suite, test, timeout } from "@webda/test";
-import { HttpContext, Service, ServiceParameters, WebContext, useApplication, useRouter } from "@webda/core";
+import { HttpContext, Service, ServiceParameters, WebContext, useApplication, useCore, useRouter } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test";
 import { InMemoryLogRecordExporter, LoggerProvider, SimpleLogRecordProcessor } from "@opentelemetry/sdk-logs";
 import { WorkerOutput } from "@webda/workout";
@@ -62,6 +62,8 @@ class OtelTest extends WebdaApplicationTest {
   async test() {
     const fake = this.registerService(new FakeService("fake", new ServiceParameters().load({}))).resolve();
     const original = fake.myRecursiveMethod;
+    // A service that could not be created is undefined
+    (useCore().getServices() as any).broken = undefined;
     const service = this.createOtel({ traceExporter: { type: "console", enable: true, sampling: 1 } });
     assert.notStrictEqual(fake.myRecursiveMethod, original);
 

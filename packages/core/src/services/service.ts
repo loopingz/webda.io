@@ -335,6 +335,12 @@ abstract class Service<
   }
 
   /**
+   * Called by the `ClusterService` when the events of the other instances may be lost, after an interruption: a service
+   * that keeps something that {@link getClusterEvents} keeps up to date reads it again
+   */
+  async clusterEventsMissed(): Promise<void> {}
+
+  /**
    * Whether the service runs in a reduced state that an operator should look at, such as with data that it cannot
    * refresh. The health check of the `HttpServer` tells it without its name, and still answers 200
    * @returns true when it does

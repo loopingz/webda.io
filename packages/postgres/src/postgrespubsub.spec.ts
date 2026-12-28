@@ -161,6 +161,34 @@ class PostgresPubSubTest {
   }
 
   @test
+  async anInterruptionIsReportedToTheSubscribers() {
+    const channel = "webda_test_interrupted";
+    const pub = await this.makePeer("pub", channel);
+    const sub = await this.makePeer("sub", channel);
+    const received: string[] = [];
+    const handle = sub.consume(async (msg: string) => {
+      received.push(msg);
+    });
+    let missed = 0;
+    sub.on("PubSub.MessagesMissed", async () => {
+      missed++;
+      throw new Error("Cannot read again");
+    });
+    // As a restart of the server does
+    const backend = (await (sub as any).listener.client.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+    await pub.sendMessage("before");
+    await waitFor(() => received.length === 1);
+    await (pub as any).publishPool.query("SELECT pg_terminate_backend($1)", [backend]);
+    await waitFor(() => !(sub as any).listener.connected);
+    await pub.sendMessage("lost");
+    await waitFor(() => missed === 1, 10000);
+    await pub.sendMessage("after");
+    await waitFor(() => received.length === 2);
+    assert.deepStrictEqual(received, ["before", "after"]);
+    handle.cancel();
+  }
+
+  @test
   async sizeAlwaysReturnsZero() {
     const sub = await this.makePeer("sub", "webda_test_size");
     assert.strictEqual(await sub.size(), 0);

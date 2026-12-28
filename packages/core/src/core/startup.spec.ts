@@ -14,6 +14,7 @@ import { MemoryStore } from "../stores/memory.service.js";
 import { useDynamicService } from "./hooks.js";
 import { useRouter } from "../rest/hooks.js";
 import { Service } from "../services/service.js";
+import PubSubService from "../queues/pubsubservice.js";
 import { FatalInitError } from "../errors/errors.js";
 import { registerOperation, callOperation } from "./operations.js";
 import { OperationContext } from "../contexts/operationcontext.js";
@@ -94,6 +95,28 @@ class Accessory extends Service {
     if (Accessory.error) throw Accessory.error;
     return super.init();
   }
+}
+
+/** A pub/sub whose server does not answer yet */
+class LatePubSub extends PubSubService {
+  static down = true;
+
+  /** @override */
+  async init(): Promise<this> {
+    if (LatePubSub.down) throw new Error("connection refused");
+    return super.init();
+  }
+
+  /** @override */
+  async sendMessage(): Promise<void> {}
+
+  /** @override */
+  async size(): Promise<number> {
+    return 0;
+  }
+
+  /** @override */
+  consume(): any {}
 }
 
 /** A service that protects the application */
@@ -182,6 +205,7 @@ class StartupTest extends WebdaApplicationTest {
     app.addModda("WebdaTest/Unresolvable", Unresolvable as any);
     app.addModda("WebdaTest/Dependent", Dependent as any);
     app.addModda("WebdaTest/Accessory", Accessory as any);
+    app.addModda("WebdaTest/LatePubSub", LatePubSub as any);
     app.addModda("WebdaTest/Protection", Protection as any);
     app.addModda("WebdaTest/UndeclaredFilter", UndeclaredFilter as any);
     app.addModda("WebdaTest/DisabledFilter", DisabledFilter as any);
@@ -496,6 +520,24 @@ class StartupTest extends WebdaApplicationTest {
         }
       );
     }
+  }
+
+  @test
+  async aLatePubSubTellsThatMessagesAreLost() {
+    LatePubSub.down = true;
+    await this.startWith({ Bus: { type: "WebdaTest/LatePubSub" } }, async core => {
+      await core.init();
+      clearTimeout(core.retryTimer);
+      let missed = 0;
+      (core.getService("Bus") as any).on("PubSub.MessagesMissed", () => void missed++);
+      await core.retryFailedServices();
+      assert.strictEqual(missed, 0);
+      LatePubSub.down = false;
+      await core.retryFailedServices();
+      assert.strictEqual(missed, 1);
+      await core.retryFailedServices();
+      assert.strictEqual(missed, 1);
+    });
   }
 
   @test

@@ -497,6 +497,11 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
   protected syncConsumer?: { cancel: () => any };
 
   /**
+   * Stop listening to the interruptions of `syncPubSub`
+   */
+  protected stopMissed?: () => void;
+
+  /**
    * @override
    */
   resolve(): this {
@@ -663,6 +668,8 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       clearInterval(this.syncTimer);
       this.syncTimer = undefined;
     }
+    this.stopMissed?.();
+    this.stopMissed = undefined;
     await this.syncConsumer?.cancel();
     this.syncConsumer = undefined;
     // A poll in flight may still start executions
@@ -1132,20 +1139,23 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
   }
 
   /**
-   * Follow the stored workflow changes of the other replicas: through `syncPubSub`, or a reload every
-   * `syncInterval`
+   * Follow the stored workflow changes of the other replicas: through `syncPubSub`, with a reload after it was
+   * interrupted, or a reload every `syncInterval`
    */
   protected startSync(): void {
+    const reload = () => this.reloadStored().catch(err => this.log("ERROR", "Cannot reload the stored workflows", err));
     if (this.parameters.syncPubSub) {
-      this.syncConsumer ??= useDynamicService<any>(this.parameters.syncPubSub).consume(async (event: any) => {
+      if (this.syncConsumer) return;
+      const pubsub = useDynamicService<any>(this.parameters.syncPubSub);
+      this.syncConsumer = pubsub.consume(async (event: any) => {
         if (event?.workflow) await this.syncStored(String(event.workflow));
       });
+      pubsub.on("PubSub.MessagesMissed", reload);
+      this.stopMissed = () => pubsub.off("PubSub.MessagesMissed", reload);
       return;
     }
     if (this.syncTimer) return;
-    this.syncTimer = setInterval(() => {
-      this.reloadStored().catch(err => this.log("ERROR", "Cannot reload the stored workflows", err));
-    }, this.parameters.syncInterval);
+    this.syncTimer = setInterval(reload, this.parameters.syncInterval);
     this.syncTimer.unref?.();
   }
 

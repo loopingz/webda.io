@@ -13,7 +13,7 @@ import * as WebdaQL from "@webda/ql";
 import type { AggregationQuery, AggregationResult } from "@webda/ql";
 import { SQLComparisonExpression } from "./comparison.js";
 import type { SQLClient, SQLDialect, UpdatedAt } from "./dialect.js";
-import { bindValues, sqlString } from "./dialect.js";
+import { bindValues, createIfMissing, mapStatementError, sqlString } from "./dialect.js";
 
 /**
  * Least time given to a read, in milliseconds: a query whose time is spent still gets a chance to end
@@ -144,7 +144,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
    * @internal Not part of the @webda/models Repository interface.
    */
   async setupTable(): Promise<void> {
-    await this.client.query(this.dialect.createTable(this.table));
+    await createIfMissing(this.client, this.dialect, this.dialect.createTable(this.table));
   }
 
   /**
@@ -156,7 +156,11 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
    */
   protected async execute(q: string, values?: any[]): Promise<{ rows: any[]; rowCount: number }> {
     await this.prepare?.();
-    return (this.transactionClient?.() ?? this.client).query(q, values);
+    try {
+      return await (this.transactionClient?.() ?? this.client).query(q, values);
+    } catch (err) {
+      throw mapStatementError(this.dialect, q, err);
+    }
   }
 
   /**
@@ -173,7 +177,12 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     }
     await this.prepare?.();
     const timeout = Math.max(MIN_READ_TIME, Math.ceil(budget.remainingTime));
-    const res = await this.dialect.queryWithin(this.transactionClient?.() ?? this.client, timeout, q, values);
+    let res: { rows: any[]; rowCount: number } | undefined;
+    try {
+      res = await this.dialect.queryWithin(this.transactionClient?.() ?? this.client, timeout, q, values);
+    } catch (err) {
+      throw mapStatementError(this.dialect, q, err);
+    }
     if (!res) {
       throw new ScanLimitError(`Query longer than ${budget.limits.maxTime} ms`);
     }

@@ -126,6 +126,43 @@ class ClusterServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async aSuspendedLeaderKnowsItBeforeItsTimersRun() {
+    await this.withFakeTimers(async () => {
+      const cluster = fakeCluster();
+      cluster.result = true;
+      await cluster.init();
+      assert.strictEqual(cluster.isLeader(), true);
+      // The clock goes on, no timer runs: the lease may have expired for the others
+      vi.setSystemTime(Date.now() + 60000);
+      assert.strictEqual(cluster.isLeader(), false);
+      // Leading again once the lease is renewed
+      await vi.advanceTimersByTimeAsync(1000);
+      assert.strictEqual(cluster.isLeader(), true);
+      await cluster.stop();
+      assert.strictEqual(cluster.isLeader(), false);
+    });
+  }
+
+  @test
+  async aClockMovedBackDoesNotExtendTheLease() {
+    await this.withFakeTimers(async () => {
+      const cluster = fakeCluster();
+      cluster.result = true;
+      const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+      try {
+        await cluster.init();
+        vi.setSystemTime(Date.now() - 60000);
+        assert.strictEqual(cluster.isLeader(), true);
+        now.mockReturnValue(1000 + 3000);
+        assert.strictEqual(cluster.isLeader(), false);
+        await cluster.stop();
+      } finally {
+        now.mockRestore();
+      }
+    });
+  }
+
+  @test
   async registerWhileLeaderRunsNow() {
     await this.withFakeTimers(async () => {
       const cluster = fakeCluster();

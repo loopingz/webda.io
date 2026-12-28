@@ -215,8 +215,7 @@ class PgPoolTest extends WebdaApplicationTest {
         lastClient = this;
         if (failConnect) throw new Error("connect failed");
       }
-      async query(sql: string) {
-        if (sql.startsWith("UNLISTEN")) throw new Error("unlisten failed");
+      async query(_sql: string) {
         return { rows: [{ count: "0" }] };
       }
       async end() {
@@ -267,7 +266,7 @@ class PgPoolTest extends WebdaApplicationTest {
       await new Promise(r => setTimeout(r, 300));
       failConnect = false;
 
-      // Stop swallows UNLISTEN & end errors and ignores subsequent handleDisconnect
+      // Stop swallows end errors and ignores subsequent handleDisconnect
       await listener.connect();
       await listener.stop();
       (listener as any).handleDisconnect();
@@ -439,6 +438,9 @@ class PgPoolTest extends WebdaApplicationTest {
     class FakeClient extends EventEmitter {
       connection = { stream: { destroy: () => {} } };
       queries: string[] = [];
+      constructor(readonly config?: any) {
+        super();
+      }
       async connect() {
         clients.push(this);
         if (failConnect) throw new Error("connect failed");
@@ -479,6 +481,21 @@ class PgPoolTest extends WebdaApplicationTest {
       await listener.stop();
       await new Promise(r => setTimeout(r, 300));
       assert.strictEqual(clients.length, 1, "no reconnect once stopped");
+      // A server that does not answer is given up
+      assert.strictEqual(clients[0].config.connectionTimeoutMillis, 10000);
+      assert.strictEqual(clients[0].config.keepAlive, true);
+      assert.strictEqual(clients[0].config.host, "localhost");
+
+      // Stopped while it connects, by a connection that succeeds nevertheless
+      const late = new PostgresListener(cfg, "chan_late", {
+        name: "Late",
+        reconnectDelay: 0,
+        onNotification: () => {}
+      });
+      const connecting = late.connect();
+      await late.stop();
+      await assert.rejects(connecting, /Late is stopped/);
+      assert.strictEqual(late.connected, false);
 
       // 2. PostgresPubSubService: stopping a service that never listened nor published
       const pubsub = new PostgresPubSubService("IdlePubSub", new PostgresPubSubParameters().load({}));
@@ -531,9 +548,14 @@ class PgPoolTest extends WebdaApplicationTest {
       this.registerService(store as any, "DefaultViewStore");
       store.resolve();
       const queries: string[] = [];
+      let concurrent = false;
       store.client = {
         query: async (sql: string) => {
           queries.push(sql);
+          if (concurrent && sql.startsWith("CREATE")) {
+            concurrent = false;
+            throw Object.assign(new Error("duplicate key"), { code: "23505", schema: "pg_catalog" });
+          }
           return { rows: [] };
         }
       } as any;
@@ -583,6 +605,12 @@ class PgPoolTest extends WebdaApplicationTest {
         // The current schema, the existing relation of that name, then the view: nothing to drop here
         assert.strictEqual(queries.length, 3);
         assert.ok(queries[2].startsWith(`CREATE OR REPLACE VIEW "dv_defaultviewchilds"`));
+        // Another instance creates it at the same time
+        queries.length = 0;
+        concurrent = true;
+        await store.createViews();
+        assert.strictEqual(queries.length, 4);
+        assert.strictEqual(queries[3], queries[2]);
       } finally {
         for (const name of Object.keys(fixtures)) {
           delete modelsMap[name];

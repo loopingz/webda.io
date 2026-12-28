@@ -110,6 +110,15 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
   }
 
   @test
+  async writeConditionOnAbsentField() {
+    const repo = this.repo();
+    await repo.create({ uuid: "a" });
+    await repo.patch("a", { s: "once" }, "s", undefined);
+    await assert.rejects(() => repo.patch("a", { s: "twice" }, "s", undefined), UpdateConditionFailError);
+    assert.strictEqual(((await repo.get("a")) as any).s, "once");
+  }
+
+  @test
   async collectionIndexBeyondTheEndAppends() {
     const repo = this.repo();
     await repo.create({ uuid: "a", files: [{ name: "f0" }] });

@@ -267,6 +267,9 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
 
     await this.repo.removeAttribute("i1", "name");
     assert.strictEqual((await this.repo.get("i1")).name, undefined);
+    // An absent field is expected with undefined
+    await this.repo.patch("i1", { name: "once" }, "name", undefined);
+    await assert.rejects(() => this.repo.patch("i1", { name: "twice" }, "name", undefined), UpdateConditionFailError);
     await assert.rejects(() => this.repo.removeAttribute("i1", "count", "count", 1), UpdateConditionFailError);
     await assert.rejects(() => this.repo.removeAttribute("unknown", "count"), StoreNotFoundError);
 

@@ -284,7 +284,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
       if (/^(_id|\$)/.test(field)) {
         throw new Error("Invalid condition field");
       }
-      filter[field] = { $eq: condition instanceof Date ? condition.toISOString() : condition };
+      filter[field] = { $eq: condition instanceof Date ? condition.toISOString() : (condition ?? null) };
     }
     return filter;
   }

@@ -31,12 +31,13 @@ export function attemptDelay(attempts: number, params: ThrottleParameters = {}):
 }
 
 /**
- * Check whether a conditional write was refused because its condition no longer holds
+ * Check whether a conditional write was refused because its condition no longer holds. An error about the expression of
+ * the condition (`Invalid ConditionExpression`) is a failure of the store, not a condition that was checked
  * @param err - error thrown by the write
  * @returns true for a failed condition, false for any other failure
  */
 export function isConditionFailure(err: any): boolean {
-  return /condition/i.test(`${err?.name} ${err?.code} ${err?.message}`);
+  return /condition([ _]failed| not met)|ConditionalCheckFailed/i.test(`${err?.name} ${err?.code} ${err?.message}`);
 }
 
 /**

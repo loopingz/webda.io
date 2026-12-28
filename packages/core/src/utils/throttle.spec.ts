@@ -1,6 +1,14 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { AttemptLedger, attemptDelay, countAttempt, networkPrefix, uncountAttempt } from "./throttle.js";
+import { UpdateConditionFailError } from "../stores/store.js";
+import {
+  AttemptLedger,
+  attemptDelay,
+  countAttempt,
+  isConditionFailure,
+  networkPrefix,
+  uncountAttempt
+} from "./throttle.js";
 
 /**
  * In-memory record behind the reference interface countAttempt uses, each call resolving on a later tick as a store
@@ -39,6 +47,28 @@ const HOUR = 3600000;
 
 @suite
 class ThrottleTest {
+  @test
+  conditionFailures() {
+    for (const lost of [
+      new UpdateConditionFailError("ident" as any, "_lastSentAt", undefined as any),
+      new Error("Condition failed: _lastSentAt !== undefined"),
+      new Error("Item write condition failed"),
+      Object.assign(new Error("The conditional request failed"), { name: "ConditionalCheckFailedException" })
+    ]) {
+      assert.strictEqual(isConditionFailure(lost), true, lost.message);
+    }
+    for (const failure of [
+      Object.assign(new Error("Invalid ConditionExpression: An expression attribute value is not defined"), {
+        name: "ValidationException"
+      }),
+      new Error("Invalid condition field"),
+      new Error("Connection lost"),
+      undefined
+    ]) {
+      assert.strictEqual(isConditionFailure(failure), false, failure?.message);
+    }
+  }
+
   @test
   delays() {
     const params = { failedBeforeDelay: 3, lockout: 900000 };

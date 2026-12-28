@@ -154,6 +154,29 @@ class DynamoDBTest extends WebdaAwsTest {
   }
 
   @test
+  async writeConditionOnAbsentField() {
+    await this.repo.create({ uuid: "absent", empty: null, sub: {} } as any);
+    const patch = (data: any, field: string, expected?: any) => this.repo.patch("absent", data, field as any, expected);
+    // Nobody wrote the field yet: a single one of simultaneous writes takes it
+    const results = await Promise.allSettled(
+      Array.from({ length: 12 }, (_, i) => patch({ sentAt: i + 1 }, "sentAt", undefined))
+    );
+    const refused = results.filter(r => r.status === "rejected") as PromiseRejectedResult[];
+    assert.strictEqual(refused.length, 11);
+    refused.forEach(r => assert.ok(r.reason instanceof UpdateConditionFailError, String(r.reason)));
+    const { sentAt } = (await this.repo.get("absent")) as any;
+    await assert.rejects(() => patch({ sentAt: 20 }, "sentAt", null), UpdateConditionFailError);
+    await patch({ sentAt: 20 }, "sentAt", sentAt);
+    // A null value, and a nested field, absent then set
+    await patch({ empty: 1 }, "empty", undefined);
+    await patch({ sub: { at: 1 } }, "sub.at", undefined);
+    await assert.rejects(() => patch({ sub: { at: 2 } }, "sub.at", undefined), UpdateConditionFailError);
+    await patch({ sub: { at: 2 } }, "sub.at", 1);
+    await this.repo.delete("absent", "missing" as any, undefined);
+    assert.strictEqual(await this.repo.exists("absent"), false);
+  }
+
+  @test
   async crud() {
     // The store is registered as the User repository
     assert.strictEqual((useRepository(User) as any).repository ?? useRepository(User), this.repo);

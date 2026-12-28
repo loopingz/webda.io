@@ -354,6 +354,25 @@ class TemplateRendererTest {
   }
 
   @test
+  async cacheIsSharedByFile() {
+    const dir = await this.tmpFolder();
+    await mkdir(join(dir, "partials"), { recursive: true });
+    await writeFile(join(dir, "t.mustache"), "{{> who}}");
+    await writeFile(join(dir, "t.fr.mustache"), "fr {{> who}}");
+    await writeFile(join(dir, "partials", "who.mustache"), "file");
+    const r = new TemplateRenderer({ folders: [dir] });
+    // The partials of a call are only used by this call
+    assert.strictEqual(await r.render("t", {}, { partials: { who: "call" } }), "call");
+    assert.strictEqual(await r.render("t"), "file");
+    // The locale comes from the request: any value ends on the same file
+    for (let i = 0; i < 50; i++) {
+      assert.strictEqual(await r.render("t", {}, { locale: `x${i}` }), "file");
+    }
+    assert.strictEqual(await r.render("t", {}, { locale: "fr-CA" }), "fr file");
+    assert.strictEqual((r as any).cache.size, 2);
+  }
+
+  @test
   async listNames() {
     const r = new TemplateRenderer({ folders: [A, B] });
     assert.deepStrictEqual(await r.list(), ["WELCOME", "custom", "onlyb", "single", "withpartial"]);

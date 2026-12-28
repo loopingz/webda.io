@@ -1,4 +1,6 @@
 import type { JSONSchema7 } from "json-schema";
+import type { Application } from "../application/application.js";
+import { copyConfiguration, isConfigurationObject } from "../application/configurationobject.js";
 import { getDeploymentUnitServices, type DeploymentUnit } from "../application/deployment.js";
 
 /**
@@ -78,19 +80,6 @@ interface RawFinding {
 const MAX_REF_DEPTH = 32;
 
 /**
- * Check if a value is a plain object, class instances are not
- * @param value - the value to test
- * @returns true for a plain object
- */
-function isPlainObject(value: any): value is Record<string, any> {
-  if (value === null || typeof value !== "object") {
-    return false;
-  }
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
-
-/**
  * Format a configuration path: `services.db.keys[0]`
  * @param path - the path segments
  * @returns the formatted path
@@ -142,7 +131,7 @@ function checkLeaves(value: any, path: (string | number)[], findings: RawFinding
     value.forEach((item, index) => checkLeaves(item, [...path, index], findings, nested));
     return;
   }
-  if (isPlainObject(value)) {
+  if (isConfigurationObject(value)) {
     for (const [key, item] of Object.entries(value)) {
       checkLeaves(item, [...path, key], findings, true);
     }
@@ -171,7 +160,7 @@ function checkScoped(value: any, segments: string[], path: (string | number)[], 
     return;
   }
   // A string where an object is expected (a file path for example) holds no listed child
-  if (isPlainObject(value) && value[segments[0]] !== undefined) {
+  if (isConfigurationObject(value) && value[segments[0]] !== undefined) {
     checkScoped(value[segments[0]], segments.slice(1), [...path, segments[0]], findings);
   }
 }
@@ -236,7 +225,7 @@ function walk(
     });
     return;
   }
-  if (isPlainObject(value)) {
+  if (isConfigurationObject(value)) {
     for (const [key, item] of Object.entries(value)) {
       const child = schema.properties?.[key] ?? schema.additionalProperties;
       walk(item, child, root, [...path, key], findings);
@@ -426,13 +415,13 @@ export function findConfigurationSecrets(
   const parameters = configuration.parameters ?? {};
   const services = configuration.services ?? {};
   for (const [name, service] of Object.entries(services)) {
-    if (!isPlainObject(service)) continue;
+    if (!isConfigurationObject(service)) continue;
     const type = completeNamespace(service.type ?? options.getType?.(name) ?? name);
     check(name, type, service, { ...parameters, ...service }, ["services", name], ["services", name], "parameters");
   }
   // The parameters also reach the services of the other files, unless they set the same key
   for (const [name, service] of Object.entries(options.inheritingServices ?? {})) {
-    if (!isPlainObject(service) || services[name] !== undefined) continue;
+    if (!isConfigurationObject(service) || services[name] !== undefined) continue;
     const type = completeNamespace(service.type ?? name);
     const inherited = Object.fromEntries(Object.entries(parameters).filter(([key]) => service[key] === undefined));
     check(name, type, {}, inherited, ["services", name], ["services", name], "parameters");
@@ -448,4 +437,72 @@ export function findConfigurationSecrets(
     });
   }
   return { findings, unknownTypes: [...unknownTypes] };
+}
+
+/**
+ * Text shown in place of a secret, an application refuses to start with it as the value of a secret field
+ */
+export const MASKED_SECRET = "********";
+
+/**
+ * Get the options of {@link findConfigurationSecrets} to find the schemas of an application
+ *
+ * @param app - the application
+ * @returns the schema of a type, and its name with the same resolution as the services: the application namespace, then
+ *   `Webda`
+ */
+export function getSecretSchemas(app: Pick<Application, "getSchema" | "completeNamespace">): {
+  getSchema: (type: string) => JSONSchema7 | undefined;
+  completeNamespace: (type: string) => string;
+} {
+  return {
+    getSchema: type => app.getSchema(type),
+    completeNamespace: type => {
+      const namespaced = app.completeNamespace(type);
+      return app.getSchema(namespaced) || type.includes("/") ? namespaced : `Webda/${type}`;
+    }
+  };
+}
+
+/**
+ * Copy a configuration to show it, without the values of its secret fields
+ *
+ * The fields are the ones typed `SecretString` or tagged `@secret`. An encrypted value is kept. A service whose type has
+ * no schema is copied as is.
+ *
+ * @param configuration - the configuration, left untouched
+ * @param options - how to find the schemas, see {@link findConfigurationSecrets}
+ * @returns the plain copy, the number of masked values, and the service types without schema: their secrets are shown
+ */
+export function maskConfigurationSecrets<T extends SecretsCheckConfiguration>(
+  configuration: T,
+  options: Parameters<typeof findConfigurationSecrets>[1]
+): { configuration: T; masked: number; unknownTypes: string[] } {
+  const copy: T = JSON.parse(JSON.stringify(copyConfiguration(configuration)));
+  // A password made of digits can be written as a number
+  const texts = JSON.parse(JSON.stringify(copy), (_, value) => (typeof value === "number" ? String(value) : value));
+  const { findings, unknownTypes } = findConfigurationSecrets(texts, options);
+  for (const { location } of findings) {
+    const parent = location.slice(0, -1).reduce<any>((target, segment) => target[segment], copy);
+    parent[location[location.length - 1]] = MASKED_SECRET;
+  }
+  return { configuration: copy, masked: findings.length, unknownTypes };
+}
+
+/**
+ * Find the secret fields whose value is {@link MASKED_SECRET}: the configuration is a copy made to be read
+ *
+ * @param configuration - the configuration
+ * @param options - how to find the schemas, see {@link findConfigurationSecrets}
+ * @returns the paths of the fields
+ */
+export function findMaskedSecrets(
+  configuration: SecretsCheckConfiguration,
+  options: Parameters<typeof findConfigurationSecrets>[1]
+): string[] {
+  return findConfigurationSecrets(configuration, options)
+    .findings.filter(
+      ({ location }) => location.reduce<any>((target, segment) => target[segment], configuration) === MASKED_SECRET
+    )
+    .map(({ path }) => path);
 }

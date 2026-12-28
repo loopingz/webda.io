@@ -1,6 +1,8 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { EventEmitter } from "node:events";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { vi } from "vitest";
 
@@ -41,9 +43,10 @@ class LauncherTest {
 
   /**
    * Run the launcher script against a fake child process, capturing process.on and process.exit
+   * @param stopOnExit - end the script on process.exit, as Node does
    * @returns the fake child
    */
-  async launch(): Promise<EventEmitter & { kill: ReturnType<typeof vi.fn> }> {
+  async launch(stopOnExit = false): Promise<EventEmitter & { kill: ReturnType<typeof vi.fn> }> {
     const child = Object.assign(new EventEmitter(), { kill: vi.fn() });
     state.child = child;
     state.spawnArgs = undefined;
@@ -55,11 +58,18 @@ class LauncherTest {
     }) as any);
     const exit = vi.spyOn(process, "exit").mockImplementation(((code: number) => {
       this.exits.push(code);
+      if (stopOnExit) {
+        throw new Error("exit");
+      }
     }) as any);
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       vi.resetModules();
-      await import("./launcher.js");
+      await import("./launcher.js").catch(err => {
+        if (!stopOnExit) {
+          throw err;
+        }
+      });
     } finally {
       on.mockRestore();
       error.mockRestore();
@@ -72,9 +82,14 @@ class LauncherTest {
 
   restoreExit: () => void = () => {};
   env: NodeJS.ProcessEnv;
+  argv: string[];
+  stateHome: string;
 
   beforeEach() {
     this.env = { ...process.env };
+    this.argv = process.argv;
+    this.stateHome = mkdtempSync(join(tmpdir(), "webda-launcher-"));
+    process.env.XDG_STATE_HOME = this.stateHome;
     delete process.env.NODE_COMPILE_CACHE;
     delete process.env.NODE_DISABLE_COMPILE_CACHE;
     delete process.env.WEBDA_COMPILE_CACHE;
@@ -85,6 +100,37 @@ class LauncherTest {
     this.restoreExit();
     state.hasLocalCli = true;
     process.env = this.env;
+    process.argv = this.argv;
+    rmSync(this.stateHome, { recursive: true, force: true });
+  }
+
+  @test
+  async completesOnlyInAFolderAlreadyUsed() {
+    const completion = [...this.argv.slice(0, 2), "--get-yargs-completions", "webda", ""];
+    process.argv = completion;
+    await this.launch(true);
+    this.restoreExit();
+    // Nothing of the folder runs, nothing is written
+    assert.deepStrictEqual(this.exits, [0]);
+    assert.strictEqual(state.spawnArgs, undefined);
+    assert.deepStrictEqual(state.compileCache, []);
+    assert.deepStrictEqual(readdirSync(this.stateHome), []);
+
+    process.argv = [...this.argv.slice(0, 2), "serve"];
+    await this.launch();
+    this.restoreExit();
+    process.argv = completion;
+    await this.launch();
+    assert.deepStrictEqual(state.spawnArgs?.[1].slice(1), ["--get-yargs-completions", "webda", ""]);
+  }
+
+  @test
+  async writesNothingOutsideAWebdaProject() {
+    state.hasLocalCli = false;
+    await this.launch(true);
+    assert.deepStrictEqual(this.exits, [1]);
+    assert.deepStrictEqual(state.compileCache, []);
+    assert.deepStrictEqual(readdirSync(this.stateHome), []);
   }
 
   @test

@@ -387,6 +387,15 @@ plop: test
 
     assert.strictEqual((await buffer).toString(), content.toString());
     assert.strictEqual((await uncompressed.get()).toString(), content.toString());
+    // A damaged or truncated content is refused
+    for (const damaged of [gzipped.subarray(0, 50), Buffer.concat([gzipped.subarray(0, 10), Buffer.alloc(50, 0xff)])]) {
+      const output = new BufferWritableStream();
+      const result = output.get();
+      await Promise.all([
+        assert.rejects(pipeline([Readable.from([damaged]), new GunzipConditional(), output])),
+        assert.rejects(result)
+      ]);
+    }
     // Simulate an errored stream
     const faultyStream = new Readable();
     const fault = new BufferWritableStream();

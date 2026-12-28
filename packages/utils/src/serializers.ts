@@ -172,6 +172,8 @@ export class GunzipConditional extends Transform {
       this.zlib.on("end", () => {
         super.end();
       });
+      // A damaged or truncated file fails the stream
+      this.zlib.on("error", err => this.destroy(err));
     }
     // If we have a zlib we should write to it
     if (this.zlib) {

@@ -1,4 +1,12 @@
-import { useApplication, useCore, useRouter, listFullOperations, useModelMetadata } from "@webda/core";
+import {
+  getSecretSchemas,
+  listFullOperations,
+  maskConfigurationSecrets,
+  useApplication,
+  useCore,
+  useModelMetadata,
+  useRouter
+} from "@webda/core";
 
 /**
  * Information about a registered model.
@@ -66,7 +74,7 @@ export interface ServiceInfo {
   state: string;
   /** Capabilities advertised by the service */
   capabilities: Record<string, any>;
-  /** Service configuration parameters */
+  /** Service configuration parameters, the secret ones masked */
   configuration: Record<string, any>;
 }
 
@@ -160,7 +168,7 @@ export function getServices(): ServiceInfo[] {
   const core = useCore();
   const app = useApplication();
   const services = core.getServices();
-  const config = core.getConfiguration?.() || {};
+  const config = maskSecrets({ services: core.getConfiguration?.() || {} }).services;
   return Object.entries(services)
     .filter(([, svc]) => svc != null)
     .map(([name, svc]) => {
@@ -334,12 +342,22 @@ export function getRoutes(): RouteInfoEntry[] {
  * Returns the active application configuration object.
  *
  * This is the merged configuration (global + deployment overrides) that the
- * running application was started with.
+ * running application was started with, the values of the secret fields masked.
  *
  * @returns Plain configuration record.
  */
 export function getConfig(): Record<string, any> {
-  return useApplication().getConfiguration();
+  return maskSecrets(useApplication().getConfiguration());
+}
+
+/**
+ * Copy a configuration without the values of its secret fields.
+ *
+ * @param configuration - the configuration
+ * @returns the copy
+ */
+function maskSecrets(configuration: Record<string, any> = {}): Record<string, any> {
+  return maskConfigurationSecrets(configuration, getSecretSchemas(useApplication())).configuration;
 }
 
 /**

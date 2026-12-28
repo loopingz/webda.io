@@ -1,5 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
+import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { WebdaAsyncStorageTest } from "../test/asyncstorage.js";
 import { setApplication } from "../application/hooks.js";
 import { getDeploymentVariables, resolveDeploymentVariables, runCommand } from "./deployer.js";
@@ -104,6 +105,13 @@ class RunCommandTest {
   async success() {
     const result = await runCommand("cat", { stdin: "hello" });
     assert.deepStrictEqual(result, { status: 0, output: "hello", error: "" });
+    // The input can carry secrets, a Kubernetes manifest for instance: only its size is logged
+    const logger = new MemoryLogger(useWorkerOutput(), "DEBUG");
+    await runCommand("cat", { stdin: "plain-secret" });
+    logger.close();
+    const logs = JSON.stringify(logger.getLogs());
+    assert.ok(logs.includes("12 characters of stdin"));
+    assert.ok(!logs.includes("plain-secret"));
     assert.strictEqual((await runCommand("pwd", { cwd: "/" })).output.trim(), "/");
     assert.strictEqual((await runCommand("echo $WEBDA_RUN_TEST", { env: { WEBDA_RUN_TEST: "ok" } })).output, "ok\n");
   }

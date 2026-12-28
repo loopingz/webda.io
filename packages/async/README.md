@@ -86,6 +86,19 @@ report that starts the job (`"status": "RUNNING"`) receives the stored context o
 [Status hook](https://docs.webda.io/Modules/async/AsyncActions#status-hook) to report from a job that is not a Webda
 process.
 
+### Who can write in the queues
+
+The messages of the queues are not signed: whoever can write in a queue is trusted. Give this right to the application
+only, and the right to read too.
+
+- `AsyncJobService`: a message names a stored action. Whoever can write one can run an existing action again, and choose
+  its runner with the type. The action runs with its own rights, whoever wrote the message: an operation runs with the session
+  of the user who launched it, the others as the application. A message also holds the secret key of its job: whoever can read it can
+  report the status of the job.
+- `EventService`: a message holds the event and its payload. Whoever can write one can call the listeners registered with
+  `bindAsyncListener()` with any payload. They run as the application, without a user: a listener that gives a right, or
+  writes data, must not rely on the payload if someone else can write in the queue.
+
 ### Operations file
 
 `asyncOperationDefinition` can point to the application's own `.webda/operations.json`, or to the file of

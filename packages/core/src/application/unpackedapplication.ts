@@ -1,3 +1,4 @@
+import { checkServiceDeclarations } from "./deployment.js";
 import { WorkerOutput } from "@webda/workout";
 import { deepmerge } from "deepmerge-ts";
 import { mergeConfigurations } from "./configurationmerge.js";
@@ -113,7 +114,6 @@ export class UnpackedApplication extends Application {
       configuration.parameters.metrics.config ??= {};
       configuration.parameters.metrics.prefix ??= "";
     }
-    configuration.parameters.configurationService ??= "Configuration";
     configuration.parameters.defaultStore ??= "Registry";
 
     configuration.services["Router"] ??= {
@@ -199,6 +199,7 @@ export class UnpackedApplication extends Application {
    * @returns the result
    */
   completeConfiguration(configuration: Configuration): Configuration {
+    checkServiceDeclarations(configuration.services, this.configurationFile || "the configuration");
     // Only one level of includes is permitted
     const imports = configuration.$import || [];
     const effectiveImports = [];
@@ -209,7 +210,8 @@ export class UnpackedApplication extends Application {
       }
       effectiveImports.push(importFile);
       const includeConfiguration = FileUtils.load(this.getPath(importFile));
-      if (includeConfiguration.imports?.length) {
+      checkServiceDeclarations(includeConfiguration.services, importFile);
+      if (includeConfiguration.$import?.length || includeConfiguration.imports?.length) {
         this.log("WARN", `Imported configuration '${importFile}' has nested imports that will be skipped`);
       }
       configuration = mergeConfigurations(includeConfiguration, configuration);

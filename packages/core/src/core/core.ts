@@ -20,6 +20,7 @@ import { useInstanceStorage } from "./instancestorage.js";
 import { useApplication, useModel, useModelId } from "../application/hooks.js";
 import { checkModelRestrictions, warnUnbuiltReplacements } from "../models/restrict.js";
 import { warnFormerModelHooks } from "../application/formerhooks.js";
+import { warnFormerSettings } from "../application/formersettings.js";
 import { Modda } from "../services/iservice.js";
 import type { Service } from "../services/service.js";
 import { InstanceCache } from "../cache/cache.js";
@@ -546,6 +547,12 @@ export class Core implements ICore {
     if (this.configurationService && options.configurationSources !== false) {
       const service = this.createService(this.configurationService) as ConfigurationService;
       if (!service) {
+    warnFormerSettings(
+      this.applicationConfiguration,
+      (name, key) =>
+        (this.moddas[name] as any)?.prototype instanceof Store &&
+        !this.application.getSchema(this.configuration[name].type)?.properties?.[key]
+    );
         const cause = this.serviceErrors[this.configurationService];
         throw new Error(
           `Cannot create configuration service ${this.configurationService}${cause ? `: ${cause.message || cause}` : ""}`,

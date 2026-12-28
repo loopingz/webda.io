@@ -25,7 +25,13 @@ import { JSONSchema7 } from "json-schema";
 import { InstanceCache } from "../cache/cache.js";
 import type { Service } from "../services/service.js";
 import { ModelMetadata } from "@webda/compiler";
-import { applyDeployment, getDeploymentFile, loadDeployment, type Deployment } from "./deployment.js";
+import {
+  applyDeployment,
+  checkServiceDeclarations,
+  getDeploymentFile,
+  loadDeployment,
+  type Deployment
+} from "./deployment.js";
 import type { BehaviorMetadata, ServiceMetadata } from "@webda/compiler";
 import { installModelTypes } from "./model-types.js";
 import { checkRelations, logDiagnostic } from "./relations-check.js";
@@ -434,6 +440,7 @@ export class Application {
       const reason = err.message.startsWith("Invalid YAML") ? ` (${err.message})` : "";
       throw new WebdaError.CodeError("INVALID_WEBDA_CONFIG", `Cannot parse JSON of: ${file}${reason}`);
     }
+    checkServiceDeclarations(this.baseConfiguration.services, file || "the configuration");
   }
 
   /**

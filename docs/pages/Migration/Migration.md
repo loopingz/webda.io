@@ -414,14 +414,47 @@ See [Query filtering](../Modules/models/Permissions.md#query-filtering).
 
 ## Unknown model in the `models` of a store
 
-The application does not start when an entry of the `models` of a store (or of the older `model` and
-`additionalModels`) names no model: a removed model, a wrong namespace, or a pattern such as `MyApp/*`, which stores have
+The application does not start when an entry of the `models` of a store names no model: a removed model, a wrong namespace, or a pattern such as `MyApp/*`, which stores have
 never supported. So does the model of a module that is not loaded: applications with different modules that share one
 configuration need their own `models`, in a deployment for example. The entry was ignored, and the objects were written in the default store. The error names the store and
 the entries: write the identifier of each model.
 
 Before you correct an entry in production, look for the objects already written in the default store: once the entry
 is right, the application reads the configured store only. Move them there first.
+
+The older `model` and `additionalModels` are not read at all, see
+[Settings without effect](#settings-without-effect).
+
+## Settings without effect
+
+These settings of Webda 3 are not read anymore. One warning at the start lists the ones of the configuration, with the
+service and what replaces them; the application starts:
+
+| Setting | Replacement |
+|---|---|
+| `model`, `additionalModels` and `defaultModel` of a store | `models`, the list of the identifiers of the models |
+| `modelAliases` of a store | the `@WebdaAlias` tag of the model for its former identifiers |
+| `forceModel` of a store | `strict` to refuse the other models, or the `@WebdaAlias` tag |
+| `imports` | `$import` |
+| `parameters.configurationService` | `application.configurationService` |
+
+A store without `models` serves no model: its objects are read from the default store and written there. Correct the
+configuration before the first start in production.
+
+When two stores have the same model in their `models`, a warning names the one that serves it. It was the first one in
+Webda 3, it is the last one now: keep the model in one store only.
+
+## Services that are not an object
+
+A service whose value is `false` or `null`, or a YAML key without value, stops the start: the error names the service and
+the file. A deployment cannot remove a service this way: declare the service in the deployments that need it.
+
+## `ignoreBeans`
+
+`ignoreBeans` was read without effect: every bean started. The beans it names do not start anymore, `true` stops all of
+them, and the start logs their names. The list takes the names with their namespace or without. Before you upgrade, check
+that it does not name a bean the application needs, such as one that filters the requests. A bean that is also declared
+in `services` still runs.
 
 ## Thrown HTTP statuses
 

@@ -218,7 +218,10 @@ export class MarkdownBudget {
     try {
       return PARSE_SCRIPT.runInContext(parseContext, { timeout });
     } catch (err) {
-      throw err?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT" ? this.outOfTime() : err;
+      if (err?.code !== "ERR_SCRIPT_EXECUTION_TIMEOUT") throw err;
+      // The timer can expire a fraction of a millisecond early
+      this.time = 0;
+      throw this.outOfTime();
     } finally {
       parseContext.parse = undefined;
     }

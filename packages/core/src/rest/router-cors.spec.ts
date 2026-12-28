@@ -311,12 +311,40 @@ class RouterCorsTest extends WebdaApplicationTest {
     optLoggedCtx.newSession().login("u1", "i1");
     assert.strictEqual(await this.router.checkRequest(optLoggedCtx), true);
 
+    // The login state does not matter: an anonymous request can open a session
     const noSessionPostCtx = new WebContext(
       new HttpContext("api.example.com", "POST", "/csrf-target", "https", 443, {
         Origin: "https://evil.example.com"
       })
     );
-    assert.strictEqual(await this.router.checkRequest(noSessionPostCtx), true);
+    assert.strictEqual(await this.router.checkRequest(noSessionPostCtx), false);
+    // HEAD reads like GET
+    const headCtx = new WebContext(
+      new HttpContext("api.example.com", <any>"HEAD", "/csrf-target", "https", 443, {
+        Origin: "https://evil.example.com"
+      })
+    );
+    headCtx.newSession().login("u1", "i1");
+    assert.strictEqual(await this.router.checkRequest(headCtx), true);
+    // The csrfOrigins parameter, as one origin or a list
+    assert.deepStrictEqual(new RouterParameters().load({ csrfOrigins: "https://a.example.com" }).csrfOrigins, [
+      "https://a.example.com"
+    ]);
+    const router = new Router("CsrfRouter", new RouterParameters().load({ csrfOrigins: ["https://*.example.org"] }));
+    router.resolve();
+    const formCtx = (origin: string) => {
+      const ctx = new WebContext(new HttpContext("api.example.com", "POST", "/any", "https", 443, { Origin: origin }));
+      ctx.newSession().login("u1", "i1");
+      return ctx;
+    };
+    assert.strictEqual(await router.checkRequest(formCtx("https://forms.example.org")), true);
+    assert.strictEqual(await router.checkRequest(formCtx("https://example.org")), false);
+    // A context without cookies nor session
+    const bare = new WebContext(
+      new HttpContext("api.example.com", "POST", "/any", "https", 443, { Origin: "https://evil.example.com" })
+    );
+    bare.getHttpContext().cookies = undefined;
+    assert.strictEqual(await router.checkRequest(bare), false);
   }
 
   @test

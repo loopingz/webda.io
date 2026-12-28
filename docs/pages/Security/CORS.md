@@ -9,3 +9,47 @@ The method `checkRequest(context: Context) : Promise<boolean>` is called, you ca
 ## Hard vote
 
 The method can throw an exception to stop the process and return to the client an error.
+
+## Requests sent by another site
+
+A browser adds the session cookie and the client certificate to a request by itself, whichever page asked for it. The
+router refuses the requests another site makes a browser send, in one place that every transport goes through before
+it runs anything: the REST routes, the operations transport, GraphQL, the MCP endpoint, the uploads, the server-sent
+events and the WebSocket upgrades (operations and GraphQL subscriptions).
+
+A request is checked when it can change something: any method but `GET`, `HEAD` and `OPTIONS`, and any WebSocket
+upgrade. It is accepted when its `Origin` header is:
+
+- the origin of the API itself (scheme, host and port of the request, as seen through the trusted proxies);
+- an origin accepted by a CORS filter, such as the `website` parameter;
+- an origin of the `csrfOrigins` parameter. Same syntax as `website` (`https://forms.example.com`,
+  `https://*.example.com`). These origins may send requests, for instance a form posted to the API, but get no CORS
+  header: their pages cannot read the answers.
+
+Any other origin, `Origin: null` included, gets a 403 before the route runs. The decision does not depend on the
+content type of the request, on its other headers, nor on whether the session is logged in: the request that opens a
+session is checked like the others.
+
+```json
+{
+  "parameters": {
+    "website": ["https://ui.example.com"],
+    "csrfOrigins": ["https://forms.example.com"]
+  }
+}
+```
+
+**No `Origin` header.** Browsers send `Origin` with every request that is not a `GET` or a `HEAD`, and with every
+WebSocket upgrade. A request without it is accepted when it has no `Sec-Fetch-Site` header either: it does not come
+from a browser (a command-line client, an SDK, another server), and such a client could send any `Origin` it wants
+anyway. When `Sec-Fetch-Site` is there without `Origin`, only `same-origin` and `none` (typed or bookmarked address)
+are accepted.
+
+**Explicit credentials.** A request is not checked when it is authenticated only by what its sender added on
+purpose, and carries neither a cookie nor a client certificate: a `Authorization: Bearer` token, or a request signed
+with a [Hawk](./Hawk.md) API key. Another site cannot make a browser add those. As soon as a cookie or a certificate
+comes with them, the request is checked. A request filter that verifies such a credential reports it with
+`context.setExtension("explicitCredentials", true)`.
+
+`GET` and `HEAD` requests are not checked, so they must not change anything; GraphQL does not run a document sent
+with `GET`. What another site can read from them is decided by CORS.

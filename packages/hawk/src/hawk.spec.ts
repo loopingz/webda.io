@@ -272,7 +272,10 @@ class HawkServiceTest extends WebdaApplicationTest {
   async signedBodyAccepted() {
     const body = JSON.stringify({ amount: 10 });
     const { context } = await this.signedContext({ signedPayload: body, body });
+    assert.strictEqual(context.getExtension("explicitCredentials"), undefined);
     assert.strictEqual(await this.checkRequest(context), true);
+    // Reported to the router: a request signed with an API key needs no Origin check
+    assert.strictEqual(context.getExtension("explicitCredentials"), true);
   }
 
   @test
@@ -282,6 +285,7 @@ class HawkServiceTest extends WebdaApplicationTest {
       body: JSON.stringify({ amount: 10000 })
     });
     await assert.rejects(() => this.checkRequest(context), WebdaError.Forbidden);
+    assert.strictEqual(context.getExtension("explicitCredentials"), undefined);
   }
 
   @test

@@ -196,6 +196,39 @@ class GraphQLAuthorizationOrderTest extends WebdaApplicationTest {
   }
 
   @test
+  async refusesTheRequestsOfAnotherSite() {
+    const own = `http://127.0.0.1:${this.port}`;
+    const post = async (headers: Record<string, string>) =>
+      (
+        await fetch(`${own}/graphql`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ query: "{ __typename }" })
+        })
+      ).status;
+    const upgrade = (origin: string) =>
+      new Promise<number>(resolve => {
+        const ws = new WebSocket(`ws://127.0.0.1:${this.port}/graphql`, "graphql-transport-ws", { origin });
+        ws.on("unexpected-response", (_req, res) => resolve(res.statusCode!));
+        ws.on("open", () => {
+          ws.close();
+          resolve(101);
+        });
+      });
+    for (const type of ["application/json", "text/plain"]) {
+      assert.strictEqual(await post({ "content-type": type, origin: "https://other.example.net" }), 403);
+    }
+    assert.strictEqual(await post({ "content-type": "application/json", "sec-fetch-site": "cross-site" }), 403);
+    assert.strictEqual(await post({ "content-type": "application/json", origin: own }), 200);
+    assert.strictEqual(await post({ "content-type": "application/json" }), 200);
+    assert.strictEqual(await upgrade("https://other.example.net"), 403);
+    assert.strictEqual(await upgrade(own), 101);
+    // A GET never runs a document
+    const get = await fetch(`${own}/graphql?query=${encodeURIComponent("mutation { __typename }")}`);
+    assert.strictEqual(get.status, 404);
+  }
+
+  @test
   async refusesBeforeAnySanitizationOrValidation() {
     this.refuse();
     const read = vi.spyOn(OperationContext.prototype, "getInput");

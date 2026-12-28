@@ -88,13 +88,6 @@ export class HttpServerParameters extends ServiceParameters {
    */
   trustedProxies: string[];
   /**
-   * Allowed origin for referer that match
-   * any of this regexp
-   *
-   * {@link OriginFilter}
-   */
-  csrfOrigins?: string[];
-  /**
    * Default headers to send to the client
    *
    * Having a Cache-Control: private will prevent caching for API
@@ -1012,9 +1005,8 @@ export class HttpServer<
    * @returns the context, or undefined if request should be rejected
    */
   async getContextFromRequest(req: IncomingMessage, res?: ServerResponse) {
-    let vhost: string = req.headers.host?.match(/:/g)
-      ? req.headers.host.slice(0, req.headers.host.indexOf(":"))
-      : req.headers.host || "localhost";
+    // Without the port; an IPv6 literal keeps its brackets (`[::1]:8080`)
+    let vhost: string = /^(\[[^\]]*\]|[^:]*)/.exec(req.headers.host ?? "")[0] || "localhost";
 
     if (
       (req.headers["x-forwarded-for"] ||

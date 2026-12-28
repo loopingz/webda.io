@@ -376,6 +376,30 @@ instead of `Post.*`. More generally, a rule that names an operation that does no
 What was declared on `Posts.Query` for the other transports (`permission`, `maxMfaAge`, `featureFlag`) now applies to
 GraphQL too.
 
+## Requests sent by another site
+
+The check that refuses the requests another site makes a browser send
+([CORS](../Security/CORS.md#requests-sent-by-another-site)) used to apply only to a logged cookie session, and not at
+all when the request had an `Authorization` header or a client certificate. It now applies to every state-changing
+request (any method but `GET`, `HEAD`, `OPTIONS`) and every WebSocket upgrade, unless the request carries only a
+Bearer token or a Hawk signature, without any cookie nor client certificate.
+
+What to check:
+
+- A page served from another origin than the API that posts to it, logged in or not (a login form, a public form),
+  now gets a 403: add its origin to `website` (it may read the answers) or to the new `csrfOrigins` parameter (it
+  may only send).
+- Behind a reverse proxy, the API must know its public origin: list the proxy in `trustedProxies` and make it send
+  `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Port`, otherwise the pages of the API itself are seen as
+  another origin. Listing the public origin in `csrfOrigins` works too.
+- A client that is not a browser but sends an `Origin` header must send the origin of the API or an allowed one, or
+  none.
+- `csrfOrigins` was a parameter of the HTTP server that nothing read, documented as a list of regular expressions.
+  It is now read by the router, as global parameter or parameter of the `Router` service, with the syntax of
+  `website`: exact origins and `https://*.example.com`.
+- A request filter that authenticates a signature or a key of its own calls
+  `context.setExtension("explicitCredentials", true)` to keep its callers out of the check.
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below

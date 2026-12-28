@@ -19,6 +19,8 @@ class OAuthEndToEndTest extends OAuthTest {
   /** @override */
   getTestConfiguration(): any {
     const config = super.getTestConfiguration();
+    // Served on a loopback host: the origin of the requests stands for the issuer
+    delete config.services.OAuthServer.issuer;
     // Only the operation-id transport: the built-in pages work without any REST transport
     config.services.HttpServer = { type: "Webda/HttpServer", port: 0 };
     config.services.Operations = { type: "Webda/OperationsTransport" };

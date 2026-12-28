@@ -2,7 +2,10 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import {
   type DomainService,
+  HttpContext,
   listOperations,
+  runWithContext,
+  type WebContext,
   useApplication,
   useCrypto,
   useDynamicService,
@@ -471,6 +474,85 @@ class AuthorizeTest extends OAuthTest {
       assert.strictEqual(verifiedClaims.mfaAt, mfaAt);
     } finally {
       unregisterTestOperations();
+    }
+  }
+
+  /**
+   * Send a request for another host than the one of the tests
+   * @param host - `Host` of the request
+   * @param method - HTTP method
+   * @param path - path
+   * @param body - form body
+   * @returns the status and the parsed body, the status of the error when the request is refused
+   */
+  async onHost(host: string, method: "GET" | "POST", path: string, body?: string) {
+    const headers = body === undefined ? {} : { "content-type": "application/x-www-form-urlencoded" };
+    const http = new HttpContext(host, method, path, "http", 80, headers);
+    if (body !== undefined) http.setBody(body);
+    http.setClientIp("127.0.0.1");
+    const ctx = await this.newWebContext<WebContext>(http);
+    try {
+      await runWithContext(ctx, () => useRouter().execute(ctx));
+    } catch (err) {
+      return { status: (err as any).getResponseCode?.() as number, body: undefined };
+    }
+    const raw = ctx.getResponseBody()?.toString();
+    return { status: ctx.statusCode, body: raw && raw.startsWith("{") ? JSON.parse(raw) : raw, ctx };
+  }
+
+  @test
+  async issuerNeverComesFromTheHostHeader() {
+    const metadata = "/.well-known/oauth-authorization-server";
+    // Configured: whatever host the request names, the document is the same
+    const named = await this.onHost("other.example", "GET", metadata);
+    assert.strictEqual(named.status, 200);
+    assert.strictEqual(named.body.issuer, "http://test.webda.io");
+    assert.strictEqual(named.body.token_endpoint, "http://test.webda.io/oauth/token");
+    assert.ok(!JSON.stringify(named.body).includes("other.example"));
+    const params = useService<any>("OAuthServer").getParameters();
+    const issuer = params.issuer;
+    delete params.issuer;
+    try {
+      // Not configured: nothing is built from the host of the request
+      assert.strictEqual((await this.onHost("other.example", "GET", metadata)).status, 503);
+      assert.strictEqual((await this.onHost("test.webda.io", "GET", metadata)).status, 503);
+      assert.strictEqual((await this.onHost("localhost.other.example", "GET", metadata)).status, 503);
+      const authorize = "/oauth/authorize?response_type=code&client_id=app&scope=Task.Get&code_challenge_method=S256";
+      const challenge = this.pkce().challenge;
+      const redirect = encodeURIComponent("http://127.0.0.1:1234/callback");
+      assert.strictEqual(
+        (await this.onHost("other.example", "GET", `${authorize}&code_challenge=${challenge}&redirect_uri=${redirect}`))
+          .status,
+        503
+      );
+      const device = await this.onHost(
+        "other.example",
+        "POST",
+        "/oauth/device_authorization",
+        "client_id=webda-cli&scope=Task.*"
+      );
+      assert.strictEqual(device.status, 503);
+      assert.strictEqual(device.body.error, "temporarily_unavailable");
+      assert.ok(!JSON.stringify(device.body).includes("other.example"));
+      // A server reached on the machine it runs on answers with that origin
+      for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
+        const local = await this.onHost(host, "GET", metadata);
+        assert.strictEqual(local.status, 200, host);
+        assert.strictEqual(local.body.issuer, `http://${host}`);
+        assert.strictEqual(local.body.authorization_endpoint, `http://${host}/oauth/authorize`);
+      }
+    } finally {
+      params.issuer = issuer;
+    }
+    // A trailing slash of the configured issuer is not repeated
+    params.issuer = "https://login.example.com/";
+    try {
+      assert.strictEqual(
+        (await this.onHost("other.example", "GET", metadata)).body.issuer,
+        "https://login.example.com"
+      );
+    } finally {
+      params.issuer = issuer;
     }
   }
 }

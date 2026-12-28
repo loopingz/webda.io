@@ -6,10 +6,25 @@ import { OAuthError } from "./errors.js";
 const params = (p: any = {}) => new OAuthServerParameters().load({ loginUrl: "/login", ...p });
 
 describe("ClientRegistry", () => {
-  it("has the built-in webda-cli client", async () => {
-    const c = await new ClientRegistry(params()).get("webda-cli");
-    expect(c).toMatchObject({ id: "webda-cli", deviceFlow: true, defaultScope: "* offline_access" });
+  it("has the built-in webda-cli client only when the application lists it", async () => {
+    expect(await new ClientRegistry(params()).get("webda-cli")).toBeUndefined();
     expect(await new ClientRegistry(params({ clients: { "webda-cli": null } })).get("webda-cli")).toBeUndefined();
+    const c = await new ClientRegistry(params({ clients: { "webda-cli": {} } })).get("webda-cli");
+    expect(c).toMatchObject({ id: "webda-cli", name: "Webda CLI", deviceFlow: true, maxSessionAge: 2592000 });
+    // It asks for nothing by itself
+    expect(c!.defaultScope).toBeUndefined();
+    // The listed definition completes the built-in one
+    const narrowed = params({ clients: { "webda-cli": { allowedScopes: "Task.*", maxSessionAge: 3600 } } });
+    expect(await new ClientRegistry(narrowed).get("webda-cli")).toMatchObject({
+      name: "Webda CLI",
+      deviceFlow: true,
+      allowedScopes: "Task.*",
+      maxSessionAge: 3600
+    });
+    expect(() => params({ clients: { "webda-cli": [] } })).toThrow(/object/);
+    for (const maxSessionAge of [0, -1, "1d"]) {
+      expect(() => params({ clients: { "webda-cli": { maxSessionAge } } })).toThrow(/maxSessionAge/);
+    }
   });
 
   it("copies configured clients that are Proxies (config loaded from webda.config.json)", async () => {
@@ -324,7 +339,7 @@ describe("ClientRegistry", () => {
 
   it("returns copies so callers cannot mutate configured clients", async () => {
     const reg = new ClientRegistry(
-      params({ clients: { app: { name: "App", redirect_uris: ["https://a.example.com/cb"] } } })
+      params({ clients: { "webda-cli": {}, app: { name: "App", redirect_uris: ["https://a.example.com/cb"] } } })
     );
     const cli = (await reg.get("webda-cli"))!;
     cli.redirect_uris.push("https://evil.example.com/cb");
@@ -534,10 +549,10 @@ describe("OAuthServerParameters", () => {
       rememberConsent: true,
       rememberConsentTtl: 7776000
     });
-    expect(p.clients["webda-cli"]).toMatchObject({ redirect_uris: ["http://127.0.0.1/callback"] });
+    expect(p.clients).toEqual({});
     const custom = params({ url: "/auth2", clients: { x: { name: "X", redirect_uris: [] } } });
     expect(custom.url).toBe("/auth2");
-    expect(Object.keys(custom.clients).sort()).toEqual(["webda-cli", "x"]);
+    expect(Object.keys(custom.clients)).toEqual(["x"]);
   });
 });
 

@@ -412,6 +412,27 @@ transport. Review these lists before the upgrade.
 The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
 posts, its subscriptions and the relations to them.
 
+## OAuth server: issuer, device flow and remembered consent
+
+The `OAuthServer` of the first versions of Webda 4 built its URLs from the `Host` header of each request, enabled a
+device flow client in every application and answered a remembered consent without the user for any redirect.
+
+- **`issuer` is required** outside a loopback host. Set it to the public URL of the application; without it a request
+  for another host than `localhost`, `127.0.0.1` or `[::1]` gets a `503`. Setting it also gives the access tokens an
+  `iss` claim and the `at+jwt` type.
+- **The built-in `webda-cli` client is off** unless listed: add `"clients": { "webda-cli": {} }` to keep the device
+  flow of the Webda CLI. It has no default scope any more (it had `* offline_access`): the client sends the `scope` it
+  needs, bounded by the `allowedScopes` you give it. Its grants end 30 days after the consent (`maxSessionAge`).
+  A `"webda-cli": null` entry, which removed the client, can be deleted.
+- **The device code is typed**: the device authorization response has no `verification_uri_complete`, and the built-in
+  device page ignores a `user_code` in its URL. Show `verification_uri` and `user_code` to the user.
+- **A request for `*` ticks nothing** on the consent page; the operations a request names are ticked as before.
+- **A remembered consent is confirmed** on each login of a client that uses a loopback or private-use scheme redirect:
+  the consent page comes back with the operations already allowed, and `prompt=none` answers `consent_required`.
+  Clients with an `https` redirect URI are not asked again.
+
+See [@webda/oauth](../Modules/oauth/README.md#issuer).
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

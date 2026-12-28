@@ -21,7 +21,7 @@ export interface PendingRequest {
   codeChallenge?: string;
   /** Requested scope, normalized */
   scope: string;
-  /** Hostname of the device requesting access, shown on the consent page */
+  /** Name the requesting device gave itself: chosen by the caller, never verified */
   hostname?: string;
   /** Resource the tokens are bound to (RFC 8707), validated (code flow) */
   resource?: string;

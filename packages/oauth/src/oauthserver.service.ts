@@ -72,8 +72,6 @@ const MAX_TOKEN_BODY = 64 * 1024;
 const TOKEN_HEADERS = { "Content-Type": "application/json", "Cache-Control": "no-store", Pragma: "no-cache" };
 /** Maximum number of records deleted per query by a sweep pass */
 const SWEEP_BATCH = 100;
-/** Longest user code prefilled by the device page */
-const USER_CODE_MAX = 32;
 /** Attempts at drawing a free user code */
 const USER_CODE_ATTEMPTS = 5;
 /** Window of the device lookup rate limit (ms) */
@@ -125,6 +123,8 @@ export interface ConnectedSession {
 
 /** Host shown for unverified clients redirecting to the machine of the user */
 const LOCAL_APPLICATION = "local application";
+/** Hosts of a server reached on the machine it runs on */
+const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 
 /** Remembered consent of the user for a client */
 export interface RememberedGrant {
@@ -158,8 +158,22 @@ export interface ConsentRequest {
   client: { id: string; name: string; logo?: string; uri?: string; host?: string; verified: boolean };
   /** Signed-in user */
   user: { id: string; name?: string };
-  /** Hostname of the device requesting access */
+  /**
+   * Name the requesting device gave itself: chosen by the caller and never verified, to show as a claim only
+   */
   hostname?: string;
+  /**
+   * Device flow: what the server knows of the device authorization request. The client cannot be authenticated in
+   * this flow, so the code is the only link between the request and the device in front of the user
+   */
+  device?: {
+    /** Code the device displays, `XXXX-XXXX` */
+    userCode: string;
+    /** Address the request came from, as seen by the server */
+    requestedFrom?: string;
+    /** Time of the request (ms since epoch) */
+    requestedAt?: number;
+  };
   /**
    * Protected resources (absolute URIs) the tokens may be issued for: the one they are bound to first, then the others
    * the family may mint tokens for; empty for the application audience only
@@ -242,6 +256,23 @@ function withQuery(url: string, params: Record<string, string | undefined>): str
     Object.entries(params).filter((e): e is [string, string] => e[1] !== undefined)
   ).toString();
   return query ? `${url}${url.includes("?") ? "&" : "?"}${query}` : url;
+}
+
+/**
+ * The public origin of a server, for the URLs it gives to its clients: the configured one. Without one, the origin
+ * of a request to a loopback host is accepted (development), and any other request is refused: its `Host` header is
+ * chosen by the caller
+ * @param ctx - web context of the request
+ * @param configured - configured public URL
+ * @param missing - message of the refusal
+ * @returns the origin, without trailing slash
+ * @throws ServiceUnavailable when nothing is configured and the request is not for a loopback host
+ */
+export function trustedOrigin(ctx: WebContext, configured: string | undefined, missing: string): string {
+  if (configured) return configured.replace(/\/$/, "");
+  const origin = ctx.getHttpContext().getAbsoluteUrl("/");
+  if (!LOOPBACK_HOSTS.includes(new URL(origin).hostname)) throw new WebdaError.ServiceUnavailable(missing);
+  return origin.replace(/\/$/, "");
 }
 
 /**
@@ -331,6 +362,9 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
   /** @override */
   async init(): Promise<this> {
     await super.init();
+    if (!this.parameters.issuer) {
+      this.log("WARN", `${this.getName()}: 'issuer' is not set, only the requests to a loopback host are answered`);
+    }
     const sweep = () => this.sweep().catch(err => this.log("WARN", "OAuth sweep failed", err));
     await sweep();
     this.sweepTimer = setInterval(sweep, this.parameters.codeTtl * 10 * 1000);
@@ -489,13 +523,14 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
   }
 
   /**
-   * The configured issuer, or the origin of the request as computed by the HTTP layer (which only honors the
-   * forwarded headers of trusted proxies)
+   * The public origin of the server: the configured issuer. Without one, the origin of a request to a loopback host
+   * is used, for development; the `Host` header of any other request is never trusted to build URLs
    * @param ctx - web context
    * @returns issuer URL, without trailing slash
+   * @throws ServiceUnavailable when the issuer is not configured and the request is not for a loopback host
    */
   issuer(ctx: WebContext): string {
-    return (this.parameters.issuer ?? ctx.getHttpContext().getAbsoluteUrl("/")).replace(/\/$/, "");
+    return trustedOrigin(ctx, this.parameters.issuer, `${this.getName()}: the 'issuer' parameter is required`);
   }
 
   /**
@@ -542,7 +577,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     const base = `${issuer}${this.parameters.url}`;
     const operations = this.findOperationsTransport();
     const jwks = useCrypto().getJWKSUrl();
-    // The issuer may come from the request Host: never let a shared cache keep it
+    // Without a configured issuer the document depends on the loopback host used: no shared cache keeps it
     ctx.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store", Vary: "Host" });
     ctx.write(
       JSON.stringify({
@@ -700,6 +735,8 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
       const v = ctx.parameter(name);
       return typeof v === "string" ? v : undefined;
     };
+    // Before anything is sent to a client: a server without a public origin for this request answers nothing
+    this.issuer(ctx);
     const client = await this.clients.get(p("client_id")!);
     const redirectUri = p("redirect_uri");
     if (!client || !redirectUri || !this.clients.matchRedirect(client, redirectUri)) {
@@ -763,7 +800,13 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
       const remembered = this.isRemoteResource(ctx, resource)
         ? undefined
         : await this.rememberedScope(session.userId!, client.id);
-      if (remembered && (await this.rememberedCovers(ctx, remembered, scope))) {
+      // Any program on the machine of the user can receive a loopback or private-use scheme redirect (RFC 8252
+      // §8.6): a code only goes there after the user confirmed, the remembered operations are preselected
+      if (
+        remembered &&
+        this.redirectHost(redirectUri) !== LOCAL_APPLICATION &&
+        (await this.rememberedCovers(ctx, remembered, scope))
+      ) {
         await this.touchGrant(session.userId!, client.id);
         return this.approveCode(ctx, pending, intersect(scope, remembered));
       }
@@ -967,6 +1010,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
       if (client.allowedScopes !== undefined) kept = intersect(kept, parseScope(client.allowedScopes));
       carried = (await this.callableOperations(ctx, kept)).filter(id => !callable.includes(id));
     }
+    const named = requested.filter(s => s !== "*");
     const groups = new Map<string, ConsentRequest["operations"][number]>();
     for (const id of [...callable, ...carried]) {
       const group = id.split(".")[0];
@@ -974,7 +1018,8 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
       groups.get(group)!.ids.push({
         id,
         summary: ops[id]?.summary,
-        preselected: remembered ? scopeMatches(remembered, id) : true,
+        // Named by the request, or already granted: an operation only reached through `*` is left to the user
+        preselected: remembered ? scopeMatches(remembered, id) : scopeMatches(named, id),
         // Comes from the remembered grant: the decision cannot withdraw it
         alreadyAllowed: remembered && scopeMatches(remembered, id) ? true : undefined
       });
@@ -993,11 +1038,26 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
       },
       user: { id: userId },
       hostname: pending.hostname,
+      device: pending.flow === "device" ? await this.deviceFacts(pending.userCode!) : undefined,
       resources: this.grantResources(pending),
       operations: [...groups.values()],
       offlineAccess: requested.includes(OFFLINE_ACCESS),
       rememberable: pending.flow === "code" && !remote && this.parameters.rememberConsent,
       csrf: pending.csrf
+    };
+  }
+
+  /**
+   * What the server recorded of a device authorization request
+   * @param userCode - user code of the pending request
+   * @returns the code as the device displays it, the address and the time of the request
+   */
+  protected async deviceFacts(userCode: string): Promise<ConsentRequest["device"]> {
+    const device = await OAuthDeviceCode.ref(userCode).getOrNull();
+    return {
+      userCode: formatUserCode(userCode),
+      requestedFrom: device?.requestIp ?? undefined,
+      requestedAt: device?.createdAt ?? undefined
     };
   }
 
@@ -1394,6 +1454,9 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     if (err instanceof InvalidTarget) {
       return new OAuthError("invalid_target", "Requested resource is invalid or differs from the granted one");
     }
+    if (err instanceof WebdaError.ServiceUnavailable) {
+      return new OAuthError("temporarily_unavailable", "The server is not configured to answer this request", 503);
+    }
     this.log("ERROR", "Token request failed", err);
     return new OAuthError("server_error", "Internal error", 500);
   }
@@ -1541,7 +1604,8 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
   protected async exchangeRefresh(body: Record<string, string>): Promise<TokenResponse> {
     const { refresh_token: refreshToken, client_id: clientId } = body;
     if (!refreshToken || !clientId) throw new OAuthError("invalid_request", "refresh_token and client_id are required");
-    if (!(await this.clients.get(clientId))) throw new OAuthError("invalid_client", "Unknown client", 401);
+    const client = await this.clients.get(clientId);
+    if (!client) throw new OAuthError("invalid_client", "Unknown client", 401);
     let requested: Scope | undefined;
     if (body.scope !== undefined) {
       if (body.scope.length > MAX_SCOPE) throw new InvalidScope("Scope is too long");
@@ -1552,7 +1616,8 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
       clientId,
       scope: requested,
       resource: body.resource,
-      issuer: this.tokenIssuer()
+      issuer: this.tokenIssuer(),
+      maxAge: client.maxSessionAge
     });
     if (clientId.startsWith(REGISTERED_PREFIX)) await this.touchRegisteredClient(clientId);
     return this.tokenResponse(tokens, tokens.scope ?? []);
@@ -1894,17 +1959,18 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
         requestedScope: formatScope(scope),
         status: "pending",
         hostname: this.cleanHostname(body.hostname),
+        requestIp: ctx.getHttpContext()?.getClientIp(),
+        createdAt: now,
         resources,
         expiresAt: Date.now() + ttl * 1000,
         interval: this.parameters.devicePollInterval
       });
       const formatted = formatUserCode(userCode);
-      const verification = this.pageUrl(ctx, "device");
       payload = {
         device_code: `${userCode}.${secret}`,
         user_code: formatted,
-        verification_uri: verification,
-        verification_uri_complete: withQuery(verification, { user_code: formatted }),
+        // No verification_uri_complete: the user types the code read on the device, a link never carries it
+        verification_uri: this.pageUrl(ctx, "device"),
         expires_in: ttl,
         interval: this.parameters.devicePollInterval
       };
@@ -2093,21 +2159,19 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
 
   /**
    * Built-in device code entry page: sends OAuth.Device.Lookup, which needs a signed-in browser. A signed-out browser
-   * goes to the configured login page first, which brings it back here with the code
+   * goes to the configured login page first, which brings it back here. The code is always typed by the user: the
+   * page takes none from its URL
    * @param ctx - web context
    * @returns once the response is written
    */
   async devicePage(ctx: WebContext): Promise<void> {
-    const userCode = this.queryParameter(ctx, "user_code")?.slice(0, USER_CODE_MAX);
     const session = ctx.getSession();
     if (!session?.isLogged() || session.scopes !== undefined) {
-      const back = `${this.issuer(ctx)}${this.parameters.url}/device${
-        userCode ? `?user_code=${encodeURIComponent(userCode)}` : ""
-      }`;
+      const back = `${this.issuer(ctx)}${this.parameters.url}/device`;
       const login = this.parameters.loginUrl;
       return this.redirect(ctx, `${login}${login.includes("?") ? "&" : "?"}redirect=${encodeURIComponent(back)}`);
     }
-    this.writePage(ctx, 200, nonce => deviceHtml(this.pendingPath(ctx), userCode, nonce));
+    this.writePage(ctx, 200, nonce => deviceHtml(this.pendingPath(ctx), nonce));
   }
 
   /**

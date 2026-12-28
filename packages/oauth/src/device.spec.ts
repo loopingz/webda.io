@@ -66,10 +66,8 @@ class DeviceFlowTest extends OAuthTest {
     });
     assert.match(start.body.user_code, /^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/);
     assert.strictEqual(start.body.verification_uri, "http://test.webda.io/oauth/device");
-    assert.strictEqual(
-      start.body.verification_uri_complete,
-      `http://test.webda.io/oauth/device?user_code=${start.body.user_code}`
-    );
+    // The user types the code he reads on the device: no link carries it
+    assert.strictEqual(start.body.verification_uri_complete, undefined);
     assert.strictEqual(start.body.interval, 5);
     const poll = () => this.poll(start.body.device_code);
     assert.strictEqual((await poll()).body.error, "authorization_pending");
@@ -81,6 +79,10 @@ class DeviceFlowTest extends OAuthTest {
     const req = await this.op(b, "OAuth.Consent.Get");
     assert.strictEqual(req.flow, "device");
     assert.strictEqual(req.hostname, "box");
+    // What the server saw of the request: its code, where and when it came from
+    assert.strictEqual(req.device.userCode, start.body.user_code);
+    assert.strictEqual(req.device.requestedFrom, "127.0.0.1");
+    assert.ok(Math.abs(req.device.requestedAt - Date.now()) < 60000);
     assert.strictEqual(req.rememberable, false);
     await this.op(b, "OAuth.Consent.Decide", { allow: true, operations: ["Task.Get"], csrf: req.csrf });
     await this.advancePoll(start.body.device_code); // sets lastPolledAt in the past
@@ -478,5 +480,71 @@ class DeviceFlowTest extends OAuthTest {
       delete clients["webda-cli"].resources;
       unregisterProtectedResource("/mcp");
     }
+  }
+
+  @test
+  async builtInClientIsOffUnlessListed() {
+    const clients = useService<any>("OAuthServer").getParameters().clients;
+    const saved = clients["webda-cli"];
+    delete clients["webda-cli"];
+    try {
+      const res = await this.form("/oauth/device_authorization", { client_id: "webda-cli", scope: "Task.*" });
+      assert.strictEqual(res.status, 400);
+      assert.strictEqual(res.body.error, "unauthorized_client");
+    } finally {
+      clients["webda-cli"] = saved;
+    }
+  }
+
+  @test
+  async deviceRequestNamesItsScope() {
+    // The built-in client has no default scope: nothing is asked for the device
+    const res = await this.form("/oauth/device_authorization", { client_id: "webda-cli" });
+    assert.strictEqual(res.status, 400);
+    assert.strictEqual(res.body.error, "invalid_scope");
+    // A request for everything is shown operation by operation, none ticked for the user
+    const start = await this.form("/oauth/device_authorization", { client_id: "webda-cli", scope: "* offline_access" });
+    const b = await this.browser();
+    await this.login(b, "u1");
+    await this.op(b, "OAuth.Device.Lookup", { userCode: start.body.user_code });
+    const req = await this.op(b, "OAuth.Consent.Get");
+    const ids = req.operations.flatMap(g => g.ids);
+    assert.ok(ids.length > 0);
+    assert.deepStrictEqual(
+      ids.filter(i => i.preselected),
+      []
+    );
+    assert.strictEqual(req.offlineAccess, true);
+    // The name given by the device is absent when it gave none, and the facts stay
+    assert.strictEqual(req.hostname, undefined);
+    assert.strictEqual(req.device.userCode, start.body.user_code);
+    // A consent page opened after the device code is gone still shows the code it is about
+    await OAuthDeviceCode.ref(start.body.user_code.replace("-", "")).delete();
+    const gone = await this.op(b, "OAuth.Consent.Get");
+    assert.deepStrictEqual(gone.device, { userCode: start.body.user_code });
+  }
+
+  @test
+  async deviceGrantStopsBeingRefreshed() {
+    const tokens = await this.poll(
+      await this.approved("Task.* offline_access", ["Task.Get"]).then(async code => {
+        await this.advancePoll(code);
+        return code;
+      })
+    );
+    assert.strictEqual(tokens.status, 200, JSON.stringify(tokens.body));
+    const refresh = (refresh_token: string) =>
+      this.tokenRequest({ grant_type: "refresh_token", refresh_token, client_id: "webda-cli" });
+    const rotated = await refresh(tokens.body.refresh_token);
+    assert.strictEqual(rotated.status, 200, JSON.stringify(rotated.body));
+    // 30 days after the consent the grant ends, however often it was refreshed
+    const claims = await useService("TokenService").verifyAccess(rotated.body.access_token);
+    for (const token of (await RefreshToken.query(`family = '${claims!.fam}'`)).results) {
+      await token.ref().patch({ createdAt: Date.now() - 31 * 24 * 3600 * 1000 } as any);
+    }
+    const late = await refresh(rotated.body.refresh_token);
+    assert.strictEqual(late.status, 400);
+    assert.strictEqual(late.body.error, "invalid_grant");
+    assert.strictEqual(await useService("TokenService").verifyAccess(rotated.body.access_token), undefined);
   }
 }

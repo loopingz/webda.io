@@ -3,14 +3,17 @@ import { JWTOptions } from "../services/icryptoservice.js";
 import { Inject, Service } from "../services/service.js";
 
 import { createHash } from "node:crypto";
+import jwt from "jsonwebtoken";
 import { CookieOptions, cookiePurpose, SecureCookie } from "./cookie.js";
 import { Context, isWebContext } from "../contexts/icontext.js";
 import { Duration, getUuid } from "@webda/utils";
 import { ServiceParameters } from "../services/serviceparameters.js";
-import { Session } from "./session.js";
+import { getSessionCredential, Session, type SessionCredential, setSessionCredential } from "./session.js";
 import { useCertificateResolver, useService, useUserResolver } from "../core/hooks.js";
+import type { IUser } from "../models/types.js";
 import { runAsSystem } from "../contexts/execution.js";
 import { isNotFound, SessionNotEnded } from "../errors/errors.js";
+import { readInGroups } from "./groupedreads.js";
 import { useCrypto } from "../services/cryptoservice.service.js";
 import { type ModelClass, type Repository, UuidModel } from "@webda/models";
 
@@ -66,6 +69,125 @@ export function useBearerResolvers(): readonly BearerTokenResolver[] {
 }
 
 /**
+ * For how long (ms) an open connection reuses what a store answered about its session
+ */
+const CHECK_AGE = 10000;
+
+/**
+ * For how long (ms) an open connection does not ask again what a grouped read could not answer
+ */
+const FAILURE_AGE = 5000;
+
+/**
+ * A read of a store: when it started, until when it is used (ms) and what it returns
+ */
+type Read<V> = { at: number; until: number; value: Promise<V> };
+
+/**
+ * The last reads of the stores for the open connections, each reused for {@link CHECK_AGE}
+ */
+class RecentReads<V> {
+  /**
+   * Oldest first
+   */
+  private readonly reads = new Map<string, Read<V>>();
+
+  /**
+   * Get a read that can be used again
+   * @param key - what was read
+   * @returns the read, undefined when it is too old. A single read that failed is forgotten
+   */
+  get(key: string): Read<V> | undefined {
+    const read = this.reads.get(key);
+    return read && Date.now() < read.until ? read : undefined;
+  }
+
+  /**
+   * Keep a read
+   * @param key - what is read
+   * @param value - what it returns
+   * @returns what it returns
+   */
+  add(key: string, value: Promise<V>): Promise<V> {
+    const read = this.set(key, value, Date.now() + CHECK_AGE);
+    value.catch(() => this.reads.get(key) === read && this.reads.delete(key));
+    return value;
+  }
+
+  /**
+   * Keep a read, and forget the old ones
+   * @param key - what is read
+   * @param value - what it returns
+   * @param until - until when it is used (ms)
+   * @returns the read
+   */
+  private set(key: string, value: Promise<V>, until: number): Read<V> {
+    const now = Date.now();
+    const read = { at: now, until, value };
+    this.reads.delete(key);
+    this.reads.set(key, read);
+    for (const [old, known] of this.reads) {
+      if (now < known.until) break;
+      this.reads.delete(old);
+    }
+    return read;
+  }
+
+  /**
+   * Read together what is not known. A failure is kept for {@link FAILURE_AGE}: the checks do not ask one by one what
+   * the store just refused
+   * @param keys - what to read
+   * @param load - reads some of the keys, in the same order
+   */
+  load(keys: Iterable<string>, load: (keys: string[]) => Promise<V[]>): void {
+    const missing = [...new Set(keys)].filter(key => !this.get(key));
+    for (const [key, value] of readInGroups(missing, load)) {
+      const read = this.set(key, value, Infinity);
+      value.then(
+        // Usable by the check that waits for it, even when it took longer
+        () => (read.until = Math.max(read.at + CHECK_AGE, Date.now() + 1000)),
+        () => (read.until = Date.now() + FAILURE_AGE)
+      );
+    }
+  }
+
+  /**
+   * Wait for a read
+   * @param key - what is read
+   * @returns once it is known or failed
+   */
+  async settled(key: string | undefined): Promise<void> {
+    await Promise.allSettled([this.get(key)?.value]);
+  }
+}
+
+/**
+ * A user as the session manager reads it: only some user models have a password
+ */
+type SessionUser = IUser & { password?: { changedAt?: number } };
+
+/**
+ * Whether a password was changed after a login
+ * @param changedAt - last change (ms)
+ * @param authAt - login (ms)
+ * @returns true when it was
+ */
+function isNewer(changedAt: number | undefined, authAt: number): boolean {
+  return typeof changedAt === "number" && changedAt > authAt;
+}
+
+/**
+ * Read the expiry of a token that was verified
+ * @param token - the token
+ * @returns milliseconds, undefined when it is not a JWT or has none
+ */
+function getTokenExpiry(token: string): number | undefined {
+  const claims = jwt.decode(token);
+  const exp = claims !== null && typeof claims === "object" ? claims.exp : undefined;
+  return typeof exp === "number" ? exp * 1000 : undefined;
+}
+
+/**
  * Manage load and save of sessions
  */
 export abstract class SessionManager<T extends ServiceParameters = ServiceParameters> extends Service<T> {
@@ -113,6 +235,16 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
         }
         if (resolved) {
           resolved.stateless = true;
+          if (!getSessionCredential(resolved)) {
+            setSessionCredential(resolved, {
+              userId: resolved.userId,
+              expiresAt: getTokenExpiry(token),
+              isActive: this.reuse(async () => {
+                const again = await resolver.resolveBearer(token, context);
+                return again !== undefined && again.userId === resolved.userId;
+              })
+            });
+          }
           return resolved;
         }
       }
@@ -157,7 +289,16 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
     }
     if (await this.isOutdated(session)) {
       session.logout();
+      return session;
     }
+    const { userId, authAt, refreshFamily } = session;
+    setSessionCredential(session, {
+      userId,
+      expiresAt: (<any>claims).exp * 1000,
+      reads: { userId, authAt, refreshFamily },
+      isActive: async () =>
+        !(await useService("TokenService").isRevoked(claims)) && !(await this.hasLostUser(session, userId, authAt))
+    });
     return session;
   }
 
@@ -191,6 +332,11 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
     // The browser presents the certificate by itself: nobody just proved who they are
     delete session.authAt;
     session.roles = resolution.roles;
+    setSessionCredential(session, {
+      userId: resolution.userId,
+      expiresAt: cert.validTo?.getTime(),
+      isActive: this.reuse(async () => (await resolver.resolveCertificate(cert, context))?.userId === resolution.userId)
+    });
     return session;
   }
 
@@ -229,13 +375,151 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
       return false;
     }
     try {
-      const user: any = await runAsSystem(() => useUserResolver().resolve(session.userId));
-      const changedAt = user?.password?.changedAt;
-      return typeof changedAt === "number" && changedAt > startedAt;
+      const at = Date.now();
+      const user = await this.readUser(session.userId);
+      if (user) {
+        this.knownUsers.set(session, { userId: session.userId, at });
+      }
+      return isNewer(user?.password?.changedAt, startedAt);
     } catch (err) {
       this.log("WARN", "Cannot check the session against the user password, session ignored", err?.message);
       return true;
     }
+  }
+
+  /**
+   * Users of the open connections
+   */
+  private readonly users = new RecentReads<SessionUser | undefined>();
+
+  /**
+   * User that existed when a session was loaded or checked, and when (ms): the application may have sessions without
+   * user object
+   */
+  private readonly knownUsers = new WeakMap<Session, { userId: string; at: number }>();
+
+  /**
+   * Read a user
+   * @param userId - the user
+   * @returns the user, undefined when it does not exist
+   */
+  private async readUser(userId: string): Promise<SessionUser | undefined> {
+    return runAsSystem(() => useUserResolver().resolve(userId));
+  }
+
+  /**
+   * Get a user that was just read for an open connection
+   * @param userId - the user
+   * @returns when the read started (ms) and the user, undefined when it was not read or not recently
+   */
+  getRecentUser(userId: string): { at: number; value: Promise<SessionUser | undefined> } | undefined {
+    return this.users.get(userId);
+  }
+
+  /**
+   * Whether a user was deleted, or changed its password since it logged in, like {@link isOutdated} for the open
+   * connections: the read is shared by the ones of the user and reused for {@link CHECK_AGE}
+   * @param session - the session
+   * @param userId - the user
+   * @param authAt - when it logged in, or was first seen when that is unknown (ms)
+   * @returns true when the session is over
+   * @throws any error when the user cannot be read
+   */
+  protected async hasLostUser(
+    session: Session,
+    userId: string | undefined,
+    authAt: number | undefined
+  ): Promise<boolean> {
+    if (userId === undefined || typeof authAt !== "number") {
+      return false;
+    }
+    let at = Date.now();
+    let user: SessionUser | undefined;
+    const recent = this.users.get(userId);
+    if (recent) {
+      ({ at } = recent);
+      user = await recent.value;
+    }
+    const known = this.knownUsers.get(session);
+    const existed = known?.userId === userId;
+    // Another connection may have looked for the user before it was created
+    if (!recent || (!user && existed && at <= known.at)) {
+      at = Date.now();
+      user = await this.users.add(userId, this.readUser(userId));
+    }
+    if (!user) {
+      return existed;
+    }
+    this.knownUsers.set(session, { userId, at });
+    return isNewer(user.password?.changedAt, authAt);
+  }
+
+  /**
+   * Read together what the checks of several open connections need, for the {@link isActive} that follow
+   *
+   * What a store cannot read in groups is read by each check.
+   * @param credentials - what the connections were opened with
+   * @returns for each credential, a promise that is resolved when its check can be done, and rejected when it cannot:
+   * a connection does not wait for the others, nor fails with them
+   */
+  prepareChecks(credentials: SessionCredential[]): Promise<void>[] {
+    const reads = credentials.map(credential => credential.reads ?? {});
+    const resolver = useUserResolver();
+    if (resolver.resolveMany) {
+      const users = reads.filter(read => read.userId !== undefined && typeof read.authAt === "number");
+      this.users.load(
+        users.map(read => read.userId),
+        ids => runAsSystem(() => resolver.resolveMany(ids))
+      );
+    }
+    const revocations = useService("TokenService").readRevocations(reads);
+    return reads.map(async ({ userId }, i) => {
+      await revocations[i];
+      await this.users.settled(userId);
+    });
+  }
+
+  /**
+   * Reuse the positive answer of a check for {@link CHECK_AGE}
+   * @param check - the check
+   * @returns the check, that runs at most once in that time
+   */
+  protected reuse(check: () => Promise<boolean>): () => Promise<boolean> {
+    let checkedAt = Date.now();
+    return async () => {
+      if (Date.now() - checkedAt < CHECK_AGE) {
+        return true;
+      }
+      const startedAt = Date.now();
+      const active = await check();
+      if (active) {
+        checkedAt = startedAt;
+      }
+      return active;
+    };
+  }
+
+  /**
+   * Whether the session of a connection that stays open would still be given to a new request
+   *
+   * It is asked for each operation of the connection: what it reads from the stores is shared and reused for a few
+   * seconds. The revocations this instance did are seen at once.
+   * @param session - the session as it is now: the connection may have logged another user in
+   * @param credential - what it was loaded from
+   * @returns false when it is over
+   * @throws any error when it cannot tell
+   */
+  async isActive(session: Session | undefined, credential?: SessionCredential): Promise<boolean> {
+    if (credential && !(await credential.isActive())) {
+      return false;
+    }
+    if (session?.userId === undefined || session.userId === credential?.userId) {
+      return true;
+    }
+    return (
+      !(await useService("TokenService").isSessionRevoked(session)) &&
+      !(await this.hasLostUser(session, session.userId, session.startedAt()))
+    );
   }
 }
 
@@ -261,6 +545,26 @@ interface LoadedSession {
   content: string;
   /** When the cookie must be renewed even if the session did not change (ms) */
   renewAt: number;
+}
+
+/**
+ * Bring what another request changed in the record of a session to an open connection, which may have changed its own
+ * session too
+ * @param session - the session of the connection
+ * @param before - what the record held
+ * @param after - what it holds
+ */
+function applyChanges(session: Session, before: any, after: any): void {
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (JSON.stringify(before[key]) === JSON.stringify(after[key])) {
+      continue;
+    }
+    if (after[key] === undefined) {
+      delete session[key];
+    } else {
+      session[key] = after[key];
+    }
+  }
 }
 
 /** Persistent session data stored in a model with a TTL */
@@ -314,6 +618,18 @@ export class CookieSessionParameters extends ServiceParameters {
    * @default 30d
    */
   maxLifetime?: number | string;
+  /**
+   * Longest time between two checks of the session of a connection that stays open (WebSocket, streamed response,
+   * gRPC stream): seconds, at least 1, or a duration such as "5m". The operations it starts check it too
+   * @default 60
+   */
+  connectionCheckInterval?: number | string;
+  /**
+   * For how long an open connection is kept while its session cannot be checked (a store does not answer): seconds,
+   * or a duration such as "5m"
+   * @default 300
+   */
+  connectionGrace?: number | string;
 
   /**
    * Load parameters and initialize cookie options
@@ -325,6 +641,8 @@ export class CookieSessionParameters extends ServiceParameters {
     this.cookie = new CookieOptions(this.cookie || {});
     this.maxLifetime = new Duration(this.maxLifetime ?? "30d").toSeconds();
     this.renewAfter = new Duration(this.renewAfter ?? Math.floor(this.cookie.maxAge / 10)).toSeconds();
+    this.connectionCheckInterval = new Duration(this.connectionCheckInterval ?? 60).toSeconds();
+    this.connectionGrace = new Duration(this.connectionGrace ?? 300).toSeconds();
     return this;
   }
 }
@@ -422,11 +740,14 @@ export class CookieSessionManager<
     }
     // Without `exp`: signed by an earlier version, or no cookie at all
     let renewAt = exp === undefined ? 0 : iat * 1000 + <number>this.parameters.renewAfter * 1000;
+    let record: string | undefined;
     if (this.sessionModel) {
       const stored = sub ? await this.readRecord(sub) : undefined;
       if (stored?.ttl > Date.now()) {
         Object.assign(session, stored.session);
         session.uuid = sub;
+        // As it is now: the request may change what the session shares with it
+        record = JSON.stringify(stored.session);
       } else {
         renewAt = Infinity;
       }
@@ -440,11 +761,74 @@ export class CookieSessionManager<
       delete session.uuid;
       renewAt = Infinity;
     }
+    if (session.userId !== undefined) {
+      const expiresAt = (exp ?? iat + this.parameters.cookie.maxAge) * 1000;
+      this.trackCredential(session, expiresAt, record === undefined ? undefined : { uuid: sub, content: record });
+    }
     if (this.sessionModel) {
       session.uuid ??= getUuid("base64");
     }
     this.track(context, session, renewAt);
     return useCertificateResolver()?.mode === "factor" ? this.addCertificateFactor(context, session) : session;
+  }
+
+  /**
+   * Declare the cookie of an authenticated session as its credential
+   * @param session - the session
+   * @param expiresAt - when the cookie expires (ms)
+   * @param record - what its record held, with a session model
+   * @param record.uuid - its key
+   * @param record.content - the session it holds, serialized
+   */
+  protected trackCredential(session: Session, expiresAt: number, record?: { uuid: string; content: string }): void {
+    // The connection may log out or log another user in: the cookie is the one it was opened with
+    const { sid, refreshFamily, userId, authAt, firstSeenAt, mfaAt } = session;
+    const loaded = Object.assign(new Session(), { sid, refreshFamily, userId, authAt, firstSeenAt, mfaAt });
+    const startedAt = session.startedAt();
+    let content = record?.content;
+    const checkRecord = this.reuse(async () => {
+      const stored = await (this.records.get(record.uuid)?.value ?? this.readRecord(record.uuid));
+      if (!(stored?.ttl > Date.now()) || stored.session.userId !== userId) {
+        return false;
+      }
+      const current = JSON.stringify(stored.session);
+      if (session.userId === userId && current !== content) {
+        applyChanges(session, JSON.parse(content), JSON.parse(current));
+      }
+      content = current;
+      return true;
+    });
+    setSessionCredential(session, {
+      userId,
+      expiresAt: typeof startedAt === "number" ? Math.min(expiresAt, startedAt + this.maxLifetimeMs()) : expiresAt,
+      reads: { sid, refreshFamily, userId, authAt: startedAt, record: record?.uuid },
+      isActive: async () =>
+        !(await useService("TokenService").isSessionRevoked(loaded)) &&
+        (!record || (await checkRecord())) &&
+        !(await this.hasLostUser(session, userId, startedAt))
+    });
+  }
+
+  /**
+   * Records read for the open connections
+   */
+  private readonly records = new RecentReads<Pick<SessionModel, "ttl" | "session"> | undefined>();
+
+  /**
+   * @override
+   */
+  prepareChecks(credentials: SessionCredential[]): Promise<void>[] {
+    const records = credentials.map(({ reads }) => reads?.record);
+    if (this.sessionModel?.getMany) {
+      this.records.load(
+        records.filter(uuid => uuid !== undefined),
+        uuids => this.sessionModel.getMany(uuids)
+      );
+    }
+    return super.prepareChecks(credentials).map(async (ready, i) => {
+      await ready;
+      await this.records.settled(records[i]);
+    });
   }
 
   /**

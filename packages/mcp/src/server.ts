@@ -1,7 +1,6 @@
 import {
   canCallOperation,
   formatScope,
-  MarkdownTimeout,
   probeOperation,
   Session,
   SimpleOperationContext,
@@ -28,7 +27,8 @@ import {
   sessionContext,
   toToolResult,
   truncateUtf8,
-  type McpRequestInfo
+  type McpRequestInfo,
+  toClientError
 } from "./invoke.js";
 import { decodeCursor, encodeCursor, queryFor, ResourceRegistry } from "./resources.js";
 import { ToolRegistry } from "./tools.js";
@@ -187,7 +187,7 @@ export interface McpServerOptions {
  *
  * With a `uri` (resources/read) a NotFound becomes RESOURCE_NOT_FOUND; without
  * one (resources/list) a NotFound is treated like any other client error.
- * Other 4xx messages, and the one of a server too busy, are forwarded, anything else is logged and masked.
+ * The message of any other error {@link toClientError} gives is forwarded, anything else is logged and masked.
  * @param err - thrown error
  * @param uri - requested resource uri, when reading one resource
  * @returns the error to throw
@@ -199,11 +199,9 @@ function toResourceError(err: unknown, uri?: string): McpError {
   if (uri !== undefined && WebdaError.isNotFound(err)) {
     return new McpError(RESOURCE_NOT_FOUND, "Resource not found", { uri });
   }
-  if (err instanceof WebdaError.CodeError) {
-    const code = err.getResponseCode();
-    if ((code >= 400 && code < 500) || err instanceof MarkdownTimeout) {
-      return new McpError(ErrorCode.InternalError, err.message);
-    }
+  const readable = toClientError(err);
+  if (readable) {
+    return new McpError(ErrorCode.InternalError, readable.message);
   }
   useLog("ERROR", "MCP resource operation failed", err);
   return new McpError(ErrorCode.InternalError, "Internal error");

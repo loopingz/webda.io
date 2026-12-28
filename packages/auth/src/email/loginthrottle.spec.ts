@@ -293,6 +293,20 @@ class LoginThrottleTest extends EmailTest {
   }
 
   @test
+  async everySpellingOfAnAddressIsOneAccount() {
+    this.email.getParameters().throttle.delay = 60000;
+    this.email.getParameters().throttle.accountFailedBeforeDelay = 3;
+    await this.register();
+    const spellings = [EMAIL.toUpperCase(), ` ${EMAIL} `, EMAIL];
+    for (const [i, spelling] of spellings.entries()) {
+      assert.strictEqual(await this.login(spelling, undefined, `198.51.100.${i + 1}`), 403, spelling);
+    }
+    for (const [i, spelling] of spellings.entries()) {
+      assert.strictEqual(await this.login(spelling, undefined, `198.51.100.${i + 11}`), 429, spelling);
+    }
+  }
+
+  @test
   async oneAttemptPassesWhenTheDelayEnds() {
     this.email.getParameters().throttle.delay = 60000;
     await this.register();

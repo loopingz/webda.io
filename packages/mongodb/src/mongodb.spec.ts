@@ -327,6 +327,15 @@ export class MongoRepositoryOfflineTest {
   }
 
   @test
+  async severalKeysAreReadTogether() {
+    const { repo, calls } = this.fake(Item, { docs: [{ _id: "a", uuid: "a", counter: 1 }] });
+    const items = await repo.getMany(["b", "a"]);
+    assert.strictEqual(items[0], undefined);
+    assert.strictEqual(items[1].counter, 1);
+    assert.deepStrictEqual(calls.find, [[{ _id: { $in: ["b", "a"] } }]]);
+  }
+
+  @test
   async dateConditionIsComparedAsIsoString() {
     const date = new Date("2026-01-02T03:04:05.000Z");
     const { repo, calls } = this.fake(Item);

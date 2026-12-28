@@ -30,7 +30,16 @@ import {
   subscribe,
   type GraphQLSchema
 } from "graphql";
-import { HttpContext, Session, WebContext, WebdaError, useInstanceStorage, useRouter, useService } from "@webda/core";
+import {
+  HttpContext,
+  Session,
+  WebContext,
+  WebdaError,
+  registerUserResolver,
+  useInstanceStorage,
+  useRouter,
+  useService
+} from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import {
@@ -393,6 +402,37 @@ class GraphQLOperationsTest extends WebdaApplicationTest {
     assert.deepStrictEqual(plain((await second).value.data), { fixtureTicks: { index: 2 } });
     await it.return!();
     await until(() => fixtureState.closed);
+  }
+
+  @test({ timeout: 60000 })
+  async aQuietStreamEndsWithTheRightToCallIt() {
+    const parameters: any = useService("SessionManager").getParameters();
+    const { connectionCheckInterval } = parameters;
+    let current = ["admin"];
+    registerUserResolver({
+      resolve: async () => {
+        const roles = current;
+        return { getRoles: () => roles } as any;
+      }
+    });
+    parameters.connectionCheckInterval = 1;
+    try {
+      const schema = this.schema();
+      const operations: any = useInstanceStorage().operations;
+      operations["Fixture.Ticks"].permission = "roles CONTAINS 'admin'";
+      const result = (await subscribe({
+        schema,
+        document: parse("subscription { fixtureTicks(n: 5) { index } }"),
+        contextValue: this.context("ticks-role")
+      })) as AsyncIterableIterator<any>;
+      assert.deepStrictEqual(plain((await result.next()).value.data), { fixtureTicks: { index: 1 } });
+      current = [];
+      await assert.rejects(result.next(), /Permission denied/);
+    } finally {
+      registerUserResolver(undefined);
+      registerGraphQLFixture();
+      parameters.connectionCheckInterval = connectionCheckInterval;
+    }
   }
 
   @test

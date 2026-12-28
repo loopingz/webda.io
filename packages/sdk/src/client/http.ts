@@ -135,6 +135,9 @@ export interface PreparedRequest {
   body?: unknown;
 }
 
+/** Code of a WebSocket closed because the caller aborted */
+const ABORTED = 4499;
+
 /**
  * Transport over the routes of `Webda/RESTOperationsTransport`
  *
@@ -407,8 +410,12 @@ export class HttpTransport implements Transport {
     };
     socket.onclose = event => {
       done = true;
-      if (!event.wasClean && !failure) {
-        failure = new SdkError(0, event.reason || `WebSocket closed (${event.code})`, { transport: this.name });
+      // 1005: closed without code. The server closes with 4000 + HTTP status, and 1013 when it is unavailable
+      // The caller who aborts asked for this end: it is not a failure
+      const aborted = event.code === ABORTED && ctx.signal?.aborted;
+      if (!failure && !aborted && (!event.wasClean || ![1000, 1005].includes(event.code))) {
+        const status = event.code === 1013 ? 503 : event.code >= 4400 && event.code < 4600 ? event.code - 4000 : 0;
+        failure = new SdkError(status, event.reason || `WebSocket closed (${event.code})`, { transport: this.name });
       }
       if (failure) rejectClosed(failure);
       else resolveClosed();
@@ -419,7 +426,7 @@ export class HttpTransport implements Transport {
       for (const message of pending.splice(0)) socket.send(JSON.stringify(message));
     };
     // With a code of its own: a normal close tells the operation that its input is complete
-    ctx.signal?.addEventListener("abort", () => socket.close(4499, "Aborted"));
+    ctx.signal?.addEventListener("abort", () => socket.close(ABORTED, "Aborted"));
     return {
       closed,
       send: message => {

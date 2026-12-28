@@ -134,10 +134,10 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
 - When the client goes away, the generator is closed (`finally` blocks run) at its next write or `drained()` call, on
   every transport: a generator suspended on an external `await` stays suspended until it yields again. Output waits
   while the client cannot keep up.
-- An input cut before its end (the client left, the connection was lost, a message was refused or incomplete) throws an
-  `OperationCancelledError` once the messages received are read; the ones with a text that still wait to be sanitized are
-  dropped. Over a WebSocket, a close with the code 1000 or without
-  a code is the end of the input. Over gRPC this is a best effort: a client on Node.js 24 or older ends its stream just
+- An input cut before its end (the client left, the connection was lost, a message was refused or incomplete, the caller
+  lost its session or its rights) throws an `OperationCancelledError` once the messages received are read; the ones with
+  a text that still wait to be sanitized, and all of them when the call is refused, are dropped. Over a WebSocket, a
+  close with the code 1000 or without a code is the end of the input. Over gRPC this is a best effort: a client on Node.js 24 or older ends its stream just
   before it cancels, and the input looks complete when the cancellation arrives late, which a network can always cause.
   An operation that must not act on a cut input asks for an explicit last message, or a count, in its own protocol:
 
@@ -155,7 +155,12 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
     await this.store(received);
   }
   ```
-
+- When the session of the caller is revoked or expires, the call ends the same way, with an error for the client
+  (`UNAUTHENTICATED`, WebSocket close `4401`, last event of the response with the code `401`). When the caller loses the
+  right to call the operation, such as a role, it ends within the same delay with the error of a refused call
+  (`PERMISSION_DENIED`, `4403`, `403`): the authorizers are asked again with `renewal: true`. The operations that the
+  generator calls after the end of the session are refused. See
+  [Open connections](../Security/CookieConfiguration.md#open-connections).
 - `grpc: { streaming }` in `@Operation` still overrides the mode.
 
 ### gRPC
@@ -207,7 +212,7 @@ listener is only attached when at least one such route exists.
   then the operation permission; a refused upgrade answers HTTP `403` (`400` when the request cannot be read).
 - A plain HTTP request to the URL answers `426 Upgrade Required`.
 - Close codes: `1000` when the generator returns; `4000 + status` for any `WebdaError` with a response code (e.g.
-  `4404`); only a 4xx keeps its message as the reason (truncated to 123 bytes of UTF-8), a 5xx closes with the generic
+  `4404`); `4401` when the session is over and `1013` when it cannot be checked; only a 4xx keeps its message as the reason (truncated to 123 bytes of UTF-8), a 5xx closes with the generic
   reason `Internal server error`; `1011` with that same generic reason for any other error, so internals do not leak;
   `4400` for a message that is not valid JSON or does not match `T`; `4413` when the client sends faster than the
   operation reads (see `webSocketMaxQueuedMessages` and `webSocketMaxQueuedBytes`).
@@ -459,6 +464,12 @@ registerOperationAuthorizer(async (context, operationId, operation, { probe, inp
   return probe || input.amount < 100 || "amount too high";
 });
 ```
+
+During a stream the authorizers are asked again with `renewal: true` and the input of the call. Refuse a caller who lost the
+right, do not count a new call, and read again what the decision needs: what was kept on the context when the call was
+accepted may have changed. An authorizer that throws, for example because its own store is down, refuses as it does for a
+new call: the stream ends at once, without the grace of the sessions. To keep it, return `true` on such an error, only when
+`renewal` is set.
 
 A transport that reads or completes the input itself does it in the `prepareInput` option of `callOperation`, called
 between steps 3 and 4. To check a call without running it, use the two steps of `canCallOperation`:

@@ -381,7 +381,7 @@ class HttpServerTest extends WebdaApplicationTest {
         await server.stop();
       }
     } finally {
-      process.off("uncaughtException", collect);
+      process.removeAllListeners("uncaughtException");
       previous.forEach(listener => process.on("uncaughtException", listener));
     }
     assert.deepStrictEqual(errors, []);
@@ -3015,13 +3015,18 @@ class HttpServerTest extends WebdaApplicationTest {
       const silent = fakeSocket();
       const answered = fakeSocket();
       const closed = fakeSocket();
-      for (const socket of [silent, answered, closed]) {
+      const accepted = fakeSocket();
+      for (const socket of [silent, answered, closed, accepted]) {
         (this.server as any).limitUpgrade(socket);
       }
+      this.server.acceptUpgrade(accepted);
       answered.bytesWritten = 129;
       closed.emit("close");
       vi.advanceTimersByTime(60);
-      assert.deepStrictEqual([silent.destroyed, answered.destroyed, closed.destroyed], [true, false, false]);
+      assert.deepStrictEqual(
+        [silent, answered, closed, accepted].map(s => s.destroyed),
+        [true, false, false, false]
+      );
 
       // Without limit nothing watches the connection
       const unlimited = fakeSocket();

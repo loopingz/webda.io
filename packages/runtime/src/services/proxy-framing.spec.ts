@@ -27,6 +27,31 @@ async function listen(server: net.Server): Promise<number> {
 }
 
 /**
+ * @param type - type of an HTTP/2 frame
+ * @param flags - its flags
+ * @param payload - its content
+ * @param id - its stream
+ * @returns the frame
+ */
+function frame(type: number, flags: number, payload: Buffer = Buffer.alloc(0), id: number = 1): Buffer {
+  const head = Buffer.alloc(9);
+  head.writeUIntBE(payload.length, 0, 3);
+  head[3] = type;
+  head[4] = flags;
+  head.writeUInt32BE(id, 5);
+  return Buffer.concat([head, payload]);
+}
+
+/**
+ * @param index - index of the name in the static table of HPACK
+ * @param value - a short value
+ * @returns the header, neither compressed nor remembered
+ */
+function field(index: number, value: string): Buffer {
+  return Buffer.concat([Buffer.from([index, value.length]), Buffer.from(value)]);
+}
+
+/**
  * @param check - condition to wait for
  */
 async function until(check: () => boolean): Promise<void> {
@@ -293,20 +318,49 @@ class ProxyFramingTest extends WebdaApplicationTest {
         await this.nextClientIsServed(`${method} ${rest}`);
       }
     }
-    // On HTTP/2 a reset ends the body as if it were complete
-    const { started, aborted } = this;
-    const count = this.seen.length;
-    const client = http2.connect(`http://127.0.0.1:${this.http2Port}`);
-    client.on("error", () => {});
-    const stream = client.request({ ":method": "DELETE", ":path": "/proxy/a" }, { endStream: false });
-    stream.on("error", () => {});
-    stream.write(PAYLOAD);
-    await until(() => this.started > started);
-    stream.close(http2.constants.NGHTTP2_CANCEL);
-    await until(() => this.aborted > aborted);
-    client.destroy();
-    assert.strictEqual(this.seen.length, count);
-    await this.nextClientIsServed("HTTP/2 reset");
+  }
+
+  @test({ timeout: 60000 } as any)
+  async anHttp2BodyThatIsResetIsNotComplete() {
+    const data = frame(0, 0, Buffer.from(PAYLOAD));
+    // After its answer too: the backend may still read the body
+    for (const path of ["/proxy/a", "/proxy/early"]) {
+      const leaves: [string, (socket: net.Socket) => void, boolean][] = [
+        ["reset", socket => socket.write(frame(3, 0, Buffer.from([0, 0, 0, 8]))), false],
+        [
+          "data and reset",
+          socket => socket.write(Buffer.concat([data, frame(3, 0, Buffer.from([0, 0, 0, 8]))])),
+          false
+        ],
+        ["closed connection", socket => socket.destroy(), false],
+        ["end", socket => socket.write(frame(0, 1)), true]
+      ];
+      for (const [name, leave, complete] of leaves) {
+        const label = `${path} ${name}`;
+        const request = new Promise<http.IncomingMessage>(resolve => parser.once("request", resolve));
+        const socket = net.connect(this.http2Port, "127.0.0.1").on("error", () => {});
+        let answer = "";
+        socket.on("data", chunk => (answer += chunk.toString("latin1")));
+        // The frames are written here: some versions of the client of Node.js end the body before they reset it
+        socket.write(
+          Buffer.concat([
+            Buffer.from("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"),
+            frame(4, 0, undefined, 0),
+            frame(1, 4, Buffer.concat([field(2, "DELETE"), field(4, path), Buffer.from([0x86]), field(1, "a")])),
+            data
+          ])
+        );
+        const seen = await request;
+        const connection = seen.socket;
+        if (path === "/proxy/early") await until(() => answer.includes("early"));
+        leave(socket);
+        // Once it has answered, the backend only sees its connection close
+        await until(() => seen.complete || connection.destroyed);
+        assert.strictEqual(seen.complete, complete, label);
+        socket.destroy();
+        await this.nextClientIsServed(label);
+      }
+    }
   }
 
   @test

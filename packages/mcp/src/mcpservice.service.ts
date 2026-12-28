@@ -6,6 +6,7 @@ import {
   Session,
   useApplication,
   useService,
+  watchSession,
   WebContext
 } from "@webda/core";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -529,7 +530,18 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
         authInfo
       }
     );
-    await writeResponse(ctx, response);
+    if (http.getMethod() !== "GET") {
+      await writeResponse(ctx, response);
+      return;
+    }
+    // The notifications of the MCP session, open until the client leaves
+    const over = new AbortController();
+    const stop = watchSession(sessionContext(session), () => over.abort());
+    try {
+      await writeResponse(ctx, response, over.signal);
+    } finally {
+      stop();
+    }
   }
 
   /**

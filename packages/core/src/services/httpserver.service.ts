@@ -530,6 +530,19 @@ export class HttpServer<
   }
 
   /**
+   * Timers of the protocol upgrades that nothing answered yet
+   */
+  private upgradeTimers = new WeakMap<object, NodeJS.Timeout>();
+
+  /**
+   * Lift `upgradeTimeout` from an upgrade: its listener serves it, and has its own time limit
+   * @param socket - the connection
+   */
+  acceptUpgrade(socket: object): void {
+    clearTimeout(this.upgradeTimers.get(socket));
+  }
+
+  /**
    * Close the connection of a protocol upgrade that nothing answered
    *
    * Once upgraded a connection has no timeout left: a listener that does not serve the path leaves it open.
@@ -547,6 +560,7 @@ export class HttpServer<
       }
     }, timeout);
     timer.unref();
+    this.upgradeTimers.set(socket, timer);
     socket.once("close", () => clearTimeout(timer));
   }
 

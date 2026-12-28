@@ -919,6 +919,33 @@ A resolver, a query or a subscription that throws anything but a `WebdaError` (4
 reach the client anymore. Queries, their `total` and the relations used to return it. Throw a `WebdaError` for a
 message a client must read.
 
+## Open connections end with their session
+
+A WebSocket, a GraphQL subscription, a streamed response, a gRPC stream or an MCP stream used to keep the session it was
+opened with until the client left. It now ends when the session is revoked or expires: at once at the expiry of its access
+token (15 minutes by default) or of its cookie, within `connectionCheckInterval` (60 seconds by default, new parameter of
+the session manager) after a logout or a revocation, and sooner when it starts an operation.
+
+What to check: a client that keeps a connection open longer than its access token must refresh it and connect again. It
+gets the close code `4401`, the gRPC status `UNAUTHENTICATED` or an error event with the code `401`: `graphql-ws` treats
+`4401` as fatal and does not retry by itself. The HTTP client of `@webda/sdk` now reports a WebSocket closed with an error
+code as an `SdkError` with its status, where it ended the stream normally. gRPC calls failing with a 503 answer
+`UNAVAILABLE` instead of `INTERNAL`. The GraphQL guide has a [client that renews its
+token](../Modules/graphql/Subscriptions.md#renew-the-token) and reads what it missed.
+
+Also:
+
+- A stream ends when its caller loses the right to call it (a role removed, an authorizer that now refuses) and every
+  connection of a user ends when the user is deleted. The operation authorizers are called again during a stream, with
+  `renewal: true`: one that counts the calls must ignore these, none may trust what it kept on the context when the call
+  was accepted, and one that throws ends the stream at once, even when only its own store is down.
+- What a handler still does as its caller after the session ended is refused with `Session ended`: calls of operations and
+  accesses to models that check permissions. Run a cleanup that must succeed as the system (`runAsSystem`).
+- `ProxyService` closes the backend connection with the one of the client, and with `requireAuthentication` cuts a
+  response that is still running when the session ends.
+
+See [Open connections](../Security/CookieConfiguration.md#open-connections).
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below

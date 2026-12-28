@@ -22,7 +22,8 @@ import {
   useApplication,
   useCore,
   useInstanceStorage,
-  useRouter
+  useRouter,
+  whileSessionLives
 } from "@webda/core";
 import { useLog } from "@webda/workout";
 import * as protoLoader from "@grpc/proto-loader";
@@ -771,23 +772,25 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
         });
       }
       if (finished()) return;
-      await callOperation(ctx, opId, {
-        prepareInput: async () => {
-          req.resume?.();
-          if (streamed) {
-            // Only wait for what the client already sent
-            await new Promise(resolve => setImmediate(resolve));
-            setImmediate(() => {
-              consumed = true;
-              checkQueue();
-            });
-          } else {
-            await ctx.getRawInput();
+      const run = () =>
+        callOperation(ctx, opId, {
+          prepareInput: async () => {
+            req.resume?.();
+            if (streamed) {
+              // Only wait for what the client already sent
+              await new Promise(resolve => setImmediate(resolve));
+              setImmediate(() => {
+                consumed = true;
+                checkQueue();
+              });
+            } else {
+              await ctx.getRawInput();
+            }
+            // The message is refused or the client gone: never run the operation without the input it was sent
+            if (finished()) throw new WebdaError.OperationCancelledError();
           }
-          // The message is refused or the client gone: never run the operation without the input it was sent
-          if (finished()) throw new WebdaError.OperationCancelledError();
-        }
-      });
+        });
+      await (streaming === "none" ? run() : whileSessionLives(ctx, run));
       if (finished()) return;
       if (ctx.getExtension("operationStreaming")) {
         stream.end(GrpcStatus.OK);
@@ -801,11 +804,14 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
         stream.sendError(GrpcStatus.CANCELLED, err.message || "Operation cancelled");
         return;
       }
-      const busy = err instanceof MarkdownTimeout;
-      if (!busy && !(err?.getResponseCode?.() < 500)) useLog("ERROR", `[gRPC ${opId}] handler threw:`, err);
-      // Only client errors (4xx) and a server too busy carry their message: anything else may leak internals
+      // The operation may still be waiting for a message, when its caller lost its session or its rights
+      input.fail(new WebdaError.OperationCancelledError(), true);
+      // The server is too busy, or cannot check the session: not an error of the operation
+      const unavailable = err instanceof MarkdownTimeout || err instanceof WebdaError.SessionUnverified;
+      if (!unavailable && !(err?.getResponseCode?.() < 500)) useLog("ERROR", `[gRPC ${opId}] handler threw:`, err);
+      // Only client errors (4xx) and an unavailable server carry their message: anything else may leak internals
       const code = err?.getResponseCode?.();
-      const visible = busy || (typeof code === "number" && code >= 400 && code < 500);
+      const visible = unavailable || (typeof code === "number" && code >= 400 && code < 500);
       stream.sendError(this.errorToGrpcStatus(err), visible ? err.message || "Bad request" : "Internal server error");
     } finally {
       deadlines.clear();
@@ -849,6 +855,8 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
         return GrpcStatus.ALREADY_EXISTS;
       case 429:
         return GrpcStatus.RESOURCE_EXHAUSTED;
+      case 503:
+        return GrpcStatus.UNAVAILABLE;
       default:
         return GrpcStatus.INTERNAL;
     }

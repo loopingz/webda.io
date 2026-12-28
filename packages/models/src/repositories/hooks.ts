@@ -36,12 +36,16 @@ export function useRepository<T extends ModelClass>(arg: T): Repository<T> {
 /**
  * Register a repository
  *
+ * A model class with a static `wrapRepository(repository)` chooses what is registered: every write of the model goes
+ * through it, whatever the store.
+ *
  * @internal — Called by `Store.computeStores()`; not for app code.
  * @param model - the model class to register for
  * @param repository - the repository instance
  */
 export function registerRepository<T extends ModelClass>(model: T, repository: Repository<T>): void {
-  Repositories.set(model, repository);
+  const { wrapRepository } = model as { wrapRepository?: (repository: Repository<T>) => Repository<T> };
+  Repositories.set(model, wrapRepository ? wrapRepository.call(model, repository) : repository);
 }
 
 /** Static repository operations supplied by the storage mixin. */

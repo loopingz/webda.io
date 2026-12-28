@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/runtime"
 ---
+
 # runtime
 
 <!-- webda-video:webda-runtime -->
+
 [![Webda Runtime](https://i.ytimg.com/vi/mxvBtsk26qo/hqdefault.jpg)](https://www.youtube.com/watch?v=mxvBtsk26qo)
 <!-- /webda-video -->
 
@@ -14,7 +16,7 @@ sidebar_label: "@webda/runtime"
 - You need a cluster-coordination service (`ClusterService`) to synchronize multiple Webda instances via pub/sub.
 - You want a built-in `VersionService` endpoint (`GET /version`) that returns the current application version.
 - You need an HTTP reverse proxy (`ProxyService`) to forward matching requests to an upstream service.
-- You need an invitation/join-code workflow (`InvitationService`) for user onboarding.
+- You need an invitation workflow (`InvitationService`) for user onboarding.
 
 ## Install
 
@@ -26,15 +28,22 @@ pnpm add @webda/runtime
 
 ### Services
 
-- `ClusterService` — Coordinates multiple Webda instances via a pub/sub channel; broadcasts invalidation events ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/cluster.service.ts))
+- `ClusterService` — Coordinates multiple Webda instances via a pub/sub channel; forwards the events that services and models list in `getClientEvents()` (static on a model) ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/cluster.service.ts))
 - `EchoService` — Serves a static result on a fixed route ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/echo.service.ts))
-- `InvitationService` — Token-based invitation/join-code system for model membership ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/invitationservice.service.ts))
+- `InvitationService` — Invite users on an object, by uuid or by an address they have to prove ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/invitationservice.service.ts))
 - `ProxyService` — HTTP reverse proxy that forwards requests matching a URL prefix to an upstream host ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/proxy.service.ts))
 - `VersionService` — Exposes a `/version` endpoint returning the application version as `text/plain` ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/version.service.ts))
 
+What `ClusterService` shares between the instances:
+
+- Whoever can publish on the pub/sub channel is trusted: what is received is emitted locally. Restrict the channel to the instances of the application. Only the store events and the events listed in `getClientEvents()` are accepted; the others are ignored and reported as unsynchronized code.
+- A model event carries the whole stored object, `@serverOnly` attributes included.
+- A member is identified by the id of its machine: two processes on the same machine ignore each other.
+- When the pub/sub fails, the error is logged and the instance goes on; the messages that could not be sent are lost.
+
 ### Utility models and services
 
-- `BinaryModel` — Base model with binary attachment support ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/models/binarymodel.model.ts))
+- `BinaryModel` — Base model that keeps its `data` in a binary, uploaded by every write before the object is stored; the data is replaced as a whole ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/models/binarymodel.model.ts))
 - `PasswordEncryptionService` — Registers the `password` encrypter for configuration secrets ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/utils/password.service.ts))
 
 ## Quick config example

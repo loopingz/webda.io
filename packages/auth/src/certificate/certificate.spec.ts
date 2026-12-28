@@ -1,18 +1,26 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { X509Certificate } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, vi } from "vitest";
 import {
   type ClientCertificate,
   Ident,
   registerCertificateResolver,
+  runWithInstanceStorage,
   toClientCertificate,
   useCertificateResolver,
+  useCore,
   useService,
   WebdaError
 } from "@webda/core";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
-import { createTestCertificates } from "@webda/core/lib/test/certificates.js";
+import {
+  createCertificate,
+  createTestCertificates,
+  type GeneratedCertificate
+} from "@webda/core/lib/test/certificates.js";
 import { AuthTest } from "../test/authtest.js";
 import { addStubProviders, stubProvidersConfig } from "../test/stubprovider.js";
 import type { Authentication } from "../authentication.service.js";
@@ -122,6 +130,218 @@ class CertificateProviderTest extends AuthTest {
     assert.strictEqual(this.provider.getIdentity(this.alice)?.providerUid, "spiffe%3A//example.com/alice");
     assert.ok(Ident.key(this.provider.getIdentity(this.alice)!.providerUid, "certificate"));
     assert.strictEqual(this.provider.getIdentity(this.bob), undefined);
+  }
+
+  /**
+   * Restart the provider with other parameters, next to a server
+   * @param params - the parameters of the provider
+   * @param clientCa - the CAs of the server
+   * @param server - other parameters of the server
+   */
+  async restart(params: any, clientCa: GeneratedCertificate[] = [], server: any = {}): Promise<void> {
+    const current = this.provider.getParameters();
+    delete current.authorities;
+    delete current.allowedIssuers;
+    Object.assign(current, params);
+    (useCore().getServices() as any).CertServer = {
+      getName: () => "CertServer",
+      getClientAuthorities: () => clientCa.map(ca => new X509Certificate(ca.pem)),
+      getParameters: () => server
+    };
+    try {
+      await this.provider.init();
+    } finally {
+      delete (useCore().getServices() as any).CertServer;
+    }
+  }
+
+  /** Two CAs, and an intermediate of the second one that has the name of the first one */
+  pki = (() => {
+    const file = (name: string, ...content: GeneratedCertificate[]) => {
+      const path = join(certs.dir, name);
+      writeFileSync(path, content.map(({ pem }) => pem).join(""));
+      return path;
+    };
+    const ours = createCertificate("Client CA", { ca: true });
+    const partner = createCertificate("Partner CA", { ca: true });
+    const renewed = createCertificate("Client CA", { ca: true });
+    const impostor = createCertificate("Client CA", { ca: true, issuer: partner });
+    const get = (issuer: GeneratedCertificate, chain: GeneratedCertificate[] = []) =>
+      toClientCertificate(
+        new X509Certificate(createCertificate("alice", { issuer }).pem),
+        true,
+        "tls",
+        chain.map(({ pem }) => new X509Certificate(pem))
+      );
+    return {
+      ours,
+      partner,
+      renewed,
+      impostor,
+      get,
+      files: {
+        ours: file("ours.pem", ours),
+        partner: file("partner.pem", partner),
+        renewed: file("renewed.pem", renewed),
+        empty: file("empty.pem"),
+        intermediate: file("intermediate.pem", impostor)
+      }
+    };
+  })();
+
+  @test
+  async severalAuthorities() {
+    const { ours, partner, renewed, impostor, files, get } = this.pki;
+    const uid = (certificate: ClientCertificate) => this.provider.getIdentity(certificate)?.providerUid;
+    const fatal = (message: RegExp) => (err: Error) =>
+      err instanceof WebdaError.FatalInitError && message.test(err.message);
+    const both = [ours, partner];
+    const identityField = "subject.CN";
+    try {
+      // A single CA, with its intermediate: nothing changes
+      await this.restart({ identityField, allowedIssuers: ["Client CA"] }, [ours]);
+      assert.strictEqual(uid(get(ours)), "alice");
+      assert.ok(this.provider.isAccepted(get(ours)));
+      await this.restart({ identityField }, [partner, impostor, partner]);
+      assert.strictEqual(uid(get(partner)), "alice");
+      // A certificate alone does not need the name of its CA
+      await this.restart({ identityField: "fingerprint256" }, both);
+      assert.notStrictEqual(uid(get(ours)), uid(get(partner)));
+
+      const needsAlias = fatal(/"CN=(Client|Partner) CA" of clientCa needs an alias in authorities/);
+      await assert.rejects(() => this.restart({ identityField }, both), needsAlias);
+      await assert.rejects(() => this.restart({ identityField, authorities: { "": files.ours } }, both), needsAlias);
+
+      const authorities = { "": [files.ours, files.renewed], partner: files.partner };
+      await this.restart({ identityField, authorities }, both);
+      assert.strictEqual(uid(get(ours)), "alice", "the idents linked before are kept");
+      assert.strictEqual(uid(get(renewed)), "alice");
+      assert.strictEqual(uid(get(partner)), "partner%2Falice");
+      const indirect = get(impostor, [impostor]);
+      assert.strictEqual(uid(indirect), "partner%2Falice");
+      // The TLS session is resumed: the intermediate is not presented again
+      assert.strictEqual(uid({ ...indirect, chain: undefined }), "partner%2Falice");
+      // A name cannot look like an alias
+      const crafted = new X509Certificate(createCertificate("partner%2Falice", { issuer: ours }).pem);
+      assert.strictEqual(uid(toClientCertificate(crafted, true, "tls")), "partner%252Falice");
+      assert.ok(Ident.key(uid(get(partner))!, "certificate"));
+      // Not one of these CAs, although it has the name of one
+      const unknown = get(createCertificate("Client CA", { ca: true }));
+      assert.strictEqual(uid(unknown), undefined);
+      assert.strictEqual(uid({ ...unknown, raw: undefined }), undefined);
+      this.provider.getParameters().autoRegister = true;
+      assert.strictEqual(await this.provider.resolveCertificate(unknown, await this.withCert(unknown)), undefined);
+
+      for (const [params, message] of <[any, RegExp][]>[
+        [{ "a/b": files.ours }, /alias "a\/b"/],
+        [{ ours: join(certs.dir, "absent.pem") }, /cannot read the CA/],
+        [{ ours: files.empty }, /has no PEM certificate/],
+        [{ ours: files.ours, partner: [files.partner, files.ours] }, /has two aliases, "ours" and "partner"/]
+      ]) {
+        await assert.rejects(() => this.restart({ authorities: params }, both), fatal(message));
+      }
+    } finally {
+      await this.restart({ identityField: "fingerprint256" });
+    }
+  }
+
+  @test
+  async allowedIssuersAreAuthorities() {
+    const { ours, partner, renewed, impostor, files, get } = this.pki;
+    const both = [ours, partner];
+    const accepted = () =>
+      [get(ours), get(partner), get(impostor, [impostor])].map(certificate => this.provider.isAccepted(certificate));
+    const fingerprint = new X509Certificate(ours.pem).fingerprint256;
+    const authorities = { ours: [files.ours, files.renewed], partner: files.partner };
+    try {
+      for (const [params, servers, expected] of <[any, GeneratedCertificate[], boolean[]][]>[
+        // The name of an intermediate of another CA is not enough
+        [{ allowedIssuers: ["Client CA"] }, both, [true, false, false]],
+        [{ allowedIssuers: ["CN=Client CA"] }, both, [true, false, false]],
+        [{ allowedIssuers: [fingerprint] }, both, [true, false, false]],
+        [{ allowedIssuers: [fingerprint.replace(/:/g, "").toLowerCase()] }, [ours], [true, false, false]],
+        [{ allowedIssuers: [new X509Certificate(impostor.pem).fingerprint256] }, both, [false, false, true]],
+        [{ allowedIssuers: ["Client CA"], authorities }, both, [true, false, false]],
+        [{ allowedIssuers: ["ours"], authorities }, both, [true, false, false]],
+        [{ allowedIssuers: ["partner"], authorities }, both, [false, true, true]]
+      ]) {
+        await this.restart(params, servers);
+        assert.deepStrictEqual(accepted(), expected, JSON.stringify(params));
+      }
+      const unknown = /"Unknown" of allowedIssuers is not a CA/;
+      await assert.rejects(() => this.restart({ allowedIssuers: ["Unknown"] }, both), unknown);
+      const ambiguous = /"Client CA" of allowedIssuers is the name of several CAs/;
+      await assert.rejects(() => this.restart({ allowedIssuers: ["Client CA"] }, [ours, renewed]), ambiguous);
+    } finally {
+      await this.restart({});
+    }
+  }
+
+  @test
+  async authoritiesOfAProxy() {
+    const { ours, partner, files, get } = this.pki;
+    const log = vi.spyOn(this.provider, "log").mockImplementation(() => {});
+    const warned = () => log.mock.calls.filter(([level]) => level === "WARN").length;
+    const server = { clientCertHeader: "x-client-cert" };
+    try {
+      await this.restart({ identityField: "fingerprint256" }, [], server);
+      assert.strictEqual(warned(), 0);
+      await this.restart({ identityField: "subject.CN" }, [], server);
+      assert.strictEqual(warned(), 1);
+      await this.restart({ identityField: "fingerprint256", allowedIssuers: ["Client CA"] }, [], server);
+      assert.strictEqual(warned(), 2);
+      const authorities = { ours: files.ours };
+      await this.restart({ identityField: "subject.CN", authorities }, [], server);
+      assert.strictEqual(warned(), 2);
+      assert.strictEqual(this.provider.getIdentity(get(ours))?.providerUid, "ours%2Falice");
+      assert.strictEqual(this.provider.getIdentity(get(partner)), undefined);
+      // The origins are kept up to a limit
+      const origins: Map<string, any> = (this.provider as any).origins;
+      for (let i = 0; i < 10_000; i++) origins.set(`k${i}`, {});
+      this.provider.getIdentity(get(ours));
+      assert.strictEqual(origins.size, 1);
+      // A server whose clientCa cannot be read does not start itself
+      log.mockClear();
+      const services: any = useCore().getServices();
+      services.Broken = {
+        getName: () => "Broken",
+        getParameters: () => ({}),
+        getClientAuthorities: () => {
+          throw new Error("ENOENT");
+        }
+      };
+      await this.restart({ identityField: "fingerprint256" }).finally(() => delete services.Broken);
+      assert.strictEqual(warned(), 1);
+    } finally {
+      log.mockRestore();
+      await this.restart({ identityField: "fingerprint256" });
+    }
+  }
+
+  @test
+  async aNameOfSeveralAuthoritiesStopsTheApplication() {
+    const { files } = this.pki;
+    const start = async (authorities?: any) => {
+      const configuration = this.getTestConfiguration.bind(this);
+      this.getTestConfiguration = () => {
+        const config: any = configuration();
+        Object.assign(config.services.CertificateProvider, { identityField: "san.email", authorities });
+        config.services.HttpServer = { type: "Webda/HttpServer", clientCa: [files.ours, files.partner] };
+        return config;
+      };
+      try {
+        await runWithInstanceStorage({}, async () => {
+          const core = await this.buildWebda();
+          await core.init().finally(() => core.stop());
+        });
+      } finally {
+        this.getTestConfiguration = configuration;
+      }
+    };
+    await assert.rejects(() => start(), WebdaError.FatalInitError);
+    await start({ ours: files.ours, partner: files.partner });
+    // The other application removed its own
+    registerCertificateResolver(this.provider);
   }
 
   @test

@@ -1266,7 +1266,7 @@
             "description": "CA file(s) used to verify client certificates — enables mTLS on the TLS port"
           },
           "clientCertHeader": {
-            "description": "Header carrying the client certificate verified by a reverse proxy, disabled when undefined\n\nOnly accepted from `trustedProxies`: a request carrying it from another source is refused (400)",
+            "description": "Header carrying the client certificate verified by a reverse proxy, disabled when undefined\n\nOnly accepted from `trustedProxies`: a request carrying it from another source, or more than once, is refused (400).\nThe proxy must remove the header sent by the client",
             "example": "\"x-forwarded-tls-client-cert\" (Traefik), \"x-ssl-client-cert\" (nginx), \"x-forwarded-client-cert\" (Envoy)",
             "type": "string"
           },
@@ -1279,6 +1279,20 @@
               "xfcc"
             ],
             "type": "string"
+          },
+          "clientCrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ],
+            "description": "Certificate revocation list file(s) (PEM) of the CAs of `clientCa`: a certificate they revoke is not verified, and\nrefused with `clientAuth: \"require\"`. They are read again when a file changes.\n\nEvery CA of a chain needs its own list, the intermediate ones included, and an outdated list verifies nothing"
           },
           "csrfOrigins": {
             "description": "Allowed origin for referer that match\nany of this regexp\n\n{@link OriginFilter }",

@@ -2,6 +2,7 @@ import { Service } from "./service.js";
 import { ServiceParameters } from "./serviceparameters.js";
 import type { RequestFilter } from "../rest/irest.js";
 import type { IWebContext } from "../contexts/icontext.js";
+import { isWithinValidity } from "../contexts/clientcertificate.js";
 
 /** ClientCertificateFilter parameters */
 export class ClientCertificateFilterParameters extends ServiceParameters {
@@ -59,7 +60,9 @@ export class ClientCertificateFilter<T extends ClientCertificateFilterParameters
    */
   async checkRequest(context: IWebContext): Promise<boolean> {
     const http = context.getHttpContext();
-    if (!http?.getClientCertificate?.()?.verified) {
+    const cert = http?.getClientCertificate?.();
+    // The dates again: the context of an open connection keeps its certificate
+    if (!cert?.verified || !isWithinValidity(cert)) {
       return false;
     }
     const patterns = (this.patterns ??= this.parameters.paths?.map(p => new RegExp(p)));

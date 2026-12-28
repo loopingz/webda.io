@@ -31,6 +31,20 @@ class ClientCertificateFilterTest {
   }
 
   @test
+  async certificateThatExpiresOnAnOpenConnection() {
+    const filter = new ClientCertificateFilter("filter", new ClientCertificateFilterParameters().load({}));
+    const ctx = context("/any", true);
+    const cert = ctx.getHttpContext().getClientCertificate();
+    cert.validTo = new Date(Date.now() + 60000);
+    assert.strictEqual(await filter.checkRequest(ctx), true);
+    cert.validTo = new Date(Date.now() - 60000);
+    assert.strictEqual(await filter.checkRequest(ctx), false);
+    cert.validTo = undefined;
+    cert.validFrom = new Date(Date.now() + 60000);
+    assert.strictEqual(await filter.checkRequest(ctx), false);
+  }
+
+  @test
   async restrictedPaths() {
     const filter = new ClientCertificateFilter(
       "filter",

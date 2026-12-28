@@ -19,6 +19,7 @@ import { HttpContext } from "../contexts/httpcontext.js";
 import { createChecker } from "is-in-subnet";
 import { registerRequestTracer } from "./requesttracer.js";
 import { createSubnetChecker, normalizeIp } from "./subnetchecker.js";
+import { CookieOptions } from "../session/cookie.js";
 import { Session } from "../session/session.js";
 import { Context } from "../contexts/icontext.js";
 import { Service } from "./service.js";
@@ -26,11 +27,17 @@ import * as WebdaError from "../errors/errors.js";
 import { useRouter } from "../rest/hooks.js";
 import { CancelablePromise } from "@webda/utils";
 import * as http2 from "node:http2";
+import * as tls from "node:tls";
 import { X509Certificate } from "node:crypto";
 import { afterAll, vi } from "vitest";
 import { State } from "@webda/utils";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
-import { createTestCertificates } from "../test/certificates.js";
+import {
+  createCertificate,
+  createCrl,
+  createTestCertificates,
+  type GeneratedCertificate
+} from "../test/certificates.js";
 import type { ClientCertificate } from "../contexts/clientcertificate.js";
 
 const certs = createTestCertificates();
@@ -1293,10 +1300,13 @@ class HttpServerTest extends WebdaApplicationTest {
     for (const params of [
       { key: certs.server.key, cert: certs.server.cert, clientAuth: "require" },
       { clientCa: certs.ca.cert },
+      { clientCrl: certs.ca.cert },
+      { key: certs.server.key, cert: certs.server.cert, clientCrl: certs.ca.cert },
+      { key: certs.server.key, cert: certs.server.cert, clientCa: certs.ca.cert, clientCrl: certs.ca.cert },
       { clientAuth: "optional" }
     ]) {
       const server = new HttpServer("HttpServerBad", new HttpServerParameters().load({ port: 0, ...params } as any));
-      await assert.rejects(() => server.start("127.0.0.1", 0), /clientCa|require TLS/);
+      await assert.rejects(() => server.start("127.0.0.1", 0), /clientCa|require TLS|has no PEM revocation list/);
       await server.stop();
     }
     assert.strictEqual(new HttpServerParameters().load({}).clientAuth, "none");
@@ -1356,10 +1366,7 @@ class HttpServerTest extends WebdaApplicationTest {
     assert.strictEqual(cert?.subject.CN, "alice");
     assert.strictEqual(cert?.verified, true);
     assert.strictEqual(cert?.source, "proxy");
-    // A repeated header: the last one wins
-    const req = this.fakeRequest("127.0.0.1");
-    req.headers["x-forwarded-tls-client-cert"] = [traefikHeader(certs.untrusted.pem), traefikHeader(certs.bob.pem)];
-    assert.strictEqual(server.extractClientCertificate(req)?.subject.CN, "bob");
+    assert.strictEqual(cert?.chain?.length, 1);
     // Other formats
     const nginx = this.proxyServer({ clientCertHeader: "x-ssl-client-cert", clientCertHeaderFormat: "pem-urlencoded" });
     assert.strictEqual(
@@ -1368,6 +1375,259 @@ class HttpServerTest extends WebdaApplicationTest {
       )?.subject.CN,
       "bob"
     );
+  }
+
+  @test
+  async forwardedCertificateSentTwice() {
+    const server = this.proxyServer();
+    const name = "x-forwarded-tls-client-cert";
+    const values = [traefikHeader(certs.untrusted.pem), traefikHeader(certs.bob.pem)];
+    const req = this.fakeRequest("127.0.0.1", { [name]: values.join(", ") });
+    req.rawHeaders = ["Host", "api.example.com", "X-Forwarded-Tls-Client-Cert", values[0], name, values[1]];
+    const res: any = { writeHead: (code: number) => (res.code = code) };
+    assert.strictEqual(await server.getContextFromRequest(req, res), undefined);
+    assert.strictEqual(res.code, 400);
+    req.rawHeaders = undefined;
+    req.headers[name] = values;
+    assert.throws(() => server.extractClientCertificate(req), WebdaError.BadRequest);
+    // Joined by another proxy: this format has no comma of its own
+    const nginx = this.proxyServer({ clientCertHeader: name, clientCertHeaderFormat: "pem-urlencoded" });
+    const joined = [certs.untrusted.pem, certs.bob.pem].map(encodeURIComponent).join(", ");
+    assert.throws(
+      () => nginx.extractClientCertificate(this.fakeRequest("127.0.0.1", { [name]: joined })),
+      WebdaError.BadRequest
+    );
+    // On the wire, HTTP/1.1 and HTTP/2
+    for (const h2c of [false, true]) {
+      const live = this.replaceServer({ clientCertHeader: name, h2c });
+      const seen: any[] = [];
+      live.newContext = async (info: any) => {
+        seen.push(info.http.getClientCertificate()?.subject.CN);
+        return undefined as any;
+      };
+      const port = await this.startServer();
+      const send = (header: string | string[]): Promise<number> => {
+        if (!h2c) {
+          return httpRequest({ hostname: "127.0.0.1", port, path: "/", headers: { [name]: header } }).then(
+            answer => answer.statusCode
+          );
+        }
+        const session = http2.connect(`http://127.0.0.1:${port}`);
+        return new Promise<number>((resolve, reject) => {
+          session.on("error", reject);
+          const stream = session.request({ ":path": "/", [name]: header });
+          stream.on("error", reject);
+          stream.on("response", headers => resolve(headers[":status"]!));
+          stream.resume();
+          stream.end();
+        }).finally(() => session.close());
+      };
+      try {
+        assert.strictEqual(await send(values), 400, `h2c ${h2c}`);
+        assert.deepStrictEqual(seen, []);
+        await send(values[1]);
+        assert.deepStrictEqual(seen, ["bob"]);
+      } finally {
+        await live.stop();
+      }
+    }
+  }
+
+  @test
+  async schemeOfTheConnection() {
+    const seen: any[] = [];
+    const record = (server: HttpServer) => {
+      const original = server.getContextFromRequest.bind(server);
+      server.getContextFromRequest = async (req, res) => {
+        const ctx = (await original(req, res)) as WebContext;
+        const http = ctx.getHttpContext();
+        seen.push([http.getProtocol(), new CookieOptions({}, http).secure]);
+        return ctx;
+      };
+    };
+    // HTTPS without HTTP/2
+    const { server, port } = await this.startMtls({ http2: false });
+    record(server);
+    try {
+      await httpsRequest(port);
+    } finally {
+      await server.stop();
+    }
+    // HTTP/2 without TLS
+    const h2c = this.replaceServer({ h2c: true });
+    record(h2c);
+    const session = http2.connect(`http://127.0.0.1:${await this.startServer()}`);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        session.on("error", reject);
+        const stream = session.request({ ":path": "/mtls-check" });
+        stream.on("error", reject);
+        stream.on("end", resolve);
+        stream.resume();
+        stream.end();
+      });
+    } finally {
+      session.close();
+    }
+    assert.deepStrictEqual(seen, [
+      ["https:", true],
+      ["http:", false]
+    ]);
+  }
+
+  /**
+   * Write files of the test, removed with the certificates
+   * @param files - content by name
+   * @returns their paths by name
+   */
+  writeFiles<K extends string>(files: Record<K, string>): Record<K, string> {
+    const paths: any = {};
+    for (const [name, content] of Object.entries<string>(files)) {
+      paths[name] = nodePath.join(certs.dir, name);
+      nodeFs.writeFileSync(paths[name], content);
+    }
+    return paths;
+  }
+
+  /**
+   * Open a TLS connection and send a request on it
+   * @param port - the port
+   * @param client - the certificate to present
+   * @param session - the TLS session to resume
+   * @returns the connection, and what sends another request on it
+   */
+  async connect(port: number, client: GeneratedCertificate, session?: Buffer) {
+    const socket = tls.connect({
+      port,
+      host: "127.0.0.1",
+      rejectUnauthorized: false,
+      key: client.key,
+      cert: client.pem,
+      session
+    });
+    const sessions: Buffer[] = [];
+    socket.on("session", s => sessions.push(s));
+    socket.on("error", () => {});
+    await new Promise<void>((resolve, reject) => {
+      socket.once("secureConnect", resolve);
+      socket.once("error", reject);
+    });
+    const get = () =>
+      new Promise<number>((resolve, reject) => {
+        const onClose = () => reject(new Error("closed"));
+        socket.once("close", onClose);
+        socket.once("data", data => {
+          socket.off("close", onClose);
+          resolve(parseInt(data.toString().split(" ")[1]));
+        });
+        socket.write("GET /mtls-check HTTP/1.1\r\nHost: localhost\r\n\r\n");
+      });
+    return { socket, get, sessions };
+  }
+
+  @test
+  async revokedCertificatesAreNotVerified() {
+    const ca = createCertificate("Client CA", { ca: true });
+    const partner = createCertificate("Partner CA", { ca: true });
+    const [alice, bob] = ["alice", "bob"].map(name => createCertificate(name, { issuer: ca }));
+    const carol = createCertificate("carol", { issuer: partner });
+    // Two lists in a file
+    const files = this.writeFiles({
+      "cas.pem": ca.pem + partner.pem,
+      "crl.pem": createCrl(ca, [bob]) + createCrl(partner)
+    });
+    const { server, port, seen } = await this.startMtls({
+      clientCa: files["cas.pem"],
+      clientCrl: files["crl.pem"],
+      http2: false
+    });
+    const last = () => [seen.at(-1)?.subject.CN, seen.at(-1)?.verified];
+    try {
+      assert.deepStrictEqual(
+        server.getClientAuthorities().map(cert => cert.subject),
+        ["CN=Client CA", "CN=Partner CA"]
+      );
+      for (const [client, verified] of [
+        [alice, true],
+        [bob, false],
+        [carol, true]
+      ] as const) {
+        const { socket, get } = await this.connect(port, client);
+        await get();
+        assert.deepStrictEqual(last(), [client.name, verified]);
+        socket.destroy();
+      }
+      server.getParameters().clientAuth = "none";
+      assert.deepStrictEqual(server.getClientAuthorities(), []);
+      const open = await this.connect(port, alice);
+      await open.get();
+      const session = open.sessions.at(-1)!;
+      const resumed = await this.connect(port, alice, session);
+      assert.strictEqual(resumed.socket.isSessionReused(), true);
+      await resumed.get();
+      assert.deepStrictEqual(last(), ["alice", true]);
+      // A list that cannot be read changes nothing
+      const reload = (content: string) => {
+        nodeFs.writeFileSync(files["crl.pem"], content);
+        (server as any).reloadClientCrl();
+      };
+      const error = vi.spyOn(server, "log");
+      for (const content of ["", "-----BEGIN X509 CRL-----\nAAAA\n-----END X509 CRL-----"]) {
+        reload(content);
+      }
+      assert.strictEqual(error.mock.calls.filter(([level]) => level === "ERROR").length, 2);
+      await open.get();
+      assert.deepStrictEqual(last(), ["alice", true]);
+
+      // The connections are closed once idle, and the certificate is checked again: also on the ones left open
+      const http1: any = server.server;
+      const idle = vi.spyOn(http1, "closeIdleConnections").mockImplementation(() => {});
+      reload(createCrl(ca, [alice]) + createCrl(partner));
+      assert.strictEqual(idle.mock.calls.length, 1);
+      idle.mockRestore();
+      assert.strictEqual(await open.get(), 421);
+      const again = await this.connect(port, alice, session);
+      assert.strictEqual(again.socket.isSessionReused(), false);
+      await again.get();
+      assert.deepStrictEqual(last(), ["alice", false]);
+      [open, resumed, again].forEach(({ socket }) => socket.destroy());
+    } finally {
+      await server.stop();
+    }
+  }
+
+  @test
+  async revocationListsAreWatched() {
+    const ca = createCertificate("Watched CA", { ca: true });
+    const alice = createCertificate("alice", { issuer: ca });
+    const files = this.writeFiles({ "watched-ca.pem": ca.pem, "watched-crl.pem": createCrl(ca) });
+    const { crlInterval } = HttpServer as any;
+    (HttpServer as any).crlInterval = 20;
+    const { server, port } = await this.startMtls({
+      clientCa: files["watched-ca.pem"],
+      clientCrl: [files["watched-crl.pem"]],
+      clientAuth: "require"
+    });
+    (HttpServer as any).crlInterval = crlInterval;
+    const connect = () =>
+      new Promise<http2.ClientHttp2Session>((resolve, reject) => {
+        const options = { rejectUnauthorized: false, key: alice.key, cert: alice.pem };
+        const session = http2.connect(`https://127.0.0.1:${port}`, options);
+        session.on("error", reject);
+        // The client is told of a refusal after its own side of the handshake
+        session.on("connect", () => session.ping(err => (err ? reject(err) : resolve(session))));
+      });
+    try {
+      const session = await connect();
+      const closed = new Promise(resolve => session.on("close", resolve));
+      assert.deepStrictEqual((server as any).crlFiles, [files["watched-crl.pem"]]);
+      nodeFs.writeFileSync(files["watched-crl.pem"], createCrl(ca, [alice]));
+      await closed;
+      await assert.rejects(connect);
+    } finally {
+      await server.stop();
+    }
+    assert.deepStrictEqual((server as any).crlFiles, []);
   }
 
   @test
@@ -1660,12 +1920,13 @@ class HttpServerTest extends WebdaApplicationTest {
     server.resolveClientIp = () => {
       throw new Error("no address");
     };
-    // An HTTP/2 secure server defaults to https
+    // The scheme is the one of the connection
     (server as any).isHttp2 = true;
     const memoryLogger = new MemoryLogger(useWorkerOutput());
     try {
       const req = this.fakeRequest("127.0.0.1", { ":path": "/x" });
       req.url = undefined;
+      req.socket.encrypted = true;
       await server.handleRequest(req, { statusCode: 200 } as any);
     } finally {
       memoryLogger.close();

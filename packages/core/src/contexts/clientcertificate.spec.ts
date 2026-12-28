@@ -3,13 +3,16 @@ import * as assert from "assert";
 import { X509Certificate } from "node:crypto";
 import { afterAll } from "vitest";
 import {
+  getCertificateIssuers,
   parseClientCertificateHeader,
+  parseClientCertificateIssuers,
   parseDistinguishedName,
+  parsePemCertificates,
   parseSubjectAltName,
   toClientCertificate
 } from "./clientcertificate.js";
 import { HttpContext } from "./httpcontext.js";
-import { createTestCertificates } from "../test/certificates.js";
+import { createCertificate, createTestCertificates } from "../test/certificates.js";
 
 const certs = createTestCertificates();
 afterAll(() => certs.cleanup());
@@ -102,6 +105,50 @@ class ClientCertificateTest {
     assert.strictEqual(parseClientCertificateHeader("By=spiffe://x;Hash=abc", "xfcc"), undefined);
     // Only separators: no element at all
     assert.strictEqual(parseClientCertificateHeader(" , ,", "xfcc"), undefined);
+  }
+
+  @test
+  datesAreChecked() {
+    const get = (from: number, to: number) => {
+      const x509 = new X509Certificate(createCertificate("dated", { from, to }).pem);
+      return toClientCertificate(x509, true, "proxy").verified;
+    };
+    assert.strictEqual(get(-3600000, 3600000), true);
+    assert.strictEqual(get(-7200000, -3600000), false, "expired");
+    assert.strictEqual(get(3600000, 7200000), false, "not valid yet");
+  }
+
+  @test
+  issuersAreFoundByTheirSignature() {
+    const root = createCertificate("root", { ca: true });
+    const middle = createCertificate("middle", { ca: true, issuer: root });
+    const leaf = createCertificate("leaf", { issuer: middle });
+    const sameName = createCertificate("middle", { ca: true });
+    const x509 = (cert: { pem: string }) => new X509Certificate(cert.pem);
+    const names = (candidates: { pem: string }[]) =>
+      getCertificateIssuers(x509(leaf), candidates.map(x509)).map(cert => cert.subject);
+    assert.deepStrictEqual(names([root, sameName, middle]), ["CN=middle", "CN=root"]);
+    assert.deepStrictEqual(names([root, sameName]), []);
+    assert.deepStrictEqual(
+      parsePemCertificates(`${root.pem}\n${middle.pem}`).map(cert => cert.subject),
+      ["CN=root", "CN=middle"]
+    );
+    // What the proxy forwards after the client certificate
+    const subjects = (value: string, format: any) =>
+      parseClientCertificateIssuers(value, format).map(cert => cert.subject);
+    const all = `${leaf.pem}${middle.pem}${root.pem}`;
+    const traefik = [leaf, middle, root].map(cert => encodeURIComponent(stripArmour(cert.pem))).join(",");
+    const expected = ["CN=middle", "CN=root"];
+    assert.deepStrictEqual(subjects(traefik, "traefik"), expected);
+    assert.deepStrictEqual(subjects(encodeURIComponent(all), undefined), expected);
+    assert.deepStrictEqual(subjects(encodeURIComponent(all), "pem-urlencoded"), expected);
+    const xfcc = `Cert="${encodeURIComponent(leaf.pem)}"`;
+    assert.deepStrictEqual(subjects(`${xfcc};Chain="${encodeURIComponent(all)}"`, "xfcc"), expected);
+    assert.deepStrictEqual(subjects(xfcc, "xfcc"), []);
+    assert.deepStrictEqual(subjects(" ,", "xfcc"), []);
+    assert.deepStrictEqual(subjects(`${traefik},garbage`, "traefik"), []);
+    const cert = toClientCertificate(x509(leaf), true, "proxy", [x509(middle)]);
+    assert.strictEqual(cert.chain?.length, 1);
   }
 
   @test

@@ -1,3 +1,5 @@
+import { X509Certificate } from "node:crypto";
+import { readFileSync } from "node:fs";
 import {
   type AuthResult,
   type CertificateResolution,
@@ -13,11 +15,15 @@ import {
   ServiceParameters,
   Session,
   WebdaError,
+  getCertificateIssuers,
+  parseDistinguishedName,
+  parsePemCertificates,
   registerCertificateResolver,
   runAsSystem,
   runWithContext,
   useCertificateResolver,
-  useContext
+  useContext,
+  useCore
 } from "@webda/core";
 import { type AuthProvider, useAuthentication } from "../provider.js";
 
@@ -33,13 +39,27 @@ export class CertificateProviderParameters extends ServiceParameters {
   mode: "login" | "factor";
   /**
    * Certificate field used as ident uid: the SHA-256 fingerprint pins one certificate, the other fields survive a
-   * certificate renewal
+   * certificate renewal. With several CAs, these need `authorities`: two CAs can give the same name to two persons
    * @default "fingerprint256"
    */
   identityField: CertificateIdentityField;
   /**
-   * Only certificates whose issuer common name or distinguished name ("O=Webda, CN=ca") is listed are accepted,
-   * undefined accepts every issuer trusted by the TLS layer
+   * CAs of the client certificates: an alias, and the PEM file(s) of the CA. A certificate belongs to the alias whose CA
+   * signed it, directly or through intermediates, and the alias is a part of its ident uid when `identityField` is a
+   * name. Several files under an alias are the same CA, during its renewal for instance. The empty alias adds nothing to
+   * the uid: it keeps the idents linked before.
+   *
+   * Required for each CA of the `clientCa` of the `HttpServer` when it has several and `identityField` is a name
+   * @example { "": "/certs/ca.crt", "partner": "/certs/partner-ca.crt" }
+   */
+  authorities?: Record<string, string | string[]>;
+  /**
+   * Only certificates of these issuers are accepted, undefined accepts every issuer trusted by the TLS layer: the
+   * SHA-256 fingerprint of a CA of the chain, an alias of `authorities`, or a name, common ("ca") or distinguished
+   * ("O=Webda, CN=ca").
+   *
+   * With a single CA, a name is the one of the issuer of the certificate. With several CAs or `authorities`, it is the
+   * one of a CA of `clientCa` or `authorities` that signed the certificate, directly or not
    */
   allowedIssuers?: string[];
   /**
@@ -82,6 +102,44 @@ export class CertificateProviderParameters extends ServiceParameters {
 /** Maximum number of certificates kept in the resolution cache */
 const CACHE_MAX = 10000;
 
+/** Alias of a CA */
+const ALIAS = /^[A-Za-z0-9._-]*$/;
+
+/**
+ * Between the alias and the name in an ident uid: a "%" of a name is always encoded as "%25", so no name has it
+ */
+const ALIAS_SEPARATOR = "%2F";
+
+/** A CA of the configuration */
+interface Authority {
+  /** Its certificate */
+  certificate: X509Certificate;
+  /** Its alias in `authorities`, undefined when it only is in the `clientCa` of an HttpServer */
+  alias?: string;
+}
+
+/** A service that verifies client certificates, as the HttpServer */
+interface CertificateServer extends Service {
+  /**
+   * Get the CAs that verify the client certificates
+   * @returns the certificates of its `clientCa`
+   */
+  getClientAuthorities(): X509Certificate[];
+  /**
+   * Get its parameters
+   * @returns the parameters
+   */
+  getParameters(): any;
+}
+
+/** What is known of the issuers of a certificate */
+interface CertificateOrigin {
+  /** Fingerprints of the CAs that signed it, directly or not */
+  fingerprints: string[];
+  /** CAs of the configuration among them, the closest one first */
+  authorities: Authority[];
+}
+
 /**
  * Login with a TLS client certificate (mTLS)
  *
@@ -119,6 +177,12 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
 
   /** Certificates resolved to a user, by ident uid */
   protected cache = new Map<string, { value: CertificateResolution; expires: number }>();
+  /** CAs of the configuration */
+  protected authorities: Authority[] = [];
+  /** Whether a name alone does not tell the CA: there are several of them, or `authorities` */
+  protected severalAuthorities = false;
+  /** Issuers of the certificates of a known CA, by fingerprint */
+  protected origins = new Map<string, CertificateOrigin>();
   /** Listeners to remove on stop */
   protected unsubscribers: (() => void)[] = [];
 
@@ -129,9 +193,13 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
     return this;
   }
 
-  /** @override */
+  /**
+   * @override
+   * @throws FatalInitError when the configuration does not tell the CAs apart
+   */
   async init(): Promise<this> {
     await super.init();
+    this.loadAuthorities();
     const auth = useAuthentication();
     if (auth) {
       // An unlinked certificate stops authenticating at once on this instance (after cacheTtl on the others)
@@ -144,6 +212,156 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
       this.unsubscribers.push(() => auth.off("Authentication.Unlinked" as any, onUnlinked));
     }
     return this;
+  }
+
+  /**
+   * Read the CAs of `authorities` and of the HTTP servers, and check that a name cannot be the one of two CAs
+   * @throws FatalInitError when a CA has no alias although `identityField` is a name, when a file cannot be read, or
+   * when a name of `allowedIssuers` is not the one of a single CA
+   */
+  protected loadAuthorities(): void {
+    const { authorities = {}, identityField, allowedIssuers = [] } = this.parameters;
+    const fail = (message: string) => {
+      throw new WebdaError.FatalInitError(`${this.getName()}: ${message}`);
+    };
+    const find = (list: Authority[], certificate: X509Certificate) =>
+      list.find(known => known.certificate.fingerprint256 === certificate.fingerprint256);
+    const named: Authority[] = [];
+    for (const [alias, files] of Object.entries(authorities)) {
+      if (!ALIAS.test(alias)) {
+        fail(`the alias "${alias}" of authorities can only have letters, digits, ".", "_" and "-"`);
+      }
+      for (const file of [files].flat()) {
+        let certificates: X509Certificate[] = [];
+        try {
+          certificates = parsePemCertificates(readFileSync(file, "utf-8"));
+        } catch (err) {
+          fail(`cannot read the CA ${file} of authorities: ${(err as Error).message}`);
+        }
+        if (!certificates.length) {
+          fail(`the file ${file} of authorities has no PEM certificate`);
+        }
+        for (const certificate of certificates) {
+          const other = find(named, certificate);
+          if (other && other.alias !== alias) {
+            fail(`the CA ${file} of authorities has two aliases, "${other.alias}" and "${alias}"`);
+          }
+          named.push({ certificate, alias });
+        }
+      }
+    }
+    const servers = Object.values<any>(useCore().getServices()).filter(
+      (service): service is CertificateServer => typeof service?.getClientAuthorities === "function"
+    );
+    const trusted: Authority[] = [];
+    for (const server of servers) {
+      try {
+        for (const certificate of server.getClientAuthorities()) {
+          if (!find(trusted, certificate)) trusted.push({ certificate });
+        }
+      } catch (err) {
+        // The server itself does not start then, other commands do not need it
+        this.log("WARN", `Cannot read the clientCa of ${server.getName()}:`, (err as Error).message);
+      }
+    }
+    // An intermediate given with its root is the same CA
+    const roots = trusted.filter(({ certificate }) => {
+      const others = trusted.filter(other => other.certificate !== certificate).map(other => other.certificate);
+      return !getCertificateIssuers(certificate, others).length;
+    });
+    this.origins.clear();
+    this.authorities = [...named, ...trusted.filter(({ certificate }) => !find(named, certificate))];
+    this.severalAuthorities = named.length > 0 || roots.length > 1;
+    const isName = identityField !== "fingerprint256";
+    if (!this.severalAuthorities) {
+      const names = allowedIssuers.filter(issuer => !toFingerprint(issuer));
+      if ((isName || names.length) && servers.some(server => server.getParameters().clientCertHeader)) {
+        this.log(
+          "WARN",
+          "The CAs trusted by the proxy are not known: if it trusts several, name each one in authorities, or two " +
+            "certificates of the same name are the same user"
+        );
+      }
+      return;
+    }
+    const unnamed = isName ? roots.find(({ certificate }) => !find(named, certificate)) : undefined;
+    if (unnamed) {
+      fail(
+        `the CA "${parseDistinguishedName(unnamed.certificate.subject).dn}" of clientCa needs an alias in authorities: ` +
+          `with several CAs, two of them can give the same ${identityField} to two persons`
+      );
+    }
+    for (const issuer of allowedIssuers) {
+      if (toFingerprint(issuer) || named.some(({ alias }) => alias === issuer)) {
+        continue;
+      }
+      const matches = this.authorities.filter(({ certificate }) => getNames(certificate).includes(issuer));
+      if (!matches.length) {
+        fail(`"${issuer}" of allowedIssuers is not a CA of clientCa or authorities: use its fingerprint or its alias`);
+      }
+      if (matches.length > 1 && matches.some(({ alias }) => alias === undefined || alias !== matches[0].alias)) {
+        fail(`"${issuer}" of allowedIssuers is the name of several CAs: use a fingerprint or an alias of authorities`);
+      }
+    }
+  }
+
+  /**
+   * Find the CAs that signed a certificate, from their signatures
+   * @param cert - client certificate
+   * @returns its issuers
+   */
+  protected getOrigin(cert: ClientCertificate): CertificateOrigin {
+    // A TLS session is resumed without the intermediates of the client: what the full handshake gave is kept
+    const known = this.origins.get(cert.fingerprint256);
+    if (known) {
+      return known;
+    }
+    if (!cert.raw) {
+      return { fingerprints: [], authorities: [] };
+    }
+    const presented = (cert.chain ?? []).map(pem => new X509Certificate(pem)).filter(issuer => issuer.ca);
+    const issuers = getCertificateIssuers(new X509Certificate(cert.raw), [
+      ...this.authorities.map(({ certificate }) => certificate),
+      ...presented
+    ]);
+    const origin: CertificateOrigin = {
+      fingerprints: issuers.map(issuer => toFingerprint(issuer.fingerprint256)!),
+      authorities: issuers.flatMap(issuer =>
+        this.authorities.filter(({ certificate }) => certificate.fingerprint256 === issuer.fingerprint256)
+      )
+    };
+    if (origin.authorities.length) {
+      if (this.origins.size >= CACHE_MAX) {
+        this.origins.clear();
+      }
+      this.origins.set(cert.fingerprint256, origin);
+    }
+    return origin;
+  }
+
+  /**
+   * Whether a certificate comes from an issuer of `allowedIssuers`
+   * @param cert - client certificate
+   * @param allowed - the allowed issuers
+   * @returns true when it does
+   */
+  protected isIssuerAllowed(cert: ClientCertificate, allowed: string[]): boolean {
+    const names = [cert.issuerDN, ...values(cert.issuer.CN)];
+    if (!this.severalAuthorities && allowed.some(issuer => names.includes(issuer))) {
+      return true;
+    }
+    const { fingerprints, authorities } = this.getOrigin(cert);
+    return allowed.some(issuer => {
+      const fingerprint = toFingerprint(issuer);
+      if (fingerprint) {
+        return fingerprints.includes(fingerprint);
+      }
+      return (
+        this.severalAuthorities &&
+        (authorities.find(({ alias }) => alias !== undefined)?.alias === issuer ||
+          authorities.some(({ certificate }) => getNames(certificate).includes(issuer)))
+      );
+    });
   }
 
   /** @override */
@@ -175,11 +393,8 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
       return false;
     }
     const { allowedIssuers, allowedSubjects } = this.parameters;
-    if (allowedIssuers) {
-      const names = [cert.issuerDN, ...values(cert.issuer.CN)];
-      if (!allowedIssuers.some(issuer => names.includes(issuer))) {
-        return false;
-      }
+    if (allowedIssuers && !this.isIssuerAllowed(cert, allowedIssuers)) {
+      return false;
     }
     if (allowedSubjects && !allowedSubjects.some(pattern => new RegExp(pattern).test(cert.subjectDN))) {
       return false;
@@ -190,7 +405,8 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
   /**
    * Identity asserted by a certificate
    * @param cert - client certificate
-   * @returns the identity, undefined when the certificate lacks the identity field
+   * @returns the identity, undefined when the certificate lacks the identity field, or when it is a name and no alias of
+   * `authorities` has the CA of the certificate
    */
   getIdentity(cert: ClientCertificate): ResolvedIdentity | undefined {
     const email = sanValues(cert, "email")[0];
@@ -211,10 +427,19 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
     if (!providerUid) {
       return undefined;
     }
+    let prefix = "";
+    if (this.severalAuthorities && this.parameters.identityField !== "fingerprint256") {
+      const alias = this.getOrigin(cert).authorities.find(authority => authority.alias !== undefined)?.alias;
+      if (alias === undefined) {
+        this.log("WARN", `The CA of the client certificate ${cert.fingerprint256} has no alias in authorities`);
+        return undefined;
+      }
+      prefix = alias && `${alias}${ALIAS_SEPARATOR}`;
+    }
     return {
       provider: this.providerName,
       // Ident uids cannot contain ":" (URIs do)
-      providerUid: providerUid.replace(/%/g, "%25").replace(/:/g, "%3A"),
+      providerUid: prefix + providerUid.replace(/%/g, "%25").replace(/:/g, "%3A"),
       email,
       emailVerified: false,
       amr: ["mtls"],
@@ -362,7 +587,9 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
     }
     const identity = this.getIdentity(cert);
     if (!identity) {
-      throw new WebdaError.Forbidden(`The client certificate has no ${this.parameters.identityField}`);
+      throw new WebdaError.Forbidden(
+        `The client certificate has no ${this.parameters.identityField}, or its CA has no alias`
+      );
     }
     if (this.mode === "factor") {
       const result = await useAuthentication().linkIdentity(identity);
@@ -371,6 +598,26 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
     }
     return useAuthentication().complete(identity);
   }
+}
+
+/**
+ * Read a SHA-256 fingerprint
+ * @param value - hexadecimal pairs, separated by ":" or not
+ * @returns the fingerprint, undefined when the value is something else
+ */
+function toFingerprint(value: string): string | undefined {
+  const hex = value.replace(/:/g, "").toLowerCase();
+  return /^[0-9a-f]{64}$/.test(hex) ? hex : undefined;
+}
+
+/**
+ * Get the names of a CA
+ * @param certificate - the certificate of the CA
+ * @returns its distinguished name and its common names
+ */
+function getNames(certificate: X509Certificate): string[] {
+  const { dn, attributes } = parseDistinguishedName(certificate.subject);
+  return [dn, ...values(attributes.CN)];
 }
 
 /**

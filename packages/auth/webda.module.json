@@ -106,6 +106,23 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "definitions": {
+          "Record<string, string | string[]>": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              ]
+            },
+            "description": "Construct a type with a set of properties K of type T",
+            "type": "object"
+          },
           "Record<string, string[]>": {
             "additionalProperties": {
               "items": {
@@ -120,7 +137,7 @@
         "description": "CertificateProvider parameters",
         "properties": {
           "allowedIssuers": {
-            "description": "Only certificates whose issuer common name or distinguished name (\"O=Webda, CN=ca\") is listed are accepted,\nundefined accepts every issuer trusted by the TLS layer",
+            "description": "Only certificates of these issuers are accepted, undefined accepts every issuer trusted by the TLS layer: the\nSHA-256 fingerprint of a CA of the chain, an alias of `authorities`, or a name, common (\"ca\") or distinguished\n(\"O=Webda, CN=ca\").\n\nWith a single CA, a name is the one of the issuer of the certificate. With several CAs or `authorities`, it is the\none of a CA of `clientCa` or `authorities` that signed the certificate, directly or not",
             "items": {
               "type": "string"
             },
@@ -132,6 +149,14 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "authorities": {
+            "$ref": "#/definitions/Record%3Cstring%2C%20string%20%7C%20string%5B%5D%3E",
+            "description": "CAs of the client certificates: an alias, and the PEM file(s) of the CA. A certificate belongs to the alias whose CA\nsigned it, directly or through intermediates, and the alias is a part of its ident uid when `identityField` is a\nname. Several files under an alias are the same CA, during its renewal for instance. The empty alias adds nothing to\nthe uid: it keeps the idents linked before.\n\nRequired for each CA of the `clientCa` of the `HttpServer` when it has several and `identityField` is a name",
+            "example": {
+              "": "/certs/ca.crt",
+              "partner": "/certs/partner-ca.crt"
+            }
           },
           "autoRegister": {
             "default": false,
@@ -145,7 +170,7 @@
           },
           "identityField": {
             "default": "fingerprint256",
-            "description": "Certificate field used as ident uid: the SHA-256 fingerprint pins one certificate, the other fields survive a\ncertificate renewal",
+            "description": "Certificate field used as ident uid: the SHA-256 fingerprint pins one certificate, the other fields survive a\ncertificate renewal. With several CAs, these need `authorities`: two CAs can give the same name to two persons",
             "enum": [
               "fingerprint256",
               "subject.CN",

@@ -441,6 +441,37 @@ with the password alone no longer lock them out.
   writes one record per request.
 - The digest of the SMS codes changed: a code sent before the upgrade is refused, ask for another one.
 
+## Client certificates
+
+- **Several CAs.** With several CAs in the `clientCa` of the `HttpServer`, a `CertificateProvider` whose `identityField` is
+  `subject.CN`, `san.email` or `san.uri` stops the start until each CA has an alias in `authorities`: the same name from
+  two CAs was the same user. With a single CA, or with `fingerprint256` (the default), nothing changes.
+
+  The idents already linked by name (`alice:certificate`) belong to the CA that gets the empty alias. The certificates of
+  the other CAs become other idents (`partner%2Falice:certificate`): their users link them again with
+  `Auth.Certificate.Link`, or are registered again with `autoRegister`. Before that, look for the idents that were linked
+  with a certificate of another CA: `__profile.issuer` of an `Ident` is the issuer of the last certificate used to
+  link it or to log in. Delete them, otherwise the holder of the same name at the first CA opens the account of the other one. To move
+  one instead of linking it again, create the ident with the new uid on the same user.
+
+  ```jsonc
+  "CertificateProvider": {
+    "identityField": "subject.CN",
+    "authorities": { "": "/certs/ca.crt", "partner": "/certs/partner-ca.crt" }
+  }
+  ```
+
+- **`allowedIssuers`.** With several CAs, a name must be the one of a CA of `clientCa` or `authorities`, and the
+  certificate must be signed by it: the name of the issuer alone is not enough. Use the SHA-256 fingerprint for an
+  intermediate.
+- **Header of the proxy.** A request with two `clientCertHeader` is refused with a `400`. The proxy must remove the one
+  sent by the client.
+- **Dates.** `verified` is `false` for a certificate outside its dates, the ones forwarded by a proxy included.
+- **`http2: false`.** An HTTPS server without HTTP/2 took its requests for HTTP: its cookies are now `Secure`. A `h2c` server
+  took them for HTTPS: behind a proxy that terminates TLS, send `X-Forwarded-Proto` and set `trustedProxies`.
+
+See [Client certificates](../Security/ClientCertificate.md#several-cas).
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

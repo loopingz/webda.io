@@ -88,6 +88,11 @@ export class FileBinaryParameters extends CloudBinaryParameters {
   }
 }
 /**
+ * Purpose of the download and upload tokens: no other token of the application is accepted in their place
+ */
+const BINARY_TOKEN_PURPOSE = "binary";
+
+/**
  * FileBinary handles the storage of binary on a hard drive
  *
  * The structure used for now is
@@ -279,7 +284,7 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     const { hash } = ctx.getParameters();
     // Verify token: it must be a download token for this hash (an upload token does not download)
     try {
-      const dt = await this.cryptoService.jwtVerify(ctx.parameter("token"));
+      const dt = await this.cryptoService.jwtVerify(ctx.parameter("token"), { purpose: BINARY_TOKEN_PURPOSE });
       if (dt.hash !== hash || dt.method !== "GET") {
         throw new WebdaError.Forbidden("Wrong hash");
       }
@@ -395,7 +400,10 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     target?: UploadTarget
   ): Promise<string> {
     checkHash(hash);
-    return this.cryptoService.jwtSign(target ? { hash, method, target } : { hash, method }, { expiresIn });
+    return this.cryptoService.jwtSign(target ? { hash, method, target } : { hash, method }, {
+      expiresIn,
+      purpose: BINARY_TOKEN_PURPOSE
+    });
   }
 
   /**
@@ -528,7 +536,7 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     }
     let dt: { hash: string; method?: string; target?: UploadTarget };
     try {
-      dt = await this.cryptoService.jwtVerify(ctx.parameter("token"));
+      dt = await this.cryptoService.jwtVerify(ctx.parameter("token"), { purpose: BINARY_TOKEN_PURPOSE });
       // An upload token for this content only (a download token does not upload)
       if (dt.hash !== result.hash || dt.method !== "PUT") {
         this.log("WARN", "JWT hash differ", ctx.parameter("hash"), "!==", result.hash);

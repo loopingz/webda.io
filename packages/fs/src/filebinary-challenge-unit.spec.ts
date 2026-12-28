@@ -17,7 +17,7 @@ import {
   WebdaError
 } from "@webda/core";
 import { TestApplication, WebdaApplicationTest } from "@webda/core/lib/test";
-import { toPublicChunk, useApplication } from "@webda/core";
+import { toPublicChunk, useApplication, useCrypto } from "@webda/core";
 import { vi } from "vitest";
 import { FileBinary } from "./filebinary.service.js";
 
@@ -434,6 +434,13 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     const upload = await this.newContext("downloadable");
     upload.setParameters({ hash, token: getToken });
     await assert.rejects(() => this.binary.storeBinary(upload), WebdaError.Forbidden);
+    // A token of the application signed for something else, a session for example, is not a binary token
+    const foreign: WebContext = await this.newContext();
+    foreign.setParameters({ hash, token: await useCrypto().jwtSign({ userId: "u1", hash, method: "GET" }) });
+    await assert.rejects(() => this.binary.downloadBinaryLink(foreign), WebdaError.Forbidden);
+    const foreignUpload = await this.newContext("downloadable");
+    foreignUpload.setParameters({ hash, token: await useCrypto().jwtSign({ userId: "u1", hash, method: "PUT" }) });
+    await assert.rejects(() => this.binary.storeBinary(foreignUpload), WebdaError.Forbidden);
     // A download token downloads
     const ok: WebContext = await this.newContext();
     ok.setParameters({ hash, token: getToken });

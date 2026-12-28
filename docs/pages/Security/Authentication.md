@@ -292,7 +292,9 @@ new or unowned identity starts a fresh session (the cookie user is logged out) i
 or one of `audiences` (never access tokens, whose audience cannot be checked).
 
 **Provider tokens** are stored on the ident as `ident.tokens`, an `EncryptedField` (see below): only a ciphertext is
-written, read them with `await ident.tokens.get()`. They are not part of the `Authentication.Login` /
+written, read them with `await ident.tokens.get()`. When they cannot be encrypted, as during an outage of the
+Registry, the login succeeds without storing them: a warning is logged, the ident keeps the tokens it had, if any, and
+the next login stores the new ones. They are not part of the `Authentication.Login` /
 `Authentication.Register` events; a provider publishes them with its own event.
 
 **Google identities**: the ident is `<sub>:google`; the email is verified only when the ID token claim
@@ -322,10 +324,12 @@ useService("google").on("GoogleAuth.Tokens", async ({ tokens, context }) => {
 
 `EncryptedField<T>` (`@webda/core`, behavior `Webda/Encrypted`) stores a value encrypted at rest with the
 CryptoService: `await field.set(value)`, `await field.get()`, `field.clear()`, `field.isSet()`. Only `__ciphertext`
-is stored (server-only, never in an API output): the JSON value encrypted with the current symmetric key (random IV)
-inside a JWT signed with that key, so tampering is detected. Values encrypted before a key rotation still decrypt
+is stored (server-only, never in an API output): the JSON value encrypted with AES-256-GCM under a key derived from
+the current symmetric key, so tampering is detected, and bound to the model, the key of the record and the
+attribute: a ciphertext copied into another record or attribute does not decrypt. Values encrypted before a key rotation still decrypt
 while the old key is in the CryptoService registry; a value read with an old key is encrypted again with the current
-one (and replaced in the store, when the field is an attribute of a stored model that still holds the value read),
+one (and replaced in the store, when the field is an attribute of a stored model that still holds the value read; a
+value of a previous version or bound to a former name of the model stays as it is),
 and `webda crypto reencrypt` does it for the
 values nobody reads, see [key rotation](../Concepts/Services/CryptoService.md#rotation). Declare it like any behavior: `secret: EncryptedField<MyType>;`.
 **Every instance must share the CryptoService keys** (the `Registry` store): an instance without the key cannot

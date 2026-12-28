@@ -291,23 +291,40 @@ export class MFA {
     if (data) {
       Object.assign(this, data);
     }
+    this.bindEncryptedFields();
+  }
+
+  /**
+   * Make the data of every factor an EncryptedField bound to the owner: the stored factors are plain objects
+   *
+   * `webda crypto reencrypt` calls it on the behaviors that hold encrypted fields.
+   */
+  bindEncryptedFields(): void {
     this.factors ??= {};
-    for (const entry of Object.values(this.factors)) {
+    for (const [method, entry] of Object.entries(this.factors)) {
       if (entry) {
-        MFA.encryptedData(entry);
+        this.encryptedData(entry, method);
       }
     }
   }
 
   /**
-   * Make a factor entry data an EncryptedField, keeping the stored ciphertext of a raw record
+   * Make a factor entry data an EncryptedField, keeping the stored ciphertext of a raw record, bound to the
+   * owner of this MFA and to the factor
    * @param entry - factor entry
+   * @param method - factor method name
    * @returns the entry
    */
-  private static encryptedData<T>(entry: FactorEntry<T>): FactorEntry<T> {
+  private encryptedData<T>(entry: FactorEntry<T>, method: string): FactorEntry<T> {
     if (!(entry.data instanceof EncryptedField)) {
       entry.data = Object.assign(new EncryptedField<T>(), entry.data);
     }
+    entry.data.bind(() => {
+      const parent = (this as any).parent;
+      return parent?.instance && parent.attribute
+        ? { instance: parent.instance, path: `${parent.attribute}.factors.${method}.data` }
+        : undefined;
+    });
     return entry;
   }
 
@@ -351,7 +368,7 @@ export class MFA {
    */
   getFactor<T = any>(method: string): FactorEntry<T> {
     this.factors[method] ??= { data: new EncryptedField<T>() };
-    return MFA.encryptedData(this.factors[method]);
+    return this.encryptedData(this.factors[method], method);
   }
 
   /**

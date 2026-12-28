@@ -10,7 +10,7 @@ import {
   useService
 } from "@webda/core";
 import { OAuthTest, query, registerTestOperations, unregisterTestOperations } from "./test/oauthtest.js";
-import { readPending, writePending } from "./pending.js";
+import { PENDING_CONTEXT, readPending, writePending } from "./pending.js";
 import { OAuthGrant } from "./models.model.js";
 
 @suite
@@ -169,7 +169,7 @@ class AuthorizeTest extends OAuthTest {
     for (const secret of ["127.0.0.1", "laptop", "Task"]) {
       assert.ok(!cookie.value.includes(secret));
     }
-    const pending = await useCrypto().decrypt(cookie.value);
+    const pending = await useCrypto().decrypt(cookie.value, PENDING_CONTEXT);
     assert.strictEqual(pending.flow, "code");
     assert.strictEqual(pending.clientId, "app");
     assert.strictEqual(pending.redirectUri, "http://127.0.0.1:1234/callback");
@@ -251,7 +251,7 @@ class AuthorizeTest extends OAuthTest {
     const b = await this.browser();
     const pendingOf = async (hostname: string) => {
       await this.authorize(b, { scope: "Task.*", hostname });
-      return (await useCrypto().decrypt(b.jar["webda_oauth_pending"])).hostname;
+      return (await useCrypto().decrypt(b.jar["webda_oauth_pending"], PENDING_CONTEXT)).hostname;
     };
     assert.strictEqual(await pendingOf("lap\u0000top\n\u202Eexe.\u200Bcom "), "laptopexe.com");
     assert.strictEqual(await pendingOf("\u0007\t "), undefined);
@@ -270,7 +270,7 @@ class AuthorizeTest extends OAuthTest {
         res.headers.Location,
         "/login?app=1&redirect=" + encodeURIComponent("http://test.webda.io/oauth/consent")
       );
-      assert.strictEqual((await useCrypto().decrypt(b.jar["webda_oauth_pending"])).scope, "Task.Get");
+      assert.strictEqual((await useCrypto().decrypt(b.jar["webda_oauth_pending"], PENDING_CONTEXT)).scope, "Task.Get");
       // Neither a scope nor a default scope
       delete server.getParameters().clients.app.defaultScope;
       const none = await this.authorize(b);
@@ -400,6 +400,16 @@ class AuthorizeTest extends OAuthTest {
       return readPending(c, "p");
     };
     assert.deepStrictEqual(await read(set.value), pending);
+    // Also while the stored keys cannot be read
+    const crypto: any = useCrypto();
+    const { keysRead } = crypto;
+    crypto.keysRead = Date.now() - 600_000;
+    try {
+      await assert.rejects(() => crypto.encrypt("stored"), /Cannot encrypt/);
+      assert.strictEqual(await writePending(await this.ctx(), "p", "/oauth", pending), true);
+    } finally {
+      crypto.keysRead = keysRead;
+    }
     // Reading does not clear
     const c2 = await this.ctx();
     c2.getHttpContext().getCookies = () => ({ p: set.value });
@@ -408,16 +418,41 @@ class AuthorizeTest extends OAuthTest {
     // Invalid values
     assert.strictEqual(await read("garbage"), undefined);
     assert.strictEqual(await read(""), undefined);
-    assert.strictEqual(await read(await useCrypto().encrypt({ ...pending, expires: Date.now() - 1 })), undefined);
-    assert.strictEqual(await read(await useCrypto().encrypt({ ...pending, flow: "other" })), undefined);
-    assert.strictEqual(await read(await useCrypto().encrypt({ ...pending, csrf: 1 })), undefined);
-    assert.strictEqual(await read(await useCrypto().encrypt({ ...pending, codeChallenge: undefined })), undefined);
-    assert.strictEqual(await read(await useCrypto().encrypt({ ...pending, flow: "device" })), undefined);
-    assert.ok(await read(await useCrypto().encrypt({ ...pending, flow: "device", userCode: "BCDFGHJK" })));
-    assert.ok(await read(await useCrypto().encrypt({ ...pending, resources: ["https://a.example/mcp"] })));
-    assert.strictEqual(await read(await useCrypto().encrypt({ ...pending, resources: "https://a" })), undefined);
-    assert.strictEqual(await read(await useCrypto().encrypt({ ...pending, resources: [1] })), undefined);
-    assert.strictEqual(await read(await useCrypto().encrypt("string")), undefined);
+    // Encrypted for something else
+    assert.strictEqual(await read(await useCrypto().encrypt(pending)), undefined);
+    assert.strictEqual(await read(await useCrypto().encrypt(pending, "other")), undefined);
+    assert.strictEqual(
+      await read(await useCrypto().encrypt({ ...pending, expires: Date.now() - 1 }, PENDING_CONTEXT)),
+      undefined
+    );
+    assert.strictEqual(
+      await read(await useCrypto().encrypt({ ...pending, flow: "other" }, PENDING_CONTEXT)),
+      undefined
+    );
+    assert.strictEqual(await read(await useCrypto().encrypt({ ...pending, csrf: 1 }, PENDING_CONTEXT)), undefined);
+    assert.strictEqual(
+      await read(await useCrypto().encrypt({ ...pending, codeChallenge: undefined }, PENDING_CONTEXT)),
+      undefined
+    );
+    assert.strictEqual(
+      await read(await useCrypto().encrypt({ ...pending, flow: "device" }, PENDING_CONTEXT)),
+      undefined
+    );
+    assert.ok(
+      await read(await useCrypto().encrypt({ ...pending, flow: "device", userCode: "BCDFGHJK" }, PENDING_CONTEXT))
+    );
+    assert.ok(
+      await read(await useCrypto().encrypt({ ...pending, resources: ["https://a.example/mcp"] }, PENDING_CONTEXT))
+    );
+    assert.strictEqual(
+      await read(await useCrypto().encrypt({ ...pending, resources: "https://a" }, PENDING_CONTEXT)),
+      undefined
+    );
+    assert.strictEqual(
+      await read(await useCrypto().encrypt({ ...pending, resources: [1] }, PENDING_CONTEXT)),
+      undefined
+    );
+    assert.strictEqual(await read(await useCrypto().encrypt("string", PENDING_CONTEXT)), undefined);
     // Clear
     const clear = await this.ctx();
     await writePending(clear, "p", "/oauth", undefined);

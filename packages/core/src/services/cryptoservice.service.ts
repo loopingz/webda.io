@@ -1,10 +1,11 @@
 import {
-  createCipheriv,
   createDecipheriv,
   createHash,
   createHmac,
+  createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
+  hkdfSync,
   randomBytes,
   timingSafeEqual
 } from "crypto";
@@ -20,10 +21,12 @@ import { CryptoServiceParameters, JWTOptions, KeysDefinition } from "./icryptose
 import { AuthenticatedEncryption } from "./authenticatedencryption.js";
 import { checkKid, parsePkiValue, PKI_MIN_BITS, PkiKeyring, pkiEncrypter } from "./pki.encrypter.js";
 import type { ConfigurationEncryption } from "../application/iconfiguration.js";
-import { CodeError, isNotFound } from "../errors/errors.js";
+import { CodeError, FatalInitError, isNotFound, ServiceUnavailable } from "../errors/errors.js";
 import { getMachineId, useCore, useService } from "../core/hooks.js";
 import { useLog, useOutput } from "../loggers/hooks.js";
 import { Service } from "./service.js";
+import { getUuid } from "@webda/utils";
+import { EncryptedField } from "../models/encrypted.model.js";
 import { Command } from "./command.js";
 import { OperationContext } from "../contexts/operationcontext.js";
 import { Route } from "../rest/irest.js";
@@ -355,6 +358,66 @@ const UNKNOWN_KEY_RELOAD_INTERVAL = 5000;
  */
 const MAX_CLOCK_SKEW = 3600;
 /**
+ * Format of the keys created by this version, see {@link KeysDefinition.v}
+ */
+const KEY_FORMAT = 2;
+/**
+ * Prefix of the values returned by {@link CryptoService.encrypt}: `v2.<key id>.<AES-256-GCM output>`
+ */
+const ENCRYPTED_PREFIX = "v2.";
+/**
+ * Environment variable holding the secret that wraps the stored keys
+ */
+export const KEYS_SECRET_ENV = "WEBDA_KEYS_SECRET";
+/**
+ * Environment variable holding another secret that unwraps the stored keys, while {@link KEYS_SECRET_ENV} changes
+ */
+export const KEYS_PREVIOUS_SECRET_ENV = "WEBDA_KEYS_SECRET_PREVIOUS";
+/**
+ * Environment variable holding `keysMigration` for one run
+ */
+export const KEYS_MIGRATION_ENV = "WEBDA_KEYS_MIGRATION";
+/**
+ * What {@link KeysRegistry.migration} is bound to, never the id of a key
+ */
+const MIGRATION_RECORD = "migration record";
+/**
+ * Periods of `keysRefresh` an instance keeps encrypting without reading the stored keys, one failed read included
+ */
+const ENCRYPTION_REFRESHES = 2;
+/**
+ * Shortest time an instance keeps encrypting without reading the stored keys, in seconds
+ */
+const ENCRYPTION_MIN_DELAY = 10;
+/**
+ * Name of the wrapping by {@link KEYS_SECRET_ENV} in a stored key
+ */
+const ENV_WRAPPER = "env";
+/**
+ * Encrypters that never wrap the keys: they hold no secret kept outside of the store and shared by the instances
+ */
+const REFUSED_WRAPPERS = ["self", "local", OPT_OUT_ENCRYPTER];
+/**
+ * Ids of the keys that encrypt and sign. The other keys of a previous version can still have another id
+ */
+const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+/**
+ * Ids that `keysMigration` can name
+ */
+const NAMED_KEY_ID = /^[A-Za-z0-9._-]{1,64}$/;
+/**
+ * Ignored keys described in the logs
+ */
+const IGNORED_KEYS_LOGGED = 10;
+/**
+ * Bytes of the shortest symmetric key accepted
+ */
+const MIN_SYMMETRIC_BYTES = 16;
+/**
+ * Times a change of the stored keys is computed again when another instance changed them meanwhile
+ */
+const KEYS_PATCH_ATTEMPTS = 5;
+/**
  * Passes over the stores of one re-encryption before it gives up on values still written with a previous key
  */
 const REENCRYPTION_PASSES = 5;
@@ -441,6 +504,54 @@ export interface ReencryptionReport {
 }
 
 /**
+ * A key as stored: its secrets in clear, or wrapped as `<encrypter>:<data>`
+ */
+export type StoredKey = Omit<KeysDefinition, "privateKey" | "symetric"> & {
+  privateKey?: string;
+  symetric?: string;
+  wrapped?: string;
+};
+
+/**
+ * What decides whether a stored key is trusted
+ */
+interface KeysTrust {
+  /**
+   * Ids of the keys this application did not wrap
+   */
+  foreign: string[];
+  /**
+   * Ids named by `keysMigration`, undefined when it is off
+   */
+  named?: string[];
+  /**
+   * Digests of the keys already migrated
+   */
+  digests: Record<string, string>;
+  /**
+   * First run of the migration: it accepts every key
+   */
+  first: boolean;
+}
+
+/**
+ * A stored key is not trusted, or none is
+ */
+class UntrustedKeyError extends Error {
+  /**
+   * Create a new UntrustedKeyError
+   * @param message - the reason
+   * @param acceptable - the operator can accept the key by naming it
+   */
+  constructor(
+    message: string,
+    readonly acceptable: boolean = false
+  ) {
+    super(message);
+  }
+}
+
+/**
  * Keys registry type definition
  */
 export type KeysRegistry = {
@@ -452,17 +563,25 @@ export type KeysRegistry = {
   /**
    * Key storage
    */
-  [keys: `key_${string}`]: {
-    publicKey: string;
-    privateKey: string;
-    symetric: string;
-    created?: number;
-  };
+  [keys: `key_${string}`]: StoredKey;
+  /**
+   * Changes with each removal or wrapping of a key, the condition of the next one
+   */
+  revision?: string;
   /**
    * Creation time of the key that was current when `webda crypto reencrypt` last found every value encrypted with
    * it: the data encrypted with an older key was re-encrypted
    */
   reencrypted?: number;
+  /**
+   * Digests of the keys that `keysMigration` accepted, by id, wrapped as the keys are
+   */
+  migration?: string;
+  /**
+   * The key the stores are being encrypted again with, by its creation time, and since when: from then on no instance
+   * encrypts data at rest with an older one
+   */
+  replacing?: { created: number; at: number };
   /**
    * Current key
    */
@@ -539,7 +658,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   /**
    * Encrypters
    */
-  private static encrypters: { [key: string]: StringEncrypter } = {};
+  private static encrypters: { [key: string]: StringEncrypter } = Object.create(null);
 
   /**
    * Register an encrypter for configuration
@@ -657,6 +776,50 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * Warnings already logged, each is logged once
    */
   protected warned: Set<string> = new Set();
+  /**
+   * Keys derived from the symmetric keys, by key id and use
+   */
+  protected derivedKeys: Map<string, Uint8Array> = new Map();
+  /**
+   * Keys already read, by id, with their stored form: a key is unwrapped and checked once
+   */
+  protected unwrapped: Map<string, { source: string; key: KeysDefinition; outdated: boolean }> = new Map();
+  /**
+   * Ids of the keys stored in clear, or wrapped with something else than the current wrapper
+   */
+  protected unprotected: string[] = [];
+  /**
+   * Ids of the keys whose removal was started and not finished: they are not loaded
+   */
+  protected removing: string[] = [];
+  /**
+   * Digests of the keys accepted by `keysMigration` and not wrapped yet, by id
+   */
+  protected migrating: Record<string, string> = {};
+  /**
+   * Stored keys that are not trusted, by id: they are kept in the store and never used
+   */
+  protected ignored: Map<string, UntrustedKeyError> = new Map();
+  /**
+   * Time before which the keys that are not trusted are not logged again
+   */
+  protected nextUntrustedLog: number = 0;
+  /**
+   * Creation time of the key that replaces the older ones, see {@link KeysRegistry.replacing}
+   */
+  protected replacing?: number;
+  /**
+   * The service is starting: `keysMigration` accepts keys that are not recorded yet
+   */
+  protected starting: boolean = false;
+  /**
+   * Time the stored keys were last read
+   */
+  protected keysRead: number = 0;
+  /**
+   * The keys file does not hold the loaded keys: it could not be used
+   */
+  protected keysFileBroken: boolean = false;
 
   /**
    * @override
@@ -664,20 +827,527 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   async init(): Promise<this> {
     await super.init();
     CryptoService.encrypters["self"] = this;
-    // Load keys
-    if (this.parameters.keysFile) {
-      // Fail now rather than with "No keys" at first use
-      await this.refreshKeysFile();
-      this.warnRotationDue();
-      return this;
+    this.starting = true;
+    try {
+      await CryptoService.orFatal(async () => this.checkKeysWrapper());
+      if (this.isKeysMigration()) {
+        this.log("WARN", `keysMigration (${KEYS_MIGRATION_ENV}) is on: turn it off once the keys are wrapped`);
+      }
+      // Load keys
+      if (this.parameters.keysFile) {
+        // Fail now rather than with "No keys" at first use
+        await CryptoService.orFatal(() => this.refreshKeysFile());
+        this.warnRotationDue();
+        return this;
+      }
+      this.nextRefresh = this.now() + this.parameters.keysRefresh * 1000;
+      if ((await CryptoService.orFatal(() => this.load())) && this.current) {
+        await CryptoService.orFatal(() => this.wrapStoredKeys());
+        await this.maintainKeys();
+      } else if (this.parameters.autoCreate) {
+        await this.createFirstKey();
+      }
+    } finally {
+      this.starting = false;
     }
-    this.nextRefresh = this.now() + this.parameters.keysRefresh * 1000;
-    if ((await this.load()) && this.current) {
-      await this.maintainKeys();
-    } else if (this.parameters.autoCreate) {
-      await this.createFirstKey();
+    if (!this.getKeysWrapper() && !useCore().isDebug()) {
+      this.log(
+        "WARN",
+        `The keys are stored in clear in the registry: set keysEncrypter or ${KEYS_SECRET_ENV}, or read them from a keysFile`
+      );
     }
     return this;
+  }
+
+  /**
+   * Run a step without which the application must not start
+   * @param step - the step
+   * @returns its result
+   */
+  protected static async orFatal<T>(step: () => Promise<T>): Promise<T> {
+    try {
+      return await step();
+    } catch (err) {
+      throw new FatalInitError(err.message, { cause: err });
+    }
+  }
+
+  /**
+   * Name of what wraps the secrets of the stored keys
+   * @returns the encrypter name, undefined when the keys are stored in clear
+   */
+  protected getKeysWrapper(): string | undefined {
+    return this.parameters.keysEncrypter ?? (process.env[KEYS_SECRET_ENV] === undefined ? undefined : ENV_WRAPPER);
+  }
+
+  /**
+   * Whether this run migrates the stored keys to the configured wrapper
+   * @returns true during the migration
+   */
+  protected isKeysMigration(): boolean {
+    return this.getKeysMigration() !== undefined;
+  }
+
+  /**
+   * The keys that this run migrates
+   * @returns the ids given, none for the keys found by the first run, undefined when the migration is off
+   */
+  protected getKeysMigration(): string[] | undefined {
+    const value = `${this.parameters.keysMigration ?? process.env[KEYS_MIGRATION_ENV] ?? ""}`.trim();
+    if (value === "" || value === "false") {
+      return undefined;
+    }
+    return value === "true" ? [] : value.split(",").map(id => id.trim());
+  }
+
+  /**
+   * Refuse to start with a wrapper that does not protect the keys, or that can lose them
+   */
+  protected checkKeysWrapper() {
+    this.getKeysSecrets();
+    if (REFUSED_WRAPPERS.includes(this.parameters.keysEncrypter)) {
+      throw new Error(
+        `keysEncrypter cannot be '${this.parameters.keysEncrypter}': it holds no secret kept outside of the store and shared by the instances`
+      );
+    }
+  }
+
+  /**
+   * Secrets of the environment that unwrap the keys
+   * @returns the secrets, the one that wraps first
+   */
+  protected getKeysSecrets(): string[] {
+    const names = [KEYS_SECRET_ENV, KEYS_PREVIOUS_SECRET_ENV].filter(name => process.env[name] !== undefined);
+    if (names[0] === KEYS_PREVIOUS_SECRET_ENV) {
+      throw new Error(`${KEYS_PREVIOUS_SECRET_ENV} needs ${KEYS_SECRET_ENV}`);
+    }
+    return names.map(name => {
+      if (process.env[name].length < 32) {
+        throw new Error(`${name} must hold 32 characters at least`);
+      }
+      return process.env[name];
+    });
+  }
+
+  /**
+   * Wrap the secrets of a key
+   * @param name - the wrapper name
+   * @param id - the key id, bound to the wrapped value
+   * @param data - the value
+   * @returns the wrapped value
+   */
+  protected async wrapSecret(name: string, id: string, data: string): Promise<string> {
+    if (name === ENV_WRAPPER) {
+      return AuthenticatedEncryption.encrypt(...CryptoService.getSecretKey(this.getKeysSecrets()[0], id, data));
+    }
+    return (await CryptoService.getWrapper(name, id, "encrypt")).encrypt(data);
+  }
+
+  /**
+   * Unwrap the secrets of a key
+   * @param name - the wrapper name
+   * @param id - the key id
+   * @param data - the wrapped value
+   * @returns the value, and whether it was wrapped with the previous secret
+   */
+  protected async unwrapSecret(name: string, id: string, data: string): Promise<{ data: string; previous: boolean }> {
+    if (name !== ENV_WRAPPER) {
+      return { data: await (await CryptoService.getWrapper(name, id, "decrypt")).decrypt(data), previous: false };
+    }
+    let failure = new Error(`${KEYS_SECRET_ENV} must hold the secret of the keys`);
+    for (const [index, secret] of this.getKeysSecrets().entries()) {
+      try {
+        const value = AuthenticatedEncryption.decrypt(...CryptoService.getSecretKey(secret, id, data));
+        return { data: value, previous: index > 0 };
+      } catch (err) {
+        failure = new Error(`${err.message}, is ${KEYS_SECRET_ENV} the secret that wrapped it?`);
+      }
+    }
+    throw failure;
+  }
+
+  /**
+   * Parameters of the encryption of a key with a secret of the environment
+   * @param secret - the secret
+   * @param id - the key id
+   * @param data - the value to encrypt or decrypt
+   * @returns the key, the value and the associated data
+   */
+  protected static getSecretKey(secret: string, id: string, data: string): [Uint8Array, string, Uint8Array] {
+    const key = new Uint8Array(hkdfSync("sha256", secret, new Uint8Array(0), "webda:keys", 32));
+    return [key, data, new Uint8Array(Buffer.from(`webda:keys:${id}`))];
+  }
+
+  /**
+   * Get an encrypter that wraps the keys, configured again as in a new process
+   * @param name - the encrypter name
+   * @param id - the key id, for messages
+   * @param mode - encrypt to wrap, decrypt to unwrap
+   * @returns the encrypter
+   */
+  protected static getWrapper(name: string, id: string, mode: "encrypt" | "decrypt"): Promise<StringEncrypter> {
+    const pass = CryptoService.startPass({}, { settings: CryptoService.getEncryptionSettings() }, ["keys"], mode);
+    return CryptoService.useEncrypter(name, pass, ["keys", id]);
+  }
+
+  /**
+   * Get the stored form of a key
+   *
+   * It is read back before it is returned: a wrapper that does not give the key back never replaces it.
+   * @param id - the key id
+   * @param key - the key
+   * @returns the key with its secrets wrapped when a wrapper is configured
+   */
+  protected async wrapKey(id: string, key: KeysDefinition): Promise<StoredKey> {
+    const wrapper = this.getKeysWrapper();
+    if (!wrapper) {
+      return key;
+    }
+    const { privateKey, symetric, ...stored } = key;
+    const content = JSON.stringify({ id, privateKey, symetric, created: key.created, v: key.v });
+    const wrapped = `${wrapper}:${await this.wrapSecret(wrapper, id, content)}`;
+    const result: StoredKey = { ...stored, wrapped };
+    const read = await this.unwrapKey(id, result);
+    if (wrapped.includes(symetric) || read.key.privateKey !== privateKey || read.key.symetric !== symetric) {
+      throw new Error(`'${wrapper}' does not protect key ${id} or does not give it back: the key is not wrapped`);
+    }
+    return result;
+  }
+
+  /**
+   * Get a key from its wrapped form
+   *
+   * What the wrapper does not hold is compared to what it holds: an altered key is refused.
+   * @param id - the key id
+   * @param stored - the stored key
+   * @returns the key with its secrets, and whether it must be wrapped again with the current wrapper
+   */
+  protected async unwrapKey(id: string, stored: StoredKey): Promise<{ key: KeysDefinition; outdated: boolean }> {
+    const { wrapped, publicKey, created, v } = stored;
+    const separator = wrapped.indexOf(":");
+    const name = wrapped.substring(0, separator);
+    const wrapper = this.getKeysWrapper();
+    // Whoever writes in the store chooses this name
+    const accepted =
+      !REFUSED_WRAPPERS.includes(name) &&
+      (wrapper === undefined || name === wrapper || name === ENV_WRAPPER || this.isKeysMigration());
+    let content: KeysDefinition & { id: string };
+    let previous: boolean;
+    try {
+      if (!accepted) {
+        throw new Error(`it is wrapped by '${name}', not by '${wrapper}'`);
+      }
+      const secret = await this.unwrapSecret(name, id, wrapped.substring(separator + 1));
+      previous = secret.previous;
+      content = JSON.parse(secret.data);
+    } catch (err) {
+      throw new Error(
+        `Cannot unwrap key ${id}: ${err instanceof SyntaxError ? "it does not hold a key" : err.message}`
+      );
+    }
+    if (content.id !== id) {
+      throw new Error(`Cannot unwrap key ${id}: it holds the secrets of another key`);
+    }
+    if (content.created !== created || content.v !== v) {
+      throw new Error(`Cannot unwrap key ${id}: it was altered`);
+    }
+    const { privateKey, symetric } = content;
+    return {
+      key: JSON.parse(JSON.stringify({ publicKey, privateKey, symetric, created, v })),
+      outdated: previous || (wrapper !== undefined && name !== wrapper)
+    };
+  }
+
+  /**
+   * Refuse a key whose secrets are not usable: a guessable or empty secret signs tokens anyone can forge
+   * @param id - the key id
+   * @param key - the key
+   */
+  protected checkKeyMaterial(id: string, key: KeysDefinition) {
+    if (
+      typeof key.symetric !== "string" ||
+      !/^[A-Za-z0-9+/_-]+={0,2}$/.test(key.symetric) ||
+      Buffer.from(key.symetric, "base64").length < MIN_SYMMETRIC_BYTES
+    ) {
+      throw new Error(`Invalid key ${id}: symetric must be ${MIN_SYMMETRIC_BYTES} random bytes at least, in base64`);
+    }
+    let matches: boolean;
+    try {
+      const passphrase = SecretString.unwrap(this.parameters.asymetricOptions)?.privateKeyEncoding?.passphrase;
+      const privateKey = createPrivateKey({ key: key.privateKey, format: "pem", passphrase });
+      matches = createPublicKey(privateKey as any).equals(createPublicKey(key.publicKey));
+    } catch {
+      throw new Error(`Invalid key ${id}: publicKey and privateKey must be a key pair in PEM format`);
+    }
+    if (!matches) {
+      throw new Error(`Invalid key ${id}: publicKey is not the one of privateKey`);
+    }
+  }
+
+  /**
+   * Get a key from its stored form, wrapped or in clear, and check it
+   * @param id - the key id
+   * @param stored - the stored key
+   * @returns the key, and whether its stored form is not the one of the current wrapper
+   */
+  protected async readStoredKey(id: string, stored: StoredKey): Promise<{ key: KeysDefinition; outdated: boolean }> {
+    const source = JSON.stringify(stored);
+    const known = this.unwrapped.get(id);
+    if (known?.source === source) {
+      return known;
+    }
+    const read =
+      typeof stored.wrapped === "string"
+        ? await this.unwrapKey(id, stored)
+        : { key: stored as KeysDefinition, outdated: true };
+    this.checkKeyMaterial(id, read.key);
+    this.unwrapped.set(id, { source, ...read });
+    return read;
+  }
+
+  /**
+   * Change the stored keys, only if no other instance removed or wrapped one since they were read
+   * @param update - returns the fields to change from the stored keys, undefined to change nothing
+   */
+  protected async patchKeys(update: (stored: KeysRegistry) => Promise<Record<string, any> | undefined>): Promise<void> {
+    const registry = useRegistry();
+    for (let attempt = 1; ; attempt++) {
+      let stored = await registry.get<KeysRegistry>("keys");
+      if (!stored.revision) {
+        await registry.setAttribute("keys", "revision", getUuid("base64"));
+        stored = await registry.get<KeysRegistry>("keys");
+      }
+      const patch = await update(stored);
+      if (!patch) {
+        return;
+      }
+      try {
+        await registry.patch("keys", { ...patch, revision: getUuid("base64") }, "revision", stored.revision);
+        return;
+      } catch (err) {
+        if (attempt === KEYS_PATCH_ATTEMPTS) {
+          throw err;
+        }
+      }
+    }
+  }
+
+  /**
+   * Wrap the keys that are not wrapped with the current wrapper: stored in clear, or wrapped with the previous one
+   */
+  protected async wrapStoredKeys(): Promise<void> {
+    const wrapper = this.getKeysWrapper();
+    if (!wrapper || !this.unprotected.length) {
+      return;
+    }
+    let wrapped: string[];
+    await this.patchKeys(async stored => {
+      // A key removed meanwhile is not put back
+      wrapped = this.unprotected.filter(id => stored[`key_${id}`]);
+      const patch: Record<string, any> = {};
+      if (this.getKeysMigration()?.length && Object.keys(this.migrating).length) {
+        // The last re-encryption could not read what these keys encrypted
+        patch.reencrypted = null;
+        this.reencrypted = undefined;
+      }
+      for (const id of wrapped) {
+        patch[`key_${id}`] = await this.wrapKey(id, this.keys[id]);
+      }
+      const record = await this.readMigration(stored);
+      if (record?.outdated || Object.keys(this.migrating).some(id => !Object.hasOwn(record?.digests ?? {}, id))) {
+        const migration = JSON.stringify({ migration: { ...this.migrating, ...record?.digests } });
+        patch.migration = `${wrapper}:${await this.wrapSecret(wrapper, MIGRATION_RECORD, migration)}`;
+      }
+      return wrapped.length ? patch : undefined;
+    });
+    this.unprotected = [];
+    this.migrating = {};
+    this.log("INFO", `Keys wrapped in the registry: ${wrapped.join(", ") || "none"}`);
+  }
+
+  /**
+   * Digest of a key, to recognize it
+   * @param key - the key
+   * @returns the digest
+   */
+  protected static getKeyDigest(key: KeysDefinition): string {
+    const { publicKey, privateKey, symetric, created, v } = key;
+    return createHash("sha256")
+      .update(JSON.stringify([publicKey, privateKey, symetric, created, v]))
+      .digest("base64url");
+  }
+
+  /**
+   * Read the record of the keys that `keysMigration` accepted
+   * @param stored - the stored keys
+   * @returns the digests by key id, and whether they must be wrapped again; undefined when the current wrapper has none
+   */
+  protected async readMigration(
+    stored: KeysRegistry
+  ): Promise<{ digests: Record<string, string>; outdated: boolean } | undefined> {
+    const wrapper = this.getKeysWrapper();
+    if (typeof stored.migration !== "string" || !stored.migration.startsWith(`${wrapper}:`)) {
+      return undefined;
+    }
+    try {
+      const secret = await this.unwrapSecret(wrapper, MIGRATION_RECORD, stored.migration.substring(wrapper.length + 1));
+      return { digests: { ...JSON.parse(secret.data).migration }, outdated: secret.previous };
+    } catch {
+      this.warnOnce("migration", "The record of the migrated keys cannot be read: only the keys named are accepted");
+      return { digests: {}, outdated: false };
+    }
+  }
+
+  /**
+   * Find the stored keys that this application did not wrap, and what makes them acceptable
+   * @param stored - the stored keys
+   * @param ids - their ids
+   * @returns what decides whether each is trusted
+   */
+  protected async getKeysTrust(stored: KeysRegistry, ids: string[]): Promise<KeysTrust> {
+    const wrapper = this.getKeysWrapper();
+    const isWrapped = (id: string) => typeof stored[`key_${id}`].wrapped === "string";
+    const mixed = ids.some(isWrapped);
+    const foreign = ids.filter(id => {
+      if (wrapper) {
+        return !isWrapped(id) || ![wrapper, ENV_WRAPPER].includes(CryptoService.getWrapperName(stored[`key_${id}`]));
+      }
+      // Without a wrapper, a key in clear next to wrapped ones is only known when it was there before them
+      const known =
+        this.hasKey(id) &&
+        CryptoService.getKeyDigest(this.keys[id]) === CryptoService.getKeyDigest(stored[`key_${id}`] as KeysDefinition);
+      return mixed && !isWrapped(id) && !known;
+    });
+    const named = this.getKeysMigration();
+    const record = wrapper && foreign.length ? await this.readMigration(stored) : undefined;
+    return {
+      foreign,
+      named,
+      digests: record?.digests ?? {},
+      first: this.starting && named?.length === 0 && !record && foreign.length === ids.length
+    };
+  }
+
+  /**
+   * Name of the encrypter that wrapped a stored key
+   * @param stored - the stored key
+   * @returns the name
+   */
+  protected static getWrapperName(stored: StoredKey): string {
+    return stored.wrapped.split(":")[0];
+  }
+
+  /**
+   * Read a stored key that this application did not wrap: only the ones found by the first run of the migration, or
+   * named by the operator, are accepted
+   * @param id - the key id
+   * @param stored - the stored key
+   * @param trust - what makes it acceptable
+   * @returns the key, and its digest
+   * @throws UntrustedKeyError when it is not accepted
+   */
+  protected async readForeignKey(
+    id: string,
+    stored: StoredKey,
+    trust: KeysTrust
+  ): Promise<{ key: KeysDefinition; outdated: boolean; digest: string }> {
+    const wrapper = this.getKeysWrapper();
+    if (!wrapper) {
+      throw new UntrustedKeyError(
+        `it is stored in clear next to wrapped keys: set keysEncrypter or ${KEYS_SECRET_ENV} as on the other instances`
+      );
+    }
+    const name = typeof stored.wrapped === "string" ? CryptoService.getWrapperName(stored) : undefined;
+    const reason = name === undefined ? "it is stored in clear" : `it is wrapped by '${name}', not by '${wrapper}'`;
+    const nameable = NAMED_KEY_ID.test(id);
+    if (name !== undefined && !trust.named) {
+      throw new UntrustedKeyError(reason, nameable && !REFUSED_WRAPPERS.includes(name));
+    }
+    const read = await this.readStoredKey(id, stored);
+    const digest = CryptoService.getKeyDigest(read.key);
+    const recorded = Object.hasOwn(trust.digests, id) ? trust.digests[id] : undefined;
+    if (recorded !== undefined && recorded !== digest) {
+      throw new UntrustedKeyError(`${reason}, and is not the key that was wrapped under this id`);
+    }
+    if (trust.named && (recorded || (this.starting && (trust.first || trust.named.includes(id))))) {
+      return { ...read, digest };
+    }
+    throw new UntrustedKeyError(reason, nameable);
+  }
+
+  /**
+   * What the operator checks before accepting keys, and how
+   * @param ids - the key ids
+   * @returns the instructions, empty without key
+   */
+  protected static getAcceptanceAdvice(ids: string[]): string {
+    if (!ids.length) {
+      return "";
+    }
+    const times = ids.map(id => {
+      const time = parseKeyTime(id) * 1000;
+      return `${id} ${time <= 8.64e15 ? `on ${new Date(time).toISOString()}` : "at an unknown time"}`;
+    });
+    return (
+      ` Check that an instance of your application without this wrapper, as the previous version, was running when the key was created (${times.join(", ")}).` +
+      ` Only then, start one instance once with ${KEYS_MIGRATION_ENV}=${ids.join(",")}: what the key encrypted is readable again.` +
+      ` Otherwise somebody else wrote it in the store`
+    );
+  }
+
+  /**
+   * Log at ERROR what is not trusted, once per `keysRefresh` at most
+   * @param messages - the messages
+   */
+  protected logUntrusted(messages: string[]) {
+    if (!messages.length || this.now() < this.nextUntrustedLog) {
+      return;
+    }
+    this.nextUntrustedLog = this.now() + this.parameters.keysRefresh * 1000;
+    messages.slice(0, IGNORED_KEYS_LOGGED).forEach(message => this.log("ERROR", message));
+    if (messages.length > IGNORED_KEYS_LOGGED) {
+      this.log("ERROR", `${messages.length - IGNORED_KEYS_LOGGED} other stored keys are ignored`);
+    }
+  }
+
+  /**
+   * Read the stored keys, keeping the loaded ones when they cannot be read
+   * @returns true when keys were read
+   */
+  protected async reload(): Promise<boolean> {
+    try {
+      return await this.load();
+    } catch (err) {
+      this.logUntrusted([`Cannot read the keys, keeping the loaded ones: ${err.message}`]);
+      return false;
+    }
+  }
+
+  /**
+   * Whether a loaded key accepts the tokens and HMACs of the previous versions
+   * @param id - the key id
+   * @returns true for a key created by a previous version, unless `legacyTokens` is false
+   */
+  protected acceptsLegacy(id: string): boolean {
+    return this.parameters.legacyTokens !== false && this.keys[id].v !== KEY_FORMAT;
+  }
+
+  /**
+   * Derive the key of one use from a symmetric key: what one use signs or encrypts means nothing to another
+   * @param id - the key id
+   * @param use - the use: `hmac`, `encrypt` or `jwt:<purpose>`
+   * @returns a 32 bytes key
+   */
+  protected deriveKey(id: string, use: string): Uint8Array {
+    const cacheId = JSON.stringify([id, use]);
+    let key = this.derivedKeys.get(cacheId);
+    if (!key) {
+      key = new Uint8Array(
+        hkdfSync("sha256", Buffer.from(this.keys[id].symetric, "base64"), new Uint8Array(0), `webda:${use}`, 32)
+      );
+      this.derivedKeys.set(cacheId, key);
+    }
+    return key;
   }
 
   /**
@@ -716,7 +1386,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    */
   protected async createFirstKey(): Promise<void> {
     for (let attempt = 0; attempt < 5; attempt++) {
-      if ((await this.createKey()) || (this.current && this.hasKey(this.current))) {
+      if ((await CryptoService.orFatal(() => this.createKey())) || (this.current && this.hasKey(this.current))) {
         return;
       }
       await this.sleep(200);
@@ -788,10 +1458,17 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @returns true when a new key must replace it
    */
   protected isRotationDue(): boolean {
+    if (!this.current || !this.hasKey(this.current)) {
+      return false;
+    }
+    // Ends the formats of the previous versions, whatever the rotation period
+    if (this.keys[this.current].v !== KEY_FORMAT) {
+      return true;
+    }
     const period = this.parameters.keyActiveLifespan
       ? this.parameters.keyActiveLifespan * 3600
       : this.parameters.autoRotate * 86400;
-    if (!period || !this.current || !this.hasKey(this.current)) {
+    if (!period) {
       return false;
     }
     const created = this.getKeyCreation(this.current);
@@ -805,7 +1482,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     if (this.isRotationDue()) {
       this.warnOnce(
         `rotation:${this.current}`,
-        `The current key of keysFile ${this.getKeysFile()} is older than its active period: rotate it with 'webda crypto rotate'`
+        `The current key of keysFile ${this.getKeysFile()} is older than its active period, or was created by a previous version: rotate it with 'webda crypto rotate'`
       );
     }
   }
@@ -813,8 +1490,8 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   /**
    * Learn the keys the other instances created or removed, then rotate and retire
    *
-   * The registry is read once per `keysRefresh` at most. A failure is logged and the loaded keys are kept: signing
-   * and verifying never depend on the registry being available.
+   * The registry is read once per `keysRefresh` at most, four times more often after a failure. A failure is logged
+   * and the loaded keys are kept: signing and verifying never depend on the registry being available.
    * @param wait - wait for the read another call started, instead of using the loaded keys meanwhile
    */
   protected async refreshKeys(wait: boolean = false): Promise<void> {
@@ -842,8 +1519,10 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * Read the registry keys, then rotate and retire
    */
   protected async readAndMaintainKeys(): Promise<void> {
-    if (await this.load()) {
+    if (await this.reload()) {
       await this.maintainKeys();
+    } else {
+      this.nextRefresh = Math.min(this.nextRefresh, this.now() + this.parameters.keysRefresh * 250);
     }
   }
 
@@ -855,7 +1534,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       if (this.isRotationDue()) {
         const previous = this.current;
         if (await this.createKey()) {
-          this.log("INFO", `Key ${previous} is older than its active period: key ${this.current} replaces it`);
+          this.log("INFO", `Key ${previous} ends its active period: key ${this.current} replaces it`);
         }
       }
       const removed = await this.retireKeys();
@@ -903,18 +1582,26 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
         );
       }
     }
-    if (removed.length) {
-      if (this.parameters.keysFile) {
+    if (this.parameters.keysFile) {
+      if (removed.length) {
         await this.updateKeysFile(content => removed.forEach(id => delete content[`key_${id}`]));
-      } else {
-        for (const id of removed) {
-          await useRegistry().removeAttribute("keys", `key_${id}`);
-          delete this.keys[id];
-          delete this.jwks[id];
-        }
-        // The answer of a read in progress may still hold them
-        this.loadedOrder = ++this.loadOrder;
       }
+      return removed;
+    }
+    if (removed.length) {
+      // In one write first: a key being wrapped is not put back
+      await this.patchKeys(async () => Object.fromEntries(removed.map(id => [`key_${id}`, null])));
+      for (const id of removed) {
+        delete this.keys[id];
+        delete this.jwks[id];
+      }
+      // The answer of a read in progress may still hold them
+      this.loadedOrder = ++this.loadOrder;
+      this.removing.push(...removed);
+    }
+    while (this.removing.length) {
+      await useRegistry().removeAttribute("keys", `key_${this.removing[0]}`);
+      this.removing.shift();
     }
     return removed;
   }
@@ -1004,6 +1691,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       return this.refreshKeysFile();
     }
     const order = ++this.loadOrder;
+    const started = this.now();
     let load;
     try {
       load = await useRegistry().get<KeysRegistry>("keys");
@@ -1015,10 +1703,8 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     if (!load || !load.current) {
       return false;
     }
-    if (order > this.loadedOrder) {
-      this.loadedOrder = order;
-      this.setKeys(load);
-    }
+    await this.setKeys(load, order);
+    this.keysRead = started;
     return true;
   }
 
@@ -1045,9 +1731,12 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       const info = await stat(file);
       signature = `${info.mtimeMs}:${info.size}:${info.ino}`;
       if (signature === this.keysFileSignature) {
+        this.keysRead = this.keysFileBroken ? this.keysRead : this.now();
         return true;
       }
-      this.setKeys(await this.readKeysFile(file));
+      await this.setKeys(await this.readKeysFile(file));
+      this.keysRead = this.now();
+      this.keysFileBroken = false;
       // Public keys of a key id can change with the file
       this.jwks = {};
     } catch (err) {
@@ -1057,6 +1746,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       if (!this.keys) {
         throw error;
       }
+      this.keysFileBroken = true;
       this.log("WARN", `${error.message}, keeping the previous keys`);
     }
     // Do not retry an invalid file until it changes again
@@ -1086,7 +1776,8 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       throw new Error(`keysFile ${file} has no 'key_${content.current}' for the current key`);
     }
     for (const id of Object.keys(content).filter(k => k.startsWith("key_"))) {
-      for (const field of ["publicKey", "privateKey", "symetric"]) {
+      const fields = typeof content[id]?.wrapped === "string" ? ["publicKey"] : ["publicKey", "privateKey", "symetric"];
+      for (const field of fields) {
         if (typeof content[id]?.[field] !== "string") {
           throw new Error(`keysFile ${file}: ${id}.${field} must be a string`);
         }
@@ -1120,19 +1811,91 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
 
   /**
    * Set the keys from their registry format
+   *
+   * A key of the registry that is not trusted is ignored: it stays in the store, and the newest trusted key is used
+   * when it is the current one. A keys file is used as a whole or not at all.
    * @param load - the keys
+   * @param order - the {@link loadOrder} of their read, ignored when newer keys are loaded
+   * @throws UntrustedKeyError when no stored key is trusted
    */
-  protected setKeys(load: KeysRegistry) {
+  protected async setKeys(load: KeysRegistry, order: number = ++this.loadOrder) {
+    const read: [string, KeysDefinition][] = [];
+    const unprotected: string[] = [];
+    const digests: [string, string][] = [];
+    const ignored = new Map<string, UntrustedKeyError>();
+    const stored = Object.keys(load)
+      .filter(name => name.startsWith("key_"))
+      .map(name => name.substring(4));
+    const removing = stored.filter(id => !load[`key_${id}`]);
+    const ids = stored.filter(id => load[`key_${id}`]);
+    const trust = this.parameters.keysFile ? undefined : await this.getKeysTrust(load, ids);
+    for (const id of ids) {
+      const value = load[`key_${id}`];
+      try {
+        if (!KEY_ID.test(id) && (value.v !== undefined || (id === load.current && !trust))) {
+          throw new Error(
+            `Invalid key id '${id}': letters, digits, '-' and '_' only. Make another key the current one, this one still reads`
+          );
+        }
+        let result: { key: KeysDefinition; outdated: boolean };
+        if (trust?.foreign.includes(id)) {
+          const { digest, ...accepted } = await this.readForeignKey(id, value, trust);
+          digests.push([id, digest]);
+          result = accepted;
+        } else {
+          result = await this.readStoredKey(id, value);
+        }
+        read.push([id, result.key]);
+        if (result.outdated) {
+          unprotected.push(id);
+        }
+      } catch (err) {
+        if (!trust) {
+          throw err;
+        }
+        ignored.set(id, err instanceof UntrustedKeyError ? err : new UntrustedKeyError(err.message));
+      }
+    }
+    const usable = read.map(([id]) => id).filter(id => KEY_ID.test(id));
+    if (ids.length && !usable.length) {
+      const reasons = [...ignored].map(([id, { message }]) => `key ${JSON.stringify(id)}: ${message}`);
+      const acceptable = [...ignored.keys()].filter(id => ignored.get(id).acceptable);
+      throw new UntrustedKeyError(
+        `No stored key can be used. ${reasons.slice(0, IGNORED_KEYS_LOGGED).join(". ") || "Their ids are invalid"}.` +
+          CryptoService.getAcceptanceAdvice(acceptable)
+      );
+    }
+    const keys = Object.fromEntries(read);
+    if (order < this.loadedOrder) {
+      return;
+    }
+    this.loadedOrder = order;
+    for (const id of [...this.unwrapped.keys()].filter(known => !Object.hasOwn(keys, known))) {
+      this.unwrapped.delete(id);
+    }
+    this.keys = keys;
+    this.unprotected = unprotected;
+    this.migrating = Object.fromEntries(digests);
+    this.ignored = ignored;
+    this.removing = removing;
+    this.derivedKeys.clear();
     this.reencrypted = typeof load.reencrypted === "number" ? load.reencrypted : undefined;
+    this.replacing = typeof load.replacing?.created === "number" ? load.replacing.created : undefined;
     this.storedCurrent = load.current;
-    this.keys = {};
-    Object.keys(load)
-      .filter(k => k.startsWith("key_"))
-      .forEach(k => {
-        this.keys[k.substring(4)] = load[k];
-      });
-    this.current = load.current.startsWith("init-") ? undefined : load.current;
+    this.current = `${load.current}`.startsWith("init-") ? undefined : `${load.current}`;
+    if (trust && this.current && usable.length && !usable.includes(this.current)) {
+      this.current = usable.reduce((newest, id) =>
+        (this.getKeyCreation(id) ?? 0) > (this.getKeyCreation(newest) ?? 0) ? id : newest
+      );
+    }
     this.age = parseInt(this.current, 36);
+    this.logUntrusted(
+      [...ignored].map(
+        ([id, { message, acceptable }]) =>
+          `Key ${JSON.stringify(id)} is ignored: ${message}. The other keys are used, and it stays in the store: what it encrypted cannot be read meanwhile.` +
+          CryptoService.getAcceptanceAdvice(acceptable ? [id] : [])
+      )
+    );
   }
 
   /**
@@ -1181,6 +1944,8 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
 
   /**
    * Retrieve a HMAC for a string
+   *
+   * It is computed with a key derived for this use: it is never the signature of a token.
    * @param data - the data to process
    * @param keyId to use
    * @returns the result string
@@ -1192,8 +1957,8 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     if (keyId && !(await this.checkKey(keyId))) {
       throw new Error("Unknown key");
     }
-    const key = keyId ? { id: keyId, keys: this.keys[keyId] } : await this.getCurrentKeys();
-    return key.id + "." + createHmac("sha256", key.keys.symetric).update(data).digest("hex");
+    const id = keyId ?? (await this.getCurrentKeys()).id;
+    return id + "." + createHmac("sha256", this.deriveKey(id, "hmac")).update(data).digest("hex");
   }
 
   /**
@@ -1206,37 +1971,71 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     if (typeof data !== "string") {
       data = JSONUtils.stringify(data);
     }
-    const [keyId, mac] = hmac.split(".");
+    // A key of a previous version can have a dot in its id
+    const separator = hmac.lastIndexOf(".");
+    const keyId = hmac.substring(0, separator);
+    const mac = hmac.substring(separator + 1);
     if (!mac || !(await this.checkKey(keyId))) {
       return false;
     }
-    const expected = Buffer.from(createHmac("sha256", this.keys[keyId].symetric).update(data).digest("hex"));
     const provided = Buffer.from(mac);
-    return expected.length === provided.length && timingSafeEqual(expected, provided);
+    const matches = (key: Uint8Array | string) => {
+      const expected = Buffer.from(createHmac("sha256", key).update(data).digest("hex"));
+      return expected.length === provided.length && timingSafeEqual(expected, provided);
+    };
+    // The previous versions used the symmetric key itself
+    return matches(this.deriveKey(keyId, "hmac")) || (this.acceptsLegacy(keyId) && matches(this.keys[keyId].symetric));
+  }
+
+  /**
+   * Add the purpose of a token to its claims, for the tokens whose key cannot be derived from the purpose
+   * @param data - the claims
+   * @param purpose - the purpose
+   * @returns the claims to sign
+   */
+  protected withPurpose(data: any, purpose?: string): any {
+    const claims = data !== null && typeof data === "object" && !Buffer.isBuffer(data);
+    if (claims && data.pur !== undefined && data.pur !== purpose) {
+      throw new Error("The 'pur' claim is reserved for the purpose of the token");
+    }
+    if (purpose === undefined || (!claims && !purpose)) {
+      return data;
+    }
+    if (!claims) {
+      throw new Error("A token with a purpose must be signed from claims");
+    }
+    return { ...data, pur: purpose };
   }
 
   /**
    * JWT token generation
+   *
+   * A symmetric token is signed with a key derived from its `purpose`; an asymmetric one carries it as the `pur`
+   * claim, empty without purpose. {@link jwtVerify} only accepts a token for the purpose it asks.
    * @param data - the data to process
    * @param options - the options
    * @returns the result string
    */
   public async jwtSign(data: any, options?: JWTOptions): Promise<string> {
     // Encrypted configuration values (secretOrPublicKey) are unwrapped to plain strings
-    const res = SecretString.unwrap({ ...this.parameters.jwt, ...options });
+    const { purpose, ...res } = SecretString.unwrap({ ...this.parameters.jwt, ...options });
     let key = res.secretOrPublicKey;
     // Default to our current private key
     if (!res.secretOrPublicKey) {
       const keyInfo = await this.getCurrentKeys();
       // Depending on the algo fallback to the right key
       if (res.algorithm.startsWith("HS")) {
-        key = keyInfo.keys.symetric;
-        res.keyid = "S" + keyInfo.id;
+        key = Buffer.from(this.deriveKey(keyInfo.id, `jwt:${purpose ?? ""}`));
+        res.keyid = "H" + keyInfo.id;
       } else {
         const id = this.getAsymmetricSigner(keyInfo.id);
         key = this.keys[id].privateKey;
         res.keyid = "A" + id;
+        data = this.withPurpose(data, purpose ?? "");
       }
+    } else {
+      // A token signed with the key of a caller can be for someone else: no claim is added without purpose
+      data = this.withPurpose(data, purpose ?? (options?.secretOrPublicKey ? undefined : ""));
     }
     delete res.secretOrPublicKey;
     return jwt.sign(data, key, res);
@@ -1279,7 +2078,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     // The file is the source of truth: a key removed from it is not accepted anymore
     await this.refreshKeys();
     if (!this.hasKey(keyId)) {
-      if (this.parameters.keysFile || !this.canBeNewKey(keyId)) {
+      if (this.parameters.keysFile || this.ignored.has(keyId) || !this.canBeNewKey(keyId)) {
         return false;
       }
       await this.refreshing;
@@ -1294,13 +2093,26 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   }
 
   /**
+   * Error of a value encrypted with a key that is not loaded
+   * @param id - the key id
+   * @returns the error
+   */
+  protected getUnknownKeyError(id: string): Error {
+    return new Error(
+      this.ignored.has(id)
+        ? `Key ${id} is stored but ignored, as it is not trusted or could not be read: the CryptoService logs why, and what to do`
+        : "Unknown key"
+    );
+  }
+
+  /**
    * Read the registry for an unknown key id, or wait for the read in progress
    */
   protected async loadUnknownKey(): Promise<void> {
     const now = this.now();
     if (!this.unknownKeyRead && now >= this.unknownKeyReload) {
       this.unknownKeyReload = now + UNKNOWN_KEY_RELOAD_INTERVAL;
-      this.unknownKeyRead = this.load().finally(() => {
+      this.unknownKeyRead = this.reload().finally(() => {
         this.unknownKeyRead = undefined;
       });
     }
@@ -1319,25 +2131,33 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
 
   /**
    * Get JWT key based on kid
+   *
+   * The first letter of the kid is the kind of key: `H` a key derived from the symmetric key for the purpose of
+   * the token, `A` the public key, `S` the symmetric key itself as the previous versions used it.
    * @param header - the JWT header
    * @param callback - the callback function
-   * @param allowExpired - accept a key past its lifespan that is still stored
+   * @param purpose - the purpose the token must have been signed for
+   * @param found - filled with the kind of key found and whether it accepts the previous formats
+   * @param found.kind - first letter of the kid
+   * @param found.legacy - the key accepts the formats of the previous versions
    */
-  public async getJWTKey(header, callback, allowExpired: boolean = false) {
-    if (!header || typeof header.kid !== "string" || header.kid.length < 2) {
+  public async getJWTKey(header, callback, purpose?: string, found: { kind?: string; legacy?: boolean } = {}) {
+    const kid = header && typeof header.kid === "string" ? header.kid : "";
+    const keyId = kid.substring(1);
+    const symmetric = typeof header?.alg === "string" && header.alg.startsWith("HS");
+    // An asymmetric key never verifies a symmetric algorithm, nor the reverse
+    if (kid.length < 2 || symmetric === (kid[0] === "A") || !(await this.checkKey(keyId))) {
       callback(new Error("Unknown key"));
       return;
     }
-    const keyId = header.kid.substring(1);
-    if (!(await this.checkKey(keyId, allowExpired))) {
-      callback(new Error("Unknown key"));
-      return;
-    }
-    // Check first letter that define Symetric or Asymetric
-    if (header.kid.startsWith("S")) {
-      callback(null, this.keys[keyId].symetric);
-    } else if (header.kid.startsWith("A")) {
+    found.kind = kid[0];
+    found.legacy = this.acceptsLegacy(keyId);
+    if (kid[0] === "H") {
+      callback(null, Buffer.from(this.deriveKey(keyId, `jwt:${purpose ?? ""}`)));
+    } else if (kid[0] === "A") {
       callback(null, this.keys[keyId].publicKey);
+    } else if (kid[0] === "S" && found.legacy) {
+      callback(null, this.keys[keyId].symetric);
     } else {
       callback(new Error("Unknown key"));
     }
@@ -1345,35 +2165,36 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
 
   /**
    * JWT token verification
+   *
+   * The algorithm, audience and issuer the service is configured to sign with are required, unless the options
+   * give others: a token is verified as it is signed. A token carrying an audience is refused when none is asked.
    * @param token - the token
    * @param options - the options
    * @returns the result
    */
   public async jwtVerify(token: string, options?: JWTOptions): Promise<string | any> {
-    return this.verifyToken(token, options, false);
-  }
-
-  /**
-   * JWT token verification
-   * @param token - the token
-   * @param options - the options
-   * @param allowExpired - accept a key past its lifespan that is still stored
-   * @returns the result
-   */
-  protected async verifyToken(token: string, options: JWTOptions, allowExpired: boolean): Promise<string | any> {
     // Encrypted configuration values (secretOrPublicKey) are unwrapped to plain strings
-    options = SecretString.unwrap(options);
+    const { purpose, algorithm, secretOrPublicKey, expiresIn, keyid, header, ...verify } = SecretString.unwrap({
+      ...this.parameters.jwt,
+      ...options
+    });
+    const found: { kind?: string; legacy?: boolean } = {};
     return new Promise((resolve, reject) => {
       jwt.verify(
         token,
-        options?.secretOrPublicKey || ((header, callback) => this.getJWTKey(header, callback, allowExpired)),
-        {
-          ...options,
-          secretOrPublicKey: undefined
-        },
-        (err, result) => {
+        secretOrPublicKey || ((tokenHeader, callback) => this.getJWTKey(tokenHeader, callback, purpose, found)),
+        { ...verify, algorithms: [algorithm] },
+        (err, result: any) => {
+          const claims = result !== null && typeof result === "object" ? result : {};
+          // A derived key already binds the purpose; a token of a previous version has none
+          const legacy = found.legacy || (secretOrPublicKey && this.parameters.legacyTokens !== false);
+          const purposeChecked = found.kind === "H" || found.kind === "S" || (legacy && claims.pur === undefined);
           if (err) {
             reject(err);
+          } else if (verify.audience === undefined && claims.aud !== undefined) {
+            reject(new jwt.JsonWebTokenError("jwt audience not expected"));
+          } else if (!purposeChecked && (claims.pur ?? "") !== (purpose ?? "")) {
+            reject(new jwt.JsonWebTokenError("jwt purpose invalid"));
           } else {
             resolve(result);
           }
@@ -1383,27 +2204,71 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   }
 
   /**
-   * Encrypt data
-   * @param data - the data to process
-   * @returns the result string
+   * Associated data of an encrypted value: its key and what it is bound to
+   * @param id - the key id
+   * @param context - what the value is bound to
+   * @returns the associated data
    */
-  public async encrypt(data: any): Promise<string> {
-    const key = await this.getCurrentKeys();
-    // Initialization Vector
-    const iv = randomBytes(16);
-    const symKey = new Uint8Array(Buffer.from(key.keys.symetric, "base64"));
-    const cipher = createCipheriv(this.parameters.symetricCipher, symKey, new Uint8Array(iv));
-    const updated = cipher.update(new Uint8Array(Buffer.from(JSON.stringify(data))));
-    const final = cipher.final();
-    const encrypted = Buffer.concat([new Uint8Array(iv), new Uint8Array(updated), new Uint8Array(final)]).toString(
-      "base64"
+  protected static getAssociatedData(id: string, context?: string): Uint8Array {
+    return new Uint8Array(Buffer.from(`webda:encrypt:${id}:${typeof context === "string" ? context : ""}`));
+  }
+
+  /**
+   * Encrypt data
+   *
+   * AES-256-GCM with a key derived from the current symmetric key. With a context, the value only decrypts with
+   * the same context: bind a stored value to its record and attribute so it means nothing anywhere else.
+   *
+   * It fails with a `ServiceUnavailable` once the stored keys could not be read for too long: another instance may
+   * have removed the loaded key, and nobody could read the value. A value that only lives for minutes, as a cookie or
+   * a continuation token, is not lost data: say so with `shortLived` and it is encrypted with the loaded key.
+   * @param data - the data to process
+   * @param context - what the value is bound to
+   * @param options - the options
+   * @param options.shortLived - the value is not stored, and losing it is harmless
+   * @returns `v2.<key id>.<encrypted value>`
+   */
+  public async encrypt(data: any, context?: string, options?: { shortLived?: boolean }): Promise<string> {
+    const id = options?.shortLived ? (await this.getCurrentKeys()).id : await this.getStorageKey();
+    const encrypted = AuthenticatedEncryption.encrypt(
+      this.deriveKey(id, "encrypt"),
+      JSON.stringify(data),
+      CryptoService.getAssociatedData(id, context)
     );
-    // Signed with the symmetric key: never the default algorithm, which may be asymmetric (published JWKS)
-    return this.jwtSign(encrypted, {
-      algorithm: "HS256",
-      keyid: `S${key.id}`,
-      secretOrPublicKey: key.keys.symetric
-    });
+    return `${ENCRYPTED_PREFIX}${id}.${Buffer.from(encrypted, "base64").toString("base64url")}`;
+  }
+
+  /**
+   * Seconds an instance keeps encrypting without reading the stored keys
+   * @returns the delay
+   */
+  protected getEncryptionDelay(): number {
+    return Math.max(ENCRYPTION_REFRESHES * this.parameters.keysRefresh, ENCRYPTION_MIN_DELAY);
+  }
+
+  /**
+   * Get the key to encrypt stored data with: known to be stored recently, and not being replaced
+   * @returns the id of the current key
+   */
+  protected async getStorageKey(): Promise<string> {
+    await this.getCurrentKeys();
+    const isStale = () => this.now() - this.keysRead > this.getEncryptionDelay() * 1000;
+    if (isStale()) {
+      // Read by another call
+      await this.refreshing;
+    }
+    const id = this.current;
+    if (isStale()) {
+      throw new ServiceUnavailable(
+        `Cannot encrypt: the stored keys could not be read for ${this.getEncryptionDelay()}s, key ${id} may have been removed`
+      );
+    }
+    if (this.getKeyCreation(id) < Math.max(this.replacing ?? 0, this.reencrypted ?? 0)) {
+      throw new ServiceUnavailable(
+        `Cannot encrypt: key ${id} was replaced by a newer key that this instance does not accept, and can be removed. The CryptoService logs why it ignores the newer key: give this instance the secret of the other ones or, if the stored key is damaged, run 'webda crypto rotate'`
+      );
+    }
+    return id;
   }
 
   /**
@@ -2041,7 +2906,8 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
         publicKey,
         privateKey,
         symetric: randomBytes(params.symetricKeyLength / 8).toString("base64"),
-        created
+        created,
+        v: KEY_FORMAT
       }
     };
     try {
@@ -2061,24 +2927,72 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * Decrypt data
    *
    * A key past its lifespan still decrypts while it is stored: data at rest stays readable until it is
-   * re-encrypted.
+   * re-encrypted. A value in the format of the previous versions is bound to nothing: it decrypts with any context,
+   * unless `legacyEncryption` is false.
    * @param token - the token
+   * @param context - what the value was bound to by {@link encrypt}
    * @returns the result
    */
-  public async decrypt(token: string): Promise<any> {
-    const raw = await this.verifyToken(token, undefined, true);
-    const header = this.getJWTHeader(token);
-    const input = typeof raw === "string" ? Buffer.from(raw, "base64") : Buffer.alloc(0);
-    if (input.length <= 16 || !header || typeof header.kid !== "string" || !header.kid.startsWith("S")) {
+  public async decrypt(token: string, context?: string): Promise<any> {
+    if (typeof token === "string" && token.startsWith(ENCRYPTED_PREFIX)) {
+      const separator = token.lastIndexOf(".");
+      const id = token.substring(ENCRYPTED_PREFIX.length, separator);
+      const encrypted = token.substring(separator + 1);
+      if (!id || !encrypted || !(await this.checkKey(id, true))) {
+        throw this.getUnknownKeyError(id);
+      }
+      return JSON.parse(
+        AuthenticatedEncryption.decrypt(
+          this.deriveKey(id, "encrypt"),
+          Buffer.from(encrypted, "base64url").toString("base64"),
+          CryptoService.getAssociatedData(id, context)
+        )
+      );
+    }
+    return this.decryptLegacy(token, context);
+  }
+
+  /**
+   * Decrypt a value in the format of the previous versions: AES-CTR inside a token signed with the symmetric key
+   *
+   * Any stored key is accepted: during an upgrade or after a rollback, an instance of the previous version encrypts
+   * with the keys this version created.
+   * @param token - the value
+   * @param context - what the value should be bound to, to say where it was found
+   * @returns the result
+   */
+  protected async decryptLegacy(token: string, context?: string): Promise<any> {
+    const kid = jwt.decode(token, { complete: true })?.header?.kid;
+    if (typeof kid !== "string" || !kid.startsWith("S")) {
       throw new Error("Invalid encrypted payload");
     }
-    const iv = input.subarray(0, 16);
+    const id = kid.substring(1);
+    if (!(await this.checkKey(id, true))) {
+      throw this.getUnknownKeyError(id);
+    }
+    if (this.parameters.legacyEncryption === false) {
+      throw new Error("The value has the format of the previous versions, which legacyEncryption refuses");
+    }
+    const { symetric } = this.keys[id];
+    const raw = jwt.verify(token, symetric, { algorithms: ["HS256"] });
+    const input = typeof raw === "string" ? Buffer.from(raw, "base64") : Buffer.alloc(0);
+    if (input.length <= 16) {
+      throw new Error("Invalid encrypted payload");
+    }
     const decipher = createDecipheriv(
       this.parameters.symetricCipher,
-      new Uint8Array(Buffer.from(this.keys[header.kid.substring(1)].symetric, "base64")),
-      new Uint8Array(iv)
+      new Uint8Array(Buffer.from(symetric, "base64")),
+      new Uint8Array(input.subarray(0, 16))
     );
-    return JSON.parse(decipher.update(new Uint8Array(input.subarray(16))).toString() + decipher.final().toString());
+    const value = JSON.parse(
+      decipher.update(new Uint8Array(input.subarray(16))).toString() + decipher.final().toString()
+    );
+    const model = context?.startsWith("field|") ? context.split("|")[1] : undefined;
+    this.warnOnce(
+      `legacy:${model}`,
+      `Encrypted values ${model ? `of ${model}` : "outside of a model"} have the format of the previous versions, bound to no record: run 'webda crypto reencrypt', then set legacyEncryption to false`
+    );
+    return value;
   }
 
   /**
@@ -2087,6 +3001,9 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @returns the key id, undefined when it is not such a value
    */
   protected getEncryptionKey(token: string): string | undefined {
+    if (token.startsWith(ENCRYPTED_PREFIX)) {
+      return token.substring(ENCRYPTED_PREFIX.length, token.lastIndexOf("."));
+    }
     try {
       const { kid } = this.getJWTHeader(token);
       return typeof kid === "string" ? kid.substring(1) : undefined;
@@ -2096,12 +3013,80 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   }
 
   /**
-   * Whether a value returned by {@link encrypt} must be encrypted again: its key is not the current one
+   * Whether a value returned by {@link encrypt} must be encrypted again: its key is not the current one, or it
+   * has the format of a previous version
    * @param token - the encrypted value
-   * @returns true when {@link encrypt} would use another key
+   * @returns true when {@link encrypt} would return something else
    */
   needsReencryption(token: string): boolean {
-    return this.getEncryptionKey(token) !== this.current;
+    return (
+      typeof token !== "string" || !token.startsWith(ENCRYPTED_PREFIX) || this.getEncryptionKey(token) !== this.current
+    );
+  }
+
+  /**
+   * What an encrypted field is bound to: its model, the key of its record and its path in the record
+   *
+   * The first context is the one to encrypt with. The next ones accept the values encrypted when the model had
+   * another name (its `@WebdaAlias`, or a model it extends and replaces), then weaker bindings: before the record
+   * had a key, or outside of a model.
+   * @param instance - the model instance holding the field
+   * @param path - path of the field in the instance, dot separated
+   * @returns the contexts to try, the strongest first
+   */
+  getFieldContexts(instance: any, path: string): (string | undefined)[] {
+    const model = instance ? useApplication().getModelId(instance) : undefined;
+    if (!model) {
+      return [undefined];
+    }
+    const names = new Set<string>([model]);
+    for (
+      let clazz = instance.constructor;
+      clazz && clazz !== Function.prototype;
+      clazz = Object.getPrototypeOf(clazz)
+    ) {
+      const metadata = Object.hasOwn(clazz, "Metadata") ? clazz.Metadata : {};
+      [metadata.Identifier, ...(metadata.Aliases ?? [])].filter(name => name).forEach(name => names.add(name));
+    }
+    let key: unknown;
+    try {
+      key = instance.getPrimaryKey();
+    } catch {
+      // No key yet
+    }
+    const bind = (record: string) => [...names].map(name => `field|${name}|${record}|${path}`);
+    const keyed = key !== undefined && key !== null && key !== "";
+    return [...(keyed ? bind(JSON.stringify(key)) : []), ...bind(""), undefined];
+  }
+
+  /**
+   * Decrypt a value bound to one of several contexts
+   * @param token - the encrypted value
+   * @param contexts - the contexts to try, the one to bind to first
+   * @returns the value, the context it is bound to, whether it must be encrypted again with the first context, and
+   * whether only its key changes then
+   */
+  async decryptField(
+    token: string,
+    contexts: (string | undefined)[]
+  ): Promise<{ value: any; context?: string; outdated: boolean; rekey: boolean }> {
+    let failure: Error;
+    for (const context of contexts) {
+      try {
+        const value = await this.decrypt(token, context);
+        const bound = context === contexts[0];
+        const outdated = !bound || this.needsReencryption(token);
+        return { value, context, outdated, rekey: outdated && bound && token.startsWith(ENCRYPTED_PREFIX) };
+      } catch (err) {
+        failure ??= err;
+      }
+    }
+    throw failure.message === "Wrong key or altered data"
+      ? new Error(
+          `${failure.message}: it was altered, or belongs to another record, attribute or model. ` +
+            "A renamed model needs a @WebdaAlias with its previous name"
+        )
+      : failure;
   }
 
   /**
@@ -2273,7 +3258,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
             continue;
           }
           try {
-            const encrypted = await this.reencryptValue(ciphertext);
+            const encrypted = await this.reencryptValue(ciphertext, current, path);
             if (encrypted === undefined) {
               continue;
             }
@@ -2308,10 +3293,26 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   /**
    * Encrypt a stored value again when its key is not the current one
    * @param ciphertext - the encrypted value
+   * @param record - the record holding it
+   * @param path - its path in the record
    * @returns the new encrypted value, undefined to keep the stored one
    */
-  protected async reencryptValue(ciphertext: string): Promise<string | undefined> {
-    return this.needsReencryption(ciphertext) ? this.encrypt(await this.decrypt(ciphertext)) : undefined;
+  protected async reencryptValue(
+    ciphertext: string,
+    record: any,
+    path: (string | number)[]
+  ): Promise<string | undefined> {
+    record[path[0]]?.bindEncryptedFields?.();
+    const field = path.reduce((value, segment) => value?.[segment], record);
+    let contexts = field instanceof EncryptedField ? field.getContexts() : [undefined];
+    if (contexts[0] === undefined) {
+      // The application reads this field without its record: a value bound to nothing must stay so
+      const bound = this.getFieldContexts(record, path.join("."));
+      const { context } = await this.decryptField(ciphertext, [undefined, ...bound]);
+      contexts = context === undefined ? [undefined] : bound;
+    }
+    const { value, outdated } = await this.decryptField(ciphertext, contexts);
+    return outdated ? this.encrypt(value, contexts[0]) : undefined;
   }
 
   /**
@@ -2377,15 +3378,38 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   }
 
   /**
-   * Wait until every instance uses the current key: an instance learns a new key within `keysRefresh`
+   * Wait until every instance uses the current key: an instance learns a new key within `keysRefresh`, or stops
+   * encrypting, see {@link getEncryptionDelay}. Twice that delay leaves a margin.
    */
   protected async waitForCurrentKey(): Promise<void> {
     const created = this.getKeyCreation(this.current);
-    const wait = created === undefined ? 0 : created + this.parameters.keysRefresh + 1 - this.now() / 1000;
+    if (created === undefined) {
+      return;
+    }
+    const since = this.parameters.keysFile ? created : await this.announceReplacement(created);
+    const wait = since + 2 * this.getEncryptionDelay() + 1 - this.now() / 1000;
     if (wait > 0) {
       this.log("INFO", `Waiting ${Math.ceil(wait)}s for the other instances to use key ${this.current}`);
       await this.sleep(wait * 1000);
     }
+  }
+
+  /**
+   * Tell the instances that data at rest must not be encrypted with an older key anymore: one that does not accept the
+   * current key would go on with a key that is about to be removed
+   * @param created - creation time of the current key
+   * @returns the time it was first told, in seconds
+   */
+  protected async announceReplacement(created: number): Promise<number> {
+    const now = this.now() / 1000;
+    const { replacing } = await useRegistry().get<KeysRegistry>("keys");
+    this.replacing = Math.max(created, replacing?.created ?? 0);
+    // Never lowered: the instances would encrypt again with a key that is about to be removed
+    if (replacing?.created >= created) {
+      return Math.min(replacing.at, now);
+    }
+    await useRegistry().setAttribute("keys", "replacing", { created, at: now });
+    return now;
   }
 
   /**
@@ -2471,8 +3495,27 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    */
   getNextId(): { id: string; age: number } {
     // A clock behind the one that created the current key still gives a newer id
-    const age = Math.max(Math.floor(this.now() / 1000), (this.age || 0) + 1);
+    let age = Math.max(Math.floor(this.now() / 1000), (this.age || 0) + 1);
+    while (this.ignored.has(age.toString(36))) {
+      age++;
+    }
     return { age, id: age.toString(36) };
+  }
+
+  /**
+   * Whether the stored keys are wrapped and this instance would add one in clear: the others would refuse it
+   * @param stored - the stored keys
+   * @returns true when this instance must not add a key
+   */
+  protected isWrappedByOthers(stored: KeysRegistry): boolean {
+    if (this.getKeysWrapper() || !Object.values(stored).some((key: any) => typeof key?.wrapped === "string")) {
+      return false;
+    }
+    this.warnOnce(
+      "unwrapped",
+      `This instance cannot rotate the keys: they are wrapped, set keysEncrypter or ${KEYS_SECRET_ENV} as on the other instances`
+    );
+    return true;
   }
 
   /**
@@ -2484,37 +3527,62 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    */
   protected async createKey(): Promise<boolean> {
     const { age, id } = this.getNextId();
-    const key = { ...this.generateAsymetricKeys(), symetric: this.generateSymetricKey(), created: age };
+    // Nothing derived from another key of that id is kept
+    this.derivedKeys.clear();
+    const key: KeysDefinition = {
+      ...this.generateAsymetricKeys(),
+      symetric: this.generateSymetricKey(),
+      created: age,
+      v: KEY_FORMAT
+    };
     if (this.parameters.keysFile) {
+      const stored = await this.wrapKey(id, key);
       await this.updateKeysFile(content => {
-        content[`key_${id}`] = key;
+        content[`key_${id}`] = stored;
         content.current = id;
       });
       return this.current === id;
     }
     const registry = useRegistry();
-    const next: KeysRegistry = {
+    const expected = this.storedCurrent;
+    const next = <KeysRegistry>{
       current: id,
-      rotationInstance: useCore().getInstanceId()
+      rotationInstance: useCore().getInstanceId(),
+      // Outside of the try: a wrapper that fails is not another instance that rotated
+      [`key_${id}`]: await this.wrapKey(id, key)
     };
-    next[`key_${id}`] = key;
     try {
       if (await registry.exists("keys")) {
-        await registry.patch("keys", next, "current", this.storedCurrent);
+        let created: boolean;
+        await this.patchKeys(async stored => {
+          // A key stored under this id is never overwritten, trusted or not
+          created = stored.current === expected && !stored[`key_${id}`] && !this.isWrappedByOthers(stored);
+          if (created && expected) {
+            // A key is only added to keys this instance accepts
+            await this.setKeys(stored);
+          }
+          return created ? next : undefined;
+        });
+        if (!created) {
+          throw new Error("Another instance changed the keys");
+        }
       } else {
         // Refused when another instance created the entry meanwhile
-        await registry.ref("keys").create(next as any);
+        await registry.ref("keys").create({ ...next, revision: getUuid("base64") } as any);
+        this.replacing = this.reencrypted = undefined;
+        this.ignored.clear();
       }
       this.loadedOrder = ++this.loadOrder;
       this.keys ??= {};
       this.keys[id] = key;
       this.current = this.storedCurrent = id;
       this.age = age;
+      this.keysRead = this.now();
       return true;
     } catch (err) {
       useLog("TRACE", "Failed to rotate keys", err);
       // Reload as something else has modified
-      await this.load();
+      await this.reload();
       return false;
     }
   }
@@ -2573,6 +3641,18 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
 export const ENCRYPTION_FORMAT_V2 = "v2:";
 
 /**
+ * Whether the process runs in debug mode
+ * @returns true in debug mode, false otherwise or without Core
+ */
+function isDebugRun(): boolean {
+  try {
+    return useCore().isDebug();
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Get the key of the local encrypter
  * @returns the key derived from the machine id
  */
@@ -2581,13 +3661,32 @@ function getLocalKey(): Uint8Array {
 }
 
 /**
- * Encrypt data with local machine id
+ * Whether the local encrypter decrypts its legacy format
+ */
+let localAllowLegacy = false;
+/**
+ * Obfuscate data with the local machine id
  *
- * The machine id is `WEBDA_MACHINE_ID` if defined, the OS machine id otherwise: a value
- * encrypted on one machine can only be decrypted on the same machine, or with the same
- * `WEBDA_MACHINE_ID`.
+ * The machine id is `WEBDA_MACHINE_ID` if defined, the OS machine id otherwise, the host name in a container.
+ * It is not a secret: any user or process of the machine reads it. A value encrypted this way is hidden from
+ * someone who only reads the configuration file, and from nobody else. For development only: use `pki` or the
+ * encrypter of a key management service wherever the secrets matter.
+ *
+ * The legacy format (AES-256-CTR) is not authenticated: it is only decrypted by `webda config encrypt`, to
+ * upgrade it, or with `parameters.configurationEncryption.encrypters.local.allowLegacy`.
  */
 CryptoService.registerEncrypter("local", {
+  configure: (options: { allowLegacy?: boolean }, context: EncrypterContext) => {
+    localAllowLegacy = options?.allowLegacy === true || context.mode === "encrypt";
+    if (context.mode === "decrypt" && !isDebugRun()) {
+      useLog(
+        "WARN",
+        "The 'local' configuration encrypter only hides a value from a reader of the file: its key is the machine id. " +
+          "Use 'pki' or a key management service outside of development"
+      );
+    }
+  },
+  needsUpgrade: (data: string) => !data.startsWith(ENCRYPTION_FORMAT_V2),
   encrypt: async (data: string) => {
     return ENCRYPTION_FORMAT_V2 + AuthenticatedEncryption.encrypt(getLocalKey(), data);
   },
@@ -2595,7 +3694,12 @@ CryptoService.registerEncrypter("local", {
     if (data.startsWith(ENCRYPTION_FORMAT_V2)) {
       return AuthenticatedEncryption.decrypt(getLocalKey(), data.substring(ENCRYPTION_FORMAT_V2.length));
     }
-    // Legacy format: AES-256-CTR, re-encrypt with 'webda config encrypt --upgrade'
+    if (!localAllowLegacy) {
+      throw new Error(
+        "the value has the legacy format, which is not authenticated: upgrade it with 'webda config encrypt --upgrade' " +
+          `or set ${SETTINGS_PATH}.encrypters.local.allowLegacy`
+      );
+    }
     const input = Buffer.from(data, "base64");
     const iv = input.subarray(0, 16);
     const decipher = createDecipheriv("aes-256-ctr", getLocalKey(), new Uint8Array(iv));

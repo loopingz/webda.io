@@ -55,14 +55,14 @@ class EncryptedFieldTest extends WebdaApplicationTest {
   async keyRotation() {
     const field = new EncryptedField();
     await field.set(SECRET);
-    const before = useCrypto().getJWTHeader(field.__ciphertext).kid;
+    const before = field.__ciphertext.split(".")[1];
     // Key ids are seconds: make sure the rotation gets a new one
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 1100 });
     try {
       await useCrypto().rotate();
       const after = new EncryptedField();
       await after.set(SECRET);
-      assert.notStrictEqual(useCrypto().getJWTHeader(after.__ciphertext).kid, before);
+      assert.notStrictEqual(after.__ciphertext.split(".")[1], before);
       // Values encrypted with the previous key still decrypt
       assert.deepStrictEqual(await field.get(), SECRET);
       assert.deepStrictEqual(await after.get(), SECRET);

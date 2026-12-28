@@ -1,11 +1,17 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import jwt from "jsonwebtoken";
-import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { createCipheriv, generateKeyPairSync, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CryptoService, useCrypto } from "./cryptoservice.service.js";
+import {
+  CryptoService,
+  KEYS_MIGRATION_ENV,
+  KEYS_PREVIOUS_SECRET_ENV,
+  KEYS_SECRET_ENV,
+  useCrypto
+} from "./cryptoservice.service.js";
 import { CryptoServiceParameters } from "./icryptoservice.js";
 import { WebdaApplicationTest } from "../test/application.js";
 import { useCore } from "../core/hooks.js";
@@ -14,6 +20,7 @@ import { EncryptedField } from "../models/encrypted.model.js";
 import { Ident } from "../models/ident.model.js";
 import { User } from "../models/user.model.js";
 import { CookieOptions } from "../session/cookie.js";
+import { sealContinuationToken, unsealContinuationToken } from "../models/permissions.js";
 
 const DAY = 86400 * 1000;
 const SECRET = { access_token: "plain-access-value" };
@@ -59,13 +66,11 @@ class ClockedTest extends WebdaApplicationTest {
     const crypto: any = this.clocked(useCrypto());
     Object.assign(crypto.getParameters(), new CryptoServiceParameters().load({ type: "Webda/CryptoService" }));
     await useRegistry().delete("keys");
-    for (const model of [Ident, User]) {
-      let repository: any = model.getRepository();
-      while (!repository.storage && repository.repository) repository = repository.repository;
-      repository.storage.clear();
-    }
+    this.clearStores();
     Object.assign(crypto, { keys: undefined, current: undefined, age: undefined, storedCurrent: undefined });
     Object.assign(crypto, { reencrypted: undefined, warned: new Set(), unknownKeyReload: 0, jwks: {} });
+    crypto.derivedKeys.clear();
+    crypto.unwrapped.clear();
     crypto.nextRefresh = this.clock + 60 * 1000;
     await crypto.createFirstKey();
   }
@@ -73,6 +78,17 @@ class ClockedTest extends WebdaApplicationTest {
   async afterEach() {
     CryptoService.registerEncrypter("self", this.self);
     await super.afterEach();
+  }
+
+  /**
+   * Remove the records holding encrypted values
+   */
+  clearStores() {
+    for (const model of [Ident, User]) {
+      let repository: any = model.getRepository();
+      while (!repository.storage && repository.repository) repository = repository.repository;
+      repository.storage.clear();
+    }
   }
 
   /**
@@ -99,12 +115,22 @@ class ClockedTest extends WebdaApplicationTest {
    * @returns the initialized service
    */
   async newInstance(params: any = {}, skew: number = 0): Promise<CryptoService> {
+    return (await this.newService(params, skew)).init();
+  }
+
+  /**
+   * An instance of the application that is not started
+   * @param params - its parameters
+   * @param skew - milliseconds its clock is ahead
+   * @returns the service
+   */
+  async newService(params: any = {}, skew: number = 0): Promise<CryptoService> {
     const service = this.clocked(
       new CryptoService("Crypto", new CryptoServiceParameters().load({ type: "Webda/CryptoService", ...params })),
       skew
     );
     await service.resolve();
-    return service.init();
+    return service;
   }
 
   /**
@@ -168,7 +194,7 @@ class CryptoRotationTest extends ClockedTest {
     // The previous key still verifies
     assert.strictEqual((await crypto.jwtVerify(token)).sub, "u1");
     assert.ok((await crypto.jwtSign({})).length > 0);
-    assert.strictEqual(crypto.getJWTHeader(await crypto.jwtSign({})).kid, `S${id}`);
+    assert.strictEqual(crypto.getJWTHeader(await crypto.jwtSign({})).kid, `H${id}`);
     // Not again before the new key is old
     this.clock += 29 * DAY;
     assert.strictEqual((await crypto.getCurrentKeys()).id, id);
@@ -199,8 +225,8 @@ class CryptoRotationTest extends ClockedTest {
     const b = await this.newInstance();
     const c = await this.newInstance();
     assert.strictEqual(b.current, a.current);
-    const counter = this.countReads();
     await a.rotate();
+    const counter = this.countReads();
     assert.ok(this.logs.some(l => l.includes("is now the current key")));
     const token = await a.jwtSign({ sub: "u1" });
     // From the first token signed by it
@@ -237,6 +263,7 @@ class CryptoRotationTest extends ClockedTest {
     // A key created during that window is learnt when it ends
     this.clock += 1000;
     await a.rotate();
+    counter.reads = 1;
     const token = await a.jwtSign({ sub: "u1" });
     await assert.rejects(() => b.jwtVerify(token), /Unknown key/);
     this.clock += 5000;
@@ -340,7 +367,7 @@ class CryptoRotationTest extends ClockedTest {
     // The loaded keys keep signing and verifying
     assert.strictEqual((await crypto.getCurrentKeys()).id, first);
     assert.strictEqual((await crypto.jwtVerify(token)).sub, "u1");
-    assert.strictEqual(crypto.getJWTHeader(await crypto.jwtSign({})).kid, `S${first}`);
+    assert.strictEqual(crypto.getJWTHeader(await crypto.jwtSign({})).kid, `H${first}`);
     // Reading works again, writing does not
     stubs[0].restore();
     this.clock += 61 * 1000;
@@ -352,7 +379,7 @@ class CryptoRotationTest extends ClockedTest {
     const second = (await crypto.getCurrentKeys()).id;
     assert.notStrictEqual(second, first);
 
-    // A key that cannot be removed is kept, and removed later
+    // A key that cannot be removed completely is removed later
     crypto.getParameters().retireWithoutReencryption = true;
     const remove = this.stub(registry, "removeAttribute").callsFake(async () => {
       throw new Error("Store unavailable");
@@ -361,10 +388,186 @@ class CryptoRotationTest extends ClockedTest {
     await crypto.getCurrentKeys();
     assert.ok(this.logs.some(l => l.includes("Cannot maintain the keys, keeping the loaded ones: Store unavailable")));
     assert.ok((await this.storedKeys()).includes(first));
+    // It reads nothing anymore meanwhile
+    this.clock += 61 * 1000;
+    await crypto.getCurrentKeys();
+    assert.ok(!Object.keys(crypto.keys).includes(first));
     remove.restore();
     this.clock += 61 * 1000;
     await crypto.getCurrentKeys();
     assert.ok(!(await this.storedKeys()).includes(first));
+  }
+
+  @test
+  async encryptionStopsWithoutTheStoredKeys() {
+    const crypto = useCrypto();
+    const other = await this.newInstance();
+    const first = crypto.current;
+    const value = await other.encrypt(SECRET);
+    const token = await other.jwtSign({ sub: "u1" });
+    let available = false;
+    const load = (other as any).load.bind(other);
+    const reads = this.stub(other as any, "load").callsFake(async () => available && load());
+    // One failed read changes nothing
+    this.clock += 61 * 1000;
+    assert.ok((await other.encrypt(SECRET)).startsWith(`v2.${first}.`));
+    // It is tried again before the next period
+    this.clock += 16 * 1000;
+    await other.encrypt(SECRET);
+    assert.strictEqual(reads.callCount, 2);
+    // Meanwhile the key is replaced and removed: no value is lost
+    await crypto.rotate(true, true);
+    this.clock += 60 * 1000;
+    await assert.rejects(
+      () => other.encrypt(SECRET),
+      new RegExp(`the stored keys could not be read for 120s, key ${first} may have been removed`)
+    );
+    await assert.rejects(
+      () => other.encrypt(SECRET, "context", {}),
+      (err: any) => err.getResponseCode() === 503
+    );
+    // Reading goes on, and what lives for minutes
+    assert.deepStrictEqual(await other.decrypt(value), SECRET);
+    const cookie = await other.encrypt(SECRET, "cookie", { shortLived: true });
+    assert.deepStrictEqual(await other.decrypt(cookie, "cookie"), SECRET);
+    assert.strictEqual(await other.hmacVerify("data", await other.hmac("data")), true);
+    assert.strictEqual((await other.jwtVerify(token)).sub, "u1");
+    assert.ok(await other.jwtSign({ sub: "u2" }));
+    // Back, also for the calls made during the read
+    available = true;
+    this.clock += 16 * 1000;
+    const values = await Promise.all([1, 2, 3].map(() => other.encrypt(SECRET)));
+    for (const encrypted of values) {
+      assert.deepStrictEqual(await crypto.decrypt(encrypted), SECRET);
+    }
+    // The commands wait twice longer than that before they remove a key
+    const before = this.clock;
+    await crypto.rotate(true);
+    assert.ok(this.clock - before >= 240 * 1000);
+  }
+
+  @test
+  async continuationTokensDoNotNeedTheRegistry() {
+    const crypto = useCrypto();
+    const get = this.stub(useRegistry() as any, "get").callsFake(async () => {
+      throw new Error("Store unavailable");
+    });
+    this.clock += 600 * 1000;
+    await assert.rejects(() => crypto.encrypt(SECRET), /the stored keys could not be read/);
+    const binding = { model: "Webda/Ident", query: "", user: "u1" } as any;
+    const token = await sealContinuationToken("next", binding);
+    assert.strictEqual(await unsealContinuationToken(token, binding), "next");
+    get.restore();
+  }
+
+  @test
+  async aReplacedKeyEncryptsNoStoredData() {
+    const crypto = useCrypto();
+    const first = crypto.current;
+    process.env[KEYS_SECRET_ENV] = randomBytes(32).toString("base64");
+    process.env[KEYS_PREVIOUS_SECRET_ENV] = randomBytes(32).toString("base64");
+    process.env[KEYS_MIGRATION_ENV] = "true";
+    try {
+      const both = await this.newInstance();
+      delete process.env[KEYS_MIGRATION_ENV];
+      // Another instance was not given the secret that wraps the next key
+      const other = await this.newInstance();
+      const unwrap = (other as any).unwrapSecret.bind(other);
+      this.stub(other as any, "unwrapSecret").callsFake(async (name: string, id: string, data: string) => {
+        if (id !== first) throw new Error("Wrong key or altered data");
+        return unwrap(name, id, data);
+      });
+      this.clock += 1000;
+      await both.rotate();
+      this.clock += 61 * 1000;
+      assert.ok((await other.encrypt(SECRET)).startsWith(`v2.${first}.`));
+      // Its key is about to be removed: it is told before
+      const waits: number[] = [];
+      (both as any).sleep.restore();
+      this.stub(both as any, "sleep").callsFake(async (ms: number) => {
+        waits.push(ms);
+        this.clock += 61 * 1000;
+        await assert.rejects(
+          () => other.encrypt(SECRET),
+          /was replaced by a newer key that this instance does not accept/
+        );
+        assert.ok(await other.encrypt(SECRET, "cookie", { shortLived: true }));
+        this.clock += Math.max(ms - 61 * 1000, 0);
+      });
+      assert.strictEqual(await both.reencryptCommand(), 0);
+      // Since it was told, not since the key was created
+      assert.ok(waits[0] >= 240 * 1000);
+      waits.length = 0;
+      assert.strictEqual(await both.reencryptCommand(), 0);
+      assert.deepStrictEqual(waits, []);
+      assert.strictEqual(await both.retireCommand(true), 0);
+      await assert.rejects(() => other.encrypt(SECRET), /Cannot encrypt/);
+    } finally {
+      for (const name of [KEYS_SECRET_ENV, KEYS_PREVIOUS_SECRET_ENV, KEYS_MIGRATION_ENV]) delete process.env[name];
+    }
+  }
+
+  @test
+  async aDamagedCurrentKeyIsRepairedByARotation() {
+    process.env[KEYS_SECRET_ENV] = randomBytes(32).toString("base64");
+    process.env[KEYS_MIGRATION_ENV] = "true";
+    try {
+      const crypto = await this.newInstance();
+      delete process.env[KEYS_MIGRATION_ENV];
+      const first = crypto.current;
+      this.clock += 1000;
+      await crypto.rotate();
+      const damaged = crypto.current;
+      assert.strictEqual(await crypto.reencryptCommand(), 0);
+      const { wrapped } = (await useRegistry().get<any>("keys"))[`key_${first}`];
+      await useRegistry().patch("keys", { [`key_${damaged}`]: { wrapped } } as any);
+      await crypto.load();
+      const started = await this.newInstance();
+      for (const instance of [crypto, started]) {
+        assert.strictEqual(instance.current, first);
+        assert.ok(await instance.encrypt(SECRET, "cookie", { shortLived: true }));
+        await assert.rejects(
+          () => instance.encrypt(SECRET),
+          (err: any) => err.getResponseCode() === 503 && /damaged.*webda crypto rotate/.test(err.message)
+        );
+      }
+      await started.rotate();
+      assert.ok(parseInt(started.current, 36) > parseInt(damaged, 36));
+      const value = await started.encrypt(SECRET);
+      this.clock += 61 * 1000;
+      assert.deepStrictEqual(await crypto.decrypt(value), SECRET);
+      assert.ok((await crypto.encrypt(SECRET)).startsWith(`v2.${started.current}.`));
+    } finally {
+      for (const name of [KEYS_SECRET_ENV, KEYS_MIGRATION_ENV]) delete process.env[name];
+    }
+  }
+
+  @test
+  async aNewerAnnouncementIsKept() {
+    const crypto: any = useCrypto();
+    const created = parseInt(crypto.current, 36);
+    const newer = { created: created + 10, at: created };
+    await useRegistry().setAttribute("keys", "replacing", newer);
+    assert.strictEqual(await crypto.announceReplacement(created), created);
+    assert.deepStrictEqual((await useRegistry().get<any>("keys")).replacing, newer);
+    await assert.rejects(() => crypto.encrypt(SECRET), /was replaced by a newer key/);
+    await crypto.announceReplacement(created + 20);
+    assert.strictEqual((await useRegistry().get<any>("keys")).replacing.created, created + 20);
+  }
+
+  @test
+  async aRotationNeverOverwritesAStoredKey() {
+    const crypto: any = useCrypto();
+    const { current } = crypto;
+    const age = parseInt(current, 36) + 10;
+    const id = age.toString(36);
+    const key = newKeySet(age);
+    await useRegistry().patch("keys", { [`key_${id}`]: key } as any);
+    this.stub(crypto, "getNextId").callsFake(() => ({ age, id }));
+    assert.strictEqual(await crypto.createKey(), false);
+    const stored = await useRegistry().get<any>("keys");
+    assert.strictEqual(stored.current, current);
+    assert.strictEqual(stored[`key_${id}`].symetric, key.symetric);
   }
 
   @test
@@ -404,6 +607,7 @@ class CryptoRotationTest extends ClockedTest {
     const first = crypto.current;
     const token = await crypto.jwtSign({ sub: "u1" });
     const asymmetric = await crypto.jwtSign({ sub: "u1" }, { algorithm: "RS256" });
+    assert.strictEqual((await crypto.jwtVerify(asymmetric, { algorithm: "RS256" })).sub, "u1");
     const hmac = await crypto.hmac("data");
     const encrypted = await crypto.encrypt(SECRET);
     assert.strictEqual(crypto.getKeyExpiration(first), undefined);
@@ -421,7 +625,7 @@ class CryptoRotationTest extends ClockedTest {
     // Past its lifespan
     this.clock += 2 * DAY;
     await assert.rejects(() => crypto.jwtVerify(token), /Unknown key/);
-    await assert.rejects(() => crypto.jwtVerify(asymmetric), /Unknown key/);
+    await assert.rejects(() => crypto.jwtVerify(asymmetric, { algorithm: "RS256" }), /Unknown key/);
     assert.strictEqual(await crypto.hmacVerify("data", hmac), false);
     await assert.rejects(() => crypto.hmac("data", first), /Unknown key/);
     assert.deepStrictEqual(
@@ -513,15 +717,15 @@ class CryptoRotationTest extends ClockedTest {
     await crypto.rotate();
     const second = crypto.current;
     const kid = async () => [
-      crypto.getJWTHeader((await Ident.ref(Ident.key("enc1", "google")).get()).tokens.__ciphertext).kid,
-      crypto.getJWTHeader((await User.ref("u-reencrypt").get()).mfa.totp.__ciphertext).kid
+      (await Ident.ref(Ident.key("enc1", "google")).get()).tokens.__ciphertext.split(".")[1],
+      (await User.ref("u-reencrypt").get()).mfa.totp.__ciphertext.split(".")[1]
     ];
-    assert.deepStrictEqual(await kid(), [`S${first}`, `S${first}`]);
+    assert.deepStrictEqual(await kid(), [first, first]);
     // Count only
     report = await crypto.reencryptStores({ dryRun: true });
     assert.strictEqual(report.reencrypted, 2);
     assert.strictEqual(report.complete, false);
-    assert.deepStrictEqual(await kid(), [`S${first}`, `S${first}`]);
+    assert.deepStrictEqual(await kid(), [first, first]);
     assert.strictEqual((await useRegistry().get<any>("keys")).reencrypted, parseInt(first, 36));
     // For real
     report = await crypto.reencryptStores();
@@ -529,7 +733,7 @@ class CryptoRotationTest extends ClockedTest {
     assert.strictEqual(report.reencrypted, 2);
     assert.strictEqual(report.failed, 0);
     assert.strictEqual(report.complete, true);
-    assert.deepStrictEqual(await kid(), [`S${second}`, `S${second}`]);
+    assert.deepStrictEqual(await kid(), [second, second]);
     assert.strictEqual((await useRegistry().get<any>("keys")).reencrypted, parseInt(second, 36));
     assert.deepStrictEqual(await (await Ident.ref(Ident.key("enc1", "google")).get()).tokens.get(), SECRET);
     assert.strictEqual((await (await User.ref("u-reencrypt").get()).mfa.totp.get()).secret, "JBSWY3DPEHPK3PXP");
@@ -615,19 +819,19 @@ class CryptoRotationTest extends ClockedTest {
     await detached.set(SECRET);
     this.clock += 1000;
     await crypto.rotate();
-    const kid = `S${crypto.current}`;
+    const kid = crypto.current;
     // Read from the store: saved with the current key
     const loaded = await Ident.ref(key).get();
-    assert.notStrictEqual(crypto.getJWTHeader(loaded.tokens.__ciphertext).kid, kid);
+    assert.notStrictEqual(loaded.tokens.__ciphertext.split(".")[1], kid);
     assert.deepStrictEqual(await loaded.tokens.get(), SECRET);
-    assert.strictEqual(crypto.getJWTHeader(loaded.tokens.__ciphertext).kid, kid);
+    assert.strictEqual(loaded.tokens.__ciphertext.split(".")[1], kid);
     const stored = await Ident.ref(key).get();
     assert.strictEqual(stored.tokens.__ciphertext, loaded.tokens.__ciphertext);
     assert.deepStrictEqual(await stored.tokens.get(), SECRET);
     assert.strictEqual(stored.tokens.__ciphertext, loaded.tokens.__ciphertext);
     // Without a model: in memory
     assert.deepStrictEqual(await detached.get(), SECRET);
-    assert.strictEqual(crypto.getJWTHeader(detached.__ciphertext).kid, kid);
+    assert.strictEqual(detached.__ciphertext.split(".")[1], kid);
     // The value is still returned when it cannot be saved
     this.clock += 1000;
     await crypto.rotate();
@@ -635,7 +839,7 @@ class CryptoRotationTest extends ClockedTest {
       throw new Error("Store unavailable");
     });
     assert.deepStrictEqual(await stored.tokens.get(), SECRET);
-    assert.strictEqual(crypto.getJWTHeader(stored.tokens.__ciphertext).kid, kid);
+    assert.strictEqual(stored.tokens.__ciphertext.split(".")[1], kid);
   }
 
   @test
@@ -652,7 +856,7 @@ class CryptoRotationTest extends ClockedTest {
     const before = this.clock;
     await crypto.rotate(true);
     // It waited for the other instances to encrypt with the new key
-    assert.ok(this.clock - before >= 60 * 1000);
+    assert.ok(this.clock - before >= 240 * 1000);
     assert.ok(this.logs.some(l => /Waiting \d+s for the other instances/.test(l)));
     assert.deepStrictEqual(await this.storedKeys(), [crypto.current]);
     assert.ok(this.logs.some(l => l.includes(`Keys removed: ${first}`)));
@@ -708,7 +912,7 @@ class CryptoRotationTest extends ClockedTest {
     assert.strictEqual(await crypto.reencryptCommand(true), 0);
     const before = this.clock;
     assert.strictEqual(await crypto.reencryptCommand(), 0);
-    assert.ok(this.clock - before >= 59 * 1000);
+    assert.ok(this.clock - before >= 239 * 1000);
     assert.strictEqual(await crypto.reencryptCommand(), 0);
     assert.strictEqual(await crypto.retireCommand(true), 0);
     assert.deepStrictEqual(await this.storedKeys(), [second]);
@@ -839,7 +1043,7 @@ class CryptoConcurrentWritesTest extends ClockedTest {
     const report = await useCrypto().reencryptStores();
     assert.strictEqual(report.complete, true);
     assert.strictEqual(report.failed, 0);
-    assert.strictEqual((await Ident.ref(key).get()).tokens.__ciphertext, newer.__ciphertext);
+    assert.strictEqual(useCrypto().needsReencryption((await Ident.ref(key).get()).tokens.__ciphertext), false);
     assert.strictEqual(await (await Ident.ref(key).get()).tokens.get(), "newer");
   }
 
@@ -1221,6 +1425,238 @@ class CryptoSharedRegistryTest extends ClockedTest {
   }
 }
 
+/**
+ * What the previous version does with the keys: it reads them at start and for an unknown key only, knows no wrapper,
+ * and encrypts with the symmetric key itself
+ */
+class PreviousVersion {
+  keys: Record<string, any>;
+  current: string;
+
+  /**
+   * Create an instance
+   * @param now - its clock
+   * @param pair - an asymmetric key pair for the keys it creates
+   */
+  constructor(
+    readonly now: () => number,
+    readonly pair: { publicKey: string; privateKey: string }
+  ) {}
+
+  /**
+   * Read the stored keys
+   */
+  async load() {
+    const stored = await useRegistry().get<any>("keys");
+    this.keys = Object.fromEntries(
+      Object.keys(stored)
+        .filter(name => name.startsWith("key_"))
+        .map(name => [name.substring(4), stored[name]])
+    );
+    this.current = stored.current;
+  }
+
+  /**
+   * Create a key in clear and make it current, or load the one of another instance
+   */
+  async rotate() {
+    const id = Math.floor(this.now() / 1000).toString(36);
+    const key = { ...this.pair, symetric: randomBytes(32).toString("base64") };
+    try {
+      await useRegistry().patch("keys", { current: id, [`key_${id}`]: key } as any, "current", this.current as any);
+      this.keys[id] = key;
+      this.current = id;
+    } catch {
+      await this.load();
+    }
+  }
+
+  /**
+   * Encrypt with the current key
+   * @param data - the value
+   * @returns the encrypted value
+   */
+  encrypt(data: any): string {
+    const { symetric } = this.keys[this.current];
+    const iv = randomBytes(16);
+    const cipher = createCipheriv("aes-256-ctr", new Uint8Array(Buffer.from(symetric, "base64")), new Uint8Array(iv));
+    const parts = [iv, cipher.update(Buffer.from(JSON.stringify(data)) as any), cipher.final()];
+    const encrypted = Buffer.concat(parts.map(part => new Uint8Array(part))).toString("base64");
+    return jwt.sign(encrypted, symetric, { algorithm: "HS256", keyid: `S${this.current}` });
+  }
+}
+
+@suite
+class CryptoSequencesTest extends ClockedTest {
+  env: Record<string, string | undefined>;
+  pair: { publicKey: string; privateKey: string };
+
+  async beforeEach() {
+    await super.beforeEach();
+    this.pair = newKeySet();
+    this.env = Object.fromEntries(
+      [KEYS_SECRET_ENV, KEYS_PREVIOUS_SECRET_ENV, KEYS_MIGRATION_ENV].map(name => [name, process.env[name]])
+    );
+  }
+
+  async afterEach() {
+    this.setEnv(this.env[KEYS_SECRET_ENV], this.env[KEYS_PREVIOUS_SECRET_ENV], this.env[KEYS_MIGRATION_ENV]);
+    await super.afterEach();
+  }
+
+  /**
+   * Set the variables of the instances
+   * @param secret - the secret
+   * @param previous - the previous one
+   * @param migration - the migration
+   */
+  setEnv(secret?: string, previous?: string, migration?: string) {
+    const values = { [KEYS_SECRET_ENV]: secret, [KEYS_PREVIOUS_SECRET_ENV]: previous, [KEYS_MIGRATION_ENV]: migration };
+    for (const [name, value] of Object.entries(values)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+
+  /**
+   * Run operations of both versions in a random order, then read every value written
+   * @param seed - chooses the operations
+   * @returns the operations, the number of values written and of refused writes
+   */
+  async sequence(seed: number): Promise<{ operations: string[]; values: number; refused: number }> {
+    let state = seed;
+    const random = (max: number) => {
+      // mulberry32: the same sequence for the same seed
+      state = (state + 0x6d2b79f5) | 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) % max;
+    };
+    const { publicKey, privateKey } = this.pair;
+    const registry: any = useRegistry();
+    const operations: string[] = [];
+    let previous: PreviousVersion[] = [];
+    let current: CryptoService[] = [];
+    let secret: string;
+    let refused = 0;
+    const start = async () => {
+      const service = await this.newService();
+      this.stub(service, "generateAsymetricKeys").callsFake(() => ({ publicKey, privateKey }));
+      return service.init();
+    };
+    const startPrevious = async () => {
+      const instance = new PreviousVersion(() => this.clock, { publicKey, privateKey });
+      await instance.load();
+      previous.push(instance);
+    };
+    let uid = 0;
+    const write = async (encrypt: (value: any, context: string) => any) => {
+      const key = Ident.key(`${seed}-${uid}`, "google");
+      const ident = new Ident({ ...key } as any);
+      try {
+        const context = useCrypto().getFieldContexts(ident, "tokens")[0];
+        ident.tokens.__ciphertext = await encrypt({ uid }, context);
+      } catch {
+        refused++;
+        return;
+      }
+      await Ident.getRepository().create(ident);
+      uid++;
+    };
+    const everyoneWrites = async () => {
+      for (const instance of previous) await write(async value => instance.encrypt(value));
+      for (const instance of current) await write((value, context) => instance.encrypt(value, context));
+    };
+    const any = <T>(list: T[]): T | undefined => list[random(list.length || 1)];
+    const steps: Record<string, () => Promise<any>> = {
+      startPrevious,
+      start: async () => current.push(await start()),
+      rotatePrevious: async () => any(previous)?.rotate(),
+      rotate: async () =>
+        any(current)
+          ?.rotate()
+          .catch(() => refused++),
+      learn: async () => any(previous)?.load(),
+      stopPrevious: async () => previous.splice(random(previous.length || 1), 1),
+      stop: async () => current.splice(random(current.length || 1), 1),
+      days: async () => (this.clock += 31 * DAY),
+      outage: async () => {
+        const get = this.stub(registry, "get").callsFake(async () => {
+          throw new Error("Store unavailable");
+        });
+        this.clock += 200 * 1000;
+        for (const instance of current) await write((value, context) => instance.encrypt(value, context));
+        get.restore();
+      },
+      wrap: async () => {
+        // The documented steps: the instances without the secret stop, one migrates, the secret changes with both given
+        current = [];
+        const next = randomBytes(32).toString("base64");
+        const { migration, ...stored } = await registry.get("keys");
+        const clear = Object.keys(stored).filter(name => name.startsWith("key_") && stored[name]?.privateKey);
+        const ids = clear.map(name => name.substring(4)).join(",");
+        this.setEnv(next, secret, migration || secret ? ids || undefined : "true");
+        await start();
+        secret = next;
+        this.setEnv(secret);
+      },
+      retire: async () => {
+        // Never while the previous version runs
+        previous = [];
+        const service = await start();
+        await service.rotate(true).catch((err: Error) => assert.match(err.message, /The previous keys are kept/));
+      }
+    };
+    this.clearStores();
+    await useRegistry().delete("keys");
+    const id = Math.floor(this.clock / 1000).toString(36);
+    const first = { publicKey, privateKey, symetric: randomBytes(32).toString("base64") };
+    await useRegistry().put("keys", { current: id, [`key_${id}`]: first } as any);
+    await startPrevious();
+    this.setEnv();
+    for (let i = 0; i < 12; i++) {
+      this.clock += 2000 + random(90) * 1000;
+      const name = any(Object.keys(steps));
+      operations.push(name);
+      await steps[name]();
+      await everyoneWrites();
+    }
+    // The operator accepts the keys of the previous version that were ignored: every value is read
+    const { ignored } = (await start()) as any;
+    if (ignored.size) {
+      this.setEnv(secret, undefined, [...ignored.keys()].join(","));
+      await start();
+      this.setEnv(secret);
+    }
+    const reader = await start();
+    for (let i = 0; i < uid; i++) {
+      const ident = await Ident.ref(Ident.key(`${seed}-${i}`, "google")).get();
+      const read = reader.decryptField(ident.tokens.__ciphertext, reader.getFieldContexts(ident, "tokens"));
+      const { value } = await read.catch(err => {
+        throw new Error(`Seed ${seed}, ${operations.join(" ")}: value ${i} cannot be read: ${err.message}`);
+      });
+      assert.deepStrictEqual(value, { uid: i });
+    }
+    return { operations, values: uid, refused };
+  }
+
+  @test
+  async noOrderOfOperationsLosesData() {
+    const operations = new Set<string>();
+    let values = 0;
+    let refused = 0;
+    for (let seed = 1; seed <= 60; seed++) {
+      const result = await this.sequence(seed);
+      result.operations.forEach(operation => operations.add(operation));
+      values += result.values;
+      refused += result.refused;
+    }
+    assert.strictEqual(operations.size, 11);
+    assert.ok(values > 500, `${values} values`);
+    assert.ok(refused > 0);
+  }
+}
+
 @suite
 class CryptoKeysFileRotationTest extends ClockedTest {
   dir: string;
@@ -1288,6 +1724,8 @@ class CryptoKeysFileRotationTest extends ClockedTest {
       "reencrypted"
     ]);
     assert.deepStrictEqual(Object.keys(crypto.keys), [id]);
+    // The registry is not used to tell the other instances
+    assert.strictEqual(await crypto.reencryptCommand(), 0);
     // Immediate removal of the previous keys
     this.clock += 1000;
     await crypto.rotate(true, true);
@@ -1297,7 +1735,7 @@ class CryptoKeysFileRotationTest extends ClockedTest {
 
   @test
   async keysWithoutCreationTime() {
-    writeFileSync(this.file, JSON.stringify({ current: "k2", key_k1: newKeySet(), key_k2: newKeySet() }));
+    writeFileSync(this.file, JSON.stringify({ current: "k2", key_k1: newKeySet(), key_k2: { ...newKeySet(), v: 2 } }));
     const crypto = await this.newInstance({ keysFile: this.file });
     const token = jwt.sign({ sub: "u1" }, crypto.keys.k1.symetric, { keyid: "Sk1" });
     this.clock += 400 * DAY;
@@ -1331,7 +1769,22 @@ class CryptoKeysFileRotationTest extends ClockedTest {
     );
     assert.deepStrictEqual(readdirSync(this.dir), ["keys.json"]);
     assert.deepStrictEqual(Object.keys(crypto.keys), ["k1"]);
+    // Without a usable file the service reads, and stops encrypting
+    const value = await crypto.encrypt("value");
+    this.clock += 121 * 1000;
+    await assert.rejects(() => crypto.encrypt("value"), /the stored keys could not be read for 120s/);
+    assert.strictEqual(await crypto.decrypt(value), "value");
+    rmSync(this.file, { recursive: true });
+    writeFileSync(this.file, "{");
+    await assert.rejects(() => crypto.encrypt("value"), /the stored keys could not be read/);
+    await assert.rejects(() => crypto.encrypt("value"), /the stored keys could not be read/);
+    writeFileSync(this.file, JSON.stringify({ current: "k1", key_k1: crypto.keys.k1 }));
+    assert.ok(await crypto.encrypt("value"));
+    this.clock += 121 * 1000;
+    assert.ok(await crypto.encrypt("value"));
     // The record of the re-encryption is not written either
+    rmSync(this.file);
+    mkdirSync(this.file);
     crypto.keysFileSignature = "same";
     this.stub(crypto, "refreshKeysFile").callsFake(async () => true);
     await crypto.setReencrypted(1);

@@ -39,12 +39,12 @@ LOG_LEVEL=DEBUG node your-app.js
 ```
 
 | Log level | Priority |
-|---|---|
-| `ERROR` | Highest |
-| `WARN` | |
-| `INFO` | Default |
-| `DEBUG` | |
-| `TRACE` | Lowest |
+| --------- | -------- |
+| `ERROR`   | Highest  |
+| `WARN`    |          |
+| `INFO`    | Default  |
+| `DEBUG`   |          |
+| `TRACE`   | Lowest   |
 
 ## Usage
 
@@ -100,37 +100,68 @@ useLog("INFO", "login", { user: "bob", password: "hunter2" }, "card 4111 1111 11
 by `[REDACTED:secret]`, `[REDACTED:card]` or `[REDACTED:ssn]`. Keys are compared without case and without `-`, `_`, `.`,
 `:` or spaces: `password`, `passwd`, `passphrase`, `secret`, `token`, `authorization`, `cookie`, `api-key`,
 `private key`, `credential`, `signature`, `session id` anywhere in the name (`client_secret`, `access_token`,
-`Set-Cookie`, `X-Api-Key`…), and `pass`, `pwd`, `auth`, `jwt`, `otp`, `pin`, `sid`, `session`, `card`, `pan`, `cvv`,
-`cvc`, `ssn` as the whole name. The same keys are recognised in a string that holds `key=value` (a query string, a
-form body) or `"key": "value"` (JSON or an inspected object).
+`Set-Cookie`, `X-Api-Key`…), as well as `encryption key`, `signing key`, `access key` and names that end like `db_pass`,
+`dbPass` or `userPwd`, and `pass`, `pwd`, `auth`, `jwt`, `otp`, `pin`, `sid`, `session`, `card`, `pan`, `cvv`, `cvc`,
+`ssn` as the whole name. A number is only hidden under a name that is the one of a secret: `password: 1234` is,
+`tokens: 12` is not. Symbol keys are compared by their description.
+
+The same keys are recognised in a string that holds `key=value`, `key="value"`, `key: value` (a header, up to the end
+of the line for `Cookie` and `Authorization`) or `"key": "value"`, also in JSON inside a JSON string. After `key: `, a
+single word made of letters is kept, `Invalid token: expected string` being a sentence, unless the key is a password.
 
 **By pattern**, in strings and in the strings of objects:
 
-| Name             | What it finds                                                                             | Shown as                           |
-| ---------------- | ----------------------------------------------------------------------------------------- | ---------------------------------- |
-| `card`           | 13 to 19 digits, with spaces or dashes, that start like a card and pass the Luhn check    | `[REDACTED:card]`                  |
-| `ssn`            | US social security numbers with separators, in the ranges that are issued                 | `[REDACTED:ssn]`                   |
-| `jwt`            | JSON Web Tokens                                                                           | `[REDACTED:jwt]`                   |
-| `authorization`  | `Bearer …` and `Basic …` credentials                                                      | `Bearer [REDACTED:credential]`     |
-| `privateKey`     | PEM private key blocks                                                                    | `[REDACTED:private-key]`           |
-| `urlCredentials` | the password of `scheme://user:password@host`                                             | `user:[REDACTED:credential]@`      |
-| `keyValue`       | the value of a sensitive key in `key=value` and `"key": "value"`                          | `token=[REDACTED:secret]`          |
-| `aws`, `github`, `slack`, `stripe`, `google` | access key ids and tokens of these services                   | `[REDACTED:aws-key]`…              |
-| `ssnBare`        | _opt-in_ — 9 digits in a row in the ranges of a social security number                    | `[REDACTED:ssn]`                   |
-| `iban`           | _opt-in_ — IBAN with a valid key                                                          | `[REDACTED:iban]`                  |
-| `email`, `phone` | _opt-in_ — e-mail addresses, international and US phone numbers                           | `[REDACTED:email]`                 |
-| `entropy`        | _opt-in_ — 32 characters or more that look random                                         | `[REDACTED:token]`                 |
+| Name                                         | What it finds                                                                            | Shown as                       |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------ |
+| `card`                                       | 13 to 19 digits with the prefix and length of a card scheme that pass the Luhn check     | `[REDACTED:card]`              |
+| `ssn`                                        | US social security numbers with separators, or 9 digits after `ssn` or `social security` | `[REDACTED:ssn]`               |
+| `jwt`                                        | JSON Web Tokens                                                                          | `[REDACTED:jwt]`               |
+| `authorization`                              | `Bearer …` and `Basic …` credentials                                                     | `Bearer [REDACTED:credential]` |
+| `privateKey`                                 | PEM private key blocks                                                                   | `[REDACTED:private-key]`       |
+| `urlCredentials`                             | the password of `scheme://user:password@host`                                            | `user:[REDACTED:credential]@`  |
+| `keyValue`                                   | the value of a sensitive key in `key=value` and `"key": "value"`                         | `token=[REDACTED:secret]`      |
+| `aws`, `github`, `slack`, `stripe`, `google` | access key ids and tokens of these services                                              | `[REDACTED:aws-key]`…          |
+| `ssnBare`                                    | _opt-in_ — 9 digits in a row in the ranges of a social security number                   | `[REDACTED:ssn]`               |
+| `iban`                                       | _opt-in_ — IBAN with a valid key                                                         | `[REDACTED:iban]`              |
+| `email`, `phone`                             | _opt-in_ — e-mail addresses, international and US phone numbers                          | `[REDACTED:email]`             |
+| `entropy`                                    | _opt-in_ — 32 characters or more that look random                                        | `[REDACTED:token]`             |
+
+**Card numbers and what surrounds them.** The digits of a card can be separated by spaces, dashes, or dots in the usual
+groups. Next to other digits (`4111 1111 1111 1111 12/27 123`, an amount or a date before) every sequence of groups
+that can be a card is tried, and every digit that belongs to one that fits is hidden, so a digit group next to the card
+can be hidden with it. With `keepCardLast4`, nothing is kept when two readings overlap. The price is that another
+number is sometimes hidden. Measured on random numbers:
+
+| Text                                                       | Hidden by mistake |
+| ---------------------------------------------------------- | ----------------- |
+| 16 random digits, alone or in 4 groups                     | 4%                |
+| 13, 15, 18 or 19 random digits                             | 2 to 3.5%         |
+| 24 random digits in groups of 4                            | 12%               |
+| UUID, 40 hexadecimal digits                                | less than 0.1%    |
+| timestamps (ISO, milliseconds, microseconds), `0.…` ratios | 0                 |
+| 8 numbers under 1000 in a row                              | less than 0.1%    |
+| the 69,000 lines printed by the tests of `@webda/core`     | 0 card number     |
+
+Three groups of 3, 2 and 4 digits with the same separator are hidden as a social security number nine times out of ten:
+nothing else tells them apart.
 
 **Structured values.** Errors keep their class: message, stack, `cause`, `errors` and own properties are filtered.
 `Map`, `Set`, `URL`, `URLSearchParams` and `Headers` are filtered; a `Buffer`, `Uint8Array` or `ArrayBuffer` is logged
-as its size. An object with a `toJSON()` method is logged as what it returns. An own getter is read once. A class
+as its size. An HTTP request or response, of Node or of `fetch`, is logged as its method, path, status, names of query
+parameters and filtered headers. An object that chooses what it shows is logged as that, filtered, by every logger: the
+result of its `[util.inspect.custom]()` method, or else of its `toJSON()` method. Its other properties are not read. An own getter is read once. A class
 instance that needs a change is copied under its class name, without its methods. Circular references are logged as
 `[Circular]`. Work is bounded: past `maxDepth` (10), `maxKeys` per object (1000), `maxNodes` per record (10000) and
 `maxStringLength` (16384), the remainder is summarised (`[Truncated: too deep]`, `[12 more keys]`, `… [300 more
 characters]`), not printed.
 
 The objects you log are never modified: a value that holds nothing sensitive is passed as is, another one is copied.
-A record that no logger prints (below the level of every logger) is not filtered at all.
+A record that no logger prints (below the level of every logger) is not filtered at all, except those of
+`getBunyanLogger()`, which formats its arguments at once. As an object without anything sensitive is not copied, a
+logger that keeps records, such as `MemoryLogger`, shows what is added to it later.
+
+On a laptop, a record printed by one logger costs about 0.3 µs more with a plain message, 0.6 µs more with a small
+object and 2 µs more with an error; a record that no logger prints about 0.05 µs more.
 
 ### Configure it
 
@@ -157,9 +188,17 @@ useWorkerOutput().setRedaction({ patterns: { phone: true } });
 useRedactor(false);
 ```
 
-The built-in patterns read a string once, whatever it holds. A custom pattern is yours: it is refused when a repeated
-group holds an unbounded repetition (`(a+)+`), and it runs on pieces of `customPatternMaxLength` (4096) characters, so
-a match that spans two pieces is missed.
+The time the built-in patterns take grows with the length of a string, whatever it holds. A custom pattern is yours, and
+some regular expressions need seconds on a short text that was made for it, which a client of your application may
+send. Three things bound it:
+
+- a pattern that repeats a group with an unbounded repetition inside (`(a+)+`) is refused;
+- when the filter is created, each pattern is timed on hostile strings built from its own characters: it is refused if
+  it takes more than 25 ms on one of them. This takes a fraction of a second per pattern, at the start only;
+- it runs on pieces of `customPatternMaxLength` (1024) characters. A match that spans two pieces is missed.
+
+This is a measure, not a proof: a pattern can pass and still be slow on a text that was not tried, and nothing stops it
+once it runs. Prefer patterns with fixed lengths and without alternatives that start alike.
 
 In a Webda application the same options are the `redaction` parameter of a logger service, see
 [Logging](https://github.com/loopingz/webda.io/blob/main/docs/pages/Modules/core/Logging.md#redaction).
@@ -167,8 +206,10 @@ In a Webda application the same options are the `redaction` parameter of a logge
 ### What it cannot do
 
 It is a safety net, not a guarantee. It knows key names and formats, not your data: a secret under a key it does not
-know (`{ value: "…" }`), in a format it does not know, split over two log calls, encoded, or inside a custom
-`[util.inspect.custom]` output is logged. A number that looks like a card number is hidden even when it is not one.
+know (`{ value: "…" }`, `{ name: "password", value: "…" }`, `["Cookie", "…"]`), in a format it does not know, split over
+two log calls or two arguments, or encoded (URL-encoded, base64) is logged. So is a card number glued to other digits,
+a password in a URL when it holds both `@` and `/`, and a token made only of lowercase letters after `Bearer` in a
+sentence. A number that looks like a card number is hidden even when it is not one.
 Raw program output (`useOutput`), titles, group names and progress titles are not filtered. Do not log secrets, and
 add the keys and patterns of your application.
 

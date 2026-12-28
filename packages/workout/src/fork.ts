@@ -22,10 +22,10 @@ export class ForkParentLogger extends WorkerLogger {
       return;
     }
     try {
-      this.pending++;
-      process.send("ForkParentLogger: " + JSON.stringify(msg), () => {
+      process.send("ForkParentLogger: " + WorkerMessage.stringify(msg), () => {
         this.pending--;
       });
+      this.pending++;
     } catch (err) {
       console.error("Failed to send message to parent process", err);
     }

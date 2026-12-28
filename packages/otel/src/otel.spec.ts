@@ -2,6 +2,8 @@ import { DiagLogLevel, diag } from "@opentelemetry/api";
 import { suite, test, timeout } from "@webda/test";
 import { HttpContext, Service, ServiceParameters, WebContext, useApplication, useRouter } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test";
+import { InMemoryLogRecordExporter, LoggerProvider, SimpleLogRecordProcessor } from "@opentelemetry/sdk-logs";
+import { WorkerOutput } from "@webda/workout";
 import * as assert from "node:assert";
 import { OtelLogger, OtelService, OtelServiceParameters } from "./otel.service.js";
 
@@ -160,6 +162,40 @@ class OtelTest extends WebdaApplicationTest {
     logger.close();
     assert.ok(records.some(r => r.severityText === "INFO" && r.body === "test message"));
     assert.ok(records.every(r => r.severityText !== undefined));
+  }
+
+  @test
+  async exportedLogsHoldNoCredential() {
+    class Account {
+      password = "CANARY";
+    }
+    class Talkative {
+      #token = "CANARY123";
+      toString() {
+        return `Bearer ${this.#token}`;
+      }
+    }
+    const out = new WorkerOutput();
+    const exporter = new InMemoryLogRecordExporter();
+    const provider = new LoggerProvider({ processors: [new SimpleLogRecordProcessor({ exporter })] });
+    const logger = new OtelLogger(provider.getLogger("webda"), out);
+    try {
+      out.log("INFO", "card 4111 1111 1111 1111 12/27", "ssn 123-45-6789", "password: CANARY", undefined, 12n);
+      out.log("WARN", new Account(), new Talkative(), Object.create(null), new Error("token=CANARY"));
+      out.log("ERROR", new Request("http://localhost/?code=CANARY", { headers: { "x-api-key": "CANARY" } }));
+      await provider.forceFlush();
+      const records = exporter.getFinishedLogRecords();
+      assert.deepStrictEqual(
+        records.map(r => r.severityText),
+        ["INFO", "WARN", "ERROR"]
+      );
+      const text = JSON.stringify(records.map(r => [r.body, r.attributes]));
+      assert.doesNotMatch(text, /CANARY|4111|6789/);
+      assert.match(text, /REDACTED:card.*REDACTED:ssn.*REDACTED:secret.*REDACTED:credential.*REDACTED:secret/);
+    } finally {
+      logger.close();
+      await provider.shutdown();
+    }
   }
 
   @test

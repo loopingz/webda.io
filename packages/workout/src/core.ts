@@ -585,6 +585,24 @@ export class WorkerMessage {
   }
 
   /**
+   * Serialize a message, whatever it holds: a log record is never lost
+   * @param msg - the message
+   * @returns its JSON, with big integers as strings
+   */
+  static stringify(msg: WorkerMessage): string {
+    try {
+      return JSON.stringify(msg, (_key, value) => (typeof value === "bigint" ? value.toString() : value));
+    } catch (err) {
+      if (!msg.log) {
+        throw err;
+      }
+      const { type, pid, timestamp } = msg;
+      const args = ["[REDACTED:error] this record could not be serialized"];
+      return JSON.stringify({ type, pid, timestamp, log: { level: msg.log.level, args } });
+    }
+  }
+
+  /**
    * Deserialize a WorkerMessage from JSON
    * @param json - JSON string representation of a WorkerMessage
    * @returns A fully reconstructed WorkerMessage instance with proper types

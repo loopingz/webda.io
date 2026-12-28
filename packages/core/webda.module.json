@@ -275,8 +275,8 @@
                 "type": "array"
               },
               "customPatternMaxLength": {
-                "default": 4096,
-                "description": "Custom patterns are run on pieces of a string of that length at most",
+                "default": 1024,
+                "description": "Custom patterns are run on pieces of a string of that length at most\n\nIt bounds what a pattern that is slow on some text costs. A match that spans two pieces is missed",
                 "type": "number"
               },
               "enabled": {
@@ -1293,8 +1293,8 @@
                 "type": "array"
               },
               "customPatternMaxLength": {
-                "default": 4096,
-                "description": "Custom patterns are run on pieces of a string of that length at most",
+                "default": 1024,
+                "description": "Custom patterns are run on pieces of a string of that length at most\n\nIt bounds what a pattern that is slow on some text costs. A match that spans two pieces is missed",
                 "type": "number"
               },
               "enabled": {
@@ -1670,8 +1670,8 @@
                 "type": "array"
               },
               "customPatternMaxLength": {
-                "default": 4096,
-                "description": "Custom patterns are run on pieces of a string of that length at most",
+                "default": 1024,
+                "description": "Custom patterns are run on pieces of a string of that length at most\n\nIt bounds what a pattern that is slow on some text costs. A match that spans two pieces is missed",
                 "type": "number"
               },
               "enabled": {

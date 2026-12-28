@@ -59,24 +59,30 @@ export type OutboundErrorCode =
 /**
  * An outbound request refused by its {@link OutboundPolicy}, or one that exceeded its limits
  *
- * The message can be shown to who chose the URL: it never holds what a name resolves to.
+ * The message can be shown to who chose the URL: it never holds what a name resolves to. The one of
+ * `POLICY_INVALID` is for the application only: it names the entry of the policy that is wrong.
  */
 export class OutboundError extends Error {
+  /**
+   * The refused address a name resolved to: for the logs of the application, it tells what the name
+   * resolves to from inside its network. Not enumerable, so it is not serialized with the error.
+   */
+  declare public readonly address?: string;
   /**
    * Create the error
    *
    * @param code - the reason
    * @param message - the description
-   * @param address - the refused address a name resolved to: for the logs of the application, it
-   * tells what the name resolves to from inside its network
+   * @param address - the refused address a name resolved to
    */
   constructor(
     public readonly code: OutboundErrorCode,
     message: string,
-    public readonly address?: string
+    address?: string
   ) {
     super(message);
     this.name = "OutboundError";
+    Object.defineProperty(this, "address", { value: address, enumerable: false });
   }
 }
 
@@ -145,6 +151,7 @@ const RESERVED_NETWORKS: [string, number, "ipv4" | "ipv6"][] = [
   ["172.16.0.0", 12, "ipv4"],
   ["192.0.0.0", 24, "ipv4"],
   ["192.0.2.0", 24, "ipv4"],
+  ["192.88.99.0", 24, "ipv4"],
   ["192.168.0.0", 16, "ipv4"],
   ["198.18.0.0", 15, "ipv4"],
   ["198.51.100.0", 24, "ipv4"],
@@ -157,9 +164,12 @@ const RESERVED_NETWORKS: [string, number, "ipv4" | "ipv6"][] = [
   ["::ffff:0:0:0", 96, "ipv6"],
   ["64:ff9b::", 96, "ipv6"],
   ["64:ff9b:1::", 48, "ipv6"],
+  ["100::", 64, "ipv6"],
   ["2001::", 32, "ipv6"],
   ["2002::", 16, "ipv6"],
   ["2001:db8::", 32, "ipv6"],
+  ["3fff::", 20, "ipv6"],
+  ["5f00::", 16, "ipv6"],
   ["fc00::", 7, "ipv6"],
   ["fe80::", 10, "ipv6"],
   ["fec0::", 10, "ipv6"],
@@ -215,7 +225,7 @@ type OutboundNetwork = { network: string; bits: number; family: "ipv4" | "ipv6" 
  * never stands for a network
  */
 function parseNetwork(cidr: string): OutboundNetwork {
-  const match = typeof cidr === "string" ? /^([^/]+)(?:\/(\d{1,3}))?$/.exec(cidr) : null;
+  const match = /^([^/]+)(?:\/(\d{1,3}))?$/.exec(cidr);
   const version = match ? isIP(match[1]) : 0;
   const size = version === 4 ? 32 : 128;
   const bits = match?.[2] === undefined ? size : Number(match[2]);
@@ -232,17 +242,17 @@ function parseNetwork(cidr: string): OutboundNetwork {
  * request; {@link checkOutboundUrl} and {@link outboundRequest} call it before anything else.
  *
  * @param policy - the policy
- * @throws OutboundError `POLICY_INVALID` when `allowedNetworks` is not a list of networks in CIDR
- * notation
+ * @throws OutboundError `POLICY_INVALID` when `protocols`, `allowedHosts` or `allowedNetworks` is not a
+ * list of strings, or a network is not in CIDR notation
  */
 export function checkOutboundPolicy(policy: OutboundPolicy = {}): void {
-  if (policy.allowedNetworks === undefined) {
-    return;
+  for (const name of ["protocols", "allowedHosts", "allowedNetworks"] as const) {
+    const list: unknown = policy[name];
+    if (list !== undefined && !(Array.isArray(list) && list.every(entry => typeof entry === "string"))) {
+      throw new OutboundError("POLICY_INVALID", `Invalid ${name}: a list of strings is expected`);
+    }
   }
-  if (!Array.isArray(policy.allowedNetworks)) {
-    throw new OutboundError("POLICY_INVALID", `Invalid network '${policy.allowedNetworks}' in allowedNetworks`);
-  }
-  policy.allowedNetworks.forEach(parseNetwork);
+  policy.allowedNetworks?.forEach(parseNetwork);
 }
 
 /**

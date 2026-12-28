@@ -108,6 +108,10 @@ class OutboundTest {
       "::a9fe:a9fe",
       "::ffff:0:127.0.0.1",
       "::ffff:0:a9fe:a9fe",
+      "192.88.99.1",
+      "100::1",
+      "3fff::1",
+      "5f00::1",
       "64:ff9b::7f00:1",
       "2002:7f00:1::",
       "fd00::1",
@@ -156,8 +160,16 @@ class OutboundTest {
     }
     checkOutboundPolicy({});
     checkOutboundPolicy({ allowedNetworks: ["10.0.0.0/8", "fd00::/8", "10.1.2.3", "0.0.0.0/0"] });
-    assert.throws(() => checkOutboundPolicy({ allowedNetworks: <any>"10.0.0.0/8" }), /Invalid network/);
-    assert.throws(() => checkOutboundPolicy({ allowedNetworks: <any>[8] }), /Invalid network/);
+    checkOutboundPolicy({ protocols: ["http:"], allowedHosts: ["*.example.com"], allowedNetworks: [] });
+    for (const name of ["protocols", "allowedHosts", "allowedNetworks"]) {
+      for (const list of ["10.0.0.0/8", [8], null, new Set(["10.0.0.0/8"]), {}]) {
+        assert.throws(
+          () => checkOutboundPolicy({ [name]: <any>list }),
+          (err: any) => err.code === "POLICY_INVALID" && err.message.includes(name),
+          name
+        );
+      }
+    }
   }
 
   @test
@@ -261,6 +273,7 @@ class OutboundTest {
       const refused = addresses.find(address => address !== "8.8.8.8");
       assert.strictEqual(error.address, refused);
       assert.ok(!refused || !error.message.includes(refused), error.message);
+      assert.ok(!refused || !JSON.stringify(error).includes(refused), "the address is not serialized");
     }
     assert.strictEqual(this.hits.length, 0);
     // The name is resolved once: the connection uses the address that was checked

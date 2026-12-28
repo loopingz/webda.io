@@ -30,17 +30,22 @@ import { useRouter } from "../rest/hooks.js";
 import { useCore } from "../core/hooks.js";
 import type { Core } from "../core/core.js";
 import { runWithContext } from "../contexts/execution.js";
-import { readFileSync, existsSync, mkdirSync } from "node:fs";
+import { type CertificateCheck, endCertifiedSessions, setCertificateCheck } from "../session/live.js";
+import { readFileSync, existsSync, mkdirSync, unwatchFile, watchFile } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { AsyncResource } from "node:async_hooks";
 import { installProcessErrorHandlers, type UnhandledRejectionPolicy } from "./processerrors.js";
 import { join } from "node:path";
 import { X509Certificate } from "node:crypto";
-import type { TLSSocket } from "node:tls";
+import { createSecureContext } from "node:tls";
+import type { SecureContextOptions, Server as TlsServer, TLSSocket } from "node:tls";
 import {
   type ClientCertificate,
   type ClientCertificateHeaderFormat,
+  getCertificateIssuers,
   parseClientCertificateHeader,
+  parseClientCertificateIssuers,
+  parsePemCertificates,
   toClientCertificate
 } from "../contexts/clientcertificate.js";
 
@@ -259,6 +264,13 @@ export class HttpServerParameters extends ServiceParameters {
    */
   clientCa?: string | string[];
   /**
+   * Certificate revocation list file(s) (PEM) of the CAs of `clientCa`: a certificate they revoke is not verified, and
+   * refused with `clientAuth: "require"`. They are read again when a file changes.
+   *
+   * Every CA of a chain needs its own list, the intermediate ones included, and an outdated list verifies nothing
+   */
+  clientCrl?: string | string[];
+  /**
    * Client certificate request on the TLS port: "none" does not ask for one, "optional" asks and accepts clients
    * without one or with an unverified one (see ClientCertificate.verified), "require" refuses the TLS handshake of
    * clients without a certificate signed by `clientCa`
@@ -269,7 +281,8 @@ export class HttpServerParameters extends ServiceParameters {
   /**
    * Header carrying the client certificate verified by a reverse proxy, disabled when undefined
    *
-   * Only accepted from `trustedProxies`: a request carrying it from another source is refused (400)
+   * Only accepted from `trustedProxies`: a request carrying it from another source, or more than once, is refused (400).
+   * The proxy must remove the header sent by the client
    *
    * @example "x-forwarded-tls-client-cert" (Traefik), "x-ssl-client-cert" (nginx), "x-forwarded-client-cert" (Envoy)
    */
@@ -401,6 +414,23 @@ export class HttpServer<
   protected subnetChecker: (address: string) => boolean;
   /** Whether this server uses HTTP/2 */
   protected isHttp2 = false;
+  /** Options of the TLS server, to give it a new `clientCrl` */
+  protected tlsOptions?: SecureContextOptions;
+  /**
+   * How often the files of `clientCrl` are looked at, in milliseconds. Their dates are read: a file that a volume
+   * replaces through a link is seen too
+   */
+  protected static crlInterval = 10000;
+  /** Files of `clientCrl` being watched */
+  protected crlFiles: string[] = [];
+  /** Open TLS connections, when there is a `clientCrl` */
+  protected tlsSockets: Set<TLSSocket> = new Set();
+  /** Connections whose certificate was checked with a previous `clientCrl` */
+  private outdatedSockets = new WeakSet<Socket>();
+  /** Check of the certificates presented on the connections, with the current `clientCrl` */
+  private certificateCheck: CertificateCheck = { outdated: false };
+  /** Connections taken over by an upgrade, a WebSocket for instance */
+  private upgradedSockets = new WeakSet<Socket>();
   /**
    * Extra request handlers — matched first, before the default web request
    * pipeline. Used to plug in alternate wire protocols (gRPC) that share the
@@ -870,6 +900,7 @@ export class HttpServer<
           shouldUpgradeCallback,
           ...this.getClientAuthOptions(params)
         };
+        this.tlsOptions = tlsOptions;
         let tlsServer: Server | Http2SecureServer;
         if (params.http2 !== false) {
           this.isHttp2 = true;
@@ -882,10 +913,11 @@ export class HttpServer<
         } else {
           tlsServer = createHttpsServer(tlsOptions, (req, res) => this.onRequest(req, res));
         }
+        this.watchClientCrl(tlsServer, params);
         this.redirectPlainHttp(tlsServer);
         this.server = tlsServer;
-      } else if (params.clientCa || (params.clientAuth ?? "none") !== "none") {
-        throw new Error("clientCa/clientAuth require TLS: set key and cert (or autoTls)");
+      } else if (params.clientCa || params.clientCrl || (params.clientAuth ?? "none") !== "none") {
+        throw new Error("clientCa/clientCrl/clientAuth require TLS: set key and cert (or autoTls)");
       } else if (params.h2c) {
         // Prior-knowledge HTTP/2 cleartext — for gRPC clients without TLS.
         this.isHttp2 = true;
@@ -960,11 +992,15 @@ export class HttpServer<
    */
   protected getClientAuthOptions(params: HttpServerParameters): {
     ca?: Buffer[];
+    crl?: string[];
     requestCert?: boolean;
     rejectUnauthorized?: boolean;
   } {
     const clientAuth = params.clientAuth ?? (params.clientCa ? "optional" : "none");
     if (clientAuth === "none") {
+      if (params.clientCrl) {
+        throw new Error("clientCrl requires clientCa, with a clientAuth that requests a certificate");
+      }
       return {};
     }
     if (!params.clientCa) {
@@ -973,10 +1009,112 @@ export class HttpServer<
     const files = Array.isArray(params.clientCa) ? params.clientCa : [params.clientCa];
     return {
       ca: files.map(file => readFileSync(file)),
+      ...(params.clientCrl ? { crl: this.readClientCrl(params) } : {}),
       requestCert: true,
       rejectUnauthorized: clientAuth === "require"
     };
   }
+
+  /**
+   * Get the certificates of the CAs that verify the client certificates of this server
+   * @returns the certificates of `clientCa`, none when no client certificate is requested
+   * @throws Error when a file cannot be read
+   */
+  getClientAuthorities(): X509Certificate[] {
+    const { clientCa, clientAuth } = this.parameters;
+    if (!clientCa || clientAuth === "none") {
+      return [];
+    }
+    return [clientCa].flat().flatMap(file => parsePemCertificates(readFileSync(file, "utf-8")));
+  }
+
+  /**
+   * Read the revocation lists of `clientCrl`
+   * @param params - the server parameters
+   * @returns the lists, one by entry: Node.js only reads the first one of each entry
+   * @throws Error when a file has no list, or a malformed or incomplete one
+   */
+  protected readClientCrl(params: Pick<HttpServerParameters, "clientCrl">): string[] {
+    const crl = [params.clientCrl!].flat().flatMap(file => {
+      const content = readFileSync(file, "utf-8");
+      const lists = content.match(/-----BEGIN X509 CRL-----[^-]+-----END X509 CRL-----/g);
+      if (!lists) {
+        throw new Error(`clientCrl ${file} has no PEM revocation list`);
+      }
+      // Without its list, no certificate of a CA is verified
+      if (/-----|-\s*$/.test(content.replace(/-----BEGIN ([^-]+)-----[^-]+-----END \1-----/g, ""))) {
+        throw new Error(`clientCrl ${file} is incomplete`);
+      }
+      return [...lists];
+    });
+    createSecureContext({ crl });
+    return crl;
+  }
+
+  /**
+   * Read the revocation lists again when their files change
+   * @param server - the TLS server
+   * @param params - the server parameters
+   */
+  protected watchClientCrl(server: Server | Http2SecureServer, params: HttpServerParameters): void {
+    this.unwatchClientCrl();
+    if (!params.clientCrl) {
+      return;
+    }
+    server.on("secureConnection", (socket: TLSSocket) => {
+      this.tlsSockets.add(socket);
+      socket.once("close", () => this.tlsSockets.delete(socket));
+    });
+    // An upgrade listener of its own would accept the upgrades that nobody handles: it comes with the first real one
+    const onListener = (event: string | symbol) => {
+      if (event === "upgrade") {
+        server.off("newListener", onListener);
+        server.on("upgrade", (_req, socket: Socket) => this.upgradedSockets.add(socket));
+      }
+    };
+    server.on("newListener", onListener);
+    this.crlFiles = [params.clientCrl].flat();
+    const options = { interval: HttpServer.crlInterval, persistent: false };
+    this.crlFiles.forEach(file => watchFile(file, options, this.reloadClientCrl));
+  }
+
+  /** Stop watching the files of `clientCrl` */
+  protected unwatchClientCrl(): void {
+    this.crlFiles.forEach(file => unwatchFile(file, this.reloadClientCrl));
+    this.crlFiles = [];
+  }
+
+  /**
+   * Read `clientCrl` again and apply it to the server. The TLS sessions made before cannot be resumed, and the open
+   * connections that presented a certificate are closed: at once for a WebSocket or a stream that watches its session,
+   * after their current request for the others. Files that cannot be read, or that have the same lists, change nothing
+   */
+  protected reloadClientCrl = (): void => {
+    try {
+      const crl = this.readClientCrl(this.parameters);
+      // A file written again with the same lists, or whose mode changed
+      if (JSON.stringify(crl) === JSON.stringify(this.tlsOptions?.crl)) {
+        return;
+      }
+      const tlsOptions = { ...this.tlsOptions, crl };
+      (this.server as unknown as TlsServer).setSecureContext(tlsOptions);
+      this.tlsOptions = tlsOptions;
+    } catch (err) {
+      this.log("ERROR", "Cannot read clientCrl again, keeping the previous lists:", err?.message);
+      return;
+    }
+    this.log("INFO", "clientCrl read again");
+    this.tlsSockets.forEach(socket => {
+      this.outdatedSockets.add(socket);
+      if (this.upgradedSockets.has(socket) && socket.getPeerCertificate()?.raw) {
+        socket.destroy();
+      }
+    });
+    endCertifiedSessions(this.certificateCheck);
+    this.certificateCheck = { outdated: false };
+    this.sessions.forEach(session => session.close());
+    (this.server as Server).closeIdleConnections?.();
+  };
 
   /**
    * Client certificate of a request: forwarded by a trusted proxy in `clientCertHeader`, or presented on the TLS
@@ -986,7 +1124,9 @@ export class HttpServer<
    * proxy's own (re-encrypted backend connection), never the client's
    * @param req - the incoming message
    * @returns the certificate, undefined when none was presented
-   * @throws WebdaError.BadRequest when `clientCertHeader` comes from a source that is not a trusted proxy
+   * @throws WebdaError.BadRequest when `clientCertHeader` comes from a source that is not a trusted proxy, or more than
+   * once
+   * @throws WebdaError.HttpError 421 when the certificate has to be checked again on another connection
    */
   extractClientCertificate(req: IncomingMessage): ClientCertificate | undefined {
     const header = this.parameters.clientCertHeader?.toLowerCase();
@@ -997,14 +1137,32 @@ export class HttpServer<
         this.log("WARN", `${header} header set from an unknown source: ${req.socket?.remoteAddress}`);
         throw new WebdaError.BadRequest(`${header} header set from an unknown source`);
       }
-      const value = Array.isArray(forwarded) ? forwarded[forwarded.length - 1] : forwarded;
+      const format = this.parameters.clientCertHeaderFormat;
+      const value = [forwarded].flat().join(",");
+      // Node.js joins the values of a header sent twice, a proxy can do it too: one of them comes from the client. The
+      // other formats have commas of their own
+      const names = (req.rawHeaders ?? []).filter((name, i) => i % 2 === 0 && name.toLowerCase() === header);
+      if (names.length > 1 || Array.isArray(forwarded) || (format === "pem-urlencoded" && value.includes(","))) {
+        this.log("WARN", `${header} header sent more than once: the proxy must remove the one of the client`);
+        throw new WebdaError.BadRequest(`${header} header sent more than once`);
+      }
+      let x509: X509Certificate | undefined;
       try {
-        const x509 = parseClientCertificateHeader(value, this.parameters.clientCertHeaderFormat);
-        return x509 ? toClientCertificate(x509, true, "proxy") : undefined;
+        x509 = parseClientCertificateHeader(value, format);
       } catch (err) {
         this.log("WARN", `Cannot parse the client certificate of ${header}`, err?.message);
+      }
+      if (!x509) {
         return undefined;
       }
+      const issuers = parseClientCertificateIssuers(value, format);
+      // A comma separates the certificates of a chain, or the values that a proxy joined
+      const isList = format !== "xfcc" && decodeURIComponent(value).includes(",");
+      if (isList && !getCertificateIssuers(x509, issuers.slice(0, 1)).length) {
+        this.log("WARN", `${header} is not a certificate chain: the proxy must remove the one of the client`);
+        throw new WebdaError.BadRequest(`${header} header is not a certificate chain`);
+      }
+      return toClientCertificate(x509, true, "proxy", issuers);
     }
     if (trusted) {
       return undefined;
@@ -1013,11 +1171,21 @@ export class HttpServer<
     if (typeof socket?.getPeerCertificate !== "function") {
       return undefined;
     }
-    const peer = socket.getPeerCertificate(false);
+    const peer = socket.getPeerCertificate(true);
     if (!peer?.raw) {
       return undefined;
     }
-    return toClientCertificate(new X509Certificate(peer.raw), socket.authorized === true, "tls");
+    if (this.outdatedSockets.has(socket)) {
+      throw new WebdaError.HttpError("The client certificate must be presented again on a new connection", 421);
+    }
+    const issuers: X509Certificate[] = [];
+    // A root is its own issuer
+    for (let c = peer; c.issuerCertificate?.raw && c.issuerCertificate !== c; c = c.issuerCertificate) {
+      issuers.push(new X509Certificate(c.issuerCertificate.raw));
+    }
+    const certificate = toClientCertificate(new X509Certificate(peer.raw), socket.authorized === true, "tls", issuers);
+    setCertificateCheck(certificate, this.certificateCheck);
+    return certificate;
   }
 
   /**
@@ -1193,6 +1361,7 @@ export class HttpServer<
   /** @override */
   async stop(): Promise<void> {
     await super.stop();
+    this.unwatchClientCrl();
     await this.closeServer();
     // Settle the pending serve() promises
     for (const resolve of this.serving) {
@@ -1272,8 +1441,9 @@ export class HttpServer<
     try {
       httpContext = this.getHttpContext(req);
     } catch (err) {
-      if (err instanceof WebdaError.BadRequest) {
-        res?.writeHead(400);
+      if (err instanceof WebdaError.HttpError) {
+        const status = err.getResponseCode();
+        res?.writeHead(status, status === 421 ? { Connection: "close" } : {});
         return;
       }
       throw err;

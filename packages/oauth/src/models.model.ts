@@ -31,6 +31,10 @@ export interface GrantIdentity {
    * MFA verifications
    */
   mfaVerifications?: Record<string, MfaVerification>;
+  /** Time of the login of the session that consented (ms) */
+  authAt?: number;
+  /** Time of the consent (ms) */
+  consentedAt?: number;
 }
 
 /**

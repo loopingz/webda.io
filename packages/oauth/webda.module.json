@@ -326,6 +326,14 @@
                   },
                   "type": "array"
                 },
+                "authAt": {
+                  "description": "Time of the login of the session that consented (ms)",
+                  "type": "number"
+                },
+                "consentedAt": {
+                  "description": "Time of the consent (ms)",
+                  "type": "number"
+                },
                 "identId": {
                   "description": "Ident ID",
                   "type": "string"
@@ -482,6 +490,14 @@
                   },
                   "type": "array"
                 },
+                "authAt": {
+                  "description": "Time of the login of the session that consented (ms)",
+                  "type": "number"
+                },
+                "consentedAt": {
+                  "description": "Time of the consent (ms)",
+                  "type": "number"
+                },
                 "identId": {
                   "description": "Ident ID",
                   "type": "string"
@@ -637,6 +653,14 @@
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "authAt": {
+                  "description": "Time of the login of the session that consented (ms)",
+                  "type": "number"
+                },
+                "consentedAt": {
+                  "description": "Time of the consent (ms)",
+                  "type": "number"
                 },
                 "identId": {
                   "description": "Ident ID",
@@ -874,6 +898,14 @@
                   },
                   "type": "array"
                 },
+                "authAt": {
+                  "description": "Time of the login of the session that consented (ms)",
+                  "type": "number"
+                },
+                "consentedAt": {
+                  "description": "Time of the consent (ms)",
+                  "type": "number"
+                },
                 "identId": {
                   "description": "Ident ID",
                   "type": "string"
@@ -1044,6 +1076,14 @@
                   },
                   "type": "array"
                 },
+                "authAt": {
+                  "description": "Time of the login of the session that consented (ms)",
+                  "type": "number"
+                },
+                "consentedAt": {
+                  "description": "Time of the consent (ms)",
+                  "type": "number"
+                },
                 "identId": {
                   "description": "Ident ID",
                   "type": "string"
@@ -1213,6 +1253,14 @@
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "authAt": {
+                  "description": "Time of the login of the session that consented (ms)",
+                  "type": "number"
+                },
+                "consentedAt": {
+                  "description": "Time of the consent (ms)",
+                  "type": "number"
                 },
                 "identId": {
                   "description": "Ident ID",

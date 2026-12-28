@@ -424,6 +424,8 @@ class ConsentTest extends OAuthTest {
   async codeCarriesTheGrantedScopeAndIdentity() {
     const b = await this.browser();
     await this.login(b, "u1");
+    const authAt = Date.now() - 60_000;
+    b.ctx.getSession().authAt = authAt;
     const challenge = (await this.authorize(b, { scope: "Task.*" })).ctx.parameter("code_challenge");
     const { csrf } = await this.op(b, "OAuth.Consent.Get");
     const { redirect } = await this.op(b, "OAuth.Consent.Decide", {
@@ -438,12 +440,15 @@ class ConsentTest extends OAuthTest {
     assert.strictEqual(stored.clientId, "app");
     assert.strictEqual(stored.redirectUri, "http://127.0.0.1:1234/callback");
     assert.strictEqual(stored.codeChallenge, challenge);
-    assert.deepStrictEqual(stored.identity, {
+    const { consentedAt, ...identity } = stored.identity;
+    assert.ok(consentedAt! > authAt && consentedAt! <= Date.now());
+    assert.deepStrictEqual(identity, {
       userId: "u1",
       identId: "u1@email",
       provider: "email",
       amr: ["pwd"],
-      mfa: "none"
+      mfa: "none",
+      authAt
     });
     const ttl = stored.expiresAt - Date.now();
     assert.ok(ttl > 55000 && ttl <= 60000, String(ttl));

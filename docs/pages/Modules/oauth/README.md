@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/oauth"
 ---
+
 # oauth
 
 <!-- webda-video:webda-oauth -->
+
 [![Webda OAuth](https://i.ytimg.com/vi/Yj9oue04LbM/hqdefault.jpg)](https://www.youtube.com/watch?v=Yj9oue04LbM)
 <!-- /webda-video -->
 
@@ -67,6 +69,11 @@ deployment; the access tokens then carry it as `iss` with the `at+jwt` type.
 
 ## Consent
 
+- A consent holds until its code is exchanged only if nothing changed since: when the tokens of the user were revoked
+  after the consent, or the password was changed after the login it was given with, the token endpoint answers
+  `invalid_grant` for the authorization code or the approved device code. `TokenService` keeps the revocation of a
+  user at least `codeTtl` and `deviceCodeTtl` seconds for that; with several applications sharing the same stores,
+  the one that revokes should run the `OAuthServer` too, or have a `TokenService.accessTtl` at least as long.
 - The operations a request names (`Task.*`, `Task.Get`) are ticked on the consent page. A request for everything
   (`*`) lists every operation the user can call with none ticked: the user chooses.
 - A remembered consent (`rememberConsent`) answers a later request without showing the page only when the code goes

@@ -431,6 +431,11 @@ device flow client in every application and answered a remembered consent withou
   the consent page comes back with the operations already allowed, and `prompt=none` answers `consent_required`.
   Clients with an `https` redirect URI are not asked again.
 
+- **A consent ends with the login it was given with**: an authorization code or an approved device code not exchanged
+  yet gives `invalid_grant` once the tokens of the user are revoked or the password is changed. The codes stored by an
+  earlier version have no consent time: they are refused if the user has a password or a recent revocation, start the
+  login again.
+
 See [@webda/oauth](../Modules/oauth/README.md#issuer).
 
 ## Node.js

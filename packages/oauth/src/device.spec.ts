@@ -5,6 +5,8 @@ import {
   HttpContext,
   RefreshToken,
   registerProtectedResource,
+  registerUserResolver,
+  RevokedAccess,
   unregisterProtectedResource,
   useService
 } from "@webda/core";
@@ -21,6 +23,8 @@ class DeviceFlowTest extends OAuthTest {
     await super.beforeEach();
     registerTestOperations();
     for await (const d of OAuthDeviceCode.iterate("userCode != ''", [])) await d.ref().delete();
+    for await (const t of RefreshToken.iterate("userId = 'u1'", [])) await t.ref().delete();
+    for await (const r of RevokedAccess.iterate("key = 'user:u1'", [])) await r.ref().delete();
     for await (const g of OAuthGrant.iterate("uuid != ''", [])) await g.ref().delete();
     useService<any>("OAuthServer").lookupFailures.clear();
   }
@@ -522,6 +526,75 @@ class DeviceFlowTest extends OAuthTest {
     await OAuthDeviceCode.ref(start.body.user_code.replace("-", "")).delete();
     const gone = await this.op(b, "OAuth.Consent.Get");
     assert.deepStrictEqual(gone.device, { userCode: start.body.user_code });
+  }
+
+  /**
+   * Poll an approved device code and check that it gives nothing any more
+   * @param code - device_code
+   */
+  async assertRevoked(code: string): Promise<void> {
+    await this.advancePoll(code);
+    const res = await this.poll(code);
+    assert.strictEqual(res.status, 400, JSON.stringify(res.body));
+    assert.strictEqual(res.body.error, "invalid_grant");
+    assert.strictEqual(res.body.access_token, undefined);
+    // Nothing usable is left behind
+    assert.strictEqual((await RefreshToken.query("userId = 'u1' AND revokedAt IS NULL")).results.length, 0);
+  }
+
+  @test
+  async approvedDeviceEndsWithTheRevocationOfTheUser() {
+    const tokens = useService("TokenService");
+    await tokens.revokeUser("u1");
+    const code = await this.approved("Task.* offline_access", ["Task.Get"]);
+    const consentedAt = (await OAuthDeviceCode.query("status = 'approved'")).results[0].identity!.consentedAt!;
+    // The tokens of the user are revoked a moment after the consent
+    const spy = vi.spyOn(Date, "now").mockReturnValue(consentedAt + 1000);
+    try {
+      await tokens.revokeUser("u1");
+    } finally {
+      spy.mockRestore();
+    }
+    // The entry outlives the approved codes
+    const entry = await RevokedAccess.ref({ key: "user:u1" } as any).get();
+    assert.ok(entry.expiresAt >= consentedAt + 600 * 1000);
+    await this.assertRevoked(code);
+    // A consent given after the revocation holds
+    await RevokedAccess.ref({ key: "user:u1" } as any).delete();
+    (tokens as any).revocationHits.clear();
+    const later = await this.approved("Task.*", ["Task.Get"]);
+    await this.advancePoll(later);
+    assert.strictEqual((await this.poll(later)).status, 200);
+  }
+
+  @test
+  async approvedDeviceEndsWithThePasswordChange() {
+    const code = await this.approved("Task.* offline_access", ["Task.Get"]);
+    registerUserResolver({ resolve: async () => ({ password: { changedAt: Date.now() + 1000 } }) } as any);
+    try {
+      await this.assertRevoked(code);
+    } finally {
+      registerUserResolver(undefined);
+    }
+  }
+
+  @test
+  async approvedDeviceIsRefusedWhenTheUserCannotBeRead() {
+    const code = await this.approved("Task.* offline_access", ["Task.Get"]);
+    await this.advancePoll(code);
+    registerUserResolver({
+      resolve: async () => {
+        throw new Error("store down");
+      }
+    } as any);
+    try {
+      const res = await this.poll(code);
+      assert.strictEqual(res.status, 500, JSON.stringify(res.body));
+      assert.strictEqual(res.body.access_token, undefined);
+    } finally {
+      registerUserResolver(undefined);
+    }
+    assert.strictEqual((await RefreshToken.query("userId = 'u1' AND revokedAt IS NULL")).results.length, 0);
   }
 
   @test

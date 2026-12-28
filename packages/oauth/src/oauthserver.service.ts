@@ -290,7 +290,9 @@ function identityOf(session: Session): GrantIdentity {
     ...(session.mfaVerifications && Object.keys(session.mfaVerifications).length > 0
       ? { mfaVerifications: session.mfaVerifications }
       : {}),
-    mfa: session.mfa ?? "none"
+    mfa: session.mfa ?? "none",
+    ...(session.authAt !== undefined ? { authAt: session.authAt } : {}),
+    consentedAt: Date.now()
   };
 }
 
@@ -365,6 +367,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     if (!this.parameters.issuer) {
       this.log("WARN", `${this.getName()}: 'issuer' is not set, only the requests to a loopback host are answered`);
     }
+    this.tokenService().keepUserRevocations(Math.max(this.parameters.codeTtl, this.parameters.deviceCodeTtl));
     const sweep = () => this.sweep().catch(err => this.log("WARN", "OAuth sweep failed", err));
     await sweep();
     this.sweepTimer = setInterval(sweep, this.parameters.codeTtl * 10 * 1000);
@@ -1690,7 +1693,8 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
   }
 
   /**
-   * Issue the tokens of a new family for a consented identity
+   * Issue the tokens of a new family for a consented identity, unless the user revoked the tokens or changed the
+   * password since the consent
    * @param identity - identity captured at consent
    * @param clientId - client
    * @param scope - granted scope
@@ -1700,6 +1704,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
    * @param options.resources - other resources the family may mint access tokens for (RFC 8707 §2.2)
    * @param options.audience - audience of this access token when it is one of `resources`
    * @returns the family and the response
+   * @throws OAuthError `invalid_grant` when the consent does not hold any more
    */
   protected async issueTokens(
     identity: GrantIdentity,
@@ -1723,6 +1728,14 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
       accessTtl: this.parameters.accessTtl,
       refreshTtl: this.parameters.refreshTtl
     });
+    // Checked once the tokens are stored: a revocation either finds them or is seen here
+    let revoked = true;
+    try {
+      revoked = await this.tokenService().isGrantRevoked(identity.userId, identity.consentedAt, identity.authAt);
+    } finally {
+      if (revoked) await this.tokenService().revokeFamily(tokens.family);
+    }
+    if (revoked) throw new OAuthError("invalid_grant", "The authorization was revoked");
     if (clientId.startsWith(REGISTERED_PREFIX)) await this.touchRegisteredClient(clientId);
     return { family: tokens.family, response: await this.tokenResponse(tokens, scope) };
   }

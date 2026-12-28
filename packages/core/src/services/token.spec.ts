@@ -5,7 +5,7 @@ import { Session } from "../session/session.js";
 import { InvalidTarget, toIssuedTokens, TokenInvalid, TokenService } from "./token.service.js";
 import { RefreshToken } from "../models/refreshtoken.model.js";
 import { RevokedAccess } from "../models/revokedaccess.model.js";
-import { useService } from "../core/hooks.js";
+import { registerUserResolver, useService } from "../core/hooks.js";
 import { useCrypto } from "./cryptoservice.service.js";
 import { InvalidScope } from "../session/scope.js";
 import { listOperationAuthorizers } from "../core/operations.js";
@@ -278,6 +278,35 @@ class TokenServiceTest extends WebdaApplicationTest {
     await this.service.revokeUser("u1");
     await assert.rejects(() => this.service.refresh(a.refreshToken), TokenInvalid);
     await assert.rejects(() => this.service.refresh(b.refreshToken), TokenInvalid);
+  }
+
+  @test
+  async consentEndsWithARevocationOrAPasswordChange() {
+    const svc = this.service;
+    const now = Date.now();
+    assert.strictEqual(await svc.isGrantRevoked("consent1", now), false);
+    // Without the time of the consent, any revocation ends it
+    svc.keepUserRevocations(7200);
+    svc.keepUserRevocations(60);
+    await svc.revokeUser("consent1");
+    const entry = await RevokedAccess.ref({ key: "user:consent1" } as any).get();
+    assert.ok(entry.expiresAt >= now + 7100_000, "kept for the longest consent");
+    assert.strictEqual(await svc.isGrantRevoked("consent1"), true);
+    assert.strictEqual(await svc.isGrantRevoked("consent1", now - 1000), true);
+    assert.strictEqual(await svc.isGrantRevoked("consent1", now + 60_000), false);
+    await entry.ref().patch({ notBefore: null } as any);
+    assert.strictEqual(await svc.isGrantRevoked("consent1", now + 60_000), true);
+    registerUserResolver({ resolve: async () => ({ password: { changedAt: now } }) } as any);
+    try {
+      assert.strictEqual(await svc.isGrantRevoked("consent2", now), false);
+      assert.strictEqual(await svc.isGrantRevoked("consent2", now - 1), true);
+      // The login of the session counts, not only the consent
+      assert.strictEqual(await svc.isGrantRevoked("consent2", now + 1000, now - 1), true);
+      assert.strictEqual(await svc.isGrantRevoked("consent2"), true);
+    } finally {
+      (svc as any).userRevocationTtl = 0;
+      registerUserResolver(undefined);
+    }
   }
 
   @test

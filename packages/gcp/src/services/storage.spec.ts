@@ -124,10 +124,14 @@ class StorageTest extends WebdaApplicationTest {
     const url = await this.binary.getSignedUrlFromMap(<any>{ hash: file.hash }, 60, undefined);
     assert.ok(url.includes(this.binary._getKey(file.hash)));
 
-    // Clean usage for one object keeps the data
+    // The usage of an object that still links the content is kept
     await this.binary._cleanUsage(file.hash, user.getUUID(), "images", "Webda/User");
+    assert.strictEqual(await this.binary.getUsageCount(file.hash), 2);
+    // Removing the binary of one object keeps the data
+    await this.binary.delete(await User.ref(user.getUUID()).get(), "images", undefined);
     assert.strictEqual(await this.binary.getUsageCount(file.hash), 1);
-    // Clean the last usage removes the data
+    // Deleting the last object that uses it removes the data
+    await User.ref(user2.getUUID()).delete();
     await this.binary.cascadeDelete(<any>{ hash: file.hash }, user2.getUUID(), "images", "Webda/User");
     assert.strictEqual(await this.binary.getUsageCount(file.hash), 0);
     const [exists] = await this.binary.getStorageBucket().file(this.binary._getKey(file.hash)).exists();

@@ -26,6 +26,7 @@ import {
 } from "@webda/core";
 import { StorageFinder, Throttler } from "@webda/utils";
 import { GoogleAuth, PassThroughClient } from "google-auth-library";
+import { randomUUID } from "crypto";
 import { createReadStream } from "fs";
 import * as mime from "mime-types";
 import { Readable, Stream, Writable } from "node:stream";
@@ -563,7 +564,7 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
     // The identifier was never encoded in a legacy name: one that would name a key outside of the hash is ignored
     const legacyName = this.legacyUsageMarker(property, uuid);
     const legacy = this.isKeySuffix(legacyName) ? this._getKey(hash, legacyName) : undefined;
-    let files: File[] = (await this.getStorageBucket().getFiles({ prefix: this._getKey(hash, "") }))[0];
+    const files: File[] = (await this.getStorageBucket().getFiles({ prefix: this._getKey(hash, "") }))[0];
     const removed = new Set([marker]);
     // A legacy marker is shared by every model with this uuid and property: removed only when written for this model
     const legacyFile = files.find(f => f.name === legacy);
@@ -573,12 +574,103 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
         removed.add(legacyFile.name);
       }
     }
-    await Promise.all(files.filter(f => removed.has(f.name)).map(f => f.delete()));
-    // If no more usage, delete the data
-    files = files.filter(f => !removed.has(f.name));
-    if (files.length == 1) {
-      await Promise.all(files.map(f => f.delete()));
+    // The removal is a usage until the attribute is read: another removal does not delete the data meanwhile
+    const removal = this.usageMarker("removal", property, randomUUID());
+    await this.putMarker(hash, removal, model);
+    let linked = true;
+    try {
+      await Promise.all(files.filter(f => removed.has(f.name)).map(f => f.delete({ ignoreNotFound: true })));
+      linked = await this.isStoredLink(model, uuid, property, hash);
+    } finally {
+      if (linked) {
+        await this.putMarker(hash, this.usageMarker(model, property, uuid), model);
+      }
+      await this.getStorageBucket().file(this._getKey(hash, removal)).delete({ ignoreNotFound: true });
     }
+    if (!linked) {
+      await this.deleteUnusedData(hash);
+    }
+  }
+
+  /**
+   * Delete the data of a hash when it has no usage marker
+   *
+   * The state of the data is read before the markers and is a condition of the deletion: an object that starts to use
+   * the data writes its marker, then changes that state ({@link claimData}). Either its marker is seen here, or the
+   * bucket refuses the deletion.
+   * @param hash - the binary hash
+   */
+  protected async deleteUnusedData(hash: string): Promise<void> {
+    const data = this.getStorageBucket().file(this._getKey(hash));
+    try {
+      const [{ generation, metageneration }] = await data.getMetadata();
+      if ((await this.getUsageCount(hash)) > 0) {
+        return;
+      }
+      await data.delete(<any>{ ifGenerationMatch: generation, ifMetagenerationMatch: metageneration });
+    } catch (err: any) {
+      // Already deleted, or used since its state was read
+      if (err?.code !== 404 && err?.code !== 412) throw err;
+    }
+  }
+
+  /**
+   * Keep the data of a hash from a deletion that did not see the usage marker just written, see
+   * {@link deleteUnusedData}
+   * @param hash - the binary hash
+   * @returns false when there is no data
+   */
+  protected async claimData(hash: string): Promise<boolean> {
+    const data = this.getStorageBucket().file(this._getKey(hash));
+    try {
+      const [{ generation, metageneration }] = await data.getMetadata();
+      await data.setMetadata(
+        { metadata: { usedAt: new Date().toISOString() } },
+        { ifGenerationMatch: generation, ifMetagenerationMatch: metageneration }
+      );
+    } catch (err: any) {
+      if (err?.code === 404) return false;
+      if (err?.code !== 412) throw err;
+      // Changed since the marker was written: a deletion that did not see the marker is refused as well. Or deleted
+      return (await data.exists())[0];
+    }
+    return true;
+  }
+
+  /**
+   * Attach the data of a hash to an object: the usage marker first, then the data, then the attribute
+   * @param object - the object to attach the binary to
+   * @param property - the object property
+   * @param info - the binary information
+   * @param upload - store the data when it is missing
+   * @returns false when the data is missing and there is no `upload`: nothing is attached
+   */
+  protected async attach(
+    object: CoreModel,
+    property: string,
+    info: BinaryFileInfo,
+    upload?: () => Promise<unknown>
+  ): Promise<boolean> {
+    const hash = info.hash!;
+    const model = useModelId(object.constructor)!;
+    const marker = this.usageMarker(model, property, object.getUUID());
+    const claim = async () => {
+      await this.putMarker(hash, marker, model);
+      if (await this.claimData(hash)) return true;
+      await upload?.();
+      return upload !== undefined;
+    };
+    if (!(await claim())) {
+      return false;
+    }
+    await this.uploadSuccess(<any>object, property, info);
+    // The removal of a previous usage by the same attribute has the same marker
+    const [marked] = await this.getStorageBucket().file(this._getKey(hash, marker)).exists();
+    if (marked || (await claim())) {
+      return true;
+    }
+    await this.unlink(<any>object, property, hash);
+    return false;
   }
 
   /**
@@ -619,26 +711,16 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
 
     const hash = file.hash;
     if (!hash) throw new WebdaError.BadRequest("Binary file has no hash");
-    const upload = async () => {
-      // If data already exist no need to upload
-      if (await this.hasData(hash)) {
-        return;
-      }
-      await this.putContent(this.getContentUrl(this._getKey(hash)), await file.get(), {
+    await this.attach(object, property, file.toBinaryFileInfo(), async () =>
+      this.putContent(this.getContentUrl(this._getKey(hash)), await file.get(), {
         metadata: {
           ...file.metadata,
           proof: file.challenge!
         },
         contentLength: file.size,
         contentType: file.mimetype
-      });
-    };
-    await upload();
-    const model = useModelId(object.constructor)!;
-    await this.putMarker(hash, this.usageMarker(model, property, object.getUUID()), model);
-    // Unused until the marker was written, the data may have been removed since the first check
-    await upload();
-    await this.uploadSuccess(<any>object, property, file.toBinaryFileInfo());
+      })
+    );
   }
 
   /**
@@ -714,16 +796,15 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
       if (!this.isStoredSizeAllowed(data)) {
         throw new WebdaError.BadRequest("File too big");
       }
-      await this.putMarker(body.hash, this.usageMarker(model, property, uuid), model);
-      if (await this.hasData(body.hash)) {
-        await this.uploadSuccess(<any>object, property, {
-          hash: body.hash,
-          // The size of the stored object, not the announced one
-          size: Number(data.size ?? body.size),
-          name: body.name,
-          mimetype: body.mimetype || "application/octet-stream",
-          metadata: body.metadata ?? {}
-        });
+      const attached = await this.attach(object, property, {
+        hash: body.hash,
+        // The size of the stored object, not the announced one
+        size: Number(data.size ?? body.size),
+        name: body.name,
+        mimetype: body.mimetype || "application/octet-stream",
+        metadata: body.metadata ?? {}
+      });
+      if (attached) {
         return;
       }
     }
@@ -800,7 +881,11 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
    */
   async completeUpload(object: CoreModelWithBinary, property: string, hash: string): Promise<void> {
     hash = normalizeHash(hash);
-    if (this.isLinked(object, property, hash)) {
+    // A linked content that is missing is repaired by the upload
+    if (
+      this.isLinked(object, property, hash, await this.getStoredValue(object, property)) &&
+      (await this.hasData(hash))
+    ) {
       return;
     }
     const model = useModelId(object.constructor)!;
@@ -831,17 +916,16 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
     if (!this.isStoredSizeAllowed(data)) {
       await refuse("File too big");
     }
-    await this.putMarker(hash, this.usageMarker(model, property, object.getUUID()), model);
-    if (!(await this.hasData(hash))) {
-      throw new WebdaError.PreconditionFailed("Upload not found");
-    }
-    await this.uploadSuccess(object, property, {
+    const attached = await this.attach(<any>object, property, {
       hash,
       size: Number(data.size ?? pending.size),
       name: pending.name,
       mimetype: pending.mimetype || "application/octet-stream",
       metadata: pending.metadata ?? {}
     });
+    if (!attached) {
+      throw new WebdaError.PreconditionFailed("Upload not found");
+    }
     await marker.delete();
   }
 

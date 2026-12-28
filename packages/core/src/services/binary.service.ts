@@ -7,7 +7,7 @@ import * as WebdaError from "../errors/errors.js";
 import { Service } from "./service.js";
 import { NotEnumerable, streamToBuffer, FileSize } from "@webda/utils";
 import { useCore, useModelMetadata } from "../core/hooks.js";
-import { useApplication, useModelId } from "../application/hooks.js";
+import { useApplication, useModel, useModelId } from "../application/hooks.js";
 import { ServiceParameters } from "./serviceparameters.js";
 import { Counter } from "../metrics/metrics.js";
 import { IOperationContext } from "../contexts/icontext.js";
@@ -2039,6 +2039,50 @@ export abstract class BinaryService<
       // Not stored (yet): the in-memory value is the reference
     }
     return object?.[property];
+  }
+
+  /**
+   * Whether the stored object still links a binary, read after its usage marker was removed: the same content may have
+   * been attached again to the attribute
+   * @param model - the model identifier of the object
+   * @param uuid - the object uuid
+   * @param property - the property name
+   * @param hash - the binary hash
+   * @returns false when the object does not exist or is deleted, or its model is unknown
+   * @throws the error of the repository when the object cannot be read
+   */
+  protected async isStoredLink(model: string, uuid: string, property: string, hash: string): Promise<boolean> {
+    let ref: any;
+    try {
+      ref = (useModel(model) as any).ref(uuid);
+    } catch {
+      return false;
+    }
+    let object: any;
+    try {
+      object = await ref.get();
+    } catch (err) {
+      // Repositories signal a miss with untyped errors: ask them whether the object exists instead
+      if (await ref.exists()) throw err;
+    }
+    return !!object && !object.isDeleted?.() && this.isLinked(object, property, hash);
+  }
+
+  /**
+   * Remove the link to a binary whose content was removed while it was attached
+   * @param object - the target object
+   * @param property - the property name
+   * @param hash - the binary hash
+   */
+  protected async unlink(object: CoreModelWithBinary, property: string, hash: string): Promise<void> {
+    const value = await this.getStoredValue(object, property);
+    if (this.isLinked(object, property, hash, value)) {
+      await object.patch(<any>{
+        [property]: this.isCollection(object, property)
+          ? [...(value as BinaryFileInfo[])].filter(info => info.hash !== hash)
+          : undefined
+      });
+    }
   }
 
   /**

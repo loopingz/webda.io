@@ -19,7 +19,7 @@ import { KubernetesClusterService } from "../services/cluster.service.js";
 import { KubeRunner } from "../services/kuberunner.service.js";
 import { KubernetesStore } from "../stores/kubernetesstore.service.js";
 import { getKubernetesApiClient, type K8sConfiguration, type KubernetesParameters } from "../utils/client.js";
-import { CONTAINER_SECURITY_CONTEXT, looksLikeSecret, usesPodToken } from "../utils/podsecurity.js";
+import { KNATIVE_SECURITY_CONTEXT, looksLikeSecret, usesPodToken } from "../utils/podsecurity.js";
 
 /**
  * A traffic target of a Knative Service
@@ -371,7 +371,7 @@ export class KnativeDeployerParameters extends ServiceParameters implements Kube
    */
   automountServiceAccountToken?: boolean;
   /**
-   * Security context of the container, merged over the default one: user and group 1000, no root, no privilege
+   * Security context of the container, merged over the default one: user 1000, no root, no privilege
    * escalation, no capability and the `RuntimeDefault` seccomp profile
    *
    * Add `{ "readOnlyRootFilesystem": true }` when the application writes no file. Ignored on Cloud Run.
@@ -564,7 +564,7 @@ export function buildKnativeService(
   }
   if (!cloudRun) {
     // On the container: Knative refuses the security context of the pod by default
-    container.securityContext = deepMerge(CONTAINER_SECURITY_CONTEXT, params.securityContext);
+    container.securityContext = deepMerge(KNATIVE_SECURITY_CONTEXT, params.securityContext);
   } else if (params.securityContext) {
     warn("Cloud Run does not support 'securityContext': it runs the container in its own sandbox");
   }

@@ -68,7 +68,10 @@ class KubeRunnerTest extends WebdaApplicationTest {
     assert.deepStrictEqual(job.spec.template.spec.containers[0].env, envs);
     // Least privileges, with the token for an application using the API only
     const { securityContext, containers, automountServiceAccountToken } = job.spec.template.spec;
-    assert.deepStrictEqual({ ...securityContext, ...containers[0].securityContext }, CONTAINER_SECURITY_CONTEXT);
+    assert.deepStrictEqual(
+      { ...securityContext, ...containers[0].securityContext },
+      { ...CONTAINER_SECURITY_CONTEXT, fsGroup: 1000 }
+    );
     assert.strictEqual(automountServiceAccountToken, false);
     this.registerService(
       new KubernetesStore("k8s", new KubernetesStoreParameters().load({ group: "a.b", models: [] }))

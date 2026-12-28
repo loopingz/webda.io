@@ -53,7 +53,7 @@ class CronExporterTest extends WebdaApplicationTest {
       const pod = (YAMLUtils.parse(content) as any).spec.jobTemplate.spec.template.spec;
       assert.deepStrictEqual(
         { ...pod.securityContext, ...pod.containers[0].securityContext },
-        CONTAINER_SECURITY_CONTEXT
+        { ...CONTAINER_SECURITY_CONTEXT, fsGroup: 1000 }
       );
       assert.strictEqual(pod.automountServiceAccountToken, false);
       assert.strictEqual(pod.serviceAccountName, "default");

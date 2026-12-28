@@ -16,6 +16,12 @@ export const CONTAINER_SECURITY_CONTEXT = {
 };
 
 /**
+ * The same for a Knative Service: `runAsGroup` needs a feature flag of Knative (`kubernetes.podspec-securitycontext`), the
+ * group is the one of the user in the image
+ */
+export const KNATIVE_SECURITY_CONTEXT = (({ runAsGroup: _, ...context }) => context)(CONTAINER_SECURITY_CONTEXT);
+
+/**
  * Whether the application has services using the Kubernetes API with the token of its pod
  * @param types - the classes of these services
  * @returns true when one of them has no configuration of its own

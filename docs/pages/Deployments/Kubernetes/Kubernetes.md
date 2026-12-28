@@ -24,7 +24,7 @@ webda kubernetes cronExport [--template file] [--target ./crons] [--filenameTemp
   `resources.serviceAccount`, `resources.automountServiceAccountToken` and `env`. Quote the schedule, `"${cron.cron}"`:
   `*/5 * * * *` is not valid YAML without quotes.
 - The default template runs the job as the user 1000, not root, without privilege escalation nor capabilities, with the
-  `RuntimeDefault` seccomp profile. The token of the service account (`default` unless `--serviceAccount`) is only mounted
+  `RuntimeDefault` seccomp profile; volumes belong to the group 1000 (`fsGroup`). The token of the service account (`default` unless `--serviceAccount`) is only mounted
   when the application has a `KubernetesStore`, `KubernetesOperator`, `KubernetesClusterService` or `KubeRunner` service
   without a `config` of its own, or with `--automountServiceAccountToken`. For another user, a volume or a
   `readOnlyRootFilesystem`, use a template of your own: it is written as is, without these defaults.

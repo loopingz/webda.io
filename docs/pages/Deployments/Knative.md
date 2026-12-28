@@ -166,13 +166,16 @@ containers:
       capabilities: { drop: ["ALL"] }
       runAsNonRoot: true
       runAsUser: 1000
-      runAsGroup: 1000
       seccompProfile: { type: RuntimeDefault }
 ```
 
 - 1000 is the user `node` of the Node.js images, the base of `Webda/ContainerDeployer`. For an image with another user:
-  `"securityContext": { "runAsUser": 65532, "runAsGroup": 65532 }`. Each default can be replaced this way.
-- An application that writes in its own folder needs this folder to belong to the user, or a volume.
+  `"securityContext": { "runAsUser": 65532 }`. Each default can be replaced this way.
+- The group is the one of the user in the image: Knative accepts `runAsGroup`, and the `fsGroup` of the pod, only with its
+  [feature flag](https://knative.dev/docs/serving/configuration/feature-flags/) `kubernetes.podspec-securitycontext`.
+- An application that writes in its own folder needs this folder to belong to the user in the image, or an `emptyDir`
+  volume. A persistent volume needs its own feature flags, and the `fsGroup` one when it belongs to root:
+  `"template": { "spec": { "template": { "spec": { "securityContext": { "fsGroup": 1000 } } } } }`.
 - The root file system is writable, as an application can write temporary files. When yours does not, or when it has a
   volume for them, add `"securityContext": { "readOnlyRootFilesystem": true }`.
 - The token of the service account is only mounted when the application has a `KubernetesStore`, `KubernetesOperator`,

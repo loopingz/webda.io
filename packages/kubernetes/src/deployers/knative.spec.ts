@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { vi } from "vitest";
 import { FAKE_KUBECONFIG } from "../../test/fixture.js";
 import { KubernetesStore, KubernetesStoreParameters } from "../stores/kubernetesstore.service.js";
-import { CONTAINER_SECURITY_CONTEXT } from "../utils/podsecurity.js";
+import { KNATIVE_SECURITY_CONTEXT } from "../utils/podsecurity.js";
 import {
   buildKnativeService,
   buildKnativeTriggers,
@@ -150,7 +150,6 @@ class KnativeDeployerTest extends WebdaApplicationTest {
                   capabilities: { drop: ["ALL"] },
                   runAsNonRoot: true,
                   runAsUser: 1000,
-                  runAsGroup: 1000,
                   seccompProfile: { type: "RuntimeDefault" }
                 },
                 readinessProbe: { httpGet: { path: "/healthz" } }
@@ -228,7 +227,7 @@ class KnativeDeployerTest extends WebdaApplicationTest {
       ],
       envFrom: [{ secretRef: { name: "secrets" } }],
       resources: { limits: { cpu: "1" } },
-      securityContext: CONTAINER_SECURITY_CONTEXT,
+      securityContext: KNATIVE_SECURITY_CONTEXT,
       readinessProbe: { httpGet: { path: "/ready" } }
     });
     assert.strictEqual(manifest.spec.traffic.length, 2);
@@ -292,7 +291,7 @@ class KnativeDeployerTest extends WebdaApplicationTest {
     ).spec.template.spec;
     assert.ok(!("automountServiceAccountToken" in spec));
     assert.deepStrictEqual(spec.containers[0].securityContext, {
-      ...CONTAINER_SECURITY_CONTEXT,
+      ...KNATIVE_SECURITY_CONTEXT,
       runAsUser: 65532,
       readOnlyRootFilesystem: true,
       capabilities: { drop: ["ALL"], add: ["NET_BIND_SERVICE"] }

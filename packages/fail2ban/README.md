@@ -124,9 +124,13 @@ makes it send. A rule on something a third party can cause therefore lets it get
   everybody behind the address. The attempts are reserved before the provider is called and given back when it accepts
   the token: parallel tokens do not exceed the limit, and one more is refused while the others are checked. On a
   permanent ban they are counted for 30 days.
-- a provider that gives no verdict (unreachable, timeout, `429`, `5xx`) uses no attempt. The call is refused, and for two
-  seconds the instance refuses the other tokens of banned callers without calling the provider. A custom provider
-  reports it by throwing, or with the error code `network-error`, `timeout` or `internal-error`.
+- a token that is not a string or is longer than `maxTokenLength` of the `CaptchaService` (default `10000`) counts as a
+  refused one, and is not sent to the provider;
+- a provider that gives no verdict (unreachable, timeout, `429`, `5xx`) uses no attempt. The call is refused, and the
+  other tokens of the same client are refused for two seconds without calling the provider. The pause applies to all
+  the banned callers of the instance after failures of three distinct clients in a row, so one client cannot close the
+  CAPTCHA for the others; any verdict ends it. A custom provider reports a failure by throwing, or with the error code
+  `network-error`, `timeout` or `internal-error`.
 
 ## Storage
 
@@ -167,9 +171,9 @@ WebdaQL query on the session. They are served by the transports as any other:
 "Fail2Ban": { "type": "Webda/Fail2BanService", "operatorPermission": "roles CONTAINS 'admin'" }
 ```
 
-`ListBans` answers `{ "bans": [...] }`, and `Unban` takes the `key` of a ban (`ip:203.0.113.5`, `user:alice`). In memory with several
-instances, call it on each one. An operator behind a banned address is refused too: add the network of the operators to
-`allowIps`, or use a command.
+`ListBans` answers `{ "bans": [...] }`, and `Unban` takes the `key` of a ban (`ip:203.0.113.5`, `user:alice`). In
+memory with several instances, call it on each one. An operator behind a banned address is refused too: add the
+network of the operators to `allowIps`, or use a command.
 
 The commands run in their own process, so they cannot reach bans kept in the memory of a server: they say so and exit
 with `1`. With a store:

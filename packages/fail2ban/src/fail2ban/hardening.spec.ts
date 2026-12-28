@@ -839,11 +839,11 @@ class Fail2BanHardeningTest extends WebdaApplicationTest {
       });
       f2b.setCaptchaService(captcha);
       await f2b.ban(`ip:${ip}`, 600_000, "test", "captcha");
-      const internals = f2b as unknown as { captchaPausedUntil: number };
+      const internals = f2b as unknown as { captchaPausedUntil: number; captchaClientPauses: Map<string, number> };
       for (let i = 0; i < 10; i++) {
-        internals.captchaPausedUntil = 0;
+        internals.captchaClientPauses?.clear();
         assert.match(await this.attempt(f2b, ip, "good"), /CAPTCHA verification unavailable/, name);
-        assert.ok(internals.captchaPausedUntil > 0, name);
+        assert.ok(internals.captchaClientPauses.get(ip)! > 0, name);
       }
       assert.strictEqual(calls, 10, name);
       // During the pause nothing is sent to the provider, nor counted
@@ -855,6 +855,7 @@ class Fail2BanHardeningTest extends WebdaApplicationTest {
       assert.strictEqual(calls, 10, name);
       // Verdicts count, an unreadable request included
       internals.captchaPausedUntil = 0;
+      internals.captchaClientPauses.clear();
       for (const code of ["invalid-input-response", "timeout-or-duplicate", "http-400", "bad"]) {
         answer = unavailable(code);
         assert.match(await this.attempt(f2b, ip, "bad"), /CAPTCHA verification required/, code);
@@ -907,5 +908,156 @@ class Fail2BanHardeningTest extends WebdaApplicationTest {
   @test
   theBansAreNotExposedByTheDomain() {
     assert.strictEqual(isModelRestricted(Fail2BanEntry), true);
+  }
+
+  /**
+   * Start a service whose CAPTCHA provider answers as the token says: "good", "bad", or no verdict
+   * @param params - parameters of the service
+   * @returns the service and the tokens the provider received
+   */
+  async startWithProvider(params: any = {}) {
+    const { f2b } = await this.start(params);
+    const tokens: string[] = [];
+    const captcha = new CaptchaService("CaptchaService", CaptchaService.createConfiguration({ provider: "mock" }));
+    captcha.resolve();
+    captcha.registerProvider("mock", {
+      name: "mock",
+      async verify(token) {
+        tokens.push(token);
+        if (token !== "good" && token !== "bad") {
+          throw new Error("Provider down");
+        }
+        return { success: token === "good", provider: "mock" };
+      }
+    });
+    f2b.setCaptchaService(captcha);
+    return { f2b, tokens };
+  }
+
+  @test
+  async oneClientCannotCloseTheCaptchaForTheOthers() {
+    const { f2b, tokens } = await this.startWithProvider();
+    const internals = f2b as unknown as { captchaPausedUntil: number; captchaClientPauses: Map<string, number> };
+    const attacker = "203.0.113.90";
+    await f2b.ban(`ip:${attacker}`, 600_000, "test", "captcha");
+    for (let i = 0; i < 20; i++) {
+      internals.captchaClientPauses?.clear();
+      assert.match(await this.attempt(f2b, attacker, "fail"), /unavailable/);
+      const ip = `198.51.100.${i + 1}`;
+      await f2b.ban(`ip:${ip}`, 600_000, "test", "captcha");
+      assert.strictEqual(await this.attempt(f2b, ip, "good"), "allowed");
+    }
+    // Its own calls pause
+    internals.captchaClientPauses.set(attacker, Date.now() + 600_000);
+    const sent = tokens.length;
+    assert.match(await this.attempt(f2b, attacker, "good"), /unavailable/);
+    assert.strictEqual(tokens.length, sent);
+  }
+
+  @test
+  async failuresOfSeveralClientsInARowPauseEverybody() {
+    const { f2b, tokens } = await this.startWithProvider();
+    const internals = f2b as unknown as { captchaPausedUntil: number; captchaClientPauses: Map<string, number> };
+    const ips = [1, 2, 3, 4, 5].map(i => `203.0.113.${100 + i}`);
+    for (const ip of ips) {
+      await f2b.ban(`ip:${ip}`, 600_000, "test", "captcha");
+    }
+    const fail = async (ip: string) => {
+      internals.captchaClientPauses?.clear();
+      assert.match(await this.attempt(f2b, ip, "fail"), /unavailable/);
+    };
+    // The same clients again are not other clients, and a verdict starts the count again
+    for (const ip of [ips[0], ips[1], ips[0], ips[1]]) await fail(ip);
+    assert.strictEqual(internals.captchaPausedUntil, 0);
+    assert.match(await this.attempt(f2b, ips[3], "bad"), /required/);
+    await fail(ips[2]);
+    await fail(ips[0]);
+    assert.strictEqual(internals.captchaPausedUntil, 0);
+    await fail(ips[1]);
+    assert.ok(internals.captchaPausedUntil > 0);
+    internals.captchaPausedUntil = Date.now() + 600_000;
+    const sent = tokens.length;
+    assert.match(await this.attempt(f2b, ips[4], "good"), /unavailable/);
+    assert.strictEqual(tokens.length, sent);
+    // Once it is over, one client alone does not start it again
+    internals.captchaPausedUntil = 0;
+    for (let i = 0; i < 5; i++) await fail(ips[0]);
+    assert.strictEqual(internals.captchaPausedUntil, 0);
+  }
+
+  @test
+  async aVerdictEndsTheSharedPause() {
+    const { f2b } = await this.start();
+    const { answer } = this.captchaOf(f2b);
+    const internals = f2b as unknown as { captchaPausedUntil: number };
+    await f2b.ban("ip:203.0.113.110", 600_000, "test", "captcha");
+    // Sent before the pause, answered during it
+    const call = this.attempt(f2b, "203.0.113.110", "bad");
+    await answer("none");
+    internals.captchaPausedUntil = Date.now() + 600_000;
+    await answer("bad");
+    assert.match(await call, /required/);
+    assert.strictEqual(internals.captchaPausedUntil, 0);
+  }
+
+  @test
+  async thePausesOfTheClientsAreBounded() {
+    const { f2b } = await this.startWithProvider({ maxCacheEntries: 3 });
+    const internals = f2b as unknown as { captchaPausedUntil: number; captchaClientPauses: Map<string, number> };
+    internals.captchaClientPauses?.set("expired", 1);
+    for (let i = 1; i <= 6; i++) {
+      internals.captchaPausedUntil = 0;
+      await f2b.ban(`ip:203.0.113.${120 + i}`, 600_000, "test", "captcha");
+      assert.match(await this.attempt(f2b, `203.0.113.${120 + i}`, "fail"), /unavailable/);
+      assert.strictEqual(internals.captchaClientPauses.has("expired"), false);
+      assert.ok(internals.captchaClientPauses.size <= 3);
+    }
+    // A caller without address is told apart by the key of its ban
+    f2b.setKeyExtractor("device", () => "d1");
+    await f2b.ban("device:d1", 600_000, "test", "captcha");
+    internals.captchaPausedUntil = 0;
+    const context = new SimpleOperationContext();
+    await context.init();
+    await assert.rejects(
+      () => f2b.guardOperation(context, "Posts.Create", {} as any, { probe: false, input: { captchaToken: "fail" } }),
+      /unavailable/
+    );
+    assert.strictEqual(internals.captchaClientPauses.has("device:d1"), true);
+  }
+
+  @test
+  async aTokenThatIsNotOneIsRefusedAndCountedWithoutTheProvider() {
+    const { f2b, tokens } = await this.startWithProvider();
+    const internals = f2b as unknown as { captchaPausedUntil: number };
+    const attempt = async (ip: string, captchaToken: any) => {
+      const http = new HttpContext("test.webda.io", "POST", "/posts");
+      http.setClientIp(ip);
+      const context = await this.newWebContext(http);
+      return f2b
+        .guardOperation(context, "Posts.Create", {} as any, { probe: false, input: { captchaToken } })
+        .then(String, err => err.message);
+    };
+    let last = 130;
+    for (const token of ["x".repeat(10_001), 12, { a: 1 }, ["good"], true]) {
+      const ip = `203.0.113.${last++}`;
+      await f2b.ban(`ip:${ip}`, 600_000, "test", "captcha");
+      // A pause does not hide them, and they are not a verdict that ends it
+      const pause = Date.now() + 600_000;
+      for (let i = 0; i < 5; i++) {
+        internals.captchaPausedUntil = i % 2 ? pause : 0;
+        assert.match(await attempt(ip, token), /CAPTCHA verification required/);
+        assert.strictEqual(internals.captchaPausedUntil, i % 2 ? pause : 0);
+      }
+      internals.captchaPausedUntil = 0;
+      assert.match(await attempt(ip, "good"), /temporarily blocked/);
+    }
+    assert.deepStrictEqual(tokens, []);
+    // At the limit it is sent, and an empty value is no token
+    await f2b.ban("ip:203.0.113.150", 600_000, "test", "captcha");
+    for (const token of [null, "", " "]) {
+      for (let i = 0; i < 6; i++) assert.match(await attempt("203.0.113.150", token), /required/);
+    }
+    assert.match(await attempt("203.0.113.150", "x".repeat(10_000)), /unavailable/);
+    assert.strictEqual(tokens.length, 1);
   }
 }

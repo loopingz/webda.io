@@ -88,6 +88,12 @@ const PERMANENT_BAN_WINDOW_MS = 30 * 86_400_000;
 const CAPTCHA_PAUSE_MS = 2_000;
 
 /**
+ * Distinct clients whose tokens got no verdict in a row before the calls pause for everybody: one client can cause
+ * its own failures
+ */
+const CAPTCHA_PAUSE_CLIENTS = 3;
+
+/**
  * Configuration parameters for {@link Fail2BanService}
  */
 export class Fail2BanServiceParameters extends ServiceParameters {
@@ -231,8 +237,12 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   protected captchaOperationPatterns: RegExp[] = [];
   /** Matcher of the `allowIps` addresses and networks */
   protected allowedIp: (ip: string) => boolean = createSubnetChecker([]);
-  /** Time (ms) until which the CAPTCHA provider is not called to lift a ban */
+  /** Time (ms) until which the CAPTCHA provider is not called to lift a ban, for any client */
   protected captchaPausedUntil = 0;
+  /** Time (ms) until which it is not called for a client, after a failure of its own */
+  protected captchaClientPauses: Map<string, number> = new Map();
+  /** Clients that got no verdict since the last verdict or shared pause */
+  protected captchaFailedClients: Set<string> = new Set();
   /** Unsubscribe callbacks for core events */
   protected unsubscribers: Array<() => void> = [];
   /** Registered OperationAuthorizer callback */
@@ -594,17 +604,20 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
       if (!(await this.isLiftable(ban))) {
         this.rejectWithBan(context, ban, false);
       }
-      if (!(await this.captcha.extractToken(context, input))) {
+      const token = await this.captcha.extractToken(context, input);
+      if (token === undefined) {
         this.rejectWithBan(context, ban, true);
       }
-      if (Date.now() < this.captchaPausedUntil) {
+      const acceptable = this.captcha.isTokenAcceptable(token);
+      const client = this.extractClient(context) ?? key;
+      if (acceptable && Date.now() < Math.max(this.captchaPausedUntil, this.captchaClientPauses.get(client) ?? 0)) {
         this.rejectUnverified(context);
       }
       // Reserved before the provider is called, so parallel tokens cannot exceed the limit
       if ((await this.countCaptchaAttempt(ban, 1)) > this.parameters.maxCaptchaFailures) {
         this.rejectWithBan(context, ban, false);
       }
-      const verdict = await this.verifyCaptcha(context, input);
+      const verdict = acceptable && (await this.verifyCaptcha(context, client, input));
       if (verdict === false) {
         this.rejectWithBan(context, ban, true);
       }
@@ -623,26 +636,51 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   /**
    * Ask the CAPTCHA provider about the token of a banned caller, and pause the calls when it gives no verdict
    * @param context - request or operation context
+   * @param client - client the call is from
    * @param input - optional operation input payload
    * @returns whether the token is valid, undefined without a verdict
    */
   protected async verifyCaptcha(
     context: OperationContext | IWebContext,
+    client: string,
     input?: Record<string, unknown>
   ): Promise<boolean | undefined> {
     let reason: unknown;
     try {
       const result = await this.captcha.verifyContext(context, {}, undefined, input);
       if (!isCaptchaUnavailable(result)) {
+        this.captchaPausedUntil = 0;
+        this.captchaFailedClients.clear();
         return result.success;
       }
       reason = result.errorCodes;
     } catch (err) {
       reason = err;
     }
-    this.captchaPausedUntil = Date.now() + CAPTCHA_PAUSE_MS;
+    this.pauseCaptcha(client);
     useLog("WARN", "Fail2Ban cannot verify a CAPTCHA token, the provider gave no verdict", reason);
     return undefined;
+  }
+
+  /**
+   * Pause the calls to the CAPTCHA provider for a client that got no verdict, and for all after several of them
+   * @param client - client the call was from
+   */
+  protected pauseCaptcha(client: string): void {
+    const now = Date.now();
+    for (const [other, until] of this.captchaClientPauses) {
+      // In the order of their end: past the first one still running, only the size matters
+      if (until > now && this.captchaClientPauses.size < this.parameters.maxCacheEntries) {
+        break;
+      }
+      this.captchaClientPauses.delete(other);
+    }
+    this.captchaClientPauses.delete(client);
+    this.captchaClientPauses.set(client, now + CAPTCHA_PAUSE_MS);
+    if (this.captchaFailedClients.add(client).size >= CAPTCHA_PAUSE_CLIENTS) {
+      this.captchaPausedUntil = now + CAPTCHA_PAUSE_MS;
+      this.captchaFailedClients.clear();
+    }
   }
 
   /**

@@ -22,6 +22,11 @@
             ],
             "type": "string"
           },
+          "maxTokenLength": {
+            "default": 10000,
+            "description": "Longest token sent to the provider, in characters. A longer one is refused without calling it",
+            "type": "number"
+          },
           "minScore": {
             "default": 0.5,
             "description": "Minimum score threshold (0.0 - 1.0) for score-based providers such as Google reCAPTCHA v3",

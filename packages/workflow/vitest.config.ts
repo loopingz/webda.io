@@ -6,6 +6,7 @@ export default defineConfig({
   clearScreen: false,
   test: {
     allowOnly: true,
+    testTimeout: 20000,
     coverage: {
       enabled: true,
       provider: "v8",

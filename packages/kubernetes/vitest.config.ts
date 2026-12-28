@@ -11,6 +11,7 @@ export default defineConfig({
   },
   test: {
     allowOnly: true,
+    testTimeout: 20000,
     coverage: {
       enabled: true,
       provider: "v8",

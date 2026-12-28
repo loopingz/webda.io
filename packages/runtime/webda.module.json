@@ -10,9 +10,26 @@
         "additionalProperties": false,
         "description": "Configuration parameters for ClusterService",
         "properties": {
+          "acceptUnsigned": {
+            "default": false,
+            "description": "Accept the messages without signature, and send messages that the instances that do not sign can read\n\nOnly for a rolling update from such a version: whoever can publish on the pub/sub is trusted meanwhile",
+            "type": "boolean"
+          },
           "keepAlive": {
             "default": 30000,
             "description": "Keep alive",
+            "type": "number"
+          },
+          "maxMembers": {
+            "default": 1000,
+            "description": "Other members known at most: the next ones are not listed, their events are still handled",
+            "minimum": 1,
+            "type": "number"
+          },
+          "messageWindow": {
+            "default": 30000,
+            "description": "Milliseconds between the time of a message and the clock of the instance that receives it, before or after: a\nmessage outside is refused. It covers the difference between the clocks and the delay of the pub/sub",
+            "minimum": 1,
             "type": "number"
           },
           "pubsub": {

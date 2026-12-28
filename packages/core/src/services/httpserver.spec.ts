@@ -2025,25 +2025,25 @@ class HttpServerTest extends WebdaApplicationTest {
   }
 
   @test
-  async unhandledErrorAfterTheResponseStartedKeepsWhatWasSent() {
+  async unhandledErrorAfterTheResponseStarted() {
     const port = await this.startServer();
     const original = this.server.getContextFromRequest.bind(this.server);
     try {
-      // Headers sent, then the handler fails: the response is ended as it is
+      // Headers sent, then the handler fails: the response does not look complete
       this.server.getContextFromRequest = async (_req: any, res: any) => {
         res.writeHead(418);
         throw new Error("Simulated error");
       };
-      let res = await httpRequest({ hostname: "127.0.0.1", port, path: "/test", method: "GET" });
-      assert.strictEqual(res.statusCode, 418);
-      assert.strictEqual(res.body, "");
+      await assert.rejects(httpRequest({ hostname: "127.0.0.1", port, path: "/test", method: "GET" }), {
+        code: "ECONNRESET"
+      });
       // Response complete, then the handler fails: nothing more is written
       this.server.getContextFromRequest = async (_req: any, res: any) => {
         res.writeHead(200);
         res.end("complete");
         throw new Error("Simulated error");
       };
-      res = await httpRequest({ hostname: "127.0.0.1", port, path: "/test", method: "GET" });
+      const res = await httpRequest({ hostname: "127.0.0.1", port, path: "/test", method: "GET" });
       assert.strictEqual(res.statusCode, 200);
       assert.strictEqual(res.body, "complete");
     } finally {
@@ -2249,6 +2249,131 @@ class HttpServerTest extends WebdaApplicationTest {
   }
 
   @test
+  async forwardedProtocolOfAWebSocket() {
+    await this.startServer();
+    const origin = async (headers: { [key: string]: string }) => {
+      const ctx = await this.server.getContextFromRequest({
+        headers: { host: "app.example.com", ...headers },
+        method: "GET",
+        url: "/",
+        socket: { remoteAddress: "127.0.0.1", address: () => ({ port: 8080 }) }
+      } as any);
+      return (ctx as WebContext | undefined)?.getHttpContext().getOrigin();
+    };
+    for (const [proto, expected] of [
+      ["wss", "https://app.example.com"],
+      ["WSS, http", "https://app.example.com"],
+      ["HTTPS", "https://app.example.com"],
+      ["ws", "http://app.example.com"],
+      ["Http", "http://app.example.com"],
+      // As if the header was not there
+      ["", "http://app.example.com:8080"],
+      ["wsss", undefined],
+      ["constructor", undefined]
+    ]) {
+      assert.strictEqual(await origin({ "x-forwarded-proto": proto! }), expected, proto);
+    }
+  }
+
+  @test
+  async forwardedHostAndPort() {
+    useRouter().addRouteToRouter("/test-url", {
+      methods: ["GET"],
+      executor: "TestRoute",
+      _method: async (ctx: WebContext) => {
+        ctx.write(ctx.getHttpContext().getAbsoluteUrl());
+      }
+    });
+    const port = await this.startServer();
+    const get = (headers: { [key: string]: string }) => rawRequest(port, rawGet("GET /test-url", headers));
+    for (const [headers, url] of [
+      [{ "X-Forwarded-Host": "app.example.com:8443", "X-Forwarded-Proto": "https" }, "https://app.example.com:8443"],
+      [
+        { "X-Forwarded-Host": "app.example.com:8443", "X-Forwarded-Proto": "https", "X-Forwarded-Port": "443" },
+        "https://app.example.com"
+      ],
+      [
+        { "X-Forwarded-Host": "localhost:8443", "X-Forwarded-Proto": "https", "X-Forwarded-Port": "8443" },
+        "https://localhost:8443"
+      ],
+      [{ "X-Forwarded-Host": "", "X-Forwarded-Proto": "", "X-Forwarded-Port": "" }, `http://test.webda.io:${port}`]
+    ] as [{ [key: string]: string }, string][]) {
+      const answer = await get(headers);
+      assert.ok(answer.includes(`\r\n${url}/test-url\r\n`), `${url}: ${answer}`);
+      assert.strictEqual(
+        /strict-transport-security/i.test(answer),
+        url.startsWith("https://app"),
+        `Strict-Transport-Security of ${url}`
+      );
+    }
+    for (const host of ["1.2.3.999", "[:::::]", "app.example.com:99999"]) {
+      assert.match(await get({ Host: host }), /^HTTP\/1\.1 400 /, host);
+      assert.match(await get({ "X-Forwarded-Host": host }), /^HTTP\/1\.1 400 /, host);
+    }
+  }
+
+  @test
+  async aResponseThatFailsHalfwayIsNotCompleted() {
+    useRouter().addRouteToRouter("/test-truncated", {
+      methods: ["GET"],
+      executor: "TestRoute",
+      _method: async (ctx: WebContext) => {
+        const source = new PassThrough();
+        ctx.writeHead(200);
+        source.write("partial");
+        setTimeout(() => source.destroy(new Error("storage failed")), 50);
+        await ctx.pipeline(source);
+      }
+    });
+    const port = await this.startServer();
+    const answer = await rawRequest(port, rawGet("GET /test-truncated"));
+    assert.match(answer, /^HTTP\/1\.1 200 [^]*partial/);
+    assert.doesNotMatch(answer, /\r\n0\r\n\r\n$/, "the last chunk is not sent");
+    await this.server.stop();
+
+    this.replaceServer({ h2c: true });
+    const client = http2.connect(`http://127.0.0.1:${await this.startServer()}`);
+    try {
+      const stream = client.request({ ":path": "/test-truncated" });
+      stream.resume();
+      const err: any = await new Promise((resolve, reject) => {
+        stream.on("error", resolve);
+        stream.on("end", () => reject(new Error("the response looks complete")));
+      });
+      assert.match(err.message, /NGHTTP2_INTERNAL_ERROR/);
+    } finally {
+      client.destroy();
+    }
+  }
+
+  @test
+  async aClientGoneBeforeThePipelineReleasesTheSource() {
+    const source = new PassThrough();
+    let started!: () => void;
+    const running = new Promise<void>(resolve => (started = resolve));
+    let settled!: () => void;
+    const done = new Promise<void>(resolve => (settled = resolve));
+    useRouter().addRouteToRouter("/test-gone", {
+      methods: ["GET"],
+      executor: "TestRoute",
+      _method: async (ctx: WebContext) => {
+        const gone = new Promise(resolve => (ctx._stream as any).once("close", resolve));
+        started();
+        await gone;
+        await ctx.pipeline(source);
+        settled();
+      }
+    });
+    const port = await this.startServer();
+    const socket = net.connect(port, "127.0.0.1", () => socket.write(rawGet("GET /test-gone")));
+    await running;
+    socket.destroy();
+    await done;
+    assert.ok(source.destroyed, "the source is released");
+    await vi.waitFor(() => assert.strictEqual((this.server as any).inflight, 0));
+  }
+
+  @test
   async serverLimitsFollowTheParameters() {
     await this.startServer();
     let server: any = this.server.server;
@@ -2410,17 +2535,25 @@ class HttpServerTest extends WebdaApplicationTest {
       onUnhandledRejection(new Error("not awaited"), exit);
       assert.deepStrictEqual(exits, [1]);
       // ...unless the application asks to exit
-      installProcessErrorHandlers("exit");
+      const strict = {};
+      installProcessErrorHandlers("exit", strict);
       onUnhandledRejection(new Error("not awaited"), exit);
       assert.deepStrictEqual(exits, [1, 1]);
       assert.strictEqual(installed("unhandledRejection").length, 1);
+      // Another server with the default does not undo it
+      installProcessErrorHandlers("log", {});
+      onUnhandledRejection(new Error("not awaited"), exit);
+      assert.deepStrictEqual(exits, [1, 1, 1]);
+      // The server that asked for it can
+      installProcessErrorHandlers("log", strict);
+      onUnhandledRejection(new Error("not awaited"), exit);
+      assert.deepStrictEqual(exits, [1, 1, 1]);
     } finally {
-      installProcessErrorHandlers();
       memoryLogger.close();
     }
     const logged = (level: string, message: string) =>
       memoryLogger.getLogs().filter(m => m.log?.level === level && m.log.args[0] === message).length;
-    assert.strictEqual(logged("ERROR", "Unhandled rejection"), 3);
+    assert.strictEqual(logged("ERROR", "Unhandled rejection"), 5);
     assert.strictEqual(logged("ERROR", "Uncaught exception"), 1);
     assert.strictEqual(logged("WARN", "Connection error without a listener"), 2);
   }

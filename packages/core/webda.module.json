@@ -1336,7 +1336,7 @@
           },
           "onUnhandledRejection": {
             "default": "log",
-            "description": "What the process does with a promise rejected without a handler: `log` it and keep serving, or `exit`\n\nThe handlers are installed once per process, when the first server starts.",
+            "description": "What the process does with a promise rejected without a handler: `log` it and keep serving, or `exit`\n\nThe handlers are shared by the servers of the process: `exit` applies as soon as one of them asks for it.",
             "enum": [
               "log",
               "exit"

@@ -153,36 +153,58 @@ export abstract class Context {
     const isPipelineOptions = (arg: NodeJS.ReadWriteStream | PipelineOptions): arg is PipelineOptions =>
       (arg as NodeJS.ReadWriteStream).writable === undefined;
     const item = streams.pop();
-    const output = await this.getOutputStream();
-    // Use pipe() instead of stream/promises.pipeline() to avoid
-    // ERR_STREAM_PREMATURE_CLOSE unhandled rejections with ServerResponse
     const sources: NodeJS.ReadableStream[] = [
       stream1,
       ...(item !== undefined && !isPipelineOptions(item)
         ? [...(<Array<NodeJS.ReadWriteStream>>streams), item as NodeJS.ReadWriteStream]
         : <Array<NodeJS.ReadWriteStream>>streams)
     ];
+    // Nothing reads the sources anymore: they would stay open, with their file or connection
+    const release = () => sources.forEach(source => (source as any).destroy?.());
+    // A stream that fails without a listener is an uncaught exception, while the headers are sent too
+    let failure: { err: any } | undefined;
+    sources.forEach(source => source.on("error", err => (failure ??= { err })));
+    let output: Writable;
+    try {
+      output = await this.getOutputStream();
+    } catch (err) {
+      release();
+      throw err;
+    }
+    // Use pipe() instead of stream/promises.pipeline() to avoid
+    // ERR_STREAM_PREMATURE_CLOSE unhandled rejections with ServerResponse
     return new Promise<void>((resolve, reject) => {
       let settled = false;
-      const settle = (err?: any, sent: boolean = false) => {
+      const settle = (complete: () => void, sent: boolean = false) => {
         if (settled) return;
         settled = true;
         if (!sent) {
-          // Nothing reads the sources anymore: they would stay open, with their file or connection
-          sources.forEach(source => (source as any).destroy?.());
+          release();
         }
-        if (err && err.code !== "ERR_STREAM_PREMATURE_CLOSE") {
-          reject(err);
-        } else {
-          resolve();
-        }
+        complete();
       };
-      // A stream that fails without a listener is an uncaught exception
-      sources.forEach(source => source.on("error", settle));
-      output.on("error", settle);
-      output.on("finish", () => settle(undefined, true));
+      const fail = (err: any) => settle(() => reject(err));
+      const closedEarly = () => fail(new Error("A stream of the pipeline closed before its end"));
+      if (failure) {
+        return fail(failure.err);
+      }
+      // The client left before the pipeline started: `close` is not emitted again
+      if (output.destroyed || (output as any).stream?.destroyed) {
+        return settle(resolve);
+      }
+      for (const source of sources) {
+        if ((source as any).destroyed) {
+          return closedEarly();
+        }
+        let ended = false;
+        source.on("error", fail);
+        source.on("end", () => (ended = true));
+        source.on("close", () => ended || closedEarly());
+      }
+      output.on("error", (err: any) => (err?.code === "ERR_STREAM_PREMATURE_CLOSE" ? settle(resolve) : fail(err)));
+      output.on("finish", () => settle(resolve, true));
       // Closed before it finished: the client went away
-      output.on("close", () => settle());
+      output.on("close", () => settle(resolve));
       sources.reduce((current, next) => (current as any).pipe(next));
       (sources[sources.length - 1] as any).pipe(output, { end: true });
     });

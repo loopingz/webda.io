@@ -272,6 +272,7 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
    * permission check)
    *
    * @param ctx - the web context
+   * @returns a promise resolved once the binary is sent
    */
   async downloadBinaryLink(ctx: WebContext<any, any, { hash: string }>) {
     const { hash } = ctx.getParameters();

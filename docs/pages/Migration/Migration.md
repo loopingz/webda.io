@@ -339,7 +339,8 @@ streams that stay silent longer, or raise the value. An HTTP/2 client can keep 1
 
 A path parameter with a malformed percent-encoding and a malformed `Host` header answer 400. A promise rejected
 without a handler is logged and no longer stops the server; an exception that nothing caught still does, unless it is
-a connection error. See [HTTP server](../Security/HttpServer.md).
+a connection error. A response that fails once its headers are sent is cut, it used to end as a complete one. See
+[HTTP server](../Security/HttpServer.md).
 
 ## Input declared in the URL
 

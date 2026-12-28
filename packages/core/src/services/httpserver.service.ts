@@ -53,6 +53,42 @@ const CLOSE_DELAY = 1000;
 const HOST = /^(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::(\d{1,5}))?$/i;
 
 /**
+ * Protocol of the URLs for each value of `X-Forwarded-Proto`: some proxies send the WebSocket one on an upgrade
+ */
+const FORWARDED_PROTOCOLS = new Map<string, "http" | "https">([
+  ["http", "http"],
+  ["https", "https"],
+  ["ws", "http"],
+  ["wss", "https"]
+]);
+
+/**
+ * First value of a forwarded header, the one of the proxy the client reached
+ * @param value - the header
+ * @returns the value, undefined when the header is absent or empty
+ */
+function firstForwarded(value: string | string[] | undefined): string | undefined {
+  return (
+    String(value ?? "")
+      .split(",")[0]
+      .trim() || undefined
+  );
+}
+
+/**
+ * Read a host with an optional port
+ * @param value - the value of a `Host` or `X-Forwarded-Host` header
+ * @returns the host and its port, undefined when no URL can be built with them
+ */
+function parseHost(value: string): { hostname: string; port?: number } | undefined {
+  const match = HOST.exec(value);
+  if (!match || !URL.canParse(`http://${value}`)) {
+    return undefined;
+  }
+  return { hostname: match[1], port: match[2] === undefined ? undefined : Number(match[2]) };
+}
+
+/**
  * Server properties set from the parameters of the same name
  */
 const SERVER_LIMITS = ["headersTimeout", "keepAliveTimeout", "maxConnections", "maxRequestsPerSocket"] as const;
@@ -162,7 +198,7 @@ export class HttpServerParameters extends ServiceParameters {
   /**
    * What the process does with a promise rejected without a handler: `log` it and keep serving, or `exit`
    *
-   * The handlers are installed once per process, when the first server starts.
+   * The handlers are shared by the servers of the process: `exit` applies as soon as one of them asks for it.
    * @default "log"
    */
   onUnhandledRejection?: UnhandledRejectionPolicy;
@@ -536,14 +572,8 @@ export class HttpServer<
       }
       const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !k.startsWith(":")));
       const defaultScheme = this.isHttp2 ? "https" : "http";
-      const forwarded = headers["x-forwarded-proto"];
-      const proto = (
-        typeof forwarded === "string" ? forwarded.split(",")[0].trim().toLowerCase() : undefined
-      ) as string;
-      const scheme: "http" | "https" =
-        (proto === "http" || proto === "https") && this.isProxyTrusted(req.socket?.remoteAddress)
-          ? proto
-          : defaultScheme;
+      const proto = FORWARDED_PROTOCOLS.get(firstForwarded(headers["x-forwarded-proto"])?.toLowerCase() ?? "");
+      const scheme = proto && this.isProxyTrusted(req.socket?.remoteAddress) ? proto : defaultScheme;
       let clientIp: string | undefined;
       try {
         clientIp = this.resolveClientIp(req);
@@ -591,6 +621,8 @@ export class HttpServer<
         return;
       }
       const webCtx = ctx as WebContext;
+      // Failed once its headers are sent: the client can only be told by a response that does not end
+      let truncated = false;
       await runWithContext(webCtx, async () => {
         try {
           emitCoreEvent("Webda.Request", { context: webCtx });
@@ -600,6 +632,7 @@ export class HttpServer<
         try {
           await useRouter().execute(webCtx);
         } catch (err) {
+          truncated = res.headersSent;
           webCtx.statusCode = err?.getResponseCode?.() || 500;
           // A Redirect carries its target: without the Location header the client only gets the JSON body
           if (err instanceof WebdaError.Redirect && err.location && !webCtx.hasFlushedHeaders?.()) {
@@ -658,7 +691,9 @@ export class HttpServer<
       if (res.writableEnded || res.destroyed || (res as any).stream?.destroyed) {
         return;
       }
-      if (!res.headersSent) {
+      if (truncated) {
+        this.abortResponse(res);
+      } else if (!res.headersSent) {
         this.flush(webCtx);
       } else {
         // Headers sent (by flushHeaders in pipeline path) but body not ended
@@ -666,10 +701,28 @@ export class HttpServer<
       }
     } catch (err) {
       useLog("ERROR", "Unhandled error in HTTP request handler", err);
-      if (!res.writableEnded) {
-        if (!res.headersSent) res.writeHead(500);
+      if (res.writableEnded) return;
+      if (res.headersSent) {
+        this.abortResponse(res);
+      } else {
+        res.writeHead(500);
         res.end();
       }
+    }
+  }
+
+  /**
+   * Cut a response that cannot be completed, for the client not to take it for a whole one
+   *
+   * @param res - the server response
+   */
+  private abortResponse(res: ServerResponse): void {
+    const { stream } = res as unknown as Partial<Http2ServerResponse>;
+    if (stream) {
+      // Destroyed without a code, an HTTP/2 stream ends as a complete one
+      stream.close(constants.NGHTTP2_INTERNAL_ERROR);
+    } else {
+      res.destroy();
     }
   }
 
@@ -711,7 +764,7 @@ export class HttpServer<
       useLog("INFO", `Starting HTTP server on ${bind ?? "0.0.0.0"}:${listenPort}`);
       this.draining = false;
 
-      installProcessErrorHandlers(params.onUnhandledRejection);
+      installProcessErrorHandlers(params.onUnhandledRejection, this);
 
       if (this.server) {
         this.server.close();
@@ -1118,11 +1171,11 @@ export class HttpServer<
       this.log("WARN", `${reason}: ${req.socket?.remoteAddress}`);
       res?.writeHead(400);
     };
-    const host = HOST.exec(req.headers.host || "localhost");
+    const host = parseHost(req.headers.host || "localhost");
     if (!host) {
       return refuse("Malformed Host header");
     }
-    let vhost: string = host[1];
+    let vhost = host.hostname;
 
     if (
       (req.headers["x-forwarded-for"] ||
@@ -1134,26 +1187,26 @@ export class HttpServer<
       return refuse("X-Forwarded-* headers set from an unknown source");
     }
     // With several proxies each header is a list: the first value is the one the client used
-    const forwarded = (name: string): string | undefined =>
-      req.headers[name] === undefined ? undefined : String(req.headers[name]).split(",")[0].trim();
-    const forwardedHost = forwarded("x-forwarded-host");
-    const forwardedProto = forwarded("x-forwarded-proto");
-    const forwardedPort = forwarded("x-forwarded-port");
+    const hostHeader = firstForwarded(req.headers["x-forwarded-host"]);
+    const protoHeader = firstForwarded(req.headers["x-forwarded-proto"])?.toLowerCase();
+    const forwardedPort = firstForwarded(req.headers["x-forwarded-port"]);
+    const forwardedHost = hostHeader === undefined ? undefined : parseHost(hostHeader);
+    const forwardedProto = protoHeader === undefined ? undefined : FORWARDED_PROTOCOLS.get(protoHeader);
     // What a trusted proxy forwards ends up in the URLs the application builds
     if (
-      (forwardedHost !== undefined && !HOST.test(forwardedHost)) ||
-      !["http", "https", undefined].includes(forwardedProto) ||
+      (hostHeader !== undefined && !forwardedHost) ||
+      (protoHeader !== undefined && !forwardedProto) ||
       (forwardedPort !== undefined && !(/^\d{1,5}$/.test(forwardedPort) && Number(forwardedPort) <= 65535))
     ) {
       return refuse("Malformed X-Forwarded-* headers");
     }
 
     if (forwardedHost !== undefined) {
-      vhost = forwardedHost;
+      vhost = forwardedHost.hostname;
     }
     let protocol: "http" | "https" = this.isHttp2 ? "https" : "http";
     if (forwardedProto !== undefined) {
-      protocol = <"http" | "https">forwardedProto;
+      protocol = forwardedProto;
     }
 
     let port;
@@ -1162,6 +1215,8 @@ export class HttpServer<
     }
     if (forwardedPort !== undefined) {
       port = parseInt(forwardedPort);
+    } else if (forwardedHost?.port !== undefined) {
+      port = forwardedHost.port;
     } else if (forwardedProto !== undefined) {
       port = protocol === "http" ? 80 : 443;
     }

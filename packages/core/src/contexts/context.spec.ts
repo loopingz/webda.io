@@ -1050,6 +1050,75 @@ class OperationContextStreamsTest {
   }
 
   @test
+  async pipelineReleasesItsSourcesWhenTheOutputIsAlreadyClosed() {
+    const { PassThrough } = await import("node:stream");
+    const closed = new PassThrough();
+    closed.destroy();
+    await new Promise(resolve => closed.once("close", resolve));
+    // An HTTP/2 response only tells it through its stream
+    const http2Response = Object.assign(new PassThrough(), { stream: closed });
+    for (const output of [closed, http2Response]) {
+      const ctx = new OperationContextMock();
+      ctx.getOutputStream = async () => output as any;
+      const source = new PassThrough();
+      const transform = new PassThrough();
+      await ctx.pipeline(source, transform);
+      assert.ok(source.destroyed && transform.destroyed, "the sources are released");
+    }
+  }
+
+  @test
+  async pipelineReleasesItsSourcesWhenTheHeadersFail() {
+    const { PassThrough } = await import("node:stream");
+    const ctx = new OperationContextMock();
+    ctx.getOutputStream = async () => {
+      throw new Error("headers failed");
+    };
+    const source = new PassThrough();
+    await assert.rejects(ctx.pipeline(source), /headers failed/);
+    assert.ok(source.destroyed, "the source is released");
+  }
+
+  @test
+  async pipelineRejectsWhenASourceFailsBeforeTheOutputIsReady() {
+    const { PassThrough } = await import("node:stream");
+    const ctx = new OperationContextMock();
+    const source = new PassThrough();
+    ctx.getOutputStream = async () => {
+      source.destroy(new Error("source failed"));
+      await new Promise(resolve => source.once("close", resolve));
+      return new PassThrough() as any;
+    };
+    await assert.rejects(ctx.pipeline(source), /source failed/);
+  }
+
+  @test
+  async pipelineRejectsWhenASourceClosesBeforeItsEnd() {
+    const { PassThrough } = await import("node:stream");
+    const premature = Object.assign(new Error("Premature close"), { code: "ERR_STREAM_PREMATURE_CLOSE" });
+    // With the error of a truncated source too: only the one of the output means that the client left
+    for (const [err, expected] of [
+      [undefined, /closed before its end/],
+      [premature, /Premature close/]
+    ] as [Error | undefined, RegExp][]) {
+      const ctx = new OperationContextMock();
+      ctx.getOutputStream = async () => new PassThrough() as any;
+      const source = new PassThrough();
+      const sent = ctx.pipeline(source);
+      source.write("partial");
+      setImmediate(() => source.destroy(err));
+      await assert.rejects(sent, expected);
+    }
+    // Closed before the pipeline starts
+    const ctx = new OperationContextMock();
+    ctx.getOutputStream = async () => new PassThrough() as any;
+    const source = new PassThrough();
+    source.destroy();
+    await new Promise(resolve => source.once("close", resolve));
+    await assert.rejects(ctx.pipeline(source), /closed before its end/);
+  }
+
+  @test
   defaultResponseHeaders() {
     const http = new HttpContext("test.webda.io", "GET", "/");
     const https = new HttpContext("test.webda.io", "GET", "/", "https", 443);

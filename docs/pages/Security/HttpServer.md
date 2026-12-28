@@ -5,7 +5,9 @@ default, to a request or a client that does not behave, and the parameters that 
 
 ## Response headers
 
-Every response carries these headers, unless the service that answers sets a header with the same name:
+Every response of the application carries these headers, unless the service that answers sets a header with the same
+name. The answers given before the application is involved do not: the health check, and a request refused for a
+malformed `Host` or `X-Forwarded-*` header.
 
 | Header | Value | Why |
 | --- | --- | --- |
@@ -53,10 +55,12 @@ A request that cannot be understood is answered with a 4xx and logged as a warni
 | A path parameter with a malformed percent-encoding (`/tasks/%zz`) | 400 |
 | A `Host` header that is not a host name or an IP literal with an optional port | 400 |
 | `X-Forwarded-*` headers from an address that is not in `trustedProxies` | 400 |
-| `X-Forwarded-Host`, `X-Forwarded-Proto` (`http` or `https`) or `X-Forwarded-Port` that are malformed | 400 |
+| `X-Forwarded-Host`, `X-Forwarded-Proto` (`http`, `https`, `ws` or `wss`) or `X-Forwarded-Port` that are malformed | 400 |
 | A body that cannot be read | 400, 408, 413 or 415, see [Operations](../Concepts/Operations.md#bodies-that-cannot-be-read) |
 
-When several proxies add their value to an `X-Forwarded-*` header, the first value of the list is used.
+When several proxies add their value to an `X-Forwarded-*` header, the first value of the list is used. An empty header
+is ignored. `ws` and `wss`, that some proxies send for a WebSocket, are read as `http` and `https`. The port of the
+URLs is `X-Forwarded-Port`, then the port of `X-Forwarded-Host`, then the default one of `X-Forwarded-Proto`.
 
 ## Limits and timeouts
 
@@ -83,7 +87,8 @@ descriptor limit, and a value set too low refuses legitimate clients. Set it, or
 connections it opens.
 
 A response that the client stops reading (a download it aborts) releases its source, a file or a connection to a
-storage service, at once.
+storage service, at once. A response that fails once its headers are sent is cut (the connection is closed, or the
+HTTP/2 stream is reset): the client does not take a truncated file for a complete one.
 
 ## Errors that nothing caught
 
@@ -92,10 +97,11 @@ server installs handlers on the process when it starts:
 
 - **An exception that nothing caught.** If it is the error of a connection or of a stream (`ECONNRESET`, `EPIPE`, a
   stream closed too early, an HTTP/2 stream or session error, a TLS error), it is logged as a warning and the server
-  keeps serving: it concerns one client, and exiting would let any client stop the server for all the others. After
-  any other exception the state of the process is unknown: it is logged and the process exits with code 1. Run the
+  keeps serving: exiting would let any client stop the server for all the others. This covers the connections the
+  application opens too, to a database or a broker: give their clients an `error` listener to react to it. After any
+  other exception the state of the process is unknown: it is logged and the process exits with code 1. Run the
   server under a supervisor that restarts it (Kubernetes, systemd).
 - **A promise rejected without a handler.** It is logged as an error and the server keeps serving: only the task that
   failed is affected. Set `onUnhandledRejection` to `"exit"` to exit with code 1 instead, as Node.js does by default.
 
-The handlers are installed once per process, with the `onUnhandledRejection` of the last server started.
+The handlers are shared by the servers of the process: `"exit"` applies as soon as one of them asks for it.

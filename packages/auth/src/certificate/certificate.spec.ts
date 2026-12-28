@@ -1,7 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { X509Certificate } from "node:crypto";
-import { afterAll } from "vitest";
+import { afterAll, vi } from "vitest";
 import {
   type ClientCertificate,
   Ident,
@@ -153,6 +153,28 @@ class CertificateProviderTest extends AuthTest {
     assert.ok(this.provider.isAccepted({ ...this.alice, subjectDN: "CN=bob" }));
     params.allowedSubjects = [".*CN=alice"];
     assert.ok(this.provider.isAccepted({ ...this.alice, subjectDN: "O=Webda, OU=ops, CN=alice" }));
+    // A value never reads as another attribute
+    params.allowedSubjects = [".*, CN=alice", ".*CN=alice"];
+    assert.ok(this.provider.isAccepted({ ...this.alice, subjectDN: "O=Webda, CN=alice" }));
+    for (const subjectDN of [
+      "O=Evil, CN=x\\, CN=alice",
+      "O=Evil, OU=x\\, CN=alice",
+      "O=Evil, OU=x\\\\\\, CN=alice",
+      "O=Evil, CN=CN=alice",
+      "O=Evil, OU=x \\+ CN=alice"
+    ]) {
+      assert.ok(!this.provider.isAccepted({ ...this.alice, subjectDN }), subjectDN);
+    }
+    params.allowedSubjects = ["O=Acme\\\\2C Inc, CN=a\\\\3Db"];
+    assert.ok(this.provider.isAccepted({ ...this.alice, subjectDN: "O=Acme\\, Inc, CN=a=b" }));
+    const log = vi.spyOn(this.provider, "log").mockImplementation(() => {});
+    params.allowedSubjects = ["O=Webda, .*", "^.*, CN=alice$", "2.5.4.3=x"];
+    this.provider.resolve();
+    assert.strictEqual(log.mock.calls.filter(([level]) => level === "WARN").length, 0);
+    params.allowedSubjects = [".*alice"];
+    this.provider.resolve();
+    assert.match(String(log.mock.calls.find(([level]) => level === "WARN")), /does not start with an attribute/);
+    log.mockRestore();
     params.allowedSubjects = ["CN=(alice"];
     assert.throws(() => this.provider.isAccepted(this.alice), /allowedSubjects/);
     // The patterns are compiled when the service starts

@@ -45,7 +45,8 @@ export class CertificateProviderParameters extends ServiceParameters {
   /**
    * Only certificates whose whole subject distinguished name ("O=Webda, CN=alice") matches one of these regular
    * expressions are accepted, undefined accepts every subject. A pattern is anchored at both ends: write
-   * "O=Webda, .*" for every subject of an organization
+   * "O=Webda, .*" for every subject of an organization, ".*, CN=alice" for a name in any of them. Inside a value, a
+   * comma reads "\\2C" and an equals sign "\\3D": ", " always separates two attributes
    */
   allowedSubjects?: string[];
   /**
@@ -82,6 +83,24 @@ export class CertificateProviderParameters extends ServiceParameters {
 
 /** Maximum number of certificates kept in the resolution cache */
 const CACHE_MAX = 10000;
+
+/** Start of an `allowedSubjects` pattern: an attribute, the first one or any after `.*, ` */
+const SUBJECT_START = /^\^?(\.\*, )?[A-Za-z0-9.]+=/;
+
+/**
+ * Escape the separators inside the values of a distinguished name, so that a value never reads as another attribute:
+ * a comma is `\2C`, an equals sign `\3D`, any other escaped character its hexadecimal code
+ * @param dn - the distinguished name, its commas escaped with a backslash as Node.js formats them
+ * @returns the name, where `, ` only separates attributes and `=` only follows a type
+ */
+function escapeSubject(dn: string): string {
+  const hex = (char: string) => `\\${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`;
+  return dn
+    .replace(/\\([^A-Za-z0-9])/g, (_match, char: string) => hex(char))
+    .split(/(, | \+ )/)
+    .map(part => part.replace(/(=[^]*)/, value => `=${value.substring(1).replace(/=/g, "\\3D")}`))
+    .join("");
+}
 
 /**
  * Login with a TLS client certificate (mTLS)
@@ -128,7 +147,15 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
   /** @override */
   resolve(): this {
     super.resolve();
-    this.parameters.allowedSubjects?.forEach(pattern => this.subjectPattern(pattern));
+    this.parameters.allowedSubjects?.forEach(pattern => {
+      this.subjectPattern(pattern);
+      if (!SUBJECT_START.test(pattern)) {
+        this.log(
+          "WARN",
+          `allowedSubjects "${pattern}" does not start with an attribute (such as "O=Webda, .*" or ".*, CN=alice"): it may accept more subjects than expected`
+        );
+      }
+    });
     registerCertificateResolver(this);
     return this;
   }
@@ -185,7 +212,8 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
         return false;
       }
     }
-    if (allowedSubjects && !allowedSubjects.some(pattern => this.subjectPattern(pattern).test(cert.subjectDN))) {
+    const subject = escapeSubject(cert.subjectDN);
+    if (allowedSubjects && !allowedSubjects.some(pattern => this.subjectPattern(pattern).test(subject))) {
       return false;
     }
     return true;

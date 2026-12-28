@@ -133,8 +133,11 @@ then the matching certificate adds `mtls` for that request.
   survive a renewal but trust the CA not to issue the same subject or SAN to someone else.
 - A certificate is accepted when it is valid now, its issuer CN or DN is in `allowedIssuers` (when set) and its subject
   DN matches one of `allowedSubjects` (when set). A pattern has to match the whole DN: `CN=alice` accepts only a
-  certificate whose DN is exactly `CN=alice`, write `O=Webda, .*` or `.*, CN=alice` for a part of it. A pattern that
-  is not a regular expression stops the service at startup.
+  certificate whose DN is exactly `CN=alice`, write `O=Webda, .*` or `.*, CN=alice` for a part of it. Inside a
+  value, a comma reads `\2C`, an equals sign `\3D` and any other escaped character its hexadecimal code: `, ` always
+  separates two attributes, so a certificate named `x, CN=alice` does not match `.*, CN=alice`. Start a pattern with an
+  attribute (`O=...`, or `.*, CN=...`): a warning is logged otherwise, since `.*alice` accepts any value ending with
+  it. A pattern that is not a regular expression stops the service at startup.
 - `autoRegister`: the first request of an unknown certificate goes through `Authentication.complete()`; the
   `registration` and `linking` policies apply (the email of the certificate is not considered verified), and the usual
   `Authentication.Register`/`Authentication.Login` events are emitted.

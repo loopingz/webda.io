@@ -354,6 +354,27 @@ describe("WebdaClient", () => {
     expect(api.resolveParents("App/Task", "t1")).toEqual([]);
   });
 
+  it("sends a change of parent under the parent the server knows", async () => {
+    const { server } = taskServer();
+    const api = setup(server);
+    const comment: any = await api.Comment.get("c1", { parents: ["t1"] });
+    comment.task = "t2";
+    expect(comment.getParents()).toEqual(["t1"]);
+    const urls = async (call: () => Promise<unknown>) => {
+      await call().catch(() => undefined);
+      return server.requests.at(-1)!.url;
+    };
+    expect(await urls(() => comment.patch({ task: "t2" }))).toBe("https://api.test/tasks/t1/comments/c1");
+    api.cache.setEntity("App/Comment", "c1", { uuid: "c1", task: "t1" });
+    expect(await urls(() => api.Comment.patch("c1", { task: "t2" }))).toBe("https://api.test/tasks/t1/comments/c1");
+    // Not cached: the data is all there is
+    expect(await urls(() => api.Comment.patch("c7", { task: "t2" }))).toBe("https://api.test/tasks/t2/comments/c7");
+    comment.hydrate({ uuid: "c1", task: "t2" });
+    expect(comment.getParents()).toEqual(["t2"]);
+    comment.hydrate({ uuid: "c1", task: null });
+    expect(comment.getParents()).toBeUndefined();
+  });
+
   it("handles composite primary keys", async () => {
     const { server } = taskServer();
     const api = setup(server);

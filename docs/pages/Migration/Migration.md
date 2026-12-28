@@ -1031,6 +1031,22 @@ What to do:
   packages, and each of them its own `package.json`. `filterModule()` of a test application can still refuse some of the
   declared modules.
 
+## Nested routes and required parents
+
+- **The parents of the URL are compared.** `/companies/{pid.0}/users/{uuid}` answers `404` for a user of another
+  company: get, update, patch, delete, model actions and behavior actions, at every level of the URL. The parent id used
+  to be ignored: a client that puts a placeholder there must send the parent of the object. A list under parents that do
+  not follow each other is empty.
+- **A required parent cannot be left out.** A create without the `ModelParent` attribute, or an update that empties it,
+  is a `400` on every transport. Declare the attribute optional (`parent?: ModelParent<Folder>`) when an object may have
+  none, or set it in `prepareCreate`. The objects already stored without parent are still read by the other transports,
+  but no REST route finds them: give them a parent with an update.
+- **A `@readOnly` parent** is accepted from the nested URL on create: it was refused as an unknown property.
+- **`@webda/sdk`** calls an object under the parent it was loaded with until a change of parent is saved. Update the
+  client with the server when it moves objects.
+
+See [Nested routes and parent models](../Modules/models/Permissions.md#nested-routes-and-parent-models).
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below

@@ -178,7 +178,11 @@ Server code is trusted: calling the model API directly (`Post.ref(uuid).get()`, 
 
 Across all transports (REST nested routes like `/companies/{pid.0}/users`, GraphQL, gRPC, and MCP), operations on an existing child model (`get`, `query`, `update`, `patch`, `delete`, model actions, and behavior actions) are gated by the **child model's own `canAct`**, not by the parent's `get` permission. This allows users to access specific child records without having read access to the parent model itself.
 
-Only **`create`** checks the parent (`canAct(context, "get", parent)` via `checkModelParent`) so callers cannot attach new children to an unreadable or missing parent. If reading or modifying a child should also depend on the parent's permissions, check the parent explicitly inside the child model's `canAct`.
+The URL of a nested route must still be true: the object is answered `404 Not Found`, exactly like a missing one, unless it belongs to the parent the URL names, and that parent to the one before it. `GET /companies/c2/users/u1` does not find a user of `c1`, whatever the caller may read, and a list under parents that do not follow each other is empty. This holds for get, update, patch, delete, model actions and behavior actions. The other transports address the object by its key alone: they have no parent to compare. A static action receives the parent id of its URL as a parameter, unchecked.
+
+Only **`create`** checks the permission on the parent (`canAct(context, "get", parent)` via `checkModelParent`) so callers cannot attach new children to an unreadable or missing parent. If reading or modifying a child should also depend on the parent's permissions, check the parent explicitly inside the child model's `canAct`.
+
+A parent is **required** unless the attribute is declared optional (`folder?: ModelParent<Folder>`). Without it a create is a `400 Bad Request` (`"folder" is required`) on every transport, once the caller is allowed to create, and so is an update or a patch that empties it. The parent comes from the nested URL, the input, or the server (`prepareCreate`). A `@readOnly` parent is not in the input schema: only the nested URL or the server can give it.
 
 ## Action names
 

@@ -8,7 +8,10 @@ These relation attributes are self-managed and should not be modified directly.
 # ModelParent
 
 The `ModelParent` is used to define a hierarchy between models.
-This attribute must be specified when creating a new model.
+This attribute must be specified when creating a new model: a client that leaves it out is answered `400`, unless the
+attribute is declared optional (`parent?: ModelParent<Folder>`, for the root of a tree for example). An object is only
+found under its own parent in the REST routes, see
+[Nested routes and parent models](../../Modules/models/Permissions.md#nested-routes-and-parent-models).
 
 If parent is deleted, all children are deleted (Cascading delete): the default delete policy of a parent relation,
 `@OnDelete RESTRICT` or `@OnDelete NONE` on the attribute changes it. A `ModelLink` does nothing when its target is
@@ -70,6 +73,7 @@ During application startup and store initialization (`Store.computeStores()`), W
 If an app defines a custom user (e.g. `App/User`) managed by a dedicated store (e.g. `Users`), but `Webda/Ident._user` targets `Webda/User` which falls back to `Registry`, an R5 warning is logged.
 
 To resolve it:
+
 1. **Override the reverse link in your custom Ident**:
    ```typescript
    export class AppIdent extends Ident {

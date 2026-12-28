@@ -12,6 +12,7 @@ import {
   checkModelPermission,
   getMarkdownBudget,
   checkModelReparent,
+  checkParentPresence,
   createModel,
   getParentRelation,
   isInstanceRestricted,
@@ -1181,6 +1182,8 @@ export class SyncService extends Service<SyncServiceParameters> {
         await checkModelLinks(model, input, context);
         const error = this.invalid(modelId, { ...input, _rev: 1 });
         if (error) return this.rejected(mutationId, "VALIDATION", error);
+        // On the candidate: `prepareCreate` may have set the parent
+        checkParentPresence(model, candidate);
         try {
           await this.pushContext.run({ id, mutationId }, () => createModel(candidate));
         } catch (err) {

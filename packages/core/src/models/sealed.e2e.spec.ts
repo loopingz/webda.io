@@ -317,10 +317,11 @@ class SealedEndToEndTest extends WebdaApplicationTest {
   async restKeysApiOverTheRestTransport() {
     const User: any = useModel("User");
     const Note: any = useModel("Note");
-    const userId = String((await User.create({ uuid: "rest-user", displayName: "rest" })).getPrimaryKey());
+    const created = await User.create({ uuid: "rest-user", displayName: "rest", company: "company-1" });
+    const userId = String(created.getPrimaryKey());
     const calls: string[] = [];
     const fetch = this.restFetch(userId, calls);
-    // User is nested under Company in the sample-app: the parent id is part of the route, not checked by the dispatcher
+    // User is nested under Company in the sample-app: its route is under its own company
     const userPath = `/companies/company-1/users/${userId}`;
     const device = async () => ({
       vault: new KeyVault({ userId, api: restKeysApi(fetch, userId, { userPath }), storage: new MemoryStorage() }),

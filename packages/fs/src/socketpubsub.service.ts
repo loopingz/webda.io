@@ -244,7 +244,7 @@ export default class SocketPubSubService<
     }
     this.metrics?.messages_received?.inc();
     for (const sub of this.callbacks) {
-      const event = sub.proto ? Object.assign(new sub.proto() as T & object, raw) : (raw as T);
+      const event = sub.proto ? this.fillEvent(new sub.proto(), raw) : (raw as T);
       const start = Date.now();
       sub
         .callback(event)

@@ -329,7 +329,7 @@ export default class SQLitePubSubService<
       return;
     }
     this.metrics?.messages_received?.inc();
-    const event = sub.proto && raw ? Object.assign(new sub.proto() as T & object, raw) : (raw as T);
+    const event = sub.proto && raw ? this.fillEvent(new sub.proto(), raw) : (raw as T);
     const start = Date.now();
     sub
       .callback(event)

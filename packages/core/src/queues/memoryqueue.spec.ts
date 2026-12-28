@@ -352,4 +352,46 @@ class MemoryQueueTest extends QueueTest {
     assert.strictEqual(callCount, 2);
     await register.metrics();
   }
+
+  @test
+  async aMessageOnlyFillsTheData() {
+    class Order {
+      id: string;
+      private _total: number = 0;
+
+      /**
+       * @param value - the total
+       */
+      set total(value: number) {
+        this._total = value;
+      }
+
+      /**
+       * @returns the total
+       */
+      get total(): number {
+        return this._total;
+      }
+
+      /**
+       * @returns true
+       */
+      isValid(): boolean {
+        return true;
+      }
+    }
+    const message =
+      '{"id":"o1","total":3,"extra":{"a":1},"__proto__":{"admin":true},"constructor":{"name":"x"},"isValid":"no","toString":1}';
+    const order: any = this.queue.unserialize(message, Order);
+    assert.ok(order instanceof Order);
+    assert.strictEqual(order.admin, undefined);
+    assert.strictEqual(order.constructor, Order);
+    assert.strictEqual(order.isValid(), true);
+    assert.strictEqual(typeof order.toString, "function");
+    assert.strictEqual(order.id, "o1");
+    assert.strictEqual(order.total, 3);
+    assert.deepStrictEqual(order.extra, { a: 1 });
+    assert.deepStrictEqual(this.queue.unserialize("null", Order), new Order());
+    assert.deepStrictEqual(this.queue.unserialize('{"id":1}'), { id: 1 });
+  }
 }

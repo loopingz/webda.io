@@ -1,4 +1,5 @@
 import type { Serializer } from "../serializer";
+import { checkBytes } from "./checks.js";
 
 /**
  * Built-in serializer for Node.js Buffer objects.
@@ -22,7 +23,11 @@ const BufferSerializer: Serializer = {
     return { value: Array.from(obj) };
   },
   deserializer: (obj: any) => {
-    return Buffer.from(obj);
+    if (typeof obj === "string") {
+      return Buffer.from(obj);
+    }
+    // JSON.stringify() of a Buffer gives { type: "Buffer", data: [...] }
+    return Buffer.from(checkBytes("Buffer", obj?.type === "Buffer" ? obj.data : obj));
   }
 };
 

@@ -318,4 +318,28 @@ db.close();
     const peer = await this.makePeer("manual", { database: { name: "manual" }, autoCreateTable: false });
     await assert.rejects(() => peer.sendMessage("lost"), /no such table/);
   }
+
+  @test
+  async aMessageOnlyFillsTheData() {
+    class Order {
+      id!: string;
+      isValid() {
+        return true;
+      }
+    }
+    const pub = await this.makePeer("pub", { channel: "data" });
+    const sub = await this.makePeer("sub", { channel: "data" });
+    const received: any[] = [];
+    const handle = sub.consume(async (msg: any) => {
+      received.push(msg);
+    }, Order);
+    await pub.sendMessage(JSON.parse('{"id":"o1","__proto__":{"admin":true},"isValid":"no"}'));
+    await waitFor(() => received.length >= 1);
+    assert.ok(received[0] instanceof Order);
+    assert.deepStrictEqual(
+      [received[0].id, (received[0] as any).admin, received[0].isValid()],
+      ["o1", undefined, true]
+    );
+    handle.cancel();
+  }
 }

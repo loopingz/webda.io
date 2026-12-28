@@ -188,7 +188,7 @@ export default class SQLiteQueueService<T = any, K extends SQLiteQueueParameters
       const payload = JSONUtils.parse(row.payload);
       return {
         ReceiptHandle: String(row.id),
-        Message: proto ? Object.assign(new proto() as L & object, payload) : (payload as L)
+        Message: proto ? this.fillEvent(new proto(), payload) : (payload as L)
       };
     });
   }

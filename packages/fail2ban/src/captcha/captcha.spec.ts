@@ -1,7 +1,8 @@
 import { suite, test } from "@webda/test";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
-import { HttpContext, OperationContext, WebdaError } from "@webda/core";
+import { HttpContext, OperationContext, SecretString, WebdaError } from "@webda/core";
 import * as assert from "node:assert";
+import { readFileSync } from "node:fs";
 import { CaptchaService } from "./captcha.service.js";
 import {
   CaptchaProvider,
@@ -321,5 +322,17 @@ class CaptchaTest extends WebdaApplicationTest {
     const header = await context({ captchaToken: 5 }, { "x-captcha-token": "header" });
     assert.strictEqual((await captcha.verifyContext(header)).success, true);
     assert.deepStrictEqual(tokens, ["x".repeat(20), "header"]);
+  }
+
+  @test
+  async theSecretCanBeEncrypted() {
+    for (const provider of ["google", "cloudflare", "hcaptcha"]) {
+      const secret = new SecretString("sec", "local");
+      const service = new CaptchaService("Captcha", { provider, secret, timeoutMs: 1000 });
+      service.resolve();
+      assert.strictEqual((service.getProvider(provider) as any).config.secret, "sec");
+    }
+    const schema: any = JSON.parse(readFileSync("webda.module.json", "utf-8")).moddas["Webda/CaptchaService"].Schema;
+    assert.strictEqual(schema.properties.secret["x-webda-secret"], true);
   }
 }

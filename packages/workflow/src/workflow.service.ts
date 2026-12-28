@@ -245,7 +245,7 @@ export class WorkflowServiceParameters extends ServiceParameters {
    */
   maxSignalPayload: number;
   /**
-   * Maximum number of unexpired buffered signals per `(event, key)`: a new one past it is refused
+   * Maximum number of unexpired buffered signals per `(event, key)` and sender: a new one past it is refused
    * @default 100
    */
   maxBufferedSignals: number;
@@ -1887,8 +1887,8 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       async () =>
         (
           await WorkflowSignal.query(
-            `event = ? AND key = ? AND expiresAt > ? LIMIT ${this.parameters.maxBufferedSignals}`,
-            [event, key, now]
+            `event = ? AND key = ? AND expiresAt > ? AND ${system ? "system = TRUE" : "senderId = ?"} LIMIT ${this.parameters.maxBufferedSignals}`,
+            [event, key, now, ...(system ? [] : [context.getCurrentUserId()])]
           )
         ).results.length
     );

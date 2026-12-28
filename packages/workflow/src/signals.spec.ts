@@ -3,7 +3,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { vi } from "vitest";
 import type { Stmt } from "./graph.js";
-import { callOperation, Session, SimpleOperationContext } from "@webda/core";
+import { callOperation, runAsSystem, Session, SimpleOperationContext } from "@webda/core";
 import { WorkflowInstance } from "./models/workflowinstance.model.js";
 import { NO_TIMEOUT } from "./workflow.service.js";
 import { WorkflowSignal } from "./models/workflowsignal.model.js";
@@ -213,9 +213,17 @@ class SignalsTest extends WorkflowTestBase {
     this.service.getParameters().signalTtl = "1h";
     await this.signal("alice", "approval", "o1", { n: 1 });
     await this.signal("bob", "approval", "o1", { n: 2 });
+    await this.signal("alice", "approval", "o1", { n: 3 });
     // The new signal is refused, the buffered ones are kept
-    await assert.rejects(() => this.signal("alice", "approval", "o1", { n: 3 }), /Too many|TooManyRequests/i);
-    assert.strictEqual((await this.buffered()).length, 2);
+    await assert.rejects(() => this.signal("alice", "approval", "o1", { n: 4 }), /Too many|TooManyRequests/i);
+    assert.strictEqual((await this.buffered()).length, 3);
+    // One sender does not use the budget of the others, nor of the system
+    await this.signal("bob", "approval", "o1", { n: 5 });
+    const system = () => runAsSystem(() => this.service.signal("approval", "o1", { n: 6 }));
+    await system();
+    await system();
+    await assert.rejects(system, /Too many|TooManyRequests/i);
+    assert.strictEqual((await this.buffered()).length, 6);
     // Another key has its own budget
     await this.signal("alice", "approval", "o2", { n: 1 });
     // Expired signals do not count, and the sweep purges them

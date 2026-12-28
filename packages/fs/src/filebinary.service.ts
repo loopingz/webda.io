@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import * as fs from "fs";
 import { join, resolve, sep } from "path";
 import { Readable } from "stream";
@@ -438,13 +439,24 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
    * @param hashes - the stored content
    * @param hashes.hash - its hash
    * @param hashes.challenge - its challenge
+   * @param write - write the content when it is missing
+   * @returns false when the content is missing and there is no `write`: nothing is attached
    */
   protected async attach(
     object: CoreModel,
     target: UploadTarget,
-    hashes: { hash: string; challenge: string }
-  ): Promise<void> {
-    this._touch(this._getPath(hashes.hash, this.usageMarker(target)));
+    hashes: { hash: string; challenge: string },
+    write?: () => void
+  ): Promise<boolean> {
+    const marker = this._getPath(hashes.hash, this.usageMarker(target));
+    // Nothing asynchronous between the content and its marker: a removal runs before or after
+    const claim = () => {
+      write?.();
+      if (!fs.existsSync(this._getPath(hashes.hash, "data"))) return false;
+      this._touch(marker);
+      return true;
+    };
+    if (!claim()) return false;
     await this.uploadSuccess(<any>object, target.attribute, {
       name: target.info.name,
       size: target.info.size,
@@ -453,6 +465,10 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
       hash: hashes.hash,
       challenge: hashes.challenge
     });
+    // The removal of a previous usage by the same attribute has the same marker
+    if (fs.existsSync(marker) || claim()) return true;
+    await this.unlink(<any>object, target.attribute, hashes.hash);
+    return false;
   }
 
   /**
@@ -489,12 +505,11 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
       info: { name: info.name, size: info.size, mimetype: info.mimetype, metadata: info.metadata }
     };
     if (
-      fs.existsSync(this._getPath(info.hash, "data")) &&
       info.challenge &&
-      this.challenge(info.hash, info.challenge)
-    ) {
+      this.challenge(info.hash, info.challenge) &&
       // Proof of possession: attach the stored binary
-      await this.attach(object, target, { hash: info.hash, challenge: info.challenge });
+      (await this.attach(object, target, { hash: info.hash, challenge: info.challenge }))
+    ) {
       return;
     }
     // Without `url` the upload route is not registered: the content is sent to the attribute route (POST)
@@ -558,10 +573,8 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
         // Gone since the challenge
       }
       if (object && !object.isDeleted?.()) {
-        // The last usage of the content may have been removed while the object was loading. Nothing runs between this
-        // and the usage marker, written before anything asynchronous
-        write();
-        await this.attach(object, dt.target, result);
+        // The last usage of the content may have been removed while the object was loading
+        await this.attach(object, dt.target, result, write);
       }
     }
   }
@@ -616,8 +629,16 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     }
     // The exact marker written on attach (see usageMarker)
     const marker = this._getPath(hash, this.usageMarker({ model, attribute, uuid }));
-    if (fs.existsSync(marker)) {
-      fs.unlinkSync(marker);
+    // The removal is a usage until the attribute is read: another removal does not delete the content meanwhile
+    const removal = this._getPath(hash, this.usageMarker({ model: "removal", attribute, uuid: randomUUID() }));
+    this._touch(removal);
+    fs.rmSync(marker, { force: true });
+    let linked = true;
+    try {
+      linked = await this.isStoredLink(model, uuid, attribute, hash);
+    } finally {
+      if (linked) this._touch(marker);
+      fs.rmSync(removal, { force: true });
     }
     if (this.usageMarkers(hash).length === 0) {
       await this._cleanHash(hash);
@@ -733,15 +754,22 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     if (!storeName) throw new WebdaError.BadRequest("Missing model identifier");
     const fileInfo = file.toBinaryFileInfo();
     this.checkMap(<any>object, property);
-    // The data may be missing although the folder exists (a challenge waiting for its upload)
-    if (fs.existsSync(this._getPath(hash, "data"))) {
-      this._touch(this._getPath(hash, this.proofMarker(challenge)));
-      this._touch(this._getPath(hash, this.usageMarker({ model: storeName, attribute: property, uuid })));
-      await this.uploadSuccess(<any>object, property, fileInfo);
-      return;
-    }
-    await this._store(file, object, property);
+    const marker = this._getPath(hash, this.usageMarker({ model: storeName, attribute: property, uuid }));
+    const write = async () => {
+      // The data may be missing although the folder exists (a challenge waiting for its upload)
+      if (fs.existsSync(this._getPath(hash, "data"))) {
+        this._touch(this._getPath(hash, this.proofMarker(challenge)));
+        this._touch(marker);
+      } else {
+        await this._store(file, object, property);
+      }
+    };
+    await write();
     await this.uploadSuccess(<any>object, property, fileInfo);
+    // The removal of a previous usage by the same attribute has the same marker
+    if (!fs.existsSync(marker)) {
+      await write();
+    }
   }
 
   /**

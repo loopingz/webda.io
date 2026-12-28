@@ -17,7 +17,7 @@ import {
   WebContext,
   WebdaError
 } from "@webda/core";
-import { TestApplication, WebdaApplicationTest } from "@webda/core/lib/test";
+import { everyOrder, takeTurns, TestApplication, WebdaApplicationTest } from "@webda/core/lib/test";
 import { toPublicChunk, useApplication } from "@webda/core";
 import { vi } from "vitest";
 import { FileBinary } from "./filebinary.service.js";
@@ -410,7 +410,7 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     let removed = 0;
     const removeOther = async () => {
       await this.binary.store(other, "images", new MemoryBinaryFile(Buffer.from(content), { name: "o.txt" }));
-      await this.binary._cleanUsage(hash, other.getUUID(), "images", "WebdaDemo/ImageUser");
+      await this.binary.delete(await ImageUser.ref(other.getUUID()).get(), "images", 0);
       removed++;
     };
     // An upload, while the object of its token is loaded
@@ -435,7 +435,10 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     assert.strictEqual((await this.images(uploader.getUUID()))[0].hash, hash);
     assert.strictEqual(fs.readFileSync(data, "utf8"), content);
     assert.strictEqual(await this.binary.getUsageCount(hash), 1);
+    // Still linked: nothing is removed
     await this.binary._cleanUsage(hash, uploader.getUUID(), "images", "WebdaDemo/ImageUser");
+    assert.strictEqual(await this.binary.getUsageCount(hash), 1);
+    await this.binary.delete(await ImageUser.ref(uploader.getUUID()).get(), "images", 0);
     assert.ok(!fs.existsSync(data));
 
     // A file of the server, while it is written
@@ -457,6 +460,74 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     assert.strictEqual((await this.images(holder.getUUID()))[0].hash, hash);
     assert.strictEqual(fs.readFileSync(data, "utf8"), content);
     assert.strictEqual(await this.binary.getUsageCount(hash), 1);
+  }
+
+  /**
+   * The same content is removed from an attribute and attached to it again: a linked content has its data and marker
+   */
+  @test
+  async sameAttributeKeepsItsContent() {
+    const content = "content attached again";
+    const { hash, challenge } = await this.hashes(content);
+    const data = this.binary._getPath(hash, "data");
+    const repository = ImageUser.getRepository() as any;
+    const original = { get: repository.get, patch: repository.patch, update: repository.update };
+    takeTurns(repository);
+    const file = () => new MemoryBinaryFile(Buffer.from(content), { name: "s.txt", mimetype: "text/plain" });
+    const info: any = { hash, challenge, size: content.length, name: "s.txt", mimetype: "text/plain" };
+    const upload = async (user: any) => {
+      const token = await this.binary.getToken(hash, "PUT", 60, {
+        model: "WebdaDemo/ImageUser",
+        uuid: user.getUUID(),
+        attribute: "images",
+        info: { name: "s.txt", size: content.length, mimetype: "text/plain" }
+      });
+      const ctx = await this.newContext(content);
+      ctx.setParameters({ hash, token });
+      fs.mkdirSync(path.dirname(data), { recursive: true });
+      await this.binary.storeBinary(ctx);
+    };
+    try {
+      for (const attach of [
+        (user: any) => this.binary.store(user, "images", file()),
+        async (user: any) => this.binary.putRedirectUrl(user, "images", info, await this.newContext()),
+        upload
+      ]) {
+        const seen = new Set<boolean>();
+        const count = await everyOrder(
+          async () => {
+            await ImageUser.create({ uuid: "same", displayName: "same" } as any);
+            const get = () => ImageUser.ref("same").get();
+            await this.binary.store(await get(), "images", file());
+            const [first, second] = [await get(), await get()];
+            return [() => attach(first), () => this.binary.delete(second, "images", 0)];
+          },
+          async order => {
+            const linked = (await this.images("same")).length > 0;
+            seen.add(linked);
+            assert.strictEqual(fs.existsSync(data) || !linked, true, `content lost with ${order}`);
+            if (linked) {
+              assert.strictEqual(fs.readFileSync(data, "utf8"), content);
+              assert.strictEqual(await this.binary.getUsageCount(hash), 1, order);
+            }
+            await ImageUser.ref("same").delete();
+            fs.rmSync(path.dirname(data), { recursive: true, force: true });
+          }
+        );
+        assert.ok(count > 50, `${count} orders`);
+        assert.ok(seen.has(true));
+      }
+      // A proof without its content attaches nothing
+      const user = await ImageUser.create({ uuid: "proof", displayName: "proof" } as any);
+      await this.binary.store(user, "images", file());
+      await user.patch({ images: [] } as any);
+      fs.rmSync(data);
+      const res = await this.binary.putRedirectUrl(user, "images", info, await this.newContext());
+      assert.strictEqual(res?.method, "PUT");
+      assert.deepStrictEqual(await this.images("proof"), []);
+    } finally {
+      Object.assign(repository, original);
+    }
   }
 
   /**
@@ -674,6 +745,7 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     // Another owner's marker that does not exist: the stored usage is kept
     await this.binary._cleanUsage(hash, "someone-else", "images", "WebdaDemo/ImageUser");
     assert.strictEqual(await this.binary.getUsageCount(hash), 1);
+    await user.patch({ images: [] } as any);
     await this.binary._cleanUsage(hash, user.getUUID(), "images", "WebdaDemo/ImageUser");
     assert.strictEqual(await this.binary.getUsageCount(hash), 0);
   }

@@ -4,6 +4,7 @@ export * from "./application.js";
 export * from "./internal.js";
 export * from "./objects.js";
 export * from "./certificates.js";
+export * from "./interleave.js";
 // Shared repository conformance checks, reused by the store packages
 export * from "@webda/models/lib/repositories/conformance.js";
 

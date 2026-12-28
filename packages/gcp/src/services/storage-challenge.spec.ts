@@ -145,9 +145,10 @@ class StorageChallengeTest extends WebdaApplicationTest {
       () =>
         <any>{
           file: (name: string) => ({
+            save: async () => {},
             getMetadata: async () => [{}],
             delete: async () => {
-              deleted.push(name);
+              if (!name.includes("@removal")) deleted.push(name);
             }
           }),
           getFiles: async ({ prefix }) => [

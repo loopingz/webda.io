@@ -372,7 +372,7 @@ export class AzureBlobBinary extends CloudBinary<AzureBlobBinaryParameters> impl
    * @param property - Binary or model attribute
    * @param info - Binary metadata or increment specification
    * @param upload - Store the content when it is missing, a content stored meanwhile is not an error
-   * @returns false when the content is missing and there is no `upload`
+   * @returns false when the content is missing and there is no `upload`: nothing is attached
    */
   protected async attach(
     object: CoreModelWithBinary,
@@ -393,7 +393,9 @@ export class AzureBlobBinary extends CloudBinary<AzureBlobBinaryParameters> impl
     if (!(await claim())) return false;
     await this.uploadSuccess(object, property, info);
     // The removal of a previous usage by the same attribute has the same marker
-    return (await this.headContent(marker)) !== undefined || claim();
+    if ((await this.headContent(marker)) || (await claim())) return true;
+    await this.unlink(object, property, info.hash!);
+    return false;
   }
 
   /**
@@ -414,8 +416,9 @@ export class AzureBlobBinary extends CloudBinary<AzureBlobBinaryParameters> impl
     } catch (error) {
       const { statusCode } = error as { statusCode?: number };
       if (statusCode === 404) return false;
-      // Changed by another object since the marker was written: a deletion is refused as well
       if (statusCode !== 412) throw error;
+      // Changed since the marker was written: a deletion that did not see the marker is refused as well. Or deleted
+      return (await this.headContent(url)) !== undefined;
     }
     return true;
   }
@@ -511,7 +514,12 @@ export class AzureBlobBinary extends CloudBinary<AzureBlobBinaryParameters> impl
     hash = normalizeHash(hash);
     this.checkHash(hash);
     this.checkMap(object, property);
-    if (this.isLinked(object, property, hash, await this.getStoredValue(object, property))) return;
+    // A linked content that is missing is repaired by the upload
+    if (
+      this.isLinked(object, property, hash, await this.getStoredValue(object, property)) &&
+      (await this.headContent(this.getContentUrl(this._getKey(hash))))
+    )
+      return;
     const pendingUrl = this.getContentUrl(this.pendingKey(object, property, hash));
     const pendingBlob = this.blob(pendingUrl);
     let response;
@@ -586,8 +594,20 @@ export class AzureBlobBinary extends CloudBinary<AzureBlobBinaryParameters> impl
    */
   async _cleanUsage(hash: string, uuid: string, attribute: string, model: string): Promise<void> {
     if (!attribute || !model) return;
-    await this.deleteContent(this.getContentUrl(this._getKey(hash, this.marker(model, attribute, uuid))));
-    await this.deleteUnusedContent(hash);
+    const url = (marker: string) => this.getContentUrl(this._getKey(hash, marker));
+    const marker = url(this.marker(model, attribute, uuid));
+    // The removal is a usage until the attribute is read: another removal does not delete the content meanwhile
+    const removal = url(this.marker("removal", attribute, randomUUID()));
+    await this.putContent(removal, "");
+    let linked = true;
+    try {
+      await this.deleteContent(marker);
+      linked = await this.isStoredLink(model, uuid, attribute, hash);
+    } finally {
+      if (linked) await this.putContent(marker, "", { metadata: { webdamodel: model } });
+      await this.deleteContent(removal);
+    }
+    if (!linked) await this.deleteUnusedContent(hash);
   }
 
   /**

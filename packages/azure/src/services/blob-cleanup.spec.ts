@@ -1,9 +1,9 @@
 import { suite, test } from "@webda/test";
-import { MemoryBinaryFile, useDynamicService, useModel } from "@webda/core";
+import { MemoryBinaryFile, MemoryRepository, registerRepository, useDynamicService, useModel } from "@webda/core";
 import { Readable } from "node:stream";
 import { expect, vi } from "vitest";
 import { addAzureModda, AzureTest } from "../../test/fixture.js";
-import { everyOrder, turn } from "../../test/interleave.js";
+import { everyOrder, takeTurns, turn } from "@webda/core/lib/test";
 import { AzureBlobBinary, AzureBlobBinaryParameters } from "./blob.service.js";
 
 /**
@@ -14,6 +14,8 @@ import { AzureBlobBinary, AzureBlobBinaryParameters } from "./blob.service.js";
 class BlobCleanupTest extends AzureTest {
   blobs: Map<string, { body: Buffer; metadata: Record<string, string>; etag: string }> = new Map();
   version = 0;
+  /** Status of a conditional request on a missing blob */
+  missing = 404;
   /** Operation that fails, with its status */
   failing?: { operation: string; statusCode: number };
 
@@ -41,7 +43,7 @@ class BlobCleanupTest extends AzureTest {
       await turn();
       if (this.failing?.operation === name) throw this.failing;
       const stored = this.blobs.get(key);
-      if (!stored && !missing) throw { statusCode: 404 };
+      if (!stored && !missing) throw { statusCode: options?.conditions?.ifMatch ? this.missing : 404 };
       if (options?.conditions?.ifMatch && options.conditions.ifMatch !== stored?.etag) throw { statusCode: 412 };
       return stored!;
     };
@@ -49,6 +51,10 @@ class BlobCleanupTest extends AzureTest {
       this.blobs.set(key, { body, metadata: { ...metadata }, etag: `${++this.version}` });
     return {
       url: `https://test.blob.core.windows.net/files/${key}`,
+      download: async (_start: any, _count: any, options: any) => {
+        const { body, etag } = await operation("download", options);
+        return { readableStreamBody: Readable.from([body]), etag };
+      },
       uploadStream: async (stream: Readable, _size, _concurrency, options: any) => {
         const chunks: Buffer[] = [];
         for await (const chunk of stream) chunks.push(Buffer.from(chunk));
@@ -82,6 +88,7 @@ class BlobCleanupTest extends AzureTest {
   async setup() {
     const service = useDynamicService<AzureBlobBinary>("Blob") as any;
     this.failing = undefined;
+    this.missing = 404;
     this.blobs.clear();
     vi.spyOn(service, "blob").mockImplementation((url: any) => this.fakeBlob(url.split("azure://files/")[1]));
     service.client = {
@@ -110,10 +117,13 @@ class BlobCleanupTest extends AzureTest {
   @test async attachedContentIsNeverRemoved() {
     const { service, file, data, marker, attached, owner } = await this.setup();
     const info = { ...file.toBinaryFileInfo() };
-    for (const attach of [
+    const attachments = [
       () => service.store(owner("new"), "images", file),
       () => service.putRedirectUrl(owner("new"), "images", info)
-    ]) {
+    ];
+    // The status of a condition on a missing blob is not documented
+    for (const [attach, missing] of attachments.flatMap(a => [[a, 404] as const, [a, 412] as const])) {
+      this.missing = missing;
       let uploads = 0;
       const count = await everyOrder(
         async () => {
@@ -132,22 +142,76 @@ class BlobCleanupTest extends AzureTest {
             expect(this.blobs.has(data) && this.blobs.has(marker("new")), `content lost with ${order}`).toBe(true);
             expect(this.blobs.get(data)!.metadata.webdaproof).toBe(file.challenge);
           }
-        }
+        },
+        5
       );
       expect(count).toBeGreaterThan(20);
       // Only a client that announced the content is asked to send it again
-      expect(uploads > 0).toBe(attach.toString().includes("putRedirectUrl"));
+      expect(uploads > 0).toBe(attach === attachments[1]);
     }
   }
 
-  @test async usageRemovedDuringTheAttachmentIsWrittenAgain() {
-    const { service, file, data, marker, attached, owner } = await this.setup();
-    attached.mockImplementationOnce(async () => {
-      await service._cleanUsage(file.hash, "same", "images", "WebdaTest/Task");
-      expect(this.blobs.size).toBe(0);
-    });
-    await service.store(owner("same"), "images", file);
+  @test async sameAttributeKeepsItsContent() {
+    const { service, file, data, marker, attached } = await this.setup();
+    attached.mockRestore();
+    const Task = useModel("WebdaTest/Task") as any;
+    const repository = takeTurns(new MemoryRepository(Task, ["uuid"]));
+    registerRepository(Task, repository as any);
+    const stored = async () => (await Task.ref("same").get()) as any;
+    const info = file.toBinaryFileInfo();
+    for (const attach of [
+      (task: any) => service.store(task, "images", file),
+      (task: any) => service.putRedirectUrl(task, "images", { ...info })
+    ]) {
+      const seen = new Set<boolean>();
+      const count = await everyOrder(
+        async () => {
+          this.blobs.clear();
+          await Task.create({ uuid: "same" });
+          await service.store(await stored(), "images", file);
+          const [first, second] = [await stored(), await stored()];
+          return [() => attach(first), () => service.delete(second, "images", undefined)];
+        },
+        async order => {
+          const linked = (await stored()).images?.hash === file.hash;
+          seen.add(linked);
+          if (linked) {
+            expect(this.blobs.has(data) && this.blobs.has(marker("same")), `content lost with ${order}`).toBe(true);
+          }
+          expect([...this.blobs.keys()].some(key => key.includes("removal"))).toBe(false);
+          await Task.ref("same").delete();
+        },
+        4
+      );
+      expect(count).toBeGreaterThan(100);
+      expect([...seen].sort()).toEqual([false, true]);
+    }
+    // A failure keeps the usage
+    await Task.create({ uuid: "same" });
+    await service.store(await stored(), "images", file);
+    const get = vi.spyOn(repository as any, "get").mockRejectedValue(new Error("offline"));
+    await expect(service._cleanUsage(file.hash, "same", "images", "WebdaTest/Task")).rejects.toThrow("offline");
+    get.mockRestore();
     expect([...this.blobs.keys()].sort()).toEqual([marker("same"), data].sort());
+  }
+
+  /**
+   * A linked content that is missing is stored by the upload of its client
+   */
+  @test async uploadRepairsALinkedContent() {
+    const { service, file, data, marker, owner } = await this.setup();
+    const linked = vi.spyOn(service, "isLinked").mockReturnValue(true);
+    const task = owner("repair");
+    const info = file.toBinaryFileInfo();
+    await service.putRedirectUrl(task, "images", { ...info });
+    const { stagingKey } = JSON.parse(this.blobs.get(service.pendingKey(task, "images", file.hash))!.body.toString());
+    this.blobs.set(stagingKey, { body: Buffer.from("shared content"), metadata: {}, etag: "staged" });
+    await service.completeUpload(task, "images", file.hash);
+    expect(this.blobs.get(data)?.body.toString()).toBe("shared content");
+    expect([...this.blobs.keys()].sort()).toEqual([marker("repair"), data].sort());
+    // Nothing is pending anymore: complete again does nothing
+    await service.completeUpload(task, "images", file.hash);
+    expect(linked).toHaveBeenCalledTimes(2);
   }
 
   @test async storageFailuresAreNotHidden() {

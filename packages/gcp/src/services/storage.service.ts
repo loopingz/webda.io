@@ -22,6 +22,7 @@ import {
 } from "@webda/core";
 import { StorageFinder, Throttler } from "@webda/utils";
 import { GoogleAuth, PassThroughClient } from "google-auth-library";
+import { randomUUID } from "crypto";
 import { createReadStream } from "fs";
 import * as mime from "mime-types";
 import { Readable, Stream, Writable } from "node:stream";
@@ -563,8 +564,22 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
         removed.add(legacy);
       }
     }
-    await Promise.all(files.filter(f => removed.has(f.name)).map(f => f.delete()));
-    await this.deleteUnusedData(hash);
+    // The removal is a usage until the attribute is read: another removal does not delete the data meanwhile
+    const removal = this.usageMarker("removal", property, randomUUID());
+    await this.putMarker(hash, removal, model);
+    let linked = true;
+    try {
+      await Promise.all(files.filter(f => removed.has(f.name)).map(f => f.delete({ ignoreNotFound: true })));
+      linked = await this.isStoredLink(model, uuid, property, hash);
+    } finally {
+      if (linked) {
+        await this.putMarker(hash, this.usageMarker(model, property, uuid), model);
+      }
+      await this.getStorageBucket().file(this._getKey(hash, removal)).delete({ ignoreNotFound: true });
+    }
+    if (!linked) {
+      await this.deleteUnusedData(hash);
+    }
   }
 
   /**
@@ -605,8 +620,9 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
       );
     } catch (err: any) {
       if (err?.code === 404) return false;
-      // Changed by another object since the marker was written: a deletion is refused as well
       if (err?.code !== 412) throw err;
+      // Changed since the marker was written: a deletion that did not see the marker is refused as well. Or deleted
+      return (await data.exists())[0];
     }
     return true;
   }
@@ -617,7 +633,7 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
    * @param property - the object property
    * @param info - the binary information
    * @param upload - store the data when it is missing
-   * @returns false when the data is missing and there is no `upload`
+   * @returns false when the data is missing and there is no `upload`: nothing is attached
    */
   protected async attach(
     object: CoreModel,
@@ -640,7 +656,11 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
     await this.uploadSuccess(<any>object, property, info);
     // The removal of a previous usage by the same attribute has the same marker
     const [marked] = await this.getStorageBucket().file(this._getKey(hash, marker)).exists();
-    return marked || claim();
+    if (marked || (await claim())) {
+      return true;
+    }
+    await this.unlink(<any>object, property, hash);
+    return false;
   }
 
   /**

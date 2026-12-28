@@ -415,8 +415,15 @@ posts, its subscriptions and the relations to them.
 ## Permissions of the Google Cloud Storage service
 
 The GCS Storage updates the metadata of a stored content when an object starts to use it. Its service account needs
-`storage.objects.update` on the bucket, which `roles/storage.objectUser` and `roles/storage.objectAdmin` contain. See
-[Deleting a model](../Concepts/Services/Binary.md#deleting-a-model).
+`storage.objects.update` on the bucket, which `roles/storage.objectUser` and `roles/storage.objectAdmin` contain.
+Without it, new contents still work, and attaching a content that is already stored fails.
+
+## Rollout of the binary services
+
+A content is no longer removed while another object is attaching it, see
+[Deleting a model](../Concepts/Services/Binary.md#deleting-a-model). An instance of an earlier version does not follow
+this protocol: it can still remove a content that a new instance has just attached. Finish the rollout, with every earlier
+instance stopped, before you rely on it, and avoid deleting binaries until then.
 
 ## Node.js
 

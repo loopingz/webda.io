@@ -1,9 +1,8 @@
 import { MemoryBinaryFile, MemoryRepository, registerRepository, User } from "@webda/core";
-import { WebdaApplicationTest } from "@webda/core/lib/test";
+import { everyOrder, takeTurns, turn, WebdaApplicationTest } from "@webda/core/lib/test";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { vi } from "vitest";
-import { everyOrder, turn } from "../../test/interleave.js";
 import { Storage, StorageParameters } from "./storage.service.js";
 
 type Stored = { metadata: Record<string, string>; generation: number; metageneration: number };
@@ -24,14 +23,17 @@ class StorageCleanupTest extends WebdaApplicationTest {
   binary: Storage;
   objects: Map<string, Stored> = new Map();
   generation = 0;
-  /** Status the next change of a metadata fails with */
+  /** Status of a conditional request on a missing object */
+  missing = 404;
+  /** Status the changes of a metadata fail with */
   failSetMetadata?: number;
 
   async beforeEach() {
     await super.beforeEach();
     this.objects.clear();
     this.failSetMetadata = undefined;
-    registerRepository(User as any, new MemoryRepository(User as any, ["uuid"]) as any);
+    this.missing = 404;
+    registerRepository(User as any, takeTurns(new MemoryRepository(User as any, ["uuid"])) as any);
     this.binary = this.registerService(
       new Storage("binary", new StorageParameters().load({ bucket: "webda-unit", prefix: "unit" }))
     ).resolve();
@@ -74,7 +76,7 @@ class StorageCleanupTest extends WebdaApplicationTest {
   fakeFile(name: string): any {
     const get = (options: any = {}) => {
       const stored = this.objects.get(name);
-      if (!stored) throw failure(404);
+      if (!stored) throw failure(options.ifGenerationMatch === undefined ? 404 : this.missing);
       for (const [option, value] of [
         ["ifGenerationMatch", stored.generation],
         ["ifMetagenerationMatch", stored.metageneration]
@@ -107,6 +109,7 @@ class StorageCleanupTest extends WebdaApplicationTest {
       },
       delete: async (options: any) => {
         await turn();
+        if (options?.ignoreNotFound && !this.objects.has(name)) return;
         get(options);
         this.objects.delete(name);
       },
@@ -135,26 +138,31 @@ class StorageCleanupTest extends WebdaApplicationTest {
   async race(attach: (user: any, file: MemoryBinaryFile) => Promise<any>) {
     const { file, data, marker } = await this.file();
     const results: any[] = [];
-    const count = await everyOrder(
-      async () => {
-        this.objects.clear();
-        this.put(data, { proof: file.challenge });
-        this.put(marker("old"));
-        const user = await User.create({ uuid: "new" } as any);
-        return [
-          async () => results.push(await attach(user, file)),
-          () => this.binary._cleanUsage(file.hash, "old", "images", "Webda/User")
-        ];
-      },
-      async order => {
-        const images = ((await User.ref("new").get()) as any).images;
-        assert.strictEqual(images?.hash, file.hash, order);
-        assert.ok(this.objects.has(marker("new")) && !this.objects.has(marker("old")), order);
-        // The client that is asked to upload again brings the content back
-        assert.ok(this.objects.has(data) || results.at(-1)?.method === "PUT", `content lost with ${order}`);
-        await User.ref("new").delete();
-      }
-    );
+    let count = 0;
+    // The status of a condition on a missing object is not documented
+    for (this.missing of [404, 412]) {
+      count += await everyOrder(
+        async () => {
+          this.objects.clear();
+          this.put(data, { proof: file.challenge });
+          this.put(marker("old"));
+          const user = await User.create({ uuid: "new" } as any);
+          return [
+            async () => results.push(await attach(user, file)),
+            () => this.binary._cleanUsage(file.hash, "old", "images", "Webda/User")
+          ];
+        },
+        async order => {
+          const images = ((await User.ref("new").get()) as any).images;
+          assert.strictEqual(images?.hash, file.hash, order);
+          assert.ok(this.objects.has(marker("new")) && !this.objects.has(marker("old")), order);
+          // The client that is asked to upload again brings the content back
+          assert.ok(this.objects.has(data) || results.at(-1)?.method === "PUT", `content lost with ${order}`);
+          await User.ref("new").delete();
+        },
+        5
+      );
+    }
     return { count, results };
   }
 
@@ -175,20 +183,65 @@ class StorageCleanupTest extends WebdaApplicationTest {
   }
 
   /**
-   * The usage of the attribute itself is removed while the same content is attached to it again
+   * The same content is removed from an attribute and attached to it again: a linked content has its data and marker
    */
   @test
-  async usageRemovedDuringTheAttachmentIsWrittenAgain() {
+  async sameAttributeKeepsItsContent() {
     const { file, data, marker } = await this.file();
-    const user = await User.create({ uuid: "same" } as any);
-    const success = this.binary.uploadSuccess.bind(this.binary);
-    vi.spyOn(this.binary, "uploadSuccess").mockImplementationOnce(async (...args) => {
-      await success(...args);
-      await this.binary._cleanUsage(file.hash, "same", "images", "Webda/User");
-      assert.deepStrictEqual([...this.objects.keys()], []);
-    });
+    for (const attach of [
+      (user: any) => this.binary.store(user, "images", file),
+      (user: any) => this.binary.putRedirectUrl(user, "images", file.toBinaryFileInfo() as any)
+    ]) {
+      const seen = new Set<string>();
+      let result: any;
+      const count = await everyOrder(
+        async () => {
+          this.objects.clear();
+          this.put(data, { proof: file.challenge });
+          this.put(marker("same"));
+          await User.create({ uuid: "same", images: file.toBinaryFileInfo() } as any);
+          const [first, second] = [await User.ref("same").get(), await User.ref("same").get()];
+          return [
+            async () => (result = await attach(first)),
+            () => this.binary.delete(second as any, "images", undefined as any)
+          ];
+        },
+        async order => {
+          const linked = ((await User.ref("same").get()) as any).images?.hash === file.hash;
+          seen.add(`${linked}`);
+          if (linked) {
+            assert.ok(this.objects.has(marker("same")), `marker lost with ${order}`);
+            assert.ok(this.objects.has(data) || result?.method === "PUT", `content lost with ${order}`);
+          } else {
+            assert.ok(![...this.objects.keys()].some(k => k.includes("removal")), order);
+          }
+          await User.ref("same").delete();
+        },
+        4
+      );
+      assert.ok(count > 100, `${count} orders`);
+      assert.deepStrictEqual([...seen].sort(), ["false", "true"]);
+    }
+  }
+
+  /**
+   * The marker of a removal keeps the content from the removal of another usage, and a failure keeps the usage
+   */
+  @test
+  async linkedUsageIsNotRemoved() {
+    const { file, data, marker } = await this.file();
+    const user = await User.create({ uuid: "linked" } as any);
     await this.binary.store(user, "images", file);
-    assert.deepStrictEqual([...this.objects.keys()].sort(), [marker("same"), data].sort());
+    await this.binary._cleanUsage(file.hash, "linked", "images", "Webda/User");
+    assert.deepStrictEqual([...this.objects.keys()].sort(), [marker("linked"), data].sort());
+    const repository = User.getRepository() as any;
+    const get = vi.spyOn(repository, "get").mockImplementation(async () => {
+      assert.strictEqual(await this.binary.getUsageCount(file.hash), 1, "still used while the attribute is read");
+      throw new Error("offline");
+    });
+    await assert.rejects(() => this.binary._cleanUsage(file.hash, "linked", "images", "Webda/User"), /offline/);
+    get.mockRestore();
+    assert.deepStrictEqual([...this.objects.keys()].sort(), [marker("linked"), data].sort());
   }
 
   @test
@@ -199,10 +252,11 @@ class StorageCleanupTest extends WebdaApplicationTest {
     this.failSetMetadata = 503;
     await assert.rejects(() => this.binary.store(user, "images", file), /Status 503/);
     assert.strictEqual(((await User.ref("failed").get()) as any).images, undefined);
-    // Another attachment changed the data first: that is enough
+    // Another attachment changed the data first: that is enough while the data is there
     this.failSetMetadata = 412;
     await this.binary.store(user, "images", file);
     this.failSetMetadata = undefined;
+    await User.ref("failed").delete();
     // The removal reports a failure, except when the data is already gone
     const bucket = this.binary.getStorageBucket();
     const fail = (operation: string, code: number) =>
@@ -212,9 +266,11 @@ class StorageCleanupTest extends WebdaApplicationTest {
             getFiles: (bucket as any).getFiles,
             file: (name: string) => ({
               ...this.fakeFile(name),
-              [operation]: async () => {
-                throw failure(code);
-              }
+              ...(name === data && {
+                [operation]: async () => {
+                  throw failure(code);
+                }
+              })
             })
           }
       );

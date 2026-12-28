@@ -28,6 +28,7 @@ import {
   useRepository
 } from "@webda/models";
 import { useApplication } from "../application/hooks.js";
+import { User } from "../models/user.model.js";
 import { PhotoHolder, PhotoLike } from "../test/binary-holder.model.js";
 import { OperationContext } from "../contexts/operationcontext.js";
 import { WebContext } from "../contexts/webcontext.js";
@@ -203,6 +204,37 @@ class BinaryBehaviorTest extends WebdaApplicationTest {
     for (const m of ["attach", "attachChallenge", "get", "getUrl", "deleteAt", "setMetadata"]) {
       assert.strictEqual(typeof proto[m], "function", `BinariesImpl.${m} must exist as an instance method`);
     }
+  }
+
+  /**
+   * The link of a stored object, read by the removal of a usage: a failure is not a missing link
+   */
+  @test
+  async storedLinkAndUnlink() {
+    const service: any = Object.create(BinaryService.prototype);
+    const repository = new MemoryRepository(User as any, ["uuid"]);
+    registerRepository(User as any, repository as any);
+    const model = useApplication().getModelId(User as any)!;
+    const stored = (hash: string) => service.isStoredLink(model, "holder", "photo", hash);
+    assert.strictEqual(await service.isStoredLink("Unknown/Model", "holder", "photo", "abc"), false);
+    assert.strictEqual(await stored("abc"), false, "no object");
+    const holder: any = await User.create({ uuid: "holder", photo: { hash: "abc" } } as any);
+    assert.deepStrictEqual([await stored("abc"), await stored("other")], [true, false]);
+    const deleted = sinon.stub(repository, "get").resolves({ photo: { hash: "abc" }, isDeleted: () => true } as any);
+    assert.strictEqual(await stored("abc"), false, "soft-deleted object");
+    deleted.restore();
+    const get = sinon.stub(repository, "get").rejects(new Error("offline"));
+    await assert.rejects(() => stored("abc"), /offline/);
+    get.restore();
+    await service.unlink(holder, "photo", "other");
+    assert.strictEqual(await stored("abc"), true, "another content");
+    await service.unlink(holder, "photo", "abc");
+    assert.strictEqual(await stored("abc"), false);
+    // Only the item of a collection
+    sinon.stub(service, "isCollection").returns(true);
+    const patch = sinon.stub().resolves();
+    await service.unlink({ photos: [{ hash: "a" }, { hash: "b" }], patch }, "photos", "a");
+    assert.deepStrictEqual(patch.firstCall.args, [{ photos: [{ hash: "b" }] }]);
   }
 
   /**

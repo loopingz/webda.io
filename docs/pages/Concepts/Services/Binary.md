@@ -44,7 +44,11 @@ A pending S3 upload that is never completed is swept after `pendingTimeout` seco
 
 Deleting a model deletes its binaries (the repository `Delete`/`Deleted` hooks run the cascade). A stored hash shared by several models is kept until its last usage is removed.
 
-An object can start to use a content while its last usage is removed. The GCS Storage and AzureBlobBinary attach it by writing the usage marker, then updating the metadata of the data (`usedAt`, `webdaused`), and delete the data only if it has not changed since it was read without any marker. FileBinary does the same within one process: do not share its folder between processes. S3 has no such condition on a deletion: with S3Binary, a content attached at the moment its last usage is removed can be lost.
+An object can start to use a content while its last usage is removed. The GCS Storage and AzureBlobBinary attach it by writing the usage marker, then updating the metadata of the data (`usedAt`, `webdaused`), and delete the data only if it has not changed since it was read without any marker. The removal also reads the attribute again: a content removed from an attribute and attached to it at the same time keeps its usage marker. FileBinary does the same within one process: do not share its folder between processes.
+
+S3Binary does not have this protection. S3 can make a deletion depend on the `ETag` of the object, but this value follows the content: attaching the same content does not change it. A content attached at the moment its last usage is removed can disappear from the bucket. Enable [versioning on the bucket](../../Modules/aws/S3Binary.md#versioning) so that it can be restored.
+
+`complete` stores the upload again when the object links a content that is missing from the bucket.
 
 ## Migration
 

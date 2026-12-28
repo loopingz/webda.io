@@ -1119,4 +1119,27 @@ class S3BinaryChallengeTest extends WebdaApplicationTest {
     assert.strictEqual(this.written.length, written, "nothing written");
     assert.strictEqual((await this.images(user.getUUID())).length, 1);
   }
+
+  /**
+   * A linked content that is missing is attached again by the upload of its client
+   */
+  @test
+  async uploadRepairsALinkedContent() {
+    const { user, file } = await this.pending("repair");
+    this.uploaded("repair");
+    await this.binary.completeUpload(user, "images", file.hash);
+    this.keys = this.keys.filter(k => k !== this.binary._getKey(file.hash));
+    const linked = await ImageUser.ref(user.getUUID()).get();
+    const complete = () => this.binary.completeUpload(linked, "images", file.hash);
+    await assert.rejects(complete, (err: any) => err.getResponseCode() === 404);
+    const res = await this.binary.putRedirectUrl(linked, "images", { ...file.toBinaryFileInfo(), size: 6 });
+    assert.strictEqual(res?.method, "PUT");
+    await assert.rejects(complete, (err: any) => err.getResponseCode() === 412);
+    this.uploaded("repair");
+    await complete();
+    assert.ok(await this.binary._exists(file.hash));
+    assert.strictEqual((await this.images(user.getUUID())).length, 1);
+    // Nothing is pending anymore: complete again does nothing
+    await complete();
+  }
 }

@@ -11,37 +11,40 @@ on:
         required: false
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 name: release-please
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    permissions:
+      # Tags, releases and the branch of the release pull request
+      contents: write
+      pull-requests: write
     outputs:
       releases_created: ${{ steps.release.outputs.releases_created }}
     steps:
       # In a monorepo `release_created` only covers the root package; `releases_created` covers all
-      - uses: googleapis/release-please-action@v5
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         id: release
         with:
           target-branch: ${{ github.ref_name }}
 
       - name: Checkout repository
         if: ${{ steps.release.outputs.releases_created == 'true' || inputs.publish_ref }}
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.publish_ref || github.sha }}
 
       # The release scripts come from the workflow commit, which can be newer than `publish_ref`
       - name: Checkout release scripts
         if: ${{ steps.release.outputs.releases_created == 'true' || inputs.publish_ref }}
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: .release-tools
           sparse-checkout: scripts/publish-release.sh
           sparse-checkout-cone-mode: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ steps.release.outputs.releases_created == 'true' || inputs.publish_ref }}
         with:
           node-version: 26
@@ -66,7 +69,7 @@ jobs:
       # branch whenever the base branch moves, so this is re-applied on every update.
       - name: Checkout release PR
         if: ${{ steps.release.outputs.pr }}
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
           path: release-pr

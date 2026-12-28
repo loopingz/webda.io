@@ -31,21 +31,20 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  WEBDA_BENCH_PROFILE: ${{ github.event.inputs.profile || (github.event.schedule == '17 5 * * 0' && 'full') || 'quick' }}
+
 jobs:
   bench:
     # On pull requests, only when labelled 'benchmark'
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'benchmark')
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    permissions:
-      # Push the history to the benchmarks branch
-      contents: write
-      # Comment the regressions on pull requests
-      pull-requests: write
     name: Benchmarks
+    outputs:
+      history: ${{ steps.history.outputs.artifact-id }}
     env:
       FORCE_COLOR: 1
-      WEBDA_BENCH_PROFILE: ${{ github.event.inputs.profile || (github.event.schedule == '17 5 * * 0' && 'full') || 'quick' }}
       WEBDA_BENCH_FILTER: ${{ github.event.inputs.filter || '' }}
 
     # Same backends as ci.yml
@@ -70,11 +69,11 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
 
@@ -149,6 +148,49 @@ jobs:
           node packages/bench/lib/bin/webda-bench.js report packages/*/bench-results sample-apps/*/bench-results \
             --summary --markdown bench-results/summary.md --github-benchmark bench-results/github
 
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-results-${{ env.WEBDA_BENCH_PROFILE }}-${{ github.sha }}
+          path: |
+            packages/*/bench-results/*.json
+            sample-apps/*/bench-results/*.json
+            bench-results/
+          retention-days: 30
+
+      - name: Upload the history data
+        id: history
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-history-${{ env.WEBDA_BENCH_PROFILE }}-${{ github.sha }}
+          path: bench-results/github-*.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # Apart from the benchmarks: they run the code of the pull request, this job only reads their results
+  publish:
+    needs: bench
+    if: ${{ !cancelled() && needs.bench.outputs.history != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # Push the history to the benchmarks branch
+      contents: write
+      # Comment the regressions on pull requests
+      pull-requests: write
+    name: Benchmarks history
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bench-history-${{ env.WEBDA_BENCH_PROFILE }}-${{ github.sha }}
+          path: bench-results
+
       # github-action-benchmark needs its branch to exist
       - name: Create the benchmarks branch
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -192,14 +234,3 @@ jobs:
           comment-on-alert: ${{ github.event_name == 'pull_request' }}
           alert-threshold: "150%"
           fail-on-alert: false
-
-      - name: Upload results
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: bench-results-${{ env.WEBDA_BENCH_PROFILE }}-${{ github.sha }}
-          path: |
-            packages/*/bench-results/*.json
-            sample-apps/*/bench-results/*.json
-            bench-results/
-          retention-days: 30

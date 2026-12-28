@@ -468,6 +468,9 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
         if (!fullKey.canRequest(context)) {
           throw new WebdaError.Forbidden("Key not allowed to request");
         }
+        if (await fullKey.isOwnerGone()) {
+          throw new WebdaError.Forbidden("The owner of the key does not exist anymore");
+        }
       } catch (err) {
         this.log("TRACE", err);
         if (err instanceof WebdaError.Forbidden) {

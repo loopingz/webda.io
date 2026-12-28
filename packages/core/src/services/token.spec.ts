@@ -8,6 +8,7 @@ import { RevokedAccess } from "../models/revokedaccess.model.js";
 import { registerUserResolver, useService } from "../core/hooks.js";
 import { useCrypto } from "./cryptoservice.service.js";
 import { InvalidScope } from "../session/scope.js";
+import { isUserGone } from "../session/user.js";
 import { listOperationAuthorizers } from "../core/operations.js";
 import { InsufficientScope, scopeAuthorizer } from "./scopeauthorizer.js";
 import { vi } from "vitest";
@@ -377,7 +378,18 @@ class TokenServiceTest extends WebdaApplicationTest {
       down = false;
       const refreshed = await this.service.refresh(issued.refreshToken);
       assert.strictEqual(refreshed.session.hadUser, true);
+      // A session built from a stored identity
+      const stored = this.session();
+      assert.strictEqual(await isUserGone(stored), false);
+      stored.hadUser = true;
+      assert.strictEqual(await isUserGone(stored), false);
+      down = true;
+      await assert.rejects(() => isUserGone(stored), /store down/);
+      down = false;
       users.clear();
+      assert.strictEqual(await isUserGone(stored), true);
+      stored.hadUser = undefined;
+      assert.strictEqual(await isUserGone(stored), false);
       await assert.rejects(() => this.service.refresh(refreshed.refreshToken), TokenInvalid);
       // The family is over, whatever comes back
       users.add("u1");

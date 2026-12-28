@@ -454,6 +454,10 @@ explicitly behind a proxy: the default is built from the request host.
 
 **Browser flow**
 
+The `__Secure-` prefix of the cookie below stops a page served over http, not another host of your domain served over https:
+that host can plant a pending login of its own, and log an anonymous visitor in to its account. Do not give a host of the domain
+of the API to somebody you do not trust.
+
 1. `GET <url>?redirect=<target>` (and [`link=1`](#link-parameter) to add the identity to the logged user) creates a random `state` (256 bits), a PKCE code verifier (the S256 challenge goes to
    the provider) and an OpenID `nonce`, and keeps them with the target and the `redirect_uri` in a dedicated cookie
    `webda_oauth_<provider>`, `__Secure-webda_oauth_<provider>` when it is `Secure`: encrypted with the CryptoService, `HttpOnly`, `SameSite=Lax`, `Secure` when the request
@@ -486,7 +490,9 @@ explicitly behind a proxy: the default is built from the request host.
 the identity to the logged user, the client asks for it: `GET <url>?link=1` (or `true`), or `"link": true` in the body of
 the token operation. The user must have logged in recently (`reauthMaxAge`), an identity of another user is refused with
 `IDENT_LINKED_ELSEWHERE`, and a request that the browser marks as coming from another site (`Sec-Fetch-Site: cross-site`)
-is refused: link from a page of the same site as the API. For a user with a second factor that the session has not
+is refused: link from a page of the same site as the API. When the browser does not send this header, the `Origin` or the
+`Referer` must be the API or one of the `authorized_uris`; without any of them, only the token operation links, since a browser
+adds an `Origin` to a JSON request. For a user with a second factor that the session has not
 verified, the answer is the one of a login (`mfa=required`), and the identity is linked once that factor is verified. The
 callback must receive the session cookie: with `sameSite: "strict"` the browser flow cannot link (`STATE_MISMATCH`), use
 the token operation. The owner is told of each new identity, see [Mail templates](#mail-templates).
@@ -583,7 +589,8 @@ later than `authAt`. A failing read also yields an anonymous session, for that r
 <a id="deleted-users"></a>**The access of a user ends with its object.** Deleting a user (`user.delete()`, `ref.delete()`, the REST or GraphQL
 deletion) deletes its idents, revokes its refresh tokens and ends its sessions. Whatever is left (a user deleted by a query,
 directly in the database, or by a process without the `Authentication` service) gives no access either: a cookie session,
-an access token, a refresh token or a client certificate is refused when its user existed and is gone. A session records
+an access token, a refresh token or a client certificate is refused when its user existed and is gone. So are an OAuth code
+or a device code not exchanged yet, an asynchronous action, a workflow running as that user and a Hawk `ApiKey` it owns. A session records
 at the login that its user has an object (`session.hadUser`), so an application that logs in users without an object
 (`session.login()` in custom code) is not concerned. `deleteMany` emits no event: delete the idents too, or their
 providers and addresses cannot register again. A user store that cannot be read is not a deleted user: a refresh fails

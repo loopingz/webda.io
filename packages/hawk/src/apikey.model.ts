@@ -1,4 +1,13 @@
-import { HttpContext, IOperationContext, OwnerModel, WebContext, WebdaError, useRegistry } from "@webda/core";
+import {
+  HttpContext,
+  IOperationContext,
+  OwnerModel,
+  WebContext,
+  WebdaError,
+  runAsSystem,
+  useRegistry,
+  useUserResolver
+} from "@webda/core";
 import { createChecker } from "is-in-subnet";
 import { compileSafeAnchoredRegExp, HawkService, type HawkCredentials } from "./hawk.service.js";
 import { randomBytes } from "node:crypto";
@@ -54,6 +63,29 @@ export default class ApiKey extends OwnerModel {
    * Support of DNS is not yet ready
    */
   whitelist?: string[];
+
+  /**
+   * Whether the owner has a user object: the key then ends with it
+   * @readOnly
+   */
+  hadUser?: boolean;
+
+  /**
+   * @override
+   * @returns the owner, and whether it has a user object
+   */
+  static getProtectedAttributes(): string[] {
+    return [...super.getProtectedAttributes(), "hadUser"];
+  }
+
+  /**
+   * @override
+   * @param context - the caller, who becomes the owner
+   */
+  prepareCreate(context: IOperationContext): void {
+    super.prepareCreate(context);
+    this.hadUser = context?.getSession?.()?.hadUser;
+  }
 
   /**
    * Formatting structure needed for Hawk credentials
@@ -161,6 +193,21 @@ export default class ApiKey extends OwnerModel {
       }
     }
     return false;
+  }
+
+  /**
+   * Whether the owner of the key was deleted. An owner that was never seen is the one of an application without user
+   * objects: the key goes on
+   * @returns true when the key must be refused
+   */
+  async isOwnerGone(): Promise<boolean> {
+    const owner = this._user?.toString();
+    if (!owner) return false;
+    const user = await runAsSystem(() => useUserResolver().resolve(owner));
+    if (user && !this.hadUser) {
+      await runAsSystem(() => (this.ref() as any).setAttribute("hadUser", true));
+    }
+    return !user && this.hadUser === true;
   }
 
   /**

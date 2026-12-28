@@ -4,6 +4,7 @@ import {
   CronService,
   listOperations,
   registerOperation,
+  registerUserResolver,
   runAsSystem,
   runWithContext,
   useCore,
@@ -229,7 +230,7 @@ class StoredTest extends WorkflowTestBase {
       await useCore().getServices()["WorkflowService"]["unregisterStored"](wf.uuid);
       // The other replica still serves its operation: it knows who it runs as
       assert.strictEqual(useInstanceStorage().operations[wf.name].service, "Workflow2");
-      assert.strictEqual(this.service.storedRunAs(wf.name), "admin");
+      assert.strictEqual(this.service.storedRunAs(wf.name)?.userId, "admin");
       await Workflow.ref(wf.uuid).delete();
       await vi.advanceTimersByTimeAsync(60000);
       assert.strictEqual(other.getFlow(wf.name), undefined);
@@ -456,5 +457,37 @@ class StoredTest extends WorkflowTestBase {
     await this.drain();
     assert.strictEqual((await this.instance(startedUuid)).error.code, "Forbidden");
     assert.strictEqual(this.ops.calls.whoAmI, 1);
+  }
+
+  @test
+  async deletedUserRunsNothing() {
+    const users = new Set(["admin"]);
+    registerUserResolver({ resolve: async (id: string) => (users.has(id) ? { id } : undefined) } as any);
+    try {
+      const ctx = await this.userContext("admin");
+      ctx.getSession().roles = ["workflow-admin"];
+      ctx.getSession().hadUser = true;
+      const add = task("s/add", "FlowTest.Add", { obj: { a: { var: "x" }, b: { lit: 1 } } });
+      const wf = (await runWithContext(ctx, () =>
+        Workflow.create({ name: "Stored.Deleted", params: ["x"], input: { type: "object" }, body: [add] } as any)
+      )) as Workflow;
+      assert.strictEqual(wf.updatedByHadUser, true);
+      const def = this.service.getFlow(wf.name)!;
+      // The system (a cron) launches it as the user who saved it
+      const before = await this.launch(def, { x: 1 });
+      await this.drain();
+      assert.strictEqual((await this.instance(before)).status, "SUCCESS");
+      const started = await this.launch(def, { x: 1 });
+      users.clear();
+      const cron = await this.launch(def, { x: 1 });
+      await this.drain();
+      for (const uuid of [started, cron]) {
+        const instance = await this.instance(uuid);
+        assert.strictEqual(instance.status, "ERROR");
+        assert.match(JSON.stringify(instance.error), /does not exist anymore/);
+      }
+    } finally {
+      registerUserResolver(undefined);
+    }
   }
 }

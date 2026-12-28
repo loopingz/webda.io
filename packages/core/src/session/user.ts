@@ -17,3 +17,17 @@ export async function rememberUser(session: Session): Promise<void> {
     session.hadUser = true;
   }
 }
+
+/**
+ * Whether the user of a session built from a stored identity (a code, a key, a launcher) was deleted since that
+ * identity was stored with {@link Session.hadUser}
+ * @param session - session built from the stored identity, `hadUser` included
+ * @returns true when the user had an object and it is gone: the session must not be used
+ * @throws the error of a user store that cannot be read
+ */
+export async function isUserGone(session: Session): Promise<boolean> {
+  if (!session.hadUser || session.userId === undefined) {
+    return false;
+  }
+  return !(await runAsSystem(() => useUserResolver().resolve(session.userId)));
+}

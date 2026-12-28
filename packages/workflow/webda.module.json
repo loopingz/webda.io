@@ -241,6 +241,9 @@
         "updatedBy": {
           "type": "string"
         },
+        "updatedByHadUser": {
+          "type": "boolean"
+        },
         "uuid": {
           "type": "string"
         }
@@ -351,6 +354,11 @@
             "updatedBy": {
               "description": "User id of the last save: the identity of its crons",
               "type": "string"
+            },
+            "updatedByHadUser": {
+              "default": false,
+              "description": "Whether that user has an object: the crons then end with it",
+              "type": "boolean"
             },
             "uuid": {
               "description": "UUID of the model",
@@ -479,6 +487,11 @@
               "description": "User id of the last save: the identity of its crons",
               "type": "string"
             },
+            "updatedByHadUser": {
+              "default": false,
+              "description": "Whether that user has an object: the crons then end with it",
+              "type": "boolean"
+            },
             "uuid": {
               "description": "UUID of the model",
               "format": "uuid",
@@ -605,6 +618,11 @@
             "updatedBy": {
               "description": "User id of the last save: the identity of its crons",
               "type": "string"
+            },
+            "updatedByHadUser": {
+              "default": false,
+              "description": "Whether that user has an object: the crons then end with it",
+              "type": "boolean"
             },
             "uuid": {
               "description": "UUID of the model",
@@ -884,6 +902,11 @@
                   "description": "OAuth client id of the launcher session, when applicable",
                   "type": "string"
                 },
+                "hadUser": {
+                  "default": false,
+                  "description": "Whether the launcher has a user object: the flow then stops running as them once it is deleted",
+                  "type": "boolean"
+                },
                 "identId": {
                   "description": "Ident used by the launcher to log in",
                   "type": "string"
@@ -1199,6 +1222,11 @@
                   "description": "OAuth client id of the launcher session, when applicable",
                   "type": "string"
                 },
+                "hadUser": {
+                  "default": false,
+                  "description": "Whether the launcher has a user object: the flow then stops running as them once it is deleted",
+                  "type": "boolean"
+                },
                 "identId": {
                   "description": "Ident used by the launcher to log in",
                   "type": "string"
@@ -1513,6 +1541,11 @@
                 "clientId": {
                   "description": "OAuth client id of the launcher session, when applicable",
                   "type": "string"
+                },
+                "hadUser": {
+                  "default": false,
+                  "description": "Whether the launcher has a user object: the flow then stops running as them once it is deleted",
+                  "type": "boolean"
                 },
                 "identId": {
                   "description": "Ident used by the launcher to log in",

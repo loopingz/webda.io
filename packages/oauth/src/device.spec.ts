@@ -5,6 +5,7 @@ import {
   HttpContext,
   RefreshToken,
   registerProtectedResource,
+  registerUserResolver,
   unregisterProtectedResource,
   useService
 } from "@webda/core";
@@ -477,6 +478,43 @@ class DeviceFlowTest extends OAuthTest {
     } finally {
       delete clients["webda-cli"].resources;
       unregisterProtectedResource("/mcp");
+    }
+  }
+
+  @test
+  async deletedUserGetsNoToken() {
+    const users = new Set(["u1"]);
+    registerUserResolver({ resolve: async (id: string) => (users.has(id) ? { id } : undefined) } as any);
+    // As the session manager does when it loads the session of a user that has an object
+    const login = this.login.bind(this);
+    this.login = async (browser, userId) => {
+      await login(browser, userId);
+      browser.ctx.getSession().hadUser = true;
+    };
+    try {
+      const flow = await this.consentFlow({ scope: "Task.* offline_access", operations: ["Task.Get"] });
+      const kept = await this.consentFlow({ scope: "Task.* offline_access", operations: ["Task.Get"] });
+      const device = await this.approved("Task.* offline_access", ["Task.Get"]);
+      const code = ({ code, verifier, redirectUri }: typeof flow) =>
+        this.tokenRequest({
+          grant_type: "authorization_code",
+          client_id: "app",
+          code,
+          code_verifier: verifier,
+          redirect_uri: redirectUri
+        });
+      assert.strictEqual((await code(kept)).status, 200);
+      const tokens = (await RefreshToken.query("")).results.length;
+      users.clear();
+      await this.advancePoll(device);
+      for (const answer of [await code(flow), await this.poll(device)]) {
+        assert.strictEqual(answer.status, 400);
+        assert.strictEqual(answer.body.error, "invalid_grant");
+      }
+      assert.strictEqual((await RefreshToken.query("")).results.length, tokens);
+    } finally {
+      this.login = login;
+      registerUserResolver(undefined);
     }
   }
 }

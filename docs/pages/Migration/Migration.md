@@ -472,7 +472,8 @@ See [linking](../Security/Authentication.md#link-parameter). What changes for an
 
 - **A login with a provider while logged in no longer links the identity: it replaces the session.** The page that links
   adds `link=1` to the login url (`GET /auth/google?link=1`) or `"link": true` to the body of `Auth.<Provider>.Token`,
-  which now links too. The page must be on the same site as the API. New reasons of the failure redirect:
+  which now links too. The page must be on the same site as the API. For the browsers that do not send `Sec-Fetch-Site`, it
+  must have the origin of the API or of an `authorized_uris` entry, and send its `Referer` (no `Referrer-Policy: no-referrer`). New reasons of the failure redirect:
   `LOGIN_REQUIRED` and `LINK_NOT_ALLOWED`. Custom code passes `{ link: true }` to `Authentication.complete()`; without it,
   the call logs in the user of the identity. `Auth.<Provider>.Token` no longer answers `IDENT_LINKED_ELSEWHERE` without `link`.
 - **A Google address counts as verified only for `@gmail.com`, or when the domain of the Google Workspace (`hd`) is the
@@ -484,7 +485,9 @@ See [linking](../Security/Authentication.md#link-parameter). What changes for an
 - The owner of an account receives a mail for each linked identity: add the template `EMAIL_IDENTITY_LINKED`
   (`{ to, provider, email }`) to your mailer. Without it an error is logged, and nothing else changes.
 - The cookie of a pending login is named `__Secure-webda_oauth_<provider>` over https. A login started before the upgrade
-  and finished after it answers `STATE_MISMATCH` once.
+  and finished after it answers `STATE_MISMATCH` once. During a rolling update, a login that starts on an instance of one
+  version and ends on one of the other fails each time, in both directions: send a browser to the same instance, or replace all
+  the instances at once.
 - A custom `OAuthProvider` with its own `token()` method: the operation now calls `tokenRequest(link, token, tokens)`, which
   calls `token(token, tokens, link)`. `leaveForeignSession()` is gone.
 
@@ -497,22 +500,32 @@ except that a client certificate needs one.
 
 - Sessions and refresh tokens that exist at the upgrade learn that their user exists the next time they are used. The ones of
   a user deleted **before** the upgrade are not recognized: end them, and delete the idents that are left, which also
-  frees their addresses (not in an application that logs in users without an object):
+  frees their addresses (not in an application that logs in users without an object). The refresh tokens are read too, for the
+  users whose idents are already gone:
 
 ```typescript
 await runAsSystem(async () => {
+  const gone = new Set<string>();
   for await (const ident of Ident.iterate("")) {
     const userId = ident.getUser()?.toString();
     if (userId && !(await User.ref(userId).exists())) {
-      await useService("TokenService").revokeUser(userId);
+      gone.add(userId);
       await ident.ref().delete();
     }
   }
+  for await (const { userId } of RefreshToken.iterate("revokedAt IS NULL")) {
+    if (!gone.has(userId) && !(await User.ref(userId).exists())) gone.add(userId);
+  }
+  for (const userId of gone) await useService("TokenService").revokeUser(userId);
 });
 ```
 
 - Code that deletes the idents of a user after the user finds none: remove it, or ignore the missing objects.
-- `RefreshToken` has a new optional attribute `hadUser`; a SQL table that stores the objects as JSON needs no change.
+- What runs later as a deleted user is refused too: the exchange of an OAuth code or of an approved device code
+  (`invalid_grant`), an asynchronous action, the tasks and the crons of a workflow, a Hawk `ApiKey` of that owner. A workflow or
+  an action launched before the upgrade goes on; save the stored workflows that have crons again. An `ApiKey` learns that
+  its owner exists the next time it is used: delete the keys of the users deleted before.
+- `RefreshToken` and `ApiKey` have a new optional attribute `hadUser`; a SQL table that stores the objects as JSON needs no change.
 
 ## Session cookies expire and can be ended
 

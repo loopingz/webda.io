@@ -41,6 +41,7 @@ import {
   AsyncActionQueueItem,
   AsyncOperationAction,
   AsyncWebdaAction,
+  checkActionUser,
   getActionOperationContext
 } from "../asyncaction.model.js";
 import { Runner } from "./runner.service.js";
@@ -811,6 +812,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       if (action.operationId) {
         // AsyncOperationAction: call the operation, as the system when a cron launched it
         const context = getActionOperationContext(action.context, action.system);
+        await checkActionUser(context);
         await callOperation(context, action.operationId);
         results = context.getOutput();
         await this.postHook(jobInfo, { results, status: "SUCCESS" });

@@ -528,7 +528,10 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
               return;
             }
             // Cut: a response that ends normally would look complete
-            ctx.getOutputStream().then(output => output.destroy());
+            ctx.getOutputStream().then(
+              output => output.destroy(),
+              err => this.log("ERROR", "Cannot cut the response of an ended session", err)
+            );
             resolve();
           });
         }

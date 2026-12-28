@@ -32,7 +32,7 @@ import { RevokedAccess } from "../models/revokedaccess.model.js";
 import { Forbidden, SessionEnded, SessionUnverified } from "../errors/errors.js";
 import { refreshSessionRoles } from "../contexts/sessionroles.js";
 import { SimpleOperationContext } from "../contexts/simplecontext.js";
-import { checkLiveSession, OPERATION_RENEWAL, toSocketClose, watchSession } from "./live.js";
+import { checkLiveSession, OPERATION_RENEWAL, toSocketClose, watchSession, whileSessionLives } from "./live.js";
 import { type BearerTokenResolver, registerBearerResolver, unregisterBearerResolver } from "./manager.model.js";
 import { getSessionCredential, Session, setSessionCredential } from "./session.js";
 
@@ -1248,7 +1248,8 @@ class LiveSessionTest extends WebdaApplicationTest {
       asked++;
       return true;
     };
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: Date.now() });
+    // On a whole second: the next check is exactly one second later
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: Math.ceil(Date.now() / 1000) * 1000 });
     try {
       await run(manager, () => asked);
     } finally {
@@ -1349,6 +1350,39 @@ class LiveSessionTest extends WebdaApplicationTest {
         await turns();
         assert.ok(rounds >= 2);
       });
+      assert.deepStrictEqual(unhandled, []);
+    } finally {
+      process.off("unhandledRejection", listener);
+    }
+  }
+
+  @test
+  async checksThatNeverAnswerAreFailedChecks() {
+    const { headers } = await this.bearer();
+    await this.withChecks(async manager => {
+      manager.prepareChecks = () => new Promise(() => {});
+      const { errors } = await this.connect(headers);
+      await vi.advanceTimersByTimeAsync(120000);
+      assert.strictEqual(errors.length, 1);
+      assert.ok(errors[0] instanceof SessionUnverified);
+    });
+  }
+
+  @test
+  async aRunThatThrowsAfterTheEndLeavesNoRejection() {
+    const session = new Session();
+    session.login("over", "over");
+    setSessionCredential(session, { userId: "over", expiresAt: Date.now() - 1000, isActive: async () => true });
+    const unhandled: any[] = [];
+    const listener = (reason: any) => unhandled.push(reason);
+    process.on("unhandledRejection", listener);
+    try {
+      const context = { getSession: () => session, endSession: () => {}, getExtension: (): any => undefined };
+      const run = () => {
+        throw new Error("at once");
+      };
+      await assert.rejects(whileSessionLives(context, run), /at once/);
+      for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
       assert.deepStrictEqual(unhandled, []);
     } finally {
       process.off("unhandledRejection", listener);

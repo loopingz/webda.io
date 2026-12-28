@@ -167,7 +167,10 @@ class CheckPlan {
     let failure: any;
     try {
       await runAsSystem(async () => {
-        const reads = await this.manager.prepareChecks?.(known.map(live => live.credential));
+        const reads = await inTime(
+          async () => this.manager.prepareChecks?.(known.map(live => live.credential)),
+          PREPARE_TIMEOUT
+        );
         reads?.forEach((read, i) => {
           // Nothing may wait for it: one more than asked, or later than the longest wait
           Promise.resolve(read).catch(() => {});
@@ -601,6 +604,8 @@ export async function whileSessionLives<R>(
       }
     );
   });
+  // `run` may throw before the race waits for it
+  over.catch(() => {});
   try {
     return await Promise.race([run(), over]);
   } finally {

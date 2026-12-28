@@ -207,4 +207,24 @@ describe("ProxyService.proxyWS", () => {
     }
     backend.close();
   });
+
+  it("logs a response that cannot be cut", async () => {
+    const backend = createServer((_req, res) => res.writeHead(200).write("data: 1\n\n"));
+    const { service, contextOf, run, end } = proxyTo(`http://127.0.0.1:${await listen(backend)}`);
+    const logged: any[] = [];
+    service.log = (level: string, _message: string, err: any) => level === "ERROR" && logged.push(err.message);
+    const context = contextOf("/proxy/events", {});
+    context.getOutputStream = async () => {
+      throw new Error("session not saved");
+    };
+    const answered = new Promise<void>(resolve => (service.forwardResponse = async () => resolve()));
+    const proxied = run(() => service.proxyRoute(context));
+    await answered;
+    await end();
+    await proxied;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepStrictEqual(logged, ["session not saved"]);
+    backend.closeAllConnections();
+    backend.close();
+  });
 });

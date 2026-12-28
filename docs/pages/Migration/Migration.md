@@ -1228,6 +1228,25 @@ The answer of the hook has no `__secretKey` anymore, and the `context` of an ope
 that starts the job. An unknown job answers 403 like a wrong signature, where it answered 404. `AsyncJobService.HMAC_ALGO`
 is removed, and `getHeaders(jobInfo, body)` takes the body it signs.
 
+## Offline sync follows the model
+
+A mutation pushed with `Sync.Push` now goes through what the operations of the model do: a create checks that the
+caller may read the parent and calls `prepareCreate(context)`, a patch that moves an object checks the new parent, and
+the writes are made by the `patch()` and `delete()` of the model, so their overrides apply (a model that archives on
+delete keeps its row). A push that attached an object to a parent the caller cannot read is now rejected with
+`NOT_FOUND`.
+
+`Sync.Pull` does not list the key of an object the caller may not read in `evicts` anymore, whether it changed or was
+deleted. **Add `getTombstoneAttributes()` to every synced model**: it returns the names of the attributes that
+`canAct(context, "get")` reads (`["_user", "public"]` for the permission of an `OwnerModel`, `[]` when it reads none).
+Without it, clients are not told that an object was deleted and keep it until they resync; the service logs a warning at
+start for these models.
+
+Clients now resync at least once every `resyncInterval` (`1d` by default). The cursors of the former version are
+accepted: these clients resync at random times within the first interval after the upgrade. Expect these extra reads, up
+to two resyncs per client and per day. See
+[What is kept of a deleted object](../Modules/offline/README.md#what-is-kept-of-a-deleted-object).
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

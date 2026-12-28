@@ -42,9 +42,14 @@
             "description": "Maximum change-log entries or objects returned per Sync.Pull / Sync.Snapshot page",
             "type": "number"
           },
+          "resyncInterval": {
+            "default": "1d",
+            "description": "How long a client syncs from its changes at most before it is made to resync: the time within which it drops an\nobject it was not told about, deleted or no longer readable. Each resync takes place at a random time in the\nsecond half of the interval, so the clients do not resync together. At least 10 minutes: a client has to end its\nsnapshots before the next resync.",
+            "type": "string"
+          },
           "retention": {
             "default": "30d",
-            "description": "How long change-log entries are kept; older cursors trigger a resync",
+            "description": "How long change-log entries are kept, with what they hold of the deleted objects; older cursors trigger a resync",
             "type": "string"
           },
           "type": {
@@ -108,6 +113,9 @@
         "mutationId": {
           "type": "string"
         },
+        "tombstone": {
+          "type": "Tombstone"
+        },
         "timestamp": {
           "type": "Date"
         },
@@ -121,6 +129,39 @@
           "WebdaModel": true,
           "WebdaPlural": "SyncChanges",
           "additionalProperties": false,
+          "definitions": {
+            "Tombstone": {
+              "additionalProperties": false,
+              "description": "What is kept of a deleted object, to tell which callers could read it",
+              "properties": {
+                "attributes": {
+                  "$ref": "#/definitions/tombstone%232%24attributes",
+                  "description": "Primary key and the attributes named by `getTombstoneAttributes()`, as they were stored"
+                },
+                "model": {
+                  "description": "Identifier of the class of the object, the synced model or a subclass",
+                  "type": "string"
+                },
+                "names": {
+                  "description": "Names of the attributes that were kept, also the ones that had no value: a permission reading another one refuses",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "attributes",
+                "model",
+                "names"
+              ],
+              "type": "object"
+            },
+            "tombstone#2$attributes": {
+              "additionalProperties": {},
+              "type": "object"
+            }
+          },
           "description": "One write to a synced object, read by `Sync.Pull`\n\nInternal: never exposed through the DomainService operations",
           "properties": {
             "mutationId": {
@@ -178,6 +219,39 @@
           "WebdaModel": true,
           "WebdaPlural": "SyncChanges",
           "additionalProperties": false,
+          "definitions": {
+            "Tombstone": {
+              "additionalProperties": false,
+              "description": "What is kept of a deleted object, to tell which callers could read it",
+              "properties": {
+                "attributes": {
+                  "$ref": "#/definitions/tombstone%232%24attributes",
+                  "description": "Primary key and the attributes named by `getTombstoneAttributes()`, as they were stored"
+                },
+                "model": {
+                  "description": "Identifier of the class of the object, the synced model or a subclass",
+                  "type": "string"
+                },
+                "names": {
+                  "description": "Names of the attributes that were kept, also the ones that had no value: a permission reading another one refuses",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "attributes",
+                "model",
+                "names"
+              ],
+              "type": "object"
+            },
+            "tombstone#2$attributes": {
+              "additionalProperties": {},
+              "type": "object"
+            }
+          },
           "description": "One write to a synced object, read by `Sync.Pull`\n\nInternal: never exposed through the DomainService operations",
           "properties": {
             "mutationId": {
@@ -235,6 +309,39 @@
           "WebdaModel": true,
           "WebdaPlural": "SyncChanges",
           "additionalProperties": false,
+          "definitions": {
+            "Tombstone": {
+              "additionalProperties": false,
+              "description": "What is kept of a deleted object, to tell which callers could read it",
+              "properties": {
+                "attributes": {
+                  "$ref": "#/definitions/tombstone%232%24attributes",
+                  "description": "Primary key and the attributes named by `getTombstoneAttributes()`, as they were stored"
+                },
+                "model": {
+                  "description": "Identifier of the class of the object, the synced model or a subclass",
+                  "type": "string"
+                },
+                "names": {
+                  "description": "Names of the attributes that were kept, also the ones that had no value: a permission reading another one refuses",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "attributes",
+                "model",
+                "names"
+              ],
+              "type": "object"
+            },
+            "tombstone#2$attributes": {
+              "additionalProperties": {},
+              "type": "object"
+            }
+          },
           "description": "One write to a synced object, read by `Sync.Pull`\n\nInternal: never exposed through the DomainService operations",
           "properties": {
             "mutationId": {
@@ -270,6 +377,11 @@
               "format": "date-time",
               "type": "string"
             },
+            "tombstone": {
+              "$ref": "#/definitions/Tombstone",
+              "description": "What a delete keeps of the object: only read to tell which callers could read it, so the others are not told\nits key. It is deleted with the entry, after the retention, or by `SyncService.forget()`.",
+              "serverOnly": true
+            },
             "uuid": {
               "description": "UUID of the model",
               "format": "uuid",
@@ -286,6 +398,13 @@
           ],
           "type": "object",
           "$webda": "toJSON$return"
+        },
+        "ServerOnly": {
+          "properties": {
+            "tombstone": {
+              "serverOnly": true
+            }
+          }
         }
       },
       "Actions": {},
@@ -425,7 +544,7 @@
         },
         "resync": {
           "default": false,
-          "description": "The cursor is missing or older than the retention: snapshot every scope, then pull from `cursor`",
+          "description": "The cursor is missing, older than the retention, or the last resync is older than the resync interval of the\nserver: snapshot every scope, then pull from `cursor`",
           "type": "boolean"
         },
         "upserts": {

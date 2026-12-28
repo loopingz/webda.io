@@ -390,7 +390,7 @@ class PushTest extends SyncTest {
         }
       ]);
       assert.strictEqual(res.status, "ok");
-      assert.deepStrictEqual(Object.keys(payloads[0]).sort(), ["_rev", "title", "uuid"]);
+      assert.deepStrictEqual(Object.keys(payloads[0]).sort(), ["_rev", "title"]);
       const stored: any = await Note.ref(note.uuid).get();
       assert.strictEqual(stored.title, "b");
       assert.ok(stored.due instanceof Date, "the Date field is not rewritten as a string");

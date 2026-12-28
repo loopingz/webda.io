@@ -523,7 +523,8 @@ function enclosingNames(name: string): string[] {
  *   one owner across all these sections, and what is under it (`Webda/User.login`) belongs to it: a second package
  *   declaring it is refused. Beans are only read from the application. The schemas that `@webda/core` writes in the
  *   `Webda` namespace are owned by it too.
- * - the application replaces a definition of a dependency only for the names in `overrides`: it then owns the name.
+ * - the application replaces a definition of a dependency only for the names in `overrides`: it then owns the name and what
+ *   is under it.
  * - a schema counts only when the owner of its type writes it, the other ones are ignored. The schema of an operation
  *   (`Users.login.input`) belongs to the packages declaring a type of this short name (`Webda/Users`).
  * - the schema of a type nobody owns never conflicts: it is the one of the application, or of the package the others
@@ -575,33 +576,40 @@ export function mergeModuleSources(
     }
   }
   const schemas = definitionsOf("schemas");
+  const declared = new Set(claims.keys());
   for (const [name, writers] of schemas) {
     const core = writers.find(source => source.name === CORE_PACKAGE);
-    const claim = claims.get(name) ?? new Map<ModuleSource, string>();
-    if (core && name.startsWith("Webda/") && !claim.has(core)) {
-      claims.set(name, claim.set(core, "schemas"));
+    // A schema under a declared type follows the owner of the type
+    const under = enclosingNames(name).slice(1);
+    if (core && name.startsWith("Webda/") && !under.some(type => declared.has(type))) {
+      const claim = claims.get(name) ?? new Map<ModuleSource, string>();
+      claims.set(name, claim.has(core) ? claim : claim.set(core, "schemas"));
     }
   }
+  const application = ordered.find(source => source.application);
   const owners = new Map<string, ModuleSource>();
   const shortOwners = new Map<string, Set<ModuleSource>>();
   for (const [name, claim] of claims) {
-    const [first, second] = [...claim].sort(([a], [b]) => compareSources(a, b));
-    const replaced = first[0].application && allowed.has(name);
-    if (second && !replaced) {
-      throw conflictOf(name, first, second);
+    const declarations = [...claim].sort(([a], [b]) => compareSources(a, b));
+    const names = enclosingNames(name);
+    // The name, or a type it is under, that the application replaces
+    const replaced = names.findIndex(type => application && allowed.has(type) && claims.get(type)?.has(application));
+    if (declarations.length > 1 && replaced < 0) {
+      throw conflictOf(name, declarations[0], declarations[1]);
     }
-    for (const type of replaced ? [] : enclosingNames(name).slice(1)) {
+    for (const type of names.slice(1, replaced < 0 ? undefined : replaced + 1)) {
       const enclosing = claims.get(type);
-      if (enclosing && !enclosing.has(first[0])) {
-        throw conflictOf(name, first, [...enclosing].sort(([a], [b]) => compareSources(a, b))[0], type);
+      const other = enclosing && declarations.find(([source]) => !enclosing.has(source));
+      if (other) {
+        throw conflictOf(name, other, [...enclosing].sort(([a], [b]) => compareSources(a, b))[0], type);
       }
     }
-    owners.set(name, first[0]);
-    if (first[1] === "schemas") {
-      continue;
+    const owner = replaced < 0 ? declarations[0][0] : application!;
+    owners.set(name, owner);
+    if (declared.has(name)) {
+      const short = name.substring(name.lastIndexOf("/") + 1);
+      shortOwners.set(short, (shortOwners.get(short) ?? new Set()).add(owner));
     }
-    const short = name.substring(name.lastIndexOf("/") + 1);
-    shortOwners.set(short, (shortOwners.get(short) ?? new Set()).add(first[0]));
   }
   for (const [section, definitions] of owned) {
     for (const [name, writers] of definitions) {
@@ -630,12 +638,12 @@ export function mergeModuleSources(
   };
 
   for (const [name, writers] of schemas) {
-    if (writers[0].application && allowed.has(name)) {
+    const names = enclosingNames(name);
+    if (writers[0].application && names.some(type => allowed.has(type))) {
       keep("schemas", name, writers[0]);
       writers.slice(1).forEach(({ name: from }) => result.overrides.push({ section: "schemas", name, from }));
       continue;
     }
-    const names = enclosingNames(name);
     const type = names.find(candidate => owners.has(candidate));
     const typeOwners = type
       ? [owners.get(type)!]

@@ -477,6 +477,112 @@ class ModulesTest {
   }
 
   @test
+  ownerOfEachName() {
+    const [TYPE, UNDER] = ["Webda/Lock", "Webda/Lock.open"];
+    const INPUT = `${UNDER}.input`;
+    const [CORE, PACKAGE, APP] = ["@webda/core", "@acme/a", "app"];
+    const make = (name: string, declared: string[], written: string[]): ModuleSource => ({
+      name,
+      folder: name,
+      application: name === APP,
+      module: {
+        behaviors: Object.fromEntries(declared.map(type => [type, { from: name }])),
+        schemas: Object.fromEntries(written.map(type => [type, { const: name }]))
+      }
+    });
+    const REFUSED = "refused";
+    // What the second package has, and the owner of the type and of the schema under it for each override
+    type Expected = { none: string; type: string; under: string };
+    const all = (value: string): Expected => ({ none: value, type: value, under: value });
+    const cases: [owner: string, second: string, declared: string[], written: string[], Expected][] = [];
+    for (const owner of [CORE, PACKAGE]) {
+      const kept = `${owner} ${owner}`;
+      for (const second of [CORE, PACKAGE, "@acme/z"].filter(name => name !== owner)) {
+        cases.push(
+          [owner, second, [TYPE], [TYPE, INPUT], all(REFUSED)],
+          [owner, second, [UNDER], [INPUT], all(REFUSED)],
+          [owner, second, [TYPE, UNDER], [INPUT], all(REFUSED)],
+          // A name core writes in its namespace is its own: the other package cannot declare it
+          [owner, second, [], [TYPE, INPUT], all(second === CORE ? REFUSED : kept)],
+          [owner, second, [], [INPUT], all(kept)]
+        );
+      }
+      cases.push(
+        [owner, APP, [TYPE], [TYPE, INPUT], { none: REFUSED, type: "app app", under: REFUSED }],
+        [owner, APP, [TYPE, UNDER], [TYPE, INPUT], { none: REFUSED, type: "app app", under: REFUSED }],
+        [owner, APP, [UNDER], [INPUT], { none: REFUSED, type: REFUSED, under: `${owner} app` }],
+        [owner, APP, [], [INPUT], { none: kept, type: `${owner} app`, under: `${owner} app` }],
+        [owner, APP, [], [], all(kept)],
+        // The schema under a replaced type is not the one of the package any more
+        [owner, APP, [TYPE], [], { none: REFUSED, type: "app undefined", under: REFUSED }]
+      );
+    }
+    const overrides: Record<keyof Expected, string[]> = { none: [], type: [TYPE], under: [UNDER] };
+    for (const [owner, second, declared, written, expected] of cases) {
+      // The owner declares the type alone, or with the name under it
+      for (const own of [[TYPE], [TYPE, UNDER]]) {
+        for (const [override, names] of Object.entries(overrides) as [keyof Expected, string[]][]) {
+          const sources = [
+            make(owner, own, [TYPE, INPUT]),
+            make(second, declared, written),
+            make("@acme/0", [], [INPUT])
+          ];
+          for (const order of this.permutations(sources)) {
+            const label = JSON.stringify([owner, own, second, declared, written, override, order.map(s => s.name)]);
+            let result: string;
+            try {
+              const { owners, module } = mergeModuleSources(order, { overrides: names });
+              result = `${owners.behaviors[TYPE]} ${owners.schemas[INPUT]}`;
+              // What is under a type is never left to the package whose type is replaced
+              if (owners.behaviors[TYPE] === APP) {
+                assert.ok([undefined, APP].includes(owners.behaviors[UNDER]), label);
+              }
+              assert.strictEqual(module.schemas[INPUT]?.const, owners.schemas[INPUT], label);
+            } catch (err) {
+              if (!(err instanceof ModuleConflictError)) throw err;
+              result = REFUSED;
+            }
+            assert.strictEqual(result, expected[override], label);
+          }
+        }
+      }
+    }
+    // Another package cannot declare a name under the type the application replaces
+    for (const order of this.permutations([
+      make(CORE, [TYPE], []),
+      make(APP, [TYPE], []),
+      make(PACKAGE, [UNDER], [])
+    ])) {
+      assert.throws(
+        () => mergeModuleSources(order, { overrides: [TYPE] }),
+        /'Webda\/Lock.open' of the package '@acme\/a' is under the behavior 'Webda\/Lock' of the package 'app'/
+      );
+    }
+    // No type declared: a name in the namespace of core belongs to core when it writes it
+    for (const name of [TYPE, UNDER]) {
+      for (const [second, declared, override, expected] of [
+        [PACKAGE, [], false, CORE],
+        [PACKAGE, [], true, CORE],
+        [PACKAGE, [name], false, REFUSED],
+        [PACKAGE, [name], true, REFUSED],
+        [APP, [], false, CORE],
+        [APP, [], true, APP],
+        [APP, [name], false, REFUSED],
+        [APP, [name], true, APP]
+      ] as [string, string[], boolean, string][]) {
+        for (const order of this.permutations([make(CORE, [], [name]), make(second, declared, [name])])) {
+          const merge = () => mergeModuleSources(order, { overrides: override ? [name] : [] });
+          if (expected === REFUSED) {
+            assert.throws(merge, ModuleConflictError, `${name} ${second} ${override}`);
+          } else {
+            assert.strictEqual(merge().owners.schemas[name], expected, `${name} ${second} ${declared} ${override}`);
+          }
+        }
+      }
+    }
+  }
+
+  @test
   oneOwnerPerType() {
     const T = "Own/Type";
     const sections = ["moddas", "deployers", "models", "behaviors", "flows"];

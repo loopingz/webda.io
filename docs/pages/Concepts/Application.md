@@ -56,7 +56,8 @@ Only the application can replace a type of one of its modules, and has to say so
 }
 ```
 
-The definition of the application `webda.module.json` is then used, and the start logs the replacement. In a test,
+The definition of the application `webda.module.json` is then used, with its schemas for what is under the type
+(`Webda/User.login.input`), and the start logs the replacement. In a test,
 `addModda()` and `addModel()` of the application still register a class under any name.
 
 Two sections are shared between packages:

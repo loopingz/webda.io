@@ -173,7 +173,28 @@ certificate holders reach `paths`, every other request is refused (403).
 
 ## Revocation
 
-CRL and OCSP are not checked. Prefer short-lived certificates (cert-manager renews them) and unlink a compromised
-certificate with `Auth.Unlink`.
+Webda does not read CRLs nor ask OCSP responders. A certificate revoked by its issuer is accepted until it expires, so:
+
+- Let the TLS layer refuse it when it can: `ssl_crl` or `ssl_ocsp` with nginx, `crl` in the validation context with
+  Envoy.
+- Prefer short-lived certificates (cert-manager renews them).
+- Unlink a compromised certificate with `Auth.Unlink`. This only helps with `identityField: "fingerprint256"` (the
+  default), which names one certificate: with `subject.CN`, `san.email` or `san.uri`, every certificate of the same
+  name is the same user, the revoked one included, and with `autoRegister` an unlinked certificate registers again.
+- Or override `isRevoked` of the `CertificateProvider` to ask your PKI. It is asked for each request presenting an
+  accepted certificate, also while its user is cached, so keep its answers for a while. The certificate is refused when
+  it returns `true` or throws.
+
+```ts
+import { CertificateProvider } from "@webda/auth";
+import type { ClientCertificate } from "@webda/core";
+
+/** @WebdaModda */
+export class PkiCertificateProvider extends CertificateProvider {
+  protected async isRevoked(cert: ClientCertificate): Promise<boolean> {
+    return this.revokedSerials.has(cert.serialNumber); // a set refreshed from the CRL of the issuer
+  }
+}
+```
 
 See [Traefik and cert-manager](../Deployments/Kubernetes/Traefik-mTLS.md) for a Kubernetes setup.

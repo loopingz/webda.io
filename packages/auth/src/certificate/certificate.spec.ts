@@ -1,14 +1,15 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { X509Certificate } from "node:crypto";
-import { afterAll } from "vitest";
+import { afterAll, vi } from "vitest";
 import {
   type ClientCertificate,
   Ident,
   registerCertificateResolver,
   toClientCertificate,
   useCertificateResolver,
-  useService
+  useService,
+  WebdaError
 } from "@webda/core";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import { createTestCertificates } from "@webda/core/lib/test/certificates.js";
@@ -289,6 +290,32 @@ class CertificateProviderTest extends AuthTest {
     this.provider.getParameters().autoRegister = true;
     await this.provider.resolveCertificate(this.bob, await this.withCert(this.bob));
     assert.strictEqual((this.provider as any).cache.size, 0);
+  }
+
+  @test
+  async revokedCertificate() {
+    this.provider.getParameters().autoRegister = true;
+    const known = await this.provider.resolveCertificate(this.alice, await this.withCert(this.alice));
+    assert.ok(known?.userId);
+    const revoked = vi.spyOn(this.provider as any, "isRevoked").mockResolvedValue(true);
+    try {
+      // Refused even while its user is in the cache
+      assert.strictEqual(
+        await this.provider.resolveCertificate(this.alice, await this.withCert(this.alice)),
+        undefined
+      );
+      const ctx = await this.logged("revoked1", this.alice);
+      await assert.rejects(() => this.op("Auth.Certificate.Link", {}, ctx), WebdaError.Forbidden);
+      // An answer that cannot be obtained is a refusal: the session stays anonymous
+      revoked.mockRejectedValue(new Error("responder down"));
+      const session = await useService("SessionManager").load(await this.withCert(this.alice));
+      assert.ok(!session.isLogged());
+    } finally {
+      revoked.mockRestore();
+    }
+    assert.ok((await useService("SessionManager").load(await this.withCert(this.alice))).isLogged());
+    // The store is shared with the other tests
+    await this.auth.getIdentModel().ref(known.identId).delete();
   }
 
   @test

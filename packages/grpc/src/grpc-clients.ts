@@ -149,16 +149,9 @@ export class GrpcClients {
     let client = address;
     let places = [this.arrivals];
     let over = false;
-    let ended = false;
     let timer: NodeJS.Timeout | undefined;
     this.arrivals.add(client);
     const free = () => places.splice(0).forEach(shares => shares.remove(client));
-    const forget = () => {
-      if (!timer) return;
-      clearTimeout(timer);
-      timer = undefined;
-      this.abandoned.remove(client);
-    };
     const place: CallPlace = {
       admit: (owner, streaming) => {
         free();
@@ -173,13 +166,16 @@ export class GrpcClients {
       leave: () => {
         if (over) return;
         over = true;
-        free();
-        if (ended) return;
-        this.abandoned.add(client);
+        // Above its share of abandoned runs, the client keeps the place of the call until the run ends
+        if (!this.abandoned.refuses(client)) {
+          free();
+          places = [this.abandoned];
+          this.abandoned.add(client);
+        }
         const { abandonedRunTimeout } = this.limits();
         timer = setTimeout(
           () => {
-            forget();
+            free();
             useLog(
               "WARN",
               `[gRPC ${operation}] still running ${abandonedRunTimeout} ms after the end of its call: it does not ` +
@@ -190,9 +186,9 @@ export class GrpcClients {
         ).unref();
       },
       end: () => {
-        ended = true;
-        place.leave();
-        forget();
+        over = true;
+        clearTimeout(timer);
+        free();
       }
     };
     return place;

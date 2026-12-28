@@ -124,8 +124,9 @@ export class GrpcServiceParameters extends OperationsTransportParameters {
   maxStreamsPerClient: number;
 
   /**
-   * Most connections of one address with a call at the same time; the calls of the next ones fail with
-   * RESOURCE_EXHAUSTED. The connections of the `trustedProxies` of the HttpServer are not limited. 0 for no limit
+   * Connections of one client above which its oldest ones without a call in progress are closed when it opens another,
+   * which is always served. A connection counts for the first user logged on it, or for its address as long as there is
+   * none. The connections of the `trustedProxies` of the HttpServer are not limited. 0 for no limit
    *
    * @default 100
    */
@@ -556,10 +557,6 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       res.end();
       answered();
     };
-    if (this.sessions.isRefused(stream)) {
-      refuse(GrpcStatus.RESOURCE_EXHAUSTED, "Too many connections");
-      return this.sessions.close(stream);
-    }
     if (!opId || !methodDef) {
       return refuse(GrpcStatus.UNIMPLEMENTED, `Method not found: ${grpcPath}`);
     }
@@ -662,6 +659,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       await ctx.init();
       if (finished()) return;
       const user = ctx.getCurrentUserId();
+      if (user) this.sessions.claim((req as unknown as Http2ServerRequest).stream, `user:${user}`);
       const refusal = place.admit(
         user ? `user:${user}` : addressClient(httpContext.getClientIp()),
         streaming !== "none"

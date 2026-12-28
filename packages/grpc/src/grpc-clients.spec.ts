@@ -90,6 +90,23 @@ describe("gRPC clients", () => {
       assert.strictEqual(vi.getTimerCount(), 0);
     });
 
+    it("keep the place of a call cancelled above the limit of abandoned runs", () => {
+      const calls = [1, 2, 3].map(() => {
+        const place = clients.arrive("address:a", "Test.Op")!;
+        assert.strictEqual(place.admit("user:u", false), undefined);
+        return place;
+      });
+      calls.forEach(place => place.leave());
+      // Two runs are abandoned, the third is still a call: the client holds no more than its share
+      assert.deepStrictEqual(totals(), [0, 1, 0, 2]);
+      calls[0].end();
+      calls[2].end();
+      assert.deepStrictEqual(totals(), [0, 0, 0, 1]);
+      calls[1].end();
+      assert.deepStrictEqual(totals(), [0, 0, 0, 0]);
+      assert.strictEqual(vi.getTimerCount(), 0);
+    });
+
     it("stop counting a run that never returns", () => {
       const logged = vi.spyOn(useWorkerOutput(), "log");
       const abandon = (client: string) => {

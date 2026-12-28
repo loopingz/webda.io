@@ -47,7 +47,7 @@
           },
           "maxConnectionsPerClient": {
             "default": 100,
-            "description": "Most connections of one address with a call at the same time; the calls of the next ones fail with\nRESOURCE_EXHAUSTED. The connections of the `trustedProxies` of the HttpServer are not limited. 0 for no limit",
+            "description": "Connections of one client above which its oldest ones without a call in progress are closed when it opens another,\nwhich is always served. A connection counts for the first user logged on it, or for its address as long as there is\nnone. The connections of the `trustedProxies` of the HttpServer are not limited. 0 for no limit",
             "type": "number"
           },
           "maxQueuedBytes": {

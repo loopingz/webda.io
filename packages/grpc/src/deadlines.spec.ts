@@ -407,33 +407,105 @@ class GrpcDeadlinesTest extends WebdaApplicationTest {
     }
   }
 
-  @test
-  async theConnectionsOfAClientAreLimited() {
-    const session = await this.connect();
-    const parameters = this.service.getParameters();
-    assert.strictEqual(await this.echo(), "0");
+  /**
+   * Open connections of their own, with one call on each
+   * @param count - how many
+   * @param method - the method they call
+   * @param metadata - the metadata of each call
+   * @returns the connections, and what became of their calls
+   */
+  async connections(
+    count: number,
+    method: string,
+    metadata: (i: number) => Record<string, string> = () => ({})
+  ): Promise<{ session: ClientHttp2Session; status?: string; messages: number }[]> {
+    await this.connect();
     const port = (useService("HttpServer" as any) as any).server.address().port;
-    const pkg: any = grpc.loadPackageDefinition(this.definition).webda;
-    const failure = async () => {
-      const client = new pkg.FixtureService(`127.0.0.1:${port}`, grpc.credentials.createInsecure(), {
-        "grpc.use_local_subchannel_pool": 1
+    const all: { session: ClientHttp2Session; status?: string; messages: number }[] = [];
+    for (let i = 0; i < count; i++) {
+      // In batches, each one answered: the system resets the connections above its listen backlog
+      if (i % 50 === 0)
+        await Promise.all(all.slice(-50).map(call => until(() => call.status !== undefined || call.messages > 0)));
+      const session = connect(`http://127.0.0.1:${port}`);
+      session.on("error", () => {});
+      const req = session.request({
+        ":method": "POST",
+        ":path": `/webda.FixtureService/${method}`,
+        "content-type": "application/grpc",
+        ...metadata(i)
       });
-      const err: any = await new Promise(resolve => client.Echo({ text: "hi" }, (e: any) => resolve(e)));
-      client.close();
-      return err && [err.code, err.details];
+      const opened: { session: ClientHttp2Session; status?: string; messages: number } = { session, messages: 0 };
+      const read = (headers: any) => (opened.status = headers["grpc-status"] ?? opened.status);
+      req.on("response", read);
+      req.on("trailers", read);
+      req.on("data", () => opened.messages++);
+      req.on("error", () => {});
+      if (method === "Echo") req.end(this.frame("Echo", { text: "hi" }));
+      all.push(opened);
+    }
+    return all;
+  }
+
+  @test
+  async everyUserBehindOneAddressIsServed() {
+    const user = vi.spyOn(OperationContext.prototype, "getCurrentUserId").mockImplementation(function userOfTheCall(
+      this: any
+    ) {
+      return this.getHttpContext?.()?.getUniqueHeader("x-user");
+    });
+    const parameters = this.service.getParameters();
+    const opened: { session: ClientHttp2Session; status?: string; messages: number }[] = [];
+    const users = async (prefix: string) => {
+      const calls = await this.connections(300, "Echo", i => ({ "x-user": `${prefix}${i}` }));
+      opened.push(...calls);
+      await until(() => calls.every(call => call.status !== undefined), 30000);
+      assert.deepStrictEqual([...new Set(calls.map(call => call.status))], ["0"]);
+      // One connection each, kept
+      assert.strictEqual(calls.filter(call => call.session.closed || call.session.destroyed).length, 0);
     };
-    const { connections } = (this.service as any).sessions;
-    await until(() => connections.total === 1);
-    parameters.maxConnectionsPerClient = 1;
     try {
-      assert.deepStrictEqual(await failure(), [grpc.status.RESOURCE_EXHAUSTED, "Too many connections"]);
-      assert.strictEqual(session.destroyed, false);
-      assert.strictEqual(await this.echo(), "0");
-      // The connections of a trusted proxy are the ones of many clients
-      (useService("HttpServer" as any) as any).subnetChecker = createSubnetChecker(["127.0.0.1"]);
-      assert.strictEqual(await failure(), null);
+      await users("a");
+      // An anonymous client at the same address holds all it can: a silent stream on each of its connections
+      const held = await this.connections(parameters.maxStreamsPerClient, "Connect");
+      opened.push(...held);
+      await until(() => held.every(call => call.messages === 1), 30000);
+      // and as many connections as it can without any call
+      const idle = await this.connections(200, "Echo");
+      opened.push(...idle);
+      await until(() => idle.every(call => call.status !== undefined), 30000);
+      await users("b");
     } finally {
-      (useService("HttpServer" as any) as any).subnetChecker = undefined;
+      for (const { session } of opened) session.destroy();
+      user.mockRestore();
+    }
+    await until(() => (this.service as any).sessions.sessions.size <= 1, 30000);
+  }
+
+  @test
+  async theIdleConnectionsOfAnAddressAreLimited() {
+    const parameters = this.service.getParameters();
+    parameters.maxConnectionsPerClient = 3;
+    try {
+      const [first] = await this.connections(1, "Connect");
+      await until(() => first.messages === 1);
+      const idle: { session: ClientHttp2Session; status?: string }[] = [];
+      for (let i = 0; i < 4; i++) {
+        const [call] = await this.connections(1, "Echo");
+        idle.push(call);
+        await until(() => call.status !== undefined);
+      }
+      assert.deepStrictEqual(
+        idle.map(call => call.status),
+        ["0", "0", "0", "0"]
+      );
+      // The oldest without a call leave room, the one with a call stays
+      await until(() => idle[0].session.destroyed && idle[1].session.destroyed);
+      assert.deepStrictEqual(
+        [first, idle[2], idle[3]].map(call => call.session.closed),
+        [false, false, false]
+      );
+      for (const { session } of [first, ...idle]) session.destroy();
+    } finally {
       parameters.maxConnectionsPerClient = 100;
     }
   }

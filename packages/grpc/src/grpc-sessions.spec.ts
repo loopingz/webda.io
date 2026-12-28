@@ -48,14 +48,16 @@ class FakeStream extends EventEmitter {
 describe("gRPC sessions", () => {
   let sessions: any;
   let maxAnswered: number;
+  let maxConnections: number;
 
   beforeEach(() => {
     vi.useFakeTimers();
     maxAnswered = 100;
+    maxConnections = 2;
     sessions = new GrpcSessions({
       grace: () => 10_000,
       maxAnswered: () => maxAnswered,
-      maxConnectionsPerClient: () => 2
+      maxConnectionsPerClient: () => maxConnections
     });
   });
   afterEach(() => vi.useRealTimers());
@@ -179,23 +181,53 @@ describe("gRPC sessions", () => {
     for (const proxy of proxies) open(proxy).answer();
     assert.strictEqual(sessions.answered.held.size, 4);
     for (const session of [...proxies, single, ...spread]) session.destroy();
-    assert.deepStrictEqual([sessions.answered.total, sessions.connections.total], [0, 0]);
+    assert.deepStrictEqual([sessions.answered.total, sessions.connections.size], [0, 0]);
   });
 
-  it("refuses the calls of the connections above the limit of a client", () => {
+  it("closes the oldest connections without a call above the limit of an address", () => {
+    const connections = Array.from({ length: 5 }, () => new FakeSession());
+    const closed = () => connections.map(session => session.closed);
+    // Two calls in progress: nothing is closed, and the next connection is served anyway
+    const calls = connections.slice(0, 3).map(session => open(session, "a"));
+    assert.deepStrictEqual(closed(), [false, false, false, false, false]);
+    calls[1].answer();
+    calls[2].answer();
+    open(connections[3], "a");
+    // The limit is two: the ones without a call, the oldest first
+    assert.deepStrictEqual(closed(), [false, true, true, false, false]);
+    calls[0].answer();
+    open(connections[4], "a");
+    assert.deepStrictEqual(closed(), [true, true, true, false, false]);
+    for (const session of connections) session.destroy();
+    assert.strictEqual(sessions.connections.size, 0);
+  });
+
+  it("counts the connection of a user for this user only", () => {
     const [first, second, third] = [new FakeSession(), new FakeSession(), new FakeSession()];
-    assert.strictEqual(sessions.isRefused(open(first, "a").stream), false);
-    assert.strictEqual(sessions.isRefused(open(second, "a").stream), false);
-    const { stream } = open(third, "a");
-    assert.strictEqual(sessions.isRefused(stream), true);
-    sessions.close(stream);
-    sessions.close(undefined);
-    assert.strictEqual(third.closed, true);
-    assert.strictEqual(sessions.isRefused(open(new FakeSession(), "b").stream), false);
-    assert.strictEqual(sessions.isRefused(undefined), false);
-    first.destroy();
-    third.destroy();
-    assert.strictEqual(sessions.isRefused(open(new FakeSession(), "a").stream), false);
+    const call = open(first, "a");
+    call.answer();
+    sessions.claim(call.stream, "user:u");
+    // Another user of the same connection does not take it
+    sessions.claim(call.stream, "user:v");
+    assert.deepStrictEqual([...sessions.connections.keys()], ["user:u"]);
+    assert.deepStrictEqual([...sessions.answered.held], [["user:u", 1]]);
+    for (const session of [second, third, new FakeSession()]) open(session, "a").answer();
+    assert.deepStrictEqual([first.closed, second.closed, third.closed], [false, true, false]);
+    // The limit is the same for a user
+    for (const session of [new FakeSession(), new FakeSession()]) {
+      const other = open(session, "b");
+      sessions.claim(other.stream, "user:u");
+      other.answer();
+    }
+    assert.strictEqual(first.closed, true);
+    // The connections of a trusted proxy, and what is not one, are for nobody
+    const proxy = open(new FakeSession());
+    sessions.claim(proxy.stream, "user:u");
+    sessions.claim(undefined, "user:u");
+    assert.strictEqual(sessions.connections.get("user:u").size, 2);
+    maxConnections = 0;
+    for (let i = 0; i < 5; i++) open(new FakeSession(), "c").answer();
+    assert.strictEqual(sessions.connections.get("c").size, 5);
   });
 
   it("does not take a connection the server closes for a silent client", async () => {

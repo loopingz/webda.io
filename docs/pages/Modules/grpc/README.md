@@ -53,7 +53,7 @@ pnpm add @webda/grpc
 | `maxConcurrentCalls`        | number | `10000`              | No       | Calls in progress, all clients included, above which the clients that hold the most are refused; twice this number is never passed |
 | `maxCallsPerClient`         | number | `1000`               | No       | Most calls of one client in progress, streams included; `0` for no limit                                                           |
 | `maxStreamsPerClient`       | number | `500`                | No       | Most streaming calls of one client in progress; `0` for no limit                                                                   |
-| `maxConnectionsPerClient`   | number | `100`                | No       | Most connections of one address, `trustedProxies` excepted; `0` for no limit                                                       |
+| `maxConnectionsPerClient`   | number | `100`                | No       | Connections of one client above which its oldest ones without a call are closed; `0` for no limit                                  |
 | `maxAbandonedRuns`          | number | `1000`               | No       | Runs that go on after their call, above which the clients that left the most are refused                                           |
 | `maxAbandonedRunsPerClient` | number | `100`                | No       | Most runs one client may leave behind; `0` for no limit                                                                            |
 | `abandonedRunTimeout`       | number | `600000`             | No       | Milliseconds an abandoned run is counted; after it a warning names its operation                                                   |
@@ -150,26 +150,31 @@ Every limit is counted per client, so that one client only uses up its own share
 the call, or without one its address: an IPv4 address, or the /48 network of an IPv6 one. The calls whose session is not
 loaded yet are counted apart, by address: an anonymous caller takes nothing from the users behind the same address.
 
-| One client may hold | Default | Then |
-| --- | --- | --- |
-| `maxCallsPerClient` calls in progress, streams included | 1000 | its calls are refused |
-| `maxStreamsPerClient` streams, silent ones included | 500 | its streams are refused |
-| `maxAbandonedRunsPerClient` abandoned runs | 100 | its calls are refused |
-| `maxConnectionsPerClient` connections with a call, by address | 100 | the calls of the next connections are refused |
+| One client may hold                                     | Default | Then                    |
+| ------------------------------------------------------- | ------- | ----------------------- |
+| `maxCallsPerClient` calls in progress, streams included | 1000    | its calls are refused   |
+| `maxStreamsPerClient` streams, silent ones included     | 500     | its streams are refused |
+| `maxAbandonedRunsPerClient` abandoned runs              | 100     | its calls are refused   |
 
 A refused call fails with `RESOURCE_EXHAUSTED`. `0` removes the limit of a client.
 
+A new connection is never refused. It counts for the first user logged on it, or for its address as long as it carried no
+call of a logged user. When a client opens more than `maxConnectionsPerClient` (100) of them, its oldest connections
+without a call in progress are closed: gRPC clients reconnect at their next call.
+
 `maxConcurrentCalls` (10 000) is the total for all clients. Once it is reached, the clients that hold the most are
 refused: the ones that hold an equal part of it, or more. The others are served, up to twice this number, which the memory
-of the server must hold. One connection may hold `maxConcurrentStreams` calls (250, a parameter of the `HttpServer`): a
-client is told the limit and queues its calls above it.
+of the server must hold. If anybody can register, limit the registrations, as each account has its own share. One
+connection may hold `maxConcurrentStreams` calls (250, a parameter of the `HttpServer`): a client is told the limit and
+queues its calls above it.
 
 When a call is cancelled or expires, its place is free at once and its context is cancelled: the generator's `finally`
 runs when it resumes. An operation that goes on without looking at its context, or waits for something that does not
 come, is an abandoned run, counted against the client that left it and never against the operation. Above
 `maxAbandonedRuns` (1000) in total, the clients that left the most are refused and the ones that left none never are.
 After `abandonedRunTimeout` (10 minutes) a run is not counted anymore and a warning names its operation: the code still
-runs, so fix the operation it names to watch `context.isCancelled`.
+runs, so fix the operation it names to watch `context.isCancelled`. A call cancelled above the limit of its client keeps
+its place until its run ends, or for the same time.
 
 The client of an answered call has `answeredStreamTimeout` (10 seconds) to end its HTTP/2 stream, which gRPC clients do at
 once. After it the connection is closed: at once when it has no other call, otherwise when they are answered, or after
@@ -178,8 +183,9 @@ most loses its connection that has the most.
 
 ### Behind a proxy or a load balancer
 
-Without `trustedProxies`, every caller behind a proxy has the address of the proxy and shares one client's limits. Give
-the addresses of the proxy to the `HttpServer`, and have it send `x-forwarded-for`:
+Without `trustedProxies`, the anonymous callers behind a proxy have the address of the proxy and share the limits of one
+client. The metadata a proxy adds is refused too (see below). Give the addresses of the proxy to the `HttpServer`, and
+have it send `x-forwarded-for`:
 
 ```json
 {
@@ -191,7 +197,8 @@ the addresses of the proxy to the `HttpServer`, and have it send `x-forwarded-fo
 The address is then the one of the client, and the connections of the proxy are not limited. List only the addresses of
 your proxies: a trusted peer chooses the address its calls are counted under. Many anonymous users behind one address you
 do not control (an office, a mobile operator) still share its limits: authenticate them, or raise the `PerClient`
-parameters. A proxy that forwards TCP only sends no header: raise them too, `maxConnectionsPerClient` included.
+parameters. The same goes for a load balancer that forwards TCP only, as it sends no header: its logged users have their
+own limits, its anonymous callers share one.
 
 ## Client address, host and scheme
 

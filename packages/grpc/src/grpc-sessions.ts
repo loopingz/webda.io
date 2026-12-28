@@ -13,10 +13,10 @@ type AnsweredStream = { session: Http2Session; since: number; written: number };
 
 /** What is known of a connection */
 type SessionState = {
-  /** The client at the other end, or a name of its own for a trusted proxy, which carries the calls of many */
+  /** The user or the address at the other end, or a name of its own for a trusted proxy, which carries the calls of many */
   owner: string;
-  /** Whether it is over the connections its client may have */
-  refused: boolean;
+  /** Whether it carried a call of a logged user: it is then a connection of this user */
+  claimed: boolean;
   /** Calls not answered yet */
   active: number;
   /** Answered calls whose stream is still open */
@@ -41,8 +41,8 @@ export class GrpcSessions {
   private readonly answeredStreams = new Map<ServerHttp2Stream, AnsweredStream>();
   /** The same streams, by owner of their connection */
   private readonly answered = new Shares({ perClient: () => 0 });
-  /** Connections, by client */
-  private readonly connections: Shares;
+  /** Connections by user, or by address as long as no user is known, the oldest first; the trusted proxies excepted */
+  private readonly connections = new Map<string, Set<Http2Session>>();
   /** Trusted proxies seen so far, to name their connections */
   private proxies = 0;
   /** Next check of the answered streams */
@@ -53,7 +53,8 @@ export class GrpcSessions {
    * @param limits - read each time they are needed
    * @param limits.grace - milliseconds the client of an answered call has to end its stream
    * @param limits.maxAnswered - most answered calls whose stream is open, on all connections
-   * @param limits.maxConnectionsPerClient - most connections of one client, 0 for no limit
+   * @param limits.maxConnectionsPerClient - connections of one client above which the ones without a
+   * call are closed, 0 for no limit
    */
   constructor(
     private readonly limits: {
@@ -61,9 +62,7 @@ export class GrpcSessions {
       maxAnswered: () => number;
       maxConnectionsPerClient: () => number;
     }
-  ) {
-    this.connections = new Shares({ perClient: limits.maxConnectionsPerClient });
-  }
+  ) {}
 
   /**
    * Follow the stream of a call, from its start to its close
@@ -107,17 +106,65 @@ export class GrpcSessions {
    * @returns its state
    */
   private follow(session: Http2Session, client: string | undefined): SessionState {
-    const proxy = client === undefined;
     const owner = client ?? `proxy:${++this.proxies}`;
-    const refused = !proxy && this.connections.refuses(owner);
-    const state: SessionState = { owner, refused, active: 0, answered: new Set() };
+    // A connection of a trusted proxy carries many clients: no user can claim it
+    const state: SessionState = { owner, claimed: client === undefined, active: 0, answered: new Set() };
     this.sessions.set(session, state);
-    if (!refused) this.connections.add(owner);
+    if (client !== undefined) this.join(session, client);
     session.once("close", () => {
       this.sessions.delete(session);
-      if (!refused) this.connections.remove(owner);
+      this.part(session, state.owner);
     });
     return state;
+  }
+
+  /**
+   * Count a connection for a client. It is never refused: above the limit the oldest ones without a call in progress
+   * are closed to make room
+   * @param session - the connection
+   * @param owner - the client
+   */
+  private join(session: Http2Session, owner: string): void {
+    const connections = this.connections.get(owner) ?? new Set();
+    this.connections.set(owner, connections.add(session));
+    const max = this.limits.maxConnectionsPerClient();
+    if (!(max > 0)) return;
+    for (const other of connections) {
+      if (connections.size <= max) return;
+      if (other === session || this.sessions.get(other)!.active > 0) continue;
+      connections.delete(other);
+      // Its client opens its next calls on another connection
+      other.close();
+    }
+  }
+
+  /**
+   * Stop counting a connection for a client
+   * @param session - the connection
+   * @param owner - the client
+   */
+  private part(session: Http2Session, owner: string): void {
+    const connections = this.connections.get(owner);
+    if (connections?.delete(session) && connections.size === 0) this.connections.delete(owner);
+  }
+
+  /**
+   * Count the connection of a call for its user, and no longer for its address
+   * @param stream - the stream of the call
+   * @param user - the user of the call; the first one of a connection keeps it
+   */
+  claim(stream: ServerHttp2Stream | undefined, user: string): void {
+    const session = stream?.session;
+    const state = session && this.sessions.get(session);
+    if (!state || state.claimed) return;
+    this.part(session, state.owner);
+    for (const _stream of state.answered) {
+      this.answered.remove(state.owner);
+      this.answered.add(user);
+    }
+    state.owner = user;
+    state.claimed = true;
+    this.join(session, user);
   }
 
   /**
@@ -128,23 +175,6 @@ export class GrpcSessions {
   private forget(state: SessionState, stream: ServerHttp2Stream): void {
     this.answeredStreams.delete(stream);
     if (state.answered.delete(stream)) this.answered.remove(state.owner);
-  }
-
-  /**
-   * Tell whether the connection of a call is one too many for its client
-   * @param stream - the stream of the call
-   * @returns true when its calls are to be refused
-   */
-  isRefused(stream: ServerHttp2Stream | undefined): boolean {
-    return (stream?.session && this.sessions.get(stream.session)?.refused) ?? false;
-  }
-
-  /**
-   * Tell the client of a connection to open no more calls on it: it closes once the last one ends
-   * @param stream - a stream of the connection
-   */
-  close(stream: ServerHttp2Stream | undefined): void {
-    stream?.session?.close();
   }
 
   /**

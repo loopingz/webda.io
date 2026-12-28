@@ -585,6 +585,41 @@ class EncryptCheckCommandTest extends WebdaApplicationTest {
   }
 
   @test
+  async numericSecrets() {
+    // An alias, a hidden value and a plain field: each number is a secret in clear
+    const settings = "parameters:\n  configurationEncryption:\n    default: b64\n";
+    for (const lines of [
+      ["services:", "  SecretPath:", "    auth: { pass: 987654321 }"],
+      ["x: &x { pass: 987654321 }", "services:", "  SecretPath:", "    auth: { <<: *x, pass: crypt:b64:eA== }"]
+    ]) {
+      const source = `${settings}${lines.join("\n")}\n`;
+      writeFileSync(FILE, source);
+      const { code, written } = await this.run(FILE, undefined, undefined, true);
+      assert.strictEqual(code, 1);
+      assert.match(
+        written,
+        /services\.SecretPath\.auth\.pass.*secret is a number in clear text, write it between quotes/
+      );
+      assert.ok(!written.includes("987654321"));
+      await assert.rejects(() => CryptoService.encryptFile(FILE), /services\.SecretPath\.auth\.pass.*quotes/);
+      assert.strictEqual(readFileSync(FILE, "utf-8"), source);
+    }
+    writeFileSync(FILE, `${settings}services:\n  SecretPath:\n    auth: { pass: "987654321" }\n`);
+    assert.strictEqual(await CryptoService.encryptFile(FILE), 1);
+    // A number below a secret object is not one, a port for example, but it does not hide a text
+    writeFileSync(FILE, "services:\n  SecretPath:\n    SES: { credentials: { port: 25 } }\n");
+    assert.strictEqual((await this.run(FILE, undefined, undefined, true)).code, 0);
+    writeFileSync(
+      FILE,
+      "x: &x { key: hunter2-plain }\nservices:\n  SecretPath:\n    SES: { credentials: { <<: *x, key: 25 } }\n"
+    );
+    const hidden = await this.run(FILE, undefined, undefined, true, true, "json");
+    assert.deepStrictEqual(this.jsonFindings(hidden.written), [
+      "test/check-secrets.yaml services.SecretPath.SES.credentials.key plain"
+    ]);
+  }
+
+  @test
   async checkNamesWhereASecretIsWritten() {
     writeFileSync(
       FILE,

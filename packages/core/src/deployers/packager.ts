@@ -60,11 +60,12 @@ const KEY_FILES = new RegExp(
   "^(" +
     [
       "keys\\.json",
-      "\\.env.*|.*\\.env",
+      // A module has the name of what it handles: `id_rsa.js`
+      "\\.env(?!.*\\.([cm]?js|map)$).*|.*\\.env",
       // Certificates are read to find a private key
       ".*\\.(pem|crt|cer)",
       ".*\\.(key|p8|p12|pfx|jks|keystore|ppk)",
-      "id_(rsa|dsa|ecdsa|ed25519)(?!.*\\.pub$).*",
+      "id_(rsa|dsa|ecdsa|ed25519)(?!.*\\.(pub|[cm]?js|map)$).*",
       "\\.npmrc|[._]netrc|\\.pgpass|\\.git-credentials|kubeconfig"
     ].join("|") +
     ")(\\.(bak|old|orig|save)|~)?$",
@@ -80,6 +81,11 @@ const PEM_FILES = /\.(pem|crt|cer)(\.\w+|~)?$/i;
  * Content of the JSON key of a Google service account, whatever the name of the file
  */
 const SERVICE_ACCOUNT = [/"type"\s*:\s*"service_account"/, /"private_key"\s*:/];
+
+/**
+ * Size over which a JSON file is not read to find a {@link SERVICE_ACCOUNT}: its key has about 2 KB
+ */
+const MAX_SERVICE_ACCOUNT_SIZE = 1024 * 1024;
 
 /**
  * Types of the PEM blocks anybody can read
@@ -249,7 +255,7 @@ function isKeyFile(target: string, source: string): boolean {
   const names = [basename(target), basename(source)];
   const keyNames = names.filter(name => KEY_FILES.test(name));
   if (!keyNames.length) {
-    if (!names.some(name => /\.json$/i.test(name))) {
+    if (!names.some(name => /\.json$/i.test(name)) || statSync(source).size > MAX_SERVICE_ACCOUNT_SIZE) {
       return false;
     }
     const content = readFileSync(source, "utf-8");
@@ -638,7 +644,7 @@ export async function packageApplication(app: Application, options: PackageOptio
   if (missing.length) {
     throw new WebdaError.CodeError(
       "PACKAGE_KEY_FILE_NOT_FOUND",
-      `The 'keyFiles' package option names ${missing.join(", ")}: not a file of the package, name each file and not its folder`
+      `The 'keyFiles' package option names ${missing.join(", ")}: not a file of the package. Name each file, not its folder, and check 'excludePatterns'`
     );
   }
 

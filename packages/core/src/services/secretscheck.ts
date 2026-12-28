@@ -31,6 +31,10 @@ export interface SecretFinding {
    */
   location?: (string | number)[];
   /**
+   * Whether the value is below a secret object, not a secret field itself
+   */
+  nested?: boolean;
+  /**
    * Path where the value is written, when a YAML alias or merge key brings it from another place
    */
   writtenIn?: string;
@@ -62,6 +66,10 @@ interface RawFinding {
    * Reason
    */
   reason: SecretFinding["reason"];
+  /**
+   * Below a secret object
+   */
+  nested: boolean;
 }
 
 /**
@@ -103,9 +111,13 @@ export function formatSecretPath(path: (string | number)[]): string {
  * `null`, `undefined`) are allowed: the service then falls back to its environment.
  *
  * @param value - the secret value
+ * @param nested - whether it is below a secret object, where a number is not a secret: a port for example
  * @returns the reason it fails, or undefined when it is fine
  */
-export function classifySecret(value: any): SecretFinding["reason"] | undefined {
+export function classifySecret(value: any, nested: boolean = false): SecretFinding["reason"] | undefined {
+  if (typeof value === "number" && !nested) {
+    return "plain";
+  }
   if (typeof value !== "string" || value === "") {
     return undefined;
   }
@@ -123,21 +135,22 @@ export function classifySecret(value: any): SecretFinding["reason"] | undefined 
  * @param value - the secret value
  * @param path - its path
  * @param findings - collected findings
+ * @param nested - whether the value is below the secret field
  */
-function checkLeaves(value: any, path: (string | number)[], findings: RawFinding[]): void {
+function checkLeaves(value: any, path: (string | number)[], findings: RawFinding[], nested: boolean = false): void {
   if (Array.isArray(value)) {
-    value.forEach((item, index) => checkLeaves(item, [...path, index], findings));
+    value.forEach((item, index) => checkLeaves(item, [...path, index], findings, nested));
     return;
   }
   if (isPlainObject(value)) {
     for (const [key, item] of Object.entries(value)) {
-      checkLeaves(item, [...path, key], findings);
+      checkLeaves(item, [...path, key], findings, true);
     }
     return;
   }
-  const reason = classifySecret(value);
+  const reason = classifySecret(value, nested);
   if (reason) {
-    findings.push({ path, reason });
+    findings.push({ path, reason, nested });
   }
 }
 
@@ -397,14 +410,15 @@ export function findConfigurationSecrets(
       unknownTypes.add(type);
       return;
     }
-    for (const { path, reason } of collect(merged, schema)) {
+    for (const { path, reason, nested } of collect(merged, schema)) {
       const inherited = !hasPath(own, path);
       report({
         path: formatSecretPath([...(inherited ? [inheritedPrefix] : ownPrefix), ...path]),
         location: [...(inherited ? [inheritedPrefix] : ownLocation), ...path],
         service: name,
         type,
-        reason
+        reason,
+        ...(nested ? { nested } : {})
       });
     }
   };

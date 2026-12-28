@@ -1330,7 +1330,10 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
           (strict && finding.reason === "marked") ||
           (!none && finding.reason === "opted-out");
         const message = {
-          plain: "secret is not encrypted",
+          plain:
+            typeof finding.values[0].value === "number"
+              ? "secret is a number in clear text, write it between quotes to encrypt it"
+              : "secret is not encrypted",
           marked: "secret is marked encrypt: but not encrypted, run 'webda config encrypt'",
           "opted-out": "secret is kept in clear text on purpose (crypt:none:)"
         }[finding.reason];
@@ -1338,7 +1341,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
           failure ? "ERROR" : "WARN",
           `${failure ? "✗" : "!"} ${file}: ${finding.path}${finding.writtenIn ? `, written in ${finding.writtenIn}` : ""} (${finding.type}): ${message}`
         );
-        const { location: _location, values: _values, ...reported } = finding;
+        const { location: _location, values: _values, nested: _nested, ...reported } = finding;
         (failure ? failures : warnings).push({ file, ...reported });
       }
     }
@@ -1410,14 +1413,14 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     }
     // With each value unencrypted, the findings are all the secret fields: the check of a value then only depends on it
     const fields = JSON.parse(JSON.stringify(written.toFull()), (key, value) =>
-      key !== "type" && (value === null || (typeof value !== "object" && classifySecret(value) !== "plain"))
+      key !== "type" && (value === null || (typeof value !== "object" && classifySecret(value, true) !== "plain"))
         ? "plain"
         : value
     );
     const secrets = new Map<string, WrittenSecret>();
     for (const finding of [...visible, ...CryptoService.findFileSecrets(fields, exclude)]) {
       for (const value of written.at(finding.location)) {
-        const reason = classifySecret(value.value);
+        const reason = classifySecret(value.value, finding.nested);
         const writtenIn = value.path.join(".");
         const key = JSON.stringify([finding.path, reason, writtenIn]);
         if (!reason || secrets.has(key)) continue;
@@ -1506,7 +1509,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     for (const secret of plain) {
       for (const item of secret.values) {
         // Another field can read the same value
-        if (item.isKey || classifySecret(item.value) !== "plain") continue;
+        if (item.isKey || typeof item.value === "number" || classifySecret(item.value) !== "plain") continue;
         // The encrypter is explicit: a plain value starting with an encrypter name is not misread
         item.value = `encrypt:${settings.default}:${item.value}`;
         useLog("INFO", `Encrypting the plain secret ${secret.writtenIn ?? secret.path}`);
@@ -1531,7 +1534,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     if (left.length) {
       throw new Error(
         `Cannot encrypt ${left.map(f => f.path).join(", ")} in ${filename}, nothing is written: ` +
-          `the text is also the name of a key or an encryption setting, write the secret in its own field`
+          `write a number between quotes, and a text that is also the name of a key or an encryption setting in its own field`
       );
     }
     const changes = values.filter(({ item, before }) => item.value !== before).length;

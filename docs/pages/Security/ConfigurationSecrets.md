@@ -461,6 +461,9 @@ encrypted once, where it is written, and every place that uses the anchor reads 
 map that the service overrides is encrypted too, as it is still in the file. If the text of a secret is also the name of
 a key, the command fails, names the field and leaves the file as it was.
 
+A secret made of digits must be written between quotes (`password: "987654321"`): `--check` reports a number, and the
+command refuses it. A secret in a comment, or in an anchor that no service uses, is not found.
+
 ### Keeping a value in clear text
 
 A secret field sometimes holds a value that is not secret: a public demo key, a local development password. Write it

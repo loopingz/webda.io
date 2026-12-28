@@ -476,6 +476,13 @@ class PackagerTest {
     }
     const kept: Record<string, any> = {
       "conf/id_rsa.pub": "x",
+      // Code named after what it handles
+      "lib/id_rsa.js": "x",
+      "lib/id_rsa_helper.mjs": "x",
+      "lib/id_rsa.js.map": "x",
+      "lib/.env.cjs": "x",
+      // Too large for the key of an account
+      "conf/large.json": JSON.stringify({ ...account, data: "x".repeat(1024 * 1024) }),
       "conf/id_mapping.json": {},
       "conf/environment": "x",
       "conf/account.json": { type: "service_account", client_email: "a@b.c" },

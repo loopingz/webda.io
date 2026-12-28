@@ -78,8 +78,9 @@ class MaskConfigurationSecretsTest {
           name: "smtp",
           apiKey: PLAIN[0],
           keys: [PLAIN[1], "crypt:local:v2:abc"],
-          server: { host: "smtp.local", password: PLAIN[2] },
-          labels: { a: "crypt:none:public" }
+          server: { host: "smtp.local", password: 123456 },
+          labels: { a: "crypt:none:public" },
+          port: 25
         },
         other: { type: "App/Unknown", apiKey: "no schema" }
       }
@@ -87,13 +88,15 @@ class MaskConfigurationSecretsTest {
     const source = JSON.stringify(configuration);
     const result = maskConfigurationSecrets(configuration, getSecretSchemas(app));
     assert.strictEqual(result.masked, 4);
+    assert.deepStrictEqual(result.unknownTypes, ["App/Unknown"]);
     assert.deepStrictEqual(result.configuration.services.mail, {
       type: "Mail",
       name: "smtp",
       apiKey: MASKED_SECRET,
       keys: [MASKED_SECRET, "crypt:local:v2:abc"],
       server: { host: "smtp.local", password: MASKED_SECRET },
-      labels: { a: MASKED_SECRET }
+      labels: { a: MASKED_SECRET },
+      port: 25
     });
     assert.deepStrictEqual(result.configuration.services.other, configuration.services.other);
     assert.strictEqual(JSON.stringify(configuration), source, "the source is not modified");

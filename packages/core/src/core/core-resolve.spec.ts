@@ -33,6 +33,47 @@ class ProbeService extends Service<ServiceParameters> {
 }
 
 /**
+ * A configuration copied from an output where the secrets are masked
+ */
+@suite
+class MaskedConfigurationTest extends WebdaApplicationTest {
+  getTestConfiguration(): string | Partial<UnpackedConfiguration> | undefined {
+    return {
+      parameters: { ignoreBeans: true, shared: "********" },
+      services: {
+        Probe: { type: "WebdaTest/ProbeService", token: "********", label: "********" },
+        Other: { type: "WebdaTest/ProbeService", shared: "value" }
+      }
+    };
+  }
+
+  async tweakApp(app: TestApplication): Promise<void> {
+    await super.tweakApp(app);
+    app.addModda("WebdaTest/ProbeService", ProbeService);
+    app["baseConfiguration"].cachedModules.schemas["WebdaTest/ProbeService"] = {
+      type: "object",
+      "x-webda-secret": ["token", "shared"]
+    } as any;
+  }
+
+  async beforeAll(): Promise<void> {
+    await super.beforeAll(false);
+  }
+
+  @test
+  async refusesToStart(): Promise<void> {
+    await assert.rejects(
+      () => useCore().resolve(),
+      (err: any) =>
+        err.getCode() === "MASKED_SECRET" &&
+        err.message.includes("services.Probe.token, parameters.shared") &&
+        !err.message.includes("label")
+    );
+    assert.strictEqual(useCore().getServices().Probe, undefined, "no service is created");
+  }
+}
+
+/**
  * Verify the split between Core.resolve() (construction + service.resolve())
  * and Core.init() (resolve + service.init()).
  *

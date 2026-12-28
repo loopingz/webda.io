@@ -383,9 +383,9 @@ container, or to call it from another device, run `webda debug --bind 0.0.0.0`. 
 
 ## Secrets masked in the outputs
 
-`webda package --config-only` without `--output` prints `********` in place of the values of the `@secret` and
-`SecretString` fields. A script that redirects the output to a file and runs it must use `--output <file>`, which keeps
-the values. The debug dashboard and API mask the same fields, and the deployers log the size of the input of a command
+`webda package --config-only > file` fails, without writing anything, when the configuration has a value in a `@secret` or
+`SecretString` field: use `--output <file>`, which keeps the values. On a terminal, the command shows `********` in place of
+these values. An application does not start when one of these fields has the value `********`. The debug dashboard and API mask the same fields, and the deployers log the size of the input of a command
 instead of its content.
 
 ## Shell completion in a new folder
@@ -398,7 +398,7 @@ application. See [Shell completion](../Modules/core/CLI.md#shell-completion).
 `webdac build` does not write a generated file through a symbolic link that leads out of the application, and never
 replaces the target of a link with the executable of `webda.cli`: remove the link. The migration of the code only saves the
 files under the folder of `tsconfig.json`, outside `node_modules`: it lists the other files it would have changed, run it
-in their project.
+in their project. The output of TypeScript (`outDir`, usually `lib`) is not checked: do not make it a link.
 
 ## Options of a rendered template
 

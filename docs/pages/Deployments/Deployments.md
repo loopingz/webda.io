@@ -52,8 +52,13 @@ webda -d production package --config-only                    # to read: the secr
 webda -d production package --config-only -o production.json # to run: the secrets are kept
 ```
 
-Without `-o`, the values of the fields typed `SecretString` or tagged `@secret` are replaced by `********`, as the output
-often ends in a CI log: the result does not run. The file and the packages keep the values the application needs to start.
+Without `-o`, a terminal shows `********` in place of the values of the fields typed `SecretString` or tagged `@secret`. When
+the output is not a terminal (a pipe, a redirection, a CI job) and the configuration has such a value, the command writes
+nothing and fails with `PACKAGE_MASKED_OUTPUT`: use `-o`. The file and the packages keep the values the application needs to
+start. An application refuses to start when the value of a secret field is `********` (`MASKED_SECRET`).
+
+Only the secrets that a schema declares are known: a service whose type has no schema is named in a warning, and a key of
+`parameters` that no service declares is shown as it is.
 
 The file is the deployed configuration with its modules cached and the `$packaged` marker, the content of
 `.webda/packaged.json` (deployment, package name and version, git information):

@@ -32,15 +32,11 @@ import { useApplication } from "../application/hooks.js";
 import {
   findConfigurationSecrets,
   getSecretSchemas,
+  MASKED_SECRET,
   OPT_OUT_ENCRYPTER,
   secretPathExcluder,
   type SecretFinding
 } from "./secretscheck.js";
-
-/**
- * Masked representation of a secret
- */
-const SECRET_MASK = "********";
 
 /**
  * A secret value decrypted from a `crypt:<encrypter>:<data>` configuration string
@@ -134,14 +130,14 @@ export class SecretString {
    * @returns the result string
    */
   toString(): string {
-    return SECRET_MASK;
+    return MASKED_SECRET;
   }
   /**
    * Return a masked representation to prevent secret leakage through JSON
    * @returns the result string
    */
   toJSON(): string {
-    return SECRET_MASK;
+    return MASKED_SECRET;
   }
   /**
    * Custom inspect handler to mask the secret in Node.js util.inspect
@@ -151,7 +147,7 @@ export class SecretString {
    * @returns the result
    */
   [util.inspect.custom](depth, options, inspect) {
-    return SECRET_MASK;
+    return MASKED_SECRET;
   }
 }
 

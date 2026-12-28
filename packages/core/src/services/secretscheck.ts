@@ -434,7 +434,7 @@ export function findConfigurationSecrets(
 }
 
 /**
- * Text shown in place of a secret
+ * Text shown in place of a secret, an application refuses to start with it as the value of a secret field
  */
 export const MASKED_SECRET = "********";
 
@@ -466,17 +466,37 @@ export function getSecretSchemas(app: Pick<Application, "getSchema" | "completeN
  *
  * @param configuration - the configuration, left untouched
  * @param options - how to find the schemas, see {@link findConfigurationSecrets}
- * @returns the plain copy and the number of masked values
+ * @returns the plain copy, the number of masked values, and the service types without schema: their secrets are shown
  */
 export function maskConfigurationSecrets<T extends SecretsCheckConfiguration>(
   configuration: T,
   options: Parameters<typeof findConfigurationSecrets>[1]
-): { configuration: T; masked: number } {
+): { configuration: T; masked: number; unknownTypes: string[] } {
   const copy: T = JSON.parse(JSON.stringify(configuration));
-  const { findings } = findConfigurationSecrets(copy, options);
+  // A password made of digits can be written as a number
+  const texts = JSON.parse(JSON.stringify(copy), (_, value) => (typeof value === "number" ? String(value) : value));
+  const { findings, unknownTypes } = findConfigurationSecrets(texts, options);
   for (const { location } of findings) {
     const parent = location.slice(0, -1).reduce<any>((target, segment) => target[segment], copy);
     parent[location[location.length - 1]] = MASKED_SECRET;
   }
-  return { configuration: copy, masked: findings.length };
+  return { configuration: copy, masked: findings.length, unknownTypes };
+}
+
+/**
+ * Find the secret fields whose value is {@link MASKED_SECRET}: the configuration is a copy made to be read
+ *
+ * @param configuration - the configuration
+ * @param options - how to find the schemas, see {@link findConfigurationSecrets}
+ * @returns the paths of the fields
+ */
+export function findMaskedSecrets(
+  configuration: SecretsCheckConfiguration,
+  options: Parameters<typeof findConfigurationSecrets>[1]
+): string[] {
+  return findConfigurationSecrets(configuration, options)
+    .findings.filter(
+      ({ location }) => location.reduce<any>((target, segment) => target[segment], configuration) === MASKED_SECRET
+    )
+    .map(({ path }) => path);
 }

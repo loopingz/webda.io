@@ -724,8 +724,9 @@ The scheme a request is seen with (`getHttpContext().getProtocol()`, the absolut
 cookies) is the one of its connection: `https` on a TLS port and `http` on any other, unless one of the
 `trustedProxies` sends `X-Forwarded-Proto`. It used to be `https` on every HTTP/2 port, a cleartext `h2c` one included,
 and `http` on a TLS port with `http2: false`. An `h2c` port behind a proxy that terminates TLS needs the proxy in
-`trustedProxies` and its `X-Forwarded-Proto` header. Only the first value of the `X-Forwarded-*` headers is read, and
-`ws` and `wss` count as `http` and `https`. A malformed `Host`, or a malformed value forwarded by a trusted proxy, is
+`trustedProxies` and its `X-Forwarded-Proto` header. When `X-Forwarded-Proto`, `X-Forwarded-Host` or
+`X-Forwarded-Port` has several values, only the last one is read, the one your closest proxy adds: behind several
+proxies, have the inner ones pass on the value of the outer one. `ws` and `wss` count as `http` and `https`. A malformed `Host`, or a malformed value forwarded by a trusted proxy, is
 refused with a 400.
 
 ## Origin and size of a serverless request
@@ -1660,6 +1661,41 @@ with the password alone no longer lock them out.
   replayed on another instance, see [Hawk](../Security/Hawk.md#replayed-requests). It is off by default, since it
   writes one record per request.
 - The digest of the SMS codes changed: a code sent before the upgrade is refused, ask for another one.
+
+## Client certificates
+
+- **Several CAs.** With several CAs in the `clientCa` of the `HttpServer`, a `CertificateProvider` whose `identityField` is
+  `subject.CN`, `san.email` or `san.uri` stops the start until each CA has an alias in `authorities`: the same name from
+  two CAs was the same user. With a single CA, or with `fingerprint256` (the default), nothing changes. The renewal
+  of this CA with a new key counts as a second CA: before the next start, declare
+  `"authorities": { "": ["/certs/ca.crt", "/certs/new-ca.crt"] }`, which keeps the accounts, and use a fingerprint rather
+  than a name in `allowedIssuers`.
+
+  The idents already linked by name (`alice:certificate`) belong to the CA that gets the empty alias. The certificates of
+  the other CAs become other idents (`partner%2Falice:certificate`): their users link them again with
+  `Auth.Certificate.Link`, or are registered again with `autoRegister`. Before that, look for the idents that were linked
+  with a certificate of another CA: `__profile.issuer` of an `Ident` is the issuer of the last certificate used to
+  link it or to log in. Delete them, otherwise the holder of the same name at the first CA opens the account of the other one. To move
+  one instead of linking it again, create the ident with the new uid on the same user.
+
+  ```jsonc
+  "CertificateProvider": {
+    "identityField": "subject.CN",
+    "authorities": { "": "/certs/ca.crt", "partner": "/certs/partner-ca.crt" }
+  }
+  ```
+
+- **`allowedIssuers`.** With several CAs, a name must be the one of a CA of `clientCa` or `authorities`, and the
+  certificate must be signed by it: the name of the issuer alone is not enough. Use the SHA-256 fingerprint for an
+  intermediate. It is also wider: the certificates of the intermediates of this CA are accepted too, where only the ones
+  that it signed directly were.
+- **Header of the proxy.** A request with two `clientCertHeader`, or with certificates that are not a chain, is refused with a `400`. The proxy must remove the one
+  sent by the client.
+- **Dates.** `verified` is `false` for a certificate outside its dates, the ones forwarded by a proxy included.
+- **`http2: false`.** An HTTPS server without HTTP/2 took its requests for HTTP: its cookies are now `Secure`. A `h2c` server
+  took them for HTTPS: behind a proxy that terminates TLS, send `X-Forwarded-Proto` and set `trustedProxies`.
+
+See [Client certificates](../Security/ClientCertificate.md#several-cas).
 
 ## OAuth server: issuer, device flow and remembered consent
 

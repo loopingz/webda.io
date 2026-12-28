@@ -32,7 +32,15 @@ import { RevokedAccess } from "../models/revokedaccess.model.js";
 import { Forbidden, SessionEnded, SessionUnverified } from "../errors/errors.js";
 import { refreshSessionRoles } from "../contexts/sessionroles.js";
 import { SimpleOperationContext } from "../contexts/simplecontext.js";
-import { checkLiveSession, OPERATION_RENEWAL, toSocketClose, watchSession, whileSessionLives } from "./live.js";
+import {
+  checkLiveSession,
+  endCertifiedSessions,
+  OPERATION_RENEWAL,
+  setCertificateCheck,
+  toSocketClose,
+  watchSession,
+  whileSessionLives
+} from "./live.js";
 import { type BearerTokenResolver, registerBearerResolver, unregisterBearerResolver } from "./manager.model.js";
 import { getSessionCredential, Session, setSessionCredential } from "./session.js";
 
@@ -970,6 +978,41 @@ class LiveSessionTest extends WebdaApplicationTest {
     this.stops.push(watchSession(context, error => again.push(error)));
     await checkLiveSession(context);
     assert.strictEqual(again.length, 1);
+  }
+
+  @test
+  async theCertificatesToCheckAgainEndTheirConnections() {
+    const [first, second] = [{ subject: {} }, { subject: {} }] as any[];
+    const [former, current] = [{ outdated: false }, { outdated: false }];
+    setCertificateCheck(first, former);
+    setCertificateCheck(second, current);
+    const { headers } = await this.bearer();
+    const [a, b, plain] = [
+      await this.connect(headers, first),
+      await this.connect(headers, second),
+      await this.connect(headers)
+    ];
+    endCertifiedSessions(former);
+    assert.deepStrictEqual(
+      [a, b, plain].map(({ errors }) => errors.length),
+      [1, 0, 0]
+    );
+    assert.ok(a.errors[0] instanceof SessionEnded);
+    // What still runs for this connection is refused too
+    await assert.rejects(checkLiveSession(a.context), SessionEnded);
+    await checkLiveSession(b.context);
+    // So is a request accepted before, that starts to watch its session after
+    const late = await this.connect(headers, first);
+    assert.deepStrictEqual(
+      late.errors.map(err => err.constructor),
+      [SessionEnded]
+    );
+    await assert.rejects(checkLiveSession(late.context), SessionEnded);
+    // What still runs once the connection is closed is refused, without being told again
+    this.stops.splice(0).forEach(stop => stop());
+    endCertifiedSessions(current);
+    assert.strictEqual(b.errors.length, 0);
+    await assert.rejects(checkLiveSession(b.context), SessionEnded);
   }
 
   @test

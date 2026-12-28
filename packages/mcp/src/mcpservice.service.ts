@@ -536,7 +536,7 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
     }
     // The notifications of the MCP session, open until the client leaves
     const over = new AbortController();
-    const stop = watchSession(sessionContext(session), () => over.abort());
+    const stop = watchSession({ getSession: () => session, getHttpContext: () => http }, () => over.abort());
     try {
       await writeResponse(ctx, response, over.signal);
     } finally {

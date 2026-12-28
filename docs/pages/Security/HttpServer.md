@@ -58,8 +58,9 @@ A request that cannot be understood is answered with a 4xx and logged as a warni
 | `X-Forwarded-Host`, `X-Forwarded-Proto` (`http`, `https`, `ws` or `wss`) or `X-Forwarded-Port` that are malformed | 400 |
 | A body that cannot be read | 400, 408, 413 or 415, see [Operations](../Concepts/Operations.md#bodies-that-cannot-be-read) |
 
-When several proxies add their value to an `X-Forwarded-*` header, the first value of the list is used. An empty header
-is ignored. `ws` and `wss`, that some proxies send for a WebSocket, are read as `http` and `https`. The port of the
+When `X-Forwarded-Host`, `X-Forwarded-Proto` or `X-Forwarded-Port` has several values, the last one is used: the closest
+proxy added it, and the others may come from the client. Behind several proxies, have the inner ones pass on the value of
+the outer one instead of adding theirs. An empty header is ignored. `ws` and `wss`, that some proxies send for a WebSocket, are read as `http` and `https`. The port of the
 URLs is `X-Forwarded-Port`, then the port of `X-Forwarded-Host`, then the default one of `X-Forwarded-Proto`.
 
 ## Limits and timeouts

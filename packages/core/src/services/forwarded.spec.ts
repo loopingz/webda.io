@@ -76,9 +76,9 @@ describe("forwarded headers", () => {
         connection,
         {
           "x-forwarded-for": "198.51.100.4, 10.0.0.2",
-          "x-forwarded-host": ["public.example.com, other.example.com"],
-          "x-forwarded-proto": "HTTPS, http",
-          "x-forwarded-port": "8443"
+          "x-forwarded-host": ["sent-by-the-client.example.com, public.example.com"],
+          "x-forwarded-proto": "http, HTTPS",
+          "x-forwarded-port": ["1", "8443"]
         },
         trusted
       ),

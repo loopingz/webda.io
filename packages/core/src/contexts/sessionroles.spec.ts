@@ -4,6 +4,7 @@ import { vi } from "vitest";
 import { WebdaApplicationTest } from "../test/application.js";
 import { registerUserResolver } from "../core/hooks.js";
 import { checkOperationPermission } from "../core/operations.js";
+import { User } from "../models/user.model.js";
 import { RoleModel } from "../models/rolemodel.model.js";
 import { clearSessionRoles, refreshSessionRoles, setSessionRolesMaxAge } from "./sessionroles.js";
 
@@ -102,7 +103,9 @@ class SessionRolesTest extends WebdaApplicationTest {
     this.roles.admin1 = ["admin"];
     assert.deepStrictEqual(await refreshSessionRoles(next), ["admin"]);
     this.roles.admin1 = undefined;
-    assert.strictEqual(await refreshSessionRoles(next), undefined);
+    const last = await this.newContext();
+    last.newSession().login("admin1", "email");
+    assert.strictEqual(await refreshSessionRoles(last), undefined);
   }
 
   @test
@@ -145,8 +148,10 @@ class SessionRolesTest extends WebdaApplicationTest {
     clearSessionRoles("admin1");
     assert.strictEqual(await refreshSessionRoles(ctx), undefined);
     assert.strictEqual(checkOperationPermission(ctx, "Vault.Get", ADMIN_ONLY), false);
-    // Nothing is remembered: it is seen as soon as it is back
+    // Remembered like any other answer, until forgotten
     this.roles.admin1 = ["admin"];
+    assert.strictEqual(await refreshSessionRoles(ctx), undefined);
+    clearSessionRoles("admin1");
     assert.deepStrictEqual(await refreshSessionRoles(ctx), ["admin"]);
     clearSessionRoles("admin1");
     registerUserResolver({ resolve: () => Promise.reject(new Error("store is down")) });
@@ -171,6 +176,139 @@ class SessionRolesTest extends WebdaApplicationTest {
     this.roles.admin1 = [];
     clearSessionRoles("admin1");
     assert.deepStrictEqual(await refreshSessionRoles(ctx), []);
+  }
+
+  /**
+   * @param id - the user
+   * @returns a new request of a user
+   */
+  async requestOf(id: string) {
+    const ctx = await this.newContext();
+    ctx.newSession().login(id, "email");
+    return ctx;
+  }
+
+  @test
+  async everyAnswerIsReadOnce() {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const vault: any = new (Vault as any)();
+    let answer: () => any;
+    registerUserResolver({
+      resolve: async id => {
+        this.resolved.push(id);
+        return answer();
+      }
+    });
+    const failing = () => {
+      throw new Error("store is down");
+    };
+    for (const [name, next, reusedFor] of [
+      ["roles", () => ({ getRoles: () => ["admin"] }), 10000],
+      ["no getRoles", () => ({}), 10000],
+      ["base getRoles", () => new User(), 10000],
+      ["deleted", () => undefined, 10000],
+      ["failure", failing, 1000]
+    ] as [string, () => any, number][]) {
+      answer = next;
+      clearSessionRoles();
+      this.resolved = [];
+      const ctx = await this.requestOf("admin1");
+      for (let i = 0; i < 50; i++) await vault.canAct(ctx, "get").catch(() => {});
+      assert.strictEqual(this.resolved.length, 1, `${name}: one request`);
+      vi.advanceTimersByTime(reusedFor - 1);
+      await refreshSessionRoles(await this.requestOf("admin1"));
+      assert.strictEqual(this.resolved.length, 1, `${name}: the next request`);
+      vi.advanceTimersByTime(1);
+      // The request that read it does not read it again
+      if (name === "failure") await refreshSessionRoles(ctx);
+      assert.strictEqual(this.resolved.length, 1, `${name}: the same request`);
+      await refreshSessionRoles(await this.requestOf("admin1"));
+      assert.strictEqual(this.resolved.length, 2, `${name}: read again`);
+    }
+    // Without reuse between requests, a request still reads its user once
+    setSessionRolesMaxAge(0);
+    answer = () => ({ getRoles: () => ["admin"] });
+    this.resolved = [];
+    const ctx = await this.requestOf("admin1");
+    for (let i = 0; i < 50; i++) await refreshSessionRoles(ctx);
+    assert.strictEqual(this.resolved.length, 1);
+    await refreshSessionRoles(await this.requestOf("admin1"));
+    assert.strictEqual(this.resolved.length, 2);
+    // A connection that stays open reads it again
+    vi.advanceTimersByTime(10000);
+    await refreshSessionRoles(ctx);
+    assert.strictEqual(this.resolved.length, 3);
+  }
+
+  @test
+  async requestsShareTheReadInFlight() {
+    const answers: ((user: any) => void)[] = [];
+    registerUserResolver({ resolve: () => new Promise<any>(resolve => answers.push(resolve)) });
+    const contexts = await Promise.all(Array.from({ length: 100 }, () => this.requestOf("admin1")));
+    const pending = contexts.map(ctx => refreshSessionRoles(ctx));
+    await vi.waitFor(() => assert.strictEqual(answers.length, 1));
+    // The role is removed while the user is being read: this read is not used
+    clearSessionRoles("admin1");
+    answers[0]({ getRoles: () => ["admin"] });
+    await vi.waitFor(() => assert.strictEqual(answers.length, 2));
+    answers[1]({ getRoles: () => [] });
+    for (const roles of await Promise.all(pending)) assert.deepStrictEqual(roles, []);
+    assert.strictEqual(answers.length, 2);
+  }
+
+  @test
+  async aReadThatDoesNotAnswerFails() {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    registerUserResolver({ resolve: () => new Promise<any>(() => {}) });
+    const ctx = await this.requestOf("admin1");
+    const roles = refreshSessionRoles(ctx);
+    await vi.advanceTimersByTimeAsync(5000);
+    assert.strictEqual(await roles, undefined);
+  }
+
+  @test
+  async rolesWrittenByTheApplicationAreKept() {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const vault: any = new (Vault as any)();
+    registerUserResolver({ resolve: async () => new User() });
+    const ctx = await this.requestOf("bob");
+    // The model does not say anything about the roles
+    assert.strictEqual(await vault.canAct(ctx, "get"), "No permission");
+    ctx.getSession().login("bob", "email");
+    ctx.getSession().roles = ["admin"];
+    clearSessionRoles();
+    assert.strictEqual(await vault.canAct(ctx, "get"), true);
+    // A failure gives no role, and does not erase them
+    registerUserResolver({ resolve: () => Promise.reject(new Error("store is down")) });
+    clearSessionRoles();
+    assert.strictEqual(await refreshSessionRoles(ctx), undefined);
+    assert.strictEqual(checkOperationPermission(ctx, "Vault.Get", ADMIN_ONLY), false);
+    registerUserResolver({ resolve: async () => new User() });
+    clearSessionRoles();
+    assert.deepStrictEqual(await refreshSessionRoles(ctx), ["admin"]);
+    // The session is saved with them, for its user only
+    registerUserResolver({ resolve: () => Promise.reject(new Error("store is down")) });
+    for (const id of ["bob", "eve"]) {
+      clearSessionRoles();
+      ctx.getSession().login("bob", "email");
+      ctx.getSession().roles = ["admin"];
+      await refreshSessionRoles(ctx);
+      if (id === "eve") ctx.getSession().login("eve", "email");
+      ctx.setExtension("http", {});
+      (ctx as any)._sessionSaved = false;
+      await ctx.saveSession();
+      assert.deepStrictEqual(ctx.getSession().roles, id === "bob" ? ["admin"] : undefined);
+    }
+    // A model that defines its roles decides
+    class Member extends User {
+      getRoles() {
+        return ["member"];
+      }
+    }
+    registerUserResolver({ resolve: async () => new Member() });
+    clearSessionRoles();
+    ctx.getSession().roles = ["admin"];
+    assert.deepStrictEqual(await refreshSessionRoles(ctx), ["member"]);
   }
 
   @test

@@ -2,7 +2,7 @@ import { OperationContext } from "./operationcontext.js";
 import acceptLanguage from "accept-language";
 import * as http from "http";
 import { HttpContext } from "./httpcontext.js";
-import { refreshSessionRoles } from "./sessionroles.js";
+import { refreshSessionRoles, restoreSessionRoles } from "./sessionroles.js";
 import { Readable, Writable } from "node:stream";
 import { WritableStreamBuffer } from "stream-buffers";
 import { stringifySetCookie } from "cookie";
@@ -284,6 +284,7 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
     if (this._sessionSaved || !this.getExtension("http") || !this.session) {
       return;
     }
+    restoreSessionRoles(this.session);
     this._sessionSaved = true;
     try {
       const sm = useDynamicService("SessionManager");

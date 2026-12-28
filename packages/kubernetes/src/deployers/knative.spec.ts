@@ -259,7 +259,7 @@ class KnativeDeployerTest extends WebdaApplicationTest {
     assert.strictEqual(spec.timeoutSeconds, 3600);
     assert.strictEqual(spec.containers[0].envFrom, undefined);
     assert.strictEqual(spec.containers[0].readinessProbe, undefined);
-    assert.deepStrictEqual(spec.containers[0].startupProbe, { httpGet: { path: "/healthz" } });
+    assert.deepStrictEqual(spec.containers[0].startupProbe, { tcpSocket: { port: 8080 } });
     // The project is the namespace, unlimited concurrency is the Cloud Run default, warnings are optional
     const project = buildKnativeService(params({ platform: "cloudrun", namespace: "my-project", target: 10 }));
     assert.strictEqual(project.metadata.namespace, "my-project");
@@ -278,7 +278,7 @@ class KnativeDeployerTest extends WebdaApplicationTest {
       "run.googleapis.com/launch-stage": "BETA"
     });
     const container = preview.spec.template.spec.containers[0];
-    assert.deepStrictEqual(container.startupProbe, { httpGet: { path: "/healthz" } });
+    assert.deepStrictEqual(container.startupProbe, { tcpSocket: { port: 8080 } });
     assert.deepStrictEqual(container.readinessProbe, { httpGet: { path: "/healthz" } });
     // Without a health path there is nothing to probe over HTTP
     const tcp = buildKnativeService(params({ platform: "cloudrun", cloudRunReadinessProbe: true, healthPath: "" }));

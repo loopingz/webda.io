@@ -253,9 +253,18 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
     await super.init();
     const sweep = () => this.sweepRevoked().catch(err => this.log("WARN", "Revocation sweep failed", err));
     await sweep();
+    clearInterval(this.sweepTimer);
     this.sweepTimer = setInterval(sweep, this.parameters.accessTtl * 1000);
     this.sweepTimer.unref();
     return this;
+  }
+
+  /**
+   * It enforces the scopes and the revocations of the tokens
+   * @override
+   */
+  isCritical(): boolean {
+    return true;
   }
 
   /**

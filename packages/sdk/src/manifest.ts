@@ -432,12 +432,14 @@ export class SdkManifestBuilder {
 
     const models: Record<string, SdkManifestModel> = {};
     const allModels = app.getModels();
+    const served = new Set(Object.values(operations).map(operation => operation.model));
     for (const modelClass of Object.values(allModels)) {
       const metadata: any = (modelClass as any)?.Metadata;
-      if (!metadata || !app.isFinalModel(metadata.Identifier)) continue;
+      if (!metadata) continue;
+      // A model of the framework listed by name in a DomainService is served without being the one of the application
+      if (!app.isFinalModel(metadata.Identifier) && !served.has(metadata.Identifier)) continue;
       // Nothing of the model is in the domain: its shape does not go to the clients either
       if (isModelRestricted(modelClass)) continue;
-      // `isFinalModel` only accepts a registered identifier
       const id: string = metadata.Identifier;
       const output = metadata.Schemas?.Output ?? metadata.Schemas?.Input;
       if (!output) continue;

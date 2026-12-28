@@ -397,9 +397,17 @@ class CoreServiceTypeFromNameTest extends WebdaInternalSimpleTest {
         return true;
       }
     );
-    // Without configuration service the other services start, the unknown type is skipped
+    // Without configuration service the start names every service that cannot be created
     core.configurationService = undefined;
-    await this.webda.init();
+    await assert.rejects(
+      () => this.webda.init(),
+      (err: any) => {
+        assert.ok(err instanceof WebdaError.FatalInitError);
+        assert.match(err.message, /- Bad \(Bad\): cannot be created, correct its configuration: Error\n/);
+        assert.match(err.message, /- NoSuchType \(NoSuchType\): unknown type/);
+        return true;
+      }
+    );
     assert.ok(this.webda.getService("Typeless") instanceof TypelessService);
     assert.strictEqual(this.webda.getServices()["NoSuchType"], undefined);
   }

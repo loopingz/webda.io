@@ -9,7 +9,7 @@ import { InstanceCache } from "../cache/cache.js";
 import { useLog } from "../loggers/hooks.js";
 import { Session } from "../session/session.js";
 import { SimpleOperationContext } from "./simplecontext.js";
-import { SecureCookie } from "../session/cookie.js";
+import { cookiePurpose, SecureCookie } from "../session/cookie.js";
 import { useCrypto } from "../services/cryptoservice.service.js";
 
 @suite
@@ -18,7 +18,10 @@ class LogFormTest extends WebdaApplicationTest {
   async badCookieLogsNoCredential() {
     const memory = new MemoryLogger(useWorkerOutput(), "DEBUG", 100);
     try {
-      const expired = await useCrypto().jwtSign({ userId: "victim", exp: Math.floor(Date.now() / 1000) - 10 });
+      const expired = await useCrypto().jwtSign(
+        { userId: "victim", exp: Math.floor(Date.now() / 1000) - 10 },
+        { purpose: cookiePurpose("webda") }
+      );
       const http = new HttpContext("test.webda.io", "POST", "/x?reset_token=QUERYSECRET", "https", 443, {
         cookie: `webda=${expired}; other_sso=OTHERCOOKIESECRET`,
         authorization: "Bearer BEARERSECRET",

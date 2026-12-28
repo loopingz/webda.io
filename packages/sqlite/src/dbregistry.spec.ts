@@ -1,7 +1,7 @@
 import { WebdaError } from "@webda/core";
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { __setPositionalNumbered, __setSQLiteLoader, bindable, bindArguments, SQLiteClient } from "./connection.js";
@@ -174,6 +174,29 @@ class DbRegistryTest {
     await assert.rejects(
       () => acquireDatabase({ persistence: { path: join(this.dir, "sync.sqlite"), synchronous: "NO" as any } }, "bad2"),
       /Invalid synchronous mode/
+    );
+  }
+
+  @test
+  async aDatabaseThatCannotBeSetUpIsClosed() {
+    const path = join(this.dir, "damaged.sqlite");
+    writeFileSync(path, "not a database, long enough to be read as the header of one".repeat(20));
+    const opened: any[] = [];
+    const { DatabaseSync } = await import("node:sqlite");
+    __setSQLiteLoader(async () => ({
+      DatabaseSync: class extends DatabaseSync {
+        constructor(...args: [any, any]) {
+          super(...args);
+          opened.push(this);
+        }
+      } as any
+    }));
+    for (let i = 0; i < 3; i++) {
+      await assert.rejects(() => acquireDatabase({ persistence: { path } }, "damaged"), /not a database/);
+    }
+    assert.deepStrictEqual(
+      opened.map(db => db.isOpen),
+      [false, false, false]
     );
   }
 

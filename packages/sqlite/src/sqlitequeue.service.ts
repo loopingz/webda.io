@@ -256,6 +256,15 @@ export default class SQLiteQueueService<T = any, K extends SQLiteQueueParameters
   }
 
   /**
+   * Release what a failed `init()` opened
+   * @override
+   */
+  async retryInit(): Promise<this> {
+    await this.stop();
+    return this.init();
+  }
+
+  /**
    * @override
    */
   async stop(): Promise<void> {

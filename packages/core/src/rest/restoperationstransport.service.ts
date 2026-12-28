@@ -98,6 +98,15 @@ const SWAGGER_HTML = `
 `;
 
 /**
+ * Get the models that have operations
+ * @param operations - the operations of the transport
+ * @returns the classes
+ */
+function getServedModels(operations: Record<string, OperationDefinition>): Set<unknown> {
+  return new Set(Object.values(operations).map(operation => operation.context?.model));
+}
+
+/**
  * Parameters for RESTOperationsTransport
  */
 export class RESTOperationsTransportParameters extends OperationsTransportParameters {
@@ -453,6 +462,9 @@ export class RESTOperationsTransport<
     const models = app.getModels();
     const operations = this.getOperations();
 
+    // A model of the framework listed by name in a DomainService is not the one of the application, but has operations
+    const served = getServedModels(operations);
+
     // Build a set of models that have parents, and find root models
     const childModels = new Set<string>();
     for (const modelKey in models) {
@@ -460,7 +472,7 @@ export class RESTOperationsTransport<
       if (!model) continue;
       const metadata = useModelMetadata(model);
       if (!metadata) continue;
-      if (!app.isFinalModel(metadata.Identifier)) continue;
+      if (!app.isFinalModel(metadata.Identifier) && !served.has(model)) continue;
       if (metadata.Relations?.parent) {
         childModels.add(metadata.Identifier);
       }
@@ -472,7 +484,7 @@ export class RESTOperationsTransport<
       if (!model) continue;
       const metadata = useModelMetadata(model);
       if (!metadata) continue;
-      if (!app.isFinalModel(metadata.Identifier)) continue;
+      if (!app.isFinalModel(metadata.Identifier) && !served.has(model)) continue;
       if (childModels.has(metadata.Identifier)) continue;
 
       // This is a root model - walk it
@@ -712,12 +724,13 @@ export class RESTOperationsTransport<
     // Find children (models whose parent points to this model)
     const childPrefix = prefix + `/{pid.${depth}}/`;
     const models = app.getModels();
+    const served = getServedModels(operations);
     for (const childKey in models) {
       const childModel = models[childKey];
       if (!childModel) continue;
       const childMetadata = useModelMetadata(childModel);
       if (!childMetadata) continue;
-      if (!app.isFinalModel(childMetadata.Identifier)) continue;
+      if (!app.isFinalModel(childMetadata.Identifier) && !served.has(childModel)) continue;
       if (!childMetadata.Relations?.parent) continue;
       if (childMetadata.Relations.parent.model !== Identifier) continue;
 

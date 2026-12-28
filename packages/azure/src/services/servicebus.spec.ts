@@ -215,4 +215,21 @@ class ServiceBusTest extends AzureTest {
     await unmanaged.cancel();
     await configured.stop();
   }
+
+  @test async releasesWhatAFailedInitOpened() {
+    for (const [name, create] of [
+      ["Queue", sdk.createQueue],
+      ["Topic", sdk.createTopic]
+    ] as const) {
+      const service = useDynamicService<ServiceBusQueue>(name);
+      await service.stop();
+      create.mockRejectedValueOnce(new Error("unavailable"));
+      await expect(service.init()).rejects.toThrow("unavailable");
+      const clients = sdk.clientArgs.length;
+      sdk.close.mockClear();
+      await service.retryInit();
+      expect(sdk.close).toHaveBeenCalled();
+      expect(sdk.clientArgs.length).toBe(clients + 1);
+    }
+  }
 }

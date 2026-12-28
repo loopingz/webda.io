@@ -49,7 +49,8 @@ class ScopedMfaTest extends AuthTest {
           type: "Webda/EmailPasswordProvider",
           mailer: "DefinedMailer",
           baseUrl: "https://api.test",
-          verification: "none"
+          verification: "none",
+          redirects: { failure: "https://app.example.com/ko", recover: "https://app.example.com/recover" }
         }
       }
     };

@@ -169,6 +169,22 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
     const badService = new ConfigurationService("BadConfig", badParams);
     assert.throws(() => badService.resolve(), /is not implementing ConfigurationProvider interface/);
 
+    // Only the first `:` separates the service from its id, and a Windows path has no service
+    const sourceOf = (source: string) => (service as any).resolveSource(source, useDynamicService);
+    for (const path of ["C:\\app\\config.json", "d:/app/config.json", "./config.json"]) {
+      assert.deepStrictEqual([sourceOf(path).service === service, sourceOf(path).id], [true, path]);
+    }
+    assert.strictEqual(sourceOf("ConfigurationProvider:C:\\app\\config.json").id, "C:\\app\\config.json");
+    assert.strictEqual(sourceOf("ConfigurationProvider:arn:aws:secret").id, "arn:aws:secret");
+    const unknown = new ConfigurationService(
+      "UnknownSource",
+      new ConfigurationServiceParameters().load({ source: "Unknown:a" })
+    );
+    const missing = /UnknownSource: cannot read the configuration source 'Unknown:a': service 'Unknown' does not exist/;
+    assert.throws(() => unknown.resolve(), missing);
+    await assert.rejects(() => unknown.bootstrap(this.webda), missing);
+    await assert.rejects(() => unknown.init(), missing);
+
     // Non-dynamic provider sets interval in init(), updates nextCheck in checkUpdate(), and deletes own service entry
     const provider = useService<TestConfigurationProvider>("ConfigurationProvider");
     provider.setConfiguration("a", {
@@ -205,7 +221,7 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
       writeFileSync(existingJson, JSON.stringify({ services: {}, parameters: { k: 1 } }));
       const fileSvc = new FileConfigurationService(
         "FileCfg",
-        new ConfigurationServiceParameters().load({ default: { services: {}, parameters: {} } })
+        new ConfigurationServiceParameters().load({ default: { services: {}, parameters: { k: 0 } } })
       );
       assert.strictEqual(fileSvc.getFilePath(join(root, "existing")), existingJson);
       assert.strictEqual(fileSvc.getFilePath(join(root, "created")), join(root, "created.yaml"));
@@ -226,6 +242,41 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
         () => kubeSvc.canTriggerConfiguration("gone", () => {}),
         /Kubernetes configuration source not found/
       );
+      // A second source mounted later: the first one is watched once, and not after stop()
+      mkdirSync(join(root, "first"));
+      const lateSvc = new KubernetesConfigurationService(
+        "KubeLate",
+        new KubernetesConfigurationParameters().load({ sources: [join(root, "first"), join(root, "late")] })
+      );
+      const watched = () => (lateSvc as any).watched.length;
+      for (let i = 0; i < 3; i++) {
+        await assert.rejects(() => lateSvc.retryInit(), /source not found/);
+        assert.strictEqual(watched(), 1);
+      }
+      mkdirSync(join(root, "late"));
+      await lateSvc.retryInit();
+      assert.strictEqual((lateSvc as any).sources.length, 2);
+      assert.strictEqual(watched(), 2);
+      let changes = 0;
+      // Asked by another service: kept when this one is initialized again
+      lateSvc.canTriggerConfiguration(join(root, "first"), () => changes++);
+      await lateSvc.retryInit();
+      assert.strictEqual(watched(), 3);
+      (lateSvc as any).watched[2].listener();
+      assert.strictEqual(changes, 1);
+      await lateSvc.stop();
+      assert.strictEqual(watched(), 0);
+      const watchedFile = new FileConfigurationService(
+        "FileWatched",
+        new ConfigurationServiceParameters().load({ source: existingJson })
+      );
+      const other = () => {};
+      watchedFile.canTriggerConfiguration(existingJson, other);
+      await watchedFile.init();
+      await watchedFile.retryInit();
+      assert.strictEqual((watchedFile as any).watched.length, 2);
+      assert.strictEqual((watchedFile as any).watched[0].callback, other);
+      await watchedFile.stop();
       const emptyKubeDir = join(root, "empty-kube");
       mkdirSync(emptyKubeDir, { recursive: true });
       await assert.rejects(() => kubeSvc.getConfiguration(emptyKubeDir), /Kubernetes configuration source not valid/);

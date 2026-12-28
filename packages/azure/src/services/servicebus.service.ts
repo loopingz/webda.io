@@ -264,6 +264,15 @@ export class ServiceBusQueue<T = any> extends Queue<T, ServiceBusQueueParameters
   }
 
   /**
+   * Release what a failed `init()` opened
+   * @override
+   */
+  async retryInit(): Promise<this> {
+    await this.stop();
+    return this.init();
+  }
+
+  /**
    * Perform stop.
    * @override
    */
@@ -448,6 +457,15 @@ export class ServiceBusPubSub<T = any>
     // The consumer remains pending until cancellation or failure; observe its rejection during shutdown.
     void consumer.catch(() => this.consumers.delete(consumer));
     return consumer;
+  }
+
+  /**
+   * Release what a failed `init()` opened
+   * @override
+   */
+  async retryInit(): Promise<this> {
+    await this.stop();
+    return this.init();
   }
 
   /**

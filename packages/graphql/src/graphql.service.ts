@@ -1128,7 +1128,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       // transport's behavior so that an app-specific override (e.g.
       // WebdaSample/User) shadows a framework-provided one (Webda/User)
       // instead of both being registered under the same GraphQL type name.
-      if (!this.app.isFinalModel(metadata.Identifier)) continue;
+      if (!this.ownsItsName(metadata.Identifier)) continue;
       if (!this.parameters.isIncluded(metadata.Identifier)) continue;
       // Authentication state models (Ident, RefreshToken and subclasses) are internal unless explicitly listed
       if (!this.isExposable(model, metadata.Identifier)) continue;

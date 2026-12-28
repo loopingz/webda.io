@@ -389,6 +389,39 @@ export function writeApplicationPackage(pkg: ApplicationPackage, output: string)
 }
 
 /**
+ * Warn of the folders of the project that a service names and that are not in the package: a `ResourceService` without
+ * its folder does not start
+ * @param root - real path of the application
+ * @param configuration - its packaged configuration
+ * @param files - the files of the package
+ */
+function warnMissingFolders(root: string, configuration: Configuration, files: PackageEntry[]) {
+  for (const [name, service] of Object.entries<any>(configuration.services ?? {})) {
+    const folders = new Set<string>();
+    const collect = (value: unknown) => {
+      if (typeof value === "string" && /^\.\.?\//.test(value)) {
+        if (statSync(resolve(root, value), { throwIfNoEntry: false })?.isDirectory()) folders.add(value);
+      } else if (typeof value === "object" && value !== null) {
+        Object.values(value).forEach(collect);
+      }
+    };
+    collect(service);
+    if (/^(Webda\/)?ResourceService$/.test(service?.type)) {
+      folders.add(service.folder ?? `./${(service.url ?? "resources").replace(/^\//, "")}`);
+    }
+    for (const folder of folders) {
+      const target = relative(root, resolve(root, folder)).split(sep).join("/");
+      if (target && !files.some(file => file.target === target || file.target.startsWith(`${target}/`))) {
+        useLog(
+          "WARN",
+          `The service '${name}' uses '${folder}', which is not in the package: add it to the 'files' of package.json, unless the service creates it`
+        );
+      }
+    }
+  }
+}
+
+/**
  * Compute the content of a deployable application: its files, its production dependencies and
  * its packaged configuration
  *
@@ -424,7 +457,10 @@ export async function packageApplication(app: Application, options: PackageOptio
     addPath(join(realAppPath, name), name, files, accept);
   }
   addPath(join(realAppPath, "package.json"), "package.json", files, accept);
-  addPath(join(realAppPath, ".webda", "operations.json"), ".webda/operations.json", files, accept);
+  // Written by the build and read at runtime: the operations, and what `GrpcService` serves
+  for (const name of [".webda/operations.json", ".webda/app.proto"]) {
+    addPath(join(realAppPath, name), name, files, accept);
+  }
 
   // Production dependencies, breadth first so the application dependencies are placed at the top
   const placed: PlacedPackage[] = [];
@@ -484,6 +520,7 @@ export async function packageApplication(app: Application, options: PackageOptio
     target: PACKAGED_MARKER,
     content: JSON.stringify(getPackagedInformation(app, configuration), undefined, 2)
   });
+  warnMissingFolders(realAppPath, configuration, files);
   // A file listed twice (overlapping `files` entries) is packaged once
   const unique = [...new Map(files.map(file => [file.target, file])).values()];
   unique.sort((a, b) => a.target.localeCompare(b.target));

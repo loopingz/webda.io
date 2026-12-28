@@ -30,6 +30,14 @@ export interface PostgresListenerOptions {
 }
 
 /**
+ * Close a connection without waiting for the server, which may not answer
+ * @param client - the client, connected or not
+ */
+function closeNow(client: pg.Client): void {
+  client.connection.stream.destroy();
+}
+
+/**
  * Long-lived LISTEN connection on one channel, shared by {@link PostgresPubSubService} and
  * {@link PostgresQueueService}
  *
@@ -42,6 +50,14 @@ export class PostgresListener {
    * Current connection, undefined while disconnected
    */
   client?: pg.Client;
+  /**
+   * Connection being opened, until LISTEN is active
+   */
+  protected opening?: pg.Client;
+  /**
+   * Next reconnection
+   */
+  protected reconnectTimer?: NodeJS.Timeout;
   /**
    * Set during {@link stop} so reconnect handlers don't try to come back after teardown.
    */
@@ -69,6 +85,8 @@ export class PostgresListener {
 
   /**
    * Open a fresh client, run LISTEN, and wire the notification handler.
+   *
+   * After a failure the listener keeps trying by itself until {@link stop}: keep it to stop it.
    */
   async connect(): Promise<void> {
     // Validate the channel name before opening any connection: LISTEN
@@ -86,9 +104,18 @@ export class PostgresListener {
     });
     client.on("error", err => useLog("WARN", `${this.options.name} client error: ${err.message}`));
     client.on("end", () => this.handleDisconnect());
-    await client.connect();
-    await client.query(`LISTEN ${ch}`);
-    this.client = client;
+    this.opening = client;
+    try {
+      await client.connect();
+      await client.query(`LISTEN ${ch}`);
+      if (this.stopping) throw new Error(`${this.options.name} is stopped`);
+      this.client = client;
+    } catch (err) {
+      closeNow(client);
+      throw err;
+    } finally {
+      this.opening = undefined;
+    }
   }
 
   /**
@@ -99,11 +126,13 @@ export class PostgresListener {
     this.client = undefined;
     this.options.onDisconnect?.();
     const delay = this.options.reconnectDelay + Math.floor(Math.random() * 250);
-    setTimeout(() => {
-      if (this.stopping) return;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = setTimeout(() => {
       this.connect()
         .then(() => this.options.onReconnect?.())
-        .catch(err => useLog("WARN", `${this.options.name} reconnect failed: ${(err as Error).message}`));
+        .catch(err => {
+          if (!this.stopping) useLog("WARN", `${this.options.name} reconnect failed: ${(err as Error).message}`);
+        });
     }, delay);
   }
 
@@ -112,6 +141,8 @@ export class PostgresListener {
    */
   async stop(): Promise<void> {
     this.stopping = true;
+    clearTimeout(this.reconnectTimer);
+    if (this.opening) closeNow(this.opening);
     if (this.client) {
       const client = this.client;
       this.client = undefined;

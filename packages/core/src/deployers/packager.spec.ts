@@ -13,6 +13,7 @@ import {
   symlinkSync,
   writeFileSync
 } from "node:fs";
+import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { getMachineId } from "../core/hooks.js";
@@ -155,6 +156,54 @@ class PackagerTest {
     assert.strictEqual(
       files.find(file => file.target === "node_modules/b/lib/b.js").source,
       join(this.root, "node_modules/.pnpm/b@1.0.0/node_modules/b/lib/b.js")
+    );
+  }
+
+  @test
+  async whatTheServicesReadAtRuntime() {
+    write(join(this.appPath, ".webda/app.proto"), 'syntax = "proto3";');
+    write(join(this.appPath, ".webda/operations.json"), "{}");
+    write(join(this.appPath, ".webda/cache"), "");
+    for (const folder of ["webui", "static", "data/files", "packaged/deep"]) {
+      write(join(this.appPath, folder, "index.html"), "");
+    }
+    const pkg = JSON.parse(readFileSync(join(this.appPath, "package.json")).toString());
+    write(join(this.appPath, "package.json"), { ...pkg, files: ["lib", "packaged"] });
+    const app = this.getApp();
+    const configuration = app.getConfiguration();
+    Object.assign(configuration.services, {
+      UI: { type: "ResourceService", url: "ui", folder: "./webui" },
+      Static: { type: "Webda/ResourceService", url: "/static" },
+      NotBuilt: { type: "Webda/ResourceService", url: "app", folder: "out" },
+      Files: { type: "App/Files", storage: { folder: "./data/files", prefix: "./none" }, name: "webui" },
+      Packaged: { type: "Webda/ResourceService", folder: "./packaged/deep/" },
+      Page: { type: "Webda/ResourceService", folder: "lib/app.js" },
+      Root: { type: "App/Files", root: "./" }
+    });
+    app.getConfiguration = () => configuration;
+    const logger = new MemoryLogger(useWorkerOutput(), "WARN");
+    let warnings: string[];
+    let targets: string[];
+    try {
+      targets = (await packageApplication(app)).files.map(file => file.target);
+      warnings = logger.getLogs().map(({ log }) => log?.args.join(" "));
+    } finally {
+      logger.close();
+    }
+    assert.deepStrictEqual(
+      targets.filter(target => target.startsWith(".webda/")),
+      [".webda/app.proto", ".webda/operations.json", ".webda/packaged.json"]
+    );
+    assert.deepStrictEqual(
+      warnings.map(warning =>
+        /^The service '(\w+)' uses '([^']+)', which is not in the package/.exec(warning)?.slice(1)
+      ),
+      [
+        ["UI", "./webui"],
+        ["Static", "./static"],
+        ["NotBuilt", "out"],
+        ["Files", "./data/files"]
+      ]
     );
   }
 

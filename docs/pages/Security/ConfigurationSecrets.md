@@ -99,6 +99,9 @@ import ConfigurationSecretsFlow from "@site/src/components/ConfigurationSecretsF
 }
 ```
 
+Each developer creates the file: the application does not start without it, with the path in the error. `webda build`
+does not need it.
+
 #### 2. The deployment: a Kubernetes ConfigMap source
 
 ```jsonc title="deployments/production.jsonc"

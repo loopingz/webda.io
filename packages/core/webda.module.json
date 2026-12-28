@@ -1181,7 +1181,7 @@
             "default": [
               "*"
             ],
-            "description": "List of models to include\n\nIf model is prefixed with a ! it will be excluded. A list of exclusions only means every other model\n\nAn exclusion of a `DomainService` holds for the other ones too, `GraphQLService` included, unless they list the model\nby name. An exclusion of a `GraphQLService` only holds for its own schema\n\nWhat a model declares with `@Restrict` stays out, even for a model listed here",
+            "description": "List of models to include\n\nA name without namespace is the model of the application, else the one of the framework (`Webda/`). A model of the\nframework is only served by an application with its own namespace when it is listed by name\n\nIf model is prefixed with a ! it will be excluded. A list of exclusions only means every other model\n\nAn exclusion of a `DomainService` holds for the other ones too, `GraphQLService` included, unless they list the model\nby name. An exclusion of a `GraphQLService` only holds for its own schema\n\nWhat a model declares with `@Restrict` stays out, even for a model listed here",
             "items": {
               "type": "string"
             },
@@ -1644,8 +1644,13 @@
             "description": "Milliseconds a client has to send the headers of a request (HTTP/1)",
             "type": "number"
           },
+          "healthDetails": {
+            "default": false,
+            "description": "Name the services that failed to start in the answer of `healthPath` (`failed`)\n\nThe probe needs no authentication: enable it only when `healthPath` cannot be reached from outside. The names are\nalways in the log, and in the answer in debug mode.",
+            "type": "boolean"
+          },
           "healthPath": {
-            "description": "Path of the readiness and liveness probe, disabled when unset\n\nAnswered before the routing, without a context: `200 {\"status\":\"ok\"}` once Core is ready, `503` while\nit is starting (`{\"status\":\"starting\"}`) or the server is draining (`{\"status\":\"stopping\"}`).\nThe `WEBDA_HEALTH_PATH` environment variable enables it when not configured: the Knative deployer sets\nit for the readiness probe of its revisions.",
+            "description": "Path of the readiness and liveness probe, disabled when unset\n\nAnswered before the routing, without a context: `200 {\"status\":\"ok\"}` once Core is ready, `503` while\nit is starting (`{\"status\":\"starting\"}`), while a store or a service that protects the application has failed\nto start (`{\"status\":\"unavailable\"}`) or while the server is draining (`{\"status\":\"stopping\"}`).\nThe `WEBDA_HEALTH_PATH` environment variable enables it when not configured: the Knative deployer sets\nit for the readiness probe of its revisions.",
             "type": "string"
           },
           "http2": {

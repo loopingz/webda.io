@@ -28,6 +28,7 @@ import { UnknownStoredTypeError, type JSONed } from "@webda/models";
 import { Writable } from "node:stream";
 import { useRouter } from "../rest/hooks.js";
 import { useCore } from "../core/hooks.js";
+import type { Core } from "../core/core.js";
 import { runWithContext } from "../contexts/execution.js";
 import { readFileSync, existsSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -192,11 +193,22 @@ export class HttpServerParameters extends ServiceParameters {
    * Path of the readiness and liveness probe, disabled when unset
    *
    * Answered before the routing, without a context: `200 {"status":"ok"}` once Core is ready, `503` while
-   * it is starting (`{"status":"starting"}`) or the server is draining (`{"status":"stopping"}`).
+   * it is starting (`{"status":"starting"}`), while a store or a service that protects the application has failed
+   * to start (`{"status":"unavailable"}`) or while the server is draining (`{"status":"stopping"}`).
    * The `WEBDA_HEALTH_PATH` environment variable enables it when not configured: the Knative deployer sets
    * it for the readiness probe of its revisions.
    */
   healthPath?: string;
+
+  /**
+   * Name the services that failed to start in the answer of `healthPath` (`failed`)
+   *
+   * The probe needs no authentication: enable it only when `healthPath` cannot be reached from outside. The names are
+   * always in the log, and in the answer in debug mode.
+   *
+   * @default false
+   */
+  healthDetails?: boolean;
 
   /**
    * Milliseconds the server waits for its in-flight requests when it stops, before closing their connections
@@ -288,6 +300,7 @@ export class HttpServerParameters extends ServiceParameters {
     this.clientAuth ??= this.clientCa ? "optional" : "none";
     this.clientCertHeaderFormat ??= "traefik";
     this.healthPath ??= process.env.WEBDA_HEALTH_PATH || undefined;
+    this.healthDetails ??= false;
     this.shutdownGracePeriod ??= 10000;
     this.connectionTimeout ??= 300000;
     this.upgradeTimeout ??= 10000;
@@ -1015,14 +1028,18 @@ export class HttpServer<
   }
 
   /**
-   * Readiness of the application: `ok` once Core is ready, `starting` before, `stopping` while the server drains
+   * Readiness of the application: `ok` once Core is ready, `starting` before, `unavailable` while a store or a service
+   * that protects the application has failed to start, `stopping` while the server drains
    * @returns the status
    */
-  getHealthStatus(): "ok" | "starting" | "stopping" {
+  getHealthStatus(): "ok" | "starting" | "unavailable" | "stopping" {
     if (this.draining) {
       return "stopping";
     }
-    return State.getCurrentState(useCore()) === "ready" ? "ok" : "starting";
+    if (State.getCurrentState(useCore()) !== "ready") {
+      return "starting";
+    }
+    return useCore<Core>().getFailedServices().critical.length > 0 ? "unavailable" : "ok";
   }
 
   /**
@@ -1032,7 +1049,11 @@ export class HttpServer<
   protected answerHealth(res: ServerResponse): void {
     const status = this.getHealthStatus();
     res.writeHead(status === "ok" ? 200 : 503, { "content-type": "application/json", "cache-control": "no-store" });
-    res.end(JSON.stringify({ status }));
+    const core = useCore<Core>();
+    const { critical, accessory } =
+      this.parameters.healthDetails || core?.isDebug() ? core.getFailedServices() : { critical: [], accessory: [] };
+    const failed = [...critical, ...accessory];
+    res.end(JSON.stringify({ status, ...(failed.length > 0 ? { failed } : {}) }));
   }
 
   /**

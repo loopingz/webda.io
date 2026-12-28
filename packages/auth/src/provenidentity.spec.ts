@@ -1304,6 +1304,7 @@ class ProvenIdentityHttpTest extends AuthTest {
         emailAuth: {
           type: "Webda/EmailPasswordProvider",
           mailer: "DefinedMailer",
+          baseUrl: "https://api.test",
           verification: "none",
           redirects: REDIRECTS
         },

@@ -503,6 +503,22 @@ class McpHttpTest extends McpFixtureTest {
   }
 
   @test
+  async anotherInitReplacesTheSessionsAndTheirTimer() {
+    const mcp: any = useService<McpService>("Mcp");
+    const { evictTimer, sessions } = mcp;
+    let closed = 0;
+    const closeAll = sessions.closeAll.bind(sessions);
+    sessions.closeAll = () => {
+      closed++;
+      return closeAll();
+    };
+    await mcp.init();
+    assert.strictEqual(evictTimer._destroyed, true);
+    assert.strictEqual(closed, 1);
+    assert.notStrictEqual(mcp.sessions, sessions);
+  }
+
+  @test
   async requestsWithoutUsableHost() {
     const mcp = useService<McpService>("Mcp");
     // No Host header at all: no origin, refused unless every host is allowed

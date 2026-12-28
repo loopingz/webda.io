@@ -260,23 +260,33 @@ export class SyncService extends Service<SyncServiceParameters> {
   /**
    * Check the configured models, then hook their repositories
    * @returns this
+   * @throws FatalInitError for a model that cannot be synced: its snapshots would be served
    */
   async init(): Promise<this> {
     await super.init();
+    this.unsubscribers.splice(0).forEach(unsubscribe => unsubscribe());
     if (parseDuration(this.parameters.resyncInterval) < MIN_RESYNC_INTERVAL) {
-      throw new Error(`SyncService: resyncInterval must be at least ${MIN_RESYNC_INTERVAL / 60000}m`);
+      throw new WebdaError.FatalInitError(
+        `SyncService: resyncInterval must be at least ${MIN_RESYNC_INTERVAL / 60000}m`
+      );
     }
     for (const id of this.parameters.models) {
-      // Throws "Undefined model <id>" for an unknown one
-      const model = useModel(id);
+      let model: any;
+      try {
+        model = useModel(id);
+      } catch (err) {
+        throw new WebdaError.FatalInitError(`SyncService: ${(err as Error).message}`, { cause: err });
+      }
       const schema: any = useApplication().getSchema(id);
       if (schema && !schema.properties?._rev) {
-        throw new Error(`SyncService: model ${id} must declare _rev (implement Syncable)`);
+        throw new WebdaError.FatalInitError(`SyncService: model ${id} must declare _rev (implement Syncable)`);
       }
       // Pulls and snapshots are a query then a read of each object
       const restricted = ["get", "query"].filter(operation => isModelRestricted(model, operation));
       if (restricted.length) {
-        throw new Error(`SyncService: model ${id} cannot be synced, its @Restrict covers ${restricted.join(" and ")}`);
+        throw new WebdaError.FatalInitError(
+          `SyncService: model ${id} cannot be synced, its @Restrict covers ${restricted.join(" and ")}`
+        );
       }
       if (typeof (model as any).prototype?.getTombstoneAttributes !== "function") {
         this.log(
@@ -292,6 +302,7 @@ export class SyncService extends Service<SyncServiceParameters> {
       // Retention keeps working: the hourly prune retries, pulls compute their horizon from the clock
       this.log("ERROR", "SyncService: startup prune failed", err);
     }
+    clearInterval(this.pruneTimer);
     this.pruneTimer = setInterval(() => this.prune().catch(err => this.log("ERROR", "Prune failed", err)), 3600000);
     this.pruneTimer.unref?.();
     return this;

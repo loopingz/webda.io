@@ -7,6 +7,7 @@ import type { IOperationContext } from "../contexts/icontext.js";
 import { OperationContext } from "../contexts/operationcontext.js";
 import { runWithContext } from "../contexts/execution.js";
 import { useDynamicService } from "../core/hooks.js";
+import { useRouter } from "../rest/hooks.js";
 import { callOperation, listOperations } from "../core/operations.js";
 import * as WebdaError from "../errors/errors.js";
 import {
@@ -345,6 +346,69 @@ class BaseModelsTest extends ExposureTest {
     assert.deepStrictEqual(served, ["Webda/AuditEntry"]);
     // The list is exact: their subclasses are the models of the applications
     assert.ok(listOperations()["User.Get"]);
+  }
+}
+
+@suite
+class ModelNamesTest extends ExposureTest {
+  services() {
+    return {
+      Domain: {
+        type: "Webda/DomainService",
+        models: ["*", "Zine", "Webda/Booklet", "Webda/Page", "!Flyer", "!Leaflets", "!Webda/Leaflet", "!WebdaDemo/Zine"]
+      },
+      Other: { type: "Webda/DomainService" },
+      Rest: { type: "Webda/RESTOperationsTransport" }
+    };
+  }
+
+  async tweakApp(app: TestApplication) {
+    await super.tweakApp(app);
+    for (const [name, model] of Object.entries({
+      Zine: class Zine extends Leaflet {},
+      Booklet: class Booklet extends Leaflet {},
+      Poster: class Poster extends Leaflet {},
+      Leaflet: class WebdaLeaflet extends Leaflet {},
+      Page: class WebdaPage extends Leaflet {}
+    })) {
+      app.addModel(`Webda/${name}`, model, metadata(name, { Identifier: `Webda/${name}` }));
+    }
+  }
+
+  @test
+  modelsOfTheFrameworkAreServedByName() {
+    assert.deepStrictEqual(
+      ["Zine", "Booklet", "Poster", "Page", "Leaflet"].filter(name => this.isServed(name)),
+      ["Zine", "Booklet", "Page", "Leaflet"]
+    );
+    assert.strictEqual(listOperations()["Page.Get"].context.model, Page, "the one of the application");
+    const routes = Object.keys(useRouter().getRoutes());
+    assert.ok(
+      routes.some(route => route.startsWith("/zines")),
+      routes.join()
+    );
+    assert.ok(!routes.some(route => route.startsWith("/posters")));
+  }
+
+  @test
+  aNameWithoutNamespaceIsTheOneOfTheApplicationFirst() {
+    // Another service does not serve it either
+    assert.strictEqual(this.isServed("Flyer"), false);
+    const parameters = useDynamicService<DomainService>("Domain").getParameters() as DomainServiceParameters;
+    assert.strictEqual(parameters.isExplicitlyIncluded("Webda/Zine"), true);
+    parameters.load({ models: ["Page"] });
+    assert.strictEqual(parameters.isIncluded("WebdaDemo/Page"), true);
+    assert.strictEqual(parameters.isIncluded("Webda/Page"), false);
+  }
+
+  @test
+  aNameWithoutEffectIsReported() {
+    assert.deepStrictEqual(warnings("in the models of Domain"), [
+      "[Domain] 'Webda/Page' in the models of Domain is replaced by WebdaDemo/Page in this application, it exposes nothing: name WebdaDemo/Page instead",
+      "[Domain] '!Leaflets' in the models of Domain matches no model, it excludes nothing",
+      "[Domain] '!Webda/Leaflet' in the models of Domain is replaced by WebdaDemo/Leaflet in this application, it excludes nothing: name WebdaDemo/Leaflet instead",
+      "[Domain] '!WebdaDemo/Zine' in the models of Domain matches no model, it excludes nothing. Did you mean Webda/Zine?"
+    ]);
   }
 }
 

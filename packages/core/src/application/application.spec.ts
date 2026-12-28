@@ -189,6 +189,26 @@ class ApplicationTest extends WebdaInternalTest {
   }
 
   @test
+  async loadModuleWithoutTheParametersOfAService() {
+    const app = new TestInternalApplication(__dirname + "/../../test/config.json");
+    app["importFile"] = async (file: string) => (file.includes("parameters") ? undefined : class {});
+    await app.loadModule(
+      {
+        moddas: {
+          Loaded: { Import: "./loaded.js" },
+          WithoutParameters: { Import: "./service.js", Configuration: "./parameters.js" }
+        },
+        models: {},
+        schemas: {}
+      } as any,
+      ""
+    );
+    // It would run with none of their defaults nor their checks
+    assert.ok(app.getModdas()["Loaded"]);
+    assert.strictEqual(app.getModdas()["WithoutParameters"], undefined);
+  }
+
+  @test
   async loadModule() {
     const app = new TestInternalApplication(__dirname + "/../../test/config.json");
     await app.loadModule(

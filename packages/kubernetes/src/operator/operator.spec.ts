@@ -154,6 +154,42 @@ class KubernetesOperatorTest extends WebdaApplicationTest {
     return operator;
   }
 
+  @test
+  async startsAgainAfterAFailedStart() {
+    let failures = 1;
+    class Failing extends KubernetesOperator {
+      /** @override */
+      protected createControllers() {
+        const controllers = super.createControllers();
+        const [controller] = controllers;
+        const start = controller.start.bind(controller);
+        controller.start = async () => {
+          if (failures-- > 0) throw new Error("not ready");
+          await start();
+        };
+        return controllers;
+      }
+    }
+    const operator = this.registerService(
+      new Failing(
+        "failing",
+        new KubernetesOperatorParameters().load({
+          config: this.config,
+          models: ["Test/Tenant"],
+          leaderElection: false,
+          autoStart: true
+        })
+      )
+    ).resolve();
+    this.operators.push(operator);
+    await assert.rejects(() => operator.init(), /not ready/);
+    await operator.retryInit();
+    await this.tenants.create({ uuid: "again", name: "one" });
+    await until(() => Tenant.calls.length > 0);
+    await settle();
+    assert.deepStrictEqual(Tenant.calls, ["again:one"]);
+  }
+
   /**
    * @returns the tenants repository
    */

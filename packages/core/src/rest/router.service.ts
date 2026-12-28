@@ -1578,21 +1578,21 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
   /**
    * Register a request filtering
    *
-   * Will apply to all requests regardless of the devMode
+   * Will apply to all requests regardless of the devMode, a filter already registered is ignored
    * @param filter - the filter to apply
    */
   registerRequestFilter(filter: RequestFilter) {
-    this._requestFilters.push(filter);
+    if (!this._requestFilters.includes(filter)) this._requestFilters.push(filter);
   }
 
   /**
    * Register a CORS request filtering
    *
-   * Does not apply in devMode
+   * Does not apply in devMode, a filter already registered is ignored
    * @param filter - the filter to apply
    */
   registerCORSFilter(filter: CORSFilter) {
-    this._requestCORSFilters.push(filter);
+    if (!this._requestCORSFilters.includes(filter)) this._requestCORSFilters.push(filter);
   }
 
   /**
@@ -1630,6 +1630,27 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
         this.registerCORSFilter(service as unknown as CORSFilter);
       }
     }
+  }
+
+  /**
+   * Find the services with a `checkRequest()` that nothing calls: their module does not declare them as filters, and
+   * they did not register themselves
+   *
+   * A service whose `getCapabilities()` removes the filter its module declares is disabled on purpose: it is not one.
+   * @param services - initialized services
+   * @returns the ignored services
+   */
+  getIgnoredFilters(services: Iterable<Service>): Service[] {
+    const registered: unknown[] = [...this._requestFilters, ...this._requestCORSFilters];
+    return [...services].filter(service => {
+      const candidate = service as any;
+      // A router has a `checkRequest()` too, the one that runs the filters
+      if (typeof candidate?.checkRequest !== "function" || typeof candidate.registerRequestFilter === "function") {
+        return false;
+      }
+      const declared = service.getDeclaredCapabilities();
+      return !declared.includes("request-filter") && !declared.includes("cors-filter") && !registered.includes(service);
+    });
   }
 
   /**

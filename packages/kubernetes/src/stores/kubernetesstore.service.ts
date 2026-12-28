@@ -1,6 +1,9 @@
 import * as k8s from "@kubernetes/client-node";
 import {
   EventRepository,
+  getProtectedAttributes,
+  getReadOnlyAttributes,
+  getServerOnlyAttributes,
   InstanceCache,
   Store,
   StoreParameters,
@@ -13,7 +16,7 @@ import { checkResourceKey, getCrdNames } from "../crd/naming.js";
 import type { RbacGrant } from "../crd/rbac.js";
 import { buildCrd, CustomResourceDefinition } from "../crd/schema.js";
 import { getKubernetesApiClient, K8sConfiguration, KubernetesParameters } from "../utils/client.js";
-import { KubernetesRepository } from "./kubernetesrepository.js";
+import { describeNames, KubernetesRepository } from "./kubernetesrepository.js";
 import { CustomResources, isApiStatus, WriteTracker } from "./resources.js";
 import { ResourceWatcher } from "./watcher.js";
 
@@ -75,6 +78,14 @@ export class KubernetesStoreParameters extends StoreParameters implements Kubern
    */
   statusFields?: Record<string, string[]>;
   /**
+   * Read the fields only the application writes (`@readOnly`, `@serverOnly`, behaviors) from the spec when the status
+   * does not have them, for the resources written before they were stored in the status. Saving an object moves them.
+   *
+   * Whoever can write the resources chooses their values meanwhile: only for the time of the migration.
+   * @default false
+   */
+  serverFieldsFromSpec?: boolean;
+  /**
    * Create or update the CustomResourceDefinitions at init, needs the rights on
    * `customresourcedefinitions.apiextensions.k8s.io`
    * @default false
@@ -108,6 +119,7 @@ export class KubernetesStoreParameters extends StoreParameters implements Kubern
     this.scope ??= "Namespaced";
     this.labelFields ??= {};
     this.statusFields ??= {};
+    this.serverFieldsFromSpec ??= false;
     this.installCrds ??= false;
     this.maxRetries ??= 5;
     this.watch ??= false;
@@ -185,6 +197,34 @@ export class KubernetesStore<K extends KubernetesStoreParameters = KubernetesSto
   }
 
   /**
+   * Fields of a root model and its subclasses that only the application writes: `@readOnly` and `@serverOnly` ones,
+   * behaviors and `getProtectedAttributes()`. They are stored in the status, never read from the spec.
+   *
+   * The subclasses share the resources, so the list is the same for all: a resource cannot free a field by naming
+   * another model.
+   * @param root - the root model
+   * @returns the field names, without the primary key
+   */
+  getServerFields(root: ModelClass): string[] {
+    const fields = new Set<string>();
+    const models = new Set<ModelClass>([root]);
+    // A set iterates over what is added meanwhile
+    for (const model of models) {
+      const metadata = useModelMetadata(model);
+      for (const field of [
+        ...getReadOnlyAttributes(model),
+        ...getServerOnlyAttributes(model),
+        ...(metadata.Relations?.behaviors ?? []).map(relation => relation.attribute),
+        ...getProtectedAttributes(model)
+      ]) {
+        fields.add(field);
+      }
+      for (const subclass of metadata.Subclasses ?? []) models.add(subclass as unknown as ModelClass);
+    }
+    return [...fields].filter(field => !(useModelMetadata(root).PrimaryKey as string[]).includes(field));
+  }
+
+  /**
    * CustomResourceDefinition of a root model
    * @param model - the root model
    * @returns the definition
@@ -197,6 +237,7 @@ export class KubernetesStore<K extends KubernetesStoreParameters = KubernetesSto
       version: this.parameters.version,
       scope: this.parameters.scope,
       statusFields: this.parameters.statusFields![id],
+      serverFields: this.getServerFields(model),
       labelFields: this.parameters.labelFields![id],
       preserveUnknownFields: (metadata.Subclasses ?? []).length > 0,
       // A model with a reconcile method is meant for the KubernetesOperator
@@ -347,6 +388,10 @@ export class KubernetesStore<K extends KubernetesStoreParameters = KubernetesSto
       this.getResources(root),
       {
         statusFields: this.parameters.statusFields![rootId],
+        serverFields: this.getServerFields(root),
+        serverFieldsFromSpec: this.parameters.serverFieldsFromSpec,
+        onIgnoredFields: (name, fields) =>
+          this.log("WARN", `${rootId} ${name}: ignored fields of the spec: ${describeNames(fields)}`),
         labelFields: this.parameters.labelFields![rootId],
         maxRetries: this.parameters.maxRetries
       },

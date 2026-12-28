@@ -47,6 +47,7 @@ not as a general-purpose store.
 | `scope`                        | `Namespaced`                      | `Namespaced` or `Cluster`                                          |
 | `labelFields`                  | `{}`                              | Fields mirrored as labels, by model identifier                     |
 | `statusFields`                 | `{}`                              | Fields written through the status subresource, by model identifier |
+| `serverFieldsFromSpec`         | `false`                           | Migration only, see [below](#who-writes-what)                      |
 | `installCrds`                  | `false`                           | Create or update the definitions at init                           |
 | `maxRetries`                   | `5`                               | Attempts of a read-modify-write on conflicts                       |
 | `watch`                        | `false`                           | Emit the events of the changes made by others (see below)          |
@@ -72,8 +73,9 @@ metadata:
 spec: # stored fields, without the primary key and the status fields
   displayName: ACME
   plan: premium
-status: # statusFields, written through the status subresource
+status: # statusFields and server fields, written through the status subresource
   ready: true
+  _owner: 0a1b2c
 ```
 
 - Resources created with `kubectl` (no `webda.io/model` annotation) belong to the model of the definition. They need
@@ -81,6 +83,22 @@ status: # statusFields, written through the status subresource
 - A label field must hold label-compatible values (at most 63 alphanumeric, `-`, `_` or `.` characters): another value
   is refused on write.
 - A status-only change is one write to the status subresource and does not change `metadata.generation`.
+
+## Who writes what
+
+Whoever can write a resource chooses its `spec`: the store reads it as the input of a user.
+
+- The fields a client cannot write (`@readOnly`, `@serverOnly`, behaviors, `getProtectedAttributes()`) are stored in the
+  `status`, like the `statusFields`. The ones of the subclasses are included, as they share the resources.
+- In the `spec`, these fields, the `statusFields`, another primary key than the name of the resource, `__type` and
+  the names an object already has (`constructor`, `toString`...) are ignored. A warning names them once per generation
+  of the resource, and the [operator](./KubernetesOperator.md) reports them in the status.
+- **The `status` is trusted**: give the right to update `<plural>/status` to the application only.
+- The texts of the `spec` are not HTML-sanitized, unlike the ones of a REST request.
+- A `@serverOnly` attribute inside an object of the model stays with this object, in the `spec`. Put it in an attribute
+  of the model itself.
+- `serverFieldsFromSpec: true` reads the server fields missing in the `status` from the `spec`, for the resources
+  written before, see the [migration](../../Migration/Migration.md#fields-only-the-application-writes).
 
 ## Changes made by others
 

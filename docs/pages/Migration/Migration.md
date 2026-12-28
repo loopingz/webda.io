@@ -412,6 +412,26 @@ transport. Review these lists before the upgrade.
 The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
 posts, its subscriptions and the relations to them.
 
+## Kubernetes resources
+
+### Fields only the application writes
+
+A [`KubernetesStore`](../Modules/kubernetes/KubernetesStore.md) wrote every field of a model in the `spec` of its
+resource. It now stores the fields a client cannot write (`@readOnly`, `@serverOnly`, behaviors and
+`getProtectedAttributes()`) in the `status`, and ignores them in the `spec`, with a warning: whoever can write the
+resource does not choose them. In this order:
+
+1. Before the application, apply the definitions again (`webda kubernetes crd export`): the ones of these models get a
+   `status` with these fields. With an older definition, a write of such a field fails and names the definition.
+2. The account of the application needs `get` and `update` on `<plural>/status`: `webda kubernetes rbac export` has
+   always given it. Do not give it to the users that write the resources.
+3. **The values already in the `spec` are not read any more.** To keep them, set `serverFieldsFromSpec: true` on the
+   store, save every object once (`for await (const object of repository.iterate("")) await object.save()`), then remove
+   the parameter. Until then, whoever can write the resources still chooses the values that are not in the `status`:
+   check them if you do not trust these users.
+
+Creating an object with such a field is two writes, the resource then its status: an operator can see it in between.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

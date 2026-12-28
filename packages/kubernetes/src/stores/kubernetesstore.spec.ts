@@ -24,7 +24,7 @@ import {
 import { FakeApiServer } from "../../test/apiserver.js";
 import { getKubernetesApiClient } from "../utils/client.js";
 import { KubernetesCrdExporter } from "../services/crdexporter.service.js";
-import { KubernetesRepository, toLabelValue } from "./kubernetesrepository.js";
+import { describeNames, KubernetesRepository, toLabelValue } from "./kubernetesrepository.js";
 import { KubernetesStore, KubernetesStoreParameters } from "./kubernetesstore.service.js";
 import { CustomResources, WriteTracker } from "./resources.js";
 
@@ -675,7 +675,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     const resource = this.api.resources.get(`${GROUP}/users/default/u1`)!;
     assert.strictEqual(resource.kind, "User");
     assert.strictEqual(resource.spec.email, "u1@webda.io");
-    assert.deepStrictEqual(resource.status, { _mfaAttempts: 2 });
+    assert.strictEqual(resource.status._mfaAttempts, 2);
     assert.deepStrictEqual(
       this.store.getCrds().map(crd => crd.metadata.name),
       ["users.test.webda.io"]
@@ -683,6 +683,254 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     assert.throws(() => this.store.getRootModel(useModel("Webda/Ident")), /not handled by the store k8s/);
     await this.store.__clean();
     assert.strictEqual(this.api.list(GROUP, "users").length, 0);
+  }
+
+  /**
+   * Repository of the reservations: `_owner` and `_paid` are written by the application, `secret` is server-only,
+   * `rank` belongs to a subclass and `badge` is a behavior
+   * @param params - other parameters of the store
+   * @returns the store and the repository
+   */
+  async reservations(params: any = {}): Promise<{ store: KubernetesStore; repo: any; root: any; vip: any }> {
+    class Reservation extends CoreModel {
+      /** @returns the attributes a client cannot write */
+      static getProtectedAttributes() {
+        return ["_paid"];
+      }
+    }
+    class VipReservation extends Reservation {}
+    const string = { type: "string" };
+    const metadata = (name: string, extra: any, others: any) =>
+      ({
+        Identifier: `Test/${name}`,
+        Plural: `${name}s`,
+        PrimaryKey: ["uuid"],
+        Ancestors: [],
+        Subclasses: [],
+        Relations: { behaviors: [{ attribute: "badge", behavior: "Test/Badge" }] },
+        Schemas: {
+          Stored: {
+            type: "object",
+            properties: {
+              uuid: string,
+              name: string,
+              _owner: { type: "string", readOnly: true },
+              secret: string,
+              ...extra
+            }
+          },
+          ServerOnly: { type: "object", properties: { secret: { serverOnly: true } } }
+        },
+        ...others
+      }) as any;
+    this.registerModel(
+      VipReservation as any,
+      "Test/VipReservation",
+      metadata("VipReservation", { rank: { type: "string", readOnly: true } }, { Ancestors: [Reservation] })
+    );
+    this.registerModel(
+      Reservation as any,
+      "Test/Reservation",
+      metadata("Reservation", {}, { Subclasses: [VipReservation] })
+    );
+    const store = await this.registerService(
+      new KubernetesStore("other", this.parameters({ models: ["Test/Reservation"], ...params }))
+    )
+      .resolve()
+      .init();
+    return { store, repo: store.getRepository(Reservation as any), root: Reservation, vip: VipReservation };
+  }
+
+  /**
+   * A resource written by a user, with no model annotation
+   * @param name - its name
+   * @param spec - its spec
+   * @param annotations - its annotations
+   * @returns the stored resource
+   */
+  applied(name: string, spec: any, annotations?: any): any {
+    const resource: any = {
+      apiVersion: `${GROUP}/v1`,
+      kind: "Reservation",
+      metadata: {
+        name,
+        namespace: "default",
+        generation: 1,
+        resourceVersion: `${++this.api.resourceVersion}`,
+        ...(annotations ? { annotations } : {})
+      },
+      spec
+    };
+    this.api.resources.set(`${GROUP}/reservations/default/${name}`, resource);
+    return resource;
+  }
+
+  @test
+  async specIsTheInputOfAUser() {
+    const { store, repo, root, vip } = await this.reservations();
+    const logs: string[] = [];
+    this.stub(store, "log").callsFake((level: any, ...args: any[]) => void logs.push([level, ...args].join(" ")));
+    this.applied(
+      "mine",
+      JSON.parse(
+        `{"name":"n","_owner":"admin","_paid":true,"secret":"s","badge":{},"rank":"gold","uuid":"other",` +
+          `"__type":"Test/VipReservation","$serializer":{"type":"Map"},"value":{"name":"x"},"__proto__":{"a":1},"toString":"x"}`
+      )
+    );
+    const mine = await repo.get("mine");
+    assert.ok(!(mine instanceof vip), "the spec does not choose the model");
+    assert.strictEqual(mine.uuid, "mine");
+    assert.strictEqual(mine.name, "n");
+    for (const field of ["_owner", "_paid", "secret", "badge", "rank", "$serializer"]) {
+      assert.strictEqual(mine[field], undefined, field);
+    }
+    assert.strictEqual(typeof mine.toString, "function");
+    // Reported once per generation
+    await repo.get("mine");
+    assert.strictEqual(logs.length, 1);
+    assert.match(logs[0], /^WARN Test\/Reservation mine: ignored fields of the spec: "_owner", "_paid", "secret"/);
+    this.api.resources.get(`${GROUP}/reservations/default/mine`)!.metadata.generation = 2;
+    assert.strictEqual((await repo.query("_owner = 'admin'")).results.length, 0);
+    assert.strictEqual(logs.length, 2);
+
+    // A spec that is not an object, a key equal to the name and names of any size
+    this.applied("text", "abc");
+    this.applied("none", null);
+    this.applied("list", ["a"]);
+    for (const name of ["text", "none", "list"]) assert.deepStrictEqual(Object.keys(await repo.get(name)), ["uuid"]);
+    this.applied("same", { uuid: "same", name: "n" });
+    await repo.get("same");
+    assert.strictEqual(logs.length, 2);
+    assert.strictEqual(describeNames(["a".repeat(100)]).length, 65);
+    assert.match(describeNames(Array.from({ length: 12 }, (_, i) => `f${i}`)), /"f9" and 2 more$/);
+
+    // The number of remembered resources is bounded
+    const raw: any = store.createRepository(root);
+    raw.reported = new Map(Array.from({ length: 1000 }, (_, i) => [`r${i}`, 1]));
+    await raw.get("mine");
+    assert.deepStrictEqual([...raw.reported.keys()], ["mine"]);
+  }
+
+  @test
+  async serverFieldsAreStoredInTheStatus() {
+    const { store, repo, vip } = await this.reservations();
+    assert.deepStrictEqual(store.getServerFields(useModel("Test/Reservation")).sort(), [
+      "_owner",
+      "_paid",
+      "badge",
+      "rank",
+      "secret"
+    ]);
+    await repo.create({ uuid: "r1", name: "n", _owner: "user1", _paid: true });
+    const stored = () => this.api.resources.get(`${GROUP}/reservations/default/r1`)!;
+    assert.deepStrictEqual(stored().spec, { name: "n" });
+    assert.deepStrictEqual(stored().status, { _owner: "user1", _paid: true });
+    const read = await repo.get("r1");
+    assert.strictEqual(read._owner, "user1");
+    assert.strictEqual(read._paid, true);
+    // A user replacing the spec cannot change them
+    stored().spec = { name: "m", _owner: "admin" };
+    assert.strictEqual((await repo.get("r1"))._owner, "user1");
+    // The ones of a subclass are found whatever the repository
+    await store.getRepository(vip).create({ uuid: "v1", name: "n", rank: "gold" } as any);
+    assert.strictEqual((await repo.get("v1")).rank, "gold");
+    // The definition keeps them
+    const schema = store.getCrds()[0].spec.versions[0];
+    assert.deepStrictEqual(schema.subresources, { status: {} });
+    const { spec, status } = schema.schema.openAPIV3Schema.properties!;
+    assert.deepStrictEqual(Object.keys(spec.properties!), ["name"]);
+    assert.deepStrictEqual(Object.keys(status.properties!).sort(), ["_owner", "_paid", "badge", "rank", "secret"]);
+    assert.strictEqual(status["x-kubernetes-preserve-unknown-fields"], true);
+  }
+
+  @test
+  async concurrentStatusWrites() {
+    const { store, repo } = await this.reservations({ maxRetries: 50 });
+    // An operator changes the status between the creation and the write of the server fields
+    const resources = (store.createRepository(useModel("Test/Reservation")) as any).resources;
+    const { create } = CustomResources.prototype;
+    const meanwhile = this.stub(CustomResources.prototype, "create").callsFake(async function createThenTouch(
+      body: any
+    ) {
+      const created = await create.call(this, body);
+      await resources.replaceStatus({ ...created, status: { conditions: [] } });
+      return created;
+    });
+    await repo.create({ uuid: "r1", name: "n", _owner: "user1", _paid: 0 });
+    meanwhile.restore();
+    const stored = () => this.api.resources.get(`${GROUP}/reservations/default/r1`)!;
+    assert.deepStrictEqual(stored().status, { conditions: [], _owner: "user1", _paid: 0 });
+    // No increment of a server field is lost
+    await Promise.all(Array.from({ length: 10 }, () => repo.incrementAttributes("r1", ["_paid"])));
+    assert.strictEqual(stored().status._paid, 10);
+  }
+
+  @test
+  async statusThatCannotBeWritten() {
+    const { store } = await this.reservations();
+    const repo: any = store.createRepository(useModel("Test/Reservation"));
+    const { resources } = repo;
+    const { replaceStatus } = resources;
+    const key = (name: string) => `${GROUP}/reservations/default/${name}`;
+    await repo.create({ uuid: "kept", name: "a", _owner: "user1" });
+    for (const outdated of [
+      // The definition drops the fields it does not declare
+      async (body: any) => ({ ...body, status: {} }),
+      // It has no status subresource
+      async () => {
+        throw new k8s.ApiException(404, "not found", undefined, {});
+      }
+    ]) {
+      resources.replaceStatus = outdated;
+      await assert.rejects(
+        () => repo.create({ uuid: "new", _owner: "user1" }),
+        /The CustomResourceDefinition reservations.test.webda.io does not keep the status fields/
+      );
+      assert.ok(!this.api.resources.has(key("new")), "no resource without its owner");
+      await assert.rejects(() => repo.patch("kept", { name: "b", _owner: "user2" }), /does not keep the status fields/);
+      assert.deepStrictEqual(this.api.resources.get(key("kept"))!.spec, { name: "a" }, "the spec is put back");
+    }
+    // Changed by somebody else meanwhile: left as it is
+    resources.replaceStatus = async () => {
+      this.api.resources.get(key("kept"))!.spec = { name: "c" };
+      throw new Error("Unavailable");
+    };
+    await assert.rejects(() => repo.patch("kept", { name: "b", _owner: "user2" }), /Unavailable/);
+    assert.deepStrictEqual(this.api.resources.get(key("kept"))!.spec, { name: "c" });
+    // Deleted meanwhile, and the clean up failing: the first error is the one reported
+    resources.replaceStatus = async () => {
+      this.api.resources.delete(key("kept"));
+      throw new k8s.ApiException(404, "gone", undefined, {});
+    };
+    await assert.rejects(
+      () => repo.patch("kept", { name: "b", _owner: "user2" }),
+      (err: any) => err.code === 404
+    );
+    resources.replaceStatus = async () => {
+      this.api.failures = [{ method: "DELETE", code: 500 }];
+      throw new Error("Unavailable");
+    };
+    await assert.rejects(() => repo.create({ uuid: "left", _owner: "user1" }), /Unavailable/);
+    resources.replaceStatus = replaceStatus;
+  }
+
+  @test
+  async serverFieldsOfFormerVersions() {
+    // Written in the spec by the earlier versions
+    const former = { name: "n", _owner: "user1" };
+    let { repo } = await this.reservations();
+    this.applied("old", former);
+    assert.strictEqual((await repo.get("old"))._owner, undefined);
+    ({ repo } = await this.reservations({ serverFieldsFromSpec: true }));
+    const old = await repo.get("old");
+    assert.strictEqual(old._owner, "user1");
+    // Saving moves them, the status wins from then on
+    await repo.update(old);
+    const stored = this.api.resources.get(`${GROUP}/reservations/default/old`)!;
+    assert.deepStrictEqual(stored.spec, { name: "n" });
+    assert.strictEqual(stored.status._owner, "user1");
+    stored.spec = { name: "n", _owner: "admin" };
+    assert.strictEqual((await repo.get("old"))._owner, "user1");
   }
 
   @test
@@ -930,7 +1178,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
         () =>
           (rawRepo as any).write(
             { metadata: { name: "u1", labels: {}, annotations: {} }, spec: {}, status: { _mfaAttempts: 0 } },
-            { uuid: "u1", _mfaAttempts: 1 }
+            { uuid: "u1", email: "a@b.c", _mfaAttempts: 1 }
           ),
         /status 500/
       );

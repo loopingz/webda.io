@@ -163,6 +163,10 @@ key is the resource name (a lowercase DNS subdomain: a composite key needs `-` o
 stored fields its `spec`, the `statusFields` its `status`. Writes are optimistic (`resourceVersion`, retried on
 conflict); `=` and `IN` on `labelFields` are filtered by the API server, the rest of a query in memory.
 
+The `spec` is read as the input of a user: the fields a client cannot write (`@readOnly`, `@serverOnly`, behaviors,
+`getProtectedAttributes()`) are stored in the `status` and ignored, with a warning, in the `spec`. Give the right to update
+`<plural>/status` to the application only.
+
 `webda kubernetes crd export --target ./crds` writes the definitions to apply, or set `installCrds: true` to create
 them at init (needs the rights on `customresourcedefinitions`). `webda kubernetes rbac export --target ./rbac.yaml`
 writes the Roles, ClusterRole and bindings the stores and operators need.
@@ -175,6 +179,7 @@ writes the Roles, ClusterRole and bindings the stores and operators need.
 | `scope`                        | `Namespaced`                      | `Namespaced` or `Cluster`                                                                   |
 | `labelFields`                  | `{}`                              | Fields mirrored as labels, by model                                                         |
 | `statusFields`                 | `{}`                              | Fields written through the status subresource, by model                                     |
+| `serverFieldsFromSpec`         | `false`                           | Migration only: read the server fields missing in the status from the spec                  |
 | `installCrds`                  | `false`                           | Create or update the definitions at init                                                    |
 | `maxRetries`                   | `5`                               | Attempts of a read-modify-write on conflicts                                                |
 | `watch`                        | `false`                           | Emit the repository events of the changes made by others (kubectl, GitOps, another replica) |

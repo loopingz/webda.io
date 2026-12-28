@@ -386,6 +386,10 @@ export interface CrdOptions {
    */
   statusFields?: string[];
   /**
+   * Fields only the application writes: stored in the status too, whether the schema declares them or not
+   */
+  serverFields?: string[];
+  /**
    * Fields mirrored as labels, shown as printer columns
    */
   labelFields?: string[];
@@ -493,14 +497,16 @@ export function buildCrd(model: CrdModel, options: CrdOptions): CustomResourceDe
   checkResourceKey(model);
   const stored: JSONSchema7 = model.Schemas.Stored ?? { type: "object" };
   const properties = stored.properties ?? {};
-  const statusFields = options.statusFields ?? [];
+  const configuredFields = options.statusFields ?? [];
+  const serverFields = (options.serverFields ?? []).filter(field => !model.PrimaryKey.includes(field));
+  const statusFields = [...new Set([...configuredFields, ...serverFields])];
   const labelFields = options.labelFields ?? [];
-  for (const field of [...statusFields, ...labelFields]) {
+  for (const field of [...configuredFields, ...labelFields]) {
     if (!(field in properties)) {
       throw new Error(`${model.Identifier} has no stored field '${field}'`);
     }
   }
-  for (const field of statusFields) {
+  for (const field of configuredFields) {
     if (model.PrimaryKey.includes(field)) {
       throw new Error(`${model.Identifier}: the primary key field '${field}' cannot be a status field`);
     }
@@ -528,6 +534,8 @@ export function buildCrd(model: CrdModel, options: CrdOptions): CustomResourceDe
       { type: "object", additionalProperties: stored.additionalProperties, properties: pick(statusFields) },
       definitions
     );
+    // A subclass can hold another type of value
+    if (options.preserveUnknownFields) root.properties!.status["x-kubernetes-preserve-unknown-fields"] = true;
   }
   if (options.reconciled) {
     root.properties!.status ??= { type: "object", properties: {} };

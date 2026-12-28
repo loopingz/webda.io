@@ -108,6 +108,23 @@ class EmailLoginTest extends EmailTest {
   }
 
   @test
+  async emailIsRequired() {
+    for (const input of [{}, { email: null }, { email: ["m@x.com"] }, { email: { a: "m@x.com" } }]) {
+      for (const [operation, args] of [
+        ["Auth.Email.Login", { ...input, password: "longenough" }],
+        ["Auth.Password.StartRecovery", input]
+      ] as const) {
+        await assert.rejects(() => this.op(operation, args), /InvalidInput: \/email must /, JSON.stringify(input));
+      }
+    }
+    // An empty email is no account
+    await rejectsWith(() => this.op("Auth.Email.Login", { email: " ", password: "longenough" }), InvalidCredentials);
+    await this.op("Auth.Password.StartRecovery", { email: " " });
+    await this.email.flushMails();
+    assert.strictEqual(this.mailer.sent.length, 0);
+  }
+
+  @test
   async emailMustBeExactlyOneAddress() {
     (this.email.getParameters() as any).allowedEmailDomains = ["x.com"];
     const idents = (await Ident.query("")).results.length;

@@ -318,7 +318,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   async login(email: string, password: string): Promise<AuthResult> {
     const ctx = useContext<any>();
     const auth = useAuthentication();
-    const ident = await this.getIdent(`${email ?? ""}`.trim().toLowerCase());
+    const ident = await this.getIdent(email.trim().toLowerCase());
     const userId = ident?.getUser()?.toString();
     const user: User | undefined = userId
       ? await runAsSystem(() => auth.getUserModel().ref(userId).get()).catch(() => undefined)
@@ -636,7 +636,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   })
   async startRecovery(email: string): Promise<void> {
     await runAsSystem(async () => {
-      const ident = await this.getIdent(`${email ?? ""}`.trim().toLowerCase());
+      const ident = await this.getIdent(email.trim().toLowerCase());
       const recipient = parseEmailAddress(ident?.providerUid)?.address;
       if (!ident?.getUser() || !recipient || !canSend(ident._throttle, this.parameters.throttle.resendDelay)) return;
       const user: User | undefined = await useAuthentication()

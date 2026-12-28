@@ -343,6 +343,10 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     if (pkFields.length === 0) {
       throw new Error("No primary key defined on model " + this.model?.name);
     }
+    // The key of a single-field model
+    if (pkFields.length === 1 && (["boolean", "bigint"].includes(typeof object) || object instanceof Date)) {
+      return (forceObject ? { [pkFields[0]]: object, toString: () => String(object) } : object) as any;
+    }
     // Scalar value (string or number) — treat as the PK value directly
     if (typeof object === "string" || typeof object === "number") {
       if (pkFields.length === 1) {
@@ -409,32 +413,33 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
    * Refuse a primary key no backend can store safely, before any of them builds a file name, a row key or a
    * document id from it
    *
-   * Each key field must be text or a finite number, not empty and free of control characters, and the stored form
-   * of the key at most `MAX_KEY_LENGTH` bytes. A key read through the model `parseLegacyUID` hook is checked as the
-   * raw text it addresses.
+   * Each key field must be text, a finite number, a boolean, a bigint, a date or a link, not empty and free of
+   * control characters, and the stored form of the key at most `MAX_KEY_LENGTH` bytes. A key read through the model
+   * `parseLegacyUID` hook is checked as the raw text it addresses.
    * @param primaryKey - a key, or an object holding the key fields
+   * @param check - the check of each value, {@link keyText} to only refuse what is not a key at all
    * @returns the stored form of the key
    * @throws InvalidKeyError when the key is refused
    */
-  checkKey(primaryKey: any): string {
+  checkKey(primaryKey: any, check: (value: unknown) => unknown = assertKeyValue): string {
     if (typeof primaryKey === "string" || typeof primaryKey === "number") {
       // Before a composite key is split: the text is checked whole
-      assertKeyValue(primaryKey);
+      check(primaryKey);
     }
     const key: any = this.getPrimaryKey(primaryKey);
-    if (key !== null && typeof key === "object") {
-      if (key[WEBDA_LEGACY_UID] !== undefined) {
-        assertKeyValue(key[WEBDA_LEGACY_UID]);
-      } else {
-        for (const field of this.pks) {
-          assertKeyValue(key[field]);
-        }
+    if (key?.[WEBDA_LEGACY_UID] !== undefined) {
+      check(key[WEBDA_LEGACY_UID]);
+    } else if (this.pks.length > 1) {
+      for (const field of this.pks) {
+        check(key[field]);
       }
     } else {
-      assertKeyValue(key);
+      check(key);
     }
     const stored = String(key);
-    assertKeyLength(stored);
+    if (check === assertKeyValue) {
+      assertKeyLength(stored);
+    }
     return stored;
   }
 

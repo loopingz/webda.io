@@ -84,6 +84,29 @@ class BlogSystemAppTest extends WebdaApplicationTest {
   }
 
   @test
+  async modelsKeyedByRelations() {
+    for (const [name, a, b] of [
+      ["UserFollow", "follower", "following"],
+      ["PostTag", "post", "tag"]
+    ]) {
+      const model: any = useModel(`WebdaSample/${name}`);
+      const repository = model.getRepository();
+      const key = { [a]: "u1", [b]: "u2" };
+      await repository.create(key);
+      const object = await repository.get(key);
+      await object.save();
+      await repository.update(object);
+      assert.strictEqual(await object.ref().exists(), true, name);
+      await object.delete();
+      assert.strictEqual(await repository.exists(key), false, name);
+      const created = new model();
+      created.load({ [a]: "u3", [b]: "u4" });
+      await created.save();
+      assert.strictEqual(await repository.exists({ [a]: "u3", [b]: "u4" }), true, name);
+    }
+  }
+
+  @test
   async servicesInitialized() {
     const services = this.webda.getServices();
     const serviceNames = Object.keys(services);

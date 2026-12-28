@@ -84,27 +84,60 @@ export class InvalidKeyError extends Error {
 }
 
 /**
- * Check one value of a primary key: text or a finite number, not empty, without control character
+ * Text of one value of a primary key, as the repositories store it
+ *
+ * A key is text, a number, a boolean, a bigint, a date, or a link to an object, read through its key. Any other
+ * object would be turned into text by its own `toString`.
+ * @param value - the value of a key field, or the whole key of a single-field model
+ * @returns the text
+ * @throws InvalidKeyError when the value cannot be part of a key
+ */
+export function keyText(value: any): string {
+  if (["string", "number", "boolean", "bigint"].includes(typeof value) || value instanceof Date) {
+    return String(value);
+  }
+  if (typeof value?.getPrimaryKey !== "function") {
+    throw new InvalidKeyError("not a string");
+  }
+  let key: any;
+  try {
+    key = value.getPrimaryKey();
+  } catch {
+    // A link to nothing
+    throw new InvalidKeyError("empty");
+  }
+  if (key === null || typeof key !== "object" || key instanceof Date) {
+    return keyText(key);
+  }
+  if (Array.isArray(key)) {
+    throw new InvalidKeyError("not a string");
+  }
+  // A composite key: its fields, joined by its own function
+  for (const part of Object.values(key)) {
+    if (typeof part !== "function") {
+      keyText(part);
+    }
+  }
+  return String(key);
+}
+
+/**
+ * Check one value of the primary key of a new object: see {@link keyText}, not empty, without control character
  * @param value - the value of a key field, or the whole key of a single-field model
  * @throws InvalidKeyError when the value cannot be part of a key
  */
 export function assertKeyValue(value: unknown): void {
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) {
-      throw new InvalidKeyError("not a finite number");
-    }
-    return;
+  const text = keyText(value);
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new InvalidKeyError("not a finite number");
   }
-  if (typeof value !== "string") {
-    throw new InvalidKeyError("not a string");
-  }
-  if (value === "") {
+  if (text === "") {
     throw new InvalidKeyError("empty");
   }
-  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)) {
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(text)) {
     throw new InvalidKeyError("control character");
   }
-  if (!value.isWellFormed()) {
+  if (!text.isWellFormed()) {
     throw new InvalidKeyError("malformed text");
   }
 }

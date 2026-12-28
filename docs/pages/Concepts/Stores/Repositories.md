@@ -84,19 +84,22 @@ key (`patch`, `incrementAttributes`, ...) throws `StoreNotFoundError`, as before
 
 ### Accepted keys
 
-A primary key is the text a store builds a file name, a row key or a document id from. Every store refuses, with
-an `InvalidKeyError` answered as a `400` (`INVALID_KEY`), a key that:
+A primary key is the text a store builds a file name, a row key or a document id from. Every store refuses to create
+an object, with an `InvalidKeyError` answered as a `400` (`INVALID_KEY`), under a key that:
 
-- is not a string or a finite number (an object or an array would be turned into text by its own `toString`), for
-  each field of a composite key;
-- is empty;
+- is empty, or a number that is not finite;
 - holds a control character (`U+0000`-`U+001F`, `U+007F`-`U+009F`, `U+2028`, `U+2029`) or is not well-formed
   Unicode;
 - is longer than 512 bytes once stored (`MAX_KEY_LENGTH`, the fields of a composite key joined).
 
-The check runs before any event is emitted and before the store is reached. A store adds the limits of its own
-medium: `FireStore` refuses a key holding `/`, the keys `.` and `..` and the reserved `__name__` form;
-`KubernetesStore` only accepts resource names.
+An object that already exists under such a key can still be read, changed and deleted. When nothing is stored under it,
+these operations answer the same `400`.
+
+A key field is a string, a number, a boolean, a bigint, a `Date` or a relation (`ManyToOne`), stored as its text. Every
+operation refuses anything else, an array or another object, which its own `toString` would turn into text.
+
+The check runs before any event is emitted. A store adds the limits of its own medium: `FireStore` refuses a key
+holding `/`, the keys `.` and `..` and the reserved `__name__` form; `KubernetesStore` only accepts resource names.
 
 ### Bulk statements
 
@@ -212,11 +215,11 @@ Slow query detection is configured per-store in `webda.config`:
 }
 ```
 
-| Parameter            | Default  | Description                                                                              |
-| -------------------- | -------- | ---------------------------------------------------------------------------------------- |
+| Parameter            | Default  | Description                                                                             |
+| -------------------- | -------- | --------------------------------------------------------------------------------------- |
 | `slowQueryThreshold` | `30000`  | Duration in ms above which a query is considered slow. Set to `0` to disable detection. |
 | `slowQueryLogLevel`  | `"WARN"` | Log level used when logging slow queries (`"ERROR"`, `"WARN"`, `"INFO"`, `"DEBUG"`).    |
-| `slowQueryMaxLength` | `1024`   | Maximum length of the query string written to logs / events (longer queries truncated).   |
+| `slowQueryMaxLength` | `1024`   | Maximum length of the query string written to logs / events (longer queries truncated). |
 
 ### Log format
 
@@ -227,6 +230,7 @@ Slow query on store default (MyModel, query) took 5120ms [42 results]: name = 'A
 ```
 
 Brackets include execution details when available:
+
 - Result count: `[10 results]`
 - Pagination: `[paginated]`
 - Execution errors: `[error: Connection timeout]`

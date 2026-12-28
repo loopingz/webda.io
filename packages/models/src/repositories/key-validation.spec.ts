@@ -2,7 +2,8 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { Model } from "../model.model.js";
 import { WEBDA_PRIMARY_KEY } from "../storable.js";
-import { assertKeyLength, assertKeyValue, InvalidKeyError, MAX_KEY_LENGTH } from "../errors.js";
+import { assertKeyLength, assertKeyValue, InvalidKeyError, keyText, MAX_KEY_LENGTH } from "../errors.js";
+import { ModelLink } from "../relations.js";
 import { EventRepository } from "./event.js";
 import { MemoryRepository } from "./memory.js";
 
@@ -78,8 +79,12 @@ class KeyValidationTest {
     for (const value of ["a", "user@example.com", "with space", "é€😀", "a/b", "../x", 12, 0, -1.5]) {
       assert.doesNotThrow(() => assertKeyValue(value), `${value}`);
     }
-    for (const value of [undefined, null, true, {}, [], ["a"], { toString: () => "a" }, Symbol("a"), 1n]) {
+    for (const value of [true, false, 1n, new Date()]) {
+      assert.doesNotThrow(() => assertKeyValue(value), `${value}`);
+    }
+    for (const value of [undefined, null, {}, [], ["a"], { toString: () => "a" }, Symbol("a")]) {
       assert.throws(() => assertKeyValue(value), /Invalid primary key: not a string/);
+      assert.throws(() => keyText(value), /Invalid primary key: not a string/);
     }
     for (const [value, reason] of REFUSED.filter(([, r]) => !/longer/.test(r.source))) {
       assert.throws(() => assertKeyValue(value), reason, JSON.stringify(value));
@@ -153,7 +158,7 @@ class KeyValidationTest {
   @test
   async keysThatAreNotText() {
     const repo = this.repository();
-    for (const key of [{ name: ["a", "b"] }, { name: { toString: () => "valid" } }, { name: true }]) {
+    for (const key of [{ name: ["a", "b"] }, { name: { toString: () => "valid" } }, { name: null }]) {
       await assert.rejects(() => repo.get(key as any), /Invalid primary key: not a string/);
       await assert.rejects(() => repo.exists(key as any), /Invalid primary key: not a string/);
     }
@@ -161,6 +166,63 @@ class KeyValidationTest {
     await repo.create({ name: 12 } as any);
     assert.strictEqual(await repo.exists(12 as any), true);
     assert.deepStrictEqual([...this.storage.keys()], ["12"]);
+  }
+
+  @test
+  async linksInAKey() {
+    // The accessor of a compiled ManyToOne holds a ModelLink
+    const link = (model: any, key: any) => {
+      const res = new ModelLink<any>(model);
+      return key === undefined ? res : res.set(key);
+    };
+    const storage = new Map<string, string>();
+    const repo = new EventRepository(Pair, ["a", "b"], new MemoryRepository(Pair, ["a", "b"], "_", storage));
+    const pair = (a: any, b: any) => ({ a: link(Named, a), b: link(Named, b) }) as any;
+    assert.strictEqual(repo.checkKey(pair(1, 2)), "1_2");
+    assert.strictEqual(repo.checkKey({ a: link(Pair, new Pair({ a: "x", b: "y" })), b: "z" }), "x_y_z");
+    assert.strictEqual(repo.checkKey({ a: link(Named, new Date(0)), b: "z" }), `${new Date(0)}_z`);
+    await repo.create({ a: "1", b: "2" } as any);
+    assert.strictEqual(await repo.exists(pair(1, 2)), true);
+    assert.strictEqual((await repo.get(pair(1, 2))).a, "1");
+    await repo.patch(pair(1, 2), {});
+    await repo.delete(pair(1, 2));
+    assert.strictEqual(storage.size, 0);
+    // The key of a link is checked as any other
+    assert.throws(() => repo.checkKey(pair(undefined, 2)), /Invalid primary key: empty/);
+    assert.throws(() => repo.checkKey(pair(["x"], 2)), /not a string/);
+    assert.throws(() => repo.checkKey(pair({ x: ["y"] }, 2)), /not a string/);
+    const hostile = new Pair({ a: "x\n", b: "y" });
+    assert.throws(() => repo.checkKey({ a: link(Pair, hostile), b: "z" }), /control character/);
+  }
+
+  @test
+  async existingRecordsStayReachable() {
+    const repo = this.repository();
+    const date = new Date(0);
+    for (const name of [...REFUSED.map(([key]) => key), true, 10n, date]) {
+      // Written before the keys were checked
+      const key = String(name);
+      this.storage.set(key, JSON.stringify({ name: key, count: 1, items: [{ id: 1 }] }));
+      const id = name;
+      assert.strictEqual(String(repo.getPrimaryKey(id, true)), key);
+      assert.strictEqual(await repo.exists(id as any), true, key);
+      assert.strictEqual((await repo.get(id as any)).count, 1);
+      await repo.patch(id as any, { count: 2 });
+      await repo.incrementAttribute(id as any, "count");
+      await repo.upsertItemToCollection(id as any, "items", { id: 2 });
+      await repo.deleteItemFromCollection(id as any, "items", 0);
+      await repo.update(new Named({ name: name as any, count: 5 }));
+      await repo.upsert(new Named({ name: name as any, count: 6 }));
+      assert.strictEqual((await repo.get(id as any)).count, 6);
+      await repo.removeAttribute(id as any, "count");
+      await repo.delete(id as any);
+      assert.strictEqual(this.storage.size, 0, key);
+    }
+    // A backend failing on such a key refuses it
+    (repo as any).repository.exists = async () => {
+      throw new Error("invalid byte sequence");
+    };
+    await assert.rejects(() => repo.get("a\0b"), InvalidKeyError);
   }
 
   @test

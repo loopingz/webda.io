@@ -167,6 +167,13 @@ export type UnpackedConfiguration = {
      */
     maxInputDepth?: number;
     /**
+     * Links a client can add to an object in one write, on every transport: beyond it, the request is refused with a
+     * 400 before any target is loaded
+     *
+     * @default 1000
+     */
+    maxInputLinks?: number;
+    /**
      * Dry run configuration for operations
      */
     dryRun?: {

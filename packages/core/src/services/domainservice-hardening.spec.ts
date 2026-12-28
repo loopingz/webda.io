@@ -417,6 +417,63 @@ class DomainServiceHardeningTest extends WebdaApplicationTest {
   }
 
   @test
+  async theLinksOfAnInputAreBounded() {
+    const repository: any = HdNote.getRepository();
+    const get = repository.get;
+    let reads = 0;
+    let running = 0;
+    let most = 0;
+    repository.get = async (key: any) => {
+      reads++;
+      most = Math.max(most, ++running);
+      await new Promise(resolve => setImmediate(resolve));
+      running--;
+      return get.call(repository, key);
+    };
+    const parameters: any = useParameters();
+    try {
+      const pins = Array.from({ length: 50 }, (_, i) => `n${i}`);
+      for (const uuid of pins) await HdNote.create({ uuid, owner: "bob" } as any);
+      reads = 0;
+      const create = (body: any) => this.request("POST", "/hd/hdBoards", body);
+      // Each distinct target is read once, whatever names it, a few at a time
+      const board = await create({
+        pins: [...pins, ...pins, { uuid: "n1" }],
+        cover: "n2",
+        byName: { n3: { uuid: "n3", text: "copy" } }
+      });
+      assert.ok(board.status < 300, JSON.stringify(board));
+      assert.strictEqual(reads, 50);
+      assert.ok(most > 1 && most <= 20, `${most} reads at the same time`);
+      // Refused before any read
+      reads = 0;
+      const many = Array.from({ length: 1001 }, (_, i) => `m${i}`);
+      assert.deepStrictEqual(await create({ pins: many }), { status: 400, body: "Input adds more than 1000 links" });
+      parameters.maxInputLinks = 10;
+      assert.deepStrictEqual(await create({ pins }), { status: 400, body: "Input adds more than 10 links" });
+      assert.strictEqual(reads, 0);
+      // The links already there do not count
+      const url = `/hd/hdBoards/${board.body.uuid}`;
+      assert.ok((await this.request("PATCH", url, { pins: [...pins, "mine"] })).status < 300);
+      assert.strictEqual(reads, 1);
+    } finally {
+      delete parameters.maxInputLinks;
+      repository.get = get;
+    }
+  }
+
+  @test
+  async aCompositeLinkIsTheSameInEveryForm() {
+    const url = "/hd/hdBoards/composite";
+    await HdBoard.create({ uuid: "composite", pair: { a: "x", b: "y" } } as any);
+    await HdPair.ref({ a: "x", b: "y" } as any).delete();
+    // The link already there, sent back as its string form
+    assert.ok((await this.request("PATCH", url, { pair: "x_y" })).status < 300);
+    assert.strictEqual((await this.request("PATCH", url, { pair: "x_z" })).status, 400);
+    assert.strictEqual((await this.request("PATCH", url, { pair: "x" })).status, 400);
+  }
+
+  @test
   async aLinkNeedsATargetTheCallerMayRead() {
     const create = (body: any) => this.request("POST", "/hd/hdBoards", body);
     for (const [attribute, value] of [
@@ -427,7 +484,15 @@ class DomainServiceHardeningTest extends WebdaApplicationTest {
       ["pins", ["open", "hidden"]],
       ["pins", [{}]],
       ["pins", 12],
+      ["pins", "open"],
       ["byName", { hidden: {} }],
+      ["byName", { open: { uuid: "hidden" } }],
+      ["byName", { hidden: { uuid: "open" } }],
+      ["byName", { open: { uuid: "" } }],
+      ["byName", { open: "hidden" }],
+      ["byName", { open: null }],
+      ["byName", 12],
+      ["byName", ["open"]],
       ["pair", { a: "x", b: "z" }],
       ["pair", { a: "x" }],
       ["pair", { a: "x", b: { a: "x", b: "y" } }],

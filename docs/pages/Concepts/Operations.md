@@ -292,6 +292,10 @@ A property the input schema does not declare is refused with a `400` naming it, 
 would otherwise return every object. A schema written by hand accepts others with `"additionalProperties": true`. The input
 is not checked when the method takes the context or declares no parameter: it reads the input itself.
 
+The check covers the properties at the top of the input. The schemas the compiler generates close the nested objects too;
+in a schema written by hand, set `"additionalProperties": false` on each nested object, and on a schema built with `anyOf`,
+`allOf` or `$ref`, which stays open.
+
 ## Input limits
 
 The input of an operation is parsed and sanitized before anything else runs. It can nest up to 1,000 levels of arrays
@@ -307,7 +311,10 @@ later, half-way through. Change the limit with `parameters.maxInputDepth`:
 }
 ```
 
-The messages of a streamed input are not sanitized, so the limit does not apply to them, nor to a value read with the
+A create, an update or a patch can add up to 1,000 links to an object: beyond it, it is refused with a `400` before any
+target is loaded. The links the object already holds are not counted. Change the limit with `parameters.maxInputLinks`.
+
+The messages of a streamed input are not sanitized, so the nesting limit does not apply to them, nor to a value read with the
 `raw` option of `getInput()`.
 
 An input that does not match its schema is a `400` whose `details.errors` lists the first 100 validation errors; the

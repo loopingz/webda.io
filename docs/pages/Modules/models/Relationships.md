@@ -80,6 +80,11 @@ A client can only link a target it may read. On create, update and patch, on eve
 `Unknown target in "<attribute>"`. The links the stored object already holds are not checked again. Polymorphic links are
 checked when they are followed, not when they are written.
 
+- In a link map, an entry whose value names another target than its key is refused with the same `400`.
+- One write can add up to 1,000 links, see [Input limits](../../Concepts/Operations.md#input-limits).
+- Only the relations declared as attributes of the model are checked. A link inside a nested object is stored as it is:
+  check it in the code that follows it.
+
 When callers link objects they are not expected to read, list the attributes in `getUnverifiedLinks()`:
 
 ```typescript

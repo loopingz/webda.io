@@ -454,9 +454,14 @@ class CronService extends Service {
     if (this.tasks.has(entry)) {
       return;
     }
+    const run = entry.cb ?? (() => CronService.execute(<CronDefinition>entry));
     this.tasks.set(
       entry,
-      this.crontabSchedule(entry.cron, entry.cb ?? (() => CronService.execute(<CronDefinition>entry)))
+      this.crontabSchedule(entry.cron, () => {
+        // The tasks of an instance that was suspended are stopped after the first tick that was waiting
+        if (this.getCluster().isLeader()) return run();
+        this.log("WARN", `Not leading the cluster anymore: skip a tick of the cron ${entry.cron}`);
+      })
     );
   }
 

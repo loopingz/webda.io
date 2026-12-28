@@ -7,6 +7,7 @@ import { BinaryService } from "../services/binary.service.js";
 import { Model, type ModelClass } from "@webda/models";
 import * as WebdaError from "../errors/errors.js";
 import { Store } from "../stores/store.js";
+import PubSubService from "../queues/pubsubservice.js";
 import { Logger } from "../loggers/ilogger.js";
 import { getUuid, State, StateOptions, CustomConstructor } from "@webda/utils";
 import { ICore, AbstractService, OperationDefinitionInfo } from "./icore.js";
@@ -499,6 +500,8 @@ export class Core implements ICore {
         delete this.initErrors[name];
         recovered = true;
         this.log("INFO", `Service ${name} is initialized`);
+        // Its subscribers started without it
+        if (service instanceof PubSubService) await service.messagesMissed();
       } catch (err) {
         this.initErrors[name] = err;
         this.log("WARN", `Service ${name} still fails: ${err.message}`);

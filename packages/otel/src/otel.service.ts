@@ -557,8 +557,8 @@ export class OtelService<T extends OtelServiceParameters = OtelServiceParameters
     diag.debug(`Applying patch for each services`);
     const services = useCore().getServices();
     for (const i in services) {
-      // Avoid patching itself and the router already wrapped above
-      if (services[i] === this || services[i] === router) continue;
+      // Avoid patching itself, the router already wrapped above, and a service that could not be created
+      if (!services[i] || services[i] === this || services[i] === router) continue;
       for (const p of Object.getOwnPropertyNames(services[i].constructor.prototype).filter(
         item => item !== "constructor" && typeof Reflect.get(services[i], item) === "function"
       )) {

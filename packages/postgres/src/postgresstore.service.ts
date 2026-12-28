@@ -1,5 +1,6 @@
 import { Command, useApplication, useCore, useModelMetadata, WebdaError } from "@webda/core";
 import type { MigratableStore, ModelClass } from "@webda/core";
+import { createIfMissing } from "@webda/sql";
 import type { SQLDialect, SQLTransactionConnection } from "@webda/sql";
 import { JSONSchema7 } from "json-schema";
 import pg, { ClientConfig, PoolConfig } from "pg";
@@ -379,7 +380,7 @@ export class PostgresStore<K extends PostgresParameters = PostgresParameters>
           await client.query(`DROP VIEW IF EXISTS ${viewName}`);
         }
         this.log("INFO", query);
-        await client.query(query);
+        await createIfMissing(client, store.dialect, query);
       } catch (err) {
         this.log("ERROR", `View ${viewName} of ${meta.Identifier} failed`, err);
       }

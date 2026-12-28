@@ -1,5 +1,7 @@
 import {
   callOperation,
+  ClusterService,
+  ClusterServiceParameters,
   Cron,
   CronDefinition,
   CronService,
@@ -1478,7 +1480,18 @@ class AsyncJobServiceTest extends AsyncTest {
       const context = getActionOperationContext(action.context, action.system);
       assert.strictEqual(context.getCurrentUserId(), "system");
       assert.deepStrictEqual(await context.getInput(), { full: true });
+      // Another instance leads
+      class LostCluster extends ClusterService {
+        protected async acquireOrRenew(): Promise<boolean> {
+          return false;
+        }
+        protected async release(): Promise<void> {}
+      }
+      this.registerService(new LostCluster("lost", new ClusterServiceParameters().load({})), "lost");
+      await service.getCronExecutor(cron)();
+      assert.strictEqual(launched.length, 1);
     } finally {
+      delete useCore().getServices()["lost"];
       stubLaunch.restore();
       delete useCore().getServices()["fake"];
     }

@@ -1098,6 +1098,13 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
   }
 
   /**
+   * @override
+   */
+  async clusterEventsMissed(): Promise<void> {
+    if (this.watching && !this.stopped) this.scheduleReload();
+  }
+
+  /**
    * Warn when the version of the policies cannot be shared: the `Registry` is in memory and the policies are not
    */
   protected checkRegistry(): void {

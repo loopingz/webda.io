@@ -3,6 +3,22 @@ import { useLog } from "@webda/workout";
 import pg, { ClientConfig } from "pg";
 
 /**
+ * Settings of the LISTEN connection that the configuration can replace. It only waits: without them a server that
+ * accepts the connection but never answers, or that disappears without closing it, leaves the instance deaf for good
+ */
+const CONNECTION_DEFAULTS: ClientConfig = {
+  connectionTimeoutMillis: 10000,
+  query_timeout: 10000,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 30000
+};
+
+/**
+ * Default milliseconds between two checks of the LISTEN connection
+ */
+export const HEARTBEAT_INTERVAL = 15000;
+
+/**
  * Options of a {@link PostgresListener}
  */
 export interface PostgresListenerOptions {
@@ -15,6 +31,12 @@ export interface PostgresListenerOptions {
    * reconnects from stampeding.
    */
   reconnectDelay: number;
+  /**
+   * Milliseconds between two checks of the connection, 0 to disable them. A check without an answer at the next one
+   * closes the connection, and opens another
+   * @default 15000
+   */
+  heartbeatInterval?: number;
   /**
    * Called with the payload of each notification of the channel
    */
@@ -54,6 +76,10 @@ export class PostgresListener {
    * Connection being opened, until LISTEN is active
    */
   protected opening?: pg.Client;
+  /**
+   * Checks of the current connection
+   */
+  protected heartbeat?: NodeJS.Timeout;
   /**
    * Next reconnection
    */
@@ -97,7 +123,7 @@ export class PostgresListener {
     if (!/^[a-z_][a-z0-9_]*$/.test(ch)) {
       throw new Error(`Invalid channel name "${ch}" — must match /^[a-z_][a-z0-9_]*$/`);
     }
-    const client = new pg.Client(SecretString.unwrap(this.config));
+    const client = new pg.Client({ ...CONNECTION_DEFAULTS, ...SecretString.unwrap(this.config) });
     client.on("notification", (msg: pg.Notification) => {
       if (msg.channel !== ch) return;
       this.options.onNotification(msg.payload ?? "");
@@ -110,7 +136,9 @@ export class PostgresListener {
       await client.query(`LISTEN ${ch}`);
       if (this.stopping) throw new Error(`${this.options.name} is stopped`);
       this.client = client;
+      this.startHeartbeat(client);
     } catch (err) {
+      // The reconnection waits for the end of this connection, which a server that is stopping may not close
       closeNow(client);
       throw err;
     } finally {
@@ -119,9 +147,37 @@ export class PostgresListener {
   }
 
   /**
+   * Check that the server still answers: a proxy can keep the connection open, and acknowledge the TCP keep-alive, once
+   * the server behind it is gone
+   * @param client - the connection LISTEN is active on
+   */
+  protected startHeartbeat(client: pg.Client): void {
+    const interval = this.options.heartbeatInterval ?? HEARTBEAT_INTERVAL;
+    if (!interval) return;
+    let answered = true;
+    this.heartbeat = setInterval(() => {
+      if (!answered) {
+        clearInterval(this.heartbeat);
+        useLog("WARN", `${this.options.name} connection does not answer anymore, reconnecting`);
+        closeNow(client);
+        return;
+      }
+      answered = false;
+      client.query("SELECT 1").then(
+        () => (answered = true),
+        () => {
+          // Closed by the next check, when it is not already
+        }
+      );
+    }, interval);
+    this.heartbeat.unref();
+  }
+
+  /**
    * Schedule a reconnect after a short randomized backoff.
    */
   protected handleDisconnect(): void {
+    clearInterval(this.heartbeat);
     if (this.stopping) return;
     this.client = undefined;
     this.options.onDisconnect?.();
@@ -137,21 +193,19 @@ export class PostgresListener {
   }
 
   /**
-   * UNLISTEN and close the connection, without reconnecting
+   * Close the connection, which ends LISTEN, without reconnecting nor waiting for the server
    */
   async stop(): Promise<void> {
     this.stopping = true;
+    clearInterval(this.heartbeat);
     clearTimeout(this.reconnectTimer);
     if (this.opening) closeNow(this.opening);
     if (this.client) {
       const client = this.client;
       this.client = undefined;
-      try {
-        await client.query(`UNLISTEN ${this.channel}`);
-      } catch {
-        /* connection may already be dead */
-      }
-      await client.end().catch(() => {
+      const ended = client.end();
+      closeNow(client);
+      await ended.catch(() => {
         /* already ended */
       });
     }

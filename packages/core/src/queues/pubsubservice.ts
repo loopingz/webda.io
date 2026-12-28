@@ -3,11 +3,22 @@ import { ServiceParameters } from "../services/serviceparameters.js";
 import { Service } from "../services/service.js";
 import { CancelablePromise } from "@webda/utils";
 
+/**
+ * Events of a PubSubService
+ */
+export type PubSubEvents = {
+  /**
+   * This instance is connected again after an interruption: what the others sent meanwhile is lost. A subscriber that
+   * keeps something the messages keep up to date reads it again
+   */
+  "PubSub.MessagesMissed": {};
+};
+
 /** Abstract base for publish/subscribe messaging services with metrics tracking */
-export default abstract class PubSubService<
-  T = any,
-  K extends ServiceParameters = ServiceParameters
-> extends Service<K> {
+export default abstract class PubSubService<T = any, K extends ServiceParameters = ServiceParameters> extends Service<
+  K,
+  PubSubEvents
+> {
   /**
    * @override
    */
@@ -44,6 +55,23 @@ export default abstract class PubSubService<
       }
     });
   }
+  /**
+   * Tell the subscribers that messages may be lost, once connected again. Never rejects: a failing listener is logged
+   */
+  async messagesMissed(): Promise<void> {
+    await this.emit("PubSub.MessagesMissed", {}).catch(() => {
+      // Logged by emit
+    });
+  }
+
+  /**
+   * Whether the messages of the other instances are received now
+   * @returns false during an interruption, always true for a service that does not know it
+   */
+  isConnected(): boolean {
+    return true;
+  }
+
   /**
    * Send an event to the queue
    * @param event

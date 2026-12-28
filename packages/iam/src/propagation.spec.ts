@@ -191,6 +191,15 @@ class IAMPropagationTest extends IAMTest {
     await vi.advanceTimersByTimeAsync(200);
     assert.notStrictEqual(await this.ask(reader), true);
     assert.strictEqual(reader.changes, changes, "a received change is not announced again");
+    // The event of another change is lost
+    for (const item of (await (IAMPolicyAttachment as any).query("")).results) {
+      if (item.policy === "Deny") await item.delete();
+    }
+    await vi.advanceTimersByTimeAsync(200);
+    assert.notStrictEqual(await this.ask(reader), true);
+    await reader.clusterEventsMissed();
+    await vi.advanceTimersByTimeAsync(200);
+    assert.strictEqual(await this.ask(reader), true);
     // The events of the models can be shared as well
     const announced = writer.changes;
     await (useRepository as any)(IAMPolicy).emit("Updated", { emitterId: "other" });

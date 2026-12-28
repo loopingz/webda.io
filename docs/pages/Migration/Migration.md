@@ -134,8 +134,8 @@ What changes with it:
 - `stripPrivateFields()` and the fourth argument of `JSONUtils.stringify()` are removed;
 - gRPC messages keep their `_name` attributes;
 - an attribute named `__name` is exposed as `_name` in GraphQL, where `__` names are reserved;
-- `InvitationService` refuses to start when its `attribute` or `pendingAttribute` can be set by a client: annotate
-  them on the model.
+- `InvitationService` refuses to start when its `attribute`, or its `mapAttribute` on the user, can be set by a client,
+  and when its pending invitations can be read by one: see [Invitations](#invitations).
 
 ## `ref.get()` on a missing object
 
@@ -914,6 +914,59 @@ is then what keeps them off your private network.
 The OAuth server fetches the metadata document of a client by connecting to an address it checked, without the proxy of
 the process. Where the server has no direct access to the Internet, list the hosts of the clients you accept in
 `clientMetadataHosts`: they are fetched with `fetch`, which uses the proxy.
+
+## Invitations
+
+The [`InvitationService`](../Modules/runtime/InvitationService.md) changes:
+
+- An invitation to an address belongs to the user who **verified** this address, at the time of the answer. Webda 3 gave
+  it to whoever registered with it. Users who did not verify their address do so before they accept.
+- The model must implement `canInvite(inviter, metadata, current?)`, or the service does not start. It is called when the
+  invitation is sent and when it is accepted: return `true` only when the inviter can give this `metadata`. It is also
+  asked before a pending invitation is replaced or removed, with the metadata of this one: `403` when refused.
+- **The pending invitations must be hidden from clients**, or the service does not start: everybody who could read the
+  object received the invited addresses. Declare both attributes on the model, with the names of your configuration
+  ([full example](../Modules/runtime/InvitationService.md#model)):
+
+  ```typescript
+  /** @serverOnly */
+  membersPending: Record<string, any> = {};
+  /** @serverOnly */
+  membersPendingRevision: number = 0;
+  ```
+
+  `membersPendingRevision` (`revisionAttribute`, `<pendingAttribute>Revision` by default) is new.
+
+- `multiple: false` is refused at startup: a user could accept several invitations with it. Remove it, and to
+  keep one membership, remove the user from the other objects in a listener of `Invitation.Accepted`.
+- An invitation to an address that the user had not proven appears in their list the next time they log in with it, or
+  link it, no longer when they register. An address verified during a session shows its invitations after the next login;
+  they can be answered before.
+- The entries that Webda 3 wrote in the `invitationStore` are not read: delete them.
+- An ident is `<providerUid>:<provider>` (`jane@example.com:email`), no longer `jane@example.com_email`. Others are
+  answered `400`.
+- **Pending invitations of Webda 3 cannot be accepted**, as they do not tell who invited: send them again. They are
+  still listed, and removed with `DELETE`.
+- An ident is always pending as `ident_<ident>`, also when it has an account: it was `user_<uuid>`, which told the
+  inviter about the account. A pending invitation is stored with its inviter; the `GET` route still returns the metadata.
+- `metadata` is required to invite. An answer without invitation, or a second one, is a `410`: it was a `204` for a user
+  who could read the object.
+- `attribute` must be a map by user uuid: the ACL of a model is now a list, it cannot be used.
+- The template receives neither the email and avatar of the inviter nor the whole object: `model` has its `uuid` and the
+  `mapFields`. Texts written by users are cut to 60 characters and hold no link. The
+  `notification` of the request is limited to the `notificationFields` parameter. `registered` is `false` when the
+  address has no proven account.
+- Notifications are limited per address and per inviter, and a request to 50 invitations: see the `max...` parameters.
+- `Invitation.Sent` and `Invitation.Removed` list in `idents` what was not matched with a user, in the new form.
+
+## BinaryModel and ClusterService
+
+- The `data` of a [`BinaryModel`](../Modules/runtime/README.md) is uploaded by every write, `create()`, `patch()` and
+  the references included, before the object is stored. It is replaced as a whole: `incrementAttributes()`,
+  `updateMany()` and the operations on a collection are refused on it. An object that still holds its data keeps
+  working, and its data moves to the binary with the next write of the data.
+- The `ClusterService` only forwards, and accepts, the events of the stores and those listed in `getClientEvents()`,
+  that is static on a model.
 
 ## Node.js
 

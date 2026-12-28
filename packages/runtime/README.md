@@ -21,7 +21,7 @@ This module is part of Webda Application Framework that allows you to quickly de
 - You need a cluster-coordination service (`ClusterService`) to synchronize multiple Webda instances via pub/sub.
 - You want a built-in `VersionService` endpoint (`GET /version`) that returns the current application version.
 - You need an HTTP reverse proxy (`ProxyService`) to forward matching requests to an upstream service.
-- You need an invitation/join-code workflow (`InvitationService`) for user onboarding.
+- You need an invitation workflow (`InvitationService`) for user onboarding.
 
 ## Install
 
@@ -33,15 +33,22 @@ pnpm add @webda/runtime
 
 ### Services
 
-- `ClusterService` — Coordinates multiple Webda instances via a pub/sub channel; broadcasts invalidation events ([source](./src/services/cluster.service.ts))
+- `ClusterService` — Coordinates multiple Webda instances via a pub/sub channel; forwards the events that services and models list in `getClientEvents()` (static on a model) ([source](./src/services/cluster.service.ts))
 - `EchoService` — Serves a static result on a fixed route ([source](./src/services/echo.service.ts))
-- `InvitationService` — Token-based invitation/join-code system for model membership ([source](./src/services/invitationservice.service.ts))
+- `InvitationService` — Invite users on an object, by uuid or by an address they have to prove ([source](./src/services/invitationservice.service.ts))
 - `ProxyService` — HTTP reverse proxy that forwards requests matching a URL prefix to an upstream host ([source](./src/services/proxy.service.ts))
 - `VersionService` — Exposes a `/version` endpoint returning the application version as `text/plain` ([source](./src/services/version.service.ts))
 
+What `ClusterService` shares between the instances:
+
+- Whoever can publish on the pub/sub channel is trusted: what is received is emitted locally. Restrict the channel to the instances of the application. Only the store events and the events listed in `getClientEvents()` are accepted; the others are ignored and reported as unsynchronized code.
+- A model event carries the whole stored object, `@serverOnly` attributes included.
+- A member is identified by the id of its machine: two processes on the same machine ignore each other.
+- When the pub/sub fails, the error is logged and the instance goes on; the messages that could not be sent are lost.
+
 ### Utility models and services
 
-- `BinaryModel` — Base model with binary attachment support ([source](./src/models/binarymodel.model.ts))
+- `BinaryModel` — Base model that keeps its `data` in a binary, uploaded by every write before the object is stored; the data is replaced as a whole ([source](./src/models/binarymodel.model.ts))
 - `PasswordEncryptionService` — Registers the `password` encrypter for configuration secrets ([source](./src/utils/password.service.ts))
 
 ## Quick config example

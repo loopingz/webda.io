@@ -26,8 +26,12 @@ the context and the operation input. A matching `deny` always wins; with no matc
         {
           "name": "TaskEditor",
           "statements": [
-            { "effect": "allow", "operations": ["Tasks.*"], "condition": "r.ctx.input.status != 'archived'" },
-            { "effect": "deny", "operations": ["Tasks.Delete"] }
+            {
+              "effect": "allow",
+              "operations": ["Task.*", "Tasks.*"],
+              "condition": "ipMatch(r.ctx.http.ip, '10.0.0.0/8')"
+            },
+            { "effect": "deny", "operations": ["Task.Delete"] }
           ]
         },
         { "name": "Login", "statements": [{ "effect": "allow", "operations": ["Auth.*"] }] },
@@ -56,6 +60,13 @@ the context and the operation input. A matching `deny` always wins; with no matc
 
 A `scope`, a configured statement or a stored `deny` that names no registered operation stops the start, see
 [Rules that name operations](../../Concepts/Operations.md#rules-that-name-operations).
+
+A comparison with an attribute the call does not send has no result, unless it is with `null`: an `allow` on
+`r.ctx.input.status != 'archived'` does not allow a call without `status`, and a `deny` on it refuses that call. When the
+attribute is optional, write
+`r.ctx.input.status == null || r.ctx.input.status != 'archived'`. A get, a query and a delete do not send the attributes
+of the object: do not put such a condition on `Task.*`. See
+[A condition that cannot be evaluated](#a-condition-that-cannot-be-evaluated).
 
 ## Principals
 

@@ -391,6 +391,8 @@ policies, stored ones included:
 - a condition used for its truthiness (`r.ctx.input.count`, `!r.ctx.input.name`) has a result only for a boolean:
   compare explicitly (`r.ctx.input.count > 0`);
 - `==` between values of different types (a number and a numeric string) has no result;
+- `length` is read on arrays only: `r.ctx.input.name.length > 3` on a string has no result, so an `allow` with it never
+  applies and a `deny` always does. Put the length of a text in the input schema (`@minLength`, `@maxLength`);
 - bitwise operators and the unary `+` are refused when the policy is compiled; a stored policy that uses one stops
   the policy load, like any invalid stored policy;
 - an `allow` whose condition cannot be evaluated (for example `ipMatch(r.ctx.http.ip, ...)` outside HTTP) no longer

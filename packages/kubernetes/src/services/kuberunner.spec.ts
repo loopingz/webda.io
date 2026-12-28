@@ -4,6 +4,8 @@ import * as assert from "assert";
 import { vi } from "vitest";
 import { AsyncAction } from "@webda/async";
 import { FAKE_KUBECONFIG } from "../../test/fixture.js";
+import { KubernetesStore, KubernetesStoreParameters } from "../stores/kubernetesstore.service.js";
+import { CONTAINER_SECURITY_CONTEXT } from "../utils/podsecurity.js";
 import { KubeRunner, KubeRunnerParameters } from "./kuberunner.service.js";
 
 @suite
@@ -79,6 +81,23 @@ class KubeRunnerTest extends WebdaApplicationTest {
     assert.strictEqual(job.metadata.name, "runner-uuid");
     assert.strictEqual(job.spec.template.spec.containers[0].image, "webda.io/runner");
     assert.deepStrictEqual(job.spec.template.spec.containers[0].env, envs(secret.metadata.name));
+    // Least privileges, with the token for an application using the API only
+    const { securityContext, containers, automountServiceAccountToken } = job.spec.template.spec;
+    assert.deepStrictEqual(
+      { ...securityContext, ...containers[0].securityContext },
+      { ...CONTAINER_SECURITY_CONTEXT, fsGroup: 1000 }
+    );
+    assert.strictEqual(automountServiceAccountToken, false);
+    this.registerService(
+      new KubernetesStore("k8s", new KubernetesStoreParameters().load({ group: "a.b", models: [] }))
+    );
+    try {
+      await runner.launchAction(action, this.getJobInfo());
+    } finally {
+      delete this.webda.getServices()["k8s"];
+    }
+    job = kube.mock.calls[2][0];
+    assert.strictEqual(job.spec.template.spec.automountServiceAccountToken, true);
     kube.mockClear();
     runner.getParameters().jobResources = {
       spec: {

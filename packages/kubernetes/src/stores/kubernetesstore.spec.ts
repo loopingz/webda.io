@@ -28,7 +28,7 @@ import {
 import { FakeApiServer } from "../../test/apiserver.js";
 import { getKubernetesApiClient } from "../utils/client.js";
 import { KubernetesCrdExporter } from "../services/crdexporter.service.js";
-import { KubernetesRepository, toLabelValue } from "./kubernetesrepository.js";
+import { describeNames, KubernetesRepository, toLabelValue } from "./kubernetesrepository.js";
 import { KubernetesStore, KubernetesStoreParameters } from "./kubernetesstore.service.js";
 import { CustomResources, WriteTracker } from "./resources.js";
 
@@ -769,15 +769,15 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     const repo = this.store.getRepository(User);
     assert.ok(repo instanceof EventRepository);
     assert.strictEqual(this.store.getRepository(User), repo, "repository should be cached");
-    const user = await repo.create(<any>{ uuid: "u1", email: "u1@webda.io", _mfaAttempts: 2 });
-    assert.strictEqual((await repo.get("u1" as any)).email, "u1@webda.io");
+    const user = await repo.create(<any>{ uuid: "u1", displayName: "u1@webda.io", _mfaAttempts: 2 });
+    assert.strictEqual((await repo.get("u1" as any)).displayName, "u1@webda.io");
     assert.strictEqual(user.uuid, "u1");
-    const res = await repo.query("email = 'u1@webda.io'");
+    const res = await repo.query("displayName = 'u1@webda.io'");
     assert.strictEqual(res.results.length, 1);
     const resource = this.api.resources.get(`${GROUP}/users/default/u1`)!;
     assert.strictEqual(resource.kind, "User");
-    assert.strictEqual(resource.spec.email, "u1@webda.io");
-    assert.deepStrictEqual(resource.status, { _mfaAttempts: 2 });
+    assert.strictEqual(resource.spec.displayName, "u1@webda.io");
+    assert.strictEqual(resource.status._mfaAttempts, 2);
     assert.deepStrictEqual(
       this.store.getCrds().map(crd => crd.metadata.name),
       ["users.test.webda.io"]
@@ -785,6 +785,276 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     assert.throws(() => this.store.getRootModel(useModel("Webda/Ident")), /not handled by the store k8s/);
     await this.store.__clean();
     assert.strictEqual(this.api.list(GROUP, "users").length, 0);
+  }
+
+  /**
+   * Repository of the reservations: `_owner` and `_paid` are written by the application, `secret` is server-only,
+   * `rank` belongs to a subclass and `badge` is a behavior
+   * @param params - other parameters of the store
+   * @returns the store and the repository
+   */
+  async reservations(params: any = {}): Promise<{ store: KubernetesStore; repo: any; root: any; vip: any }> {
+    class Reservation extends CoreModel {
+      /** @returns the attributes a client cannot write */
+      static getProtectedAttributes() {
+        return ["_paid"];
+      }
+    }
+    class VipReservation extends Reservation {}
+    const string = { type: "string" };
+    const metadata = (name: string, extra: any, others: any) =>
+      ({
+        Identifier: `Test/${name}`,
+        Plural: `${name}s`,
+        PrimaryKey: ["uuid"],
+        Ancestors: [],
+        Subclasses: [],
+        Relations: { behaviors: [{ attribute: "badge", behavior: "Test/Badge" }] },
+        Schemas: {
+          Stored: {
+            type: "object",
+            properties: {
+              uuid: string,
+              name: string,
+              _owner: { type: "string", readOnly: true },
+              secret: string,
+              ...extra
+            }
+          },
+          ServerOnly: { type: "object", properties: { secret: { serverOnly: true } } }
+        },
+        ...others
+      }) as any;
+    this.registerModel(
+      VipReservation as any,
+      "Test/VipReservation",
+      metadata("VipReservation", { rank: { type: "string", readOnly: true } }, { Ancestors: [Reservation] })
+    );
+    this.registerModel(
+      Reservation as any,
+      "Test/Reservation",
+      metadata("Reservation", {}, { Subclasses: [VipReservation] })
+    );
+    const store = await this.registerService(
+      new KubernetesStore("other", this.parameters({ models: ["Test/Reservation"], ...params }))
+    )
+      .resolve()
+      .init();
+    return { store, repo: store.getRepository(Reservation as any), root: Reservation, vip: VipReservation };
+  }
+
+  /**
+   * A resource written by a user, with no model annotation
+   * @param name - its name
+   * @param spec - its spec
+   * @param annotations - its annotations
+   * @returns the stored resource
+   */
+  applied(name: string, spec: any, annotations?: any): any {
+    const resource: any = {
+      apiVersion: `${GROUP}/v1`,
+      kind: "Reservation",
+      metadata: {
+        name,
+        namespace: "default",
+        generation: 1,
+        resourceVersion: `${++this.api.resourceVersion}`,
+        ...(annotations ? { annotations } : {})
+      },
+      spec
+    };
+    this.api.resources.set(`${GROUP}/reservations/default/${name}`, resource);
+    return resource;
+  }
+
+  @test
+  async specIsTheInputOfAUser() {
+    const { store, repo, root, vip } = await this.reservations();
+    const logs: string[] = [];
+    this.stub(store, "log").callsFake((level: any, ...args: any[]) => void logs.push([level, ...args].join(" ")));
+    this.applied(
+      "mine",
+      JSON.parse(
+        `{"name":"n","_owner":"admin","_paid":true,"secret":"s","badge":{},"rank":"gold","uuid":"other",` +
+          `"__type":"Test/VipReservation","$serializer":{"type":"Map"},"value":{"name":"x"},"__proto__":{"a":1},"toString":"x"}`
+      )
+    );
+    const mine = await repo.get("mine");
+    assert.ok(!(mine instanceof vip), "the spec does not choose the model");
+    assert.strictEqual(mine.uuid, "mine");
+    assert.strictEqual(mine.name, "n");
+    for (const field of ["_owner", "_paid", "secret", "badge", "rank", "$serializer"]) {
+      assert.strictEqual(mine[field], undefined, field);
+    }
+    assert.strictEqual(typeof mine.toString, "function");
+    // Reported once per generation
+    await repo.get("mine");
+    assert.strictEqual(logs.length, 1);
+    assert.match(logs[0], /^WARN Test\/Reservation mine: ignored fields of the spec: "_owner", "_paid", "secret"/);
+    this.api.resources.get(`${GROUP}/reservations/default/mine`)!.metadata.generation = 2;
+    assert.strictEqual((await repo.query("_owner = 'admin'")).results.length, 0);
+    assert.strictEqual(logs.length, 2);
+
+    // A spec that is not an object, a key equal to the name and names of any size
+    this.applied("text", "abc");
+    this.applied("none", null);
+    this.applied("list", ["a"]);
+    for (const name of ["text", "none", "list"]) assert.deepStrictEqual(Object.keys(await repo.get(name)), ["uuid"]);
+    this.applied("same", { uuid: "same", name: "n" });
+    await repo.get("same");
+    assert.strictEqual(logs.length, 2);
+    assert.strictEqual(describeNames(["a".repeat(100)]).length, 65);
+    assert.match(describeNames(Array.from({ length: 12 }, (_, i) => `f${i}`)), /"f9" and 2 more$/);
+
+    // The number of remembered resources is bounded
+    const raw: any = store.createRepository(root);
+    raw.reported = new Map(Array.from({ length: 1000 }, (_, i) => [`r${i}`, 1]));
+    await raw.get("mine");
+    assert.deepStrictEqual([...raw.reported.keys()], ["mine"]);
+  }
+
+  @test
+  async serverFieldsAreStoredInTheStatus() {
+    const { store, repo, vip } = await this.reservations();
+    assert.deepStrictEqual(store.getServerFields(useModel("Test/Reservation")).sort(), [
+      "_owner",
+      "_paid",
+      "badge",
+      "rank",
+      "secret"
+    ]);
+    await repo.create({ uuid: "r1", name: "n", _owner: "user1", _paid: true });
+    const stored = () => this.api.resources.get(`${GROUP}/reservations/default/r1`)!;
+    assert.deepStrictEqual(stored().spec, { name: "n" });
+    assert.deepStrictEqual(stored().status, { _owner: "user1", _paid: true });
+    const read = await repo.get("r1");
+    assert.strictEqual(read._owner, "user1");
+    assert.strictEqual(read._paid, true);
+    // A user replacing the spec cannot change them
+    stored().spec = { name: "m", _owner: "admin" };
+    assert.strictEqual((await repo.get("r1"))._owner, "user1");
+    // The ones of a subclass are found whatever the repository
+    await store.getRepository(vip).create({ uuid: "v1", name: "n", rank: "gold" } as any);
+    assert.strictEqual((await repo.get("v1")).rank, "gold");
+    // The definition keeps them
+    const schema = store.getCrds()[0].spec.versions[0];
+    assert.deepStrictEqual(schema.subresources, { status: {} });
+    const { spec, status } = schema.schema.openAPIV3Schema.properties!;
+    // Still declared in the spec, else the API server drops the values of the earlier versions
+    assert.deepStrictEqual(Object.keys(spec.properties!).sort(), [
+      "_owner",
+      "_paid",
+      "badge",
+      "name",
+      "rank",
+      "secret"
+    ]);
+    assert.match(spec.properties!._owner.description!, /^Deprecated/);
+    assert.deepStrictEqual(Object.keys(status.properties!).sort(), ["_owner", "_paid", "badge", "rank", "secret"]);
+    assert.strictEqual(status["x-kubernetes-preserve-unknown-fields"], true);
+  }
+
+  @test
+  canonicalTypes() {
+    assert.strictEqual(this.sub.canonicalType(), "Test/Item");
+    assert.strictEqual(this.sub.canonicalType("Test/SubItem"), "Test/SubItem");
+    assert.strictEqual(this.sub.canonicalType("Test/Unknown"), undefined);
+    // Without table root
+    const alone = new KubernetesRepository(SubItem as any, ["uuid"], (this.sub as any).resources);
+    assert.strictEqual(alone.canonicalType(), "Test/SubItem");
+    // An ancestor of the root names the root
+    const store = this.store.createRepository(useModel("Webda/User"));
+    assert.strictEqual(store.canonicalType("Webda/CoreModel"), "Webda/User");
+  }
+
+  @test
+  async concurrentStatusWrites() {
+    const { store, repo } = await this.reservations({ maxRetries: 50 });
+    // An operator changes the status between the creation and the write of the server fields
+    const resources = (store.createRepository(useModel("Test/Reservation")) as any).resources;
+    const { create } = CustomResources.prototype;
+    const meanwhile = this.stub(CustomResources.prototype, "create").callsFake(async function createThenTouch(
+      body: any
+    ) {
+      const created = await create.call(this, body);
+      await resources.replaceStatus({ ...created, status: { conditions: [] } });
+      return created;
+    });
+    await repo.create({ uuid: "r1", name: "n", _owner: "user1", _paid: 0 });
+    meanwhile.restore();
+    const stored = () => this.api.resources.get(`${GROUP}/reservations/default/r1`)!;
+    assert.deepStrictEqual(stored().status, { conditions: [], _owner: "user1", _paid: 0 });
+    // No increment of a server field is lost
+    await Promise.all(Array.from({ length: 10 }, () => repo.incrementAttributes("r1", ["_paid"])));
+    assert.strictEqual(stored().status._paid, 10);
+  }
+
+  @test
+  async statusThatCannotBeWritten() {
+    const { store } = await this.reservations();
+    const repo: any = store.createRepository(useModel("Test/Reservation"));
+    const { resources } = repo;
+    const { replaceStatus } = resources;
+    const key = (name: string) => `${GROUP}/reservations/default/${name}`;
+    await repo.create({ uuid: "kept", name: "a", _owner: "user1" });
+    for (const outdated of [
+      // The definition drops the fields it does not declare
+      async (body: any) => ({ ...body, status: {} }),
+      // It has no status subresource
+      async () => {
+        throw new k8s.ApiException(404, "not found", undefined, {});
+      }
+    ]) {
+      resources.replaceStatus = outdated;
+      await assert.rejects(
+        () => repo.create({ uuid: "new", _owner: "user1" }),
+        /The CustomResourceDefinition reservations.test.webda.io does not keep the status fields/
+      );
+      assert.ok(!this.api.resources.has(key("new")), "no resource without its owner");
+      await assert.rejects(() => repo.patch("kept", { name: "b", _owner: "user2" }), /does not keep the status fields/);
+      assert.deepStrictEqual(this.api.resources.get(key("kept"))!.spec, { name: "a" }, "the spec is put back");
+    }
+    // Changed by somebody else meanwhile: left as it is
+    resources.replaceStatus = async () => {
+      this.api.resources.get(key("kept"))!.spec = { name: "c" };
+      throw new Error("Unavailable");
+    };
+    await assert.rejects(() => repo.patch("kept", { name: "b", _owner: "user2" }), /Unavailable/);
+    assert.deepStrictEqual(this.api.resources.get(key("kept"))!.spec, { name: "c" });
+    // Deleted meanwhile, and the clean up failing: the first error is the one reported
+    resources.replaceStatus = async () => {
+      this.api.resources.delete(key("kept"));
+      throw new k8s.ApiException(404, "gone", undefined, {});
+    };
+    await assert.rejects(
+      () => repo.patch("kept", { name: "b", _owner: "user2" }),
+      (err: any) => err.code === 404
+    );
+    resources.replaceStatus = async () => {
+      this.api.failures = [{ method: "DELETE", code: 500 }];
+      throw new Error("Unavailable");
+    };
+    await assert.rejects(() => repo.create({ uuid: "left", _owner: "user1" }), /Unavailable/);
+    resources.replaceStatus = replaceStatus;
+  }
+
+  @test
+  async serverFieldsOfFormerVersions() {
+    // Written in the spec by the earlier versions
+    const former = { name: "n", _owner: "user1" };
+    let { repo } = await this.reservations();
+    this.applied("old", former);
+    assert.strictEqual((await repo.get("old"))._owner, undefined);
+    ({ repo } = await this.reservations({ serverFieldsFromSpec: true }));
+    const old = await repo.get("old");
+    assert.strictEqual(old._owner, "user1");
+    // Saving copies them, the status wins from then on
+    await repo.update(old);
+    const stored = this.api.resources.get(`${GROUP}/reservations/default/old`)!;
+    assert.deepStrictEqual(stored.spec, former);
+    assert.strictEqual(stored.status._owner, "user1");
+    stored.spec = { name: "n", _owner: "admin" };
+    assert.strictEqual((await repo.get("old"))._owner, "user1");
   }
 
   @test
@@ -821,14 +1091,14 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
   @test
   async timestamps() {
     const User = useModel("Webda/User");
-    await checkTimestamps(this.store.getRepository(User), User, { data: i => ({ email: `dates${i}@webda.io` }) });
+    await checkTimestamps(this.store.getRepository(User), User, { data: i => ({ displayName: `dates${i}@webda.io` }) });
   }
 
   @test
   async createWithoutPrimaryKeyPersistsGeneratedUuid() {
     const User = useModel("Webda/User");
     await checkCreateWithoutPrimaryKey([this.store.getRepository(User)], {
-      data: i => ({ email: `gen${i}@webda.io` }),
+      data: i => ({ displayName: `gen${i}@webda.io` }),
       readStored: async key => {
         const resource = this.api.resources.get(`${GROUP}/users/default/${key}`);
         return resource ? { ...resource.spec, uuid: resource.metadata.name } : undefined;
@@ -852,9 +1122,9 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
       .resolve()
       .init();
     const repo = store.getRepository(useModel("Webda/User"));
-    await repo.create(<any>{ uuid: "c1", email: "c1@webda.io" });
+    await repo.create(<any>{ uuid: "c1", displayName: "c1@webda.io" });
     assert.ok(this.api.resources.has(`${GROUP}/users//c1`));
-    assert.strictEqual((await repo.get("c1" as any)).email, "c1@webda.io");
+    assert.strictEqual((await repo.get("c1" as any)).displayName, "c1@webda.io");
     assert.strictEqual(this.api.requests.at(-1)!.path, `/apis/${GROUP}/v2/users/c1`);
     assert.strictEqual(store.getCrds()[0].spec.scope, "Cluster");
     // List, replace and status writes are cluster wide too
@@ -862,7 +1132,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
       (await repo.query("")).results.map(u => u.uuid),
       ["c1"]
     );
-    await repo.patch("c1" as any, <any>{ email: "c1b@webda.io", _mfaAttempts: 3 });
+    await repo.patch("c1" as any, <any>{ displayName: "c1b@webda.io", _mfaAttempts: 3 });
     assert.deepStrictEqual(
       this.api.requests.slice(-2).map(r => `${r.method} ${r.path}`),
       [`PUT /apis/${GROUP}/v2/users/c1`, `PUT /apis/${GROUP}/v2/users/c1/status`]
@@ -881,7 +1151,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     const store = this.registerService(
       new KubernetesStore(
         "installer",
-        this.parameters({ models: ["Webda/User"], installCrds: true, labelFields: { "Webda/User": ["email"] } })
+        this.parameters({ models: ["Webda/User"], installCrds: true, labelFields: { "Webda/User": ["displayName"] } })
       )
     ).resolve();
     await store.init();
@@ -890,7 +1160,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     const schema = crd.spec.versions[0].schema.openAPIV3Schema;
     // The typed client kept the x-kubernetes keys
     assert.strictEqual(schema.properties.spec["x-kubernetes-preserve-unknown-fields"], true);
-    assert.strictEqual(crd.spec.versions[0].additionalPrinterColumns[0].jsonPath, ".spec.email");
+    assert.strictEqual(crd.spec.versions[0].additionalPrinterColumns[0].jsonPath, ".spec.displayName");
     // A second install replaces it
     await store.installCrds();
     assert.ok(this.api.requests.some(r => r.method === "PUT" && r.path.endsWith("/users.test.webda.io")));
@@ -930,7 +1200,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
       Schemas: { Stored: { type: "object", properties: { uuid: { type: "string" } } } }
     } as any);
     // Known before the watch starts: no event
-    await external.create(resource("before", { email: "before@webda.io" }));
+    await external.create(resource("before", { displayName: "before@webda.io" }));
     const store = await this.registerService(
       new KubernetesStore(
         "watcher",
@@ -948,20 +1218,20 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     for (const name of ["Created", "Updated", "Deleted"]) {
       repo.on(name as any, (evt: any) =>
         events.push(
-          `${name}:${evt.object_id}${evt.object ? `:${evt.object.email}:${evt.object.constructor.name}` : ""}`
+          `${name}:${evt.object_id}${evt.object ? `:${evt.object.displayName}:${evt.object.constructor.name}` : ""}`
         )
       );
     }
     // Writes of the application: no event from the watch (the repository emits its own)
     events.length = 0;
-    await repo.create(<any>{ uuid: "own", email: "own@webda.io" });
-    await repo.patch("own" as any, <any>{ email: "own2@webda.io", _mfaAttempts: 1 });
+    await repo.create(<any>{ uuid: "own", displayName: "own@webda.io" });
+    await repo.patch("own" as any, <any>{ displayName: "own2@webda.io", _mfaAttempts: 1 });
     await repo.delete("own" as any);
     const ownEvents = [...events];
     // Changes made by others
-    const created = await external.create(resource("ext", { email: "ext@webda.io" }));
+    const created = await external.create(resource("ext", { displayName: "ext@webda.io" }));
     await until(() => events.length > ownEvents.length);
-    const replaced = await external.replace({ ...created, spec: { email: "ext2@webda.io" } });
+    const replaced = await external.replace({ ...created, spec: { displayName: "ext2@webda.io" } });
     await until(() => events.length > ownEvents.length + 1);
     // Metadata and foreign status changes are not changes of the object
     const labeled = await external.replace({ ...replaced, metadata: { ...replaced.metadata, labels: { a: "b" } } });
@@ -981,7 +1251,10 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     );
     // Without model, a resource holds an object of the root model
     events.length = 0;
-    await external.create({ ...resource("untyped", { email: "untyped@webda.io" }), metadata: { name: "untyped" } });
+    await external.create({
+      ...resource("untyped", { displayName: "untyped@webda.io" }),
+      metadata: { name: "untyped" }
+    });
     await until(() => events.length === 1);
     // An object of a model stored in other resources cannot be loaded: reported, no event
     const warnings: string[] = [];
@@ -991,7 +1264,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     };
     try {
       await external.create({
-        ...resource("misplaced", { email: "misplaced@webda.io" }),
+        ...resource("misplaced", { displayName: "misplaced@webda.io" }),
         metadata: { name: "misplaced", annotations: { "webda.io/model": "Test/Gadget" } }
       });
       await until(() => warnings.length === 1);
@@ -1020,7 +1293,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     w0.repositoriesOf = origReposOf;
     await store.stop();
     // Stopped: no more event
-    await external.create(resource("after", { email: "after@webda.io" }));
+    await external.create(resource("after", { displayName: "after@webda.io" }));
     await new Promise(resolve => setTimeout(resolve, 50));
     assert.strictEqual(events.at(-1), "Deleted:ext");
     delete this.webda.getServices()["watcher"];
@@ -1063,7 +1336,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
         () =>
           (rawRepo as any).write(
             { metadata: { name: "u1", labels: {}, annotations: {} }, spec: {}, status: { _mfaAttempts: 0 } },
-            { uuid: "u1", email: "changed@webda.io", _mfaAttempts: 1 }
+            { uuid: "u1", displayName: "changed@webda.io", _mfaAttempts: 1 }
           ),
         /status 500/
       );

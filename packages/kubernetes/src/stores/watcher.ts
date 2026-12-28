@@ -2,7 +2,7 @@ import { useModel, useModelId } from "@webda/core";
 import type { ModelClass, Repository } from "@webda/core";
 import { KubernetesInformer } from "../utils/informer.js";
 import type { KubernetesRepository } from "./kubernetesrepository.js";
-import { TYPE_ANNOTATION } from "./kubernetesrepository.js";
+import { TYPE_ANNOTATION, TYPE_STATUS } from "./kubernetesrepository.js";
 import type { KubernetesStore } from "./kubernetesstore.service.js";
 import type { CustomResource, CustomResources } from "./resources.js";
 
@@ -77,7 +77,7 @@ export class ResourceWatcher {
    */
   protected repositoriesOf(resource: CustomResource): { events: Repository<any>; raw: KubernetesRepository<any> } {
     let model = this.root;
-    const type = resource.metadata.annotations?.[TYPE_ANNOTATION];
+    const type = resource.status?.[TYPE_STATUS] ?? resource.metadata.annotations?.[TYPE_ANNOTATION];
     if (type) {
       try {
         const candidate = useModel(type);

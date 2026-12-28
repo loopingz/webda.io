@@ -1,6 +1,7 @@
 import * as k8s from "@kubernetes/client-node";
 import { ClusterService, ClusterServiceParameters } from "@webda/core";
 import { existsSync, readFileSync } from "node:fs";
+import { namedRules, type RbacGrant } from "../crd/rbac.js";
 import { LeaderElector } from "../operator/leader.js";
 import { getKubernetesApiClient, K8sConfiguration, KubernetesParameters } from "../utils/client.js";
 
@@ -48,7 +49,7 @@ export class KubernetesClusterServiceParameters extends ClusterServiceParameters
 /**
  * Leader election on a `coordination.k8s.io` Lease named `leaseName`
  *
- * The service account needs `get`, `create` and `update` on `leases` in the namespace.
+ * The service account needs `get`, `create` and `update` on `leases` in the namespace, see `kubernetes rbac export`.
  *
  * @WebdaModda
  */
@@ -91,5 +92,14 @@ export class KubernetesClusterService<
   /** @override */
   protected release(): Promise<void> {
     return this.getElector().release();
+  }
+
+  /**
+   * Rights the election needs on the Kubernetes API
+   * @returns the rights on its Lease
+   */
+  getRbacGrants(): RbacGrant[] {
+    const { leaseName, namespace } = this.getParameters();
+    return namedRules("coordination.k8s.io", "leases", [leaseName!]).map(rule => ({ namespace, rule }));
   }
 }

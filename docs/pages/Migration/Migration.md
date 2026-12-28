@@ -1681,6 +1681,112 @@ A service filters the requests when its class, **or a class it extends**, implem
   method if it is something else. One that registers itself in `init()` and can fail there for a passing reason must also
   return `true` from `isCritical()`: the application then answers `503` until it is registered, instead of not starting.
 
+## Kubernetes resources
+
+### Fields only the application writes
+
+A [`KubernetesStore`](../Modules/kubernetes/KubernetesStore.md) wrote every field of a model in the `spec` of its
+resource. It now stores the fields a client cannot write (`@readOnly`, `@serverOnly`, behaviors and
+`getProtectedAttributes()`) in the `status`, and ignores them in the `spec`, with a warning: whoever can write the
+resource does not choose them.
+
+For existing resources with such fields in their `spec`:
+
+1. Apply the definitions of `webda kubernetes crd export`. They have the fields in the `status`, and still in the `spec`,
+   deprecated, so that Kubernetes keeps their values.
+2. **Stop the earlier version, then start the new one** (strategy `Recreate`, not a rolling update), with
+   `serverFieldsFromSpec: true` on the store. The earlier version does not read the `status`: running at the same time, or
+   if you go back to it, it overwrites the new values and creates again what they name. The
+   [operator](../Modules/kubernetes/KubernetesOperator.md) copies the fields of the resources it reconciled before in their
+   `status`, and logs how many are left at its start and at each resync. The condition `FieldsCopied` of a resource names its fields.
+
+   The operator does not do it for the models that no operator reconciles, nor for a resource that the earlier version
+   never reconciled. Save each of these objects once, else their fields are read as absent, with only a warning in the log:
+   `for await (const object of repository.iterate("")) await object.save()`. For a resource never reconciled, do it before
+   the operator starts.
+3. Remove the parameter when nothing is left to copy, for every model and in each namespace: each operator only counts the
+   resources of its models, in its namespace. The deprecated fields can then be removed from the `spec`.
+
+The steps in another order lose no value of the earlier version: the `spec` keeps them. Until they are copied, the operator neither reconciles nor finalizes these
+resources, and `Ready` is `False` with the reason `NotMigrated`; with an older definition, the copy fails and names the
+definition. A resource that the API server refuses, an invalid one for example, is tried again and does not stop the
+others.
+
+A resource stays `NotMigrated` without the parameter, also when it is deleted. There are two ways out:
+
+- the application did not write the fields that the condition names: remove them from the `spec`. The resource is then
+  reconciled, or finalized, without them;
+- an earlier version of the application wrote them: set the parameter. **Check the values before**: they are given to
+  `reconcile()` and `finalize()`, and a user can have written them to have something else deleted.
+
+While the parameter is on, whoever can write the resources still chooses the values that are not in the `status`: check
+them if you do not trust these users. The account of the application needs `get` and `update` on `<plural>/status`, which
+`webda kubernetes rbac export` has always given: do not give them to these users.
+
+Creating an object with such a field is two writes, the resource then its status: an operator can see it in between.
+
+### Model of a reconciled resource
+
+The [`KubernetesOperator`](../Modules/kubernetes/KubernetesOperator.md) records the model of a resource in
+`status.webdaModel` the first time it sees it, and keeps it: changing the `webda.io/model` annotation afterwards has no
+effect but a `ModelAccepted: False` condition. To change the model, delete the resource and create another one. The
+definitions must be applied again for the status to keep it, else a warning says so. Two operators must not share a
+`finalizer`: a resource that has it is one of its own objects for each of them.
+
+### Validation of the reconciled resources
+
+The operator checks the `spec` of a resource with the input schema of its model, as `POST` and `PUT` do. An invalid one is
+not reconciled any more, even when the application wrote it: look for the `InvalidResource` reason after the upgrade. An
+invalid resource that is deleted is still finalized. A `@serverOnly` attribute inside an object of the model is not
+in the input schema: move it to an attribute of the model itself.
+
+### Errors in the status of a resource
+
+The `Ready` condition had the text of any error of `reconcile()`. It now has a fixed text with an identifier, which the
+log of the operator repeats with the error. To tell something to the author of the resource, throw a `WebdaError` with a
+4xx status, for example `WebdaError.BadRequest`.
+
+### Rights of the service account
+
+`webda kubernetes rbac export` gave the rights to the `default` account of the namespace, so to every pod without an
+account, and the right to update every Lease of the namespace and, with `installCrds`, every definition of the cluster. The
+new file has a dedicated account, `webda` unless `--serviceAccount` names another, and names the Lease and the definitions.
+**What is already applied keeps the former rights until you remove it.** For an existing deployment, without interruption:
+
+1. Export under another name, `webda kubernetes rbac export --serviceAccount my-app --serviceAccountNamespace <namespace>
+   --name my-app`, and apply the file. It creates the account. Give it the rights that you had added yourself to `default`: the file
+   has the ones of the stores, operators and `KubernetesClusterService`, not the `create` and `delete` on
+   `jobs`, and the `create` on `secrets`, of a `KubeRunner`.
+2. Set `serviceAccountName: my-app` on the pods of the application, its CronJobs included
+   (`cronExport --serviceAccount my-app`), and wait for the new ones.
+3. Delete the former objects: `kubectl delete rolebinding,role webda` in each namespace of the former file, and
+   `kubectl delete clusterrolebinding,clusterrole webda` when it had them.
+
+With `installCrds: true`, the application fails to start with the new file unless you choose one of these:
+
+- run `webda kubernetes crd install` in a Job with the account `<name>-install` of the file, and remove `installCrds`;
+- keep `installCrds`, and export with `--installServiceAccount my-app`: the application can then create any definition.
+
+### Generated manifests
+
+The Service of [`KnativeDeployer`](../Deployments/Knative.md#security), the
+[CronJobs](../Deployments/Kubernetes/Kubernetes.md#crons) and the default Job of `KubeRunner` now run as the user 1000,
+not root, without privilege escalation nor capabilities, and without the token of the service account when no service of
+the application uses the Kubernetes API. Before you deploy:
+
+- An image whose files are only readable by another user, or an application that writes in its folder, needs
+  `securityContext` (Knative) or a template of its own (`--template`, `jobResources`), or a volume. This includes the file
+  Registry (`.registry` in the folder of the application). The volumes of a CronJob or a Job belong to the group 1000
+  (`fsGroup`); see [Knative](../Deployments/Knative.md#security) for a Service.
+- The user 1000 may not listen on a port under 1024: use another one.
+- An application that calls the Kubernetes API without a Webda service needs `automountServiceAccountToken: true` (Knative)
+  or `--automountServiceAccountToken` (CronJobs).
+- Knative refuses a different template under the same revision name: deploy from a new commit or with another
+  `revisionSuffix`.
+- Your own templates are not changed. Copy these settings in them, and quote the schedule of a CronJob.
+- `deploy` warns for the variables of `env` that look like secrets: use `secretKeyRef`, and change the ones that were
+  readable in the Service.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

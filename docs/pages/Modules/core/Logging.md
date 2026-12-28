@@ -85,6 +85,63 @@ The log output is configured with logger services: `ConsoleLogger` (stdout), `Fi
 }
 ```
 
+`FileLogger` creates its files readable and writable by their owner only. Set `mode` (octal, as a string: `"640"`) when
+another account collects them; the permissions of a file that already exists are left alone. A log file that cannot be
+written or rotated never fails a request: it is reported once on stderr.
+
+## Redaction
+
+Log records are filtered before any logger service, the OpenTelemetry exporter or the debug dashboard reads them:
+the values of keys such as `password`, `token`, `authorization` or `cookie` at any depth of a logged object, and
+payment card numbers, US social security numbers, JWTs, `Bearer`/`Basic` credentials, private keys, passwords in
+URLs and the keys of the usual cloud providers in any logged string, are replaced by a marker such as
+`[REDACTED:secret]` or `[REDACTED:card]`. It is on by default. The lists of keys and patterns, and what is done with
+errors, buffers and large objects, are in the
+[@webda/workout documentation](../workout/README.md#redaction-of-logged-data).
+
+The filter is shared by all the loggers of the process: set the `redaction` parameter on one logger service.
+
+```json
+{
+  "services": {
+    "consoleLogger": {
+      "type": "ConsoleLogger",
+      "redaction": {
+        "keys": ["employeeId"],
+        "allowKeys": ["session"],
+        "patterns": {
+          "card": false,
+          "email": true,
+          "order": "ORD-\\d{8}"
+        },
+        "keepCardLast4": true
+      }
+    }
+  }
+}
+```
+
+- `keys` adds sensitive keys, `allowKeys` removes built-in ones.
+- In `patterns`, `false` turns a built-in pattern off, `true` turns an opt-in one on (`ssnBare`, `iban`, `email`,
+  `phone`, `entropy`), a string adds a regular expression whose matches are replaced by `[REDACTED:<name>]`. A regular
+  expression that is slow on hostile text is refused when the service starts; the check is
+  [a measure, not a proof](../workout/README.md#configure-it).
+- `"redaction": false` turns the filter off.
+
+It is a safety net, not a guarantee: it recognises names and formats, not your data. A secret under a key it does not
+know, or in a format it does not know, is logged. Do not log credentials, and add the keys of your application.
+
+The console and file loggers also write control characters visibly, and mark the lines that continue a logged string
+with ` |`, so that a value coming from a request cannot pass for another log record. What the application writes
+with `console.*` keeps its line feeds.
+
+### Requests in the logs
+
+`HttpContext` and the contexts have a form made for the logs, `toLog()`, used by `util.inspect` and by every logger:
+the method, host and path, the names of the query parameters and of the cookies, and the headers without those that
+hold a credential. Log `context.getHttpContext()` rather than its headers, its URL or its `JSON.stringify()`, which holds
+everything. The framework itself logs a request as its method and path, without the query string.
+
 ## Memory log sink (testing)
 
 `WebdaTest` (from `@webda/core/lib/test`, base of `WebdaApplicationTest`) wraps every test with a memory logger. When the test fails, or when the `WEBDA_TEST_LOGS` environment variable is set, the logs are written to `.webda/tests/<Suite>/<test>.log`:

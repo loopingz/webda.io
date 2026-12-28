@@ -1,4 +1,4 @@
-import { Queue, Service, ServiceParameters, useDynamicService, useRepository } from "@webda/core";
+import { HttpContext, Queue, Service, ServiceParameters, useDynamicService, useRepository } from "@webda/core";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import * as sinon from "sinon";
@@ -56,6 +56,23 @@ class AsyncEventsTest extends AsyncTest {
     } finally {
       eventService._defaultQueue = previous;
     }
+  }
+
+  @test
+  async contextInAPayload() {
+    const http = new HttpContext("test.webda.io", "POST", "/x", "https", 443, { authorization: "HEADER-CANARY" });
+    http.setBody({ password: "BODY-CANARY" });
+    const context = await this.newWebContext(http);
+    context.newSession().login("user-1", "ident-1");
+    await context.getInput();
+    const event = new AsyncEvent("service:emitter", "Test", { context, http, list: [context], value: 1 });
+    const text = JSON.stringify(event);
+    assert.ok(!text.includes("CANARY"), text);
+    const { payload } = AsyncEvent.fromQueue(JSON.parse(text));
+    assert.strictEqual(payload.context.session.userId, "user-1");
+    assert.strictEqual(payload.list[0].session.userId, "user-1");
+    assert.strictEqual(payload.http.path, "/x");
+    assert.strictEqual(payload.value, 1);
   }
 
   @test

@@ -72,8 +72,22 @@ export class OtelLogger extends WorkerLogger {
     }
     this.logger.emit({
       severityText: msg.log.level,
-      body: msg.log.args.join(" ")
+      // An object can write in `toString` what its properties do not show
+      body: msg.log.redact(msg.log.args.map(OtelLogger.toText).join(" "))
     });
+  }
+
+  /**
+   * Write an argument of a log record as text
+   * @param arg - the argument
+   * @returns its string form, its type if it has none
+   */
+  static toText(arg: unknown): string {
+    try {
+      return String(arg ?? "");
+    } catch {
+      return Object.prototype.toString.call(arg);
+    }
   }
 }
 

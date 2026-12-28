@@ -1,5 +1,6 @@
 import { isWorkerLogLevel, LogFilter, WorkerLog, WorkerLogLevel, WorkerMessage, WorkerOutput } from "../core.js";
 import { ConsoleLogger, type ConsoleLogStream } from "./console.js";
+import { escapeControlCharacters } from "../redaction.js";
 import chalk from "yoctocolors";
 const isUnicodeSupported = process.platform !== "win32" || Boolean(process.env.WT_SESSION);
 
@@ -33,11 +34,18 @@ function humanizeDuration(millis: number) {
   return parts.slice(0, 2).join(" "); // Keep only the first two units
 }
 
+const icons: Record<string, string> = {
+  info: isUnicodeSupported ? "ℹ" : "i",
+  success: isUnicodeSupported ? "✔" : "√",
+  warning: isUnicodeSupported ? "⚠" : "‼",
+  error: isUnicodeSupported ? "✖️" : "×"
+};
+
 const statuses: Record<string, string> = {
-  info: chalk.blue(isUnicodeSupported ? "ℹ" : "i"),
-  success: chalk.green(isUnicodeSupported ? "✔" : "√"),
-  warning: chalk.yellow(isUnicodeSupported ? "⚠" : "‼"),
-  error: chalk.red(isUnicodeSupported ? "✖️" : "×")
+  info: chalk.blue(icons.info),
+  success: chalk.green(icons.success),
+  warning: chalk.yellow(icons.warning),
+  error: chalk.red(icons.error)
 };
 
 const defaultSpinner = {
@@ -50,8 +58,8 @@ const defaultSpinner = {
  * Used internally by InteractiveConsoleLogger for displaying progress
  */
 class SimpleProgress {
-  /** Display label shown next to the spinner or progress bar */
-  title: string;
+  /** Display label, without control characters */
+  #title: string = "";
   /** Total number of character columns used for the bar */
   size: number = 40;
   /** Character used for the unfilled portion of the bar */
@@ -78,6 +86,21 @@ class SimpleProgress {
    * @param stream - Output stream (default: process.stdout)
    */
   constructor(protected stream = process.stdout) {}
+
+  /**
+   * Display label shown next to the spinner or progress bar
+   * @returns the label, its control characters written visibly
+   */
+  get title(): string {
+    return this.#title;
+  }
+
+  /**
+   * Set the display label
+   */
+  set title(title: string | undefined) {
+    this.#title = escapeControlCharacters(title ?? "");
+  }
 
   /**
    * Clear the current line on the terminal
@@ -285,15 +308,19 @@ export class InteractiveConsoleLogger extends ConsoleLogger {
         } else if (msg.status === "warning") {
           level = "WARN";
         }
-        ConsoleLogger.display(
+        const icon = icons[msg.status] || "";
+        const line = ConsoleLogger.format(
           new WorkerMessage("log", this.output, {
             log: new WorkerLog(
               level,
-              `${statuses[msg.status] || ""} ${msg.title || this.spinner.title} in ${humanizeDuration(this.spinner.getElapsed())}`
+              `${icon} ${msg.title || this.spinner.title} in ${humanizeDuration(this.spinner.getElapsed())}`
             )
           }),
           this.format
         );
+        // Colored once the text is escaped: its color would be too
+        const colored = icon ? line.replace(icon, () => statuses[msg.status]) : line;
+        ConsoleLogger.safeWrite(process.stdout, `${ConsoleLogger.getColor(level)(colored)}\n`);
       }
     } else if (msg.type === "progress.update" && progress) {
       this.spinner.title = progress.title;
@@ -327,7 +354,7 @@ export class InteractiveConsoleLogger extends ConsoleLogger {
         throw new Error("Inquirer is not available, please install it with npm install @inquirer/prompts");
       }
       this.input = inquirer.input({
-        message: input.title,
+        message: escapeControlCharacters(input.title),
         validate: (value: string) => {
           return input.validate(value);
         }

@@ -2,6 +2,7 @@ import { describe, it, afterEach } from "vitest";
 import * as assert from "assert";
 import { useWorkerOutput, WorkerMessage, WorkerOutput } from "./core.js";
 import { patchConsole } from "./consolepatch.js";
+import { ConsoleLogger } from "./loggers/console.js";
 
 describe("patchConsole", () => {
   let restore: (() => void) | undefined;
@@ -81,6 +82,22 @@ describe("patchConsole", () => {
     restore = patchConsole(output);
     console.log("outer");
     assert.strictEqual(calls, 1);
+  });
+
+  it("marks what the program wrote, so that text loggers keep its lines", () => {
+    const output = new WorkerOutput();
+    const messages: WorkerMessage[] = [];
+    output.on("message", (msg: WorkerMessage) => messages.push(msg));
+    restore = patchConsole(output);
+    console.log("usage:\n  command\u001b[0m");
+    output.log("INFO", "value\n2026 [ INFO] forged");
+    output.addLogProducerLine = true;
+    console.log("located");
+    assert.deepStrictEqual(messages[0].context, { console: true });
+    assert.strictEqual(ConsoleLogger.format(messages[0], "%(m)s"), "usage:\n  command\\x1b[0m");
+    assert.strictEqual(ConsoleLogger.format(messages[1], "%(m)s"), "value\n  | 2026 [ INFO] forged");
+    assert.strictEqual(messages[2].context?.console, true);
+    assert.strictEqual(typeof messages[2].context?.file, "string");
   });
 
   it("uses the global output by default", () => {

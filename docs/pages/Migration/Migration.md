@@ -1101,6 +1101,52 @@ apart. Each use now has its own derived key, see [Tokens](../Concepts/Services/C
 - the `local` and `password` configuration encrypters refuse their unauthenticated legacy format: run
   `webda config encrypt --upgrade`, or set `allowLegacy` on the encrypter meanwhile
 
+## Logs
+
+**Credentials and personal data are removed from the logs.** Every log record is filtered before a logger reads it:
+the values of keys such as `password`, `token`, `authorization`, `cookie` or `session` in a logged object, and card
+numbers, social security numbers, JWTs, `Bearer`/`Basic` credentials, private keys and passwords in URLs in a logged
+string, are replaced by a marker such as `[REDACTED:secret]`. What you will notice:
+
+- a value you used to read in the logs is now a marker: add the key to `allowKeys`, or turn the pattern off, in the
+  `redaction` parameter of a logger service — see [Redaction](../Modules/core/Logging.md#redaction);
+- a key is hidden when the words of a sensitive name are anywhere in it, `customerSsn` or `DB_PASSWORD_PROD`, unless its
+  last word describes the secret, `tokenUrl` or `passwordPolicy`. `allowKeys` compares the whole key;
+- the `value` of a `{ name, value }` or `{ key, value }` object is hidden when the name is the one of a secret, and
+  some lines of numbers are taken for a card number: the [rates](../Modules/workout/README.md#redaction-of-logged-data)
+  are documented;
+- a `Buffer` is logged as its size, an HTTP request or response as its method, path, status and filtered headers, an
+  object with `[util.inspect.custom]()` or `toJSON()` as what it returns, and an object past 10 levels, 1000
+  keys or 10000 values, or a string past 16384 characters, is cut with a summary;
+- `message.log.args` of `@webda/workout` holds the filtered arguments: a custom logger gets them without change to its
+  code, and a test that compares a logged object by identity must compare its content when it holds a sensitive key.
+
+**Text loggers neutralise control characters.** The console and file loggers write control characters visibly (`\r`,
+`\x1b`…), and a line feed in a logged string, or in the text of a logged object or error (each line of a stack), starts
+a line marked with ` |`. A parser that reads multi-line messages
+must accept the marker. What is written with `console.*` keeps its line feeds; write a multi-line message meant for
+a person with `useOutput` or `console`, or one line per `useLog` call.
+
+**Log files are created for their owner only** (`0600`, it was `0644`). If another account reads them, set
+`"mode": "640"` on the `FileLogger`. Existing files keep their permissions.
+
+**A request is logged as its method and path.** The line of a refused session cookie no longer holds the cookie and
+the request, the lines of the HTTP errors no longer hold the query string, and `HttpContext` and the contexts are
+logged, and shown by `util.inspect`, as a summary without credentials (`toLog()`). `JSON.stringify()` still writes their
+data, credentials included: do not log its result, and read the properties you need to store.
+
+**An async job stores the session and the input only.** The `context` of an `AsyncOperationAction` is now
+`{ session, input }`, as soon as the action is created: it was the whole context, with the headers and the cookies of the
+request when it came from one. Code that read something else from `action.context` must pass it in the input, and
+`getActionOperationContext(action.context, action.system)` gives a context back. The jobs already stored still run. In
+the payload of an event sent to a queue by `AsyncEvents`, a context is now `{ session }` and an `HttpContext` its
+`toLog()` form.
+
+**The debug service only works during `webda debug`.** It no longer captures requests in an application that merely
+declares it, what it captures and the configuration it serves are filtered like the logs, and it refuses to start
+with `NODE_ENV=production` unless `allowInProduction` is set on the service. See
+[@webda/debug](../Modules/debug/README.md).
+
 ## Exclusions of the operations lists
 
 The `!` exclusions of the `operations` of a transport or of the `AuditService` were ignored once the application was

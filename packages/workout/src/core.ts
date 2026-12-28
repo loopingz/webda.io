@@ -1,7 +1,8 @@
 import { EventEmitter } from "events";
-import { format } from "util";
+import { format, inspect } from "util";
 import { randomUUID } from "crypto";
 import { AsyncLocalStorage } from "async_hooks";
+import { RedactionOptions, Redactor, toRedactor, useRedactor } from "./redaction.js";
 
 /**
  * Common interface for objects that can receive log and progress events
@@ -338,13 +339,34 @@ export function isWorkerLogLevel(level: string | undefined): level is WorkerLogL
 }
 
 /**
+ * Replacer of `JSON.stringify` for a log record: an object without a JSON form that chose what `util.inspect` shows is
+ * written as that, and a big integer as a string
+ * @param key - the key of the value
+ * @param value - the value, or the result of its `toJSON()`
+ * @returns the value to write
+ */
+export function logReplacer(this: any, key: string, value: any): any {
+  if (typeof value === "bigint") {
+    return value.toString();
+  }
+  const show = value?.[inspect.custom];
+  return typeof show === "function" && typeof value.toJSON !== "function"
+    ? show.call(value, 2, { ...inspect.defaultOptions, stylize: String }, inspect)
+    : value;
+}
+
+/**
  * Represents a single log line captured by WorkerOutput
  */
 export class WorkerLog {
   /** Severity level of this log entry */
   level: WorkerLogLevel;
-  /** Arguments passed to the log call */
-  args: any[];
+  /** Arguments, as given until they are read */
+  #args: any[];
+  /** Whether the arguments went through the filter */
+  #filtered: boolean = false;
+  /** Filter to use in place of the default one */
+  #redactor?: Redactor;
 
   /**
    * Create a new log entry
@@ -353,7 +375,64 @@ export class WorkerLog {
    */
   constructor(level: WorkerLogLevel, ...args: any[]) {
     this.level = level;
-    this.args = args;
+    this.#args = args;
+  }
+
+  /**
+   * Arguments passed to the log call, without the credentials and personal data the redaction filter finds
+   *
+   * They are filtered the first time they are read: a record no logger prints is never filtered
+   * @returns the arguments to print
+   */
+  get args(): any[] {
+    if (!this.#filtered) {
+      this.#args = (this.#redactor ?? useRedactor()).redactArgs(this.#args);
+      this.#filtered = true;
+    }
+    return this.#args;
+  }
+
+  /**
+   * Replace the arguments: the new ones are filtered too
+   */
+  set args(args: any[]) {
+    this.#args = args;
+    this.#filtered = false;
+  }
+
+  /**
+   * Use a filter in place of the default one
+   * @param redactor - the filter
+   * @returns this
+   */
+  setRedactor(redactor: Redactor | undefined): this {
+    this.#redactor = redactor;
+    return this;
+  }
+
+  /**
+   * Filter an object attached to this record, with the filter of the record
+   * @param value - the object
+   * @returns the object to print
+   */
+  redact<T>(value: T): T {
+    return (this.#redactor ?? useRedactor()).redact(value);
+  }
+
+  /**
+   * Serialize this record
+   * @returns its level and filtered arguments
+   */
+  toJSON() {
+    return { level: this.level, args: this.args };
+  }
+
+  /**
+   * What `util.inspect` shows
+   * @returns its level and filtered arguments
+   */
+  [Symbol.for("nodejs.util.inspect.custom")]() {
+    return this.toJSON();
   }
 }
 
@@ -462,8 +541,43 @@ export class WorkerMessage {
   [key: string]: any;
   /** Input request/response attached to input-related messages */
   input?: WorkerInput;
-  /** Source location of the log call (populated when addLogProducerLine is enabled) */
-  context?: { file?: string; line?: number; column?: number; function?: string };
+  /** Context of the log call, as given until it is read */
+  #context?: any;
+  /** Whether the context went through the filter */
+  #contextFiltered: boolean = false;
+
+  /**
+   * Context of the log call: its source location when addLogProducerLine is enabled, and what `logWithContext` got
+   *
+   * Like the arguments it is filtered the first time it is read
+   * @returns the context to print
+   */
+  get context(): { file?: string; line?: number; column?: number; function?: string; [key: string]: any } | undefined {
+    if (!this.#contextFiltered) {
+      this.#contextFiltered = true;
+      if (this.#context !== null && typeof this.#context === "object") {
+        this.#context = (this.log instanceof WorkerLog ? this.log : useRedactor()).redact(this.#context);
+      }
+    }
+    return this.#context;
+  }
+
+  /**
+   * Set the context
+   */
+  set context(context: any) {
+    this.#context = context;
+    this.#contextFiltered = false;
+  }
+
+  /**
+   * Serialize this message
+   * @returns its properties, with the filtered context
+   */
+  toJSON() {
+    const context = this.context;
+    return context === undefined ? { ...this } : { ...this, context };
+  }
 
   /**
    * Create a new WorkerMessage
@@ -481,6 +595,28 @@ export class WorkerMessage {
       this.timestamp = Date.now();
     }
     Object.assign(this, infos);
+    if (infos instanceof WorkerMessage) {
+      // An accessor is not copied by Object.assign
+      this.context = infos.context;
+    }
+  }
+
+  /**
+   * Serialize a message, whatever it holds: a log record is never lost
+   * @param msg - the message
+   * @returns its JSON, with big integers as strings
+   */
+  static stringify(msg: WorkerMessage): string {
+    try {
+      return JSON.stringify(msg, logReplacer);
+    } catch (err) {
+      if (!msg.log) {
+        throw err;
+      }
+      const { type, pid, timestamp } = msg;
+      const args = ["[REDACTED:error] this record could not be serialized"];
+      return JSON.stringify({ type, pid, timestamp, log: { level: msg.log.level, args } });
+    }
   }
 
   /**
@@ -529,6 +665,17 @@ export class WorkerOutput extends EventEmitter {
   inputs: { [key: string]: WorkerInputEmitter } = {};
   /** When true, every log call records the caller's file/line/function in the message context */
   addLogProducerLine: boolean = false;
+  /** Redaction filter of this output, the default one (see `useRedactor`) if not set */
+  redactor?: Redactor;
+
+  /**
+   * Set the filter that removes credentials and personal data from the log records of this output
+   * @param redaction - a filter, its options, or false to turn it off
+   * @throws Error if a custom pattern cannot be used
+   */
+  setRedaction(redaction: Redactor | RedactionOptions | false): void {
+    this.redactor = toRedactor(redaction);
+  }
 
   /**
    * Send an event with default informations
@@ -709,6 +856,8 @@ export class WorkerOutput extends EventEmitter {
           signal: fields.err.signal
         };
       }
+      // The arguments are filtered before they are formatted: a key cannot be recognised in the text
+      args = (this.redactor ?? useRedactor()).redactArgs(args);
       this.logWithContext(level, fields, format(args.shift() || "", ...args));
     };
     return {
@@ -741,7 +890,7 @@ export class WorkerOutput extends EventEmitter {
    * @param args - Message arguments to log
    */
   logWithContext(level: WorkerLogLevel, context: any, ...args: any[]): void {
-    this.emitMessage("log", { context, log: new WorkerLog(level, ...args) });
+    this.emitMessage("log", { log: new WorkerLog(level, ...args).setRedactor(this.redactor), context });
   }
 
   /**
@@ -807,6 +956,7 @@ export class WorkerOutput extends EventEmitter {
     if (event.input) {
       this.inputs[event.input.uuid] = event.input;
     }
+    event.log?.setRedactor(this.redactor);
     this.emitMessage(event.type, event);
   }
 

@@ -275,6 +275,106 @@
       "Schema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
+        "definitions": {
+          "RedactionOptions": {
+            "additionalProperties": false,
+            "description": "Options of the redaction filter",
+            "properties": {
+              "allowKeys": {
+                "description": "Keys that are never considered sensitive, to turn a built-in key off: only the whole key is compared",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "customPatternMaxLength": {
+                "default": 1024,
+                "description": "Custom patterns are run on pieces of a string of that length at most\n\nIt bounds what a pattern that is slow on some text costs. A match that spans two pieces is missed",
+                "type": "number"
+              },
+              "enabled": {
+                "default": true,
+                "description": "Set to false to turn the filter off",
+                "type": "boolean"
+              },
+              "keepCardLast4": {
+                "default": false,
+                "description": "Keep the last four digits of a payment card number",
+                "type": "boolean"
+              },
+              "keys": {
+                "description": "Additional sensitive keys: the value of such a key is never printed\n\nCompared without case and without `-`, `_`, `.`, `:` and spaces, anywhere in a key: `employeeId` also hides\n`manager_employee_id`",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "maxDepth": {
+                "default": 10,
+                "description": "Depth after which an object is summarised",
+                "type": "number"
+              },
+              "maxKeys": {
+                "default": 1000,
+                "description": "Number of keys or items read in one object, the others are summarised",
+                "type": "number"
+              },
+              "maxNodes": {
+                "default": 10000,
+                "description": "Number of values read in one record, the others are summarised",
+                "type": "number"
+              },
+              "maxStringLength": {
+                "default": 16384,
+                "description": "Length after which a string is cut",
+                "type": "number"
+              },
+              "patterns": {
+                "$ref": "#/definitions/redaction%232%24patterns",
+                "description": "Patterns searched in strings\n\n`false` turns a built-in pattern off, `true` turns an opt-in one on, a string or an object adds a custom one"
+              }
+            },
+            "type": "object"
+          },
+          "RedactionPatternDefinition": {
+            "additionalProperties": false,
+            "description": "A custom pattern, as an object",
+            "properties": {
+              "flags": {
+                "description": "Flags of the regular expression (`g` is always added)",
+                "type": "string"
+              },
+              "pattern": {
+                "description": "Regular expression source",
+                "type": "string"
+              },
+              "replacement": {
+                "description": "Text written instead of a match (default: `[REDACTED:<name>]`)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern"
+            ],
+            "type": "object"
+          },
+          "redaction#2$patterns": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/definitions/RedactionPatternDefinition"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "type": "object"
+          }
+        },
         "description": "Parameters for ConsoleLoggerService, adding output format configuration",
         "properties": {
           "addLogProducerLine": {
@@ -295,6 +395,18 @@
               "TRACE"
             ],
             "type": "string"
+          },
+          "redaction": {
+            "anyOf": [
+              {
+                "const": false,
+                "type": "boolean"
+              },
+              {
+                "$ref": "#/definitions/RedactionOptions"
+              }
+            ],
+            "description": "Filter that removes credentials and personal data from the log records, on by default\n\nIt is shared by all the loggers of the process: set it on one of them. `false` turns it off"
           },
           "type": {
             "description": "Type of the service",
@@ -1285,6 +1397,106 @@
       "Schema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
+        "definitions": {
+          "RedactionOptions": {
+            "additionalProperties": false,
+            "description": "Options of the redaction filter",
+            "properties": {
+              "allowKeys": {
+                "description": "Keys that are never considered sensitive, to turn a built-in key off: only the whole key is compared",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "customPatternMaxLength": {
+                "default": 1024,
+                "description": "Custom patterns are run on pieces of a string of that length at most\n\nIt bounds what a pattern that is slow on some text costs. A match that spans two pieces is missed",
+                "type": "number"
+              },
+              "enabled": {
+                "default": true,
+                "description": "Set to false to turn the filter off",
+                "type": "boolean"
+              },
+              "keepCardLast4": {
+                "default": false,
+                "description": "Keep the last four digits of a payment card number",
+                "type": "boolean"
+              },
+              "keys": {
+                "description": "Additional sensitive keys: the value of such a key is never printed\n\nCompared without case and without `-`, `_`, `.`, `:` and spaces, anywhere in a key: `employeeId` also hides\n`manager_employee_id`",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "maxDepth": {
+                "default": 10,
+                "description": "Depth after which an object is summarised",
+                "type": "number"
+              },
+              "maxKeys": {
+                "default": 1000,
+                "description": "Number of keys or items read in one object, the others are summarised",
+                "type": "number"
+              },
+              "maxNodes": {
+                "default": 10000,
+                "description": "Number of values read in one record, the others are summarised",
+                "type": "number"
+              },
+              "maxStringLength": {
+                "default": 16384,
+                "description": "Length after which a string is cut",
+                "type": "number"
+              },
+              "patterns": {
+                "$ref": "#/definitions/redaction%232%24patterns",
+                "description": "Patterns searched in strings\n\n`false` turns a built-in pattern off, `true` turns an opt-in one on, a string or an object adds a custom one"
+              }
+            },
+            "type": "object"
+          },
+          "RedactionPatternDefinition": {
+            "additionalProperties": false,
+            "description": "A custom pattern, as an object",
+            "properties": {
+              "flags": {
+                "description": "Flags of the regular expression (`g` is always added)",
+                "type": "string"
+              },
+              "pattern": {
+                "description": "Regular expression source",
+                "type": "string"
+              },
+              "replacement": {
+                "description": "Text written instead of a match (default: `[REDACTED:<name>]`)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern"
+            ],
+            "type": "object"
+          },
+          "redaction#2$patterns": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/definitions/RedactionPatternDefinition"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "type": "object"
+          }
+        },
         "description": "Parameters for FileLoggerService, adding file path, format, and size limit",
         "properties": {
           "addLogProducerLine": {
@@ -1309,6 +1521,23 @@
               "TRACE"
             ],
             "type": "string"
+          },
+          "mode": {
+            "default": "600",
+            "description": "Permissions of the log files, in octal",
+            "type": "string"
+          },
+          "redaction": {
+            "anyOf": [
+              {
+                "const": false,
+                "type": "boolean"
+              },
+              {
+                "$ref": "#/definitions/RedactionOptions"
+              }
+            ],
+            "description": "Filter that removes credentials and personal data from the log records, on by default\n\nIt is shared by all the loggers of the process: set it on one of them. `false` turns it off"
           },
           "sizeLimit": {
             "description": "Limit of the file",
@@ -1584,6 +1813,106 @@
       "Schema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
+        "definitions": {
+          "RedactionOptions": {
+            "additionalProperties": false,
+            "description": "Options of the redaction filter",
+            "properties": {
+              "allowKeys": {
+                "description": "Keys that are never considered sensitive, to turn a built-in key off: only the whole key is compared",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "customPatternMaxLength": {
+                "default": 1024,
+                "description": "Custom patterns are run on pieces of a string of that length at most\n\nIt bounds what a pattern that is slow on some text costs. A match that spans two pieces is missed",
+                "type": "number"
+              },
+              "enabled": {
+                "default": true,
+                "description": "Set to false to turn the filter off",
+                "type": "boolean"
+              },
+              "keepCardLast4": {
+                "default": false,
+                "description": "Keep the last four digits of a payment card number",
+                "type": "boolean"
+              },
+              "keys": {
+                "description": "Additional sensitive keys: the value of such a key is never printed\n\nCompared without case and without `-`, `_`, `.`, `:` and spaces, anywhere in a key: `employeeId` also hides\n`manager_employee_id`",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "maxDepth": {
+                "default": 10,
+                "description": "Depth after which an object is summarised",
+                "type": "number"
+              },
+              "maxKeys": {
+                "default": 1000,
+                "description": "Number of keys or items read in one object, the others are summarised",
+                "type": "number"
+              },
+              "maxNodes": {
+                "default": 10000,
+                "description": "Number of values read in one record, the others are summarised",
+                "type": "number"
+              },
+              "maxStringLength": {
+                "default": 16384,
+                "description": "Length after which a string is cut",
+                "type": "number"
+              },
+              "patterns": {
+                "$ref": "#/definitions/redaction%232%24patterns",
+                "description": "Patterns searched in strings\n\n`false` turns a built-in pattern off, `true` turns an opt-in one on, a string or an object adds a custom one"
+              }
+            },
+            "type": "object"
+          },
+          "RedactionPatternDefinition": {
+            "additionalProperties": false,
+            "description": "A custom pattern, as an object",
+            "properties": {
+              "flags": {
+                "description": "Flags of the regular expression (`g` is always added)",
+                "type": "string"
+              },
+              "pattern": {
+                "description": "Regular expression source",
+                "type": "string"
+              },
+              "replacement": {
+                "description": "Text written instead of a match (default: `[REDACTED:<name>]`)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "pattern"
+            ],
+            "type": "object"
+          },
+          "redaction#2$patterns": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/definitions/RedactionPatternDefinition"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "type": "object"
+          }
+        },
         "description": "Parameters for MemoryLoggerService, adding a memory size limit",
         "properties": {
           "addLogProducerLine": {
@@ -1604,6 +1933,18 @@
               "TRACE"
             ],
             "type": "string"
+          },
+          "redaction": {
+            "anyOf": [
+              {
+                "const": false,
+                "type": "boolean"
+              },
+              {
+                "$ref": "#/definitions/RedactionOptions"
+              }
+            ],
+            "description": "Filter that removes credentials and personal data from the log records, on by default\n\nIt is shared by all the loggers of the process: set it on one of them. `false` turns it off"
           },
           "type": {
             "description": "Type of the service",

@@ -581,7 +581,7 @@ later than `authAt`. A failing read also yields an anonymous session, for that r
   logged in. A Bearer caller must log in again (its refresh token is revoked too).
 
 <a id="deleted-users"></a>**The access of a user ends with its object.** Deleting a user (`user.delete()`, `ref.delete()`, the REST or GraphQL
-deletion) deletes its idents and refresh tokens and ends its sessions. Whatever is left (a user deleted by a query,
+deletion) deletes its idents, revokes its refresh tokens and ends its sessions. Whatever is left (a user deleted by a query,
 directly in the database, or by a process without the `Authentication` service) gives no access either: a cookie session,
 an access token, a refresh token or a client certificate is refused when its user existed and is gone. A session records
 at the login that its user has an object (`session.hadUser`), so an application that logs in users without an object

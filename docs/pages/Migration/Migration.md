@@ -490,7 +490,7 @@ See [linking](../Security/Authentication.md#link-parameter). What changes for an
 
 ## Deleted users
 
-Deleting a user now deletes its idents and refresh tokens and ends its sessions, and a session, a token or a client
+Deleting a user now deletes its idents, revokes its refresh tokens and ends its sessions, and a session, a token or a client
 certificate whose user is gone is refused, see
 [Sessions](../Security/Authentication.md#deleted-users). Nothing changes for an application that logs in users without an object,
 except that a client certificate needs one.

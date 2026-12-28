@@ -47,6 +47,13 @@ let WebdaQL: any & {
   parse: (query: string) => Query;
 } = null;
 
+/**
+ * Load the WebdaQL module the first time it is needed
+ */
+async function loadQL(): Promise<void> {
+  WebdaQL ??= await import("@webda/ql");
+}
+
 /** Result of a simulated find operation, including whether filtering was applied. */
 export type FindResult<T> = {
   results: T[];
@@ -446,7 +453,7 @@ export class MemoryRepository<
     query: string | Query,
     params?: QueryParameters
   ): Promise<{ results: InstanceType<T>[]; continuationToken?: string }> {
-    WebdaQL ??= await import("@webda/ql");
+    await loadQL();
     if (typeof query === "string" && params !== undefined) {
       query = WebdaQL.bind(query, params);
     }
@@ -707,7 +714,7 @@ export class MemoryRepository<
       // We need to retrieve everything to orderBy after
       limit = Number.MAX_SAFE_INTEGER;
     }
-    WebdaQL ??= await import("@webda/ql");
+    await loadQL();
     const budget = WebdaQL.evaluationBudget();
     // Need to transfert to Array
     for (const uuid of uuids) {
@@ -764,7 +771,7 @@ export class MemoryRepository<
    * @param params - values for the `?` or `:name` placeholders
    */
   async *iterate(query: string, params?: QueryParameters): AsyncGenerator<InstanceType<T>, any, any> {
-    WebdaQL ??= await import("@webda/ql");
+    await loadQL();
     if (params !== undefined) {
       query = WebdaQL.bind(query, params);
     }
@@ -817,7 +824,7 @@ export class MemoryRepository<
    */
   async deleteMany(statement: string | WebdaQLQuery, params?: QueryParameters): Promise<number> {
     const parsed = await this.parseStatement("DELETE", statement, params);
-    WebdaQL ??= await import("@webda/ql");
+    await loadQL();
     const matches = this.matchStorage(parsed);
     for (const { key } of matches) {
       this.storage.delete(key);
@@ -834,7 +841,7 @@ export class MemoryRepository<
    */
   async updateMany(statement: string | WebdaQLQuery, params?: QueryParameters): Promise<number> {
     const parsed = await this.parseStatement("UPDATE", statement, params);
-    WebdaQL ??= await import("@webda/ql");
+    await loadQL();
     const matches = this.matchStorage(parsed);
     for (const { key, item } of matches) {
       this.storage.set(key, this.serialize(this.applyAssignments(item, parsed.assignments!)));

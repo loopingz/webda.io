@@ -184,6 +184,82 @@ export function attachmentsFromConfig(config: Record<string, string[]>): PolicyA
 }
 
 /**
+ * Prefix of the names an application had before its principal started with the namespace of its issuer. Not a valid
+ * principal: only {@link formerDenies} attaches policies to it
+ */
+export const FORMER_APP = "former-app:";
+
+/**
+ * Whether an attachment names an application without the namespace of its issuer
+ * @param principal - the attached principal
+ * @param namespaces - namespaces of the applications
+ * @returns true for `app:<name>` when the name does not start with one of the namespaces; false without namespaces
+ */
+export function isFormerPrincipal(principal: string, namespaces: Set<string>): boolean {
+  if (!namespaces.size || typeof principal !== "string" || !principal.startsWith("app:")) {
+    return false;
+  }
+  const name = principal.substring(4);
+  const separator = name.indexOf("/");
+  return separator < 0 || !namespaces.has(name.substring(0, separator));
+}
+
+/**
+ * Names an application may have had before its principal started with the namespace of its issuer: its name in the
+ * namespace, after the namespace, and its subject, with the characters that were replaced
+ * @param principal - the principal, `<namespace>/<name>`
+ * @param subject - the subject of its token
+ * @returns the names, as {@link FORMER_APP} principals
+ */
+export function formerPrincipals(principal: string, subject?: string): string[] {
+  const separator = principal.indexOf("/");
+  const names = [subject];
+  if (separator >= 0) {
+    let name = principal.substring(separator + 1);
+    try {
+      name = decodeURIComponent(name);
+    } catch {
+      // Not encoded by the OIDCVerifier: taken as it is
+    }
+    names.push(name, `${principal.substring(0, separator)}:${name}`);
+  }
+  return [
+    ...new Set(
+      names
+        .filter(name => name)
+        .map(name => `${FORMER_APP}${name!.replace(/[^A-Za-z0-9:._/@-]/g, "_").replace(/^app:/, "")}`)
+    )
+  ];
+}
+
+/**
+ * Keep the `deny` statements of the attachments that still use a former name: they are attached to that name, apart
+ * from the `allow` ones, which give nothing any more
+ * @param attachments - the attachments to former names
+ * @param rows - the compiled policies
+ * @returns the rows to add
+ */
+export function formerDenies(
+  attachments: PolicyAttachment[],
+  rows: PolicyRow[]
+): { rows: PolicyRow[]; links: AttachmentRow[] } {
+  const links = new Map<string, AttachmentRow>();
+  const denies = new Map<string, PolicyRow>();
+  for (const { principal, policy } of attachments) {
+    const subject = policySubject(policy);
+    const former = `former-${subject}`;
+    for (const [sub, op, effect, condition, probe] of rows) {
+      if (sub !== subject || effect !== "deny") continue;
+      const row: PolicyRow = [former, op, effect, condition, probe];
+      denies.set(JSON.stringify(row), row);
+      const link: AttachmentRow = [`${FORMER_APP}${principal.substring(4).replace(/^app:/, "")}`, former];
+      links.set(JSON.stringify(link), link);
+    }
+  }
+  return { rows: [...denies.values()], links: [...links.values()] };
+}
+
+/**
  * Compile attachments into deduplicated Casbin `g` rows
  * @param attachments - the attachments
  * @param known - the names of existing policies

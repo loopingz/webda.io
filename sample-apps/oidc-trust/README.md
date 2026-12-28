@@ -2,7 +2,7 @@
 
 App A (**orders**) calls App B (**billing**) with **no shared secret**. Orders proves its identity with a short-lived
 token signed by its own keys; billing verifies it against the public keys orders publishes, and its IAM sees the caller
-as `app:orders`.
+as `app:internal/orders`.
 
 ```
  curl ──POST /checkout──▶ orders :18081                       billing :18082
@@ -18,8 +18,8 @@ as `app:orders`.
    `Authorization: Bearer <jwt>`.
 2. Billing's `OIDCVerifier` sees a token from the trusted issuer `http://localhost:18081`, fetches its discovery
    document and JWKS, checks the signature, audience and the `sub` claim, and creates a stateless application session
-   with the principal `orders`.
-3. Billing's `IAMService` governs `Invoices.*`: the policy `InvoiceWriter` is attached to `app:orders`, so
+   with the principal `internal/orders`: the namespace billing gives to this issuer, then the name of the application.
+3. Billing's `IAMService` governs `Invoices.*`: the policy `InvoiceWriter` is attached to `app:internal/orders`, so
    `Invoices.Create` is allowed. Any other caller is refused.
 
 ## Layout
@@ -63,14 +63,14 @@ Checkout an order: orders calls billing with its workload token.
 ```bash
 curl -s -X POST http://localhost:18081/checkout \
   -H 'Content-Type: application/json' -d '{"order":"ord-1","amount":4200}'
-# {"id":"inv-...","order":"ord-1","amount":4200,"createdBy":"app:orders"}
+# {"id":"inv-...","order":"ord-1","amount":4200,"createdBy":"app:internal/orders"}
 ```
 
-`createdBy` is computed by billing from its session: billing authenticated the caller as `app:orders`. The billing
+`createdBy` is computed by billing from its session: billing authenticated the caller as `app:internal/orders`. The billing
 log shows:
 
 ```
-[ INFO] Invoice for order ord-1 requested by app:orders (issuer http://localhost:18081)
+[ INFO] Invoice for order ord-1 requested by app:internal/orders (issuer http://localhost:18081)
 ```
 
 Calling billing directly, without a token or with a token it does not trust, is refused by IAM:

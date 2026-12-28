@@ -10,9 +10,11 @@
       "trustedIssuers": [
         {
           "issuer": "http://localhost:18081",
+          "namespace": "internal",
           "claims": {
             "sub": "app:orders"
-          }
+          },
+          "principal": "${webda_app}"
         }
       ]
     },
@@ -42,7 +44,7 @@
         }
       ],
       "attachments": {
-        "app:orders": [
+        "app:internal/orders": [
           "InvoiceWriter"
         ]
       }

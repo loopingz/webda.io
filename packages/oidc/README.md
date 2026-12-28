@@ -20,7 +20,7 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 - Two Webda applications must call each other and you do not want to share an API key or a secret.
 - A Kubernetes workload, a GitHub Actions workflow or a GCP service account must call your application.
-- You want the callers to be IAM principals (`app:orders`) that policies can allow or deny.
+- You want the callers to be IAM principals (`app:internal/orders`) that policies can allow or deny.
 
 User login stays with `@webda/auth`. A trusted issuer with `session: "user"` accepts the access tokens of a Webda
 `OAuthServer` bound to this application (its `resources`), so several applications share one login.
@@ -45,7 +45,14 @@ pnpm add @webda/oidc
   "OIDCVerifier": {
     "type": "Webda/OIDCVerifier",
     "audience": "https://billing.example.com",
-    "trustedIssuers": [{ "issuer": "https://orders.example.com", "claims": { "sub": "app:orders" } }]
+    "trustedIssuers": [
+      {
+        "issuer": "https://orders.example.com",
+        "namespace": "internal",
+        "claims": { "sub": "app:orders" },
+        "principal": "${webda_app}"
+      }
+    ]
   }
 }
 ```
@@ -53,7 +60,7 @@ pnpm add @webda/oidc
 | Service | Main parameters |
 |---|---|
 | `Webda/OIDCIssuer` | `issuer` (required), `name`, `tokenTtl` (300), `algorithm` (`RS256`), `audiences` (`["*"]`) |
-| `Webda/OIDCVerifier` | `audience`, `trustedIssuers` (`issuer`, `session`, `claims`, `principal`, `groups`, `audiences`, `algorithms`, `jwksUri`, `maxTokenAge`), `clockTolerance` (30), `maxTokenAge` (3600), `jwksCacheTtl` (600) |
+| `Webda/OIDCVerifier` | `audience`, `trustedIssuers` (`issuer`, `namespace`, `session`, `userSpace`, `claims`, `principal`, `groups`, `audiences`, `algorithms`, `jwksUri`, `maxTokenAge`), `clockTolerance` (30), `maxTokenAge` (3600), `jwksCacheTtl` (600), `maxResponseSize` (1 MiB) |
 | `Webda/OIDCClient` | `source` (`self`, `file`, `gcp-metadata`, `github-actions`), `tokenFile`, `refreshMargin` (60) |
 
 ## Usage
@@ -66,7 +73,7 @@ const res = await useOIDCClient().fetch("https://billing.example.com/invoices", 
 ```
 
 On App B, the `SessionManager` hands the Bearer token to the `OIDCVerifier`: a valid token gives a stateless
-application session (`session.application`, no user) and `@webda/iam` sees the principals `app:orders`,
+application session (`session.application`, no user) and `@webda/iam` sees the principals `app:internal/orders`,
 `app-issuer:https://orders.example.com`, `authenticated-app`:
 
 ```jsonc

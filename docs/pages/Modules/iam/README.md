@@ -72,6 +72,10 @@ of the object: do not put such a condition on `Task.*`. See
 
 `user:<uuid>`, `group:<name>` (from `User.getGroups()`), `authenticated`, `anonymous`.
 
+Applications authenticated by `@webda/oidc`: `app:<namespace>/<name>`, `app-issuer:<issuer>`, `app-group:<group>`,
+`authenticated-app`. The namespace is the one of the trusted issuer: a `deny` attached to a name without a known one stops
+the start in the configuration, and is logged as an ERROR when it is stored.
+
 A logged-in caller whose user record cannot be loaded is refused; it is never treated as group-less.
 
 ## Conditions
@@ -153,10 +157,16 @@ whichever side comes first, because the missing value could not change the outco
 `IAMPolicy` (`name`, `description`, `statements`) and `IAMPolicyAttachment` (`principal`, `policy`) models add
 policies at runtime; map them to a store. Their operations are always governed by IAM. Changes are applied after
 `reloadDelay` ms, and every `reloadInterval` seconds for multi-instance deployments. A stored policy may not reuse a
-configuration policy name. An invalid stored policy keeps the previous policies in force.
+configuration policy name.
+
+A stored policy that is not valid, written outside the API, is named in an ERROR at each rebuild. The other policies are
+applied, with its last valid version if there was one, and a call must also be allowed by the policies that were in force
+before: until it is corrected, a new `deny` applies and nothing more is allowed. At the start there are no such policies:
+the operations in `scope` are refused. When the store cannot be read, the previous policies are kept.
 
 A write is refused (`400`) when it would stop the next start of the application: a `deny` naming no registered operation,
-or a policy leaving a `deny` of another one incomplete, a deletion included.
+a policy leaving a `deny` of another one incomplete, a deletion included, or a `deny` in a policy that the configuration
+attaches to an application named without the namespace of its issuer.
 
 ### Repairing the stored policies
 

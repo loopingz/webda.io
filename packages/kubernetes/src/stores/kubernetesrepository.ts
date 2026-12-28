@@ -21,6 +21,9 @@ export const TYPE_ANNOTATION = "webda.io/model";
  */
 export const TYPE_STATUS = "webdaModel";
 
+/** Condition naming the server fields that the operator copied from the spec to the status */
+export const COPIED_CONDITION = "FieldsCopied";
+
 /** Fields of a stored row the spec cannot set: its model, and the envelope choosing a serializer */
 const RESERVED_FIELDS = ["__type", "$serializer"];
 
@@ -339,14 +342,15 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
   /**
    * Copy the {@link formerFields} of a resource in its status
    * @param resource - the resource
+   * @param conditions - its new conditions
    * @returns the resource as stored
    * @throws ApiException 409 when the resource changed since it was read
    * @throws Error when the definition of the resource does not keep the fields
    */
-  async copyFormerFields(resource: CustomResource): Promise<CustomResource> {
+  async copyFormerFields(resource: CustomResource, conditions: any[]): Promise<CustomResource> {
     const spec = this.specOf(resource);
     const former = Object.fromEntries(this.formerFields(resource).map(field => [field, spec[field]]));
-    return this.writeStatus(resource, { ...resource.status, ...former }, 1);
+    return this.writeStatus(resource, { ...resource.status, ...former, conditions }, 1);
   }
 
   /**
@@ -361,18 +365,23 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
 
   /**
    * Fields of the spec that are not read: the ones only the application writes, the status fields, a key that is not the
-   * name of the resource and the names reserved to the storage. A copy of the value in the status is not reported.
+   * name of the resource and the names reserved to the storage. The server fields left by an
+   * earlier version are not reported: the same value as in the status, or a resource whose fields were copied.
    * @param resource - the resource
    * @returns the field names
    */
   ignoredFields(resource: CustomResource): string[] {
     const spec = this.specOf(resource);
     const key = this.parseUID(resource.metadata.name, true) as Record<string, any>;
+    const copied = resource.status?.conditions?.some?.((c: any) => c.type === COPIED_CONDITION);
     return Object.keys(spec).filter(
       field =>
         !this.isInput(resource, field) &&
         !(this.pks.includes(field) && String(spec[field]) === String(key[field])) &&
-        !(this.serverFields.includes(field) && JSON.stringify(spec[field]) === JSON.stringify(resource.status?.[field]))
+        !(
+          this.serverFields.includes(field) &&
+          (copied || JSON.stringify(spec[field]) === JSON.stringify(resource.status?.[field]))
+        )
     );
   }
 

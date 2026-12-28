@@ -425,16 +425,30 @@ For existing resources with such fields in their `spec`:
 
 1. Apply the definitions of `webda kubernetes crd export`. They have the fields in the `status`, and still in the `spec`,
    deprecated, so that Kubernetes keeps their values.
-2. Start the application with `serverFieldsFromSpec: true` on the store. The
+2. **Stop the earlier version, then start the new one** (strategy `Recreate`, not a rolling update), with
+   `serverFieldsFromSpec: true` on the store. The earlier version does not read the `status`: running at the same time, or
+   if you go back to it, it overwrites the new values and creates again what they name. The
    [operator](../Modules/kubernetes/KubernetesOperator.md) copies the fields of the resources it reconciled before in their
-   `status`, and logs how many are left at its start and at each resync. Without an operator, save every object once:
-   `for await (const object of repository.iterate("")) await object.save()`.
-3. Remove the parameter when nothing is left to copy. In each namespace: the operator only counts its own.
+   `status`, and logs how many are left at its start and at each resync. The condition `FieldsCopied` of a resource names its fields.
 
-No order loses a value: the `spec` keeps them. Until they are copied, the operator neither reconciles nor finalizes these
+   The operator does not do it for the models that no operator reconciles, nor for a resource that the earlier version
+   never reconciled. Save each of these objects once, else their fields are read as absent, with only a warning in the log:
+   `for await (const object of repository.iterate("")) await object.save()`. For a resource never reconciled, do it before
+   the operator starts.
+3. Remove the parameter when nothing is left to copy, for every model and in each namespace: each operator only counts the
+   resources of its models, in its namespace. The deprecated fields can then be removed from the `spec`.
+
+The steps in another order lose no value of the earlier version: the `spec` keeps them. Until they are copied, the operator neither reconciles nor finalizes these
 resources, and `Ready` is `False` with the reason `NotMigrated`; with an older definition, the copy fails and names the
 definition. A resource that the API server refuses, an invalid one for example, is tried again and does not stop the
 others.
+
+A resource stays `NotMigrated` without the parameter, also when it is deleted. There are two ways out:
+
+- the application did not write the fields that the condition names: remove them from the `spec`. The resource is then
+  reconciled, or finalized, without them;
+- an earlier version of the application wrote them: set the parameter. **Check the values before**: they are given to
+  `reconcile()` and `finalize()`, and a user can have written them to have something else deleted.
 
 While the parameter is on, whoever can write the resources still chooses the values that are not in the `status`: check
 them if you do not trust these users. The account of the application needs `get` and `update` on `<plural>/status`, which

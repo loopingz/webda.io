@@ -9,6 +9,7 @@ import {
 import type { ModelClass } from "@webda/core";
 import type { KubernetesStore } from "../stores/kubernetesstore.service.js";
 import {
+  COPIED_CONDITION,
   describeNames,
   TYPE_ANNOTATION,
   TYPE_STATUS,
@@ -344,11 +345,22 @@ export class ModelController {
    */
   protected async acceptFormer(resource: CustomResource): Promise<CustomResource | undefined> {
     if (!this.isFormer(resource)) return resource;
-    if (this.store.getParameters().serverFieldsFromSpec) return this.filter.copyFormerFields(resource);
     const { name, generation } = resource.metadata;
+    const fields = describeNames(this.filter.formerFields(resource));
+    if (this.store.getParameters().serverFieldsFromSpec) {
+      const conditions = setCondition(resource.status?.conditions, {
+        type: COPIED_CONDITION,
+        status: "True",
+        reason: "EarlierVersion",
+        message: `Copied from the spec to the status: ${fields}`,
+        observedGeneration: generation
+      });
+      return this.filter.copyFormerFields(resource, conditions);
+    }
     const message =
-      "Reconciled by an earlier version: nothing is done before the fields only the application writes are copied in the " +
-      `status, set \`serverFieldsFromSpec: true\` on the store (${describeNames(this.filter.formerFields(resource))})`;
+      `Nothing is done while these fields, that only the application writes, are in the spec and not in the status: ${fields}. ` +
+      "If the application did not write them, remove them from the spec. If an earlier version of the application did, " +
+      "set `serverFieldsFromSpec: true` on the store";
     const condition = { type: "Ready", status: "False", reason: "NotMigrated", message } as const;
     if (await this.writeStatus(name, generation!, condition)) this.options.onWarning?.(name, message);
     return undefined;

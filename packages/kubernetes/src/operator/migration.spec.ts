@@ -239,7 +239,7 @@ class MigrationTest extends WebdaApplicationTest {
           await until(() => this.ready(namespace).reason === "NotMigrated");
           assert.match(
             this.ready(namespace).message,
-            /set `serverFieldsFromSpec: true` on the store \("_externalId"\)$/
+            /: "_externalId"\. If the application did not write them, remove them.*set `serverFieldsFromSpec: true`/
           );
         }
         this.checkNothingLost();
@@ -319,8 +319,42 @@ class MigrationTest extends WebdaApplicationTest {
   }
 
   @test({ timeout: 60000 })
+  async valueNotOfTheApplication() {
+    // Written by a user with the finalizer, and deleted: removing the field is enough
+    await this.startApplication("staging");
+    await until(() => this.ready("staging").reason === "NotMigrated");
+    const { store } = this.running.staging;
+    await (store.getRepository(useModel("Test/Site")) as any).delete("acme");
+    const resources = store.getResources(useModel("Test/Site"));
+    // The operator writes it too
+    for (let done = false; !done;) {
+      const resource = await resources.get("acme");
+      done = await resources.replace({ ...resource, spec: { name: "Acme" } }).then(
+        () => true,
+        () => false
+      );
+    }
+    await until(() => this.stored("staging") === undefined);
+    assert.deepStrictEqual(calls, ["finalize undefined"]);
+  }
+
+  @test({ timeout: 60000 })
+  async valueChangedAfterTheCopy() {
+    await this.startApplication("staging", { serverFieldsFromSpec: true });
+    const { store } = this.running.staging;
+    this.api.define(store.getCrds()[0]);
+    await until(() => this.stored("staging").status.webdaModel !== undefined);
+    const condition = (type: string) => this.stored("staging").status.conditions.find((c: any) => c.type === type);
+    assert.strictEqual(condition("FieldsCopied").message, 'Copied from the spec to the status: "_externalId"');
+    await (store.getRepository(useModel("Test/Site")) as any).patch("acme", { name: "Changed", _externalId: "ext-2" });
+    await until(() => calls.at(-1) === "reconcile ext-2");
+    await until(() => this.stored("staging").status.observedGeneration === this.stored("staging").metadata.generation);
+    assert.strictEqual(condition("FieldsAccepted"), undefined, "its author has nothing to correct");
+  }
+
+  @test({ timeout: 60000 })
   async newResource() {
-    // Whoever writes a resource does not choose these fields, with the parameter either
+    // Whoever writes a resource without the finalizer does not choose these fields, with the parameter either
     for (const serverFieldsFromSpec of [false, true]) {
       calls.length = 0;
       await this.startApplication("staging", { serverFieldsFromSpec });

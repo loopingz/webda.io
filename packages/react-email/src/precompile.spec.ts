@@ -160,20 +160,92 @@ class PrecompileTest {
   }
 
   /**
-   * A prop the component transforms cannot be a placeholder: the template fails instead of sending a wrong mail
+   * The text part changes the case of headings, collapses spaces and may be wrapped: the props stay
+   */
+  @test
+  async textRenderingKeepsTheProps() {
+    const root = await this.makeOutput();
+    const headings = [1, 2, 3, 4, 5, 6].map(n => `<h${n}>Level ${n}  {name}</h${n}>`).join("");
+    const props = 'PreviewProps = { name: "Marie", url: "https://x.io", raw: "x" };';
+    await this.writeTree(resolve(root, "emails"), {
+      "headings/email.tsx": `export default function E({ name, url, raw }) {
+        return <div>${headings}
+          <table data-text-format="dataTable"><tr><th>Head {name}</th></tr><tr><td>{name}</td></tr></table>
+          <p>{"  a   " + name + "   " + name + "  "}</p><ul><li>{name}</li></ul><a href={url}>{name}</a><a href={url}>{url}</a>
+          <h1>{"{" + name + "}"}</h1><h1>{raw}</h1></div>;
+      }
+      E.${props}
+      E.UnescapedProps = ["raw"];`,
+      "wrapped/email.tsx": `export default function E({ name }) { return <p>{name}</p>; }
+      E.${props}
+      E.Text = ({ name, url }) => ("lorem ipsum " + name + " dolor " + url).toUpperCase().split(" ").join("\\n");
+      E.Subject = ({ name }) => ("for " + name).toUpperCase();`
+    });
+    const output = resolve(root, "out");
+    const result = await precompile({ source: resolve(root, "emails"), output });
+    assert.deepStrictEqual([result.failed, result.generated], [[], ["headings", "wrapped"]]);
+    const renderer = new TemplateRenderer({ folders: [output] });
+    const name = "O'Neil <b>";
+    const { html, text } = await renderer.renderAll("headings", {
+      name,
+      url: "https://y.io/?a=1&b=2",
+      raw: "<i>r</i>"
+    });
+    for (let level = 1; level <= 6; level++) {
+      assert.ok(text.includes(`LEVEL ${level} ${name}`), text);
+    }
+    for (const part of [
+      `HEAD ${name}`,
+      `a ${name} ${name}`,
+      `${name} https://y.io/?a=1&b=2`,
+      `{${name}}`,
+      "<i>r</i>"
+    ]) {
+      assert.ok(text.includes(part), `${part} in ${text}`);
+    }
+    assert.ok(!html.includes("<b>") && html.includes("<i>r</i>"), html);
+    const wrapped = await renderer.renderAll("wrapped", { name, url: "https://y.io" });
+    assert.strictEqual(wrapped.text, `LOREM\nIPSUM\n${name}\nDOLOR\nhttps://y.io`);
+    assert.strictEqual(wrapped.subject, `FOR ${name}`);
+  }
+
+  /**
+   * A prop the component encodes or cuts cannot be a placeholder: the template fails instead of sending a wrong mail,
+   * and the error tells where
    */
   @test
   async transformedPropsFail() {
     const root = await this.makeOutput();
-    const email = (props: string, content: string) =>
-      `export default function E(p) { return <a href={${content}}>x</a>; }\nE.PreviewProps = ${props};\n`;
+    const email = (content: string, more: string = "") =>
+      `export default function E(p) { return <a href={${content}}>x</a>; }\nE.PreviewProps = { a: "1", q: "1" };\n${more}`;
     await this.writeTree(resolve(root, "emails"), {
-      "encoded/email.tsx": email('{ q: "1" }', '"https://x.io/?q=" + encodeURIComponent(p.q)'),
-      "upper/email.tsx": email('{ q: "1" }', "p.q.toUpperCase()"),
-      "name/email.tsx": email('{ "&q": "1" }', 'p["&q"]')
+      "encoded/email.tsx": email('p.a + "?q=" + encodeURIComponent(p.q)'),
+      "head/email.tsx": email("p.q.slice(0, 5)"),
+      "tail/email.tsx": email("p.q.substring(6)"),
+      "name/email.tsx": `${email('p["&q"]')}E.PreviewProps = { "&q": "1" };`,
+      "subject/email.tsx": email("p.q", "E.Subject = p => encodeURIComponent(p.q);"),
+      "text/email.tsx": email("p.q", "E.Text = p => p.a + encodeURIComponent(p.q);")
     });
+    const logger = new MemoryLogger(useWorkerOutput(), "ERROR");
     const result = await precompile({ source: resolve(root, "emails"), output: resolve(root, "out") });
-    assert.deepStrictEqual([result.failed.sort(), result.generated], [["encoded", "name", "upper"], []]);
+    logger.close();
+    const errors = logger
+      .getLogs()
+      .map(l => l.log?.args.join(" "))
+      .filter(l => l);
+    const names = ["encoded", "head", "name", "subject", "tail", "text"];
+    assert.deepStrictEqual([result.failed.sort(), result.generated], [names, []]);
+    for (const [template, part] of [
+      ["encoded", "html"],
+      ["head", "html"],
+      ["subject", "subject"],
+      ["tail", "html"],
+      ["text", "text"]
+    ]) {
+      const error = errors.find(e => e.includes(`'${template}'`)) as string;
+      assert.ok(error.includes("prop 'q'") && error.includes(`${part} part`), error);
+    }
+    assert.ok(errors.some(e => e.includes("'name'") && e.includes("'&q'")));
   }
 
   @test

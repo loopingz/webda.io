@@ -166,6 +166,12 @@ interface PendingLogin {
 /** Hosts of a local development: the only ones a callback url is built from */
 const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 
+/** Shown to the browser when there is no callback url for the address of the request */
+const NOT_CONFIGURED_PAGE =
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sign-in unavailable</title></head><body><main>` +
+  `<h1>Sign-in unavailable</h1><p>This server is not configured for this address. Contact its administrator.</p>` +
+  `</main></body></html>`;
+
 /** Validity of a pending login, in seconds */
 const PENDING_TTL = 600;
 
@@ -562,7 +568,8 @@ export abstract class OAuthProvider<
   protected getRedirectUri(ctx: WebContext): string {
     if (this.parameters.redirect_uri) return this.parameters.redirect_uri;
     const callback = ctx.getHttpContext().getAbsoluteUrl(`${this.parameters.url}/callback`);
-    if (!LOOPBACK_HOSTS.includes(new URL(callback).hostname)) {
+    // A malformed Host header does not parse
+    if (!LOOPBACK_HOSTS.includes(URL.parse(callback)?.hostname ?? "")) {
       throw new WebdaError.ServiceUnavailable(`${this.getName()}: 'redirect_uri' is not set`);
     }
     return callback;
@@ -648,6 +655,29 @@ export abstract class OAuthProvider<
   }
 
   /**
+   * Check that there is a callback url for the address of the request; otherwise render a page telling the user, and
+   * log the reason for the administrator
+   * @param ctx - web context
+   * @returns false when the response is written
+   */
+  protected checkAddress(ctx: WebContext): boolean {
+    try {
+      this.getRedirectUri(ctx);
+      return true;
+    } catch (err) {
+      this.log("WARN", (err as Error).message);
+      ctx.writeHead(503, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+        "X-Content-Type-Options": "nosniff"
+      });
+      ctx.write(NOT_CONFIGURED_PAGE);
+      return false;
+    }
+  }
+
+  /**
    * Start a login: redirect the browser to the provider
    * @param ctx - web context
    */
@@ -655,10 +685,14 @@ export abstract class OAuthProvider<
     get: {
       summary: "Start an OAuth login",
       description: "Redirects to the provider; `redirect` must match the provider authorized_uris",
-      responses: { "302": { description: "Redirect to the provider, or to redirects.failure" } }
+      responses: {
+        "302": { description: "Redirect to the provider, or to redirects.failure" },
+        "503": { description: "The server is not configured for the address of the request" }
+      }
     }
   })
   async login(ctx: WebContext): Promise<void> {
+    if (!this.checkAddress(ctx)) return;
     try {
       const requested = ctx.parameter("redirect");
       let redirect: string | undefined;
@@ -703,10 +737,14 @@ export abstract class OAuthProvider<
     get: {
       summary: "OAuth callback",
       description: "Completes the login started by the login route",
-      responses: { "302": { description: "Redirect to the login target, or to redirects.failure?reason=CODE" } }
+      responses: {
+        "302": { description: "Redirect to the login target, or to redirects.failure?reason=CODE" },
+        "503": { description: "The server is not configured for the address of the request" }
+      }
     }
   })
   async callback(ctx: WebContext): Promise<void> {
+    if (!this.checkAddress(ctx)) return;
     try {
       const pending = await this.consumePending(ctx);
       const state = ctx.parameter("state");

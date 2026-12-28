@@ -37,7 +37,7 @@ interface RouteResult {
   /** Response headers */
   headers: any;
   /** Pending login cookie set by the response, if any */
-  cookie?: { name: string; value: string; options: any };
+  cookie?: { name: string; value: string; options: any; status: number; text: string };
 }
 
 @suite
@@ -135,7 +135,7 @@ class OAuthProviderTest extends AuthTest {
     call.setParameters(params);
     await this.inContext(call, () => (this.fake as any)[method](call));
     browser.ctx.setSession(call.getSession());
-    assert.strictEqual(call.statusCode, 302, `${method} must redirect`);
+    assert.ok([302, 503].includes(call.statusCode), `${method} must redirect, or show the page of a server not set up`);
     const set = (call.getResponseCookies() as any)?.[COOKIE];
     if (set) {
       if (set.value && set.options.maxAge > 0) {
@@ -147,7 +147,13 @@ class OAuthProviderTest extends AuthTest {
       }
     }
     const headers = call.getResponseHeaders();
-    return { location: headers.Location as string, headers, cookie: set };
+    return {
+      location: headers.Location as string,
+      headers,
+      cookie: set,
+      status: call.statusCode,
+      text: call.getResponseBody()?.toString() ?? ""
+    };
   }
 
   /**
@@ -478,11 +484,18 @@ class OAuthProviderTest extends AuthTest {
   async theCallbackIsNeverBuiltFromTheHostOfTheRequest() {
     const login = async (host: string) =>
       this.route(await this.browser(), "login", { redirect: "https://app.example.com/after" }, true, "", host);
-    const refused = await login("other.example.com");
-    assert.strictEqual(refused.location, `${KO}?reason=OAUTH_ERROR`);
-    assert.strictEqual(refused.cookie, undefined, "no login is started");
-    const callback = await this.route(await this.browser(), "callback", { code: "x" }, true, "", "other.example.com");
-    assert.ok(callback.location.startsWith(`${KO}?reason=`), callback.location);
+    // The user is told, without the reason nor the address
+    for (const host of ["other.example.com", "[::1", "other.example.com, localhost"]) {
+      const refused = await login(host);
+      const callback = await this.route(await this.browser(), "callback", { code: "x" }, true, "", host);
+      for (const res of [refused, callback]) {
+        assert.strictEqual(res.location, undefined);
+        assert.strictEqual(res.cookie, undefined, "no login is started");
+        assert.strictEqual(res.status, 503);
+        assert.match(res.text, /not configured for this address. Contact its administrator/);
+        assert.doesNotMatch(res.text, /other|redirect_uri/);
+      }
+    }
     // A local development needs no configuration
     for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
       assert.strictEqual(new URL(query((await login(host)).location).redirect_uri).hostname, host);

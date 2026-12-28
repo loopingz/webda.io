@@ -236,7 +236,8 @@ provider is a service of its own next to `Authentication`:
 
 `redirect_uri` is the public address of the callback, as registered at the provider. Without it the provider logs a
 warning at startup and only starts the logins requested on a loopback host (`localhost`, `127.0.0.1`, `[::1]`), with
-the callback on that host; any other login goes to `redirects.failure?reason=OAUTH_ERROR`. The callback is never built
+the callback on that host; any other login gets a `503` page telling the user that the server is not configured
+for this address and to contact its administrator, and the reason is logged. The callback is never built
 from the `Host` header of a request, which the caller chooses.
 
 **Browser flow**

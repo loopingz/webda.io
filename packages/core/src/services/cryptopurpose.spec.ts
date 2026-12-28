@@ -24,6 +24,7 @@ import { SecureCookie } from "../session/cookie.js";
 import { HttpContext } from "../contexts/httpcontext.js";
 import { useCore } from "../core/hooks.js";
 import { useApplication } from "../application/hooks.js";
+import { FatalInitError } from "../errors/errors.js";
 
 const SECRET = { access_token: "plain-access-value" };
 const b64u = (value: string | Buffer) => Buffer.from(value).toString("base64url");
@@ -88,6 +89,7 @@ class CryptoStateTest extends WebdaApplicationTest {
     Object.assign(crypto.getParameters(), new CryptoServiceParameters().load({ type: "Webda/CryptoService" }));
     crypto.getParameters().keysEncrypter = undefined;
     crypto.getParameters().legacyTokens = undefined;
+    crypto.getParameters().legacyEncryption = undefined;
     await useRegistry().delete("keys");
     for (const model of [Ident, User]) {
       let repository: any = model.getRepository();
@@ -302,10 +304,17 @@ class CryptoPurposeTest extends CryptoStateTest {
     // What the service produces with that key has the current formats
     assert.strictEqual(crypto.getJWTHeader(await crypto.jwtSign({})).kid, `H${id}`);
     assert.ok((await crypto.encrypt(SECRET)).startsWith(`v2.${id}.`));
-    // Never for a key created by this version
+    // Never a token for a key created by this version
     const forged = jwt.sign({ userId: "u1" }, recentKeys.symetric, { keyid: `S${recent}` });
     await assert.rejects(() => crypto.jwtVerify(forged), /Unknown key/);
-    await assert.rejects(() => crypto.decrypt(legacyEncrypt(SECRET, recent, recentKeys.symetric)), /Unknown key/);
+    // But an instance of the previous version encrypts with it
+    const mixed = legacyEncrypt(SECRET, recent, recentKeys.symetric);
+    assert.deepStrictEqual(await crypto.decrypt(mixed), SECRET);
+    assert.strictEqual(crypto.needsReencryption(mixed), true);
+    await assert.rejects(() => crypto.decrypt(legacyEncrypt(SECRET, recent, keys.symetric)), /invalid signature/);
+    await assert.rejects(() => crypto.decrypt(legacyEncrypt(SECRET, "unknown", keys.symetric)), /Unknown key/);
+    await assert.rejects(() => crypto.decrypt(forged), /Invalid encrypted payload/);
+    await assert.rejects(() => crypto.decrypt("text"), /Invalid encrypted payload/);
     const unmarked = jwt.sign({ userId: "u1" }, recentKeys.privateKey, { algorithm: "RS256", keyid: `A${recent}` });
     await assert.rejects(
       () => crypto.jwtVerify(unmarked, { algorithm: "RS256", purpose: "cookie:webda" }),
@@ -315,7 +324,10 @@ class CryptoPurposeTest extends CryptoStateTest {
     crypto.getParameters().legacyTokens = false;
     await assert.rejects(() => crypto.jwtVerify(session), /Unknown key/);
     assert.strictEqual(await crypto.hmacVerify("data", mac), false);
-    await assert.rejects(() => crypto.decrypt(encrypted), /Unknown key/);
+    assert.deepStrictEqual(await crypto.decrypt(encrypted), SECRET);
+    crypto.getParameters().legacyEncryption = false;
+    await assert.rejects(() => crypto.decrypt(encrypted), /which legacyEncryption refuses/);
+    assert.deepStrictEqual(await crypto.decrypt(await crypto.encrypt(SECRET)), SECRET);
     await assert.rejects(
       () => crypto.jwtVerify(asymmetric, { algorithm: "RS256", purpose: "cookie:webda" }),
       /jwt purpose invalid/
@@ -472,7 +484,10 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
     await (await this.newService()).init();
     delete process.env[KEYS_MIGRATION_ENV];
     assert.ok(this.logs.some(l => l.includes(`Keys wrapped in the registry: ${first}`)));
-    assert.ok(this.logs.some(l => l.includes("turn keysMigration")));
+    assert.strictEqual(
+      this.logs.filter(l => l.startsWith("WARN keysMigration (WEBDA_KEYS_MIGRATION) is on")).length,
+      1
+    );
     const service: any = await this.newService();
     await service.init();
     let stored = await this.stored(first);
@@ -514,13 +529,18 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
     delete process.env[KEYS_SECRET_ENV];
     await assert.rejects(
       async () => (await this.newService()).init(),
-      /Cannot unwrap key .*WEBDA_KEYS_SECRET must hold the secret/
+      (err: Error) => err instanceof FatalInitError && /Cannot unwrap .*WEBDA_KEYS_SECRET must hold/.test(err.message)
     );
     process.env[KEYS_PREVIOUS_SECRET_ENV] = secret;
     await assert.rejects(async () => (await this.newService()).init(), /WEBDA_KEYS_SECRET_PREVIOUS needs/);
     delete process.env[KEYS_PREVIOUS_SECRET_ENV];
     process.env[KEYS_SECRET_ENV] = randomBytes(32).toString("base64");
-    await assert.rejects(async () => (await this.newService()).init(), /Wrong key or altered data/);
+    await assert.rejects(
+      async () => (await this.newService()).init(),
+      (err: Error) =>
+        err instanceof FatalInitError &&
+        /Wrong key or altered data, is WEBDA_KEYS_SECRET the secret that wrapped it/.test(err.message)
+    );
     // Whatever the registry holds
     await useRegistry().delete("keys");
     for (const weak of ["short", ""]) {
@@ -622,6 +642,95 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+
+  @test
+  async migrationAcceptsTheKeysOfItsFirstRun() {
+    const crypto = useCrypto();
+    const first = crypto.current;
+    const clear = await this.stored(first);
+    process.env[KEYS_SECRET_ENV] = randomBytes(32).toString("base64");
+    process.env[KEYS_MIGRATION_ENV] = "true";
+    const start = async () => {
+      const started: any = await this.newService();
+      await started.init();
+      return started;
+    };
+    const service = await start();
+    assert.strictEqual(service.current, first);
+    // Left on: a key added later is refused by the running instances and by the next start
+    const id = (parseInt(first, 36) + 1).toString(36);
+    await useRegistry().setAttribute("keys", `key_${id}`, legacyKeySet());
+    const refused = new RegExp(`Keys added since the keys were wrapped are refused: ${id}\\.`);
+    await assert.rejects(() => service.load(), refused);
+    await assert.rejects(start, (err: Error) => err instanceof FatalInitError && refused.test(err.message));
+    // Also under the id of a key that was migrated
+    await useRegistry().removeAttribute("keys", `key_${id}`);
+    const wrapped = await this.stored(first);
+    await useRegistry().setAttribute("keys", `key_${first}`, { ...legacyKeySet(), created: clear.created, v: 2 });
+    await assert.rejects(start, /Keys added since the keys were wrapped are refused/);
+    process.env[KEYS_MIGRATION_ENV] = first;
+    await assert.rejects(start, /Keys added since the keys were wrapped are refused/);
+    // The key that was migrated itself comes back with a backup
+    process.env[KEYS_MIGRATION_ENV] = "true";
+    await useRegistry().setAttribute("keys", `key_${first}`, clear);
+    await service.load();
+    await start();
+    assert.ok((await this.stored(first)).wrapped);
+    // Without the record, or with one that is not ours, nothing else is accepted
+    const { migration } = await useRegistry().get<any>("keys");
+    await useRegistry().setAttribute("keys", `key_${id}`, legacyKeySet());
+    await useRegistry().setAttribute("keys", "migration", undefined);
+    await assert.rejects(start, refused);
+    await useRegistry().setAttribute("keys", "migration", "env:AAAA");
+    await assert.rejects(start, refused);
+    assert.ok(this.logs.some(l => l.includes("The record of the migrated keys cannot be read")));
+    await useRegistry().setAttribute("keys", "migration", migration);
+    // Off
+    delete process.env[KEYS_MIGRATION_ENV];
+    await assert.rejects(start, /Keys stored in clear are refused/);
+    process.env[KEYS_MIGRATION_ENV] = "false";
+    await assert.rejects(start, /Keys stored in clear are refused/);
+    // The operator names it: an instance without the wrapper created it. Only at start
+    process.env[KEYS_MIGRATION_ENV] = `other, ${id}`;
+    await assert.rejects(() => service.load(), refused);
+    const adopted = await start();
+    assert.deepStrictEqual(Object.keys(adopted.keys).sort(), [first, id].sort());
+    assert.ok((await this.stored(id)).wrapped);
+    delete process.env[KEYS_MIGRATION_ENV];
+    assert.deepStrictEqual(await (await start()).decrypt(await adopted.encrypt(SECRET)), SECRET);
+    // The record follows the secret
+    process.env[KEYS_PREVIOUS_SECRET_ENV] = process.env[KEYS_SECRET_ENV];
+    process.env[KEYS_SECRET_ENV] = randomBytes(32).toString("base64");
+    await start();
+    delete process.env[KEYS_PREVIOUS_SECRET_ENV];
+    await useRegistry().setAttribute("keys", `key_${first}`, clear);
+    process.env[KEYS_MIGRATION_ENV] = "true";
+    await start();
+    assert.ok((await this.stored(first)).wrapped);
+  }
+
+  @test
+  async anInstanceWithoutTheSecretAddsNoClearKey() {
+    const crypto: any = useCrypto();
+    const first = crypto.current;
+    // Wrapped by another instance since this one read the keys
+    process.env[KEYS_SECRET_ENV] = randomBytes(32).toString("base64");
+    const other = await this.migrate();
+    const secret = process.env[KEYS_SECRET_ENV];
+    delete process.env[KEYS_SECRET_ENV];
+    await assert.rejects(() => crypto.rotate(), /The keys were not rotated/);
+    assert.ok(this.logs.some(l => l.includes("This instance cannot rotate the keys: they are wrapped")));
+    process.env[KEYS_SECRET_ENV] = secret;
+    await other.load();
+    assert.deepStrictEqual(Object.keys(other.keys), [first]);
+    // Nor one wrapped with a secret, next to keys it cannot read
+    process.env[KEYS_SECRET_ENV] = randomBytes(32).toString("base64");
+    crypto.unwrapped.clear();
+    await assert.rejects(() => crypto.rotate(), /The keys were not rotated/);
+    process.env[KEYS_SECRET_ENV] = secret;
+    await other.load();
+    assert.deepStrictEqual(Object.keys(other.keys), [first]);
   }
 
   @test
@@ -743,7 +852,9 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
     await crypto.rotate();
     process.env[KEYS_SECRET_ENV] = randomBytes(32).toString("base64");
     const service: any = await this.newService({ keysMigration: true });
+    service.starting = true;
     await service.load();
+    service.starting = false;
     // The key is removed between the read of the keys and their write
     const wrap = service.wrapKey.bind(service);
     const stub = this.stub(service, "wrapKey").callsFake(async (...args: any[]) => {
@@ -869,7 +980,7 @@ class EncryptedFieldBindingTest extends CryptoStateTest {
   }
 
   @test
-  async valuesBoundToLessAreBoundOnRead() {
+  async valuesBoundToLessAreBoundByTheCommand() {
     const crypto = useCrypto();
     const key = Ident.key("bind3", "google");
     const ident = await this.newIdent("bind3");
@@ -893,17 +1004,23 @@ class EncryptedFieldBindingTest extends CryptoStateTest {
       await Ident.ref(key).patch({ tokens: { __ciphertext: unbound } } as any);
       const loaded = await Ident.ref(key).get();
       assert.deepStrictEqual(await loaded.tokens.get(), SECRET);
-      // Saved bound to the record
+      // A read keeps the stored value, the command binds it to the record
+      assert.strictEqual((await Ident.ref(key).get()).tokens.__ciphertext, unbound);
+      await crypto.reencryptStores();
       const stored = (await Ident.ref(key).get()).tokens.__ciphertext;
       assert.notStrictEqual(stored, unbound);
       assert.deepStrictEqual(await crypto.decrypt(stored, full[0]), SECRET);
     }
     // A value of a previous version
     const legacy = await this.useLegacyKey();
-    await Ident.ref(key).patch({
-      tokens: { __ciphertext: legacyEncrypt(SECRET, legacy, crypto.keys[legacy].symetric) }
-    } as any);
-    assert.deepStrictEqual(await (await Ident.ref(key).get()).tokens.get(), SECRET);
+    const previous = legacyEncrypt(SECRET, legacy, crypto.keys[legacy].symetric);
+    await Ident.ref(key).patch({ tokens: { __ciphertext: previous } } as any);
+    for (let i = 0; i < 2; i++) {
+      assert.deepStrictEqual(await (await Ident.ref(key).get()).tokens.get(), SECRET);
+      assert.strictEqual((await Ident.ref(key).get()).tokens.__ciphertext, previous);
+    }
+    assert.strictEqual(this.logs.filter(l => l.includes("Encrypted values of Webda/Ident have the format")).length, 1);
+    await crypto.reencryptStores();
     const stored = (await Ident.ref(key).get()).tokens.__ciphertext;
     assert.ok(stored.startsWith(`v2.${legacy}.`));
     assert.deepStrictEqual(await crypto.decrypt(stored, full[0]), SECRET);
@@ -928,11 +1045,14 @@ class EncryptedFieldBindingTest extends CryptoStateTest {
     assert.strictEqual(report.complete, false);
     assert.match(report.failures[0].reason, /@WebdaAlias/);
     assert.strictEqual((await Ident.ref(key).get()).tokens.__ciphertext, former);
-    // With it: read, and bound to the new name by a read or by the command
+    // With it: read as it is stored, also after a rotation, and bound to the new name by the command
     (Ident as any).Metadata = { ...metadata, Aliases: ["App/FormerIdent"] };
     try {
       assert.deepStrictEqual(await read(), SECRET);
-      await store();
+      await crypto.rotate();
+      assert.deepStrictEqual(await read(), SECRET);
+      // The application deployed before the change of name still reads it
+      assert.strictEqual((await Ident.ref(key).get()).tokens.__ciphertext, former);
       report = await crypto.reencryptStores();
       assert.strictEqual(report.complete, true);
       assert.strictEqual(report.reencrypted, 1);
@@ -1063,11 +1183,12 @@ class CryptoUpgradeTest extends CryptoStateTest {
     assert.strictEqual(crypto.keys[crypto.current].v, 2);
     assert.strictEqual((await this.loadCookie(session)).userId, "u1");
     assert.deepStrictEqual(await (await ref.get()).tokens.get(), SECRET);
-    assert.ok((await ref.get()).tokens.__ciphertext.startsWith(`v2.${crypto.current}.`));
+    assert.strictEqual((await ref.get()).tokens.__ciphertext, ciphertext);
     // Once: the next start keeps it
     const { current } = crypto;
     assert.strictEqual((await this.restart()).current, current);
     assert.strictEqual((await crypto.reencryptStores()).complete, true);
+    assert.ok((await ref.get()).tokens.__ciphertext.startsWith(`v2.${crypto.current}.`));
     // Rollback: the backup of the keys and of the data, as the previous version reads them
     await useRegistry().delete("keys");
     await useRegistry().put("keys", backup);
@@ -1083,6 +1204,29 @@ class CryptoUpgradeTest extends CryptoStateTest {
       new Uint8Array(raw.subarray(0, 16))
     );
     assert.deepStrictEqual(JSON.parse(decipher.update(new Uint8Array(raw.subarray(16))).toString()), SECRET);
+  }
+
+  @test
+  async bothVersionsWriteDuringTheUpgrade() {
+    await this.previousVersion();
+    const ref = Ident.ref(Ident.key("up1", "google"));
+    const crypto = await this.restart();
+    // The previous version reloads the keys for a new token, then encrypts with the key it finds current
+    const registry = await useRegistry().get<any>("keys");
+    const value = legacyEncrypt("mixed", registry.current, registry[`key_${registry.current}`].symetric);
+    await ref.patch({ tokens: { __ciphertext: value } } as any);
+    assert.strictEqual(await (await ref.get()).tokens.get(), "mixed");
+    const report = await crypto.reencryptStores();
+    assert.deepStrictEqual([report.failed, report.complete], [0, true]);
+    assert.ok((await ref.get()).tokens.__ciphertext.startsWith(`v2.${crypto.current}.`));
+    assert.strictEqual(await (await ref.get()).tokens.get(), "mixed");
+    // It rotates: its key is learnt, and replaced
+    const id = (parseInt(crypto.current, 36) + 1).toString(36);
+    const key = legacyKeySet();
+    await useRegistry().patch("keys", { current: id, [`key_${id}`]: key } as any, "current", crypto.current);
+    await ref.patch({ tokens: { __ciphertext: legacyEncrypt("rotated", id, key.symetric) } } as any);
+    assert.strictEqual(await (await ref.get()).tokens.get(), "rotated");
+    assert.strictEqual(await (await this.restart()).decrypt(legacyEncrypt("again", id, key.symetric)), "again");
   }
 
   @test

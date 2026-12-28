@@ -60,19 +60,27 @@ export class CryptoServiceParameters extends ServiceParameters {
   /**
    * Accept the keys stored in clear, or wrapped by another encrypter, and wrap them at start
    *
-   * For the one start that enables or changes `keysEncrypter`: turn it off after. The environment variable
-   * `WEBDA_KEYS_MIGRATION=true` does the same.
+   * For the one start that enables or changes `keysEncrypter`: turn it off after. `true` accepts the keys found by the
+   * first start only, and records them. A key added later is refused, unless its id is given here: `"<id>,<id>"`.
+   * The environment variable `WEBDA_KEYS_MIGRATION` takes the same values.
    */
-  keysMigration?: boolean;
+  keysMigration?: boolean | string;
   /**
-   * Accept the tokens, HMACs and encrypted values in the format of the previous versions, for the keys created
-   * by them
+   * Accept the tokens and HMACs in the format of the previous versions, for the keys created by them
    *
    * They are accepted until those keys end their lifespan. `false` refuses them now.
    *
    * @default true
    */
   legacyTokens?: boolean;
+  /**
+   * Decrypt the values in the format of the previous versions, which are bound to no record
+   *
+   * Set it to `false` once no instance of a previous version runs and `webda crypto reencrypt` completed.
+   *
+   * @default true
+   */
+  legacyEncryption?: boolean;
   /**
    * JSON file holding the keys, typically a mounted Kubernetes secret, instead of the registry
    *

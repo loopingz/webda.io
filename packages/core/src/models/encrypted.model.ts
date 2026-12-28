@@ -9,7 +9,7 @@ interface FieldCrypto {
   /** Encrypt a value bound to a context */
   encrypt(data: any, context?: string): Promise<string>;
   /** Decrypt a value bound to one of the contexts, and tell whether to encrypt it again bound to the first one */
-  decryptField(token: string, contexts: (string | undefined)[]): Promise<{ value: any; outdated: boolean }>;
+  decryptField(token: string, contexts: (string | undefined)[]): Promise<{ value: any; rekey: boolean }>;
   /** Contexts of a field of a model instance */
   getFieldContexts(instance: any, path: string): (string | undefined)[];
 }
@@ -41,9 +41,11 @@ function crypto(): FieldCrypto {
  * into another record or another attribute, it does not decrypt.
  *
  * Values encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read
- * with an old key, in the format of a previous version, or not bound to its record (it was set before the record
- * had a key) is encrypted again, and replaced in the store when the field is an attribute of a stored
- * model, only if it still holds the value read: a newer value is never overwritten. `webda crypto reencrypt` does it for the values nobody reads.
+ * with an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only
+ * if it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the
+ * format of a previous version, bound to a former name of the model, or not bound to its record (it was set before the
+ * record had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the
+ * values nobody reads.
  *
  * ```typescript
  * class MyModel extends UuidModel {
@@ -116,8 +118,9 @@ export class EncryptedField<T = any> {
     }
     const read = this.__ciphertext;
     const contexts = this.getContexts();
-    const { value, outdated } = await crypto().decryptField(read, contexts);
-    if (outdated) {
+    const { value, rekey } = await crypto().decryptField(read, contexts);
+    // Another change of the stored form could hide the value from the version of the application deployed before
+    if (rekey) {
       await this.reencrypt(read, value, contexts[0]);
     }
     return value;

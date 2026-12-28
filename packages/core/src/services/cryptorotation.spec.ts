@@ -201,8 +201,8 @@ class CryptoRotationTest extends ClockedTest {
     const b = await this.newInstance();
     const c = await this.newInstance();
     assert.strictEqual(b.current, a.current);
-    const counter = this.countReads();
     await a.rotate();
+    const counter = this.countReads();
     assert.ok(this.logs.some(l => l.includes("is now the current key")));
     const token = await a.jwtSign({ sub: "u1" });
     // From the first token signed by it
@@ -239,6 +239,7 @@ class CryptoRotationTest extends ClockedTest {
     // A key created during that window is learnt when it ends
     this.clock += 1000;
     await a.rotate();
+    counter.reads = 1;
     const token = await a.jwtSign({ sub: "u1" });
     await assert.rejects(() => b.jwtVerify(token), /Unknown key/);
     this.clock += 5000;
@@ -371,6 +372,47 @@ class CryptoRotationTest extends ClockedTest {
     this.clock += 61 * 1000;
     await crypto.getCurrentKeys();
     assert.ok(!(await this.storedKeys()).includes(first));
+  }
+
+  @test
+  async encryptionStopsWithoutTheStoredKeys() {
+    const crypto = useCrypto();
+    const other = await this.newInstance();
+    const first = crypto.current;
+    const value = await other.encrypt(SECRET);
+    const token = await other.jwtSign({ sub: "u1" });
+    let available = false;
+    const load = (other as any).load.bind(other);
+    const reads = this.stub(other as any, "load").callsFake(async () => available && load());
+    // One failed read changes nothing
+    this.clock += 61 * 1000;
+    assert.ok((await other.encrypt(SECRET)).startsWith(`v2.${first}.`));
+    // It is tried again before the next period
+    this.clock += 16 * 1000;
+    await other.encrypt(SECRET);
+    assert.strictEqual(reads.callCount, 2);
+    // Meanwhile the key is replaced and removed: no value is lost
+    await crypto.rotate(true, true);
+    this.clock += 60 * 1000;
+    await assert.rejects(
+      () => other.encrypt(SECRET),
+      new RegExp(`the stored keys could not be read for 120s, key ${first} may have been removed`)
+    );
+    // Reading goes on
+    assert.deepStrictEqual(await other.decrypt(value), SECRET);
+    assert.strictEqual((await other.jwtVerify(token)).sub, "u1");
+    assert.ok(await other.jwtSign({ sub: "u2" }));
+    // Back, also for the calls made during the read
+    available = true;
+    this.clock += 16 * 1000;
+    const values = await Promise.all([1, 2, 3].map(() => other.encrypt(SECRET)));
+    for (const encrypted of values) {
+      assert.deepStrictEqual(await crypto.decrypt(encrypted), SECRET);
+    }
+    // The commands wait twice longer than that before they remove a key
+    const before = this.clock;
+    await crypto.rotate(true);
+    assert.ok(this.clock - before >= 240 * 1000);
   }
 
   @test
@@ -659,7 +701,7 @@ class CryptoRotationTest extends ClockedTest {
     const before = this.clock;
     await crypto.rotate(true);
     // It waited for the other instances to encrypt with the new key
-    assert.ok(this.clock - before >= 60 * 1000);
+    assert.ok(this.clock - before >= 240 * 1000);
     assert.ok(this.logs.some(l => /Waiting \d+s for the other instances/.test(l)));
     assert.deepStrictEqual(await this.storedKeys(), [crypto.current]);
     assert.ok(this.logs.some(l => l.includes(`Keys removed: ${first}`)));
@@ -715,7 +757,7 @@ class CryptoRotationTest extends ClockedTest {
     assert.strictEqual(await crypto.reencryptCommand(true), 0);
     const before = this.clock;
     assert.strictEqual(await crypto.reencryptCommand(), 0);
-    assert.ok(this.clock - before >= 59 * 1000);
+    assert.ok(this.clock - before >= 239 * 1000);
     assert.strictEqual(await crypto.reencryptCommand(), 0);
     assert.strictEqual(await crypto.retireCommand(true), 0);
     assert.deepStrictEqual(await this.storedKeys(), [second]);
@@ -1338,7 +1380,22 @@ class CryptoKeysFileRotationTest extends ClockedTest {
     );
     assert.deepStrictEqual(readdirSync(this.dir), ["keys.json"]);
     assert.deepStrictEqual(Object.keys(crypto.keys), ["k1"]);
+    // Without a usable file the service reads, and stops encrypting
+    const value = await crypto.encrypt("value");
+    this.clock += 121 * 1000;
+    await assert.rejects(() => crypto.encrypt("value"), /the stored keys could not be read for 120s/);
+    assert.strictEqual(await crypto.decrypt(value), "value");
+    rmSync(this.file, { recursive: true });
+    writeFileSync(this.file, "{");
+    await assert.rejects(() => crypto.encrypt("value"), /the stored keys could not be read/);
+    await assert.rejects(() => crypto.encrypt("value"), /the stored keys could not be read/);
+    writeFileSync(this.file, JSON.stringify({ current: "k1", key_k1: crypto.keys.k1 }));
+    assert.ok(await crypto.encrypt("value"));
+    this.clock += 121 * 1000;
+    assert.ok(await crypto.encrypt("value"));
     // The record of the re-encryption is not written either
+    rmSync(this.file);
+    mkdirSync(this.file);
     crypto.keysFileSignature = "same";
     this.stub(crypto, "refreshKeysFile").callsFake(async () => true);
     await crypto.setReencrypted(1);

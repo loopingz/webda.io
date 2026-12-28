@@ -1440,9 +1440,18 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param data - the configuration
    * @param path - the path of the value
    * @returns the value, to read or change it
+   * @throws if the path is not one of the configuration, an inherited property for example
    */
   protected static getValue(data: any, path: (string | number)[]): WrittenValue {
-    const parent = path.slice(0, -1).reduce((target, segment) => target[segment], data);
+    let parent = data;
+    let item = data;
+    for (const segment of path) {
+      if (!Object.hasOwn(item, segment)) {
+        throw new Error(`Unknown configuration path ${path.join(".")}`);
+      }
+      parent = item;
+      item = item[segment];
+    }
     const key = path[path.length - 1];
     return {
       path,

@@ -530,6 +530,11 @@ class PackagerTest {
     // Its folder is named, not the file
     assert.ok(!targets.includes("conf/other.key"));
     assert.ok(!targets.includes("keys.json"));
+    // The whole folder
+    write(join(this.appPath, "package.json"), { ...description, files: ["./"] });
+    const all = (await this.packagePaths()).targets;
+    assert.ok(all.includes("conf/server.key") === false && all.includes("lib/app.js"), all.join());
+    write(join(this.appPath, "package.json"), { ...description, files: ["conf/", "./conf/server.key"] });
     // An option can name a file that `files` does not have
     assert.ok((await this.packagePaths({ keyFiles: ["keys.json"] })).targets.includes("keys.json"));
     // A workspace package without `files` is packaged entirely, but its key files
@@ -538,6 +543,18 @@ class PackagerTest {
     const linked = (await this.packagePaths()).targets;
     assert.ok(linked.includes("node_modules/lib/src/index.ts"));
     assert.ok(!linked.includes("node_modules/lib/keys.json"));
+  }
+
+  // Windows has no named pipe in a folder
+  @test({ execution: process.platform === "win32" ? "skip" : "default" })
+  async specialFilesAreLeftOut() {
+    // Reading a named pipe would never end
+    for (const name of ["pipe", "pipe.json"]) {
+      execFileSync("mkfifo", [join(this.appPath, "lib", name)]);
+    }
+    const { targets } = await this.packagePaths();
+    assert.ok(targets.includes("lib/app.js"));
+    assert.ok(!targets.some(target => target.includes("pipe")));
   }
 
   @test

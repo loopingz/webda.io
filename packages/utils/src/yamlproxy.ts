@@ -295,7 +295,7 @@ function dereference(node: any): any {
  * @returns true for a merge key
  */
 function isMerge(pair: yaml.Pair<any, any>): boolean {
-  return yaml.isScalar(pair.key) && pair.key.value === "<<" && (pair.key.type ?? "PLAIN") === "PLAIN";
+  return yaml.isScalar(pair.key) && pair.key.value === "<<" && pair.key.type === "PLAIN";
 }
 
 /**
@@ -322,13 +322,13 @@ function mergeSources(pair: yaml.Pair<any, any>): yaml.YAMLMap<any, any>[] {
  * @throws If the key is a map or a list
  */
 function keyOf(pair: yaml.Pair<any, any>): string {
-  const key = dereference(pair.key);
-  if (yaml.isCollection(key)) {
+  const key: yaml.Node = dereference(pair.key);
+  if (!yaml.isScalar(key)) {
     throw new Error(
       `Invalid YAML: a map or a list cannot be a key (character ${key.range?.[0]}), quote it if it is text`
     );
   }
-  return String(yaml.isScalar(key) ? key.value : key);
+  return String(key.value);
 }
 
 /**
@@ -444,6 +444,21 @@ function getYAMLNode(node: any, cache: Map<any, any>): any {
 }
 
 /**
+ * Create the pair of a new property
+ *
+ * @param name - the name of the property
+ * @param node - the node of its value
+ * @returns the pair, with quotes for a name that would be a merge key without them
+ */
+function createPair(name: string, node: any): yaml.Pair<any, any> {
+  const key = new yaml.Scalar(name);
+  if (name === "<<") {
+    key.type = "QUOTE_DOUBLE";
+  }
+  return new yaml.Pair(key, node);
+}
+
+/**
  * Convert a plain JS value (or a wrapper) into a yaml.js AST node for insertion.
  *
  * @param item - the value to convert
@@ -460,7 +475,7 @@ function createYAMLNode(item: any): any {
   } else if (item !== null && typeof item === "object") {
     const map = new yaml.YAMLMap();
     Object.entries(item).forEach(([key, value]) => {
-      map.items.push(new yaml.Pair(new yaml.Scalar(key), createYAMLNode(value)));
+      map.items.push(createPair(key, createYAMLNode(value)));
     });
     return map;
   } else {
@@ -623,7 +638,7 @@ class YAMLArray<T> extends Array<T> implements YAMLProxies {
     nodeOf(this).items.splice(start, deleteCount, ...nodes);
     // On the array itself: its proxy would write each moved element to the document again
     return Array.prototype.splice.call(
-      (this as any)["$$target"] ?? this,
+      (this as any)["$$target"],
       start,
       deleteCount,
       ...items.map((item, i) => insertedValue(item, nodes[i]))
@@ -759,7 +774,7 @@ class YAMLMap implements YAMLProxies {
           target[prop] = insertedValue(value, pair.value);
         } else {
           const node = createYAMLNode(value);
-          items.push(new yaml.Pair(new yaml.Scalar(prop), node));
+          items.push(createPair(prop as string, node));
           target[prop] = insertedValue(value, node);
         }
         return true;
@@ -785,7 +800,7 @@ class YAMLMap implements YAMLProxies {
           // A merge key brings all the keys of its source: write the remaining ones in the map instead
           const written = new Set(own.map(keyOf));
           for (const key of Object.keys(target).filter(name => !written.has(name))) {
-            node.items.push(new yaml.Pair(new yaml.Scalar(key), createYAMLNode(target[key])));
+            node.items.push(createPair(key, createYAMLNode(target[key])));
           }
         }
         return true;

@@ -1,11 +1,14 @@
 import { useLog } from "@webda/workout";
 import {
   chmodSync,
+  closeSync,
   copyFileSync,
   existsSync,
+  fstatSync,
   mkdirSync,
-  readdirSync,
+  openSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   statSync,
   writeFileSync
@@ -255,11 +258,19 @@ function isKeyFile(target: string, source: string): boolean {
   const names = [basename(target), basename(source)];
   const keyNames = names.filter(name => KEY_FILES.test(name));
   if (!keyNames.length) {
-    if (!names.some(name => /\.json$/i.test(name)) || statSync(source).size > MAX_SERVICE_ACCOUNT_SIZE) {
+    if (!names.some(name => /\.json$/i.test(name))) {
       return false;
     }
-    const content = readFileSync(source, "utf-8");
-    return SERVICE_ACCOUNT.every(pattern => pattern.test(content));
+    const file = openSync(source, "r");
+    try {
+      if (fstatSync(file).size > MAX_SERVICE_ACCOUNT_SIZE) {
+        return false;
+      }
+      const content = readFileSync(file, "utf-8");
+      return SERVICE_ACCOUNT.every(pattern => pattern.test(content));
+    } finally {
+      closeSync(file);
+    }
   }
   if (!keyNames.every(name => PEM_FILES.test(name) && !/^(\.env|id_)/i.test(name))) {
     return true;

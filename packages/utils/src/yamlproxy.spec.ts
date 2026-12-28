@@ -258,6 +258,12 @@ class YAMLProxyTest {
     assert.strictEqual(YAMLProxy.stringify(obj), yaml);
     // With quotes it is an ordinary key
     assert.deepStrictEqual(this.read('"<<": 1\n'), { "<<": 1 });
+    // Written by a program too
+    const written = YAMLProxy.parse("a: 1\n");
+    written["<<"] = { b: 1 };
+    written["<<"] = { b: 2 };
+    written.c = { "<<": { d: 1 } };
+    assert.deepStrictEqual(this.read(YAMLProxy.stringify(written)), { a: 1, "<<": { b: 2 }, c: { "<<": { d: 1 } } });
     assert.throws(() => YAMLProxy.parse("a:\n  <<: 1\n"), /merge key/);
     assert.throws(() => YAMLProxy.parse("a: &a [1]\nb:\n  <<: *a\n"), /merge key/);
   }

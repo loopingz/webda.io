@@ -23,6 +23,14 @@ class StorageChallengeTest extends WebdaApplicationTest {
    */
   stats: Map<string, any> = new Map();
   /**
+   * Generation of the objects, set by the first read: key -> generation
+   */
+  generations: Map<string, number> = new Map();
+  /**
+   * Called before an operation on an object, to run something at that moment
+   */
+  before: (operation: string, key: string) => Promise<void> | void = () => {};
+  /**
    * Content saved: key -> content
    */
   contents: Map<string, string> = new Map();
@@ -36,6 +44,8 @@ class StorageChallengeTest extends WebdaApplicationTest {
     this.objects = new Map();
     this.stats = new Map();
     this.contents = new Map();
+    this.generations = new Map();
+    this.before = () => {};
     this.saved = [];
     registerRepository(User as any, new MemoryRepository(User as any, ["uuid"]) as any);
     this.binary = this.registerService(
@@ -57,9 +67,29 @@ class StorageChallengeTest extends WebdaApplicationTest {
               if (!this.objects.has(key)) {
                 throw new Error("No such object");
               }
-              return [{ ...this.stats.get(key), metadata: this.objects.get(key) }];
+              return [
+                {
+                  generation: `${this.generations.get(key) ?? 1}`,
+                  ...this.stats.get(key),
+                  metadata: this.objects.get(key)
+                }
+              ];
+            },
+            name: key,
+            exists: async () => {
+              await this.before("exists", key);
+              return [this.objects.has(key)];
+            },
+            copy: async (to: any, options?: any) => {
+              await this.before("copy", key);
+              if (options?.preconditionOpts?.ifGenerationMatch === 0 && this.objects.has(to.name)) {
+                throw Object.assign(new Error("Precondition failed"), { code: 412 });
+              }
+              this.objects.set(to.name, this.objects.get(key));
+              this.stats.set(to.name, this.stats.get(key));
             },
             save: async (content: string, options: any) => {
+              await this.before("save", key);
               this.saved.push(key);
               this.contents.set(key, content);
               this.objects.set(key, options?.metadata?.metadata ?? {});
@@ -70,7 +100,11 @@ class StorageChallengeTest extends WebdaApplicationTest {
               }
               return [Buffer.from(this.contents.get(key)!)];
             },
-            delete: async () => {
+            delete: async (options?: any) => {
+              await this.before("delete", key);
+              if (options?.ifGenerationMatch && options.ifGenerationMatch !== `${this.generations.get(key) ?? 1}`) {
+                throw Object.assign(new Error("Precondition failed"), { code: 412 });
+              }
               this.objects.delete(key);
               this.contents.delete(key);
             },
@@ -323,6 +357,108 @@ class StorageChallengeTest extends WebdaApplicationTest {
   }
 
   /**
+   * A content is removed only when no object uses it, whatever happens at the same time: an attached object always
+   * has its data
+   */
+  @test
+  async concurrentRemovalNeverLosesAnAttachedContent() {
+    const { file, info } = await this.file("shared content");
+    const data = this.binary._getKey(file.hash, "data");
+    const images = async (uuid: string) => ((await User.ref(uuid).get()) as any).images;
+    const refused = (err: any) => err.getResponseCode() === 400;
+    const put = () => {
+      this.objects.set(data, { proof: file.challenge });
+      this.stats.set(data, { size: "14" });
+    };
+    const clean = () => assert.ok(![...this.objects.keys()].some(key => key.includes("_pending")), "nothing left");
+    const other = await User.create({ uuid: "gcs-other" } as any);
+    const announce = () => this.binary.putRedirectUrl(other, "images", { ...info, size: 1 } as any);
+    vi.spyOn(this.binary, "putContent").mockImplementation(async () => {
+      put();
+      return undefined as any;
+    });
+    this.binary.getParameters().maxUploadSize = 5;
+    try {
+      // The server stores the content, a refusal removes it before its usage is written
+      const holder = await User.create({ uuid: "gcs-store" } as any);
+      let raced = 0;
+      this.before = async (operation, key) => {
+        if (operation === "save" && key.endsWith("gcs-store") && !raced++) await assert.rejects(announce, refused);
+      };
+      await this.binary.store(holder, "images", file);
+      assert.strictEqual(raced, 1);
+      assert.strictEqual((await images("gcs-store")).hash, file.hash);
+      assert.ok(this.objects.has(data), "the attached content is there");
+      clean();
+
+      // The usage is written while the refusal removes the content: it is put back
+      const usage = this.binary._getKey(file.hash, "@Webda~2FUser_images_late");
+      for (const moment of ["copy", "delete"]) {
+        this.objects.clear();
+        put();
+        this.before = (operation, key) => {
+          if (operation === moment && key === data) this.objects.set(usage, {});
+        };
+        await assert.rejects(announce, refused);
+        assert.deepStrictEqual([...this.objects.keys()].sort(), [usage, data].sort(), moment);
+      }
+      // Same with the content uploaded again meanwhile: the newer one stays
+      this.objects.clear();
+      put();
+      this.before = (operation, key) => {
+        if (operation === "delete" && key === data) {
+          this.generations.set(data, 2);
+          this.objects.set(usage, {});
+        }
+      };
+      await assert.rejects(announce, refused);
+      assert.deepStrictEqual([...this.objects.keys()].sort(), [usage, data].sort());
+      // A copy that cannot be put back is kept, and the failure is not hidden
+      this.generations.clear();
+      this.objects.clear();
+      put();
+      this.before = (operation, key) => {
+        if (operation === "delete" && key === data) this.objects.set(usage, {});
+        if (operation === "copy" && key !== data) throw new Error("Backend unavailable");
+      };
+      await assert.rejects(announce, /Backend unavailable/);
+      assert.ok([...this.objects.keys()].some(key => key.includes("_pending")));
+      // Removed by someone else first: nothing to do
+      this.objects.clear();
+      this.before = () => {};
+      await (this.binary as any).deleteUnusedData(file.hash);
+      assert.strictEqual(this.objects.size, 0);
+    } finally {
+      this.binary.getParameters().maxUploadSize = undefined;
+    }
+    // The content disappears between its check and the usage: nothing is attached
+    for (const [uuid, act] of [
+      ["gcs-dedup", (user: any) => this.binary.putRedirectUrl(user, "images", info as any)],
+      ["gcs-complete", (user: any) => this.binary.completeUpload(user, "images", file.hash)]
+    ] as [string, (user: any) => Promise<any>][]) {
+      const user = await User.create({ uuid } as any);
+      this.objects.clear();
+      this.before = () => {};
+      if (uuid === "gcs-complete") await this.binary.putRedirectUrl(user, "images", info as any);
+      put();
+      this.before = (operation, key) => {
+        if (operation === "save" && key === this.binary._getKey(file.hash, `@Webda~2FUser_images_${uuid}`)) {
+          this.objects.delete(data);
+        }
+      };
+      if (uuid === "gcs-dedup") {
+        assert.strictEqual((await act(user))?.method, "PUT", "an upload is asked for");
+      } else {
+        await assert.rejects(
+          () => act(user),
+          (err: any) => err.getResponseCode() === 412
+        );
+      }
+      assert.strictEqual((await images(uuid))?.hash, undefined, uuid);
+    }
+  }
+
+  /**
    * Mock a bucket listing for the usage cleanup
    * @param markers - the marker names under the hash, with their `webdaModel` metadata
    * @param hash - the binary hash
@@ -334,6 +470,14 @@ class StorageChallengeTest extends WebdaApplicationTest {
     vi.spyOn(this.binary, "getStorageBucket").mockImplementation(
       () =>
         <any>{
+          file: (name: string) => ({
+            name,
+            getMetadata: async () => [{ generation: "1" }],
+            copy: async () => {},
+            delete: async () => {
+              if (!name.includes("/_pending/")) deleted.push(name);
+            }
+          }),
           getFiles: async ({ prefix }) => [
             keys
               .filter(name => name.startsWith(prefix) && !deleted.includes(name))

@@ -24,6 +24,7 @@ import {
 } from "@webda/core";
 import { StorageFinder, Throttler } from "@webda/utils";
 import { GoogleAuth, PassThroughClient } from "google-auth-library";
+import { randomUUID } from "crypto";
 import { createReadStream } from "fs";
 import * as mime from "mime-types";
 import { Readable, Stream, Writable } from "node:stream";
@@ -568,8 +569,8 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
     await Promise.all(files.filter(f => removed.has(f.name)).map(f => f.delete()));
     // If no more usage, delete the data
     files = files.filter(f => !removed.has(f.name));
-    if (files.length == 1) {
-      await Promise.all(files.map(f => f.delete()));
+    if (files.length === 1 && files[0].name === this._getKey(hash)) {
+      await this.deleteUnusedData(hash);
     }
   }
 
@@ -587,6 +588,18 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
   }
 
   /**
+   * Whether the content of a hash is in the bucket
+   *
+   * To attach it, ask once the usage marker is written: {@link deleteUnusedData} never removes a content whose marker
+   * exists.
+   * @param hash - the hash
+   * @returns true when it is there
+   */
+  protected async hasData(hash: string): Promise<boolean> {
+    return (await this.getStorageBucket().file(this._getKey(hash)).exists())[0];
+  }
+
+  /**
    * Store operation
    * @inheritdoc
    * @param object - the object to attach the binary to
@@ -599,11 +612,12 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
 
     const hash = file.hash;
     if (!hash) throw new WebdaError.BadRequest("Binary file has no hash");
-    const [exists] = await this.getStorageBucket().file(this._getKey(hash)).exists();
-    // If data already exist no need to upload
-    if (!exists) {
-      const url = this.getContentUrl(this._getKey(hash));
-      await this.putContent(url, await file.get(), {
+    const upload = async () => {
+      // If data already exist no need to upload
+      if (await this.hasData(hash)) {
+        return;
+      }
+      await this.putContent(this.getContentUrl(this._getKey(hash)), await file.get(), {
         metadata: {
           ...file.metadata,
           proof: file.challenge!
@@ -611,9 +625,12 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
         contentLength: file.size,
         contentType: file.mimetype
       });
-    }
+    };
+    await upload();
     const model = useModelId(object.constructor)!;
     await this.putMarker(hash, this.usageMarker(model, property, object.getUUID()), model);
+    // Unused until the marker was written, the data may have been removed: from now on it cannot be
+    await upload();
     await this.uploadSuccess(<any>object, property, file.toBinaryFileInfo());
   }
 
@@ -687,19 +704,21 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
     // Attaching existing data needs the proof of possession: the matching challenge
     if (challenge !== undefined && challenge === body.challenge) {
       if (!this.isStoredSizeAllowed(data)) {
-        await this.deleteRefusedData(body.hash);
+        await this.deleteUnusedData(body.hash);
         throw new WebdaError.BadRequest("File too big");
       }
-      await this.uploadSuccess(<any>object, property, {
-        hash: body.hash,
-        // The size of the stored object, not the announced one
-        size: Number(data.size ?? body.size),
-        name: body.name,
-        mimetype: body.mimetype || "application/octet-stream",
-        metadata: body.metadata ?? {}
-      });
       await this.putMarker(body.hash, this.usageMarker(model, property, uuid), model);
-      return;
+      if (await this.hasData(body.hash)) {
+        await this.uploadSuccess(<any>object, property, {
+          hash: body.hash,
+          // The size of the stored object, not the announced one
+          size: Number(data.size ?? body.size),
+          name: body.name,
+          mimetype: body.mimetype || "application/octet-stream",
+          metadata: body.metadata ?? {}
+        });
+        return;
+      }
     }
     // A hash alone never attaches: the announced binary waits for its content, see completeUpload
     const { name, mimetype, size, metadata } = body;
@@ -749,13 +768,42 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
   }
 
   /**
-   * Remove a content that no object may attach, unless one already uses it
+   * Remove the content of a hash when no object uses it
+   *
+   * An object can start to use it at any moment, and the bucket cannot check that and delete in one request: the
+   * content is moved aside, its usages are read again, and it is put back when there is one. The copy is under
+   * `_pending/`, so an interrupted removal loses nothing before the lifecycle rule of that folder.
    * @param hash - the hash of the content
    */
-  protected async deleteRefusedData(hash: string): Promise<void> {
-    if ((await this.getUsageCount(hash)) === 0) {
-      await this.getStorageBucket().file(this._getKey(hash)).delete({ ignoreNotFound: true });
+  protected async deleteUnusedData(hash: string): Promise<void> {
+    if ((await this.getUsageCount(hash)) > 0) {
+      return;
     }
+    const bucket = this.getStorageBucket();
+    const data = bucket.file(this._getKey(hash));
+    let generation: string | number | undefined;
+    try {
+      generation = (await data.getMetadata())[0].generation;
+    } catch {
+      // Already removed
+      return;
+    }
+    const copy = bucket.file([this.parameters.prefix, "_pending", hash, randomUUID()].filter(part => part).join("/"));
+    await data.copy(copy);
+    try {
+      await data.delete({ ifGenerationMatch: generation });
+    } catch (err) {
+      this.log("DEBUG", `Content ${hash} not removed`, err);
+    }
+    if ((await this.getUsageCount(hash)) > 0) {
+      try {
+        await copy.copy(data, { preconditionOpts: { ifGenerationMatch: 0 } });
+      } catch (err: any) {
+        // Present: not removed, or uploaded again
+        if (err?.code !== 412) throw err;
+      }
+    }
+    await copy.delete();
   }
 
   /**
@@ -799,14 +847,17 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
       await refuse("Uploaded content does not match the challenge");
     }
     if (data.md5Hash !== undefined && data.md5Hash !== Buffer.from(hash, "hex").toString("base64")) {
-      await this.deleteRefusedData(hash);
+      await this.deleteUnusedData(hash);
       await refuse("Uploaded content does not match the hash");
     }
     if (!this.isStoredSizeAllowed(data)) {
-      await this.deleteRefusedData(hash);
+      await this.deleteUnusedData(hash);
       await refuse("File too big");
     }
     await this.putMarker(hash, this.usageMarker(model, property, object.getUUID()), model);
+    if (!(await this.hasData(hash))) {
+      throw new WebdaError.PreconditionFailed("Upload not found");
+    }
     await this.uploadSuccess(object, property, {
       hash,
       size: Number(data.size ?? pending.size),

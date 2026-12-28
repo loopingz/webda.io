@@ -456,14 +456,10 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
     uri: string,
     headers: Record<string, string | undefined>
   ): HttpContext {
-    const forwarded = { ...headers };
-    if (forwarded["cloudfront-forwarded-proto"]) {
-      // CloudFront gives the scheme of its viewer here: X-Forwarded-Proto is the one of its own connection
-      forwarded["x-forwarded-proto"] = forwarded["cloudfront-forwarded-proto"];
-    }
+    const { hostHeader, schemeHeader } = this.parameters;
     return createGatewayHttpContext(
-      { connection: this.getConnection(event, headers), method, uri, headers: forwarded },
-      { isTrusted: this.isProxyTrusted, hostHeader: this.parameters.hostHeader }
+      { connection: this.getConnection(event, headers), method, uri, headers },
+      { isTrusted: this.isProxyTrusted, hostHeader, schemeHeader }
     );
   }
 

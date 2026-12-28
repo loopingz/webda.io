@@ -138,6 +138,7 @@ export class AzureFunctionServer extends Service<AzureFunctionServerParameters> 
     const url = new URL(request.url),
       headers = Object.fromEntries(request.headers.entries()),
       urlScheme = url.protocol === "http:" ? "http" : "https";
+    const { hostHeader, schemeHeader } = this.parameters;
     let http: HttpContext;
     try {
       http = createGatewayHttpContext(
@@ -152,7 +153,7 @@ export class AzureFunctionServer extends Service<AzureFunctionServerParameters> 
           uri: url.pathname + url.search,
           headers
         },
-        { isTrusted: this.isProxyTrusted, hostHeader: this.parameters.hostHeader }
+        { isTrusted: this.isProxyTrusted, hostHeader, schemeHeader }
       );
     } catch (error) {
       if (error instanceof WebdaError.BadRequest) return { status: error.getResponseCode() };

@@ -35,7 +35,16 @@ describe("forwarded headers", () => {
   });
 
   it("refuses a host no URL can be built with", () => {
-    const malformed = ["[::1", "[zz]", "a.example.com/@b.example.com", "a b", "user@a.example.com", "a:123456", "a:x"];
+    const malformed = [
+      "[::1",
+      "[zz]",
+      "a.example.com/@b.example.com",
+      "a b",
+      "user@a.example.com",
+      "a:123456",
+      "a:65536",
+      "a:x"
+    ];
     for (const host of malformed) {
       assert.throws(
         () => resolveRequestOrigin({ peer: "203.0.113.7", scheme: "http", host }, {}, trusted),

@@ -342,8 +342,8 @@ The `LambdaServer` and the `AzureFunctionServer` take the host, scheme, port and
 platform. `CloudFront-Forwarded-Proto`, `X-Real-Ip` and the `X-Forwarded-*` headers a client can send are ignored, and
 the application does not receive the `X-Forwarded-*` ones. If a proxy or a CloudFront distribution is in front of the
 gateway, the host is the one of the gateway, as before: see
-[Requests of the LambdaServer](../Modules/aws/README.md#requests-of-the-lambdaserver) for the `trustedProxies` and
-`hostHeader` parameters, and for what to check before using them. `getClientIp()` is undefined when
+[Requests of the LambdaServer](../Modules/aws/README.md#requests-of-the-lambdaserver) for the `trustedProxies`,
+`hostHeader` and `schemeHeader` parameters, and for what to check before using them. `getClientIp()` is undefined when
 the platform gives no address.
 
 Both servers have a `requestLimit` (10 MB by default) and answer 413 above it. A Lambda body sent as base64 is decoded,

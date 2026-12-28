@@ -236,6 +236,11 @@ class FunctionServerTest extends AzureTest {
     expect((await this.contextOf(trusting, "https://app.example.net/path", withHost)).origin).toBe(
       "http://www.example.com"
     );
+    trusting.getParameters().schemeHeader = "x-public-scheme";
+    expect(
+      (await this.contextOf(trusting, "https://app.example.net/path", { ...withHost, "x-public-scheme": "https" }))
+        .origin
+    ).toBe("https://www.example.com");
     // What cannot be a host is refused, any other failure is not hidden
     const request = (host: string) =>
       trusting.handleRequest(

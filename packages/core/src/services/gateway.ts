@@ -45,6 +45,11 @@ export class GatewayServerParameters extends ServiceParameters {
    * pass on the one of its client
    */
   hostHeader?: string;
+  /**
+   * Header the `trustedProxies` give the scheme of the client in, instead of `X-Forwarded-Proto`. The proxy must write
+   * it on every request, over what the client sent
+   */
+  schemeHeader?: string;
 
   /**
    * @override
@@ -77,12 +82,13 @@ const UNRELIABLE_HEADERS = ["x-forwarded-host", "x-forwarded-port"];
  * @param proxies - the trusted proxies
  * @param proxies.isTrusted - tells whether an address is one of them
  * @param proxies.hostHeader - the header they give the public host in, if any
+ * @param proxies.schemeHeader - the header they give the scheme in, `x-forwarded-proto` by default
  * @returns the context, without body
  * @throws WebdaError.BadRequest when the host, or what a trusted proxy gives, is malformed
  */
 export function createGatewayHttpContext(
   request: { connection: RequestConnection; method: string; uri: string; headers: RequestHeaders },
-  proxies: { isTrusted: ProxyTrust; hostHeader?: string }
+  proxies: { isTrusted: ProxyTrust; hostHeader?: string; schemeHeader?: string }
 ): HttpContext {
   const trusted = proxies.isTrusted(request.connection.peer);
   const removed = trusted ? UNRELIABLE_HEADERS : FORWARDED_HEADERS;
@@ -90,10 +96,13 @@ export function createGatewayHttpContext(
     Object.entries(request.headers).map(([name, value]) => [name.toLowerCase(), value] as const)
   );
   const headers = Object.fromEntries(Object.entries(received).filter(([name]) => !removed.includes(name)));
-  const publicHost = trusted && proxies.hostHeader ? received[proxies.hostHeader.toLowerCase()] : undefined;
-  if (publicHost) {
-    // The closest proxy writes last
-    headers["x-forwarded-host"] = String(publicHost).split(",").pop()!.trim();
+  if (trusted) {
+    const configured = { "x-forwarded-host": proxies.hostHeader, "x-forwarded-proto": proxies.schemeHeader };
+    for (const [target, source] of Object.entries(configured)) {
+      const value = source && received[source.toLowerCase()];
+      // The closest proxy writes last
+      if (value) headers[target] = String(value).split(",").pop()!.trim();
+    }
   }
   const origin = resolveRequestOrigin(request.connection, headers, proxies.isTrusted);
   return new HttpContext(

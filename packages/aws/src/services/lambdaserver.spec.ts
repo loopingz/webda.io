@@ -785,17 +785,20 @@ class LambdaHandlerTest extends WebdaApplicationTest {
       forwarded: [...expected.forwarded, "x-forwarded-host"]
     });
     this.handler.getParameters().hostHeader = undefined;
-    // The scheme of the viewer of CloudFront wins over the one of its connection to the gateway
-    const viewer = await this.originOf(gateway, {
+    // The header of CloudFront is only read when it is configured: a distribution may pass on the one of its viewer
+    const viewer = {
       "X-Forwarded-For": "198.51.100.4, 192.0.2.10",
       "CloudFront-Forwarded-Proto": "http",
       "X-Forwarded-Proto": "https",
       "X-Forwarded-Port": "443"
-    });
-    assert.strictEqual(viewer.origin, "http://origin.example.com");
+    };
+    assert.strictEqual((await this.originOf(gateway, viewer)).origin, "https://origin.example.com");
+    this.handler.getParameters().schemeHeader = "CloudFront-Forwarded-Proto";
+    assert.strictEqual((await this.originOf(gateway, viewer)).origin, "http://origin.example.com");
+    this.handler.getParameters().hostHeader = "X-Public-Host";
     // Another peer is not trusted
     gateway.identity.sourceIp = "198.51.100.7";
-    assert.deepStrictEqual(await this.originOf(gateway, { "X-Forwarded-Host": "www.example.com" }), {
+    assert.deepStrictEqual(await this.originOf(gateway, { ...headers, ...viewer }), {
       origin: "https://origin.example.com",
       clientIp: "198.51.100.7",
       forwarded: []

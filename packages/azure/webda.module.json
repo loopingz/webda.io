@@ -706,6 +706,10 @@
               "number"
             ]
           },
+          "schemeHeader": {
+            "description": "Header the `trustedProxies` give the scheme of the client in, instead of `X-Forwarded-Proto`. The proxy must write\nit on every request, over what the client sent",
+            "type": "string"
+          },
           "trustedProxies": {
             "description": "Proxies in front of the gateway (addresses or CIDRs): their `X-Forwarded-For` and `X-Forwarded-Proto` headers give\nthe address and the scheme of the client. From any other peer these headers are ignored",
             "items": {

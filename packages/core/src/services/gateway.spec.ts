@@ -33,13 +33,27 @@ describe("gateway of a serverless platform", () => {
   it("removes the forwarded headers of a peer that is not a trusted proxy", () => {
     for (const peer of ["203.0.113.7", undefined]) {
       const http = createGatewayHttpContext(
-        { connection: { ...connection, peer }, method: "GET", uri: "/path?q=1", headers },
-        { isTrusted: createSubnetChecker(["10.0.0.0/8"]), hostHeader: "X-Public-Host" }
+        {
+          connection: { ...connection, peer },
+          method: "GET",
+          uri: "/path?q=1",
+          headers: { ...headers, "X-Public-Host": "other.example.com", "X-Public-Scheme": "http" }
+        },
+        {
+          isTrusted: createSubnetChecker(["10.0.0.0/8"]),
+          hostHeader: "X-Public-Host",
+          schemeHeader: "X-Public-Scheme"
+        }
       );
       assert.strictEqual(http.getOrigin(), "https://api.example.com");
       assert.strictEqual(http.getClientIp(), peer);
       assert.strictEqual(http.getUrl(), "/path?q=1");
-      assert.deepStrictEqual(http.getHeaders(), { "x-custom": "kept" });
+      assert.strictEqual(http.getHost(), "api.example.com");
+      assert.deepStrictEqual(http.getHeaders(), {
+        "x-custom": "kept",
+        "x-public-host": "other.example.com",
+        "x-public-scheme": "http"
+      });
     }
   });
 
@@ -54,6 +68,19 @@ describe("gateway of a serverless platform", () => {
     // What reads the header itself does not find the one of the client either
     assert.strictEqual(http.getUniqueHeader("x-forwarded-host"), undefined);
     assert.strictEqual(http.getUniqueHeader("x-forwarded-port"), undefined);
+  });
+
+  it("reads the scheme in the configured header of a trusted proxy", () => {
+    const origin = (value: string | undefined, schemeHeader?: string) =>
+      createGatewayHttpContext(
+        { connection, method: "GET", uri: "/", headers: { "X-Forwarded-Proto": "http", "X-Public-Scheme": value } },
+        { isTrusted: createSubnetChecker(["203.0.113.0/24"]), schemeHeader }
+      ).getOrigin();
+    assert.strictEqual(origin("https"), "http://api.example.com");
+    assert.strictEqual(origin("https", "X-Public-Scheme"), "https://api.example.com");
+    assert.strictEqual(origin("http, https", "x-public-scheme"), "https://api.example.com");
+    assert.strictEqual(origin(undefined, "X-Public-Scheme"), "http://api.example.com");
+    assert.throws(() => origin("gopher", "X-Public-Scheme"), WebdaError.BadRequest);
   });
 
   it("reads the host in the configured header of a trusted proxy", () => {

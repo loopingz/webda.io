@@ -379,6 +379,17 @@ the configuration: set `remoteHook` on the `AsyncJobService` that runs the jobs 
 hook. See [Requests of the LambdaServer](../Modules/aws/README.md#requests-of-the-lambdaserver) and
 [Jobs run by another process](../Modules/async/README.md#jobs-run-by-another-process).
 
+## Messages of the job queue
+
+The worker of an `AsyncJobService` launches a job once, even if the queue delivers its message several times:
+
+- a message must have the `__secretKey` of its job, as `launchAction` sends it. Use `launchAction` if your code writes to
+  the queue itself: other messages are acknowledged without a launch;
+- a job that is already `STARTING`, `RUNNING` or finished is not launched again. A job interrupted with its worker while
+  it was `RUNNING` stays so: launch it again with `launchAction`;
+- a runner must throw when it cannot launch a job. The queue then delivers the message again, and the job ends in `ERROR`
+  after 5 attempts. The `LocalRunner` throws when its command cannot run, it used to return `-1` as `pid`.
+
 ## Binary output
 
 `context.write(buffer)` keeps the bytes of a buffer that is not UTF-8 text, they used to be decoded and lost.

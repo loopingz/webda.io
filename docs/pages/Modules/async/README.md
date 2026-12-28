@@ -125,6 +125,17 @@ With `store`, the job must be in the store of the service, with this secret. In 
 status hook of the service (`apiUrl` and `url`), or its `remoteHook`. Set `remoteHook` in an application that runs the jobs of
 another one through its status hook. A job that is refused for its hook is set to `ERROR` when it is in the store.
 
+### Launch and retries
+
+The worker acknowledges the message of a job once its runner launched it: the job is then `STARTING`, until it reports
+`RUNNING`. The `ServiceRunner` runs the job in the worker, its message is acknowledged at the end of the job.
+
+When the runner cannot launch the job, the queue delivers the message again. After 5 attempts, the job ends in `ERROR`; the
+cause is in the logs of the worker. With `localLaunch` there is no queue, and only one attempt.
+
+A message delivered twice does not launch the job twice, and a message without the secret of the job is ignored. If a worker
+stops while it launches a job, another one launches it when the queue delivers the message, after 5 minutes at least.
+
 ## Usage
 
 ```typescript

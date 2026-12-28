@@ -614,6 +614,9 @@
         "__secretKey": {
           "type": "string"
         },
+        "__attempts": {
+          "type": "number"
+        },
         "action": {
           "type": "\"STOP\" | string"
         },
@@ -793,6 +796,11 @@
           "additionalProperties": false,
           "description": "Define here a model that can be used along with Store service",
           "properties": {
+            "__attempts": {
+              "description": "Times the job was handed over to a runner since it was queued",
+              "serverOnly": true,
+              "type": "number"
+            },
             "__secretKey": {
               "description": "Secret key to post feedback",
               "serverOnly": true,
@@ -879,6 +887,9 @@
         },
         "ServerOnly": {
           "properties": {
+            "__attempts": {
+              "serverOnly": true
+            },
             "__secretKey": {
               "serverOnly": true
             }
@@ -977,6 +988,9 @@
         },
         "__secretKey": {
           "type": "string"
+        },
+        "__attempts": {
+          "type": "number"
         },
         "action": {
           "type": "\"STOP\" | string"
@@ -1201,6 +1215,11 @@
           "additionalProperties": false,
           "description": "Operation called asynchronously",
           "properties": {
+            "__attempts": {
+              "description": "Times the job was handed over to a runner since it was queued",
+              "serverOnly": true,
+              "type": "number"
+            },
             "__secretKey": {
               "description": "Secret key to post feedback",
               "serverOnly": true,
@@ -1312,6 +1331,9 @@
         },
         "ServerOnly": {
           "properties": {
+            "__attempts": {
+              "serverOnly": true
+            },
             "__secretKey": {
               "serverOnly": true
             }
@@ -1407,6 +1429,9 @@
         },
         "__secretKey": {
           "type": "string"
+        },
+        "__attempts": {
+          "type": "number"
         },
         "action": {
           "type": "\"STOP\" | string"
@@ -1627,6 +1652,11 @@
           "additionalProperties": false,
           "description": "Define a Webda Async Action",
           "properties": {
+            "__attempts": {
+              "description": "Times the job was handed over to a runner since it was queued",
+              "serverOnly": true,
+              "type": "number"
+            },
             "__secretKey": {
               "description": "Secret key to post feedback",
               "serverOnly": true,
@@ -1733,6 +1763,9 @@
         },
         "ServerOnly": {
           "properties": {
+            "__attempts": {
+              "serverOnly": true
+            },
             "__secretKey": {
               "serverOnly": true
             }

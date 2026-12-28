@@ -4,6 +4,8 @@ import {
   CronDefinition,
   CronService,
   HttpContext,
+  MemoryQueue,
+  MemoryQueueParameters,
   listFullOperations,
   Operation,
   OperationContext,
@@ -237,7 +239,7 @@ class AsyncJobServiceTest extends AsyncTest {
   async launchAction() {
     const service = this.getValidService();
     // @ts-ignore protected field
-    const stub = sinon.stub(service, "handleEvent");
+    const stub = sinon.stub(service, "handleEvent").resolves();
     await service.launchAction(new AsyncAction());
     const actions = (await AsyncAction.query("")).results;
     assert.strictEqual(actions.length, 1);
@@ -413,38 +415,253 @@ class AsyncJobServiceTest extends AsyncTest {
     assert.strictEqual(await AsyncAction.ref("missing").exists(), false);
   }
 
+  /**
+   * Create a queued job and its message
+   * @param fields - other fields of the job
+   * @returns the message
+   */
+  async newQueuedJob(fields: any = {}) {
+    const action = await AsyncAction.create(<any>{ status: "QUEUED", __secretKey: "secret", ...fields });
+    return { uuid: action.uuid, type: "AsyncAction", __secretKey: "secret" };
+  }
+
+  /**
+   * Get a service with its own queue and a runner that records its launches
+   * @param launch - the answer of the runner
+   * @param expire - seconds before a message is delivered again
+   * @returns the service, its handler and the launched jobs
+   */
+  getServiceWithRunner(launch: (count: number) => any = () => undefined, expire: number = 30) {
+    const service = this.getValidService();
+    // The consumers have to stop waiting for a message to be cancelled
+    const parameters = new MemoryQueueParameters().load({ expire, timeout: 0.05 });
+    // @ts-ignore
+    service.queue = new MemoryQueue("jobs", parameters).resolve();
+    const launches: string[] = [];
+    // @ts-ignore
+    service.runners = [
+      // @ts-ignore
+      {
+        handleType: type => type !== "Unknown",
+        launchAction: async action => {
+          launches.push(action.uuid);
+          return launch(launches.length);
+        }
+      }
+    ];
+    // @ts-ignore
+    return { service, launches, handle: (event: any): Promise<void> => service.handleEvent(event) };
+  }
+
+  /**
+   * Run the worker until its queue is empty
+   * @param service - the service
+   */
+  async consumeAll(service: AsyncJobService) {
+    // @ts-ignore
+    const queue = <Queue>service.queue;
+    const worker = service.worker();
+    worker.catch(() => {});
+    try {
+      for (let i = 0; i < 400 && (await queue.size()) > 0; i++) await this.sleep(25);
+      assert.strictEqual(await queue.size(), 0, "a message was not acknowledged");
+    } finally {
+      await worker.cancel();
+    }
+  }
+
   @test
   async handleEvent() {
-    const service = this.getValidService();
-    // @ts-ignore
-    const handler = service.handleEvent.bind(service, { uuid: "plop", type: "Async", isInternal: () => false });
-    const action = new AsyncAction();
-    assert.strictEqual(action.type, "AsyncAction");
-    action.uuid = "plop";
-    await AsyncAction.create(<any>action);
-    // @ts-ignore
-    service.runners = [
-      // @ts-ignore
-      {
-        handleType: () => true,
-        launchAction: async () => ({ mocked: true })
-      }
-    ];
-    await handler();
-    assert.strictEqual((await AsyncAction.ref("plop").get()).status, "STARTING");
-    // @ts-ignore
-    service.runners = [
-      // @ts-ignore
-      {
-        handleType: () => false,
-        launchAction: async () => ({ mocked: true })
-      }
-    ];
-    await handler();
-    assert.strictEqual((await AsyncAction.ref("plop").get()).status, "ERROR");
+    const { service, launches, handle } = this.getServiceWithRunner(() => ({ mocked: true }));
+    const event = await this.newQueuedJob();
+    await handle(event);
+    const action = await AsyncAction.ref(event.uuid).get();
+    assert.strictEqual(action.status, "STARTING");
+    assert.deepStrictEqual(action.job, { mocked: true });
+
+    const unknown = { ...(await this.newQueuedJob()), type: "Unknown" };
+    await handle(unknown);
+    assert.strictEqual((await AsyncAction.ref(unknown.uuid).get()).status, "ERROR");
     service.getParameters().fallbackOnFirst = true;
-    await handler();
-    assert.strictEqual((await AsyncAction.ref("plop").get()).status, "STARTING");
+    const fallback = { ...(await this.newQueuedJob()), type: "Unknown" };
+    await handle(fallback);
+    assert.strictEqual((await AsyncAction.ref(fallback.uuid).get()).status, "STARTING");
+    assert.deepStrictEqual(launches, [event.uuid, fallback.uuid]);
+  }
+
+  @test
+  async queuedJobsAreAcknowledgedOnce() {
+    const { service, launches } = this.getServiceWithRunner();
+    for (let i = 0; i < 4; i++) await service.launchAction(new AsyncAction());
+    await this.consumeAll(service);
+    assert.strictEqual(launches.length, 4);
+    assert.strictEqual(new Set(launches).size, 4);
+  }
+
+  @test
+  async failedLaunchIsRetried() {
+    const retried = this.getServiceWithRunner(count => {
+      if (count < 3) throw new Error("unavailable");
+    }, 0.01);
+    const action = await retried.service.launchAction(new AsyncAction());
+    await this.consumeAll(retried.service);
+    assert.strictEqual(retried.launches.length, 3);
+    await action.refresh();
+    assert.strictEqual(action.status, "STARTING");
+    assert.strictEqual(action.errorMessage, undefined);
+
+    const refused = this.getServiceWithRunner(() => {
+      throw new Error("internal address");
+    }, 0.01);
+    const failed = await refused.service.launchAction(new AsyncAction());
+    await this.consumeAll(refused.service);
+    assert.strictEqual(refused.launches.length, 5);
+    await failed.refresh();
+    assert.strictEqual(failed.status, "ERROR");
+    assert.strictEqual(failed.errorMessage, "The job could not be launched");
+
+    // Launched again, nothing of the first launch is left
+    await failed.patch(<any>{ errorName: "Error", job: { old: true } });
+    await retried.service.launchAction(failed);
+    const again = await AsyncAction.ref(failed.uuid).get();
+    assert.strictEqual(again.status, "QUEUED");
+    assert.strictEqual(again.errorMessage, undefined);
+    assert.strictEqual(again.errorName, undefined);
+    assert.ok(!again.job);
+    await this.consumeAll(retried.service);
+    assert.strictEqual(retried.launches.length, 4);
+  }
+
+  @test
+  async failedLocalLaunchEndsInError() {
+    const { service, launches, handle } = this.getServiceWithRunner(() => {
+      throw new Error("unavailable");
+    });
+    service.getParameters().localLaunch = true;
+    const event = await this.newQueuedJob();
+    await handle(event);
+    assert.strictEqual(launches.length, 1);
+    assert.strictEqual((await AsyncAction.ref(event.uuid).get()).status, "ERROR");
+    // An error of the handler itself has no caller to go to
+    const log = sinon.stub(service, "log");
+    // @ts-ignore
+    sinon.stub(service, "handleEvent").rejects(new Error("store unavailable"));
+    await service.launchAction(new AsyncAction());
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(log.getCalls().some(c => c.args[0] === "ERROR" && /Cannot handle the action/.test(c.args[1])));
+  }
+
+  @test
+  async messageWithoutTheSecretIsSkipped() {
+    const { launches, handle } = this.getServiceWithRunner();
+    const event = await this.newQueuedJob();
+    for (const __secretKey of [undefined, "", "other", { toString: () => "secret" }]) {
+      await handle({ ...event, __secretKey });
+    }
+    const noSecret = await this.newQueuedJob({ __secretKey: undefined });
+    await handle({ ...noSecret, __secretKey: undefined });
+    assert.deepStrictEqual(launches, []);
+    assert.strictEqual((await AsyncAction.ref(event.uuid).get()).status, "QUEUED");
+    await handle(event);
+    assert.deepStrictEqual(launches, [event.uuid]);
+  }
+
+  @test
+  async messageDeliveredTwice() {
+    const { launches, handle } = this.getServiceWithRunner();
+    for (const status of ["RUNNING", "SUCCESS", "ERROR", "TIMEOUT", "SCHEDULED"]) {
+      const event = await this.newQueuedJob({ status });
+      await handle(event);
+      assert.strictEqual((await AsyncAction.ref(event.uuid).get()).status, status);
+    }
+    assert.deepStrictEqual(launches, []);
+    // Handed over, not running yet
+    const event = await this.newQueuedJob();
+    await handle(event);
+    await handle(event);
+    assert.strictEqual(launches.length, 1);
+    // By two workers at the same time: the message is only acknowledged by the one that launches the job
+    const concurrent = await this.newQueuedJob();
+    const results = await Promise.allSettled([handle(concurrent), handle(concurrent)]);
+    assert.deepStrictEqual(results.map(r => r.status).sort(), ["fulfilled", "rejected"]);
+    assert.strictEqual(launches.length, 2);
+  }
+
+  @test
+  async workerLostDuringTheLaunch() {
+    const { launches, handle } = this.getServiceWithRunner();
+    const recent = await this.newQueuedJob({ status: "STARTING", _lastJobUpdate: Date.now(), __attempts: 1 });
+    await assert.rejects(() => handle(recent), /being launched by another worker/);
+    const lost = await this.newQueuedJob({ status: "STARTING", _lastJobUpdate: Date.now() - 3600000, __attempts: 1 });
+    const results = await Promise.allSettled([handle(lost), handle(lost)]);
+    assert.deepStrictEqual(results.map(r => r.status).sort(), ["fulfilled", "rejected"]);
+    assert.deepStrictEqual(launches, [lost.uuid]);
+    // Stored before the attempts were counted
+    const old = await this.newQueuedJob({ status: "STARTING" });
+    await handle(old);
+    assert.deepStrictEqual(launches, [lost.uuid, old.uuid]);
+    // Each launch lost its worker
+    const last = await this.newQueuedJob({ status: "STARTING", __attempts: 5 });
+    await handle(last);
+    assert.strictEqual(launches.length, 2);
+    assert.strictEqual((await AsyncAction.ref(last.uuid).get()).status, "ERROR");
+  }
+
+  @test
+  async launchedJobIsNotLaunchedAgain() {
+    // The job runs, but the runner did not get the answer
+    let event;
+    const lostAnswer = this.getServiceWithRunner(async () => {
+      await AsyncAction.ref(event.uuid).patch({ status: "RUNNING" });
+      throw new Error("timeout");
+    });
+    event = await this.newQueuedJob();
+    await lostAnswer.handle(event);
+    assert.strictEqual((await AsyncAction.ref(event.uuid).get()).status, "RUNNING");
+
+    const repository = AsyncAction.ref("any").getRepository?.() ?? new AsyncAction().getRepository();
+    const patch = repository.patch.bind(repository);
+    // The result of a failed launch cannot be saved: the queue delivers the message again
+    const failing = this.getServiceWithRunner(() => {
+      throw new Error("unavailable");
+    });
+    let stub = sinon.stub(repository, "patch").callsFake((...args: any[]) => {
+      if (args[1].status === "QUEUED") throw new Error("store unavailable");
+      return (<any>patch)(...args);
+    });
+    try {
+      event = await this.newQueuedJob();
+      await assert.rejects(() => failing.handle(event), /store unavailable/);
+      stub.restore();
+      // The job was handed over, its reference cannot be saved
+      const handed = this.getServiceWithRunner();
+      stub = sinon.stub(repository, "patch").callsFake((...args: any[]) => {
+        if ("job" in args[1]) throw new Error("store unavailable");
+        return (<any>patch)(...args);
+      });
+      event = await this.newQueuedJob();
+      await handed.handle(event);
+      assert.strictEqual(handed.launches.length, 1);
+    } finally {
+      stub.restore();
+    }
+  }
+
+  @test
+  async successAfterAnErrorHasNoMessage() {
+    const action = await AsyncAction.create(<any>{ __secretKey: "secret", status: "STARTING" });
+    await action.update({ status: "ERROR", errorMessage: "Refused" });
+    await action.patch({ errorName: "Error" });
+    // Logs alone keep it
+    await action.update({ logs: ["log"] });
+    assert.strictEqual(action.errorMessage, "Refused");
+    await action.update({ status: "RUNNING" });
+    await action.update({ status: "SUCCESS", results: { ok: true } });
+    const stored = await AsyncAction.ref(action.uuid).get();
+    assert.strictEqual(stored.status, "SUCCESS");
+    assert.strictEqual(stored.errorMessage, undefined);
+    assert.strictEqual(stored.errorName, undefined);
+    assert.deepStrictEqual(stored.logs, ["log"]);
   }
 
   @test

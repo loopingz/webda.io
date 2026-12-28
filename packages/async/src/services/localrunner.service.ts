@@ -99,9 +99,14 @@ export default class LocalRunner<T extends LocalRunnerParameters = LocalRunnerPa
       env: envs,
       detached: true
     });
+    // Without a listener, the error of a command that does not exist stops the worker
+    child.on("error", err => this.log("ERROR", "Job", action.uuid, "cannot run", this.parameters.command, err));
+    if (!child.pid) {
+      throw new Error(`Cannot run ${this.parameters.command}`);
+    }
 
     // AutoStatus based on process info
-    if (this.parameters.autoStatus && child) {
+    if (this.parameters.autoStatus) {
       const repository = action.getRepository();
       // Chain the writes so concurrent output does not lose lines
       let logs: Promise<void> = Promise.resolve();
@@ -126,7 +131,7 @@ export default class LocalRunner<T extends LocalRunnerParameters = LocalRunnerPa
 
     return {
       agent: Runner.getAgentInfo(),
-      pid: child?.pid || -1
+      pid: child.pid
     };
   }
 }

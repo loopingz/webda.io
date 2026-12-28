@@ -127,6 +127,34 @@ function isJobInfo(info: any): info is JobInfo {
 }
 
 /**
+ * Tells whether a secret is the one of a job
+ * @param action - the stored job
+ * @param secret - what was received
+ * @returns true when it is, false for a job without a secret
+ */
+function isJobSecret(action: AsyncAction, secret: unknown): boolean {
+  if (!action.__secretKey || typeof secret !== "string") return false;
+  // The hashes have the same length, whatever the secret received
+  const hash = (value: string) => crypto.createHash("sha256").update(value).digest();
+  return crypto.timingSafeEqual(hash(action.__secretKey), hash(secret));
+}
+
+/**
+ * Times a job is handed over to its runner before it ends in error
+ */
+const MAX_LAUNCH_ATTEMPTS = 5;
+
+/**
+ * Milliseconds after which a worker that did not finish to hand a job over is considered lost
+ */
+const HANDOVER_TIMEOUT = 300_000;
+
+/**
+ * Error of a job no runner could launch, the cause is in the logs of the worker
+ */
+const LAUNCH_ERROR = "The job could not be launched";
+
+/**
  * Represent a Job information as you will find in env
  */
 export interface JobInfo {
@@ -489,14 +517,30 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
 
   /**
    * Handle one event from the queue and launch the job
+   *
+   * The message is acknowledged once the job was handed over to its runner, or will never be: the queue can deliver it
+   * twice, the job is only launched once.
    * @param event - the queue item
    * @returns the job promise if any
+   * @throws when the queue has to deliver the message again
    */
   protected async handleEvent(event: AsyncActionQueueItem): Promise<void> {
     // Acknowledge events of deleted actions, throwing would leave the message in the queue forever
     if (!(await this.model.ref(event.uuid).exists())) {
       this.log("ERROR", `Action ${event.uuid} not found, skipping event`);
       return;
+    }
+    const action = await this.model.ref(event.uuid).get();
+    if (!isJobSecret(action, event.__secretKey)) {
+      this.log("ERROR", `The message of the action ${event.uuid} does not have its secret, skipping event`);
+      return;
+    }
+    if (action.status !== "QUEUED" && (action.status !== "STARTING" || action.job)) {
+      this.log("INFO", `Action ${event.uuid} was already launched, skipping event`);
+      return;
+    }
+    if (action.status === "STARTING" && Date.now() - (action._lastJobUpdate || 0) < HANDOVER_TIMEOUT) {
+      throw new WebdaError.Conflict(`Action ${event.uuid} is being launched by another worker`);
     }
     let selectedRunner;
     // Take first to acknowledge the job
@@ -512,20 +556,53 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     }
     if (selectedRunner === undefined) {
       this.log("ERROR", `Cannot find a runner for action ${event.uuid}`);
-      await this.model.ref(event.uuid).patch({
+      await action.patch({
         status: "ERROR",
         errorMessage: `No runner found for the job`
       });
       return;
     }
+    const attempts = (action.__attempts ?? 0) + 1;
+    if (attempts > MAX_LAUNCH_ATTEMPTS) {
+      await action.patch({ status: "ERROR", errorMessage: LAUNCH_ERROR });
+      return;
+    }
     this.log("INFO", `Starting action ${event.uuid}`);
-    await this.model.ref(event.uuid).patch({
-      status: "STARTING"
-    });
-    const action = await this.model.ref(event.uuid).get();
-    const job = await selectedRunner.launchAction(action, this.getJobInfo(action));
-    await action.patch({ job });
-    return job.promise || Promise.resolve();
+    // Only one of the workers that received the message passes: each launch changes both fields
+    const field = action.status === "STARTING" && action.__attempts !== undefined ? "__attempts" : "status";
+    const repository = action.getRepository();
+    const expected = action[field];
+    action.load({ status: "STARTING", _lastJobUpdate: Date.now(), __attempts: attempts } as any);
+    await repository.patch(
+      action.uuid,
+      { status: action.status, _lastJobUpdate: action._lastJobUpdate, __attempts: attempts } as any,
+      field as any,
+      expected as any
+    );
+    let job: any;
+    try {
+      job = await selectedRunner.launchAction(action, this.getJobInfo(action));
+    } catch (err) {
+      this.log("ERROR", `Cannot launch the action ${event.uuid}, attempt ${attempts} of ${MAX_LAUNCH_ATTEMPTS}`, err);
+      const retry = attempts < MAX_LAUNCH_ATTEMPTS && !this.parameters.localLaunch;
+      const update = retry ? { status: "QUEUED" } : { status: "ERROR", errorMessage: LAUNCH_ERROR };
+      try {
+        await repository.patch(action.uuid, update as any, "status" as any, "STARTING" as any);
+      } catch (patchError) {
+        // The answer of the runner was lost, but the job has started
+        if ((await this.model.ref(event.uuid).get()).status !== "STARTING") return;
+        throw patchError;
+      }
+      if (retry) throw err;
+      return;
+    }
+    try {
+      // Some runners have nothing to say of the job, a LambdaCaller for example
+      await action.patch({ job: job ?? {} });
+    } catch (err) {
+      this.log("WARN", `Cannot save the job of the action ${event.uuid}`, err);
+    }
+    await job?.promise;
   }
 
   /**
@@ -685,11 +762,15 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     action.status = "QUEUED";
     action.type = action.constructor.name;
     action.__secretKey = getUuid();
+    action.__attempts = 0;
+    // The one of a previous launch
+    if (action.job) action.job = null;
     await action.save();
+    await action.clearError();
     const item = { uuid: action.uuid, __secretKey: action.__secretKey, type: action.type };
     if (this.parameters.localLaunch) {
       // Directly call the handler but not wait for its result
-      this.handleEvent(item);
+      this.handleEvent(item).catch(err => this.log("ERROR", `Cannot handle the action ${action.uuid}`, err));
     } else {
       await this.queue!.sendMessage(item);
     }
@@ -761,9 +842,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
   protected async getStoredJob(jobInfo: JobInfo): Promise<AsyncAction> {
     const ref = this.model.ref(jobInfo.JOB_ID);
     const action = (await ref.exists()) ? await ref.get() : undefined;
-    // The hashes have the same length, whatever the secret received
-    const hash = (secret: string) => crypto.createHash("sha256").update(secret).digest();
-    if (!action?.__secretKey || !crypto.timingSafeEqual(hash(action.__secretKey), hash(jobInfo.JOB_SECRET_KEY))) {
+    if (!action || !isJobSecret(action, jobInfo.JOB_SECRET_KEY)) {
       throw new WebdaError.Forbidden("Invalid job");
     }
     return action;

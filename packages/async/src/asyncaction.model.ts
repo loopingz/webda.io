@@ -137,6 +137,12 @@ export default class AsyncAction extends CoreModel {
   public __secretKey!: string;
 
   /**
+   * Times the job was handed over to a runner since it was queued
+   * @serverOnly
+   */
+  public __attempts?: number;
+
+  /**
    * Expected action for the job
    *
    * It should be a verb
@@ -183,6 +189,17 @@ export default class AsyncAction extends CoreModel {
   }
 
   /**
+   * Remove the error of a previous attempt, a patch cannot remove a field
+   */
+  public async clearError(): Promise<void> {
+    for (const field of ["errorMessage", "errorName"] as const) {
+      if (!this[field]) continue;
+      await this.getRepository().removeAttribute(this.uuid as any, field as any);
+      delete this[field];
+    }
+  }
+
+  /**
    * Update the action with a status report
    * @param body - the status report
    * @param time - the job time header
@@ -200,6 +217,9 @@ export default class AsyncAction extends CoreModel {
     this._lastJobUpdate = Number.parseInt(time || "0") || 0;
     if (Date.now() - this._lastJobUpdate > 60) {
       this._lastJobUpdate = Date.now();
+    }
+    if (!body.errorMessage && ["RUNNING", "SUCCESS"].includes(body.status)) {
+      await this.clearError();
     }
     await this.patch(<any>{
       _lastJobUpdate: this._lastJobUpdate,

@@ -130,18 +130,27 @@ kept, and expired ones are removed once a minute. Over the limit, the counter wr
 expires first, is dropped (a permanent ban only when there is no other): a flood of new addresses can push out older
 ones, so size it for the traffic you expect.
 
-With several instances, or to act on the bans from the command line, keep the bans in a store:
+**Memory is for an application with one instance.** With N instances, each one counts alone: a client gets up to N times
+`maxAttempts` failures and `maxCaptchaFailures` tokens, and a ban only holds on the instance that set it.
+
+With several instances, or to act on the bans from the command line, keep both in a store:
 
 ```jsonc
 "Fail2Ban": { "type": "Webda/Fail2BanService", "banStorage": "store" },
-"BanStore": { "type": "Webda/MongoStore", "models": ["Webda/Fail2BanEntry"] } // any persistent store
+"BanStore": { "type": "Webda/MongoStore", "models": ["Webda/Fail2BanEntry", "Webda/Fail2BanCounter"] } // any persistent store
 ```
 
 - A ban set by one instance then applies to all, and survives a restart. Without a persistent store for
-  `Webda/Fail2BanEntry` the bans stay in memory, and the service warns when it starts.
-- The counters stay in each process: an address is banned when one instance has counted `maxAttempts`, and the limit of
-  `maxCaptchaFailures` applies per instance. `setStorage()` takes a storage that shares both; its `increment` must be
-  atomic.
+  `Webda/Fail2BanEntry` and `Webda/Fail2BanCounter` they stay in memory, and the service warns when it starts.
+- The failures and the CAPTCHA tokens of all the instances add up, with the atomic increments of the store: one write for
+  each failure. The store keeps at most `maxCacheEntries` counters (the same value on every instance); a key whose place is
+  taken by another one is counted by each instance until that one expires. The places are chosen with the keys of the
+  `CryptoService`: the instances must share them.
+- **Nothing is written for a request that did not fail.** The rules that also count those (`countAllRequests`, or
+  `operations` and `paths` without `errorCodes` or `statusCodes` of 400 and more) count in the memory of each instance:
+  divide their `maxAttempts` by the number of instances.
+- While the store refuses to count, each instance counts alone.
+- `setStorage()` takes another storage; its `increment` must be atomic.
 - Each operation reads the store for the keys of its caller (address, user, both).
 - **When the store fails, the guarded operations are closed**: every call that has a client address or a user is refused,
   logins included, since nothing tells whether the caller is banned. The whole API then depends on this store: give it

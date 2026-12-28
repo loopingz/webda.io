@@ -1223,8 +1223,10 @@ policies, stored ones included:
 - **IPv6.** Keys of IPv6 clients are networks (`ip:2001:db8:1:2::/64`), `ipv6PrefixLength` bits long. A custom
   storage sees these keys; `ban`, `unban`, `isBanned` and `getBan` accept an address and resolve it to its network.
 - **Storage.** `CacheFail2BanStorage` now enforces `maxCacheEntries` and drops the oldest counters, and the bans that
-  expire first, over it. `banStorage: "store"` keeps the bans in the store of `Webda/Fail2BanEntry`. The `increment` of a
-  custom storage must be atomic and accept a weight of `0` (read) and `-1`.
+  expire first, over it. `banStorage: "store"` keeps the bans in the store of `Webda/Fail2BanEntry`, and the failures and
+  CAPTCHA attempts in the one of `Webda/Fail2BanCounter`: map both, or N instances give N times more attempts. The
+  `increment` of a custom storage must be atomic and accept a weight of `0` (read) and `-1`; it receives a fourth argument,
+  true for a count that normal requests write too.
 - **Commands.** `webda fail2ban status`, `ban` and `unban` exit with `1` when the bans are in memory: they answered as if
   they had acted, but the server is another process. Use `banStorage: "store"`, or `operatorPermission` and the
   `ListBans` and `Unban` operations. See [Operators](../Modules/fail2ban/README.md#operators).
@@ -1592,11 +1594,16 @@ Code that reads `password.__hash` with `bcrypt` must call
 `trustedProxies` of the `HttpServer` behind a reverse proxy. For a fixed delay, set `delay` to the value of `lockout`. The `throttle`
 of the second factors works the same way. See [Login throttling](../Security/Authentication.md#login-throttling).
 
+- **Map `Webda/LoginAttempts`** to the store of your idents, with its table, collection or index when the store needs
+  one. The failed logins are counted there for every email, with or without account, and no longer in `_loginAttempts`
+  and `_lastLoginAttemptAt` of the ident: the counts start again after the upgrade. Left in memory, each instance gives as
+  many attempts; that only suits an application with one instance.
 - A login or registration sets a `webda-device` cookie, which only recognizes the browser for the throttle. List it with
   your strictly necessary cookies, and set `deviceCookie.sameSite` to `"none"` if your session cookie needs it.
 - `Auth.Email.Register` can answer 429: the registrations of one address are counted.
 - `Authentication.LoginFailed` is also emitted, with `throttled: true`, for some attempts refused without checking the
-  password.
+  password. `user` is then undefined when the attempt is refused before anybody looks for the account.
+  An application that alerts the owner of an account must do it on the failures before, which have the `user`.
 - A login may answer 503 (`PASSWORD_BUSY`) when too many password checks are waiting.
 - `User.Password.Change` is throttled: it can answer 429. A model of yours that holds a `Password` without extending `User`
   must declare `_passwordAttempts: number = 0` and `_lastPasswordAttemptAt?: number`.

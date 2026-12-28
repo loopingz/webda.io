@@ -78,14 +78,12 @@ export class Ident extends Model {
    */
   _lastRecoverySentAt?: number;
   /**
-   * Login attempts counted since the last successful login
-   *
-   * Top-level so stores can increment it atomically (nested-path atomic operations are not portable)
+   * Failed logins counted by an earlier version: `@webda/auth` now counts them in `Webda/LoginAttempts`, for every email
    * @readOnly
    */
   _loginAttempts: number = 0;
   /**
-   * Timestamp (ms) of the last counted login attempt
+   * Timestamp (ms) of the last failed login counted by an earlier version
    * @readOnly
    */
   _lastLoginAttemptAt?: number;

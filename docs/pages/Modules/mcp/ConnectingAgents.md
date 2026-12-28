@@ -23,6 +23,7 @@ consent screen, then calls the tools the user allowed with a token bound to the 
         "Webda/Ident",
         "Webda/RefreshToken",
         "Webda/RevokedAccess",
+        "Webda/LoginAttempts",
         "Webda/OAuthCode",
         "Webda/OAuthDeviceCode",
         "Webda/OAuthGrant",

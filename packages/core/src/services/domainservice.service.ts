@@ -186,6 +186,8 @@ export const INTERNAL_MODELS: readonly string[] = [
   "Webda/Ident",
   "Webda/RefreshToken",
   "Webda/RevokedAccess",
+  // Owned by @webda/auth
+  "Webda/LoginAttempts",
   // Owned by @webda/oauth
   "Webda/OAuthCode",
   "Webda/OAuthDeviceCode",

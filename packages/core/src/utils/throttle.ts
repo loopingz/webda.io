@@ -153,6 +153,42 @@ export function networkPrefix(ip: string | undefined, bits: number = 48): string
   return `${[...groups, ...last].slice(0, bits / 16).join(":")}::/${bits}`;
 }
 
+/**
+ * Return a count that is forgotten at the pace of `failedBeforeDelay` attempts per `lockout`
+ * @param entry - count and timestamp of the last counted attempt
+ * @param entry.count - attempts counted
+ * @param entry.at - timestamp of the last one
+ * @param params - throttle parameters
+ * @param now - clock
+ * @returns the count, less what was forgotten since the last attempt
+ */
+export function remainingAttempts(
+  entry: { count: number; at: number },
+  params: ThrottleParameters,
+  now: number
+): number {
+  const pace = (params.failedBeforeDelay ?? 5) / (params.lockout ?? 900000);
+  return Math.max(0, entry.count - (now - entry.at) * pace);
+}
+
+/**
+ * Check whether the next attempt comes too early, for a count that is forgotten over time ({@link remainingAttempts})
+ * @param entry - count and timestamp of the last counted attempt
+ * @param entry.count - attempts counted
+ * @param entry.at - timestamp of the last one
+ * @param params - throttle parameters
+ * @param now - clock
+ * @returns true while the next attempt must wait
+ */
+export function isAttemptDelayed(
+  entry: { count: number; at: number },
+  params: ThrottleParameters,
+  now: number
+): boolean {
+  // A count partly forgotten has not earned an attempt back yet
+  return entry.at + attemptDelay(Math.ceil(remainingAttempts(entry, params, now)), params) > now;
+}
+
 /** Count and timestamp of the last counted attempt of a key */
 interface LedgerEntry {
   /** Attempts counted */
@@ -192,18 +228,6 @@ export class AttemptLedger {
   }
 
   /**
-   * Return the count of a key, less what was forgotten since its last attempt
-   * @param entry - entry of the key
-   * @param params - throttle parameters
-   * @param now - clock
-   * @returns the count, 0 without entry
-   */
-  protected remaining(entry: LedgerEntry | undefined, params: ThrottleParameters, now: number): number {
-    const pace = (params.failedBeforeDelay ?? 5) / (params.lockout ?? 900000);
-    return entry ? Math.max(0, entry.count - (now - entry.at) * pace) : 0;
-  }
-
-  /**
    * Check whether an attempt would be refused, without counting it
    * @param key - counted key
    * @param params - throttle parameters
@@ -212,8 +236,7 @@ export class AttemptLedger {
    */
   isDelayed(key: string, params: ThrottleParameters = {}, now: number = Date.now()): boolean {
     const entry = this.entries.get(this.digest(key));
-    // A count partly forgotten has not earned an attempt back yet
-    return !!entry && entry.at + attemptDelay(Math.ceil(this.remaining(entry, params, now)), params) > now;
+    return !!entry && isAttemptDelayed(entry, params, now);
   }
 
   /**
@@ -234,7 +257,7 @@ export class AttemptLedger {
       this.entries.delete(this.entries.keys().next().value as string);
     }
     this.entries.set(id, {
-      count: this.remaining(entry, params, now) + 1,
+      count: (entry ? remainingAttempts(entry, params, now) : 0) + 1,
       at: now,
       previous: entry && { count: entry.count, at: entry.at }
     });

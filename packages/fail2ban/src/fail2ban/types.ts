@@ -1,8 +1,10 @@
 import { CacheStorage } from "@webda/cache";
-import { MemoryStore, Store, WebdaError, normalizeIp } from "@webda/core";
+import { MemoryStore, Store, WebdaError, isConditionFailure, normalizeIp } from "@webda/core";
 import type { IWebContext, OperationContext, OperationDefinition } from "@webda/core";
 import { useLog } from "@webda/workout";
 import { isIP } from "node:net";
+import { randomUUID } from "node:crypto";
+import { Fail2BanCounter } from "./fail2bancounter.model.js";
 import { Fail2BanEntry } from "./fail2banentry.model.js";
 
 /**
@@ -150,15 +152,18 @@ export interface Fail2BanStorage {
    * @param key - counter key
    * @param weight - amount to add: `0` reads the counter, a negative one gives strikes back
    * @param windowMs - window duration in milliseconds
+   * @param local - the counter is written by requests that did not fail: a shared storage may count them per process,
+   * to write nothing for a normal request
    * @returns updated strike count in the current window
    */
-  increment(key: string, weight: number, windowMs: number): Promise<number>;
+  increment(key: string, weight: number, windowMs: number, local?: boolean): Promise<number>;
 
   /**
    * Reset/delete a strike counter
    * @param key - counter key
+   * @param local - the value given to `increment`
    */
-  resetCounter(key: string): Promise<void>;
+  resetCounter(key: string, local?: boolean): Promise<void>;
 
   /**
    * Store a ban record
@@ -353,8 +358,16 @@ export class CacheFail2BanStorage implements Fail2BanStorage {
 const SET_BAN_ATTEMPTS = 5;
 
 /**
- * {@link Fail2BanStorage} keeping the bans in the store of {@link Fail2BanEntry}, shared by the instances and the
- * commands. The counters stay in the memory of each process
+ * Times a strike is added again when the counter is created, renewed or reset at the same time
+ */
+const COUNT_ATTEMPTS = 10;
+
+/**
+ * {@link Fail2BanStorage} keeping the bans in the store of {@link Fail2BanEntry} and the strikes in the one of
+ * {@link Fail2BanCounter}, shared by the instances and the commands
+ *
+ * There are `maxEntries` counters at most in the store. The strikes are counted in memory for the rules that count
+ * requests that did not fail, for a key whose slot is taken by another one, and while the store does not answer
  */
 export class StoreFail2BanStorage extends CacheFail2BanStorage {
   /** Time of the next removal of the expired bans */
@@ -363,6 +376,106 @@ export class StoreFail2BanStorage extends CacheFail2BanStorage {
   /** @override */
   isProcessLocal(): boolean {
     return Store.storeOf(Fail2BanEntry as any) instanceof MemoryStore;
+  }
+
+  /**
+   * Whether the strikes are only counted in this process, when the bans may be shared
+   * @returns true when `Webda/Fail2BanCounter` is in a store in memory
+   */
+  countsAlone(): boolean {
+    return Store.storeOf(Fail2BanCounter as any) instanceof MemoryStore;
+  }
+
+  /**
+   * Record of a counter: the same on every instance
+   * @param owner - digest of the counter key
+   * @returns reference of its slot
+   */
+  protected counterRef(owner: string): any {
+    const slot = parseInt(owner.slice(0, 12), 16) % Math.max(1, this.maxEntries);
+    return Fail2BanCounter.ref(`strikes-${slot}` as any);
+  }
+
+  /** @override */
+  async increment(key: string, weight: number, windowMs: number, local: boolean = false): Promise<number> {
+    if (!local) {
+      try {
+        const strikes = await this.incrementShared(await Fail2BanCounter.ownerOf(key), weight, windowMs);
+        if (strikes !== undefined) {
+          return strikes;
+        }
+      } catch (err) {
+        useLog("WARN", "Fail2Ban cannot count in the store, this instance counts alone", err);
+      }
+    }
+    return super.increment(key, weight, windowMs);
+  }
+
+  /**
+   * Add strikes to a counter of the store
+   * @param owner - digest of the counter key
+   * @param weight - amount to add, `0` only reads
+   * @param windowMs - window duration in milliseconds
+   * @returns the strikes in the current window, undefined when another counter has the slot
+   */
+  protected async incrementShared(owner: string, weight: number, windowMs: number): Promise<number | undefined> {
+    const ref = this.counterRef(owner);
+    for (let attempt = 0; attempt < COUNT_ATTEMPTS; attempt++) {
+      const counter: Fail2BanCounter | null | undefined = await ref.getOrNull();
+      const now = this.now();
+      const alive = !!counter && counter.expiresAt > now;
+      if (alive && counter.owner !== owner) {
+        return undefined;
+      }
+      if (weight === 0 || (!alive && weight < 0)) {
+        return alive ? counter.strikes : 0;
+      }
+      const started = { owner, period: randomUUID(), strikes: weight, expiresAt: now + windowMs };
+      try {
+        if (!counter) {
+          await this.removeExpired();
+          await ref.create(started);
+          return weight;
+        }
+        if (!alive) {
+          await ref.patch(started, "period", counter.period);
+          return weight;
+        }
+        const updated = await Fail2BanCounter.getRepository().incrementAttributes(
+          ref.getPrimaryKey(),
+          { strikes: weight } as any,
+          "period" as any,
+          counter.period as any
+        );
+        return updated?.strikes ?? (await ref.get()).strikes;
+      } catch (err) {
+        if (!isConditionFailure(err) && !WebdaError.isNotFound(err) && (counter || !(await ref.exists()))) {
+          throw err;
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /** @override */
+  async resetCounter(key: string, local: boolean = false): Promise<void> {
+    await super.resetCounter(key);
+    if (local) {
+      return;
+    }
+    try {
+      const owner = await Fail2BanCounter.ownerOf(key);
+      const ref = this.counterRef(owner);
+      const counter: Fail2BanCounter | null | undefined = await ref.getOrNull();
+      if (counter?.owner === owner) {
+        await Fail2BanCounter.getRepository().delete(ref.getPrimaryKey(), "period" as any, counter.period as any);
+      }
+    } catch (err) {
+      if (!isConditionFailure(err) && !WebdaError.isNotFound(err)) {
+        // The window ends by itself: the ban that follows does not wait for it
+        useLog("WARN", "Fail2Ban cannot reset a counter in the store", err);
+      }
+    }
   }
 
   /** @override */
@@ -435,7 +548,7 @@ export class StoreFail2BanStorage extends CacheFail2BanStorage {
   }
 
   /**
-   * Remove the expired bans from the store, at most once per `sweepIntervalMs`
+   * Remove the expired bans and counters from the store, at most once per `sweepIntervalMs`
    */
   protected async removeExpired(): Promise<void> {
     const now = this.now();
@@ -447,6 +560,9 @@ export class StoreFail2BanStorage extends CacheFail2BanStorage {
       for await (const { uuid, expiresAt } of Fail2BanEntry.iterate("expiresAt > 0 AND expiresAt <= ?", [now])) {
         // Not a ban that was renewed since the query
         await Fail2BanEntry.getRepository().delete(uuid as any, "expiresAt" as any, expiresAt as any);
+      }
+      for await (const { uuid, period } of Fail2BanCounter.iterate("expiresAt <= ?", [now])) {
+        await Fail2BanCounter.getRepository().delete(uuid as any, "period" as any, period as any);
       }
     } catch (err) {
       // An expired ban has no effect: the next removal takes it

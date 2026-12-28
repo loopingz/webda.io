@@ -2,6 +2,7 @@ import {
   Gauge,
   getMachineId,
   Inject,
+  JSONUtils,
   PubSubService,
   Route,
   Service,
@@ -10,8 +11,10 @@ import {
   useApplication,
   useCore,
   useCoreEvents,
+  useCrypto,
   WebContext
 } from "@webda/core";
+import { randomUUID } from "node:crypto";
 
 /**
  * Message going through our pub/sub
@@ -41,7 +44,40 @@ export interface ClusterMessage {
    * Type of event
    */
   type: "model" | "service" | "cluster" | "store";
+  /**
+   * Unique id of a signed message
+   */
+  id?: string;
 }
+
+/**
+ * What goes through the pub/sub
+ */
+export interface SignedClusterMessage {
+  /**
+   * The {@link ClusterMessage} in JSON: signed, and read, as this text
+   */
+  payload: string;
+  /**
+   * HMAC of the CryptoService
+   */
+  signature: string;
+}
+
+/**
+ * Start of what is signed: a signature made for something else is not one of a message
+ */
+const SIGNATURE_PURPOSE = "webda:ClusterService:message:1\n";
+
+/**
+ * Messages remembered to refuse them a second time
+ */
+const MAX_SEEN_MESSAGES = 50000;
+
+/**
+ * Milliseconds between two warnings of the same kind about the messages received
+ */
+const WARNING_INTERVAL = 60000;
 
 /**
  * Get an object by its own name
@@ -86,6 +122,26 @@ export class ClusterServiceParameters extends ServiceParameters {
    * @param params
    */
   unsyncCodeAlert?: boolean;
+  /**
+   * Milliseconds between the time of a message and the clock of the instance that receives it, before or after: a
+   * message outside is refused. It covers the difference between the clocks and the delay of the pub/sub
+   * @default 30000
+   * @minimum 1
+   */
+  messageWindow: number;
+  /**
+   * Other members known at most: the next ones are not listed, their events are still handled
+   * @default 1000
+   * @minimum 1
+   */
+  maxMembers: number;
+  /**
+   * Accept the messages without signature, and send messages that the instances that do not sign can read
+   *
+   * Only for a rolling update from such a version: whoever can publish on the pub/sub is trusted meanwhile
+   * @default false
+   */
+  acceptUnsigned: boolean;
 
   /**
    * Load parameters with their defaults
@@ -97,6 +153,9 @@ export class ClusterServiceParameters extends ServiceParameters {
     this.keepAlive ??= 30000;
     this.ttl ??= this.keepAlive * 2;
     this.pubsub ??= "PubSub";
+    this.messageWindow ??= 30000;
+    this.maxMembers ??= 1000;
+    this.acceptUnsigned ??= false;
     return this;
   }
 }
@@ -117,7 +176,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    * Pub sub
    */
   @Inject("params:pubsub", "PubSub")
-  pubSub: PubSubService<ClusterMessage>;
+  pubSub: PubSubService<SignedClusterMessage | ClusterMessage>;
 
   /**
    * If code is out of sync and warning has been displayed
@@ -184,13 +243,33 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    * Node data to send to other nodes
    */
   nodeData: any = {};
+  /**
+   * Time of the messages received inside the window, by id
+   */
+  protected seen: Map<string, number> = new Map();
+  /**
+   * The messages until this time are refused: some of them are not remembered anymore
+   */
+  protected seenUntil: number = 0;
+  /**
+   * When a warning about a message was last logged
+   */
+  protected warnings: Map<string, number> = new Map();
+
+  /**
+   * Get the current time
+   * @returns the milliseconds since the epoch
+   */
+  protected now(): number {
+    return Date.now();
+  }
 
   /**
    * Return cluster members including this node
    * @returns map of member IDs to their metadata and lastSeen timestamps
    */
   getMembers() {
-    return { ...this.members, [this.emitterId]: { lastSeen: Date.now(), ...this.nodeData } };
+    return { ...this.members, [this.emitterId]: { lastSeen: this.now(), ...this.nodeData } };
   }
 
   /**
@@ -208,6 +287,12 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    */
   async init() {
     await super.init();
+    if (this.parameters.acceptUnsigned) {
+      this.log(
+        "WARN",
+        "acceptUnsigned: whoever can publish on the pub/sub is trusted. Remove it once every instance signs its messages"
+      );
+    }
 
     this.models = useApplication().getModels();
     for (const i in this.models) {
@@ -316,7 +401,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    * Send a keep alive on pub/sub and remove any member that we haven't seen in the last 64s -> missed 2 ttl
    */
   async updateCluster(): Promise<void> {
-    let time = Date.now();
+    let time = this.now();
     await this.broadcast(() => this.getKeepAliveMessage(), true);
     // Clean members
     time -= this.parameters.ttl;
@@ -386,7 +471,16 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
       this.log("DEBUG", "Skip emitted message");
       return;
     }
-    await this.pubSub.sendMessage(<ClusterMessage>{ ...message, emitterId: this.emitterId, time: Date.now() });
+    const sent = <ClusterMessage>{ ...message, emitterId: this.emitterId, time: this.now(), id: randomUUID() };
+    // Like the pub/sub services do: an event can hold circular references
+    const payload = JSONUtils.stringify(sent, undefined, 0);
+    const signature = await useCrypto().hmac(SIGNATURE_PURPOSE + payload);
+    // An instance that does not know the signatures reads the message itself
+    await this.pubSub.sendMessage({
+      ...(this.parameters.acceptUnsigned ? JSON.parse(payload) : {}),
+      payload,
+      signature
+    });
   }
 
   /**
@@ -429,13 +523,118 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
   }
 
   /**
-   * Dispatch a message received from the pub/sub to the appropriate local emitter
+   * Log a warning about what was received, once in a while: anyone who can publish can send many messages
+   * @param warning - the warning, one of a few
+   * @param args - what to log with it
+   */
+  protected warnOnce(warning: string, ...args: unknown[]): void {
+    const now = this.now();
+    if (now - (this.warnings.get(warning) ?? -Infinity) >= WARNING_INTERVAL) {
+      this.warnings.set(warning, now);
+      this.log("WARN", warning, ...args);
+    }
+  }
+
+  /**
+   * Report a refused message
+   * @param reason - why it is refused
+   * @param args - what to log with it
+   * @returns undefined
+   */
+  protected refuse(reason: string, ...args: unknown[]): undefined {
+    this.warnOnce(`Ignore a message ${reason}`, ...args);
+    return undefined;
+  }
+
+  /**
+   * Check the signature of what the pub/sub gives, before anything else of it is read
    *
-   * Who can publish on the channel is trusted: only the shape of the message is checked, and that its event is one the
-   * members share.
+   * The key can be any one the CryptoService still accepts: the members do not rotate at the same time.
+   * @param received - what was received
+   * @returns the message, undefined when it is refused
+   */
+  protected async openMessage(received: SignedClusterMessage | ClusterMessage): Promise<ClusterMessage | undefined> {
+    const { payload, signature } = (received ?? {}) as SignedClusterMessage;
+    if (payload === undefined && signature === undefined) {
+      return this.parameters.acceptUnsigned
+        ? // Its id proves nothing: it must not take the place of a signed one
+          { ...(received as ClusterMessage), id: undefined }
+        : this.refuse("without signature");
+    }
+    if (typeof payload !== "string" || typeof signature !== "string") {
+      return this.refuse("with a wrong signature");
+    }
+    try {
+      if (!(await useCrypto().hmacVerify(SIGNATURE_PURPOSE + payload, signature))) {
+        return this.refuse("with a wrong signature");
+      }
+    } catch (err) {
+      return this.refuse("whose signature cannot be checked", err);
+    }
+    return JSON.parse(payload);
+  }
+
+  /**
+   * Check that a message is recent and received for the first time, and remember it
+   *
+   * When too many are remembered, the oldest is forgotten and every message until its time is refused: a message is
+   * never accepted twice.
+   * @param message - a message
+   * @returns whether it is accepted
+   */
+  protected isNew(message: ClusterMessage): boolean {
+    const { id, time } = message;
+    const now = this.now();
+    const oldest = now - this.parameters.messageWindow;
+    if (!(time >= oldest && time <= now + this.parameters.messageWindow)) {
+      // Without signature, the name of the instance proves nothing
+      const sender =
+        id === undefined ? [] : [`sent by ${message.emitterId}, ${time - now} ms from the clock of this one`];
+      this.refuse("too old, or from an instance whose clock is wrong", ...sender);
+      return false;
+    }
+    // A message without signature has no id
+    if (id === undefined) return true;
+    if (this.seen.has(id)) {
+      this.refuse("already received");
+      return false;
+    }
+    if (time <= this.seenUntil) {
+      this.refuse(`that may be already received: more than ${MAX_SEEN_MESSAGES} messages came in a short time`);
+      return false;
+    }
+    for (const [other, otherTime] of this.seen) {
+      if (otherTime >= oldest) {
+        if (this.seen.size < MAX_SEEN_MESSAGES) break;
+        this.seenUntil = Math.max(this.seenUntil, otherTime);
+      }
+      this.seen.delete(other);
+    }
+    this.seen.set(id, time);
+    return true;
+  }
+
+  /**
+   * Dispatch a message received from the pub/sub to the appropriate local emitter
+   * @param received - what was received: only a signed and recent message is handled, once
+   */
+  protected async handleMessage(received: SignedClusterMessage | ClusterMessage) {
+    const message = await this.openMessage(received);
+    if (!message) return;
+    try {
+      await this.dispatch(message);
+    } catch (err) {
+      // The pub/sub can deliver it again
+      this.seen.delete(message.id!);
+      throw err;
+    }
+  }
+
+  /**
+   * Handle a message whose signature is checked
    * @param message - incoming cluster message with type, emitter, and event data
    */
-  protected async handleMessage(message: ClusterMessage) {
+  protected async dispatch(message: ClusterMessage) {
     if (typeof message?.emitterId !== "string" || !message.emitterId) {
       this.log("WARN", "Ignore a message without emitter");
       return;
@@ -445,29 +644,30 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
       this.log("TRACE", "Skipping message: same emitter");
       return;
     }
-    // If member is unknown
-    if (!this.members[message.emitterId]) {
+    if (!this.isNew(message)) return;
+    if (this.members[message.emitterId]) {
+      // Update lastSeen
+      this.members[message.emitterId].lastSeen = this.now();
+    } else if (Object.keys(this.members).length >= this.parameters.maxMembers) {
+      // Its events are still handled
+      this.warnOnce("maxMembers is reached: a new member of the cluster is not added");
+    } else {
       this.log("INFO", `Add cluster member ${message.emitterId}`);
       this.metrics.members.inc();
-      this.members[message.emitterId] = { lastSeen: Date.now() };
+      this.members[message.emitterId] = { lastSeen: this.now() };
       this.broadcast(
         { type: "cluster", event: "ClusterService.MemberAdded", data: { emitterId: message.emitterId } },
         true
       );
-    } else {
-      // Update lastSeen
-      this.members[message.emitterId].lastSeen = Date.now();
     }
 
     const { type, event, emitter } = message;
-    // Skip if we are too old ?
-
     if (type === "cluster") {
       if (event === "ClusterService.MemberRemoved" && message.data?.emitterId === this.emitterId) {
         this.log("WARN", "Received a ClusterService.MemberRemoved for myself - sending a KeepAlive");
         this.updateCluster();
-      } else if (event === "ClusterService.MemberKeepAlive") {
-        this.members[message.emitterId] = { ...message.data, lastSeen: Date.now() };
+      } else if (event === "ClusterService.MemberKeepAlive" && this.members[message.emitterId]) {
+        this.members[message.emitterId] = { ...message.data, lastSeen: this.now() };
       }
       return;
     }

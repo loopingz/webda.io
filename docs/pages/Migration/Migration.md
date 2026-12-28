@@ -1399,6 +1399,12 @@ The [`InvitationService`](../Modules/runtime/InvitationService.md) changes:
   working, and its data moves to the binary with the next write of the data.
 - The `ClusterService` only forwards, and accepts, the events of the stores and those listed in `getClientEvents()`,
   that is static on a model.
+- The messages of the `ClusterService` are signed with the keys of the `CryptoService`, and ignored without a valid
+  signature: all the instances must share these keys, and their clocks must not differ by more than 30 seconds
+  (`messageWindow`). An instance that signs and one that does not cannot read each other. For a rolling update, set
+  `"acceptUnsigned": true` on the service: the instances then sign, but accept both forms and send messages that both
+  can read. Whoever can publish on the pub/sub is trusted meanwhile, and the service warns at the start. Remove the
+  parameter with the next deployment, once every instance signs: it will not be in the next major version.
 
 ## Password checks
 

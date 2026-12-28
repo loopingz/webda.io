@@ -202,7 +202,8 @@ export {
   ContentNotFoundError,
   ContentExistsError,
   ContentCredentialNotFoundError,
-  ContentStorageNotFoundError
+  ContentStorageNotFoundError,
+  JSONUtils
 } from "@webda/utils";
 export type { ContentBody, ContentPutOptions, ContentGetOptions, ContentInfo, ContentStorage } from "@webda/utils";
 export {

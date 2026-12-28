@@ -1,11 +1,13 @@
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
+import { randomUUID } from "node:crypto";
 import {
   CoreModel,
   installConfigurationFactories,
   PubSubService,
   Service,
   ServiceParameters,
+  useCrypto,
   useRouter,
   useService
 } from "@webda/core";
@@ -16,20 +18,24 @@ import { ClusterMessage, ClusterService, ClusterServiceParameters } from "./clus
  * Delivers every message to every subscriber, serialized as a real one does
  */
 class MemoryPubSub extends PubSubService<ClusterMessage> {
+  /** What was sent, once read */
   sent: ClusterMessage[] = [];
+  /** What was sent */
+  raw: any[] = [];
   subscribers: Set<(event: ClusterMessage) => Promise<void>> = new Set();
   rejects: ((reason: any) => void)[] = [];
   failure?: Error;
   failed: ClusterMessage[] = [];
 
   /** @override */
-  async sendMessage(event: ClusterMessage): Promise<void> {
+  async sendMessage(event: any): Promise<void> {
     if (this.failure) {
-      this.failed.push(event);
+      this.failed.push(JSON.parse(event.payload));
       throw this.failure;
     }
     const message = JSON.stringify(event);
-    this.sent.push(JSON.parse(message));
+    this.raw.push(JSON.parse(message));
+    this.sent.push(JSON.parse(event.payload));
     for (const subscriber of this.subscribers) await subscriber(JSON.parse(message));
   }
 
@@ -154,11 +160,78 @@ abstract class ClusterTest extends WebdaApplicationTest {
 
   /**
    * @param message - what a member called "remote" sends
+   * @returns the complete message
+   */
+  complete(message: Partial<ClusterMessage>): ClusterMessage {
+    return {
+      emitterId: "remote",
+      emitter: "",
+      time: this.cluster.now(),
+      id: randomUUID(),
+      data: {},
+      ...message
+    } as ClusterMessage;
+  }
+
+  /**
+   * @param message - what a member called "remote" sends
+   * @param key - the key to sign with, the current one by default
+   * @returns the signed message
+   */
+  async sign(message: any, key?: string): Promise<{ payload: string; signature: string }> {
+    const payload = JSON.stringify(message && this.complete(message));
+    return { payload, signature: await useCrypto().hmac(`webda:ClusterService:message:1\n${payload}`, key) };
+  }
+
+  /**
+   * @param message - what a member called "remote" sends, signed
    */
   async receive(message: Partial<ClusterMessage>): Promise<void> {
-    await this.cluster.handleMessage({ emitterId: "remote", emitter: "", time: Date.now(), data: {}, ...message });
+    await this.cluster.handleMessage(await this.sign(message));
+  }
+
+  /**
+   * @param run - what to run with the messages of the service recorded
+   * @returns the messages logged, with their level
+   */
+  async logged(run: () => Promise<any>): Promise<any[][]> {
+    const { log } = this.cluster;
+    const lines: any[][] = [];
+    this.cluster.log = (...args: any[]) => lines.push(args);
+    try {
+      await run();
+    } finally {
+      this.cluster.log = log;
+    }
+    return lines;
+  }
+
+  /**
+   * Record the updates that reach the listeners of a store
+   * @param run - what to run
+   * @returns the ids of the updated objects
+   */
+  async updates(run: () => Promise<any>): Promise<any[]> {
+    const received: any[] = [];
+    const store: any = useService("Models" as any);
+    const listener = (data: any) => received.push(data.id);
+    store.on("Store.Updated", listener);
+    try {
+      await run();
+    } finally {
+      store.removeListener("Store.Updated", listener);
+    }
+    return received;
   }
 }
+
+/** An update of a store */
+const update = (id: any = 1): Partial<ClusterMessage> => ({
+  type: "store",
+  emitter: "Models",
+  event: "Store.Updated",
+  data: { id }
+});
 
 @suite
 class ClusterServiceTest extends ClusterTest {
@@ -201,6 +274,9 @@ class ClusterServiceTest extends ClusterTest {
     this.cluster.members.lost = { lastSeen: 1 };
     this.pubSub.sent.length = 0;
     await this.cluster.updateCluster();
+    await until(() => this.pubSub.sent.some(m => m.event === "ClusterService.MemberRemoved"));
+    // Received by the other member, that sees this one again
+    await new Promise(resolve => setImmediate(resolve));
     assert.strictEqual(this.cluster.members.lost, undefined);
     assert.ok(this.cluster.members.other);
     assert.strictEqual(await gauge(), count - 1);
@@ -213,11 +289,10 @@ class ClusterServiceTest extends ClusterTest {
     this.other.members[emitterId].lastSeen = 1;
     this.pubSub.sent.length = 0;
     await this.other.updateCluster();
-    await until(() => this.other.members[emitterId] !== undefined);
-    assert.ok(
-      this.pubSub.sent.some(m => m.emitterId === emitterId && m.event === "ClusterService.MemberKeepAlive"),
-      "keep alive sent again"
+    await until(() =>
+      this.pubSub.sent.some(m => m.emitterId === emitterId && m.event === "ClusterService.MemberKeepAlive")
     );
+    assert.ok(this.other.members[emitterId]);
   }
 
   @test
@@ -310,22 +385,6 @@ class ClusterServiceTest extends ClusterTest {
       this.cluster.log = log;
       this.cluster.getParameters().unsyncCodeAlert = undefined;
     }
-  }
-
-  /**
-   * @param run - what to run with the messages of the service recorded
-   * @returns the messages logged, with their level
-   */
-  async logged(run: () => Promise<any>): Promise<any[][]> {
-    const { log } = this.cluster;
-    const lines: any[][] = [];
-    this.cluster.log = (...args: any[]) => lines.push(args);
-    try {
-      await run();
-    } finally {
-      this.cluster.log = log;
-    }
-    return lines;
   }
 
   @test
@@ -453,9 +512,7 @@ class ClusterServiceTest extends ClusterTest {
   async aMessageWithoutEmitterIsIgnored() {
     const members = Object.keys(this.cluster.members);
     const lines = await this.logged(async () => {
-      for (const message of [null, {}, { emitterId: "" }, { emitterId: 1 }, { emitterId: { id: "a" } }]) {
-        await this.cluster.handleMessage(message);
-      }
+      for (const emitterId of [null, undefined, "", 1, { id: "a" }] as any[]) await this.receive({ emitterId });
     });
     assert.deepStrictEqual(lines, Array(5).fill(["WARN", "Ignore a message without emitter"]));
     assert.deepStrictEqual(Object.keys(this.cluster.members), members);
@@ -485,7 +542,349 @@ class ClusterServiceTest extends ClusterTest {
   parameters() {
     const params = new ClusterServiceParameters().load();
     assert.deepStrictEqual([params.keepAlive, params.ttl, params.pubsub], [30000, 60000, "PubSub"]);
+    assert.deepStrictEqual([params.messageWindow, params.maxMembers, params.acceptUnsigned], [30000, 1000, false]);
     assert.strictEqual(new ClusterServiceParameters().load({ keepAlive: 10 }).ttl, 20);
+  }
+}
+
+@suite
+class ClusterSignatureTest extends ClusterTest {
+  /** The clock of the members */
+  time = Date.now();
+
+  members() {
+    return {
+      Cluster: { type: "Webda/ClusterService", keepAlive: 100000, maxMembers: 3 },
+      Other: { type: "Test/OtherMember", keepAlive: 100000 }
+    };
+  }
+
+  async beforeEach(): Promise<void> {
+    await super.beforeEach();
+    this.cluster.now = this.other.now = () => this.time;
+    for (const member of [this.cluster, this.other]) {
+      member.members = Object.create(null);
+      member.seen.clear();
+      member.seenUntil = 0;
+      member.warnings.clear();
+      Object.assign(member.getParameters(), { acceptUnsigned: false, messageWindow: 30000 });
+    }
+    await this.other.stop();
+    await this.settle();
+  }
+
+  /** Let the answers be sent, and forget them */
+  async settle(): Promise<void> {
+    await new Promise(resolve => setImmediate(resolve));
+    this.pubSub.sent.length = 0;
+    this.pubSub.raw.length = 0;
+  }
+
+  /**
+   * Check that nothing comes from messages
+   * @param messages - what is received
+   * @param warning - the only warning
+   */
+  async refused(messages: any[], warning: string): Promise<void> {
+    let lines: any[][] = [];
+    const known = Object.keys(this.cluster.members);
+    const received = await this.updates(async () => {
+      lines = await this.logged(async () => {
+        for (const message of messages) await this.cluster.handleMessage(message);
+        await new Promise(resolve => setImmediate(resolve));
+      });
+    });
+    assert.deepStrictEqual(received, []);
+    assert.deepStrictEqual(Object.keys(this.cluster.members), known);
+    assert.deepStrictEqual(this.pubSub.sent, [], "no answer");
+    assert.deepStrictEqual(
+      lines.map(([level, message]) => [level, message]),
+      [["WARN", warning]]
+    );
+  }
+
+  @test
+  async whatIsSentIsSigned() {
+    await this.other.updateCluster();
+    const [message] = this.pubSub.raw;
+    assert.deepStrictEqual(Object.keys(message).sort(), ["payload", "signature"]);
+    assert.ok(await useCrypto().hmacVerify(`webda:ClusterService:message:1\n${message.payload}`, message.signature));
+    assert.ok(this.cluster.members.other);
+  }
+
+  @test
+  async aStrangerIsNotHeard() {
+    await this.refused(
+      [
+        null,
+        undefined,
+        {},
+        "a",
+        ...Array.from({ length: 50 }, (_, i) => this.complete({ ...update(), emitterId: `m${i}` }))
+      ],
+      "Ignore a message without signature"
+    );
+    const { emitterId } = this.cluster;
+    this.cluster.warnings.clear();
+    const removed = { type: "cluster", event: "ClusterService.MemberRemoved", data: { emitterId } } as const;
+    await this.refused(Array(50).fill(this.complete(removed)), "Ignore a message without signature");
+  }
+
+  @test
+  async everyFieldIsSigned() {
+    const signed = await this.sign(update());
+    const { payload, signature } = signed;
+    const message = JSON.parse(payload);
+    const changed = Object.entries({
+      type: "service",
+      event: "Store.Deleted",
+      emitter: "Other",
+      emitterId: "another",
+      time: message.time + 1,
+      data: { id: 2 },
+      id: "another"
+    }).map(([field, value]) => ({ payload: JSON.stringify({ ...message, [field]: value }), signature }));
+    const [key, mac] = signature.split(".");
+    await this.refused(
+      [
+        ...changed,
+        { payload, signature: `${key}.${"0".repeat(64)}` },
+        { payload, signature: `unknown.${mac}` },
+        { payload, signature: "" },
+        { payload },
+        { signature },
+        { payload: message, signature },
+        { payload, signature: [signature] },
+        // Signed by the application, for something else
+        { payload, signature: await useCrypto().hmac(payload) }
+      ],
+      "Ignore a message with a wrong signature"
+    );
+    // The message itself, whatever is beside it
+    const received = await this.updates(() => this.cluster.handleMessage({ ...signed, ...update(3), emitterId: "x" }));
+    assert.deepStrictEqual(received, [1]);
+    assert.deepStrictEqual(Object.keys(this.cluster.members), ["remote"]);
+  }
+
+  @test
+  async aFailureOfTheCheckRefusesTheMessage() {
+    const crypto: any = useCrypto();
+    const message = await this.sign(update());
+    crypto.hmacVerify = async () => {
+      throw new Error("Registry lost");
+    };
+    try {
+      await this.refused([message], "Ignore a message whose signature cannot be checked");
+    } finally {
+      delete crypto.hmacVerify;
+    }
+  }
+
+  @test
+  async theKeysCanRotate() {
+    const crypto: any = useCrypto();
+    const { id } = await crypto.getCurrentKeys();
+    const before = await this.sign(update("before"));
+    const next = "zzzzzz";
+    crypto.keys[next] = { ...crypto.generateAsymetricKeys(), symetric: crypto.generateSymetricKey() };
+    crypto.current = next;
+    try {
+      // A member that has not rotated yet still signs with the previous key
+      const received = await this.updates(async () => {
+        await this.cluster.handleMessage(before);
+        await this.cluster.handleMessage(await this.sign(update("late"), id));
+        await this.receive(update("after"));
+      });
+      assert.deepStrictEqual(received, ["before", "late", "after"]);
+      const late = await this.sign(update("removed"), id);
+      const removed = crypto.keys[id];
+      delete crypto.keys[id];
+      await this.settle();
+      try {
+        await this.refused([late], "Ignore a message with a wrong signature");
+      } finally {
+        crypto.keys[id] = removed;
+      }
+    } finally {
+      crypto.current = id;
+      delete crypto.keys[next];
+    }
+  }
+
+  @test
+  async onlyARecentMessageIsHandled() {
+    const at = (offset: any) => this.sign({ ...update(offset), time: this.time + offset });
+    const received = await this.updates(async () => {
+      for (const offset of [-30000, 0, 30000]) await this.cluster.handleMessage(await at(offset));
+    });
+    assert.deepStrictEqual(received, [-30000, 0, 30000]);
+    await this.settle();
+    await this.refused(
+      [
+        await at(-30001),
+        await at(30001),
+        await this.sign({ ...update(), time: undefined }),
+        await this.sign({ ...update(), time: "now" })
+      ],
+      "Ignore a message too old, or from an instance whose clock is wrong"
+    );
+  }
+
+  @test
+  async theInstanceWithAWrongClockIsNamed() {
+    const wrong = { ...update(), emitterId: "late", time: this.time - 40000 };
+    const text = "Ignore a message too old, or from an instance whose clock is wrong";
+    const signed = await this.sign(wrong);
+    assert.deepStrictEqual(await this.logged(() => this.cluster.handleMessage(signed)), [
+      ["WARN", text, "sent by late, -40000 ms from the clock of this one"]
+    ]);
+    // Anyone can write a name without signature
+    this.cluster.warnings.clear();
+    this.cluster.getParameters().acceptUnsigned = true;
+    assert.deepStrictEqual(await this.logged(() => this.cluster.handleMessage(this.complete(wrong))), [["WARN", text]]);
+  }
+
+  @test
+  async aCircularEventIsSent() {
+    const data: any = { id: "circular" };
+    data.self = data;
+    for (const acceptUnsigned of [false, true]) {
+      this.cluster.getParameters().acceptUnsigned = acceptUnsigned;
+      await this.settle();
+      await this.cluster.sendMessage({ ...update(), data }, true);
+      const [{ payload, signature, ...message }] = this.pubSub.raw;
+      // The text that is sent is the one that is signed
+      assert.ok(await useCrypto().hmacVerify(`webda:ClusterService:message:1\n${payload}`, signature));
+      assert.deepStrictEqual(JSON.parse(payload).data, { id: "circular" });
+      assert.deepStrictEqual(message, acceptUnsigned ? JSON.parse(payload) : {});
+      this.other.members = {};
+      assert.deepStrictEqual(await this.updates(() => this.other.handleMessage({ payload, signature })), ["circular"]);
+    }
+  }
+
+  @test
+  async aMessageIsHandledOnce() {
+    const message = await this.sign(update());
+    const received = await this.updates(() =>
+      Promise.all([this.cluster.handleMessage(message), this.cluster.handleMessage(message)])
+    );
+    assert.deepStrictEqual(received, [1]);
+    await this.settle();
+    this.cluster.warnings.clear();
+    this.time += 30000;
+    await this.refused([message], "Ignore a message already received");
+    this.time += 1;
+    await this.refused([message], "Ignore a message too old, or from an instance whose clock is wrong");
+    // Nothing is remembered longer than needed
+    await this.receive(update());
+    assert.strictEqual(this.cluster.seen.size, 1);
+  }
+
+  @test
+  async aFailedMessageCanBeDeliveredAgain() {
+    const store: any = useService("Models" as any);
+    const message = await this.sign(update());
+    const failing = async () => {
+      throw new Error("Listener failed");
+    };
+    store.on("Store.Updated", failing);
+    try {
+      await assert.rejects(() => this.cluster.handleMessage(message), /Listener failed/);
+    } finally {
+      store.removeListener("Store.Updated", failing);
+    }
+    assert.deepStrictEqual(await this.updates(() => this.cluster.handleMessage(message)), [1]);
+    await this.settle();
+    await this.refused([message], "Ignore a message already received");
+  }
+
+  @test
+  async whatIsRememberedIsBounded() {
+    const { cluster } = this;
+    const first = await this.sign(update("first"));
+    await cluster.handleMessage(first);
+    this.time += 10;
+    for (let i = 0; i < 50000; i++) assert.ok(cluster.isNew({ id: `${i}`, time: this.time }));
+    assert.strictEqual(cluster.seen.size, 50000);
+    await this.settle();
+    // Forgotten, but still refused, like what is as old
+    const late = await this.sign({ ...update("late"), time: this.time - 10 });
+    await this.refused(
+      [first, late],
+      "Ignore a message that may be already received: more than 50000 messages came in a short time"
+    );
+    assert.deepStrictEqual(await this.updates(() => this.receive({ ...update("next"), time: this.time + 1 })), [
+      "next"
+    ]);
+    assert.strictEqual(cluster.seen.size, 50000);
+  }
+
+  @test
+  async theNumberOfMembersIsLimited() {
+    const lines = await this.logged(async () => {
+      const received = await this.updates(async () => {
+        for (let i = 0; i < 10; i++) {
+          await this.receive({ ...update(i), emitterId: `m${i}` });
+          await this.receive({ emitterId: `m${i}`, type: "cluster", event: "ClusterService.MemberKeepAlive" });
+        }
+      });
+      // An event of another instance is not lost
+      assert.deepStrictEqual(received, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    });
+    assert.deepStrictEqual(Object.keys(this.cluster.members), ["m0", "m1", "m2"]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(this.pubSub.sent.filter(m => m.event === "ClusterService.MemberAdded").length, 3);
+    const warning = "maxMembers is reached: a new member of the cluster is not added";
+    assert.deepStrictEqual(
+      lines.filter(([level]) => level === "WARN"),
+      [["WARN", warning]]
+    );
+    // Told again later
+    this.time += 60000;
+    const later = await this.logged(() => this.receive({ ...update(), emitterId: "m11" }));
+    assert.ok(later.some(([, message]) => message === warning));
+  }
+
+  @test
+  async aRollingUpdateAcceptsBothForms() {
+    this.cluster.getParameters().acceptUnsigned = true;
+    const received = await this.updates(async () => {
+      // As sent by an instance that does not sign
+      const { id, ...message } = this.complete(update("unsigned"));
+      await this.cluster.handleMessage(message);
+      await this.receive(update("signed"));
+    });
+    assert.deepStrictEqual(received, ["unsigned", "signed"]);
+    await this.settle();
+    // An id without signature is not remembered, and a wrong signature is not read as none
+    await this.cluster.handleMessage(this.complete({ ...update(), id: "unsigned" }));
+    assert.ok(!this.cluster.seen.has("unsigned"));
+    await this.refused(
+      [{ ...this.complete(update()), payload: "{}", signature: "a.b" }],
+      "Ignore a message with a wrong signature"
+    );
+    await this.refused(
+      [this.complete({ ...update(), time: this.time - 30001 })],
+      "Ignore a message too old, or from an instance whose clock is wrong"
+    );
+    // What it sends can be read by both
+    await this.settle();
+    await this.cluster.sendMessage(update("sent"), true);
+    const [{ payload, signature, ...message }] = this.pubSub.raw;
+    assert.deepStrictEqual(message, JSON.parse(payload));
+    assert.deepStrictEqual([message.emitterId, message.data], [this.cluster.emitterId, { id: "sent" }]);
+    assert.ok(signature);
+  }
+
+  @test
+  async theStartWarnsWhenUnsignedMessagesAreAccepted() {
+    for (const acceptUnsigned of [true, false]) {
+      const service: any = new ClusterService("Rolling", new ClusterServiceParameters().load({ acceptUnsigned }));
+      const lines: any[][] = [];
+      service.log = (...args: any[]) => lines.push(args);
+      await service.init();
+      assert.strictEqual(lines.filter(([level]) => level === "WARN").length, acceptUnsigned ? 1 : 0);
+    }
   }
 }
 
@@ -537,4 +936,4 @@ class ClusterServiceStopTest extends ClusterTest {
   }
 }
 
-export { ClusterServiceStopTest, ClusterServiceTest };
+export { ClusterServiceStopTest, ClusterServiceTest, ClusterSignatureTest };

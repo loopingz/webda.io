@@ -73,7 +73,8 @@ Nothing specific is needed in the application:
   enables the probe route of the `HttpServer`. It answers `200 {"status":"ok"}` once the application is ready,
   `503 {"status":"starting"}` before, `503 {"status":"unavailable"}` while a store or a service that protects the
   application [has failed to start](../Modules/core/Lifecycle.md#when-a-service-does-not-start), and
-  `503 {"status":"stopping"}` while the server drains. Another service that failed keeps `200`. The route is
+  `503 {"status":"stopping"}` while the server drains. Another service that failed keeps `200`. A service in a reduced
+  state adds `"degraded":true`, still with a `200`, and is named in the log. The route is
   answered before the routing and needs no authentication: the names of the failed services are only in the log, and in
   `failed` with `webda debug` or `healthDetails: true` (for a path that cannot be reached from outside). Set `healthPath`
   to `""` for a TCP probe instead: it does not see a service that failed.

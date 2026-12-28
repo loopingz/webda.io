@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import {
   authenticatedSession,
   Command,
   getKnownOperations,
   logOperationRules,
+  MemoryStore,
   OperationAuthorizer,
   OperationContext,
   OperationRule,
@@ -11,6 +13,7 @@ import {
   ServiceParameters,
   useCore,
   useCoreEvents,
+  useRegistry,
   verifyOperationRules,
   WebContext,
   WebdaError
@@ -73,7 +76,43 @@ function clearAllowedOperation(evt: { context: OperationContext; operationId: st
 /**
  * Repository events that trigger a rebuild
  */
-const RELOAD_EVENTS = ["Created", "Updated", "Patched", "Deleted"] as const;
+const RELOAD_EVENTS = ["Created", "Updated", "Patched", "PartialUpdated", "Deleted"] as const;
+
+/**
+ * Registry entry holding the version of the stored policies: a new random value after each change, so that two
+ * instances writing at the same moment always leave a value that no reader has seen
+ */
+export const IAM_VERSION_ENTRY = "iam:policies";
+
+/**
+ * Time after which a read of the version that has not answered no longer prevents the next one, in ms
+ */
+const CHECK_TIMEOUT = 30000;
+
+/**
+ * Longest wait of a call for the check of an instance that was suspended, in ms
+ */
+const RESUME_WAIT = 2000;
+
+/**
+ * Longest wait of an access to the version, in ms
+ */
+const VERSION_TIMEOUT = 5000;
+
+/**
+ * Interval between two reads of the policies while their version cannot be read, in ms
+ */
+const FALLBACK_INTERVAL = 30000;
+
+/**
+ * Events of the IAMService
+ */
+export type IAMEvents = {
+  /**
+   * The stored policies changed: the instances of a `ClusterService` read them again. It never carries a policy
+   */
+  PoliciesChanged: { emitterId?: string };
+};
 
 /**
  * Configuration parameters for IAMService
@@ -95,7 +134,7 @@ export class IAMServiceParameters extends ServiceParameters {
    */
   attachments: Record<string, string[]>;
   /**
-   * Debounce of a rebuild after a model change, in ms
+   * Delay of a rebuild after a model change, in ms: the changes made meanwhile share it
    *
    * @default 100
    */
@@ -106,6 +145,21 @@ export class IAMServiceParameters extends ServiceParameters {
    * @default 300
    */
   reloadInterval: number;
+  /**
+   * Interval between two reads of the version of the stored policies, in seconds; 0 disables
+   *
+   * The policies are read again when another instance changed them.
+   *
+   * @default 5
+   */
+  versionInterval: number;
+  /**
+   * How long the last policies are used while the store does not answer, in seconds. The operations in `scope` are then
+   * refused until it answers. It is never less than two intervals of the reads
+   *
+   * @default 300
+   */
+  maxStale: number;
 
   /**
    * @override
@@ -119,6 +173,8 @@ export class IAMServiceParameters extends ServiceParameters {
     this.attachments ??= {};
     this.reloadDelay ??= 100;
     this.reloadInterval ??= 300;
+    this.versionInterval ??= 5;
+    this.maxStale ??= 300;
     return this;
   }
 }
@@ -145,12 +201,35 @@ function frozenClone<T>(value: T): T {
   return freeze(clone);
 }
 
+/**
+ * Limit the wait of a promise
+ * @param promise - the promise
+ * @param delay - the longest wait, in ms
+ * @returns its result
+ * @throws an Error when it takes longer
+ */
+async function within<T>(promise: Promise<T>, delay: number): Promise<T> {
+  let timer: NodeJS.Timeout;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`No answer after ${delay}ms`)), delay);
+      })
+    ]);
+  } finally {
+    clearTimeout(timer!);
+  }
+}
+
 /** Result of a build of the policies */
 interface PolicyBuild {
   /** The engine */
   engine: PolicyEngine;
   /** Its stored policies */
   policies: PolicyDocument[];
+  /** True when the store holds policies or attachments, valid or not */
+  stored: boolean;
   /** What is not valid in the stored policies */
   faults: Error[];
 }
@@ -178,7 +257,7 @@ type IAMUserCache = { uuid: string; user: Promise<IAMRequestContext["user"] | un
  *
  * @WebdaModda
  */
-export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> extends Service<T> {
+export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> extends Service<T, IAMEvents> {
   /**
    * Current snapshot; undefined until init
    */
@@ -220,6 +299,78 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
    * Generation of the latest started rebuild: an older rebuild finishing late never replaces a newer snapshot
    */
   protected generation = 0;
+  /**
+   * Generation of the rebuild in force
+   */
+  protected installed = 0;
+  /**
+   * Version of the policies in force, undefined when none was ever published, null to read them again
+   */
+  protected version: string | undefined | null = null;
+  /**
+   * Changes made by this instance
+   */
+  protected changes = 0;
+  /**
+   * Last of these changes with a published version
+   */
+  protected publishedChanges = 0;
+  /**
+   * True when the models have a store
+   */
+  protected watching = false;
+  /**
+   * True when this store held policies or attachments at the last build
+   */
+  protected stored = false;
+  /**
+   * Version that the policies in force were compared to, null when it could not be read
+   */
+  protected knownVersion: string | undefined | null = null;
+  /**
+   * True when another version was read since: the policies in force are known to be old
+   */
+  protected outdated = false;
+  /**
+   * Start of the last build
+   */
+  protected rebuiltAt: number = 0;
+  /**
+   * Rebuild in progress
+   */
+  protected reloading?: Promise<void>;
+  /**
+   * Rebuild asked while another one is in progress
+   */
+  protected nextReload?: Promise<void>;
+  /**
+   * True while the version cannot be read
+   */
+  protected versionFailed = false;
+  /**
+   * Timer of the version checks
+   */
+  protected checkTimer?: NodeJS.Timeout;
+  /**
+   * Check in progress
+   */
+  protected checking?: { startedAt: number; done: Promise<void> };
+  /**
+   * When the last check was asked
+   */
+  protected checkedAt: number = 0;
+  /**
+   * Set while an instance that was suspended checks its policies: the calls wait for it
+   */
+  protected resuming?: Promise<void>;
+  /**
+   * Start of the last read that confirmed the policies in force
+   */
+  protected confirmedAt?: number;
+  /**
+   * What is already logged of the current failure of the store
+   */
+  protected outage?: "failing" | "expired";
   /**
    * True once stopped: the authorizer stays registered and refuses in-scope operations
    */
@@ -305,25 +456,50 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
   async init(): Promise<this> {
     await super.init();
     this.stopped = false;
+    this.checkedAt = this.now();
     // Nothing is marked before the policies are loaded, nor after stop (the engine is dropped)
     for (const event of ["Webda.OperationSuccess", "Webda.OperationFailure"] as const) {
       this.unsubscribers.push(useCoreEvents(event, clearAllowedOperation));
     }
     for (const model of [IAMPolicy, IAMPolicyAttachment]) {
       const repository: any = this.getPolicyRepository(model);
+      this.watching = true;
       for (const event of RELOAD_EVENTS) {
-        const listener = () => this.scheduleReload();
+        const listener = async (data?: { emitterId?: string }) => {
+          this.scheduleReload();
+          // Forwarded by another instance, which published it
+          if (!data?.emitterId) await this.publishVersion();
+        };
         repository.on(event, listener);
         this.unsubscribers.push(() => repository.off(event, listener));
       }
     }
     if (this.parameters.reloadInterval > 0) {
-      this.intervalTimer = setInterval(() => this.reload(), this.parameters.reloadInterval * 1000);
+      this.intervalTimer = setInterval(async () => {
+        await this.publishPending();
+        await this.reload();
+      }, this.parameters.reloadInterval * 1000);
       this.intervalTimer.unref?.();
     }
+    if (this.watching) {
+      const onChanged = ({ emitterId }: IAMEvents["PoliciesChanged"]) => {
+        if (emitterId) this.scheduleReload();
+      };
+      this.on("PoliciesChanged", onChanged);
+      this.unsubscribers.push(() => this.off("PoliciesChanged", onChanged));
+      if (this.parameters.versionInterval > 0) {
+        this.checkTimer = setInterval(() => this.check(), this.parameters.versionInterval * 1000);
+        this.checkTimer.unref?.();
+      }
+      this.checkRegistry();
+    }
     const generation = ++this.generation;
+    const startedAt = this.now();
+    let version: string | undefined | null;
     let built: PolicyBuild;
     try {
+      this.rebuiltAt = startedAt;
+      version = await this.tryReadVersion();
       built = await this.build();
     } catch (err) {
       useLog(
@@ -334,8 +510,13 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
       throw err;
     }
     // A rebuild started meanwhile wins, unless it has not finished yet
-    if (!this.stopped && (generation === this.generation || !this.engine)) {
+    if (!this.stopped && generation > this.installed) {
+      this.installed = generation;
       this.install(built);
+      this.version = version;
+      this.knownVersion = version;
+      this.outdated = false;
+      this.confirm(startedAt);
     }
     return this;
   }
@@ -417,6 +598,7 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
       const statements = this.correctStatements(policy, from, remove ? undefined : to, remove);
       if (apply) {
         await useRepository(IAMPolicy).patch(policy as any, { statements } as any);
+        await this.publishVersion();
         this.log("INFO", `Policy ${policy} corrected`);
         this.storedPolicies = (await this.build()).policies;
       } else {
@@ -498,13 +680,19 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
   async stop(): Promise<void> {
     this.stopped = true;
     clearTimeout(this.reloadTimer);
+    this.reloadTimer = undefined;
     clearInterval(this.intervalTimer);
+    clearInterval(this.checkTimer);
     this.unsubscribers.forEach(unsubscribe => unsubscribe());
     this.unsubscribers = [];
     // Drop the snapshot: a stopped service refuses, and an in-flight rebuild is discarded
-    this.generation++;
+    this.installed = ++this.generation;
     this.engine = undefined;
     this.limit = undefined;
+    this.version = null;
+    this.confirmedAt = undefined;
+    this.outage = undefined;
+    await this.publishPending();
     await super.stop();
   }
 
@@ -566,8 +754,18 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
     if (!this.isInScope(operationId) || context.isGlobalContext()) {
       return true;
     }
+    // The timers of a suspended process did not run
+    if (this.isCheckLate()) {
+      this.check();
+    }
+    if (this.resuming) {
+      await this.resuming;
+    }
     if (!this.engine) {
       return "IAM policies are not loaded";
+    }
+    if (this.isStale()) {
+      return "IAM policies are out of date: their store does not answer";
     }
     const request = await this.buildRequest(context, operationId, options);
     if (typeof request === "string") {
@@ -803,9 +1001,11 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
     // Before the stores are read: their failure does not stop the start, this does
     this.checkConfiguredDenies(this.configRows);
     const policies: PolicyDocument[] = [];
+    let stored = false;
     const faults: Error[] = [];
     const attachments: PolicyAttachment[] = attachmentsFromConfig(this.parameters.attachments);
     for await (const policy of this.getPolicyRepository(IAMPolicy).iterate("")) {
+      stored = true;
       const { name, description, statements } = policy;
       let rows: PolicyRow[];
       try {
@@ -830,6 +1030,7 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
       throw faults.find(err => err instanceof WebdaError.FatalInitError) ?? faults[0];
     }
     for await (const attachment of this.getPolicyRepository(IAMPolicyAttachment).iterate("")) {
+      stored = true;
       attachments.push({ principal: attachment.principal, policy: attachment.policy });
     }
     const rows = [...this.configRows, ...compilePolicies(policies)];
@@ -853,7 +1054,7 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
     }
     const kept = formerDenies(denies, rows);
     const engine = await PolicyEngine.build([...rows, ...kept.rows], [...links, ...kept.links]);
-    return { engine, policies, faults };
+    return { engine, policies, stored, faults };
   }
 
   /**
@@ -861,29 +1062,309 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
    * @param built - the build
    * @param built.engine - its engine
    * @param built.policies - its stored policies
+   * @param built.stored - true when the store holds any
    * @param built.faults - what is not valid
    */
-  protected install({ engine, policies, faults }: PolicyBuild): void {
+  protected install({ engine, policies, stored, faults }: PolicyBuild): void {
     this.limit = faults.length ? (this.limit ?? this.engine) : undefined;
     this.engine = engine;
     this.storedPolicies = policies;
+    this.stored = stored;
   }
 
   /**
-   * Rebuild the engine; keep the previous one when the rebuild fails (fail closed)
+   * Return the current time, in ms
+   * @returns the current time
+   */
+  protected now(): number {
+    return Date.now();
+  }
+
+  /**
+   * Return the time elapsed since a date
+   * @param since - the date, in ms
+   * @returns the time in ms, infinite when the clock went back
+   */
+  protected elapsed(since: number): number {
+    const elapsed = this.now() - since;
+    return elapsed < 0 ? Infinity : elapsed;
+  }
+
+  /**
+   * @override
+   */
+  getClusterEvents(): string[] {
+    return [...super.getClusterEvents(), "PoliciesChanged"];
+  }
+
+  /**
+   * Warn when the version of the policies cannot be shared: the `Registry` is in memory and the policies are not
+   */
+  protected checkRegistry(): void {
+    const registry = useCore().getModelStore("Webda/RegistryEntry");
+    if (registry instanceof MemoryStore && !(useCore().getModelStore(IAMPolicy) instanceof MemoryStore)) {
+      this.log(
+        "WARN",
+        `The store ${registry.getName()} of the RegistryEntry model is in memory: with several instances, a change of ` +
+          `the IAM policies is only seen by the others every reloadInterval (${this.parameters.reloadInterval}s)`
+      );
+    }
+  }
+
+  /**
+   * Read the version of the stored policies
+   * @returns the version, undefined when none was published
+   */
+  protected async readVersion(): Promise<string | undefined> {
+    if (!this.watching) {
+      return undefined;
+    }
+    return ((await useRegistry().ref(IAM_VERSION_ENTRY).getOrNull()) as any)?.version;
+  }
+
+  /**
+   * Read the version of the stored policies, if its store answers: the policies do not depend on it
+   * @returns the version, null when it cannot be read
+   */
+  protected async tryReadVersion(): Promise<string | undefined | null> {
+    try {
+      const version = await within(this.readVersion(), VERSION_TIMEOUT);
+      if (this.versionFailed) {
+        this.versionFailed = false;
+        this.log("INFO", "The version of the IAM policies can be read again");
+      }
+      return version;
+    } catch (err) {
+      if (!this.versionFailed && !this.stopped) {
+        this.versionFailed = true;
+        this.log(
+          "WARN",
+          `The version of the IAM policies cannot be read: they are read every ${FALLBACK_INTERVAL / 1000}s instead`,
+          err
+        );
+      }
+      return null;
+    }
+  }
+
+  /**
+   * Publish a new version of the stored policies, after a change: the other instances read them again
+   *
+   * A failure does not fail the change, which is already stored: it is logged, and tried again at the next check
+   */
+  protected async publishVersion(): Promise<void> {
+    const change = ++this.changes;
+    const publish = () => within(useRegistry().put(IAM_VERSION_ENTRY, { version: randomUUID() }), VERSION_TIMEOUT);
+    try {
+      // Another instance may create the entry at the same moment
+      await publish().catch(publish);
+    } catch (err) {
+      this.log("ERROR", "The change of the IAM policies could not be announced to the other instances", err);
+      return;
+    }
+    this.publishedChanges = Math.max(this.publishedChanges, change);
+    await this.emit("PoliciesChanged", {});
+  }
+
+  /**
+   * Publish a version when a previous change has none
+   */
+  protected async publishPending(): Promise<void> {
+    if (this.publishedChanges < this.changes) {
+      await this.publishVersion();
+    }
+  }
+
+  /**
+   * Whether the checks stopped running, as in a process that was suspended
+   * @returns true when the last one is older than two intervals
+   */
+  protected isCheckLate(): boolean {
+    const { versionInterval } = this.parameters;
+    return (
+      this.watching && !this.stopped && versionInterval > 0 && this.elapsed(this.checkedAt) > versionInterval * 2000
+    );
+  }
+
+  /**
+   * Return how long the policies are used without an answer of their store
+   * @returns the time in ms, infinite when they are never read again
+   */
+  protected getStaleLimit(): number {
+    const interval = this.parameters.versionInterval || this.parameters.reloadInterval;
+    return interval > 0 ? Math.max(this.parameters.maxStale, interval * 2) * 1000 : Infinity;
+  }
+
+  /**
+   * Whether the policies in force are too old to be used
+   * @returns true when their store has not confirmed them for `maxStale`, never when it held none and nothing changed
+   */
+  protected isStale(): boolean {
+    return (
+      (this.stored || this.outdated) &&
+      this.confirmedAt !== undefined &&
+      this.elapsed(this.confirmedAt) > this.getStaleLimit()
+    );
+  }
+
+  /**
+   * @override
+   */
+  isDegraded(): boolean {
+    return this.outage !== undefined || this.isStale();
+  }
+
+  /**
+   * Record that the store confirmed the policies in force
+   * @param startedAt - when the read started: a change made since may not be in it
+   */
+  protected confirm(startedAt: number): void {
+    // The previous date is after the current one when the clock went back
+    if (this.confirmedAt === undefined || startedAt > this.confirmedAt || this.confirmedAt > this.now()) {
+      this.confirmedAt = startedAt;
+    }
+    if (this.outage) {
+      this.outage = undefined;
+      this.log("INFO", "The store of the IAM policies answers again");
+    }
+  }
+
+  /**
+   * Log a failure of the store, once until it answers again
+   * @param err - the failure
+   */
+  protected storeFailed(err: unknown): void {
+    if (!this.outage) {
+      this.outage = "failing";
+      this.log(
+        "ERROR",
+        "IAM rebuild failed, keeping the previous policies" +
+          (this.stored || this.outdated ? ` for ${this.getStaleLimit() / 1000}s at most` : ": none was stored"),
+        err
+      );
+    }
+    this.reportStale();
+  }
+
+  /**
+   * Log, once, that the policies are too old to be used
+   */
+  protected reportStale(): void {
+    if (this.outage !== "expired" && this.isStale()) {
+      this.outage = "expired";
+      this.log("ERROR", "IAM policies are out of date: the operations in scope are refused until their store answers");
+    }
+  }
+
+  /**
+   * Read the version of the stored policies, and the policies when it changed
+   * @returns once done; a check already in progress is shared
+   */
+  protected check(): Promise<void> {
+    const late = this.isCheckLate();
+    this.checkedAt = this.now();
+    this.reportStale();
+    if (!this.checking || this.elapsed(this.checking.startedAt) >= CHECK_TIMEOUT) {
+      const checking = { startedAt: this.checkedAt, done: this.checkVersion(this.checkedAt) };
+      this.checking = checking;
+      checking.done.then(() => {
+        if (this.checking === checking) this.checking = undefined;
+      });
+    }
+    const { done } = this.checking;
+    if (late) {
+      const resuming = within(done, RESUME_WAIT)
+        .catch(() => useLog("WARN", "The check of the IAM policies is slow: the calls do not wait for it"))
+        .then(() => {
+          if (this.resuming === resuming) this.resuming = undefined;
+        });
+      this.resuming = resuming;
+    }
+    return done;
+  }
+
+  /**
+   * Do a check
+   * @param startedAt - when it started
+   */
+  protected async checkVersion(startedAt: number): Promise<void> {
+    await this.publishPending();
+    const version = await this.tryReadVersion();
+    if (this.stopped) {
+      return;
+    }
+    if (version === null) {
+      // The version only tells when to read the policies: without it, they are read at a slower pace
+      if (this.elapsed(this.rebuiltAt) >= Math.min(FALLBACK_INTERVAL, this.getStaleLimit() / 2)) {
+        await this.reload();
+      }
+    } else if (version === this.version) {
+      this.confirm(startedAt);
+    } else {
+      await this.reload();
+    }
+  }
+
+  /**
+   * Read the stored policies again and rebuild the engine, once at a time: the calls made meanwhile share the next one
+   * @returns once the policies read after this call are in force, or their failure is logged
+   */
+  reload(): Promise<void> {
+    if (!this.reloading) {
+      return this.startReload();
+    }
+    this.nextReload ??= within(this.reloading, CHECK_TIMEOUT)
+      .catch(() => useLog("WARN", "The store of the IAM policies is slow: they are read again"))
+      .then(() => {
+        this.nextReload = undefined;
+        return this.startReload();
+      });
+    return this.nextReload;
+  }
+
+  /**
+   * Start a rebuild
+   * @returns once done
+   */
+  protected startReload(): Promise<void> {
+    const reloading = this.rebuild().then(() => {
+      if (this.reloading === reloading) this.reloading = undefined;
+    });
+    this.reloading = reloading;
+    return reloading;
+  }
+
+  /**
+   * Rebuild the engine; keep the previous one when the rebuild fails, for `maxStale` when the store does not answer
    *
    * A stored policy that is not valid does not prevent the others from applying: until it is corrected, the changes can
    * only refuse more ({@link limit}). Without policies in force, nothing can bound them: the rebuild fails
    */
-  async reload(): Promise<void> {
+  protected async rebuild(): Promise<void> {
+    if (this.stopped) {
+      return;
+    }
     const generation = ++this.generation;
+    const startedAt = this.now();
+    this.rebuiltAt = startedAt;
+    // Read before the policies: a change made meanwhile has another version, and is read at the next check
+    const version = await this.tryReadVersion();
+    if (version !== null) {
+      this.outdated ||= this.knownVersion !== null && version !== this.knownVersion;
+      this.knownVersion = version;
+    }
     try {
       const built = await this.build(this.engine !== undefined);
       // Stopped or replaced meanwhile
-      if (generation !== this.generation || this.stopped) {
+      if (generation <= this.installed || this.stopped) {
         return;
       }
+      this.installed = generation;
       this.install(built);
+      this.version = version;
+      this.knownVersion = version;
+      this.outdated = false;
+      this.confirm(startedAt);
       for (const { message } of built.faults) {
         useLog(
           "ERROR",
@@ -893,16 +1374,30 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
       }
       logOperationRules(this.getPolicyRules(this.storedPolicies, true), useCore().getServices());
     } catch (err) {
-      useLog("ERROR", "IAM rebuild failed, keeping the previous policies", err);
+      if (generation <= this.installed || this.stopped) {
+        return;
+      }
+      if (err instanceof PolicyCompileError || err instanceof WebdaError.FatalInitError) {
+        // The store answered: nothing changes before the next version
+        this.version = version;
+        this.confirm(startedAt);
+        useLog("ERROR", "IAM rebuild failed, keeping the previous policies", err);
+      } else {
+        this.version = null;
+        this.storeFailed(err);
+      }
     }
   }
 
   /**
-   * Schedule a debounced rebuild
+   * Schedule a rebuild, shared by the changes made until it starts
    */
   protected scheduleReload(): void {
-    clearTimeout(this.reloadTimer);
-    this.reloadTimer = setTimeout(() => this.reload(), this.parameters.reloadDelay);
+    // Not put off by the next changes: a steady flow of them would prevent it
+    this.reloadTimer ??= setTimeout(() => {
+      this.reloadTimer = undefined;
+      return this.reload();
+    }, this.parameters.reloadDelay);
     this.reloadTimer.unref?.();
   }
 }

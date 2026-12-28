@@ -301,6 +301,8 @@ class ServiceTest extends WebdaApplicationTest {
   publicEvents() {
     const service = new FakeService("plop", { type: "FakeService" });
     assert.deepStrictEqual(service.getClientEvents(), []);
+    assert.deepStrictEqual(service.getClusterEvents(), []);
+    assert.strictEqual(service.isDegraded(), false);
     assert.deepStrictEqual(service.authorizeClientEvent("plop", undefined), false);
   }
 

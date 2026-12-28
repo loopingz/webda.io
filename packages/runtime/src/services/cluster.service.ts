@@ -345,10 +345,12 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
     if (type === "store") {
       return storeEvents;
     }
+    if (type === "model") {
+      return emitter?.getClientEvents?.() ?? [];
+    }
+    const events = new Set<string>([...(emitter?.getClientEvents?.() ?? []), ...(emitter?.getClusterEvents?.() ?? [])]);
     // Those of a store are sent once, as events of a store
-    return (emitter?.getClientEvents?.() ?? []).filter(
-      (event: string) => type === "model" || !storeEvents.includes(event)
-    );
+    return [...events].filter(event => !storeEvents.includes(event));
   }
 
   /**

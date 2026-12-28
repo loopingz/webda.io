@@ -66,6 +66,20 @@ class MemoryAtomicTest {
   }
 
   @test
+  async removeAttributeHonorsItsCondition() {
+    const repo = new MemoryRepository(Counter, ["uuid"], ":", new Map());
+    await repo.create(new Counter({ uuid: "c" } as any));
+    await repo.patch("c", { count: 2, nested: { n: 1 } } as any);
+    await assert.rejects(
+      () => repo.removeAttribute("c", "nested" as any, "count" as any, 1 as any),
+      /Condition failed/
+    );
+    assert.deepStrictEqual(((await repo.get("c")) as any).nested, { n: 1 });
+    await repo.removeAttribute("c", "nested" as any, "count" as any, 2 as any);
+    assert.notDeepStrictEqual(((await repo.get("c")) as any).nested, { n: 1 });
+  }
+
+  @test
   async storeSubclassAtomicOpsUseTheBackend() {
     const repo = new BackendRepository(Counter, ["uuid"], ":", new Map());
     await repo.create(new Counter({ uuid: "c" } as any));

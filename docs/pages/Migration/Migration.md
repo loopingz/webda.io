@@ -1247,6 +1247,25 @@ accepted: these clients resync at random times within the first interval after t
 to two resyncs per client and per day. See
 [What is kept of a deleted object](../Modules/offline/README.md#what-is-kept-of-a-deleted-object).
 
+## Binaries are served as downloads
+
+A binary that the framework sends itself (a binary service without download link, like a `FileBinary` without `url`:
+`GET /<models>/{uuid}/<attribute>` and `GET /<models>/{uuid}/<attribute>/{index}`) is now answered like the signed
+download links: `Content-Disposition: attachment` with the stored file name, `X-Content-Type-Options: nosniff` and
+`Content-Security-Policy: default-src 'none'; sandbox`, whatever its type. These headers were missing, and the stored
+content type was not sent either.
+
+A page that opened such a URL in a tab or in a frame to display an image or a PDF now gets a download. Embedding the
+URL as a resource (`<img>`, `<video>`, `<audio>`, `fetch`) still works. The signed links of GCS Storage and Azure now
+download the binary too, as the ones of S3Binary and `FileBinary` did.
+
+The content type is normalised (`video/webm;codecs=vp8,opus` becomes `video/webm; codecs="vp8,opus"`, a parameter that
+cannot be parsed is dropped). An upload or a challenge whose content type has no valid `type/subtype` is refused with a
+400, and a binary already stored with one is sent as `application/octet-stream`.
+
+A binary sent by the framework has no `Content-Length`: a client cannot display the progress of the download. The size
+stored with a binary is the one of its content, no longer the announced one. See [Binary](../Concepts/Services/Binary.md#downloads).
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

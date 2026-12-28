@@ -163,7 +163,11 @@ class ProxyFramingTest extends WebdaApplicationTest {
           { ...headers, ":method": method, ":path": path },
           { endStream: body === undefined }
         );
-        stream.on("response", answer => resolve(answer[":status"]!)).on("error", reject);
+        let status = 0;
+        stream
+          .on("response", answer => (status = answer[":status"]!))
+          .on("end", () => resolve(status))
+          .on("error", reject);
         stream.resume();
         if (body !== undefined) stream.end(body);
       });

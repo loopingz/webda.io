@@ -73,7 +73,7 @@ URLs is `X-Forwarded-Port`, then the port of `X-Forwarded-Host`, then the defaul
 | `connectionTimeout` | 300000 | Milliseconds a connection can stay without a byte received or sent, with a request in progress or not; 0 removes the limit |
 | `upgradeTimeout` | 10000 | Milliseconds to answer a protocol upgrade (WebSocket); 0 removes the limit |
 | `maxConcurrentStreams` | 100 | Requests a client can keep open on one HTTP/2 connection |
-| `maxRequestsPerSocket` | no limit | Requests served on one HTTP/1 connection |
+| `maxRequestsPerSocket` | 10000 | Requests served on one HTTP/1 connection before it is closed; 0 removes the limit |
 | `maxConnections` | no limit | Connections accepted at the same time |
 
 The size and the number of the headers of a request are limited by Node.js (16 KiB and 2000 headers).
@@ -81,6 +81,10 @@ The size and the number of the headers of a request are limited by Node.js (16 K
 `connectionTimeout` also closes a response that stays silent: a server-sent events stream or a long operation has to
 send a heartbeat more often than that, as most proxies already require. It does not apply to a connection once it is
 upgraded to a WebSocket. Set `keepAliveTimeout` above the idle timeout of the load balancer in front of the server.
+
+An HTTP/1 client can send requests without waiting for their answers (pipelining): they run one after the other. The
+server stops reading the connection while more than about 100 of them wait. The body of a request that is already
+answered can go on for 10 seconds: the connection is then closed, or the stream with HTTP/2.
 
 `maxConnections` has no default: the number of connections an instance can hold depends on its memory and its file
 descriptor limit, and a value set too low refuses legitimate clients. Set it, or let the load balancer limit the

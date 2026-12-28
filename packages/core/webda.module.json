@@ -1331,7 +1331,8 @@
             "type": "number"
           },
           "maxRequestsPerSocket": {
-            "description": "Requests served on one connection before it is closed (HTTP/1)",
+            "default": 10000,
+            "description": "Requests served on one connection before it is closed (HTTP/1); 0 removes the limit",
             "type": "number"
           },
           "onUnhandledRejection": {

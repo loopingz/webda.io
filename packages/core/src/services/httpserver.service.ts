@@ -48,6 +48,18 @@ const TLS_GATE_TIMEOUT = 30000;
 const CLOSE_DELAY = 1000;
 
 /**
+ * How long the body of an answered request can go on, in milliseconds
+ */
+const ANSWERED_BODY_DELAY = 10000;
+
+/**
+ * Pipelined requests that wait on a connection before the server stops reading it
+ *
+ * Node.js reads up to 64 KiB at once: the requests of the last block wait too, whatever their number.
+ */
+const MAX_WAITING_REQUESTS = 100;
+
+/**
  * A host name or an IP literal, with an optional port: nothing that would change the meaning of a URL built with it
  */
 const HOST = /^(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::(\d{1,5}))?$/i;
@@ -184,9 +196,9 @@ export class HttpServerParameters extends ServiceParameters {
    */
   maxConnections?: number;
   /**
-   * Requests served on one connection before it is closed (HTTP/1)
+   * Requests served on one connection before it is closed (HTTP/1); 0 removes the limit
    *
-   * @default 0 (no limit)
+   * @default 10000
    */
   maxRequestsPerSocket?: number;
   /**
@@ -316,6 +328,7 @@ export class HttpServerParameters extends ServiceParameters {
     this.connectionTimeout ??= 300000;
     this.upgradeTimeout ??= 10000;
     this.maxConcurrentStreams ??= 100;
+    this.maxRequestsPerSocket ??= 10000;
     this.onUnhandledRejection ??= "log";
     return this;
   }
@@ -387,6 +400,14 @@ export class HttpServer<
    * Last response of each HTTP/1 connection
    */
   private lastResponses = new WeakMap<Socket, ServerResponse>();
+  /**
+   * Requests that wait for their turn on each HTTP/1 connection: what lets each one go on
+   */
+  private waiting = new WeakMap<Socket, Set<() => void>>();
+  /**
+   * How long the body of an answered request can go on, in milliseconds
+   */
+  protected answeredBodyDelay = ANSWERED_BODY_DELAY;
   /**
    * Requests whose connection closes once they are answered
    */
@@ -481,22 +502,54 @@ export class HttpServer<
    *
    * Node.js emits the requests that a client pipelines at once, before the answer of the first one. When that answer
    * closes the connection the next requests must not run: their own answers could not be sent.
+   *
+   * The connection is not read while too many of its requests wait.
    * @param socket - the connection
    * @param previous - the response to wait for
    */
   private async waitResponse(socket: Socket, previous: ServerResponse): Promise<void> {
     this.inflight++;
+    const queue = this.waiting.get(socket) ?? this.createQueue(socket);
     await new Promise<void>(resolve => {
       const done = () => {
         previous.off("finish", done);
-        socket.off("close", done);
+        queue.delete(done);
+        if (queue.size === MAX_WAITING_REQUESTS - 1) {
+          socket.off("resume", this.holdSocket);
+          socket.resume();
+        }
         resolve();
       };
       previous.once("finish", done);
-      // The response is never sent when the connection closes before its turn
-      socket.once("close", done);
+      queue.add(done);
+      if (queue.size === MAX_WAITING_REQUESTS) {
+        // Node.js resumes the connection each time a request is read or answered
+        socket.on("resume", this.holdSocket);
+        socket.pause();
+      }
     });
     this.inflight--;
+  }
+
+  /**
+   * Listener of a connection that must not be read for now
+   * @param this - the connection
+   */
+  private holdSocket(this: Socket): void {
+    this.pause();
+  }
+
+  /**
+   * Create the queue of the requests that wait on a connection
+   * @param socket - the connection
+   * @returns the queue
+   */
+  private createQueue(socket: Socket): Set<() => void> {
+    const queue = new Set<() => void>();
+    this.waiting.set(socket, queue);
+    // One listener for all of them: a response is never sent when the connection closes before its turn
+    socket.once("close", () => queue.forEach(done => done()));
+    return queue;
   }
 
   /**
@@ -1276,7 +1329,8 @@ export class HttpServer<
   }
 
   /**
-   * Stop reading, past `requestLimit`, the body of an answered request that nobody read
+   * Stop reading the body of an answered request: past `requestLimit` when nobody read it, and after a short delay in
+   * all cases, for a client that sends it slowly not to hold its connection
    *
    * With HTTP/1 Node.js reads it to its end, to reach the next request of the connection: the connection is closed. With
    * HTTP/2 only the stream is.
@@ -1287,12 +1341,18 @@ export class HttpServer<
     const stream = req.httpVersionMajor === 2 ? (res as unknown as Http2ServerResponse).stream : undefined;
     // Before the listener of Node.js. An HTTP/2 response only finishes once its stream is closed
     (stream ?? res).prependOnceListener?.("finish", () => {
-      if (req.complete || req.readableFlowing !== null || this.abandoned.has(req)) return;
+      if (req.complete || this.abandoned.has(req)) return;
+      const isRead = req.readableFlowing !== null;
+      const timer = setTimeout(() => {
+        // Received since, even if the application did not read it all: the connection can serve the next request
+        if (stream || !req.complete) close();
+      }, this.answeredBodyDelay).unref();
+      const ended = () => clearTimeout(timer);
+      req.once("end", ended).once("close", ended);
       const limit = this.parameters.requestLimit!;
-      // Keeps Node.js from reading it
-      req.read(0);
       let total = 0;
       const close = () => {
+        ended();
         req.off("data", count).pause();
         if (stream) {
           this.closeStream(stream);
@@ -1304,6 +1364,9 @@ export class HttpServer<
         total += chunk.length;
         if (total > limit) close();
       };
+      if (isRead) return;
+      // Keeps Node.js from reading it
+      req.read(0);
       if (Number(req.headers["content-length"]) > limit) {
         close();
       } else {

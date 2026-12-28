@@ -2408,6 +2408,252 @@ class HttpServerTest extends WebdaApplicationTest {
     }
   }
 
+  /**
+   * Add a route whose first request waits for a gate, and count what reaches the server
+   * @returns the counters and the gate
+   */
+  protected addGatedRoute() {
+    const state = {
+      received: 0,
+      started: [] as string[],
+      sockets: new Set<net.Socket>(),
+      closeListeners: 0,
+      open: () => {}
+    };
+    const gate = new Promise<void>(resolve => (state.open = resolve));
+    useRouter().addRouteToRouter("/test-gated/{id}", {
+      methods: ["GET"],
+      executor: "TestRoute",
+      _method: async (ctx: WebContext) => {
+        state.started.push(ctx.getParameters().id);
+        if (state.started.length === 1) await gate;
+        ctx.write(`<${ctx.getParameters().id}>`);
+      }
+    });
+    const onRequest = (this.server as any).onRequest;
+    (this.server as any).onRequest = function count(req: http.IncomingMessage, res: http.ServerResponse) {
+      if (req.url!.startsWith("/test-gated/")) {
+        state.received++;
+        state.sockets.add(req.socket);
+      }
+      onRequest.call(this, req, res);
+      state.closeListeners = Math.max(state.closeListeners, req.socket.listenerCount("close"));
+    };
+    return state;
+  }
+
+  @test
+  async pipelinedRequestsWaitInALimitedNumber() {
+    const state = this.addGatedRoute();
+    const port = await this.startServer();
+    const count = 6000;
+    const requests = Array.from({ length: count }, (_, i) => `GET /test-gated/${i} HTTP/1.1\r\nHost: a\r\n\r\n`);
+    // What Node.js reads at once, with the shortest of these requests
+    const block = Math.ceil(65536 / requests[0].length);
+    const queued = () => (this.server as any).waiting.get([...state.sockets][0])?.size ?? 0;
+    let received = "";
+    const socket = net.connect(port, "127.0.0.1", () => socket.write(requests.join("")));
+    socket.on("data", chunk => (received += chunk));
+    socket.on("error", () => {});
+    try {
+      await vi.waitFor(() => assert.ok(queued() >= 100), { timeout: 10000 });
+      // The server goes on with the other connections meanwhile, and reads nothing more from this one
+      for (let i = 0; i < 20; i++) {
+        assert.match(await rawRequest(port, rawGet("GET /nonexistent-xyz")), /^HTTP\/1\.1 404 /);
+      }
+      assert.ok(state.received <= 101 + block, `${state.received} requests read, a block holds ${block}`);
+      assert.deepStrictEqual(state.started, ["0"]);
+      state.open();
+      // Each one is answered, in order, on the same connection
+      const answered = () => [...received.matchAll(/<(\d+)>/g)].map(match => Number(match[1]));
+      await vi.waitFor(() => assert.ok(received.endsWith(`<${count - 1}>`) || answered().length === count), {
+        timeout: 30000,
+        interval: 200
+      });
+      assert.deepStrictEqual(
+        answered(),
+        requests.map((_, i) => i)
+      );
+      assert.strictEqual(state.sockets.size, 1);
+      assert.strictEqual(queued(), 0);
+      assert.ok(state.closeListeners < 10, `${state.closeListeners} close listeners`);
+      assert.strictEqual([...state.sockets][0].listenerCount("resume"), 1, "only the listener of Node.js is left");
+    } finally {
+      socket.destroy();
+    }
+  }
+
+  @test
+  async theRequestsThatWaitLeaveWithTheirClient() {
+    const state = this.addGatedRoute();
+    const port = await this.startServer();
+    const socket = net.connect(port, "127.0.0.1", () =>
+      socket.write("GET /test-gated/1 HTTP/1.1\r\nHost: a\r\n\r\n".repeat(50))
+    );
+    socket.on("error", () => {});
+    await vi.waitFor(() => assert.strictEqual((this.server as any).inflight, 50));
+    socket.destroy();
+    // Only the one that runs is left
+    await vi.waitFor(() => assert.strictEqual((this.server as any).inflight, 1));
+    state.open();
+    await vi.waitFor(() => assert.strictEqual((this.server as any).inflight, 0));
+    assert.deepStrictEqual(state.started, ["1"]);
+  }
+
+  @test
+  async http2RequestsRunInALimitedNumber() {
+    this.replaceServer({ h2c: true, maxConcurrentStreams: 5 });
+    let running = 0;
+    let most = 0;
+    let open!: () => void;
+    const gate = new Promise<void>(resolve => (open = resolve));
+    useRouter().addRouteToRouter("/test-running", {
+      methods: ["GET"],
+      executor: "TestRoute",
+      _method: async (ctx: WebContext) => {
+        most = Math.max(most, ++running);
+        await gate;
+        running--;
+        ctx.write("ok");
+      }
+    });
+    const client = http2.connect(`http://127.0.0.1:${await this.startServer()}`);
+    client.on("error", () => {});
+    try {
+      // Sent before the client knows the limit
+      const streams = Array.from({ length: 50 }, () => client.request({ ":path": "/test-running" }));
+      const closed = streams.map(stream => {
+        stream.on("error", () => {});
+        stream.resume();
+        return new Promise(resolve => stream.once("close", resolve));
+      });
+      await vi.waitFor(() => assert.strictEqual(running, 5));
+      open();
+      await Promise.all(closed);
+      assert.strictEqual(most, 5);
+    } finally {
+      client.destroy();
+    }
+  }
+
+  @test
+  async theBodyOfAnAnsweredRequestEnds() {
+    let bytes = 0;
+    useRouter().addRouteToRouter("/test-answered", {
+      methods: ["POST"],
+      executor: "TestRoute",
+      _method: async (ctx: WebContext) => {
+        // Read by the application, as a proxy does, and answered before its end
+        ctx
+          .getHttpContext()
+          .getRawStream()
+          .on("data", chunk => (bytes += chunk.length))
+          .on("error", () => {});
+        ctx.write("ok");
+      }
+    });
+    const start = async (params: any) => {
+      this.replaceServer(params);
+      (this.server as any).answeredBodyDelay = 100;
+      return this.startServer();
+    };
+    const port = await start({});
+    for (const [path, status] of [
+      ["/test-answered", 200],
+      ["/nonexistent-xyz", 404]
+    ]) {
+      const socket = net.connect(port, "127.0.0.1", () =>
+        socket.write(`POST ${path} HTTP/1.1\r\nHost: a\r\nContent-Length: 1000000\r\n\r\n`)
+      );
+      let answer = "";
+      socket.on("data", chunk => (answer += chunk));
+      socket.on("error", () => {});
+      const sending = setInterval(() => socket.writable && socket.write("a"), 10);
+      try {
+        await new Promise(resolve => socket.once("close", resolve));
+      } finally {
+        clearInterval(sending);
+      }
+      assert.match(answer, new RegExp(`^HTTP/1\\.1 ${status} `));
+    }
+    assert.ok(bytes > 0);
+    await this.server.stop();
+
+    const client = http2.connect(`http://127.0.0.1:${await start({ h2c: true })}`);
+    try {
+      for (const [path, status] of [
+        ["/test-answered", 200],
+        ["/nonexistent-xyz", 404]
+      ]) {
+        const stream = client.request({ ":method": "POST", ":path": path });
+        stream.on("error", () => {});
+        stream.resume();
+        const answer = new Promise<any>(resolve => stream.once("response", resolve));
+        const sending = setInterval(() => stream.writable && stream.write("a"), 10);
+        try {
+          assert.strictEqual((await answer)[":status"], status);
+          await new Promise(resolve => stream.once("close", resolve));
+        } finally {
+          clearInterval(sending);
+        }
+        assert.strictEqual(stream.rstCode, http2.constants.NGHTTP2_NO_ERROR);
+      }
+      // Only the stream is closed
+      assert.ok(!client.destroyed);
+    } finally {
+      client.destroy();
+    }
+  }
+
+  @test
+  async aBodyReceivedAfterTheAnswerButNotReadKeepsTheConnection() {
+    let request!: http.IncomingMessage;
+    this.server.registerRequestInterceptor((req, res) => {
+      if (req.url !== "/test-paused") return false;
+      request = req;
+      req.once("data", () => req.pause());
+      res.end("ok");
+      return true;
+    });
+    (this.server as any).answeredBodyDelay = 200;
+    const port = await this.startServer();
+    let answer = "";
+    const socket = net.connect(port, "127.0.0.1", () =>
+      socket.write("POST /test-paused HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\na")
+    );
+    socket.on("data", chunk => (answer += chunk));
+    try {
+      await vi.waitFor(() => assert.match(answer, /ok/));
+      const ended = vi.spyOn(request.socket, "end");
+      request.socket.resume();
+      socket.write("b");
+      await vi.waitFor(() => assert.ok(request.complete));
+      await new Promise(resolve => setTimeout(resolve, 400));
+      assert.strictEqual(ended.mock.calls.length, 0);
+      assert.ok(!request.socket.destroyed);
+    } finally {
+      socket.destroy();
+    }
+  }
+
+  @test
+  async aBodyThatEndsSoonAfterTheAnswerKeepsTheConnection() {
+    const port = await this.startServer();
+    const statuses: string[] = [];
+    const socket = net.connect(port, "127.0.0.1");
+    socket.on("data", chunk => statuses.push(...(String(chunk).match(/^HTTP\/1\.1 \d+/gm) ?? [])));
+    try {
+      for (let i = 1; i <= 2; i++) {
+        socket.write("POST /nonexistent-xyz HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\na");
+        await vi.waitFor(() => assert.strictEqual(statuses.length, i));
+        socket.write("b");
+      }
+      assert.deepStrictEqual(statuses, ["HTTP/1.1 404", "HTTP/1.1 404"]);
+    } finally {
+      socket.destroy();
+    }
+  }
+
   @test
   async serverLimitsFollowTheParameters() {
     await this.startServer();
@@ -2415,6 +2661,7 @@ class HttpServerTest extends WebdaApplicationTest {
     assert.strictEqual(server.timeout, 300000);
     assert.strictEqual(server.headersTimeout, 60000);
     assert.strictEqual(server.keepAliveTimeout, 5000);
+    assert.strictEqual(server.maxRequestsPerSocket, 10000);
     await this.server.stop();
 
     this.replaceServer({

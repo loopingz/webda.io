@@ -409,7 +409,7 @@ Two other effects of the decryption:
 
 - a `crypt:` value becomes a `SecretString`. A service that only accepts a text needs `scrypt:`, encrypted from `sencrypt:`;
 - a value encrypted with a key that the machine does not have stops the start: `Cannot decrypt the value at
-  services.Mailer.auth.pass with encrypter 'local'`. Encrypt it again with an encrypter that every machine can read.
+services.Mailer.auth.pass with encrypter 'local'`. Encrypt it again with an encrypter that every machine can read.
 
 ## Persistence file of a `MemoryStore`
 
@@ -420,7 +420,8 @@ you add a key to a file that is not encrypted, or start with the `.registry` fil
 the machine. A file that is not encrypted and holds no record, as `webda package` left, is accepted with a key.
 
 A key of an object can now hold any character: tabs and line breaks are escaped in the file. A file written before is read as it is;
-if a key with a line break was stored in it, the start fails and the error gives the number of the line.
+if a key with a line break was stored in it, the start fails and the error gives the number of the line. Keep a copy of the file
+before you upgrade: an earlier version does not find the objects whose key was escaped, a backslash included, and says nothing.
 
 `persistence.key` accepts a `SecretString`, and `webda config encrypt --check` reports a key that is not encrypted.
 

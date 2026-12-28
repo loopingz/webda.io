@@ -470,7 +470,8 @@ from the `Host` header of a request, which the caller chooses.
    **same origin** as an `authorized_uris` entry and a path equal to or below that entry's path
    (`https://app.example.com/after` allows `/after` and `/after/x`, not `/afterwards`); a path containing an encoded
    slash or backslash (`%2f`, `%5c`) or longer than 1024 characters is refused. Anything else redirects to `redirects.failure?reason=REDIRECT_NOT_ALLOWED`
-   without starting a login.
+   without starting a login. `&prompt=login` asks the provider for a new login (`OAuthServer` sends it): Google shows its
+   account chooser, it has no way to ask for the password.
 2. `GET <url>/callback?code=...&state=...` reads and clears that cookie (single use), compares the state in constant
    time, exchanges the code with the PKCE verifier and the `redirect_uri` of step 1 (an OpenID provider also checks
    the ID token `nonce`), and hands the identity to `Authentication.complete()`. It never answers an error: it
@@ -519,7 +520,8 @@ useService("google").on("GoogleAuth.Tokens", async ({ tokens, context }) => {
 ```
 
 **Writing a provider**: extend `OAuthProvider` and implement `providerName`,
-`getAuthorizationUrl({ state, redirectUri, scope, codeChallenge, codeChallengeMethod, nonce })`,
+`getAuthorizationUrl({ state, redirectUri, scope, codeChallenge, codeChallengeMethod, nonce, prompt })` (`prompt` is
+`"login"` when a new login is asked: pass it to the provider),
 `handleCallback({ code, redirectUri, codeVerifier, nonce })` (an OpenID provider must check the ID token `nonce`) and
 `handleToken({ token, tokens })`, both returning a `ResolvedIdentity`. The base class forces `identity.provider` to
 `providerName` (a provider cannot assert another provider's identity) and defaults `amr` to `["oauth"]`; override

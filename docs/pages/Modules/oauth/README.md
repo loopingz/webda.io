@@ -69,6 +69,92 @@ user that the server is not configured for this address and to contact its admin
 warning is logged at startup. Set `issuer` in every
 deployment; the access tokens then carry it as `iss` with the `at+jwt` type.
 
+## Authorization request
+
+### A new login: `prompt` and `max_age`
+
+`prompt` is a list of values separated by spaces, announced as `prompt_values_supported`:
+
+| Value                     | Effect                                                                                                       |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `none`                    | No page is shown: a code, `login_required` or `consent_required`. Refused with another value                 |
+| `login`, `select_account` | The user logs in again, whatever the age of the session, then sees the consent page: another user may log in |
+| `consent`                 | The consent page is shown, whatever was remembered                                                           |
+
+`max_age=<seconds>` asks for a login at most that old when the request starts; `max_age=0` is `prompt=login`. An unknown
+or repeated value answers `invalid_request`: the client would not know that it was ignored.
+
+For a new login the browser goes to `loginUrl` with `prompt=login` added. **Your login page must then log in a user who
+is already logged in**: a page that sends them back at once changes nothing. The routes of the OAuth providers of
+`@webda/auth` pass it on; Google has no way to ask for the password, it shows its account chooser. A user logged in as
+someone else must log out first to use an identity of another account.
+
+The time of the login is checked again when the consent page is read and when the decision is sent:
+`OAuth.Consent.Get` and `OAuth.Consent.Decide` answer `401` with the code `REAUTHENTICATION_REQUIRED` while the login is
+too old. The built-in page shows a link to sign in again, and never goes there by itself, so nothing loops. Handle this
+code in a consent page of your own.
+
+The access tokens carry the time of the login as `auth_time` (seconds), also after a refresh. Who holds the browser can
+remove `prompt` from the request: a client that relies on a recent login checks `auth_time`.
+
+### Errors and issuer
+
+The errors of an authorization request go to the redirect URI of the client only when it is trusted: a client of the
+configuration, a loopback address, or `prompt=none` for a client that the signed-in user accepted before. For the
+others, a registered client or one described by a metadata document, the server shows an error page: a link to your
+domain does not lead to a site chosen by a stranger ([RFC 9700 §4.11.2](https://www.rfc-editor.org/rfc/rfc9700#section-4.11.2)).
+
+Every authorization response, code or error, has `iss`, the `issuer` of the metadata
+([RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)): a client of several servers must compare it with the server it
+sent the user to.
+
+## Clients
+
+- **Configuration** (`clients`): the only ones shown as verified. The accepted attributes are `name`, `redirect_uris`,
+  `logo`, `client_uri`, `defaultScope`, `allowedScopes`, `defaultResource`, `resources`, `deviceFlow` and
+  `maxSessionAge`; the application does not start with another one. Every client is public and protected by PKCE: there
+  is no `client_secret`.
+- **Registered** (`registration`, RFC 7591) and **metadata documents** (`clientMetadataDocuments`, the `client_id` is the
+  https address of the document): the consent page says that they are not verified. `OAuth.Consent.Get` has
+  `client.verified: false`, and `client.published: true` for a document, with the host that publishes it in `client.host`.
+
+The redirect URIs of the last two are `https`, `http` on a loopback host, or a private-use scheme named after a domain
+(`com.example.app:/callback`, [RFC 8252 §7.1](https://www.rfc-editor.org/rfc/rfc8252#section-7.1)). `clientRedirectSchemes`
+lists the schemes without a dot accepted too. By default, those of the editors and terminals that existing MCP clients
+use: `cursor`, `kiro`, `trae`, `vscode`, `vscode-insiders`, `vscodium`, `warp`, `windsurf`, `windsurf-next`, `zed`. Your
+list replaces it. The redirect URIs of the configuration are not restricted.
+
+### Metadata documents
+
+Anyone can make the server read a document, so:
+
+| Parameter                   | Default | Limit                                                                                                        |
+| --------------------------- | ------- | ------------------------------------------------------------------------------------------------------------ |
+| `clientMetadataPorts`       | `[443]` | Ports of the documents. Add others for development and tests only                                            |
+| `clientMetadataRateLimit`   | 20      | Documents of unknown clients per client address (IPv6 /64) in the window                                     |
+| `clientMetadataRateWindow`  | 600     | Window (s)                                                                                                   |
+| `clientMetadataMaxRequests` | 20      | Documents of unknown clients read at the same time, all addresses together; an address has a quarter of them |
+| `clientMetadataHosts`       | `[]`    | Hosts of the documents, any public host when empty                                                           |
+
+A client read in the last `clientMetadataStaleTtl` seconds is not unknown: it does not count. The limits are kept in
+memory, per instance. Behind a reverse proxy, set the `trustedProxies` of the `HttpServer`, or every user shares one
+address.
+
+The token endpoint reads the document of a client only once the refresh token was found, and a revocation never does.
+While the host of a document does not answer (network error, `5xx`, `429`), a **refresh** is accepted from the last
+document read, up to `clientMetadataStaleTtl` seconds (24 hours) after it was read. This is safe because the refresh
+token is already bound to the client, and nothing of the document is used but the fact that the client exists. A host
+that answers that the document is gone (`404`, or anything that is not a valid document) ends the refreshes at once.
+Past the delay, or on an instance that never read the document, the answer is `503 temporarily_unavailable`: the client
+keeps its refresh token for later. A new authorization always needs the document, whose redirect URIs may have changed.
+
+## Logout
+
+`Auth.Logout` ends the session of the browser, and only it: the clients keep their access and refresh tokens, which are
+the point of `offline_access`. There is no `end_session` endpoint. To disconnect a client, the user (or your logout
+page) calls `OAuth.Revoke` with a `family` of `OAuth.Sessions` or with a `clientId`; a client disconnects itself with
+the revocation endpoint. To end every session and token of a user, call `revokeUser()` of the `TokenService`.
+
 ## Consent
 
 - A consent holds until its code is exchanged only if nothing changed since: when the tokens of the user were revoked

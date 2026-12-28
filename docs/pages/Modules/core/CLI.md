@@ -263,6 +263,8 @@ A command or an option of Webda 3 that was removed is answered with its replacem
 of the current folder, which runs its code. So Tab only completes in a folder where you already ran a `webda` command;
 it does nothing in a project you have just cloned or opened. The launcher keeps the list of these folders, as hashes of
 their paths, in `~/.local/state/webda/folders` (or `$XDG_STATE_HOME/webda/folders`): remove it to start over.
+A folder is known by its path: it stays in the list when you replace its content with another project. When the list cannot
+be written, in a read-only home for example, Tab never completes.
 
 ## Compile cache
 

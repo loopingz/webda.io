@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 /**
  * Get the file that tells a folder was used: outside of the folder, which could bring its own
@@ -16,7 +16,9 @@ import { dirname, join } from "node:path";
  */
 function getUsedMarker(folder: string, env: NodeJS.ProcessEnv): string {
   const name = createHash("sha256").update(realpathSync(folder)).digest("hex");
-  return join(env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "webda", "folders", name);
+  // A relative folder is ignored: the current project could bring it
+  const state = env.XDG_STATE_HOME;
+  return join(state && isAbsolute(state) ? state : join(homedir(), ".local", "state"), "webda", "folders", name);
 }
 
 /**

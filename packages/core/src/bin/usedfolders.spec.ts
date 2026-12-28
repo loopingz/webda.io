@@ -49,6 +49,15 @@ class UsedFoldersTest {
   }
 
   @test
+  ignoresARelativeStateFolder() {
+    // Relative to the current folder, a project could bring its own list
+    const app = join(this.root, "app");
+    markFolderUsed(app, { XDG_STATE_HOME: "state" });
+    assert.strictEqual(readdirSync(join(this.root, "home", ".local", "state", "webda", "folders")).length, 1);
+    assert.strictEqual(isFolderUsed(app, { XDG_STATE_HOME: "other" }), true);
+  }
+
+  @test
   neverFails() {
     // The state folder cannot be created, the folder does not exist
     writeFileSync(join(this.root, "state"), "");

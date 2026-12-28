@@ -3,6 +3,7 @@ import { GetObjectCommand, HeadObjectCommandOutput, PutObjectCommand, S3 } from 
 import { Upload } from "@aws-sdk/lib-storage";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
+  attachmentDisposition,
   BinaryFile,
   BinaryFileInfo,
   BinaryMap,
@@ -22,6 +23,7 @@ import {
   normalizeHashes,
   OperationContext,
   parseContentUrl,
+  safeMediaType,
   SecretString,
   toReadable,
   useModelId,
@@ -36,21 +38,14 @@ import type { CloudFormationContributor, CloudFormationDeployerInfo } from "./co
 /**
  * Build an RFC 6266 Content-Disposition header value for a file name
  *
- * The name is sent twice: a quoted ASCII fallback for old clients and an RFC 5987 UTF-8 `filename*`.
- * Quotes, backslashes and non-ASCII characters can neither break nor inject into the header (e.g. l'été "1".png)
+ * The name is encoded by {@link attachmentDisposition}: it can neither break nor inject into the header
  *
  * @param name - the file name
  * @param type - the disposition type
  * @returns the header value
  */
 export function contentDisposition(name?: string, type: "attachment" | "inline" = "attachment"): string {
-  if (!name) {
-    return type;
-  }
-  const fallback = name.replace(/[^\x20-\x7e]|["\\]/g, "_");
-  // encodeURIComponent keeps ' ( ) * which are not valid in an RFC 5987 value
-  const encoded = encodeURIComponent(name).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-  return `${type}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+  return attachmentDisposition(name).replace(/^attachment/, type);
 }
 
 /**
@@ -857,7 +852,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
     const params: any = {};
     params.Expires = expire; // A get should not take more than 30s
     params.ResponseContentDisposition = contentDisposition(binaryMap.name || binaryMap.originalname);
-    params.ResponseContentType = binaryMap.mimetype;
+    params.ResponseContentType = safeMediaType(binaryMap.mimetype);
 
     // Access-Control-Allow-Origin
     return this.getSignedUrl(this._getKey(binaryMap.hash), "getObject", params);

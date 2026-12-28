@@ -2,7 +2,6 @@ import * as fs from "fs";
 import { join, resolve, sep } from "path";
 import { Readable } from "stream";
 import {
-  binaryDownloadHeaders,
   BinaryFile,
   BinaryFileInfo,
   BinaryMap,
@@ -23,6 +22,8 @@ import {
   normalizeHashes,
   OperationContext,
   parseContentUrl,
+  safeMediaType,
+  streamBinary,
   useModel,
   useModelId,
   WebContext,
@@ -285,14 +286,7 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     } catch (err) {
       throw new WebdaError.Forbidden("Incorrect JWT");
     }
-    ctx.writeHead(200, binaryDownloadHeaders({ mimetype: ctx.parameter("content-type") }));
-    const map = await this.get({ hash } as BinaryMap);
-    // Fake a binary map for this case
-    return new Promise<void>(async (resolve, reject) => {
-      const stream = await ctx.getOutputStream();
-      stream.on("error", reject).on("finish", resolve);
-      map.pipe(stream);
-    });
+    await streamBinary(ctx, { mimetype: ctx.parameter("content-type") }, await this.get({ hash } as BinaryMap));
   }
 
   /**
@@ -339,7 +333,7 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
       map.hash,
       "GET",
       expires
-    )}&content-type=${encodeURIComponent(`${map.mimetype}`)}&content-disposition=attachment`;
+    )}&content-type=${encodeURIComponent(safeMediaType(map.mimetype))}&content-disposition=attachment`;
   }
 
   /**
@@ -443,7 +437,8 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     this._touch(this._getPath(hashes.hash, this.usageMarker(target)));
     await this.uploadSuccess(<any>object, target.attribute, {
       name: target.info.name,
-      size: target.info.size,
+      // The size of the stored content, not the announced one
+      size: fs.statSync(this._getPath(hashes.hash, "data")).size,
       mimetype: target.info.mimetype,
       metadata: target.info.metadata,
       hash: hashes.hash,
@@ -512,8 +507,7 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     const body = await ctx.getHttpContext().getRawBody(this.parameters.maxSize);
     const result = await new MemoryBinaryFile(body as any, {
       mimetype: (ctx.getHttpContext().getUniqueHeader("content-type") || "application/json").split(";")[0],
-      name: "",
-      size: parseInt(ctx.getHttpContext().getUniqueHeader("content-length"))
+      name: ""
     }).getHashes();
     if (ctx.parameter("hash") !== result.hash) {
       this.log("WARN", "Request hash differ", ctx.parameter("hash"), "!==", result.hash);

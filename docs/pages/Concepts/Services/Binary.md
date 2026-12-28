@@ -45,14 +45,20 @@ A pending S3 upload that is never completed is swept after `pendingTimeout` seco
 The content type and the file name of a binary are chosen by its uploader. A binary is therefore always served as a
 download, never as a document of the application:
 
-- a service with download links (S3Binary, GCS Storage, Azure, `FileBinary` with `url`) redirects to a signed link;
+- a service with download links (S3Binary, GCS Storage, Azure, `FileBinary` with `url`) redirects to a signed link,
+  which sets `Content-Disposition: attachment` and the content type;
 - otherwise the framework streams the content itself, with `Content-Disposition: attachment` and the stored file name
   (RFC 6266, with an ASCII fallback), `X-Content-Type-Options: nosniff` and
-  `Content-Security-Policy: default-src 'none'; sandbox`. A stored content type that is not a media type is sent as
-  `application/octet-stream`.
+  `Content-Security-Policy: default-src 'none'; sandbox`. There is no `Content-Length`: the response is chunked.
 
-`binaryDownloadHeaders({ mimetype, name, size })` from `@webda/core` builds these headers for an operation of yours
-that sends a stored binary.
+A content type that is not a media type (`type/subtype` with optional parameters, printable ASCII) is refused with a 400
+when a binary is uploaded or announced; one that is already stored is sent as `application/octet-stream`.
+
+`streamBinary(context, { mimetype, name }, content)` from `@webda/core` sends a stored binary this way from an operation
+of yours, and `binaryDownloadHeaders({ mimetype, name })` only builds the headers.
+
+The size stored with a binary is the one of its content, whatever the client announced. The exception is a new direct
+upload to GCS Storage: it is attached when it is announced, with the announced size.
 
 ## Deleting a model
 

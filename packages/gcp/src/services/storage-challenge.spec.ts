@@ -1,3 +1,5 @@
+import { Storage as GCS } from "@google-cloud/storage";
+import { generateKeyPairSync } from "node:crypto";
 import { MemoryBinaryFile, MemoryRepository, registerRepository, User } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test";
 import { suite, test } from "@webda/test";
@@ -19,6 +21,10 @@ class StorageChallengeTest extends WebdaApplicationTest {
    */
   objects: Map<string, any> = new Map();
   /**
+   * Object sizes, as the API returns them
+   */
+  sizes: Map<string, string> = new Map();
+  /**
    * Markers saved
    */
   saved: string[] = [];
@@ -26,6 +32,7 @@ class StorageChallengeTest extends WebdaApplicationTest {
   async beforeEach() {
     await super.beforeEach();
     this.objects = new Map();
+    this.sizes = new Map();
     this.saved = [];
     registerRepository(User as any, new MemoryRepository(User as any, ["uuid"]) as any);
     this.binary = this.registerService(
@@ -40,7 +47,7 @@ class StorageChallengeTest extends WebdaApplicationTest {
               if (!this.objects.has(key)) {
                 throw new Error("No such object");
               }
-              return [{ metadata: this.objects.get(key) }];
+              return [{ metadata: this.objects.get(key), size: this.sizes.get(key) }];
             },
             save: async (_content: string, options: any) => {
               this.saved.push(key);
@@ -80,7 +87,7 @@ class StorageChallengeTest extends WebdaApplicationTest {
       /hash and challenge/
     );
     const file = new MemoryBinaryFile(Buffer.from("unit"));
-    vi.spyOn(file, "getHashes").mockResolvedValue(undefined);
+    vi.spyOn(<any>this.binary, "verifiedHashes").mockResolvedValue(undefined);
     vi.spyOn(this.binary, "checkMap").mockImplementation(() => {});
     await assert.rejects(() => this.binary.store(new User(), "avatar", file), /no hash/);
   }
@@ -105,6 +112,53 @@ class StorageChallengeTest extends WebdaApplicationTest {
     assert.strictEqual(await this.binary.putRedirectUrl(holder, "images", info as any), undefined);
     assert.strictEqual(((await User.ref("gcs-holder").get()) as any).images.hash, file.hash);
     assert.deepStrictEqual(this.saved, [this.binary._getKey(file.hash, "@Webda~2FUser_images_gcs-holder")]);
+  }
+
+  /**
+   * Existing content is attached with its own size, whatever the client announced
+   */
+  @test
+  async attachedSizeIsTheSizeOfTheContent() {
+    const { file, info } = await this.file();
+    const key = this.binary._getKey(file.hash, "data");
+    this.objects.set(key, { proof: file.challenge });
+    this.sizes.set(key, "12");
+    const holder = await User.create({ uuid: "gcs-size" } as any);
+    assert.strictEqual(await this.binary.putRedirectUrl(holder, "images", { ...info, size: 3 } as any), undefined);
+    assert.strictEqual(((await User.ref("gcs-size").get()) as any).images.size, 12);
+  }
+
+  /**
+   * The content type and the name of a binary come from its uploader: a signed link always downloads it. The links
+   * are signed offline by the real client
+   */
+  @test
+  async signedLinkIsADownload() {
+    const { privateKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: "spki", format: "pem" },
+      privateKeyEncoding: { type: "pkcs8", format: "pem" }
+    });
+    const client = new GCS({ credentials: { client_email: "unit@test.webda.io", private_key: privateKey } });
+    vi.spyOn(this.binary, "getStorageBucket").mockImplementation(() => client.bucket(BUCKET));
+    for (const [map, type, disposition] of [
+      [
+        { name: `l'\u00e9t\u00e9".html`, mimetype: "text/html" },
+        "text/html",
+        `attachment; filename="l'_t__.html"; filename*=UTF-8''l%27%C3%A9t%C3%A9%22.html`
+      ],
+      [
+        { originalname: "o.png", mimetype: "text/plain;\u000ba=b" },
+        "application/octet-stream",
+        `attachment; filename="o.png"; filename*=UTF-8''o.png`
+      ],
+      [{}, "application/octet-stream", "attachment"]
+    ] as const) {
+      const link = await this.binary.getSignedUrlFromMap({ hash: "a1", ...map } as any, 60, undefined);
+      const query = new URL(link).searchParams;
+      assert.strictEqual(query.get("response-content-type"), type);
+      assert.strictEqual(query.get("response-content-disposition"), disposition);
+    }
   }
 
   @test

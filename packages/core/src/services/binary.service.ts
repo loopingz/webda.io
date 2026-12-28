@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as mime from "mime-types";
 import * as path from "path";
 import { Readable } from "stream";
+import { pipeline } from "stream/promises";
 import * as WebdaError from "../errors/errors.js";
 import { Service } from "./service.js";
 import { NotEnumerable, streamToBuffer, FileSize } from "@webda/utils";
@@ -214,12 +215,13 @@ export abstract class BinaryFile<T extends object = {}> implements BinaryFileInf
    * Compute the hashes from the content, whatever hash or challenge is already set
    *
    * The hash is the md5 of the bytes, the challenge the md5 of "WEBDA" followed by the bytes
-   * @returns the computed hash and challenge
+   * @returns the computed hash and challenge, and the number of bytes
    */
-  public async computeHashes(): Promise<{ hash: string; challenge: string }> {
+  public async computeHashes(): Promise<{ hash: string; challenge: string; size: number }> {
     // Using MD5 as S3 content verification use md5
     const hash = crypto.createHash("md5");
     const challenge = crypto.createHash("md5").update("WEBDA");
+    let size = 0;
     const stream = await this.get();
     await new Promise<void>((resolve, reject) => {
       stream.on("error", err => reject(err));
@@ -228,9 +230,10 @@ export abstract class BinaryFile<T extends object = {}> implements BinaryFileInf
         const buffer = Buffer.from(chunk);
         hash.update(buffer);
         challenge.update(buffer);
+        size += buffer.length;
       });
     });
-    return { hash: hash.digest("hex"), challenge: challenge.digest("hex") };
+    return { hash: hash.digest("hex"), challenge: challenge.digest("hex"), size };
   }
 
   /**
@@ -287,12 +290,12 @@ export class MemoryBinaryFile extends BinaryFile {
 
   /** Create a new MemoryBinaryFile
    * @param buffer - the binary content
-   * @param info - optional file information
+   * @param info - optional file information, its size is always the one of the content
    */
   constructor(buffer: Buffer | string, info: Partial<BinaryFileInfo> = {}) {
     super({
       ...info,
-      size: info.size || buffer.length,
+      size: Buffer.byteLength(buffer),
       name: info.name || "data.bin",
       mimetype: info.mimetype || "application/octet-stream"
     });
@@ -592,6 +595,7 @@ export class Binary<T extends object = {}> extends BinaryMap<T> {
       return; // already linked
     }
     checkUploadSize(service, body);
+    checkMimetype(body.mimetype);
     const url = await service.putRedirectUrl(parent.instance, parent.attribute, body, context);
     const md5 = Buffer.from(body.hash, "hex").toString("base64");
     return {
@@ -980,6 +984,7 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
       return; // dedup
     }
     checkUploadSize(service, body);
+    checkMimetype(body.mimetype);
     const url = await service.putRedirectUrl(parent.instance, parent.attribute, body, context);
     const md5 = Buffer.from(body.hash, "hex").toString("base64");
     return {
@@ -1211,10 +1216,45 @@ function checkUploadSize(service: { parameters?: { maxUploadSize?: number } }, b
 }
 
 /**
- * A media type with its parameters, as it can be sent in a `Content-Type` header
+ * A media type with its parameters (RFC 9110, section 8.3.1), limited to printable ASCII: the only white space is the
+ * space, and a quoted value holds no escape
  */
 const MEDIA_TYPE =
-  /^[A-Za-z0-9!#$&^_.+-]{1,127}\/[A-Za-z0-9!#$&^_.+-]{1,127}(?:\s*;\s*[A-Za-z0-9!#$&^_.+-]+=(?:[A-Za-z0-9!#$&^_.+-]+|"[\x20\x21\x23-\x5b\x5d-\x7e]*"))*$/;
+  /^[\w!#$%&'*+.^`|~-]+\/[\w!#$%&'*+.^`|~-]+(?: *; *[\w!#$%&'*+.^`|~-]+=(?:[\w!#$%&'*+.^`|~-]+|"[\x20\x21\x23-\x5b\x5d-\x7e]*"))*$/;
+
+/**
+ * Longest media type accepted, in characters
+ */
+const MAX_MEDIA_TYPE = 255;
+
+/**
+ * Whether a value is a media type that can be sent in a `Content-Type` header
+ * @param value - the value to check
+ * @returns true for a media type
+ */
+export function isMediaType(value: unknown): value is string {
+  return typeof value === "string" && value.length <= MAX_MEDIA_TYPE && MEDIA_TYPE.test(value);
+}
+
+/**
+ * The media type to serve a binary with
+ * @param value - the stored content type, chosen by the uploader
+ * @returns the value when it is a media type, `application/octet-stream` otherwise
+ */
+export function safeMediaType(value: unknown): string {
+  return isMediaType(value) ? value : "application/octet-stream";
+}
+
+/**
+ * Reject an announced content type that is not a media type. None (or an empty one: a browser that does not know the
+ * type of a file) is accepted
+ * @param mimetype - the announced content type
+ */
+function checkMimetype(mimetype: unknown): void {
+  if (mimetype !== undefined && mimetype !== null && mimetype !== "" && !isMediaType(mimetype)) {
+    throw new WebdaError.BadRequest("Invalid mimetype");
+  }
+}
 
 /**
  * Longest file name sent in a `Content-Disposition` header, in characters
@@ -1225,7 +1265,7 @@ const MAX_DISPOSITION_NAME = 255;
  * Build the `Content-Disposition` header of a download (RFC 6266) for a file name chosen by an uploader
  *
  * The name is sent twice: a quoted ASCII fallback for old clients and an RFC 5987 UTF-8 `filename*`. Control
- * characters are dropped, and quotes, backslashes, separators and non-ASCII characters never reach the quoted
+ * characters and the ones that reorder the displayed text are dropped, and quotes, backslashes, separators and non-ASCII characters never reach the quoted
  * form, so a name can neither end the header nor add a parameter to it
  * @param name - the file name, as stored with the binary
  * @returns the header value
@@ -1236,7 +1276,7 @@ export function attachmentDisposition(name?: unknown): string {
   }
   const clean = Array.from(
     name
-      .replace(/[\x00-\x1f\x7f]/g, "")
+      .replace(/[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
       // A lone surrogate has no UTF-8 form
       .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD")
   )
@@ -1257,58 +1297,51 @@ export function attachmentDisposition(name?: unknown): string {
  * The content type and the name were chosen by the uploader, and the response is served from the origin of the
  * application: the binary is always a download (`attachment`), its type is never guessed by the browser and, would
  * it still be opened as a document, it runs in a sandbox without any resource. A content type that is not a media
- * type is replaced by `application/octet-stream`.
+ * type is replaced by `application/octet-stream`. There is no `Content-Length`: the stored size may be the one the
+ * uploader announced, and a length that differs from the content corrupts the connection.
  * @param info - the stored binary information
  * @param info.mimetype - its content type
  * @param info.name - its file name
- * @param info.size - its size in bytes
  * @returns the headers
  */
-export function binaryDownloadHeaders(info: {
-  mimetype?: unknown;
-  name?: unknown;
-  size?: unknown;
-}): Record<string, string | number> {
-  const { mimetype, name, size } = info;
-  const headers: Record<string, string | number> = {
-    "Content-Type":
-      typeof mimetype === "string" && mimetype.length <= 255 && MEDIA_TYPE.test(mimetype)
-        ? mimetype
-        : "application/octet-stream",
-    "Content-Disposition": attachmentDisposition(name),
+export function binaryDownloadHeaders(info: { mimetype?: unknown; name?: unknown }): Record<string, string> {
+  return {
+    "Content-Type": safeMediaType(info.mimetype),
+    "Content-Disposition": attachmentDisposition(info.name),
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "default-src 'none'; sandbox"
   };
-  if (typeof size === "number" && Number.isSafeInteger(size) && size >= 0) {
-    headers["Content-Length"] = size;
-  }
-  return headers;
 }
 
 /**
  * Send a stored binary as the response of an operation: the download headers first, then the content
  *
  * The headers are flushed before the first byte: written to the response stream directly, the content would leave
- * with the default headers of the transport, without content type
+ * with the default headers of the transport, without content type. When the content cannot be read to its end the
+ * response is destroyed, so the client does not take a part for the whole
  * @param context - the operation context
  * @param info - the stored binary information
  * @param info.mimetype - its content type
  * @param info.name - its file name
- * @param info.size - its size in bytes
  * @param content - its content
  */
-async function streamBinary(
+export async function streamBinary(
   context: OperationContext,
-  info: { mimetype?: unknown; name?: unknown; size?: unknown },
+  info: { mimetype?: unknown; name?: unknown },
   content: Readable
 ): Promise<void> {
   context.writeHead(200, binaryDownloadHeaders(info));
+  // Without a listener, a read error raised while the headers are flushed stops the process: the pipeline reports it
+  content.on("error", () => {});
   const output = await context.getOutputStream();
-  await new Promise<void>((resolve, reject) => {
-    output.on("finish", resolve);
-    output.on("error", reject);
-    content.pipe(output);
-  });
+  try {
+    await pipeline(content, output);
+  } catch (err) {
+    // The client left before the end: there is nobody to answer
+    if (err?.code !== "ERR_STREAM_PREMATURE_CLOSE") {
+      throw err;
+    }
+  }
 }
 
 /** Parameters for BinaryService, defining model mappings and max upload size */
@@ -1798,7 +1831,8 @@ export abstract class BinaryService<
   /**
    * Hashes of a file to store, computed from its bytes: a hash or challenge set on the file is never trusted
    *
-   * A preset hash that differs from the content is rejected; the file then carries the computed values
+   * A preset hash that differs from the content is rejected; the file then carries the computed values, its size
+   * included
    * @param file - the file to store
    * @returns the computed hash and challenge
    */
@@ -1809,6 +1843,7 @@ export abstract class BinaryService<
     }
     file.hash = computed.hash;
     file.challenge = computed.challenge;
+    file.size = computed.size;
     return computed;
   }
 
@@ -1889,6 +1924,9 @@ export abstract class BinaryService<
     // object would learn it and could attach the binary to their own objects)
     const { challenge: _challenge, ...stored } = file;
     file = stored;
+    if (file.mimetype !== undefined) {
+      file.mimetype = safeMediaType(file.mimetype);
+    }
     // Persist the BinaryFileInfo on the parent model: collections (`BinariesImpl` and subclasses) append,
     // a single `Binary` is replaced.
     // The dedup runs on the stored value, re-loaded here: two concurrent uploads of the same hash on the same object
@@ -1976,11 +2014,11 @@ export abstract class BinaryService<
     if (contentType && !contentType.toLowerCase().startsWith("multipart/")) {
       mimetype ??= contentType;
     }
-    mimetype ??= "application/octet-stream";
+    checkMimetype(mimetype);
+    mimetype ||= "application/octet-stream";
     name ??= "data.bin";
     return new MemoryBinaryFile(buffer, {
       mimetype,
-      size,
       name: name,
       hash: crypto.createHash("md5").update(buffer).digest("hex"),
       // md5("WEBDA" || bytes): the bytes are hashed as is, not decoded as a string

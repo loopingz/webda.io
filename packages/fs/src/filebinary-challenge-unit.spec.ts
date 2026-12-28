@@ -3,6 +3,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import * as fs from "fs";
+import * as http from "http";
 import * as os from "os";
 import * as path from "path";
 import { PassThrough } from "stream";
@@ -282,6 +283,36 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     assert.strictEqual(await this.binary.getUsageCount(hash), 0);
   }
 
+  /**
+   * The size stored on the object is the one of the content, whatever the client announced: by proof of possession,
+   * and by upload
+   */
+  @test
+  async storedSizeIsTheSizeOfTheContent() {
+    const content = "content of known size";
+    const { hash } = await this.storedFor(content);
+    const { challenge } = await this.hashes(content);
+    for (const size of [3, 0, 500, undefined]) {
+      const holder = await ImageUser.create({ displayName: "holder" } as any);
+      const info: any = { hash, challenge, size, name: "h.txt", mimetype: "text/plain" };
+      assert.strictEqual(await this.binary.putRedirectUrl(holder, "images", info, await this.newContext()), undefined);
+      assert.strictEqual((await this.images(holder.getUUID()))[0].size, content.length, `${size}`);
+    }
+    const fresh = "content uploaded with another size";
+    const hashes = await this.hashes(fresh);
+    const user = await ImageUser.create({ displayName: "uploader" } as any);
+    const res = await this.binary.putRedirectUrl(
+      user,
+      "images",
+      { ...hashes, size: 3, name: "f.txt", mimetype: "text/plain" } as any,
+      await this.newContext()
+    );
+    const upload = await this.newContext(fresh);
+    upload.setParameters({ hash: hashes.hash, token: res.url.split("token=")[1] });
+    await this.binary.storeBinary(upload);
+    assert.strictEqual((await this.images(user.getUUID()))[0].size, fresh.length);
+  }
+
   @test
   async uploadAttachesAfterTheContentIsStored() {
     const user = await ImageUser.create({ displayName: "uploader" } as any);
@@ -444,10 +475,6 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     assert.strictEqual(ok.statusCode, 200);
   }
   /**
-   * Proofs written before every proof was computed by the service (`proof_<challenge>`) are ignored: a matching
-   * challenge gets an upload URL, nothing is attached
-   */
-  /**
    * A signed download link answers with the headers of every binary the framework sends itself; the content type
    * travels in the link, encoded, and one that is not a media type is served as bytes
    */
@@ -464,13 +491,18 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     for (const [sent, served] of [
       [query.get("content-type"), "image/svg+xml; charset=utf-8"],
       ["text/html\r\nSet-Cookie: a=b", "application/octet-stream"],
+      ["text/plain;\u000bfoo=bar", "application/octet-stream"],
       [undefined, "application/octet-stream"]
     ]) {
       const ctx: WebContext = await this.newContext();
       ctx.setParameters({ hash, token: query.get("token"), "content-type": sent });
       let headers: any;
       const out = Object.assign(new PassThrough(), {
-        writeHead: (_code: number, sentHeaders: any) => (headers = sentHeaders)
+        writeHead: (_code: number, sentHeaders: any) => {
+          // As the HTTP response does
+          Object.entries(sentHeaders).forEach(([name, value]) => http.validateHeaderValue(name, value as string));
+          headers = sentHeaders;
+        }
       });
       out.resume();
       (ctx as any)._stream = out;
@@ -529,7 +561,7 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
           headers["Content-Disposition"],
           `attachment; filename="page_.html"; filename*=UTF-8''page%22.html`
         );
-        assert.strictEqual(headers["Content-Length"], page.length);
+        assert.ok(!("Content-Length" in headers));
       }
     } finally {
       resolved.mockRestore();
@@ -537,6 +569,10 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     }
   }
 
+  /**
+   * Proofs written before every proof was computed by the service (`proof_<challenge>`) are ignored: a matching
+   * challenge gets an upload URL, nothing is attached
+   */
   @test
   async legacyProofIsIgnored() {
     const { hash } = await this.storedFor("legacy proof");

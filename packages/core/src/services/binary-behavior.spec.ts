@@ -5,10 +5,12 @@ import { EventEmitter } from "events";
 import { PassThrough, Readable } from "stream";
 import * as crypto from "crypto";
 import * as http from "http";
+import * as net from "net";
 import { WebdaApplicationTest } from "../test/index.js";
 import {
   attachmentDisposition,
   binaryDownloadHeaders,
+  isMediaType,
   Binary,
   BinariesImpl,
   BinariesItem,
@@ -1297,8 +1299,7 @@ class BinaryBehaviorTest extends WebdaApplicationTest {
         "Content-Type": "application/octet-stream",
         "Content-Disposition": "attachment",
         "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "default-src 'none'; sandbox",
-        "Content-Length": 3
+        "Content-Security-Policy": "default-src 'none'; sandbox"
       }
     ];
     const single = makeBinary(parent, service, { hash: "h1", size: 3, mimetype: undefined });
@@ -1339,7 +1340,7 @@ class BinaryBehaviorTest extends WebdaApplicationTest {
       assert.strictEqual(headers["Content-Type"], "text/html");
       assert.strictEqual(headers["X-Content-Type-Options"], "nosniff");
       assert.strictEqual(headers["Content-Security-Policy"], "default-src 'none'; sandbox");
-      assert.strictEqual(headers["Content-Length"], 18);
+      assert.ok(!("Content-Length" in headers));
       assert.strictEqual(
         headers["Content-Disposition"],
         `attachment; filename="a_bSet-Cookie: x=1<html>_.html"; ` +
@@ -1392,7 +1393,120 @@ class BinaryBehaviorTest extends WebdaApplicationTest {
           res.headers.get("content-disposition"),
           `attachment; filename="p.html"; filename*=UTF-8''p.html`
         );
-        assert.strictEqual(res.headers.get("content-length"), "18");
+        assert.strictEqual(res.headers.get("content-length"), null);
+      }
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+    }
+  }
+
+  /**
+   * A content that cannot be read to its end closes the connection, a client that leaves stops the reading: neither
+   * is taken for a complete download, neither stops the server
+   */
+  @test
+  async streamedBinaryInterrupted() {
+    const parent = { instance: makeFakeParent(), attribute: "image" };
+    let content: Readable;
+    const service = makeServiceStub({ get: sinon.stub().callsFake(async () => content) });
+    const outcomes: Promise<void>[] = [];
+    const server = http.createServer(async (req, res) => {
+      const ctx = new WebContext(new HttpContext("localhost", "GET", req.url), res);
+      await ctx.init();
+      const outcome = runWithContext(ctx, () =>
+        makeBinary(parent, service, { hash: "0a", size: 3, mimetype: "text/plain" }).download()
+      ) as Promise<void>;
+      outcome.catch(() => {});
+      outcomes.push(outcome);
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(server.address() as any).port}/`;
+    try {
+      content = Readable.from(
+        (async function* failing() {
+          yield Buffer.from("part");
+          throw new Error("disk failure");
+        })()
+      );
+      await assert.rejects(async () => (await fetch(url)).text());
+      await assert.rejects(outcomes[0], /disk failure/);
+
+      // Failed before the first byte
+      service.get = async () => {
+        content = new PassThrough();
+        content.destroy(new Error("open failure"));
+        return content;
+      };
+      await assert.rejects(async () => (await fetch(url)).text());
+      await assert.rejects(outcomes[1], /open failure/);
+
+      content = new PassThrough();
+      (content as PassThrough).write("part");
+      service.get = async () => content;
+      const abort = new AbortController();
+      const res = await fetch(url, { signal: abort.signal });
+      assert.strictEqual(res.status, 200);
+      abort.abort();
+      await outcomes[2];
+      assert.ok(content.destroyed);
+    } finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+  }
+
+  /**
+   * The size stored with a binary was announced by its uploader: it never frames the response. Whatever it says,
+   * the client receives one response holding the whole content
+   */
+  @test
+  async streamedBinaryIsNotFramedByTheStoredSize() {
+    const parent = { instance: makeFakeParent(), attribute: "image" };
+    const content = "abcHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    const service = makeServiceStub({ get: sinon.stub().callsFake(async () => Readable.from(Buffer.from(content))) });
+    const sizes = [3, 0, 500, content.length];
+    const server = http.createServer(async (req, res) => {
+      const ctx = new WebContext(new HttpContext("localhost", "GET", req.url), res);
+      await ctx.init();
+      const size = sizes[parseInt(req.url.substring(2))];
+      const info = { hash: "0a", size, mimetype: "text/plain", name: "p.txt" };
+      const many = makeBinaries(parent, service);
+      many.push(new BinariesItem(many, info as any));
+      await runWithContext(ctx, () =>
+        req.url.startsWith("/s") ? makeBinary(parent, service, info).download() : many.get(0)
+      );
+      if (!res.writableEnded) {
+        res.end();
+      }
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as any).port;
+    /**
+     * @param path - the request path
+     * @returns everything the server sends on one kept-alive connection for two requests
+     */
+    const raw = (path: string) =>
+      new Promise<string>((resolve, reject) => {
+        const socket = net.connect(port, "127.0.0.1");
+        let data = "";
+        socket.on("data", chunk => (data += chunk));
+        socket.on("error", reject);
+        socket.on("close", () => resolve(data));
+        socket.write(`GET ${path} HTTP/1.1\r\nHost: localhost\r\n\r\n`);
+        socket.write(`GET ${path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`);
+      });
+    try {
+      for (const kind of ["s", "m"]) {
+        for (let i = 0; i < sizes.length; i++) {
+          const res = await fetch(`http://127.0.0.1:${port}/${kind}${i}`);
+          assert.strictEqual(res.headers.get("content-length"), null);
+          assert.strictEqual(await res.text(), content, `size ${sizes[i]}`);
+          // Two requests, two responses with the protective headers: nothing of the content is read as a response
+          const wire = await raw(`/${kind}${i}`);
+          assert.strictEqual(wire.split("X-Content-Type-Options: nosniff").length - 1, 2, wire);
+          assert.strictEqual(wire.split("Transfer-Encoding: chunked").length - 1, 2, wire);
+          assert.ok(!/^Content-Length:/im.test(wire.split("\r\n\r\n")[0]), wire);
+        }
       }
     } finally {
       await new Promise(resolve => server.close(resolve));
@@ -1465,11 +1579,39 @@ class BinaryBehaviorTest extends WebdaApplicationTest {
     ]) {
       assert.strictEqual(type(invalid), "application/octet-stream", JSON.stringify(invalid));
     }
-    // Content length: only a size that is one
-    assert.strictEqual(binaryDownloadHeaders({ size: 0 })["Content-Length"], 0);
-    for (const size of [undefined, null, -1, 1.5, NaN, Infinity, "12", [12]]) {
-      assert.ok(!("Content-Length" in binaryDownloadHeaders({ size: size as any })), `${size}`);
+    // Every character a regular expression calls a space, and anything outside visible ASCII, is refused
+    for (const space of "\t\n\v\f\r\u00a0\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000\ufeff") {
+      for (const invalid of [`text/plain;${space}a=b`, `text/plain${space};a=b`, `text/plain; a="b${space}"`]) {
+        assert.strictEqual(type(invalid), "application/octet-stream", JSON.stringify(invalid));
+        assert.strictEqual(isMediaType(invalid), false);
+      }
     }
+    for (const invalid of [
+      "text/plain;\r\nfoo=bar",
+      "text/plain;\u2028a=b",
+      "text/plain ;\x0b a=b",
+      "text/pl\x7fain"
+    ]) {
+      assert.strictEqual(type(invalid), "application/octet-stream", JSON.stringify(invalid));
+    }
+    // What is sent is what Node accepts as a header value
+    const response = new http.ServerResponse(new http.IncomingMessage(null as any));
+    for (let code = 0; code < 0x3100; code++) {
+      const char = String.fromCharCode(code);
+      for (const [name, value] of Object.entries(
+        binaryDownloadHeaders({ mimetype: `text/plain;${char}a=b${char}`, name: `a${char}b` })
+      )) {
+        response.setHeader(name, value);
+        assert.ok(/^[\x20-\x7e]*$/.test(`${value}`), `${code} in ${name}`);
+      }
+    }
+    // The stored size never frames the response
+    assert.ok(!("Content-Length" in binaryDownloadHeaders({ size: 12 } as any)));
+    // Characters that reorder the displayed name are dropped
+    assert.strictEqual(
+      attachmentDisposition("\u202egnp.exe\u200e\u2066"),
+      `attachment; filename="gnp.exe"; filename*=UTF-8''gnp.exe`
+    );
     assert.deepStrictEqual(binaryDownloadHeaders({}), {
       "Content-Type": "application/octet-stream",
       "Content-Disposition": "attachment",
@@ -1698,6 +1840,14 @@ class BinaryServiceUnitTest extends WebdaApplicationTest {
     assert.strictEqual(file.name, "f.txt");
     assert.strictEqual(file.mimetype, "text/plain");
     assert.strictEqual(file.size, 5);
+    // The size is the one of the bytes received, whatever was declared
+    ctx.setParameters({ size: 3, mimetype: "text/plain", name: "f.txt" } as any);
+    assert.strictEqual((await svc.getFile(ctx)).size, 5);
+    // A content type that is not a media type is refused
+    for (const mimetype of ["text/plain;\u000ba=b", "text/html\r\nX: 1", "nope", ["text/plain"]]) {
+      ctx.setParameters({ mimetype } as any);
+      await assert.rejects(() => svc.getFile(ctx), WebdaError.BadRequest, JSON.stringify(mimetype));
+    }
     assert.ok(file.hash, "hash must be populated");
     assert.ok(file.challenge, "challenge must be populated");
   }
@@ -1759,7 +1909,8 @@ class BinaryServiceUnitTest extends WebdaApplicationTest {
     // The same value as the hashes computed from the stream
     assert.deepStrictEqual(await new MemoryBinaryFile(bytes).computeHashes(), {
       hash: file.hash,
-      challenge: file.challenge
+      challenge: file.challenge,
+      size: bytes.length
     });
   }
 
@@ -1778,7 +1929,7 @@ class BinaryServiceUnitTest extends WebdaApplicationTest {
       WebdaError.BadRequest
     );
     const file = new MemoryBinaryFile(bytes, { hash: hash.toUpperCase(), challenge: "forged" });
-    assert.deepStrictEqual(await svc.verifiedHashes(file), { hash, challenge });
+    assert.deepStrictEqual(await svc.verifiedHashes(file), { hash, challenge, size: bytes.length });
     assert.strictEqual(file.hash, hash);
     assert.strictEqual(file.challenge, challenge);
   }
@@ -1826,6 +1977,58 @@ class BinaryServiceUnitTest extends WebdaApplicationTest {
     const file: any = { hash: "x", size: 1, name: "n", mimetype: "t", weird: "extra" };
     const target: any = { getUUID: () => "uid", x: [] };
     await assert.rejects(() => svc.uploadSuccess(target, "x", file), /Invalid file object/);
+  }
+
+  /**
+   * The size stored with a file is the one of its bytes, whatever is set on it
+   */
+  @test
+  async storedSizeIsTheSizeOfTheContent() {
+    assert.strictEqual(new MemoryBinaryFile("é", { size: 12 }).size, 2);
+    const file = new MemoryBinaryFile(Buffer.from("content"));
+    file.size = 3;
+    await (this.makeService() as any).verifiedHashes(file);
+    assert.strictEqual(file.size, 7);
+  }
+
+  /**
+   * A content type that is not a media type is never stored: refused by the challenge, replaced on the last step
+   * every store goes through
+   */
+  @test
+  async contentTypeIsAMediaTypeWhenStored() {
+    const service = makeServiceStub();
+    const single = makeBinary({ instance: makeFakeParent(), attribute: "image" }, service);
+    const many = makeBinaries({ instance: makeFakeParent(), attribute: "photos" }, service);
+    await runWithCtx({}, async () => {
+      for (const mimetype of ["text/plain;\u000ba=b", "text/html\r\nX: 1", "nope", 42, ["text/plain"]]) {
+        for (const target of [single, many]) {
+          await assert.rejects(
+            () => target.attachChallenge({ hash: "0a", challenge: "0b", mimetype } as any),
+            WebdaError.BadRequest,
+            JSON.stringify(mimetype)
+          );
+        }
+      }
+      await single.attachChallenge({ hash: "0a", challenge: "0b", mimetype: "image/svg+xml; charset=utf-8" } as any);
+      // None announced, or the empty type of a browser that does not know it
+      for (const mimetype of [undefined, null, ""]) {
+        await many.attachChallenge({ hash: "0a", challenge: "0b", mimetype } as any);
+      }
+    });
+    assert.strictEqual(service.putRedirectUrl.callCount, 4);
+    const svc = this.makeService();
+    for (const [sent, stored] of [
+      ["text/plain;\u000ba=b", "application/octet-stream"],
+      ["text/html\r\nX: 1", "application/octet-stream"],
+      ["", "application/octet-stream"],
+      ["image/png", "image/png"],
+      [undefined, undefined]
+    ]) {
+      const target: any = { patch: sinon.stub().resolves() };
+      await svc.uploadSuccess(target, "x", { hash: "0a", size: 1, name: "n", mimetype: sent } as any);
+      assert.strictEqual(target.patch.firstCall.args[0].x.mimetype, stored);
+    }
   }
 
   /**

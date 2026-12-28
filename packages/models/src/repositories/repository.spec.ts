@@ -5,7 +5,7 @@ import { SubClassModel, TestModel } from "../model.spec";
 import * as assert from "assert";
 import { PrimaryKeyEquals, SelfJSONed, StorableClass, WEBDA_DIRTY, WEBDA_PRIMARY_KEY } from "../storable";
 import { Model, UuidModel } from "../model.model.js";
-import { Repository, WEBDA_TEST } from "./repository";
+import { GET_MANY_SIZE, Repository, WEBDA_TEST } from "./repository";
 import { registerRepository, Repositories } from "./hooks";
 import { checkCreateWithoutPrimaryKey } from "./conformance";
 import { ModelNotFoundError } from "../errors.js";
@@ -106,6 +106,32 @@ export class RepositoryTest {
     };
     await assert.rejects(() => repo.getMany(Array.from({ length: 100 }, (_, i) => `k${i}`)), /store is down/);
     assert.strictEqual(reads, 10, "nothing more is read after a failure");
+  }
+
+  @test
+  async getByGroupsReadsEachKeyOnce() {
+    const repo: any = new MemoryRepository(TestModel, ["id", "name"]);
+    const id = (i: number) => ({ id: i, name: "n" });
+    const stored = (i: number) => repo.getPrimaryKey(id(i)).toString();
+    const read: string[][] = [];
+    const load = async (keys: string[], primaryKeys: any[]) => {
+      read.push(keys);
+      assert.deepStrictEqual(
+        primaryKeys.map(key => repo.getPrimaryKey(key).toString()),
+        keys
+      );
+      return new Map(keys.filter(key => key !== stored(5)).map(key => [key, `object ${key}`]));
+    };
+    // The last two are asked twice
+    const asked = [...Array.from({ length: GET_MANY_SIZE + 10 }, (_, i) => i), 3, 5];
+    assert.deepStrictEqual(
+      await repo.getByGroups(asked.map(id), load),
+      asked.map(i => (i === 5 ? undefined : `object ${stored(i)}`))
+    );
+    assert.deepStrictEqual(
+      read.map(keys => keys.length),
+      [GET_MANY_SIZE, 10]
+    );
   }
 
   @test

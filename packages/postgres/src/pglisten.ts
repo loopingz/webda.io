@@ -3,6 +3,17 @@ import { useLog } from "@webda/workout";
 import pg, { ClientConfig } from "pg";
 
 /**
+ * Settings of the LISTEN connection that the configuration can replace. It only waits: without them a server that
+ * accepts the connection but never answers, or that disappears without closing it, leaves the instance deaf for good
+ */
+const CONNECTION_DEFAULTS: ClientConfig = {
+  connectionTimeoutMillis: 10000,
+  query_timeout: 10000,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 30000
+};
+
+/**
  * Options of a {@link PostgresListener}
  */
 export interface PostgresListenerOptions {
@@ -79,16 +90,22 @@ export class PostgresListener {
     if (!/^[a-z_][a-z0-9_]*$/.test(ch)) {
       throw new Error(`Invalid channel name "${ch}" — must match /^[a-z_][a-z0-9_]*$/`);
     }
-    const client = new pg.Client(SecretString.unwrap(this.config));
+    const client = new pg.Client({ ...CONNECTION_DEFAULTS, ...SecretString.unwrap(this.config) });
     client.on("notification", (msg: pg.Notification) => {
       if (msg.channel !== ch) return;
       this.options.onNotification(msg.payload ?? "");
     });
     client.on("error", err => useLog("WARN", `${this.options.name} client error: ${err.message}`));
     client.on("end", () => this.handleDisconnect());
-    await client.connect();
-    await client.query(`LISTEN ${ch}`);
-    this.client = client;
+    try {
+      await client.connect();
+      await client.query(`LISTEN ${ch}`);
+      this.client = client;
+    } catch (err) {
+      // The reconnection waits for the end of this connection, which a server that is stopping may not close
+      client.connection.stream.destroy();
+      throw err;
+    }
   }
 
   /**

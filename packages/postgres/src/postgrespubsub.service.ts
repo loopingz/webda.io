@@ -78,7 +78,8 @@ interface Subscriber<T> {
  * stash them in a row and notify the row id.
  *
  * Disconnects trigger a randomized-backoff reconnect so the listener
- * survives transient network or restart blips.
+ * survives transient network or restart blips. PostgreSQL keeps no message for
+ * it: `PubSub.MessagesMissed` is then emitted.
  *
  * @WebdaModda PostgresPubSub
  */
@@ -129,7 +130,8 @@ export default class PostgresPubSubService<
     const listener = new PostgresListener(this.parameters.postgresqlServer, this.channel(), {
       name: "PostgresPubSub",
       reconnectDelay: this.parameters.reconnectDelay!,
-      onNotification: payload => this.dispatch(payload)
+      onNotification: payload => this.dispatch(payload),
+      onReconnect: () => void this.messagesMissed()
     });
     await listener.connect();
     this.listener = listener;

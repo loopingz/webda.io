@@ -166,6 +166,16 @@ export class ClusterServiceParameters extends ServiceParameters {
 }
 
 /**
+ * Events of the ClusterService
+ */
+export type ClusterEvents = {
+  /**
+   * The events of the other members may be lost, after the pub/sub was interrupted: read again what they keep up to date
+   */
+  "ClusterService.MessagesMissed": {};
+};
+
+/**
  * Cluster service
  *
  * It will listen to all events and forward them to the pubsub
@@ -176,7 +186,10 @@ export class ClusterServiceParameters extends ServiceParameters {
  *
  * @WebdaModda
  */
-export class ClusterService<T extends ClusterServiceParameters = ClusterServiceParameters> extends Service<T> {
+export class ClusterService<T extends ClusterServiceParameters = ClusterServiceParameters> extends Service<
+  T,
+  ClusterEvents
+> {
   /**
    * Pub sub
    */
@@ -240,6 +253,14 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    * Timer of the keep alive
    */
   protected keepAliveTimer?: ReturnType<typeof setInterval>;
+  /**
+   * Listener of the interruptions of the pub/sub
+   */
+  protected onMissed = async (): Promise<void> => {
+    this.log("WARN", "The pub/sub was interrupted: the events of the other instances may be lost");
+    await this.updateCluster();
+    await this.emit("ClusterService.MessagesMissed", {});
+  };
   /**
    * Subscription to the pub/sub
    */
@@ -361,6 +382,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    */
   protected subscribe(): void {
     this.consumer = this.pubSub.consume(this.handleMessage.bind(this));
+    this.pubSub.on("PubSub.MessagesMissed", this.onMissed);
     this.consumer.catch(err => {
       if (err !== "Cancelled") this.log("ERROR", "Cannot receive the messages of the cluster", err);
     });
@@ -372,6 +394,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
   async stop(): Promise<void> {
     this._ready = false;
     clearInterval(this.keepAliveTimer);
+    this.pubSub?.off("PubSub.MessagesMissed", this.onMissed);
     await this.consumer?.cancel();
     await super.stop();
   }

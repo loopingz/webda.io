@@ -273,6 +273,29 @@ class ClusterServiceTest extends ClusterTest {
   }
 
   @test
+  async anInterruptionOfThePubSubIsReported() {
+    let missed = 0;
+    const listener = async () => {
+      missed++;
+      throw new Error("Cannot read again");
+    };
+    this.cluster.on("ClusterService.MessagesMissed", listener);
+    const keepAlives = () =>
+      this.pubSub.sent.filter(
+        m => m.event === "ClusterService.MemberKeepAlive" && m.emitterId === this.cluster.emitterId
+      ).length;
+    try {
+      const before = keepAlives();
+      // A failing listener does not break the pub/sub
+      await (this.pubSub as any).messagesMissed();
+      assert.strictEqual(missed, 1);
+      assert.strictEqual(keepAlives(), before + 1);
+    } finally {
+      this.cluster.off("ClusterService.MessagesMissed", listener);
+    }
+  }
+
+  @test
   async aLostMemberComesBackWhenItIsAlive() {
     const { emitterId } = this.cluster;
     await this.other.updateCluster();

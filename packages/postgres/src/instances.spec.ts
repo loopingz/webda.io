@@ -1,9 +1,11 @@
 import { suite, test, timeout } from "@webda/test";
 import * as assert from "node:assert";
+import { createServer, type AddressInfo } from "node:net";
 import pg from "pg";
 import { useModel, WebdaError } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test";
 import { PostgresDialect } from "./dialect.js";
+import { PostgresListener } from "./pglisten.js";
 import { PostgresQueueParameters, PostgresQueueService } from "./postgresqueue.service.js";
 import { PostgresStore } from "./postgresstore.service.js";
 
@@ -130,6 +132,39 @@ class PostgresInstancesTest extends WebdaApplicationTest {
     assert.ok(!dialect.isRefusedText(undefined, "SELECT 1"));
     // The connection was lost: not the fault of the text
     assert.ok(!dialect.isRefusedText(new Error("Connection terminated"), "SELECT '\0'"));
+  }
+
+  @test
+  async theListenerGivesUpAServerThatDoesNotAnswer() {
+    // As a server that restarts behind a proxy: the connection stays open
+    const accepted = Buffer.from([0x52, 0, 0, 0, 8, 0, 0, 0, 0, 0x5a, 0, 0, 0, 5, 0x49]);
+    const refused = Buffer.from("E\0\0\0\x1fSFATAL\0C57P03\0Mstarting up\0\0");
+    refused.writeInt32BE(refused.length - 1, 1);
+    for (const answer of [undefined, refused, accepted]) {
+      let attempts = 0;
+      const server = createServer(socket => {
+        attempts++;
+        socket.on("error", () => {});
+        socket.once("data", () => answer && socket.write(answer));
+      });
+      await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+      const { port } = server.address() as AddressInfo;
+      const listener = new PostgresListener(
+        { ...postgresqlServer, host: "127.0.0.1", port, connectionTimeoutMillis: 200, query_timeout: 200 },
+        "instances",
+        { name: "Mute", reconnectDelay: 0, onNotification: () => {} }
+      );
+      try {
+        await assert.rejects(() => listener.connect(), answer === refused ? /starting up/ : /timeout/);
+        for (let i = 0; i < 1000 && attempts < 3; i++) {
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        assert.ok(attempts >= 3, "it tries again");
+      } finally {
+        await listener.stop();
+        server.close();
+      }
+    }
   }
 
   @test

@@ -25,6 +25,17 @@ class MemoryQueueTest extends QueueTest {
     });
   }
 
+  @test
+  async missedMessagesAreReportedDespiteAFailingListener() {
+    const seen: string[] = [];
+    this.queue.on("PubSub.MessagesMissed", async () => {
+      seen.push("missed");
+      throw new Error("Cannot read again");
+    });
+    await this.queue["messagesMissed"]();
+    assert.deepStrictEqual(seen, ["missed"]);
+  }
+
   static seq: number;
   static resolve: (value: unknown) => void;
   static queue: Queue;

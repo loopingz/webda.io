@@ -209,6 +209,12 @@ when the operation succeeds, rolled back when it throws. An operation writing se
 
 - Instances that start at the same time on an empty database can create the same table together: the one that comes second
   tries again.
+- `Webda/PostgresPubSub` uses `LISTEN`: PostgreSQL keeps no message for an instance that is not connected. After a restart
+  of the server, or a network failure, the instance connects again and emits `PubSub.MessagesMissed`: read again what the
+  messages keep up to date. A message sent during the interruption fails, and is not sent again. The `ClusterService` and
+  the `syncPubSub` of the `WorkflowService` use this event. The queue loses nothing: its messages are rows.
+  This connection gives up a server that does not answer within 10 seconds and checks an idle one: set
+  `connectionTimeoutMillis`, `keepAlive` or `keepAliveInitialDelayMillis` in `postgresqlServer` to change it.
 
 PostgreSQL stores no NUL character (`\u0000`): a value, a key or a filter with one is answered with a 400.
 

@@ -209,6 +209,7 @@ class PgPoolTest extends WebdaApplicationTest {
     let lastClient: any;
     let failConnect = false;
     class FakeClient extends EventEmitter {
+      connection = { stream: { destroy: () => {} } };
       async connect() {
         // eslint-disable-next-line @typescript-eslint/no-this-alias
         lastClient = this;
@@ -433,7 +434,11 @@ class PgPoolTest extends WebdaApplicationTest {
     const clients: any[] = [];
     let failConnect = false;
     class FakeClient extends EventEmitter {
+      connection = { stream: { destroy: () => {} } };
       queries: string[] = [];
+      constructor(readonly config?: any) {
+        super();
+      }
       async connect() {
         clients.push(this);
         if (failConnect) throw new Error("connect failed");
@@ -474,6 +479,10 @@ class PgPoolTest extends WebdaApplicationTest {
       await listener.stop();
       await new Promise(r => setTimeout(r, 300));
       assert.strictEqual(clients.length, 1, "no reconnect once stopped");
+      // A server that does not answer is given up
+      assert.strictEqual(clients[0].config.connectionTimeoutMillis, 10000);
+      assert.strictEqual(clients[0].config.keepAlive, true);
+      assert.strictEqual(clients[0].config.host, "localhost");
 
       // 2. PostgresPubSubService: stopping a service that never listened nor published
       const pubsub = new PostgresPubSubService("IdlePubSub", new PostgresPubSubParameters().load({}));

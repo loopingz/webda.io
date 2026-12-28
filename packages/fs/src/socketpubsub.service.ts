@@ -207,7 +207,9 @@ export default class SocketPubSubService<
     const delay = this.parameters.reconnectDelay! + Math.floor(Math.random() * 100);
     setTimeout(() => {
       if (this.stopping) return;
-      this.connect().catch(err => useLog("WARN", `SocketPubSub reconnect failed: ${(err as Error).message}`));
+      this.connect()
+        .then(() => this.messagesMissed())
+        .catch(err => useLog("WARN", `SocketPubSub reconnect failed: ${(err as Error).message}`));
     }, delay);
   }
 

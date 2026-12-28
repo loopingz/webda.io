@@ -12,3 +12,14 @@ A message sent is delivered to every subscriber. Queues are built on top of it, 
 - PostgreSQL
 - Knative Broker (CloudEvents)
 - Socket (`@webda/fs`)
+
+## Lost messages
+
+A pub/sub keeps no message for an instance that is not connected. PostgreSQL and the socket emit
+`PubSub.MessagesMissed` once connected again after an interruption. A subscriber that caches something reads it again:
+
+```typescript
+pubsub.on("PubSub.MessagesMissed", () => this.reload());
+```
+
+For a message that must not be lost, use a [queue](./Queues.md), or read the data at an interval too.

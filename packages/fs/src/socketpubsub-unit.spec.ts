@@ -320,6 +320,9 @@ class SocketPubSubUnitTest {
       received.push(msg);
     });
 
+    let missed = 0;
+    client.on("PubSub.MessagesMissed", () => void missed++);
+
     // Verify normal operation first.
     await broker.sendMessage("before-death");
     await waitFor(() => received.length >= 1);
@@ -338,7 +341,24 @@ class SocketPubSubUnitTest {
     await client.sendMessage("after-takeover");
     await waitFor(() => received.length >= 2, 1500);
     assert.deepStrictEqual(received, ["before-death", "after-takeover"]);
+    assert.strictEqual(missed, 1);
     sub.cancel();
+  }
+
+  @test
+  async aFailedReconnectionReportsNoInterruption() {
+    const peer = await this.makePeer("broker");
+    let missed = 0;
+    let attempts = 0;
+    peer.on("PubSub.MessagesMissed", () => void missed++);
+    (peer as any).connect = async () => {
+      attempts++;
+      throw new Error("cannot bind");
+    };
+    (peer as any).handleBrokerDisconnect();
+    await waitFor(() => attempts === 1);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(missed, 0);
   }
 
   @test

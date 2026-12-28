@@ -11,7 +11,7 @@ import { convert } from "html-to-text";
 import juice from "juice";
 import * as nodemailer from "nodemailer";
 import { realpath, readFile } from "fs/promises";
-import { extname, isAbsolute, relative, resolve } from "path";
+import { extname, isAbsolute, relative, resolve, sep } from "path";
 
 /**
  * Parameters for the Mailer service configuration
@@ -268,7 +268,7 @@ async function readLocalStylesheet(folder: string, href: string): Promise<string
   try {
     const root = await realpath(folder);
     const inside = relative(root, await realpath(resolve(root, path)));
-    if (inside.startsWith("..") || isAbsolute(inside)) {
+    if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
       return undefined;
     }
     return await readFile(resolve(root, inside), "utf8");

@@ -1,6 +1,7 @@
 ---
 sidebar_label: "@webda/react-email"
 ---
+
 # react-email
 
 [react-email](https://react.email) components as Webda templates, for the `TemplateService` of `@webda/templates` (and so for the `Mailer`).
@@ -130,6 +131,8 @@ In `html.mustache` the placeholder is `{{key}}`: the value is html-escaped when 
 Welcome.PreviewProps = { firstName: "Marie", signature: "<i>The team</i>" };
 Welcome.UnescapedProps = ["signature"]; // never a value a user can set
 ```
+
+Escaping keeps a value from adding markup. It does not make it safe as an address or as a style: check that a url of a user starts with `https://` before you pass it to an `href` (`javascript:` is not escaped), and do not pass a value of a user to a `style`.
 
 `text.mustache` and `subject.mustache` are not html: their placeholders stay `{{{key}}}`.
 

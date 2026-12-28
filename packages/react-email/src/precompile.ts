@@ -167,11 +167,9 @@ export async function precompile(options: PrecompileOptions): Promise<Precompile
         fixApostrophes: options.fixApostrophes ?? true
       });
       const unescaped = new Set(component.UnescapedProps ?? []);
-      for (const key of Object.keys(placeholders)) {
-        if (!unescaped.has(key)) {
-          rendered.html = rendered.html.replaceAll(placeholders[key], `{{${key}}}`);
-        }
-      }
+      rendered.html = rendered.html.replace(/\{\{\{([^{}]*)\}\}\}/g, (raw, key) =>
+        unescaped.has(key) ? raw : `{{${key}}}`
+      );
       const folder = join(output, template);
       mkdirSync(folder, { recursive: true });
       writeFileSync(join(folder, "html.mustache"), rendered.html);

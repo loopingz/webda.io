@@ -14,7 +14,7 @@
             "description": "Rendering options",
             "properties": {
               "juiceResources": {
-                "description": "juice `juiceResources` options used to inline the CSS of the html part\n\nDeep merged over the email-templates defaults:\n`{ applyStyleTags: false, removeStyleTags: false, webResources: { images: false, relativeTo } }`,\n`webResources.relativeTo` being the templates folder",
+                "description": "juice options used to inline the CSS of the html part, merged over\n`{ applyStyleTags: false, removeStyleTags: false }`\n\nA `<link rel=\"stylesheet\">` of the html is replaced by its content only when it names a `.css` file inside\nthe templates folder. Nothing is fetched and no other file is read: a link to another address stays a link.\n`webResources.relativeTo` names another folder than the templates one, `webResources.links: false` keeps\nevery link; the other `webResources` options are ignored.",
                 "see": "https://github.com/Automattic/juice"
               }
             },

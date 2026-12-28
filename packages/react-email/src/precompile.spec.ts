@@ -92,6 +92,28 @@ class PrecompileTest {
     assert.ok(rendered.text.includes(markup), rendered.text);
   }
 
+  /**
+   * Every raw placeholder of the html is escaped, whatever its name and wherever it comes from
+   */
+  @test
+  async onlyTheMarkedPropsStayRaw() {
+    const root = await this.makeOutput();
+    await this.writeTree(resolve(root, "emails"), {
+      "odd/email.tsx": [
+        "export default function Odd(props) {",
+        '  return <div>{props["a&b"]} {props["$&"]} {"{{{typed}}}"} {props.raw}</div>;',
+        "}",
+        'Odd.PreviewProps = { "a&b": "1", "$&": "2", raw: "3" };',
+        'Odd.UnescapedProps = ["raw"];',
+        ""
+      ].join("\n")
+    });
+    const output = resolve(root, "out");
+    await precompile({ source: resolve(root, "emails"), output });
+    const html = await readFile(resolve(output, "odd/html.mustache"), "utf8");
+    assert.deepStrictEqual(html.match(/\{+[^{}]+\}+/g), ["{{a&amp;b}}", "{{$&amp;}}", "{{typed}}", "{{{raw}}}"]);
+  }
+
   @test
   async functionSubjectPrecompiled() {
     const output = await this.makeOutput();

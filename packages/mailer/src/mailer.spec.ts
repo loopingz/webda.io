@@ -10,7 +10,7 @@ import {
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import type { TestApplication } from "@webda/core/lib/test/objects.js";
 import * as assert from "assert";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import * as http from "http";
 import juice from "juice";
 import { resolve } from "path";
@@ -366,6 +366,26 @@ class MailerTest extends MailerTestBase {
     assert.strictEqual(html.split("p.a{color:blue}").length, 2);
     // The same value in an escaped placeholder is text
     assert.ok(html.includes("&lt;link rel&#x3D;&quot;stylesheet&quot;"), html);
+  }
+
+  /**
+   * A mounted Kubernetes ConfigMap serves its files from a folder named after a date: `..2026_01_01/`
+   */
+  @test
+  async folderNamedWithTwoDotsIsInside() {
+    const folder = mkdtempSync(resolve("test/tmp-"));
+    try {
+      mkdirSync(resolve(folder, "..2026_01_01"));
+      writeFileSync(resolve(folder, "..2026_01_01", "own.css"), ".own{}");
+      assert.strictEqual(
+        await inlineLocalStylesheets('<link rel="stylesheet" href="..2026_01_01/own.css">', folder),
+        "<style>\n.own{}\n</style>"
+      );
+      const parent = '<link rel="stylesheet" href="../outside.css">';
+      assert.strictEqual(await inlineLocalStylesheets(parent, folder), parent);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   }
 
   @test

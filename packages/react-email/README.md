@@ -142,6 +142,8 @@ Welcome.PreviewProps = { firstName: "Marie", signature: "<i>The team</i>" };
 Welcome.UnescapedProps = ["signature"]; // never a value a user can set
 ```
 
+Escaping keeps a value from adding markup. It does not make it safe as an address or as a style: check that a url of a user starts with `https://` before you pass it to an `href` (`javascript:` is not escaped), and do not pass a value of a user to a `style`.
+
 `text.mustache` and `subject.mustache` are not html: their placeholders stay `{{{key}}}`.
 
 A locale variant (`emails/event-confirmation/fr-FR/email.tsx` or `emails/event-confirmation.fr-FR.tsx`) also receives its `locale` prop, as in runtime mode.

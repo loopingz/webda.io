@@ -340,6 +340,14 @@ input is also asked before the input is read, with `probe: true` and no `input`:
 depends on the input, otherwise every call is refused. See
 [Order of the checks](../Concepts/Operations.md#order-of-the-checks).
 
+## Roles of a session
+
+`session.roles` is refreshed from `user.getRoles()` of the logged user (reused for 10 seconds, see
+[Roles of a session](../Modules/models/Permissions.md#roles-of-a-session)), and `Session.login()` clears it: write your
+own values after the login. They are kept when the user model does not override `getRoles()` of the framework `User`. A
+user model that overrides it decides: a value written to the session is replaced on the next request. The access tokens issued by the application follow their user too, and a deleted user has no role left. Roles
+asserted by a client certificate or by the access token of another issuer are unchanged.
+
 ## GraphQL checks the registered operation
 
 The first versions of Webda 4 named the operation of a GraphQL field after the class of the model, whatever the

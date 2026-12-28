@@ -12,6 +12,7 @@ sidebar_label: Subscriptions
 The subscription server uses [`graphql-ws`](https://github.com/enisdenjo/graphql-ws) — the modern, actively maintained WebSocket subprotocol for GraphQL subscriptions. It runs on the same port as the HTTP/HTTPS server.
 
 WebSocket connection URL:
+
 - TLS: `wss://localhost:18080/graphql`
 - Plain: `ws://localhost:18080/graphql`
 
@@ -30,9 +31,9 @@ Subscriptions are enabled by default. Control them via:
 }
 ```
 
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `globalSubscription` | `true` | Expose `Aggregate` (type `AggregateSubscriptions`) — a single subscription combining all the others |
+| Parameter            | Default | Description                                                                                         |
+| -------------------- | ------- | --------------------------------------------------------------------------------------------------- |
+| `globalSubscription` | `true`  | Expose `Aggregate` (type `AggregateSubscriptions`) — a single subscription combining all the others |
 
 The limit of operations of a request (`maxOperationsPerRequest`, 10 by default) applies over HTTP and over the WebSocket: to each query or mutation, and to each event of a subscription. What exceeds the limit fails with `TOO_MANY_OPERATIONS`. These count for one each, before they run:
 
@@ -48,28 +49,28 @@ The limit also bounds the mutations: an application that batches more than 10 of
 
 For each model (e.g. `Post`), the service generates:
 
-| Subscription | Description |
-|-------------|-------------|
-| `Post(slug: String)` | The Post, sent again when it changes |
-| `Posts(query: String)` | The results of a WQL query, refreshed when Posts change |
-| `PostsEvents` | Events for all Post instances |
-| `PostEvents(slug: String)` | Events for a specific Post by primary key |
+| Subscription               | Description                                             |
+| -------------------------- | ------------------------------------------------------- |
+| `Post(slug: String)`       | The Post, sent again when it changes                    |
+| `Posts(query: String)`     | The results of a WQL query, refreshed when Posts change |
+| `PostsEvents`              | Events for all Post instances                           |
+| `PostEvents(slug: String)` | Events for a specific Post by primary key               |
 
 And with `globalSubscription: true`:
 
-| Subscription | Description |
-|-------------|-------------|
-| `Aggregate` | Combined stream of the other subscriptions, selected as its fields |
+| Subscription | Description                                                        |
+| ------------ | ------------------------------------------------------------------ |
+| `Aggregate`  | Combined stream of the other subscriptions, selected as its fields |
 
 ## Authorization
 
 A subscription is authorized like the operation it stands for: its feature flag, its `permission`, the scopes of the token,
 the MFA and the [authorizers](../../Concepts/Operations.md).
 
-| Subscription | Operation |
-|-------------|-------------|
-| `Posts`, `PostsEvents` | the query operation of the model (`Posts.Query`) |
-| `Post`, `PostEvents`, `Me`, `MeEvents` | the read operation of the model (`Post.Get`) |
+| Subscription                           | Operation                                        |
+| -------------------------------------- | ------------------------------------------------ |
+| `Posts`, `PostsEvents`                 | the query operation of the model (`Posts.Query`) |
+| `Post`, `PostEvents`, `Me`, `MeEvents` | the read operation of the model (`Post.Get`)     |
 
 `canAct` also applies to the object of each value and of each event: the events of an object that became unreadable are not
 sent, and its deletion is only sent to a subscriber who could still read it. An events subscription also needs `authorizeClientEvent(event, context)` of the
@@ -79,7 +80,10 @@ The operation is asked again each time the subscription delivers, with the sessi
 `null` and the subscription ends. The authorizers receive `renewal: true` then: a call is counted once, when the
 subscription opens. An event that `authorizeClientEvent` refuses is skipped.
 
-The session is the one of the request that opened the WebSocket: a session changed or revoked elsewhere is only seen by a
+The [roles](../models/Permissions.md) of the subscriber are read again from its user before an event is handled: a role removed
+from the user stops the next event, within the 10 seconds the roles are reused.
+
+The session is the one of the request that opened the WebSocket: anything else in a session changed or revoked elsewhere is only seen by a
 permission or an authorizer that looks it up.
 
 A subscription on a streamed `@Operation()` is one call of the operation, authorized when it starts, as on the other
@@ -93,11 +97,11 @@ An events subscription has one field per event of the model (its `WEBDA_EVENTS`:
 
 The models of a payload are sent as their `toDTO()`, built as the subscriber. The raw data of a write (`patch`, `partial_update`, and an `object` or `previous` that is not a model instance) is not a model, so it depends on what the model and its subclasses may hide:
 
-| The model, or one of its subclasses | `patch`, plain `object` and `previous` | `partial_update` |
-|---|---|---|
-| hides nothing | sent | sent |
-| has `@serverOnly` attributes | the declared attributes, without the `@serverOnly` ones at any depth | left out |
-| overrides `toDTO()` or `toJSON()` | left out | left out |
+| The model, or one of its subclasses | `patch`, plain `object` and `previous`                               | `partial_update` |
+| ----------------------------------- | -------------------------------------------------------------------- | ---------------- |
+| hides nothing                       | sent                                                                 | sent             |
+| has `@serverOnly` attributes        | the declared attributes, without the `@serverOnly` ones at any depth | left out         |
+| overrides `toDTO()` or `toJSON()`   | left out                                                             | left out         |
 
 The declared attributes are those of the `Output` schema of the model and its subclasses. A write that names an attribute by its path (`setAttribute(key, "profile.city", ...)`) is not one of them: its `patch` is empty, read the value from `object`.
 
@@ -120,7 +124,10 @@ subscription {
 ```graphql
 subscription {
   Post(slug: "hello-world") {
-    slug title status viewCount
+    slug
+    title
+    status
+    viewCount
   }
 }
 ```
@@ -132,8 +139,15 @@ With `globalSubscription: true`, a single subscription delivers events from all 
 ```graphql
 subscription {
   Aggregate {
-    PostsEvents { Created }
-    Users(query: "") { results { uuid username } }
+    PostsEvents {
+      Created
+    }
+    Users(query: "") {
+      results {
+        uuid
+        username
+      }
+    }
   }
 }
 ```
@@ -173,7 +187,7 @@ import WebSocket from "ws";
 
 const client = createClient({
   url: "wss://localhost:18080/graphql",
-  webSocketImpl: WebSocket, // only needed in Node.js
+  webSocketImpl: WebSocket // only needed in Node.js
 });
 
 // Subscribe to all Post events
@@ -190,8 +204,8 @@ const unsubscribe = client.subscribe(
     `
   },
   {
-    next: (data) => console.log("Event:", JSON.stringify(data, null, 2)),
-    error: (err) => console.error("Error:", err),
+    next: data => console.log("Event:", JSON.stringify(data, null, 2)),
+    error: err => console.error("Error:", err),
     complete: () => console.log("Subscription closed")
   }
 );

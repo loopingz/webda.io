@@ -62,7 +62,7 @@ export class CertificateProviderParameters extends ServiceParameters {
   roles?: Record<string, string[]>;
   /**
    * How long a certificate resolved to a user is remembered, in milliseconds (0 disables the cache)
-   * @default 60000
+   * @default 5000
    */
   cacheTtl: number;
 
@@ -76,7 +76,7 @@ export class CertificateProviderParameters extends ServiceParameters {
     this.mode ??= "login";
     this.identityField ??= "fingerprint256";
     this.autoRegister ??= false;
-    this.cacheTtl ??= 60000;
+    this.cacheTtl ??= 5000;
     return this;
   }
 }

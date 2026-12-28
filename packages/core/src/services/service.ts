@@ -325,6 +325,25 @@ abstract class Service<
   }
 
   /**
+   * Return the events that the `ClusterService` shares with the other instances, without offering them to the clients
+   *
+   * The events of {@link getClientEvents} are shared as well
+   * @returns the event names
+   */
+  getClusterEvents(): string[] {
+    return [];
+  }
+
+  /**
+   * Whether the service runs in a reduced state that an operator should look at, such as with data that it cannot
+   * refresh. The health check of the `HttpServer` tells it without its name, and still answers 200
+   * @returns true when it does
+   */
+  isDegraded(): boolean {
+    return false;
+  }
+
+  /**
    * Authorize a public event subscription
    * @param event - the event name
    * @param context - the execution context

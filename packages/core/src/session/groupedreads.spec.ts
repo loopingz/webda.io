@@ -79,13 +79,23 @@ class GroupedReadsTest {
   }
 
   @test
-  async severalBadKeysDoNotLookLikeAStoreThatIsDown() {
-    const state = this.read(keysOf(1000), async group => {
-      if (group.some(key => Number(key.substring(1)) % 25 === 7)) throw new Error("bad record");
-    });
-    await state.done;
-    assert.strictEqual(state.failed.length, 40);
-    assert.strictEqual(state.good, 960);
+  async severalBadKeysDoNotHoldTheOthersBack() {
+    const isBad = (key: string) => Number(key.substring(1)) % 25 === 7;
+    let left = keysOf(1000);
+    // The order is random: bad keys in a row may end a round early, not the same one each time
+    for (let round = 0; round < 10; round++) {
+      const state = this.read(keysOf(1000), async group => {
+        if (group.some(isBad)) throw new Error("bad record");
+      });
+      await state.done;
+      assert.ok(
+        keysOf(1000)
+          .filter(isBad)
+          .every(key => state.failed.includes(key))
+      );
+      left = left.filter(key => state.failed.includes(key));
+    }
+    assert.deepStrictEqual(left, keysOf(1000).filter(isBad));
   }
 
   @test

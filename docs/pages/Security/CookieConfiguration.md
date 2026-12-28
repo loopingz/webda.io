@@ -168,7 +168,7 @@ for the next 5 seconds. The expiry applies all the same, and the roles that cann
 **One key that cannot be read**, such as a damaged record, only counts for its own connections. A group that fails, or does
 not answer in 5 seconds, is read again in halves until the key is found, and the other sessions get their answer in the
 same round. After a few failures in a row the store is considered down: at most about ten requests are made for each
-round, which is tried again after 10 seconds. With more than about one damaged record in ten, a store can be
+round, which is tried again after 10 seconds. With more than a few damaged records in a hundred, a store can be
 taken for down, and connections of other users close too: repair the records.
 
 A service that opens its own long connections uses `watchSession(context, onEnd)`, exported by `@webda/core`. A custom

@@ -15,7 +15,9 @@ export class OrderFlows extends Workflow {
   @Cron("0 3 * * *", "Nightly reconciliation", { full: false })
   @Cron("0 4 * * 0", "Weekly full reconciliation", { full: true })
   async reconcile(full: boolean) {
-    const orders = await Workflow.Call<{ uuid: string; owner: string }[]>("Order.Query", { q: "status = 'PENDING'" });
+    const orders = await Workflow.Call<{ uuid: string; owner: string }[]>("Orders.Query", {
+      query: "status = 'PENDING'"
+    });
     const started = await Date.Now();
     for (const o of orders) {
       try {

@@ -354,6 +354,53 @@ class PushTest extends SyncTest {
   }
 
   @test
+  async linksNeedATargetTheCallerMayRead() {
+    const bobs = await Note.create({ title: "private", owner: "bob" } as any);
+    const own = await Note.create({ title: "mine", owner: "alice" } as any);
+    const uuid = "66666666-6666-4666-8666-666666666666";
+    for (const related of [bobs.uuid, "no-such-note"]) {
+      const [create, patch] = await this.push(
+        [
+          {
+            mutationId: `c-${related}`,
+            ref: { model: "Test/Note", key: uuid },
+            baseRev: 0,
+            op: "create",
+            patch: { title: "x", related }
+          },
+          {
+            mutationId: `p-${related}`,
+            ref: { model: "Test/Note", key: own.uuid },
+            baseRev: 1,
+            op: "patch",
+            patch: diff(own.toDTO(), { ...own.toDTO(), related })
+          }
+        ],
+        "alice"
+      );
+      for (const res of [create, patch]) {
+        assert.strictEqual(res.status, "rejected");
+        assert.deepStrictEqual(res.error, { code: "VALIDATION", message: 'Unknown target in "related"' });
+      }
+    }
+    assert.strictEqual(await Note.ref(uuid).exists(), false);
+    assert.strictEqual((await Note.ref(own.uuid).get()).related, undefined);
+    const [linked] = await this.push(
+      [
+        {
+          mutationId: "ok",
+          ref: { model: "Test/Note", key: uuid },
+          baseRev: 0,
+          op: "create",
+          patch: { title: "x", related: own.uuid }
+        }
+      ],
+      "alice"
+    );
+    assert.strictEqual(linked.status, "ok");
+  }
+
+  @test
   async createValidationAndPermissions() {
     const uuid = "55555555-5555-4555-8555-555555555555";
     const [noPatch] = await this.push([

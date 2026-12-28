@@ -252,6 +252,10 @@ For a `UuidModel` (`uuid` primary key) a client `uuid` is **ignored on create**:
 
 Models with a natural key (e.g. a `slug`) keep the client key. Creating over an existing key is a `409 Conflict` (GraphQL `CONFLICT`), whether the caller can read the existing object or not, and the existing object is left unchanged. This 409 is the one remaining way to learn that a key exists: it is inherent to client-chosen keys. Use generated keys for objects whose existence is sensitive.
 
+### Relations
+
+`Contains` relations are dropped from the input, and the target of any other link must be readable by the caller, see [Links set by a client](./Relationships.md#links-set-by-a-client).
+
 ### Per-caller field rules
 
 A field some callers may write and others not (an admin sets `roles`, the owner edits the rest) is **protected per caller**: `getProtectedAttributes(context)` receives the caller context on every client write (REST, gRPC, MCP, GraphQL, offline sync), on create, update and patch, and the attributes it returns are dropped from the input before the object is loaded. The request itself succeeds without them, like a `_` attribute sent by a client; the stored value is kept on update and patch.

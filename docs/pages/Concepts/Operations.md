@@ -251,7 +251,7 @@ Each operation defines its behavior in dry mode via the `dryRun` option:
 
 - `"execute"`: The operation has no side effects and executes normally. This is the default for read-only operations (`Get`, `Query`, or operations exposed with HTTP `GET`).
 - `"delegate"`: The operation method is executed and decides how to handle dry mode internally via `useDryRun()`.
-- `"skip"`: The method is **not** called. Input validation, permissions, and authorizers still run. Arguments have secrets masked, an INFO log `DRY RUN <operationId>` is emitted, event `Webda.OperationDryRun` is fired, and a `DryRunResult` is written to the context. This is the default for mutating operations.
+- `"skip"`: The method is **not** called. Input validation, permissions, and authorizers still run, and the object of a model operation is loaded and its `canAct` asked: a caller gets the refusal of the real call (`403`, `404`). Arguments have secrets masked, an INFO log `DRY RUN <operationId>` is emitted, event `Webda.OperationDryRun` is fired, and a `DryRunResult` is written to the context. This is the default for mutating operations.
 
 Example of a `"delegate"` operation:
 
@@ -267,6 +267,10 @@ async migrate(): Promise<MigrationReport> {
 }
 ```
 
+A service that checks its caller inside its methods can do it for `"skip"` operations too: define
+`authorizeDryRun(method, args)`, called instead of the method, and throw what the method would. Without it, a dry run does
+not tell that the method would refuse.
+
 ### Enabling dry mode
 
 Dry mode can be activated via:
@@ -281,6 +285,12 @@ Dry mode can be activated via:
    webda user delete <uuid> --dry-run
    ```
 3. **Programmatically**: Using the `runDryRun(fn)` helper in tests or scripts.
+
+## Unknown input properties
+
+A property the input schema does not declare is refused with a `400` naming it, on every transport: a misnamed `query`
+would otherwise return every object. A schema written by hand accepts others with `"additionalProperties": true`. The input
+is not checked when the method takes the context or declares no parameter: it reads the input itself.
 
 ## Input limits
 

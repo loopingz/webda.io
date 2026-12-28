@@ -340,6 +340,19 @@ input is also asked before the input is read, with `probe: true` and no `input`:
 depends on the input, otherwise every call is refused. See
 [Order of the checks](../Concepts/Operations.md#order-of-the-checks).
 
+## Links, unknown properties and dry runs are checked
+
+- **Links**: a client can only link an object it may read, a missing or unreadable target is a `400`. List the attributes
+  whose targets callers do not read in the static `getUnverifiedLinks()` of the model. `Contains` relations are not taken
+  from a client any more: write them in server code. See
+  [Links set by a client](../Modules/models/Relationships.md#links-set-by-a-client).
+- **Unknown input properties**: an operation refuses with a `400` the properties its input schema does not declare, they
+  were ignored. Add `"additionalProperties": true` to a hand-written schema that must accept them. See
+  [Unknown input properties](../Concepts/Operations.md#unknown-input-properties).
+- **Dry run**: a dry call to a model operation loads the object and asks `canAct`: it answers `403` or `404` where the
+  real call does.
+- **Webda 3 passwords**: `__password` is still read from the stored users, and dropped from any client input.
+
 ## GraphQL checks the registered operation
 
 The first versions of Webda 4 named the operation of a GraphQL field after the class of the model, whatever the

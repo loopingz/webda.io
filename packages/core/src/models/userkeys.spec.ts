@@ -140,7 +140,9 @@ class UserKeysTest extends WebdaApplicationTest {
    * @returns the parsed output
    */
   async op(caller: string, uuid: string, action: string, body: any = {}, session: any = {}): Promise<any> {
-    const ctx = await this.newContext(body);
+    // The private half of the material stays on the client
+    const { pair: _pair, keyringKey: _keyringKey, ...input } = body;
+    const ctx = await this.newContext(input);
     await ctx.init();
     ctx.setParameters({ uuid });
     Object.assign(await this.session(ctx, caller), session);

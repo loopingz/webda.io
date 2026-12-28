@@ -283,6 +283,101 @@ export async function checkModelReparent(model: any, object: any, input: any, co
 }
 
 /**
+ * The key a link names: the key itself, a link object, or an object holding the key fields
+ * @param pkFields - the primary key fields of the target model
+ * @param item - the link
+ * @returns the key, undefined when the item holds none
+ */
+function linkKeyOf(pkFields: string[], item: any): any {
+  const key = typeof item?.getPrimaryKey === "function" ? item.getPrimaryKey() : item;
+  if (typeof key !== "object" || key === null) {
+    return ["string", "number"].includes(typeof key) && key !== "" ? key : undefined;
+  }
+  const values = pkFields.map(field => linkKeyOf(pkFields, key[field] ?? undefined));
+  if (values.some(value => value === undefined || typeof value === "object")) {
+    return undefined;
+  }
+  return values.length === 1 ? values[0] : Object.fromEntries(pkFields.map((field, i) => [field, values[i]]));
+}
+
+/**
+ * The keys a relation attribute holds
+ * @param pkFields - the primary key fields of the target model
+ * @param value - the attribute, as sent by a client or as stored
+ * @param type - the kind of the relation, as compiled in `Relations.links`
+ * @returns the keys, undefined for an item that is not a key
+ */
+function linkKeysOf(pkFields: string[], value: any, type: string): any[] {
+  if (value === undefined || value === null || value === "") {
+    return [];
+  }
+  if (type === "LINK") {
+    return [linkKeyOf(pkFields, value)];
+  }
+  if (type === "LINKS_MAP") {
+    return Object.keys(typeof value.toJSON === "function" ? value.toJSON() : value);
+  }
+  return typeof value[Symbol.iterator] === "function"
+    ? Array.from(value as Iterable<any>, item => linkKeyOf(pkFields, item))
+    : [undefined];
+}
+
+/**
+ * The links a client sets must target objects of the declared model it may read: a missing target and an unreadable
+ * one are refused with the same `BadRequest`, naming the attribute only
+ *
+ * The links the stored object already holds are not checked again, so an object stays editable when one of its
+ * targets was deleted or closed. The parent relation has its own check ({@link checkModelParent}). A model lists in
+ * its optional static `getUnverifiedLinks()` the attributes whose targets the caller is not expected to read.
+ * @param model - the model class
+ * @param input - the sanitized client input
+ * @param context - the caller context
+ * @param stored - the stored object, on an update
+ * @throws WebdaError.BadRequest when a target is missing or not readable
+ */
+export async function checkModelLinks(model: any, input: any, context: IOperationContext, stored?: any): Promise<void> {
+  let links: { attribute: string; model?: string; type: string; ownership?: string }[] | undefined;
+  try {
+    links = useModelMetadata(model)?.Relations?.links;
+  } catch {
+    // A class the application does not know has no declared relation
+  }
+  const unverified: string[] = model.getUnverifiedLinks?.() ?? [];
+  for (const link of links ?? []) {
+    if (!link.model || input?.[link.attribute] === undefined || unverified.includes(link.attribute)) {
+      continue;
+    }
+    const refused = new WebdaError.BadRequest(`Unknown target in "${link.attribute}"`);
+    let target: any;
+    try {
+      target = useModel(link.model);
+    } catch {
+      // Unknown model: no target can exist
+    }
+    if (!target) {
+      throw refused;
+    }
+    const pkFields: string[] = useModelMetadata(target).PrimaryKey;
+    const known = new Set(linkKeysOf(pkFields, stored?.[link.attribute], link.type).map(key => JSON.stringify(key)));
+    for (const key of linkKeysOf(pkFields, input[link.attribute], link.type)) {
+      const id = JSON.stringify(key);
+      if (id !== undefined && known.has(id)) {
+        continue;
+      }
+      known.add(id);
+      if (key === undefined) {
+        throw refused;
+      }
+      try {
+        await loadModelForAction(target, key, context, "get");
+      } catch {
+        throw refused;
+      }
+    }
+  }
+}
+
+/**
  * Enforce a model's permission for an action on an object: the single check used by every client path (REST, gRPC,
  * MCP, GraphQL and any transport dispatching operations)
  *

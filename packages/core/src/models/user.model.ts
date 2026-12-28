@@ -84,6 +84,14 @@ export class User extends UuidModel {
   _lastEscrowAttemptAt?: number;
 
   /**
+   * Attributes of the v3 records that {@link User.deserialize} maps: read from a store, never taken from a client
+   * @returns the attribute names
+   */
+  static getLegacyAttributes(): string[] {
+    return ["__password", "_lastPasswordRecovery"];
+  }
+
+  /**
    * Map v3 records (`__password` string) onto the Password behavior shape
    * @param data - raw data
    * @returns the mapped data

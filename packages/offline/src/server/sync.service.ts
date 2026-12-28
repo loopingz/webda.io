@@ -5,6 +5,7 @@ import {
   ServiceParameters,
   WebdaError,
   assertFilterOnly,
+  checkModelLinks,
   checkModelPermission,
   isInstanceRestricted,
   isModelRestricted,
@@ -802,6 +803,7 @@ export class SyncService extends Service<SyncServiceParameters> {
         const candidate = new model();
         candidate["load"](input);
         await checkModelPermission(candidate, context, "create", model);
+        await checkModelLinks(model, input, context);
         const error = this.invalid(modelId, { ...input, _rev: 1 });
         if (error) return this.rejected(mutationId, "VALIDATION", error);
         try {
@@ -837,6 +839,7 @@ export class SyncService extends Service<SyncServiceParameters> {
         // Server-managed attributes keep their stored value; client-writable ones come from `after`
         const writable = sanitizeModelInput(model, after, context);
         const writableBefore = sanitizeModelInput(model, before, context);
+        await checkModelLinks(model, writable, context, current);
         const managed = Object.fromEntries(Object.entries(before).filter(([key]) => !(key in writableBefore)));
         const data: any = { ...managed, ...writable, ...keyFields, _rev: m.baseRev + 1 };
         const error = this.invalid(modelId, data);
@@ -873,6 +876,7 @@ export class SyncService extends Service<SyncServiceParameters> {
       return { mutationId, status: "ok", rev: saved?._rev ?? 0, object: saved && this.toSynced(modelId, saved).object };
     } catch (err) {
       if (WebdaError.isNotFound(err)) return this.rejected(mutationId, "NOT_FOUND", "Object not found");
+      if (err instanceof WebdaError.BadRequest) return this.rejected(mutationId, "VALIDATION", err.message);
       if (err instanceof WebdaError.Forbidden) return this.rejected(mutationId, "FORBIDDEN", err.message);
       this.log("ERROR", "Sync.Push mutation failed", err);
       return this.rejected(mutationId, "INTERNAL", "Internal error");

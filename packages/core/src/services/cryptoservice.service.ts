@@ -14,11 +14,11 @@ import { FileUtils, JSONUtils, YAMLProxy } from "@webda/utils";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
-import { deepmerge } from "deepmerge-ts";
 
 import { CryptoServiceParameters, JWTOptions, KeysDefinition } from "./icryptoservice.js";
 import { AuthenticatedEncryption } from "./authenticatedencryption.js";
 import { checkKid, parsePkiValue, PKI_MIN_BITS, PkiKeyring, pkiEncrypter } from "./pki.encrypter.js";
+import { mergeConfigurations } from "../application/configurationmerge.js";
 import type { ConfigurationEncryption } from "../application/iconfiguration.js";
 import { CodeError } from "../errors/errors.js";
 import { getMachineId, useCore, useService } from "../core/hooks.js";
@@ -1200,7 +1200,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    */
   protected static getEncryptionSettings(data?: any): ConfigurationEncryption {
     return checkEncryptionSettings(
-      deepmerge(
+      mergeConfigurations(
         useApplication().getConfiguration()?.parameters?.configurationEncryption ?? {},
         data?.parameters?.configurationEncryption ?? {}
       )

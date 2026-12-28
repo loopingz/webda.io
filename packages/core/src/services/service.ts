@@ -12,8 +12,8 @@ import type { OperationContext } from "../contexts/operationcontext.js";
 import { ServiceParameters } from "./serviceparameters.js";
 import { useDynamicService, useService } from "../core/hooks.js";
 import { registerOperation } from "../core/operations.js";
-import { deepmerge } from "deepmerge-ts";
 import type { ServiceName, ServicesMap } from "../core/hooks.js";
+import { mergeConfigurations } from "../application/configurationmerge.js";
 import { useApplication } from "../application/hooks.js";
 import { AbstractService } from "../core/icore.js";
 import { useLogger } from "../loggers/hooks.js";
@@ -398,7 +398,7 @@ abstract class Service<
     router.addRouteToRouter(finalUrl, {
       _method: executer.bind(this),
       executor: this.getName(),
-      openapi: deepmerge(openapi, (<any>this.parameters).openapi || {}),
+      openapi: mergeConfigurations(openapi, (<any>this.parameters).openapi || {}),
       methods,
       override
     });

@@ -1,5 +1,5 @@
 import { WorkerLogLevel } from "@webda/workout";
-import { deepmerge } from "deepmerge-ts";
+import { mergeConfigurations } from "../application/configurationmerge.js";
 import type { Application } from "../application/application.js";
 import { UnpackedApplication } from "../application/unpackedapplication.js";
 import { Configuration } from "../application/iconfiguration.js";
@@ -614,12 +614,12 @@ export class Core implements ICore {
         continue;
       }
       newConfiguration[key] = (this.moddas[key]?.filterParameters || (p => p))(
-        deepmerge(configuration.parameters, updates.parameters, configuration[key], updates.services[key])
+        mergeConfigurations(configuration.parameters, updates.parameters, configuration[key], updates.services[key])
       );
     }
     for (const key in this.configuration) {
       newConfiguration[key] = (this.moddas[key]?.filterParameters || (p => p))(
-        deepmerge(
+        mergeConfigurations(
           configuration.parameters || {},
           updates.parameters || {},
           configuration.services[key] || {},
@@ -630,7 +630,7 @@ export class Core implements ICore {
     }
     Object.freeze(newConfiguration);
     // Kept even when no service changes: an application without services still reads them
-    this.applicationParameters = deepmerge(configuration.parameters || {}, updates.parameters);
+    this.applicationParameters = mergeConfigurations(configuration.parameters || {}, updates.parameters);
     // Secrets are compared through a fingerprint: their value is not enumerable
     const delta = jsondiffpatch.diff(fingerprintSecrets(this.configuration), fingerprintSecrets(newConfiguration));
     if (!delta) {

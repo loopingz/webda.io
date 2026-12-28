@@ -2,10 +2,10 @@ import * as WebdaError from "../errors/errors.js";
 import { Service } from "../services/service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { useCore, useDynamicService } from "../core/hooks.js";
-import { deepmerge } from "deepmerge-ts";
 import type { Core } from "../core/core.js";
 import { Duration } from "@webda/utils";
 import { CryptoService } from "../services/cryptoservice.service.js";
+import { mergeConfigurations } from "../application/configurationmerge.js";
 import { useApplication } from "../application/hooks.js";
 
 /**
@@ -234,7 +234,7 @@ class ConfigurationService<
   protected async loadConfiguration(): Promise<{ [key: string]: any }> {
     let finalConfig: any = this.parameters.default || { services: {}, parameters: {} };
     for (const source of this.sources) {
-      finalConfig = deepmerge(finalConfig, await source.service.getConfiguration(source.id));
+      finalConfig = mergeConfigurations(finalConfig, await source.service.getConfiguration(source.id));
     }
     // Prevent reconfiguring ourself
     if (finalConfig.services[this.getName()]) {
@@ -287,7 +287,7 @@ class ConfigurationService<
    */
   protected decryptConfiguration(configuration: any, core: Core): Promise<any> {
     return CryptoService.decryptConfiguration(configuration, [], {
-      settings: deepmerge(
+      settings: mergeConfigurations(
         core.applicationConfiguration?.parameters?.configurationEncryption ?? {},
         configuration?.parameters?.configurationEncryption ?? {}
       ),
@@ -312,9 +312,9 @@ class ConfigurationService<
         }
         const [serviceName, sourceId] = source.split(":");
         const service = core.getService<ConfigurationProvider & Service>(serviceName);
-        configuration = deepmerge(configuration || {}, await service.getConfiguration(sourceId));
+        configuration = mergeConfigurations(configuration || {}, await service.getConfiguration(sourceId));
       } else {
-        configuration = deepmerge(configuration || {}, await this.getConfiguration(source));
+        configuration = mergeConfigurations(configuration || {}, await this.getConfiguration(source));
       }
     }
     // Store the configuration

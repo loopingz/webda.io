@@ -427,6 +427,12 @@ secret written as a number: put it between quotes.
 A file that cannot be read entirely now stops the application, where it was read in part: a syntax error, a key written
 twice, an alias without anchor, or a text with braces that is not quoted (`name: {{ value }}`).
 
+A YAML file is now merged like a JSON one: a deployment, a `$import` or a source of the configuration service that set one
+parameter of a service in YAML replaced the whole service, and the whole `parameters`, so that `operations: ["Post.Get"]` of
+`webda.config` became every operation without a message. The objects are now merged, and the lists of a deployment still replace
+the ones of `webda.config`. **The values of the base that a YAML file removed this way apply again**: write in the deployment
+the ones you want to change. Look at the result with `webda -d <name> package --config-only -o <file>`.
+
 `toJSON()` on a list or map of a YAML file loaded with `FileUtils.load` returns its value, without the name of its key.
 
 ## Strings of the JSON files with comments

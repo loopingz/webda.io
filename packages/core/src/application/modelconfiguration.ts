@@ -1,4 +1,4 @@
-import { deepmergeCustom } from "deepmerge-ts";
+import { overrideConfiguration } from "./configurationmerge.js";
 import { useApplication } from "./hooks.js";
 import { useCore, useModelMetadata } from "../core/hooks.js";
 import { Parameters } from "./parameters.js";
@@ -6,8 +6,6 @@ import { validateSchemaDefinition } from "../schemas/hooks.js";
 import type { ModelConfiguration } from "./iconfiguration.js";
 import type { JSONSchema7 } from "json-schema";
 import * as WebdaError from "../errors/errors.js";
-
-const merge = deepmergeCustom({ mergeArrays: false });
 
 /** A class declaring typed runtime parameters. */
 export interface Configurable<T extends Parameters = Parameters> {
@@ -33,14 +31,14 @@ export function useModelConfiguration(model: any): ModelConfiguration {
     if (Object.hasOwn(current, "Metadata")) {
       const id = useModelMetadata(current).Identifier;
       layers.unshift(
-        merge(
+        overrideConfiguration(
           { behaviors: Object.hasOwn(current, "BehaviorParameters") ? current.BehaviorParameters : {} },
           configuration[id] ?? {}
         )
       );
     }
   }
-  return merge({}, ...layers);
+  return overrideConfiguration({}, ...layers);
 }
 
 /**

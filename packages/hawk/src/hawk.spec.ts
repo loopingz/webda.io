@@ -4,6 +4,7 @@ import { vi } from "vitest";
 import {
   HttpContext,
   HttpMethodType,
+  installConfigurationFactories,
   registerUserResolver,
   useCrypto,
   useDynamicService,
@@ -13,6 +14,7 @@ import {
   WebdaError
 } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
+import { changeParameters } from "@webda/core/lib/test/index.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import * as assert from "assert";
 import * as Hawk from "hawk";
@@ -38,6 +40,7 @@ class HawkServiceTest extends WebdaApplicationTest {
     ApiKey.registerSerializer(true, "Webda/ApiKey");
     app.addModel("Webda/HawkNonce", HawkNonce, app.getModel("Webda/HawkNonce").Metadata);
     HawkNonce.registerSerializer(true, "Webda/HawkNonce");
+    installConfigurationFactories(HawkService, HawkServiceParameters);
     app.addModda("Webda/Hawk", HawkService);
   }
 
@@ -543,6 +546,30 @@ class HawkServiceTest extends WebdaApplicationTest {
     // Without any origins registry no origin is allowed
     assert.strictEqual(await test.checkOPTIONS("https://remotehost:3000"), false);
     await test.stop();
+  }
+
+  @test
+  async theRedirectionsFollowTheConfiguration() {
+    const redirect = async (url: string) => {
+      const ctx = await this.newContext<WebContext>();
+      await ctx.newSession();
+      ctx.getParameters().url = url;
+      await this.service._redirect(ctx);
+      return new URL(<string>ctx.getResponseHeaders().Location).host;
+    };
+    const change = (redirectUris: string[]) =>
+      changeParameters({ HawkService: { redirectUris, dynamicSessionKey: "bouzouf" } }).filter(message =>
+        message.includes("redirectUris")
+      );
+    try {
+      assert.deepStrictEqual(change(["http://one.webda.io"]), []);
+      assert.strictEqual(await redirect("http://one.webda.io"), "one.webda.io");
+      assert.deepStrictEqual(change(["http://two.webda.io"]), []);
+      await assert.rejects(() => redirect("http://one.webda.io"), WebdaError.Forbidden);
+      assert.strictEqual(await redirect("http://two.webda.io"), "two.webda.io");
+    } finally {
+      changeParameters({});
+    }
   }
 
   @test

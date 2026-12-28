@@ -12,6 +12,7 @@ import {
 } from "@webda/core";
 import { UuidModel } from "@webda/models";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
+import { changeParameters } from "@webda/core/lib/test/index.js";
 import { InvitationParameters, InvitationService } from "./invitationservice.service.js";
 
 const RANKS = ["read", "write", "admin"];
@@ -304,6 +305,40 @@ class InvitationServiceTest extends InvitationTest {
     // Once only, and the member stays listed
     await assert.rejects(() => this.call(invited, "PUT", company, { accept: true }), WebdaError.Gone);
     assert.strictEqual((await this.listed(invited)).length, 1);
+  }
+
+  @test
+  async theLimitsFollowTheConfiguration() {
+    const [owner, invited] = [await this.user(), await this.user()];
+    const invite = async (addresses: string[]) => {
+      const company = await this.company({ [owner.getUUID()]: "admin" });
+      await this.call(owner, "POST", company, { idents: addresses.map(a => `${a}:email`), metadata: "read" });
+      return this.stored(company);
+    };
+    const change = (Invitations: any) => assert.deepStrictEqual(changeParameters({ Invitations }), []);
+    const sent = async (address: string, count: number) => {
+      this.notifications.sent = [];
+      for (let i = 0; i < count; i++) await invite([address]);
+      return this.notifications.sent.length;
+    };
+    try {
+      await invite([this.address(), this.address()]);
+      change({ maxInvitations: 1 });
+      await assert.rejects(() => invite([this.address(), this.address()]), /No more than 1 invitations at once/);
+      change({ maxNotificationsPerInviter: 1000 });
+      assert.strictEqual(await sent(this.address(), 3), 2);
+      change({ maxNotificationsPerInviter: 1000, maxNotificationsPerAddress: 1 });
+      assert.strictEqual(await sent(this.address(), 3), 1);
+      change({ maxNotificationsPerInviter: 1 });
+      assert.strictEqual(await sent(this.address(), 1), 0);
+      const address = this.address();
+      await this.ident(invited, address, true);
+      assert.strictEqual((await invite([address])).members[invited.getUUID()], undefined);
+      change({ autoAccept: true });
+      assert.strictEqual((await invite([address])).members[invited.getUUID()], "read");
+    } finally {
+      changeParameters({});
+    }
   }
 
   @test

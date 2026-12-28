@@ -14,6 +14,7 @@ import { HttpContext } from "../contexts/httpcontext.js";
 import { WebContext } from "../contexts/webcontext.js";
 import { RevokedAccess } from "../models/revokedaccess.model.js";
 import { runWithContext } from "../contexts/execution.js";
+import { changeParameters } from "../test/parameterchanges.js";
 
 const DAY = 86400000;
 
@@ -199,6 +200,35 @@ class SessionLifetimeTest extends WebdaApplicationTest {
     assert.strictEqual(this.manager().getSessionTtl(), 30 * 86400);
     this.manager().getParameters().cookie = new CookieOptions({ maxAge: "60d" });
     assert.strictEqual(this.manager().getSessionTtl(), 60 * 86400);
+  }
+
+  @test
+  async theCookieFollowsTheConfiguration() {
+    const login = () => this.request(undefined, s => s.login("u1", "a@b.c:email"));
+    const change = (cookie: any, extra: any = {}) =>
+      assert.deepStrictEqual(
+        changeParameters({ SessionManager: { cookie: { name: "webda", ...cookie }, ...extra } }),
+        []
+      );
+    try {
+      const { cookie } = await login();
+      change({ maxAge: "1h", sameSite: "strict" });
+      const { header } = await login();
+      assert.ok(header.includes("Max-Age=3600") && header.includes("SameSite=Strict"), header);
+      assert.strictEqual((await this.load(cookie)).userId, "u1");
+      // A cookie written before the change does not last more than the new life
+      this.elapse(2 * 3600 * 1000);
+      assert.strictEqual((await this.load(cookie)).userId, undefined);
+      change({ maxAge: "7d" }, { maxLifetime: "1h" });
+      assert.strictEqual((await this.load(cookie)).userId, undefined);
+      // Another name: the former cookie is not read anymore
+      change({ maxAge: "7d" }, { maxLifetime: "30d" });
+      assert.strictEqual((await this.load(cookie)).userId, "u1");
+      change({ maxAge: "7d", name: "other" }, { maxLifetime: "30d" });
+      assert.strictEqual((await this.load(cookie)).userId, undefined);
+    } finally {
+      changeParameters({});
+    }
   }
 
   @test

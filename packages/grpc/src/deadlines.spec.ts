@@ -17,6 +17,7 @@ import {
 } from "@webda/core";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
+import { changeParameters } from "@webda/core/lib/test/index.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import { useWorkerOutput } from "@webda/workout";
 import { GRPC_FIXTURE_SERVICES, GrpcFixtureService, fixtureState, registerGrpcFixture } from "../test/fixture.js";
@@ -344,6 +345,47 @@ class GrpcDeadlinesTest extends WebdaApplicationTest {
         assert.strictEqual(await this.echo(first), "0");
       }
     );
+  }
+
+  @test
+  async theLimitsFollowTheConfiguration() {
+    const client = { "x-forwarded-for": "198.51.100.77" };
+    const change = (Grpc: any) => assert.deepStrictEqual(changeParameters({ Grpc }), []);
+    const connect = async () => {
+      const call = await this.open("Connect", client);
+      await until(() => call.closed || call.messages === 1);
+      return call;
+    };
+    await this.withLimits({}, async () => {
+      const held: Call[] = [await connect()];
+      try {
+        assert.strictEqual(await this.echo(client), "0");
+        change({ maxConcurrentCalls: 1 });
+        assert.strictEqual(await this.echo(client), `${GrpcStatus.RESOURCE_EXHAUSTED} Too many calls in progress`);
+        change({ maxCallsPerClient: 1 });
+        assert.strictEqual(await this.echo(client), `${GrpcStatus.RESOURCE_EXHAUSTED} Too many calls in progress`);
+        change({ maxStreamsPerClient: 1 });
+        assert.strictEqual(await this.echo(client), "0");
+        assert.strictEqual((await connect()).status, String(GrpcStatus.RESOURCE_EXHAUSTED));
+        // The time left to send a message
+        change({ requestTimeout: 600000 });
+        held.push(await connect());
+        const patient = await this.open("Echo", client);
+        await until(() => (this.service as any).clients.calls.total === held.length + 1);
+        change({});
+        const late = await this.open("Echo", client);
+        await until(() => late.closed);
+        assert.strictEqual(late.status, String(GrpcStatus.DEADLINE_EXCEEDED));
+        assert.strictEqual(patient.closed, false);
+        patient.end(this.frame("Echo", { text: "hi" }));
+        await until(() => patient.closed);
+        assert.strictEqual(patient.status, "0");
+      } finally {
+        changeParameters({});
+        for (const call of held) call.end(this.frame("Connect", { frame: "bye" }));
+      }
+      await until(() => held.every(call => call.closed));
+    });
   }
 
   @test

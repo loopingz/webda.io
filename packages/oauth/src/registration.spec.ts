@@ -9,6 +9,7 @@ import {
   useService
 } from "@webda/core";
 import type { WebContext } from "@webda/core";
+import { changeParameters } from "@webda/core/lib/test/index.js";
 import { OAuthTest, query, registerTestOperations, unregisterTestOperations } from "./test/oauthtest.js";
 import { OAuthCode, OAuthGrant, OAuthRegisteredClient } from "./models.model.js";
 
@@ -341,6 +342,51 @@ class RegistrationTest extends OAuthTest {
     // A non canonical string is refused even without patterns
     const res = await this.register({ redirect_uris: ["https://EXAMPLE.com/a/../cb"] });
     assert.strictEqual(res.status, 400);
+  }
+
+  @test
+  async theServerFollowsTheConfiguration() {
+    const change = (OAuthServer: any) =>
+      assert.deepStrictEqual(
+        changeParameters({ OAuthServer }).filter(message => !/not a registered operation/.test(message)),
+        []
+      );
+    const metadata = async () => (await this.get(await this.browser(), "/.well-known/oauth-authorization-server")).body;
+    const registration = { redirect_uris: [LOOPBACK] };
+    const authorize = async (redirect: string) => {
+      const browser = await this.browser();
+      await this.login(browser, "u1");
+      return (await this.authorize(browser, { redirect_uri: redirect, scope: "Task.*", prompt: "consent" })).status;
+    };
+    const device = async () =>
+      (await this.form("/oauth/device_authorization", { client_id: "webda-cli", scope: "Task.*" })).body;
+    const allowed = "https://moved.example.com/callback";
+    try {
+      const before = await metadata();
+      assert.strictEqual((await this.register(registration)).status, 201);
+      assert.strictEqual(await authorize("http://127.0.0.1:1234/callback"), 302);
+      assert.strictEqual(await authorize(allowed), 400);
+      change({ registration: false, issuer: "https://auth.example.com", scopesSupported: ["Task.List"] });
+      const after = await metadata();
+      assert.strictEqual(after.issuer, "https://auth.example.com");
+      assert.deepStrictEqual(after.scopes_supported.includes("Task.List"), true);
+      assert.notDeepStrictEqual(after.scopes_supported, before.scopes_supported);
+      assert.ok(before.registration_endpoint && !after.registration_endpoint);
+      assert.notStrictEqual((await this.register(registration)).status, 201);
+      // The addresses of a client
+      change({ clients: { app: { redirect_uris: [allowed] } }, devicePollInterval: 17, accessTtl: 120 });
+      assert.strictEqual(await authorize(allowed), 302);
+      assert.strictEqual((await device()).interval, 17);
+      change({ accessTtl: 120 });
+      assert.strictEqual(await authorize(allowed), 400);
+      assert.strictEqual(((await this.fullTokens({ scope: "Task.*" })) as any).expires_in, 120);
+      useService<any>("OAuthServer").registrationRequests.clear();
+      change({ registrationRateLimit: 1 });
+      assert.strictEqual((await this.register(registration, "192.0.2.1")).status, 201);
+      assert.strictEqual((await this.register(registration, "192.0.2.1")).status, 429);
+    } finally {
+      changeParameters({});
+    }
   }
 
   @test

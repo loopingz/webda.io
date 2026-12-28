@@ -13,6 +13,7 @@ import {
   useService
 } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
+import { changeParameters } from "@webda/core/lib/test/index.js";
 import { ClusterMessage, ClusterService, ClusterServiceParameters } from "./cluster.service.js";
 
 /**
@@ -822,6 +823,25 @@ class ClusterSignatureTest extends ClusterTest {
     this.cluster.warnings.clear();
     this.cluster.getParameters().acceptUnsigned = true;
     assert.deepStrictEqual(await this.logged(() => this.cluster.handleMessage(this.complete(wrong))), [["WARN", text]]);
+  }
+
+  @test
+  async whoIsHeardFollowsTheConfiguration() {
+    const heard = async (message: any) => (await this.updates(() => this.cluster.handleMessage(message))).length === 1;
+    const plain = (id: string) => this.complete(update(id));
+    const old = (id: string) => this.sign({ ...update(id), time: this.time - 20000 });
+    try {
+      assert.ok(!(await heard(plain("p1"))));
+      assert.ok(await heard(await old("o1")));
+      assert.deepStrictEqual(changeParameters({ Cluster: { acceptUnsigned: true, messageWindow: 10000 } }), []);
+      assert.ok(await heard(plain("p2")));
+      assert.ok(!(await heard(await old("o2"))));
+      assert.deepStrictEqual(changeParameters({ Cluster: { acceptUnsigned: false } }), []);
+      assert.ok(!(await heard(plain("p3"))));
+      assert.ok(await heard(await old("o3")));
+    } finally {
+      changeParameters({});
+    }
   }
 
   @test

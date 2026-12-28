@@ -29,6 +29,7 @@ import {
   type OperationAuthorizer
 } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
+import { changeParameters } from "@webda/core/lib/test/index.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
 import { getQueryLimits, PrependCondition, setQueryLimits } from "@webda/ql";
@@ -1203,6 +1204,29 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     } finally {
       for (const spy of [creates, reads, deletes, relations]) spy.mockRestore();
       await client.dispose();
+    }
+  }
+
+  @test
+  async theLimitsFollowTheConfiguration() {
+    const query = `{ a: Me { name } b: Me { name } c: Me { name } }`;
+    const codes = async (text = query) => (await this.gql(text, "test")).errors?.map((e: any) => e.extensions?.code);
+    const refused = async (limits: any, text?: string) => {
+      assert.deepStrictEqual(changeParameters({ GraphQL: { limits } }), []);
+      return (await this.gql(text ?? query, "test")).errors?.[0].message;
+    };
+    try {
+      await Person.ref("test").create({ name: "test" } as any);
+      assert.strictEqual(await codes(), undefined);
+      assert.deepStrictEqual(changeParameters({ GraphQL: { maxOperationsPerRequest: 2 } }), []);
+      assert.deepStrictEqual(await codes(), ["TOO_MANY_OPERATIONS"]);
+      assert.match(await refused({ depth: 1 }), /nested deeper than the limit of 1/);
+      assert.match(await refused({ responseSize: 10 }), /larger than the limit of 10 bytes/);
+      await assert.rejects(() => refused({ requestSize: 10 }), /Request oversized/);
+      changeParameters({});
+      assert.strictEqual(await codes(), undefined);
+    } finally {
+      changeParameters({});
     }
   }
 

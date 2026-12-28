@@ -38,6 +38,18 @@ class StartupTest extends OAuthTest {
   }
 
   @test
+  async whatTheServerDoesAnywayDoesNotStopTheStart() {
+    const app = { name: "App", redirect_uris: ["https://app.example.com/callback"] };
+    const notes = { $comment: "Ask the team", "//": "The mobile one", description: "Mobile" };
+    const metadata = {
+      token_endpoint_auth_method: "none",
+      grant_types: ["refresh_token", "authorization_code"],
+      response_types: ["code"]
+    };
+    await this.start({ clients: { app: { ...app, ...notes, ...metadata, id: "app", client_secret: undefined } } });
+  }
+
+  @test
   async anUnknownClientAttributeStopsTheStart() {
     const app = { name: "App", redirect_uris: ["https://app.example.com/callback"] };
     await this.start({ clients: { app } });
@@ -55,8 +67,12 @@ class StartupTest extends OAuthTest {
     await refused({ client_secret: "s3cret" }, /client "app": the clients are public/);
     await refused({ token_endpoint_auth_method: "client_secret_basic" }, /the clients are public/);
     // A limit that would not apply
-    await refused({ allowedScope: "Task.Get" }, /client "app": unknown attribute allowedScope$/);
+    await refused(
+      { allowedScope: "Task.Get" },
+      /client "app": unknown attribute allowedScope: .* name, redirect_uris,/
+    );
+    await refused({ grant_types: ["client_credentials"] }, /unknown attribute grant_types:/);
     // What the server sets itself
-    await refused({ registered: false, id: "other" }, /unknown attribute registered, id$/);
+    await refused({ registered: false, id: "other" }, /unknown attribute registered, id:/);
   }
 }

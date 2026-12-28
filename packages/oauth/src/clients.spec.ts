@@ -260,11 +260,25 @@ describe("ClientRegistry", () => {
         (async () => new Response(JSON.stringify({ client_id: url, redirect_uris: [redirect] }))) as any,
         async () => ["93.184.216.34"]
       ).get(url);
-    for (const accepted of ["com.example.app:/cb", "cursor://anysphere.cursor-mcp/oauth/callback", "vscode://x/y"]) {
+    for (const accepted of [
+      "com.example.app:/cb",
+      "cursor://anysphere.cursor-mcp/oauth/callback",
+      "vscode://x/y",
+      "vscode-insiders://x/y"
+    ]) {
       expect(await get(accepted), accepted).toBeDefined();
     }
     const refused = ["view-source:https://a/", "filesystem:https://a/", "intent:x", "ms-settings:privacy"];
-    for (const uri of [...refused, "mailto:a@b.c", "tel:1", "chrome://settings/", "x:y", "myapp://cb", "ftp://a/b"]) {
+    for (const uri of [
+      ...refused,
+      "mailto:a@b.c",
+      "windsurf://x",
+      "tel:1",
+      "chrome://settings/",
+      "x:y",
+      "myapp://cb",
+      "ftp://a/b"
+    ]) {
       expect(await get(uri), uri).toBeUndefined();
     }
     // The configured list replaces the default one
@@ -286,8 +300,61 @@ describe("ClientRegistry", () => {
       ).get(url))!.name;
     expect(await name("App\u202Eevil\u200b\n")).toBe("Appevil");
     expect(await name("x".repeat(200))).toBe("x".repeat(100));
-    // Nothing left: the host
-    expect(await name("\u200b\u2028 ")).toBe("mcp.example.com");
+    // Nothing left, or nothing to read: the host
+    for (const empty of ["\u200b\u2028 ", "\u3164\u2800", "\u115f\u{e0100}", "--", "\u0301"]) {
+      expect(await name(empty), JSON.stringify(empty)).toBe("mcp.example.com");
+    }
+    expect(await name("\u3164\u7ffb\u8b6f 2")).toBe("\u7ffb\u8b6f 2");
+  });
+
+  it("removes the redirect URIs that are not accepted, not the client", async () => {
+    const url = "https://mcp.example.com/client.json";
+    const get = async (redirect_uris: any[]) => {
+      const reg = new ClientRegistry(
+        params(),
+        (async () => new Response(JSON.stringify({ client_id: url, redirect_uris }))) as any,
+        async () => ["93.184.216.34"]
+      );
+      return { asked: (await reg.get(url))?.redirect_uris, refreshed: await reg.getForRefresh(url), reg };
+    };
+    const accepted = ["https://a.example.com/cb", "http://127.0.0.1:33418"];
+    // The text of these is not where a browser goes
+    const other = ["http://localhost\\@evil.example/", "https://a.example.com/x/../cb", "HTTPS://a.example.com/cb"];
+    const { asked, reg } = await get([...other, accepted[0], "myapp:/cb", 1, accepted[1]]);
+    expect(asked).toEqual(accepted);
+    expect(reg.matchRedirect((await reg.get(url))!, other[0])).toBe(false);
+    // None is left: no authorization, and the client still exists for the tokens it has
+    const none = await get(["myapp:/cb"]);
+    expect(none.asked).toBeUndefined();
+    expect(none.refreshed).toMatchObject({ id: url, redirect_uris: [] });
+    expect((await get([])).refreshed).toBeUndefined();
+  });
+
+  it("counts the resolution of the name in the time of a document", async () => {
+    const url = "https://mcp.example.com/client.json";
+    vi.useFakeTimers();
+    try {
+      let answer: (ips: string[]) => void = () => {};
+      const guarded = vi.fn(async () => {
+        const body = JSON.stringify({ client_id: url, redirect_uris: ["https://a.example.com/cb"] });
+        return { status: 200, headers: {}, body: Buffer.from(body) };
+      });
+      const resolver = () => new Promise<string[]>(ok => (answer = ok));
+      const reg = new ClientRegistry(params(), undefined, resolver, guarded as any);
+      const late = reg.getForRefresh(url);
+      const refused = expect(late).rejects.toMatchObject({ error: "temporarily_unavailable" });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await refused;
+      expect(guarded).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(61_000);
+      const read = reg.get(url);
+      await vi.advanceTimersByTimeAsync(4_000);
+      answer(["93.184.216.34"]);
+      expect(await read).toBeDefined();
+      expect((guarded.mock.calls as any)[0][2].timeout).toBe(1_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("rejects metadata URLs with credentials, fragments or private literal addresses without fetching", async () => {
@@ -483,14 +550,15 @@ describe("ClientRegistry", () => {
       await expect(reg.get(id(20), "ip:192.0.2.1")).rejects.toMatchObject({ error: "slow_down", statusCode: 429 });
       expect(fetcher).toHaveBeenCalledTimes(20);
       // The clients already read, and the other addresses, are served
+      reg.keep(id(3));
       expect(await reg.get(id(3), "ip:192.0.2.1")).toBeDefined();
       expect(await reg.get(id(20), "ip:192.0.2.2")).toBeDefined();
       expect(await reg.get(id(20), "ip:192.0.2.1")).toBeDefined();
-      // A client read before is read again whatever the limit
+      // A client that has tokens is read again whatever the limit, not one that nobody accepted
       vi.advanceTimersByTime(3_601_000);
       for (let i = 100; i < 120; i++) await reg.get(id(i), "ip:192.0.2.1");
       expect(await reg.get(id(3), "ip:192.0.2.1")).toBeDefined();
-      await expect(reg.get(id("new"), "ip:192.0.2.1")).rejects.toMatchObject({ error: "slow_down" });
+      await expect(reg.get(id(4), "ip:192.0.2.1")).rejects.toMatchObject({ error: "slow_down" });
       // The window passes
       vi.advanceTimersByTime(601_000);
       reg.prune(Date.now());
@@ -505,35 +573,148 @@ describe("ClientRegistry", () => {
     }
   });
 
-  it("limits the documents read at the same time", async () => {
-    const release: (() => void)[] = [];
-    const fetcher = vi.fn(async (u: string) => {
-      await new Promise<void>(ok => release.push(ok));
-      return new Response(JSON.stringify({ client_id: u, redirect_uris: ["https://a.example.com/cb"] }));
-    });
-    const reg = new ClientRegistry(params({ clientMetadataMaxRequests: 8 }), fetcher as any, async () => [
-      "93.184.216.34"
-    ]);
+  /**
+   * Registry whose documents are read when the spec says so
+   * @param p - parameters
+   * @returns the registry, the documents being read, and how to answer them
+   */
+  const held = (p: any = {}) => {
+    const reading: { url: string; answer: () => void }[] = [];
+    const reg = new ClientRegistry(
+      params(p),
+      ((url: string) =>
+        new Promise<Response>(ok => {
+          const body = JSON.stringify({ client_id: url, redirect_uris: ["https://a.example.com/cb"] });
+          reading.push({ url, answer: () => ok(new Response(body)) });
+        })) as any,
+      async () => ["93.184.216.34"]
+    );
+    const started = (n: number) => vi.waitFor(() => expect(reading.length).toBe(n), 10_000);
+    return { reg, reading, started };
+  };
+
+  it("limits the documents read at the same time, and makes the next ones wait", async () => {
+    const { reg, reading, started } = held({ clientMetadataMaxRequests: 8, clientMetadataTimeout: 600 });
     const id = (n: number | string) => `https://mcp.example.com/${n}`;
     const first = [reg.get(id("a1"), "ip:a"), reg.get(id("a2"), "ip:a")];
     // An address has a quarter of them: the others are served
     await expect(reg.get(id("a3"), "ip:a")).rejects.toMatchObject({ error: "slow_down" });
     for (const from of ["b", "c", "d"]) first.push(reg.get(id(`${from}1`), `ip:${from}`), reg.get(id(`${from}2`)));
-    await expect(reg.get(id("e1"), "ip:e")).rejects.toMatchObject({
+    // One already running is joined
+    first.push(reg.get(id("a1"), "ip:e"));
+    await started(8);
+    // No place: they wait, a request that waits counts for its address, and as many wait as there are places
+    const next = [reg.get(id("e1"), "ip:e"), reg.get(id("e2"), "ip:e")];
+    await expect(reg.get(id("e3"), "ip:e")).rejects.toMatchObject({ error: "slow_down" });
+    for (const from of ["f", "g", "h"]) next.push(reg.get(id(`${from}1`), `ip:${from}`), reg.get(id(`${from}2`)));
+    await expect(reg.get(id("i1"), "ip:i")).rejects.toMatchObject({
       error: "temporarily_unavailable",
       statusCode: 503
     });
-    // A request that is refused is not counted; one already running is joined
-    expect((reg as any).requests.get("ip:e")).toBeUndefined();
-    first.push(reg.get(id("a1"), "ip:e"));
-    await vi.waitFor(() => expect(release.length).toBe(8), 10_000);
-    release.forEach(ok => ok());
+    // A request that is refused is not counted
+    expect((reg as any).requests.get("ip:i")).toBeUndefined();
+    expect(reading.length).toBe(8);
+    reading[3].answer();
+    await started(9);
+    expect(reading[8].url).toBe(id("e1"));
+    reading.forEach(({ answer }) => answer());
     expect((await Promise.all(first)).every(Boolean)).toBe(true);
-    expect((reg as any).running.size).toBe(0);
-    const next = reg.get(id("e1"), "ip:e");
-    await vi.waitFor(() => expect(release.length).toBe(9), 10_000);
-    release[8]();
-    expect(await next).toBeDefined();
+    await started(16);
+    reading.forEach(({ answer }) => answer());
+    expect((await Promise.all(next)).every(Boolean)).toBe(true);
+    expect((reg as any).unknownPlaces.running.size).toBe(0);
+  });
+
+  it("does not wait for a place longer than a document may take", async () => {
+    vi.useFakeTimers();
+    try {
+      const { reg, reading } = held({ clientMetadataMaxRequests: 1 });
+      const running = reg.get("https://a.example.com/c", "ip:a");
+      const waiting = reg.get("https://b.example.com/c", "ip:b");
+      const refused = expect(waiting).rejects.toMatchObject({ error: "temporarily_unavailable", statusCode: 503 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await refused;
+      reading[0].answer();
+      expect(await running).toBeDefined();
+      // The one that left is not started
+      expect(reading.length).toBe(1);
+      const again = reg.get("https://b.example.com/c", "ip:b");
+      await vi.advanceTimersByTimeAsync(0);
+      reading[1].answer();
+      expect(await again).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never gives every place to one IPv6 network", async () => {
+    const { reg } = held();
+    let n = 0;
+    const accepted = async (network: (i: number) => string) => {
+      let count = 0;
+      for (let i = 0; i < 64; i++) {
+        const asked = reg.get(`https://c${n++}.example.com/c`, rateLimitKey(network(i)));
+        const refused = await Promise.race([asked.catch(err => err), new Promise(ok => setImmediate(ok))]);
+        if (!refused) count++;
+        else expect(refused).toMatchObject({ error: "slow_down" });
+      }
+      return count;
+    };
+    expect(await accepted(() => "2001:db8:1:2::1")).toBe(5);
+    expect(await accepted(i => `2001:db8:1:${i.toString(16)}::1`)).toBe(3);
+    expect(await accepted(i => `2001:db8:1:${i.toString(16)}00::1`)).toBe(2);
+    // Another one has its share
+    expect(await accepted(() => "2001:db8:2:2::1")).toBe(5);
+  });
+
+  it("limits the documents an IPv6 network makes the server read in the window", async () => {
+    const reg = new ClientRegistry(
+      params({ clientMetadataRateLimit: 2 }),
+      (async () => new Response("", { status: 404 })) as any,
+      async () => ["93.184.216.34"]
+    );
+    let n = 0;
+    const read = async (network: (i: number) => string) => {
+      for (let i = 0; ; i++) {
+        try {
+          await reg.get(`https://c${n++}.example.com/c`, rateLimitKey(network(i)));
+        } catch (err) {
+          expect(err).toMatchObject({ error: "slow_down" });
+          return i;
+        }
+      }
+    };
+    expect(await read(() => "2001:db8:1:2::1")).toBe(2);
+    expect(await read(i => `2001:db8:1:1${i}::1`)).toBe(2);
+    expect(await read(i => `2001:db8:1:${i + 1}00::1`)).toBe(4);
+    expect(await read(() => "2001:db8:2:2::1")).toBe(2);
+  });
+
+  it("reads the documents of the known clients one at a time for each host", async () => {
+    const { reg, reading, started } = held({ clientMetadataTimeout: 600 });
+    const ids = ["https://a.example.com/1", "https://a.example.com/2", "https://b.example.com/1"];
+    const read = ids.map(id => reg.get(id));
+    await started(3);
+    reading.forEach(({ answer }) => answer());
+    await Promise.all(read);
+    ids.forEach(id => reg.keep(id));
+    (reg as any).cache.clear();
+    reading.length = 0;
+    // The places of the unknown clients are taken
+    for (let i = 0; i < 20; i++) void reg.get(`https://c${i}.example.com/c`);
+    await started(20);
+    const both = [reg.get(ids[0]), reg.get(ids[0]), reg.get(ids[1]), reg.get(ids[2])];
+    await started(22);
+    expect(reading.slice(20).map(({ url }) => url)).toEqual([ids[0], ids[2]]);
+    // A refresh does not wait for the host: the last document answers
+    (reg as any).inflight.delete(ids[1]);
+    expect(await reg.getForRefresh(ids[1])).toMatchObject({ id: ids[1] });
+    expect(reading.length).toBe(22);
+    reading[20].answer();
+    await started(23);
+    expect(reading[22].url).toBe(ids[1]);
+    reading.forEach(({ answer }) => answer());
+    expect((await Promise.all(both)).map(client => client!.id)).toEqual([ids[0], ids[0], ids[1], ids[2]]);
   });
 
   it("answers a refresh with the last document while its host does not answer, for a limited time", async () => {
@@ -549,6 +730,8 @@ describe("ClientRegistry", () => {
       const outages: (() => Response)[] = [
         () => new Response("", { status: 503 }),
         () => new Response("", { status: 429 }),
+        () => new Response("", { status: 403 }),
+        () => new Response("", { status: 408 }),
         () => {
           throw new TypeError("fetch failed");
         },
@@ -567,6 +750,7 @@ describe("ClientRegistry", () => {
       // Back, then withdrawn: over at once
       const withdrawals: (() => Response)[] = [
         () => new Response("", { status: 404 }),
+        () => new Response("", { status: 410 }),
         () => new Response("<html>"),
         () => new Response("", { status: 302, headers: { location: "https://elsewhere.example.com/" } }),
         () => {
@@ -596,9 +780,19 @@ describe("ClientRegistry", () => {
         new Response(JSON.stringify({ client_id: u, redirect_uris: ["https://a.example.com/cb"] }))) as any,
       async () => ["93.184.216.34"]
     );
-    for (let i = 0; i < 1002; i++) await reg.get(`https://c${i}.example.com/c`);
+    const id = (i: number) => `https://c${i}.example.com/c`;
+    for (let i = 0; i < 1002; i++) {
+      await reg.get(id(i));
+      reg.keep(id(i));
+    }
     expect((reg as any).lastKnown.size).toBe(1000);
-    expect((reg as any).lastKnown.has("https://c1.example.com/c")).toBe(false);
+    expect((reg as any).lastKnown.has(id(1))).toBe(false);
+    // Only the clients that have tokens are kept: the others take the place of none
+    for (let i = 2000; i < 3002; i++) await reg.get(id(i));
+    expect((reg as any).cache.has(id(2))).toBe(false);
+    expect((reg as any).lastKnown.has(id(2))).toBe(true);
+    reg.keep("https://never.example.com/read");
+    expect((reg as any).lastKnown.size).toBe(1000);
   });
 
   it("rejects non-2xx answers, invalid JSON and fetch errors", async () => {
@@ -791,6 +985,26 @@ describe("OAuthServerParameters", () => {
     const custom = params({ url: "/auth2", clients: { x: { name: "X", redirect_uris: [] } } });
     expect(custom.url).toBe("/auth2");
     expect(Object.keys(custom.clients)).toEqual(["x"]);
+  });
+
+  it("refuses the parameters of the documents that would be ignored or fail each request", () => {
+    const refused = {
+      clientMetadataPorts: [443, ["8443"], [0], [70000], [1.5]],
+      clientMetadataHosts: ["docs.example.com", [1]],
+      clientMetadataTimeout: [0, -1, "5", NaN],
+      clientMetadataRateWindow: [0, Infinity],
+      clientMetadataRateLimit: [0, 1.5, "20"],
+      clientMetadataMaxRequests: [0, -1, "20"],
+      clientMetadataCacheTtl: [-1, "3600"],
+      clientMetadataStaleTtl: [-1, "1d"]
+    };
+    for (const [name, values] of Object.entries(refused)) {
+      for (const value of values) {
+        expect(() => params({ [name]: value }), `${name} ${value}`).toThrow(new RegExp(`Invalid OAuth ${name} `));
+      }
+    }
+    const accepted = { clientMetadataPorts: [443, 8443], clientMetadataStaleTtl: 0, clientMetadataCacheTtl: 0 };
+    expect(params({ ...accepted, clientMetadataTimeout: 0.5 })).toMatchObject(accepted);
   });
 });
 

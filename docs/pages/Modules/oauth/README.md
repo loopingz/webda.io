@@ -86,13 +86,15 @@ or repeated value answers `invalid_request`: the client would not know that it w
 
 For a new login the browser goes to `loginUrl` with `prompt=login` added. **Your login page must then log in a user who
 is already logged in**: a page that sends them back at once changes nothing. The routes of the OAuth providers of
-`@webda/auth` pass it on; Google has no way to ask for the password, it shows its account chooser. A user logged in as
-someone else must log out first to use an identity of another account.
+`@webda/auth` pass it on; Google has no way to ask for the password, it shows its account chooser. The user who chooses
+another account gets the session of that account, and the consent is asked of them: the account is never added to the one
+that was logged in ([linking](../../Security/Authentication.md#link-parameter) is asked explicitly).
 
 The time of the login is checked again when the consent page is read and when the decision is sent:
 `OAuth.Consent.Get` and `OAuth.Consent.Decide` answer `401` with the code `REAUTHENTICATION_REQUIRED` while the login is
 too old. The built-in page shows a link to sign in again, and never goes there by itself, so nothing loops. Handle this
-code in a consent page of your own.
+code in a consent page of your own. The times are the ones of the instances: with several, keep their clocks synchronised
+(NTP), or a login made right after the request on an instance that is late is refused once.
 
 The access tokens carry the time of the login as `auth_time` (seconds), also after a refresh. Who holds the browser can
 remove `prompt` from the request: a client that relies on a recent login checks `auth_time`.
@@ -112,17 +114,27 @@ sent the user to.
 
 - **Configuration** (`clients`): the only ones shown as verified. The accepted attributes are `name`, `redirect_uris`,
   `logo`, `client_uri`, `defaultScope`, `allowedScopes`, `defaultResource`, `resources`, `deviceFlow` and
-  `maxSessionAge`; the application does not start with another one. Every client is public and protected by PKCE: there
-  is no `client_secret`.
+  `maxSessionAge`; the application does not start with another one. `$comment`, `//` and `description` are yours, and
+  what is true of every client is accepted: `"token_endpoint_auth_method": "none"`, `"response_types": ["code"]`,
+  `"grant_types": ["authorization_code", "refresh_token"]`, an `id` equal to the key. Every client is public and
+  protected by PKCE: there is no `client_secret`.
 - **Registered** (`registration`, RFC 7591) and **metadata documents** (`clientMetadataDocuments`, the `client_id` is the
   https address of the document): the consent page says that they are not verified. `OAuth.Consent.Get` has
   `client.verified: false`, and `client.published: true` for a document, with the host that publishes it in `client.host`.
+  A name without a visible letter or digit is replaced.
 
 The redirect URIs of the last two are `https`, `http` on a loopback host, or a private-use scheme named after a domain
 (`com.example.app:/callback`, [RFC 8252 §7.1](https://www.rfc-editor.org/rfc/rfc8252#section-7.1)). `clientRedirectSchemes`
-lists the schemes without a dot accepted too. By default, those of the editors and terminals that existing MCP clients
-use: `cursor`, `kiro`, `trae`, `vscode`, `vscode-insiders`, `vscodium`, `warp`, `windsurf`, `windsurf-next`, `zed`. Your
-list replaces it. The redirect URIs of the configuration are not restricted.
+lists the schemes without a dot accepted too, `cursor`, `vscode` and `vscode-insiders` by default. Your list replaces it.
+To accept another application, add the scheme its documentation gives:
+
+```jsonc
+"clientRedirectSchemes": ["cursor", "vscode", "vscode-insiders", "my-editor"]
+```
+
+A registration with a redirect URI that is not accepted is refused with `invalid_redirect_uri`. In a metadata document,
+that redirect URI is ignored and the others are used. The text of a redirect URI must be the address a browser goes to
+(`https://example.com/cb`, not `https://EXAMPLE.com/a/../cb`). The redirect URIs of the configuration are not restricted.
 
 ### Metadata documents
 
@@ -136,17 +148,26 @@ Anyone can make the server read a document, so:
 | `clientMetadataMaxRequests` | 20      | Documents of unknown clients read at the same time, all addresses together; an address has a quarter of them |
 | `clientMetadataHosts`       | `[]`    | Hosts of the documents, any public host when empty                                                           |
 
-A client read in the last `clientMetadataStaleTtl` seconds is not unknown: it does not count. The limits are kept in
-memory, per instance. Behind a reverse proxy, set the `trustedProxies` of the `HttpServer`, or every user shares one
-address.
+An IPv6 network is limited as a whole too: a /56 has twice the documents of an address and three eighths of the
+simultaneous requests, a /48 four times and half of them. A request that finds no place waits for one, at most
+`clientMetadataTimeout` seconds, then the answer is `503`.
+
+A client is known once it received a token, for `clientMetadataStaleTtl` seconds after its document was read. The known
+clients do not count above. They have as many simultaneous requests of their own, one at a time for each host: a new
+authorization waits for its turn, a refresh uses the last document. The limits are kept in memory, per instance. Behind a
+reverse proxy, set the `trustedProxies` of the `HttpServer`, or every user shares one address.
+
+These limits bound what strangers can cause, they do not stop an attack that comes from many networks: new clients may
+then wait or get a `503`. List the hosts you accept in `clientMetadataHosts`, and no other document is read.
 
 The token endpoint reads the document of a client only once the refresh token was found, and a revocation never does.
-While the host of a document does not answer (network error, `5xx`, `429`), a **refresh** is accepted from the last
-document read, up to `clientMetadataStaleTtl` seconds (24 hours) after it was read. This is safe because the refresh
-token is already bound to the client, and nothing of the document is used but the fact that the client exists. A host
-that answers that the document is gone (`404`, or anything that is not a valid document) ends the refreshes at once.
-Past the delay, or on an instance that never read the document, the answer is `503 temporarily_unavailable`: the client
-keeps its refresh token for later. A new authorization always needs the document, whose redirect URIs may have changed.
+While the host of a document does not answer (network error, `5xx`, or a `4xx` other than `404` and `410`), a
+**refresh** is accepted from the last document read, up to `clientMetadataStaleTtl` seconds (24 hours) after it was
+read. This is safe because the refresh token is already bound to the client, and nothing of the document is used but the
+fact that the client exists. A host that answers that the document is gone (`404`, `410`, or anything that is not a
+valid document) ends the refreshes at once; a redirect URI that is not accepted does not. Past the delay, or on an
+instance that never read the document, the answer is `503 temporarily_unavailable`: the client keeps its refresh token
+for later. A new authorization always needs the document, whose redirect URIs may have changed.
 
 ## Logout
 
@@ -176,9 +197,9 @@ the revocation endpoint. To end every session and token of a user, call `revokeU
 
 ## Device flow
 
-The device authorization grant is for a client that cannot open a browser on the machine of the user. It is off
-unless a client of `clients` has `deviceFlow: true`. The built-in `webda-cli` client is such a client, enabled by
-listing it:
+The device authorization grant is for a client that cannot open a browser on the machine of the user. It is off unless a
+client of `clients` has `deviceFlow: true`, and the metadata of the server announces it only then. The built-in
+`webda-cli` client is such a client, enabled by listing it:
 
 ```jsonc
 "OAuthServer": {

@@ -111,7 +111,7 @@
           },
           "clientMetadataMaxRequests": {
             "default": 20,
-            "description": "Documents of unknown clients read at the same time; one client address uses at most a quarter of them",
+            "description": "Documents of unknown clients read at the same time, and as many of known clients, one for each host. A client\naddress uses at most a quarter of the first ones, an IPv6 /56 three eighths and a /48 half of them",
             "type": "number"
           },
           "clientMetadataPorts": {
@@ -126,7 +126,7 @@
           },
           "clientMetadataRateLimit": {
             "default": 20,
-            "description": "Documents of unknown clients read per client address (IPv6 /64 prefix) in the window",
+            "description": "Documents of unknown clients read per client address (IPv6 /64) in the window: twice as many for an IPv6 /56, four\ntimes for a /48",
             "type": "number"
           },
           "clientMetadataRateWindow": {
@@ -136,7 +136,7 @@
           },
           "clientMetadataStaleTtl": {
             "default": 86400,
-            "description": "How long (s) after it was read the last document of a client still answers the refreshes of its tokens while its\nhost does not answer; 0 to refuse them. A host that answers that the document is gone ends them at once",
+            "description": "How long (s) after it was read the last document of a client still answers the refreshes of its tokens while its\nhost does not answer; 0 to refuse them. A host that answers that the document is gone ends them at once. A client\nwith tokens is known for that time",
             "type": "number"
           },
           "clientMetadataTimeout": {
@@ -145,7 +145,7 @@
             "type": "number"
           },
           "clientRedirectSchemes": {
-            "description": "Schemes without a dot accepted in the redirect URIs of the registered and metadata document clients, besides\nhttps, loopback http and the schemes named after a domain (`com.example.app`). Replaces the default list, the\nschemes of the editors and terminals that existing MCP clients use: `cursor`, `kiro`, `trae`, `vscode`,\n`vscode-insiders`, `vscodium`, `warp`, `windsurf`, `windsurf-next`, `zed`",
+            "description": "Schemes without a dot accepted in the redirect URIs of the registered and metadata document clients, besides\nhttps, loopback http and the schemes named after a domain (`com.example.app`). Replaces the default list:\n`cursor`, `vscode` and `vscode-insiders`",
             "items": {
               "type": "string"
             },

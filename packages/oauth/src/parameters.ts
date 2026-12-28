@@ -40,22 +40,8 @@ export interface OAuthClient {
   registered?: boolean;
 }
 
-/**
- * Schemes without a dot a client may redirect to by default: the ones the code editors and terminals registered on
- * the machine of the user before RFC 8252, which their MCP clients use as callback
- */
-export const CLIENT_REDIRECT_SCHEMES = [
-  "cursor",
-  "kiro",
-  "trae",
-  "vscode",
-  "vscode-insiders",
-  "vscodium",
-  "warp",
-  "windsurf",
-  "windsurf-next",
-  "zed"
-];
+/** Schemes without a dot a client may redirect to by default: the ones of the code editors, checked in their releases */
+export const CLIENT_REDIRECT_SCHEMES = ["cursor", "vscode", "vscode-insiders"];
 /** Schemes a browser or the system handles itself: never the callback of a client */
 const SYSTEM_SCHEMES = [
   ...["about", "blob", "chrome", "data", "edge", "file", "filesystem", "ftp", "http", "https", "intent"],
@@ -77,6 +63,8 @@ export const WEBDA_CLI_CLIENT: Omit<OAuthClient, "id"> = {
   maxSessionAge: 30 * 24 * 3600
 };
 
+/** Notes of the operator in the definition of a client: they have no effect */
+const CLIENT_NOTES = ["$comment", "//", "description"];
 /** Attributes of a client of the configuration: the others of {@link OAuthClient} are set by the server */
 const CLIENT_ATTRIBUTES: Record<keyof Omit<OAuthClient, "id" | "metadataDocument" | "registered">, true> = {
   name: true,
@@ -92,6 +80,24 @@ const CLIENT_ATTRIBUTES: Record<keyof Omit<OAuthClient, "id" | "metadataDocument
 };
 
 /**
+ * Whether an attribute only repeats what the server does for every client: it is true, so it stops nothing
+ * @param id - client_id
+ * @param name - attribute
+ * @param value - its value
+ * @returns true when the client is what the attribute says
+ */
+function isStatement(id: string, name: string, value: unknown): boolean {
+  const statements: Record<string, string> = {
+    id,
+    token_endpoint_auth_method: "none",
+    grant_types: "authorization_code,refresh_token",
+    response_types: "code"
+  };
+  if (!Object.prototype.hasOwnProperty.call(statements, name)) return false;
+  return (Array.isArray(value) ? [...value].sort().join() : value) === statements[name];
+}
+
+/**
  * Validate a statically configured client
  *
  * @param id - client_id
@@ -105,11 +111,20 @@ export function validateClient(id: string, client: any): void {
   };
   if (!id) fail("empty client id");
   if (typeof client !== "object" || Array.isArray(client)) fail("definition must be an object or null");
-  if (client.client_secret !== undefined || client.token_endpoint_auth_method !== undefined) {
-    fail("the clients are public, protected by PKCE: client_secret and token_endpoint_auth_method are not supported");
+  const unknown = Object.keys(client).filter(
+    name =>
+      client[name] !== undefined &&
+      !Object.prototype.hasOwnProperty.call(CLIENT_ATTRIBUTES, name) &&
+      !CLIENT_NOTES.includes(name) &&
+      !isStatement(id, name, client[name])
+  );
+  if (unknown.some(name => ["client_secret", "token_endpoint_auth_method"].includes(name))) {
+    fail("the clients are public, protected by PKCE: they have no client_secret nor token_endpoint_auth_method");
   }
-  const unknown = Object.keys(client).filter(name => !Object.prototype.hasOwnProperty.call(CLIENT_ATTRIBUTES, name));
-  if (unknown.length) fail(`unknown attribute ${unknown.join(", ")}`);
+  if (unknown.length) {
+    const accepted = [...Object.keys(CLIENT_ATTRIBUTES), ...CLIENT_NOTES].join(", ");
+    fail(`unknown attribute ${unknown.join(", ")}: the attributes are ${accepted}`);
+  }
   if (typeof client.name !== "string" || !client.name) fail("name must be a non-empty string");
   if (!Array.isArray(client.redirect_uris) || !client.redirect_uris.every((u: unknown) => typeof u === "string")) {
     fail("redirect_uris must be an array of strings");
@@ -137,6 +152,36 @@ function validateSchemes(schemes: unknown): void {
     throw new WebdaError.FatalInitError(
       `Invalid OAuth clientRedirectSchemes ${JSON.stringify(schemes)}: private-use schemes in lower case, without colon`
     );
+  }
+}
+
+/**
+ * Validate the parameters of the metadata documents
+ * @param params - parameters
+ * @throws FatalInitError when one would be ignored, or fail each request
+ */
+function validateDocuments(params: OAuthServerParameters): void {
+  const isCount = (value: unknown) => Number.isInteger(value) && (value as number) >= 1;
+  const isDuration = (value: unknown) => typeof value === "number" && value > 0 && Number.isFinite(value);
+  const isList = (value: unknown, check: (item: unknown) => boolean) => Array.isArray(value) && value.every(check);
+  const rules: [keyof OAuthServerParameters, boolean, string][] = [
+    [
+      "clientMetadataPorts",
+      isList(params.clientMetadataPorts, port => isCount(port) && (port as number) < 65536),
+      "a list of port numbers"
+    ],
+    ["clientMetadataHosts", isList(params.clientMetadataHosts, host => typeof host === "string"), "a list of hosts"],
+    ["clientMetadataTimeout", isDuration(params.clientMetadataTimeout), "a positive number of seconds"],
+    ["clientMetadataRateWindow", isDuration(params.clientMetadataRateWindow), "a positive number of seconds"],
+    ["clientMetadataRateLimit", isCount(params.clientMetadataRateLimit), "an integer, at least 1"],
+    ["clientMetadataMaxRequests", isCount(params.clientMetadataMaxRequests), "an integer, at least 1"]
+  ];
+  for (const name of ["clientMetadataCacheTtl", "clientMetadataStaleTtl"] as const) {
+    rules.push([name, params[name] === 0 || isDuration(params[name]), "a number of seconds"]);
+  }
+  for (const [name, valid, expected] of rules) {
+    if (!valid)
+      throw new WebdaError.FatalInitError(`Invalid OAuth ${name} ${JSON.stringify(params[name])}: ${expected}`);
   }
 }
 
@@ -210,18 +255,21 @@ export class OAuthServerParameters extends ServiceParameters {
   clientMetadataPorts: number[];
   /**
    * How long (s) after it was read the last document of a client still answers the refreshes of its tokens while its
-   * host does not answer; 0 to refuse them. A host that answers that the document is gone ends them at once
+   * host does not answer; 0 to refuse them. A host that answers that the document is gone ends them at once. A client
+   * with tokens is known for that time
    * @default 86400
    */
   clientMetadataStaleTtl: number;
-  /** Documents of unknown clients read per client address (IPv6 /64 prefix) in the window
+  /** Documents of unknown clients read per client address (IPv6 /64) in the window: twice as many for an IPv6 /56, four
+   * times for a /48
    * @default 20 */
   clientMetadataRateLimit: number;
   /** Window of the metadata document rate limit (s)
    * @default 600 */
   clientMetadataRateWindow: number;
   /**
-   * Documents of unknown clients read at the same time; one client address uses at most a quarter of them
+   * Documents of unknown clients read at the same time, and as many of known clients, one for each host. A client
+   * address uses at most a quarter of the first ones, an IPv6 /56 three eighths and a /48 half of them
    * @default 20
    */
   clientMetadataMaxRequests: number;
@@ -275,9 +323,8 @@ export class OAuthServerParameters extends ServiceParameters {
   registration?: "open" | "off";
   /**
    * Schemes without a dot accepted in the redirect URIs of the registered and metadata document clients, besides
-   * https, loopback http and the schemes named after a domain (`com.example.app`). Replaces the default list, the
-   * schemes of the editors and terminals that existing MCP clients use: `cursor`, `kiro`, `trae`, `vscode`,
-   * `vscode-insiders`, `vscodium`, `warp`, `windsurf`, `windsurf-next`, `zed`
+   * https, loopback http and the schemes named after a domain (`com.example.app`). Replaces the default list:
+   * `cursor`, `vscode` and `vscode-insiders`
    */
   clientRedirectSchemes: string[];
   /** Globs every redirect URI of a registration must match one of */
@@ -321,6 +368,7 @@ export class OAuthServerParameters extends ServiceParameters {
     this.clientMetadataRateLimit ??= 20;
     this.clientMetadataRateWindow ??= 600;
     this.clientMetadataMaxRequests ??= 20;
+    validateDocuments(this);
     this.codeTtl ??= 60;
     this.deviceCodeTtl ??= 600;
     this.devicePollInterval ??= 5;

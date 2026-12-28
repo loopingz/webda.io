@@ -11,6 +11,7 @@ import {
   WEB_CALLBACK
 } from "./test/oauthtest.js";
 import { ClientRegistry } from "./clients.js";
+import { OAuthError } from "./errors.js";
 
 /** Host of the metadata documents of the specs */
 const HOST = "https://docs.example.com";
@@ -191,6 +192,33 @@ class DocumentClientsTest extends OAuthTest {
   }
 
   @test
+  async anApplicationThatCannotBeCheckedIsNotTheFaultOfTheUser() {
+    const server = useService<any>("OAuthServer");
+    const { get } = server.clients;
+    const logged: any[] = [];
+    const { log } = server;
+    server.log = (...args: any[]) => logged.push(args);
+    try {
+      for (const [error, status] of [
+        [new OAuthError("temporarily_unavailable", "No place", 503), 503],
+        [new TypeError("store is down"), 500]
+      ] as const) {
+        server.clients.get = async () => {
+          throw error;
+        };
+        const res = await this.start(await this.browser(), "/app");
+        assert.strictEqual(res.status, status);
+        assert.match(res.text, /The application cannot be checked now: try again later/);
+        assert.doesNotMatch(res.text, /Too many requests|store is down/);
+      }
+    } finally {
+      server.clients.get = get;
+      server.log = log;
+    }
+    assert.strictEqual(logged.length, 1);
+  }
+
+  @test
   async aRequestWithoutATokenReadsNoDocument() {
     for (const token of ["garbage", undefined]) {
       const refresh = await this.tokenRequest({
@@ -218,6 +246,7 @@ class DocumentClientsTest extends OAuthTest {
       this.tokenRequest({ grant_type: "refresh_token", refresh_token, client_id: `${HOST}/app` });
     this.answer = () => new Response("", { status: 503 });
     clients.cache.clear();
+    // The document was kept when the tokens were issued
     const refreshed = await refresh(tokens.refresh_token);
     assert.strictEqual(refreshed.status, 200, JSON.stringify(refreshed.body));
     // Nothing known of the client, after a restart: later, and the refresh token is kept
@@ -229,6 +258,12 @@ class DocumentClientsTest extends OAuthTest {
     this.answer = url => new Response(JSON.stringify({ client_id: url, redirect_uris: [CALLBACK] }));
     const back = await refresh(refreshed.body.refresh_token);
     assert.strictEqual(back.status, 200, JSON.stringify(back.body));
+    // A redirect URI that is not accepted any more is not used by a refresh
+    this.answer = url => new Response(JSON.stringify({ client_id: url, redirect_uris: ["myapp:/cb"] }));
+    clients.cache.clear();
+    const kept = await refresh(back.body.refresh_token);
+    assert.strictEqual(kept.status, 200, JSON.stringify(kept.body));
+    back.body = kept.body;
     // The client was withdrawn: no refresh, and it can still end its tokens without its document
     this.answer = () => new Response("", { status: 404 });
     clients.cache.clear();

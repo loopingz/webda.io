@@ -113,16 +113,29 @@ class RegistrationTest extends OAuthTest {
   @test
   async redirectSchemeAndNameAreChecked() {
     const status = async (uri: string) => (await this.register({ redirect_uris: [uri] })).status;
-    for (const uri of ["view-source:https://a/", "intent:x", "ms-settings:privacy", "mailto:a@b.c", "x:y"]) {
+    for (const uri of [
+      "view-source:https://a/",
+      "intent:x",
+      "ms-settings:privacy",
+      "mailto:a@b.c",
+      "x:y",
+      "windsurf://x/cb"
+    ]) {
       assert.strictEqual(await status(uri), 400, uri);
     }
-    for (const uri of ["com.example.app:/cb", "cursor://anysphere.cursor-mcp/oauth/callback", "windsurf://x/cb"]) {
+    for (const uri of [
+      "com.example.app:/cb",
+      "cursor://anysphere.cursor-mcp/oauth/callback",
+      "vscode-insiders://x/cb"
+    ]) {
       assert.strictEqual(await status(uri), 201, uri);
     }
     const res = await this.register({ client_name: "App\u202Eevil\u200b\n", redirect_uris: [LOOPBACK] });
     assert.strictEqual(res.body.client_name, "Appevil");
     const unnamed = await this.register({ client_name: "\u200b", redirect_uris: [LOOPBACK] });
     assert.strictEqual(unnamed.body.client_name, "Unnamed client");
+    const blank = await this.register({ client_name: "\u3164\u2800", redirect_uris: [LOOPBACK] });
+    assert.strictEqual(blank.body.client_name, "Unnamed client");
     // A client registered by an earlier version is shown with a clean name too
     await OAuthRegisteredClient.ref(res.body.client_id).patch({ name: "App\u202Eevil" } as any);
     const server = useService<any>("OAuthServer");
@@ -211,6 +224,9 @@ class RegistrationTest extends OAuthTest {
       [{ redirect_uris: ok, token_endpoint_auth_method: "client_secret_basic" }, "invalid_client_metadata"],
       [{ redirect_uris: ok, grant_types: ["implicit"] }, "invalid_client_metadata"],
       [{ redirect_uris: ok, grant_types: ["client_credentials"] }, "invalid_client_metadata"],
+      [{ redirect_uris: ok, grant_types: "authorization_code" }, "invalid_client_metadata"],
+      [{ redirect_uris: ["not a url"] }, "invalid_redirect_uri"],
+      [{ redirect_uris: [1] }, "invalid_redirect_uri"],
       [{ redirect_uris: ok, response_types: ["token"] }, "invalid_client_metadata"],
       [{ redirect_uris: ok, client_uri: "http://client.example.com" }, "invalid_client_metadata"],
       [{ redirect_uris: ok, logo_uri: "javascript:alert(1)" }, "invalid_client_metadata"],

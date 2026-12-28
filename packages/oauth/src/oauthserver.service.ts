@@ -799,7 +799,9 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     try {
       client = await this.clients.get(p("client_id")!, this.addressKey(ctx));
     } catch (err) {
-      return this.errorPage(ctx, this.toOAuthError(err).getResponseCode(), "Too many requests: try again later");
+      const status = this.toOAuthError(err).getResponseCode();
+      const reason = status === 429 ? "Too many requests" : "The application cannot be checked now";
+      return this.errorPage(ctx, status, `${reason}: try again later`);
     }
     const redirectUri = p("redirect_uri");
     if (!client || !redirectUri || !this.clients.matchRedirect(client, redirectUri)) {
@@ -1920,6 +1922,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     }
     if (revoked) throw new OAuthError("invalid_grant", "The authorization was revoked");
     if (clientId.startsWith(REGISTERED_PREFIX)) await this.touchRegisteredClient(clientId);
+    this.clients.keep(clientId);
     return { family: tokens.family, response: await this.tokenResponse(tokens, scope) };
   }
 
